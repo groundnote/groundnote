@@ -18,6 +18,8 @@ export const QUOTE_MARK = ">> ";
 export const CONTEXT_MARK = "   ";
 /** Characters of the quote's start that find its paragraph in a source without segments. */
 const PARAGRAPH_KEY_CHARS = 60;
+/** Every character a reader may take for a line break, so no source text starts a line the mark does not see. */
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
 
 type WindowFrom = "segments" | "excerpt" | "quote";
 
@@ -60,7 +62,7 @@ interface Block {
 const field = (text: string | null, empty: string): string => (text === null ? empty : Array.from(text).slice(0, HEADER_FIELD_CHARS).join(""));
 
 function headerOf(source: SourceVersion): string {
-  return `From: ${field(source.sender, "unknown")} | Title: ${field(source.title, "")} | Date: ${field(source.occurred_at, "")}`.replace(/\s*\n\s*/g, " ");
+  return `From: ${field(source.sender, "unknown")} | Title: ${field(source.title, "")} | Date: ${field(source.occurred_at, "")}`.split(LINE_BREAK).map((part) => part.trim()).join(" ");
 }
 
 function segmentBlocks(segments: readonly VersionSegment[], span: { first: number; last: number }): Block[] {
@@ -90,7 +92,7 @@ function paragraphBlocks(excerpt: string | null, quote: string): Block[] | null 
 function rendered(block: Block): string {
   const mark = block.quote ? QUOTE_MARK : CONTEXT_MARK;
   return block.text
-    .split(/\r?\n/)
+    .split(LINE_BREAK)
     .map((line) => `${mark}${line.replace(/^>/, "> >")}`)
     .join("\n");
 }

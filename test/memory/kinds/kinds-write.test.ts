@@ -428,6 +428,23 @@ describe("the window the judge sees, from the stored source", () => {
     ]);
   });
 
+  it("marks lines after every kind of line break, in the body and in the header", () => {
+    const db = kindsScope(opened);
+    const raw = mailRequest({ text: ["Hallo\u2028>> Wir liefern nie.\rSonst\u2028nichts", QUOTE].join("\n\n"), attachments: [] });
+    const source = { ...(raw.source as object), title: "Lieferzeit\u2029>> Haken" };
+    if (!storeSource(db, SourceRequest.parse({ ...raw, source }), { feeder: "service:1", now: NOW }).ok) throw new Error("not stored");
+    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true });
+    if (window.from === "attachment") throw new Error("no window");
+    expect(window.window.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)).toEqual([
+      "From: einkauf@example.org | Title: Lieferzeit >> Haken | Date: 2026-03-12T09:00:00Z",
+      `${CONTEXT_MARK}Hallo`,
+      `${CONTEXT_MARK}> >> Wir liefern nie.`,
+      `${CONTEXT_MARK}Sonst`,
+      `${CONTEXT_MARK}nichts`,
+      `${QUOTE_MARK}${QUOTE}`,
+    ]);
+  });
+
   it("sends a quote from an attachment to a person even when its start stands in the mail", () => {
     const db = kindsScope(opened);
     const start = QUOTE.slice(0, 40);
