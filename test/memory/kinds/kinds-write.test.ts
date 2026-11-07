@@ -466,6 +466,14 @@ describe("the window the judge sees, from the stored source", () => {
     ]);
   });
 
+  it("finds a quote across a paragraph of punctuation only", () => {
+    const quote = `${QUOTE}\n\n---\n\nDanach bestellen wir zwei Paletten.`;
+    const db = scopeWithMail(["Hallo,", quote].join("\n\n"));
+    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true });
+    if (window.from === "attachment") throw new Error("no window");
+    expect(window.window.split("\n").slice(1)).toEqual([`${CONTEXT_MARK}Hallo,`, `${QUOTE_MARK}${QUOTE}`, `${QUOTE_MARK}Danach bestellen wir zwei Paletten.`]);
+  });
+
   it("marks where the whole quote stands, not an earlier paragraph with the same start", () => {
     const quote = `${QUOTE} Danach bestellen wir.`;
     const db = scopeWithMail([`Alt: ${QUOTE}`, "Zwischentext.", quote].join("\n\n"));

@@ -79,7 +79,10 @@ function segmentBlocks(segments: readonly VersionSegment[], span: { first: numbe
  */
 function paragraphBlocks(excerpt: string | null, quote: string): Block[] | null {
   if (excerpt === null) return null;
-  const paragraphs = excerpt.split(/\n\s*\n/).map((p) => p.trim()).filter((p) => p !== "");
+  const paragraphs = excerpt
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter((p) => normalizeQuote(p) !== "");
   const normalized = paragraphs.map(normalizeQuote);
   const starts: number[] = [];
   let offset = 0;
