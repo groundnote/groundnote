@@ -1,3 +1,4 @@
+import type { ReleaseLinks } from "../../domain/release-links.js";
 import { z } from "zod";
 import { effectivePolicy, type ApprovalConfig, type MandatoryException } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
@@ -37,6 +38,8 @@ export interface RefreshContext {
   log: Logger;
   /** See `storeSource`: a changed repeat is a conflict, so no refresh can follow. */
   refuseNewVersion?: boolean;
+  /** What an adoption of the refresh releases (`ReleaseLinks`), brought by the memory runtime. */
+  release: ReleaseLinks | undefined;
 }
 
 export type RefreshAction = "none" | "terminal" | "speaker-updated" | "moved-to-review" | "reclassified" | "adopted" | "quote-lost" | "speaker-suspect";
@@ -89,7 +92,7 @@ interface Refresh {
   db: Db;
   scope: string;
   sourceId: string;
-  kind: "mail" | "jamie" | "chat";
+  kind: "mail" | "jamie" | "chat" | "notion";
   version: number;
   changes: readonly SourceChange[];
   before: readonly VersionSegment[];
@@ -112,9 +115,9 @@ function writeVersion(run: Refresh, row: RuleRow, fields: { status: "proposed" |
     .prepare(
       `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link,
          said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason,
-         changed_by, changed_at)
+         changed_by, changed_at, details, reading)
        SELECT rule_id, ?, kind, statement, source_id, quote, timestamp_s, source_link, said_at, ?, relations,
-         keywords, valid_from, NULL, expires_on, supersedes, NULL, ?, ?, ?, ?
+         keywords, valid_from, NULL, expires_on, supersedes, NULL, ?, ?, ?, ?, details, reading
        FROM rule_version WHERE rule_id = ? AND version = ?`,
     )
     .run(next, fields.speaker, fields.status, fields.reason, `${CHANGED_BY_PREFIX}${run.owner}`, run.context.now.toISOString(), row.rule_id, row.version);
@@ -264,7 +267,7 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
     entries.push({ ref: ruleRef(row.rule_id, proposed.version), action: "reclassified" });
   }
   const id = insertClassification(run.db, row.rule_id, proposed.version, classification, resolution, now);
-  const ref = adopt(run.db, row.rule_id, { id, ruleset: classification.ruleset, mode: resolution.mode }, { now, lexical: search.lexical });
+  const ref = adopt(run.db, row.rule_id, { id, ruleset: classification.ruleset, mode: resolution.mode }, { now, lexical: search.lexical, release: run.context.release });
   entries.push({ ref, action: "adopted" });
   return { ...proposed, version: proposed.version + 1, status: "confirmed" };
 }

@@ -161,6 +161,11 @@ td.num { font-variant-numeric: tabular-nums; }
 
 .scope + .scope { margin-top: 2.5rem; }
 .scope-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: baseline; justify-content: space-between; margin-bottom: 0.75rem; }
+.scope-links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+@media (max-width: 30rem) { .scope-links { flex-direction: column; } }
+main > section + section, main > .claim + section { margin-top: 2rem; }
+form.bulk { margin-top: 0.75rem; }
+.revoke form { max-width: 36rem; }
 .empty { color: var(--muted); padding: 0.875rem 0; border-top: 1px solid var(--line); }
 
 .notice { max-width: 36rem; }

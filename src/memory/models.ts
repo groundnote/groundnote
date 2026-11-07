@@ -1,0 +1,41 @@
+import type { Config } from "../config/file.js";
+import type { ExtractionModel } from "../contracts/extraction.js";
+import { anthropicModel } from "../extraction/anthropic.js";
+import { claudeCliModel } from "../extraction/claude-cli.js";
+
+/** A call of the subscription CLI that runs longer is killed; a lease would run out anyway. */
+const CLI_TIMEOUT_MS = 600_000;
+
+export interface ModelDeps {
+  config: Config;
+  /** Reads the variable `memory.extraction.api_key_env` names; undefined when unset. */
+  secret: (name: string) => string | undefined;
+  /** `GROUNDNOTE_CLAUDE`, the subscription CLI on this machine; undefined when the service has none. */
+  claudeCommand: string | undefined;
+  fetch: typeof fetch;
+}
+
+/**
+ * The model of the internal runner (integration decision D355): only with `runner: internal`, its key and
+ * its price; null otherwise. A price in the config is the only one used: no call is made at a guessed price.
+ */
+export function internalModel(deps: ModelDeps): ExtractionModel | null {
+  const e = deps.config.memory.extraction;
+  if (!e.enabled || e.runner !== "internal" || e.model === undefined || e.api_key_env === undefined || e.price === undefined) return null;
+  const apiKey = deps.secret(e.api_key_env);
+  if (apiKey === undefined || apiKey === "") return null;
+  return anthropicModel({ apiKey, model: e.model, fetch: deps.fetch, price: { input: e.price.input_usd_per_mtok, output: e.price.output_usd_per_mtok } });
+}
+
+/**
+ * The model the nightly probe runs capture cases with: the runner the config names. Internal takes the API
+ * model; external takes the subscription CLI where the service has one. Null when neither is there: the
+ * scope then ends `incomplete` and the gate does not move.
+ */
+export function probeModel(deps: ModelDeps): ExtractionModel | null {
+  const e = deps.config.memory.extraction;
+  if (!e.enabled || e.model === undefined) return null;
+  if (e.runner === "internal") return internalModel(deps);
+  if (deps.claudeCommand === undefined) return null;
+  return claudeCliModel({ command: deps.claudeCommand, model: e.model, timeoutMs: CLI_TIMEOUT_MS });
+}

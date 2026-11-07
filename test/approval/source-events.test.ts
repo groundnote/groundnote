@@ -13,6 +13,7 @@ import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { postProposal, proposalBody, serviceBearer, storeSources } from "../http/proposal-fixtures.js";
 import { validConfig } from "../support/config.js";
 import { NOW } from "../support/db.js";
+import { DECIDE_STRUCTURE } from "../memory/identity/support.js";
 
 const ANNA = "anna@example.org";
 const MAIL = "mail:<abc@example.org>";
@@ -97,7 +98,7 @@ describe("source events on /approval/exceptions (§16.2)", () => {
     await s.propose({ statement: "Ask for the stock level before ordering black hooks." });
     event(s.db, JAMIE, "deleted-upstream", ago(1));
     expect(await s.page("/approval/exceptions?scope=acme")).toContain("2 rules rest on it");
-    const result = decide(s.db, a, { decision: "reject", version: 1, reason: "falsch verstanden" }, { grantId: "person:1", identity: ANNA, now: NOW, lexical: searchSettings(s.config).lexical });
+    const result = decide(s.db, a, { decision: "reject", version: 1, reason: "falsch verstanden" }, { grantId: "person:1", identity: ANNA, now: NOW, lexical: searchSettings(s.config).lexical, structure: DECIDE_STRUCTURE });
     expect(result.ok).toBe(true);
     expect(await s.page("/approval/exceptions?scope=acme")).toContain("1 rule rests on it");
     expect(await s.page("/approval/exceptions?scope=acme")).not.toContain("1 rules");
@@ -148,7 +149,7 @@ describe("source events on /approval/exceptions (§16.2)", () => {
 });
 
 describe("the confirm button of a rule with a predecessor (§13.4)", () => {
-  const person = (s: Setup): { grantId: string; identity: string; now: Date; lexical: ReturnType<typeof searchSettings>["lexical"] } => ({ grantId: "person:1", identity: ANNA, now: NOW, lexical: searchSettings(s.config).lexical });
+  const person = (s: Setup): { grantId: string; identity: string; now: Date; lexical: ReturnType<typeof searchSettings>["lexical"]; structure: typeof DECIDE_STRUCTURE } => ({ grantId: "person:1", identity: ANNA, now: NOW, lexical: searchSettings(s.config).lexical, structure: DECIDE_STRUCTURE });
 
   async function replaced(s: Setup): Promise<{ old: string; next: string }> {
     const old = await s.propose();
@@ -175,7 +176,7 @@ describe("the confirm button of a rule with a predecessor (§13.4)", () => {
       now: NOW,
       search: searchSettings(s.config),
       approval: s.config.approval,
-      log: jsonLogger(() => undefined, () => NOW),
+      release: undefined, log: jsonLogger(() => undefined, () => NOW),
     });
     expect(refreshed.ok).toBe(true);
     expect(s.db.prepare("SELECT status FROM rule_version WHERE rule_id = ? ORDER BY version DESC LIMIT 1").get(next)).toEqual({ status: "proposed" });

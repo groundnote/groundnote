@@ -247,10 +247,14 @@ describe("links", () => {
     const two = proposeLink(s.deps, { from_ref: `entity/${b}`, type: "mentions", to_ref: `entity/${a}`, confidence: 0.4, reason: "named" });
     const first = `link/${String(one.link.id)}`;
     const second = `link/${String(two.link.id)}`;
+    // An end still waits: the link follows it (end-unconfirmed); rejecting needs no decided end.
+    expect(review(s, first, "confirm")).toMatchObject({ ok: false, error: { status: 409, code: "end-unconfirmed", current: `entity/${a}` } });
+    expect(review(s, `entity/${a}@1`, "confirm")).toMatchObject({ ok: true });
+    expect(review(s, `entity/${b}@1`, "confirm")).toMatchObject({ ok: true });
     expect(review(s, first, "confirm")).toMatchObject({ ok: true, value: { target: first, status: "confirmed" } });
     expect(review(s, first, "confirm")).toMatchObject({ ok: false, error: { status: 409, code: "already-decided", current: first } });
     expect(review(s, second, "reject", "unrelated")).toMatchObject({ ok: true, value: { status: "rejected" } });
-    expect(reviews(s).slice(-2)).toMatchObject([
+    expect(reviews(s).filter((r) => (r as { target: string }).target.startsWith("link/"))).toMatchObject([
       { target: first, verdict: "confirm", new_version: null },
       { target: second, verdict: "reject", reason: "unrelated" },
     ]);

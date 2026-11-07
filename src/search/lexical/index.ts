@@ -247,19 +247,19 @@ export class LexicalIndex {
   upsert(doc: LexicalDoc): void {
     const f = this.options.features;
     this.remove(doc.seq);
-    const fields = FIELD_NAMES.map((n) => clean(doc[n]));
+    const fields = FIELD_NAMES.map((n) => clean(doc[n] ?? ""));
     const wordTexts = fields.map((t) => wordFieldText(t, f));
     const stemTexts = f.stem || f.decompound ? fields.map((t) => stemFieldText(t, f)) : [];
     this.touch(wordTexts.join(" "), stemTexts.join(" "));
     this
-      .stmt("INSERT INTO lex_word (rowid, keywords, statement, relations, quote) VALUES (?, ?, ?, ?, ?)")
+      .stmt("INSERT INTO lex_word (rowid, keywords, statement, relations, quote, reading) VALUES (?, ?, ?, ?, ?, ?)")
       .run(doc.seq, ...wordTexts);
     if (f.stem || f.decompound) {
       this
-        .stmt("INSERT INTO lex_stem (rowid, keywords, statement, relations, quote) VALUES (?, ?, ?, ?, ?)")
+        .stmt("INSERT INTO lex_stem (rowid, keywords, statement, relations, quote, reading) VALUES (?, ?, ?, ?, ?, ?)")
         .run(doc.seq, ...stemTexts);
     }
-    if (f.trigram) this.stmt("INSERT INTO lex_tri (rowid, body) VALUES (?, ?)").run(doc.seq, trigramText({ keywords: fields[0] ?? "", statement: fields[1] ?? "", relations: fields[2] ?? "", quote: fields[3] ?? "" }));
+    if (f.trigram) this.stmt("INSERT INTO lex_tri (rowid, body) VALUES (?, ?)").run(doc.seq, trigramText({ keywords: fields[0] ?? "", statement: fields[1] ?? "", relations: fields[2] ?? "", quote: fields[3] ?? "", reading: fields[4] ?? "" }));
     this
       .stmt("INSERT INTO lex_doc (seq, status, valid_from, valid_until) VALUES (?, ?, ?, ?)")
       .run(doc.seq, doc.status, doc.validFrom, doc.validUntil);
@@ -267,7 +267,7 @@ export class LexicalIndex {
 
   /** Removes a rule (rejected rules must not be in the index). */
   remove(seq: number): void {
-    const all = "keywords || ' ' || statement || ' ' || relations || ' ' || quote";
+    const all = "keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading";
     const word = this.stmt(`SELECT ${all} FROM lex_word WHERE rowid = ?`).pluck().get(seq) as string | undefined;
     const stemmed = this.stmt(`SELECT ${all} FROM lex_stem WHERE rowid = ?`).pluck().get(seq) as string | undefined;
     this.touch(word ?? "", stemmed ?? "");
@@ -530,7 +530,7 @@ export class LexicalIndex {
   }
 
   private run(sub: SubQuery, statuses: readonly string[]): Hit[] {
-    const w = this.options.fieldWeights;
+    const w = [...this.options.fieldWeights, this.options.readingWeight];
     const t = sub.table;
     const rank = t === "lex_tri" ? "bm25(lex_tri)" : `bm25(${t}, ${w.map(String).join(", ")})`;
     const sql =
@@ -617,10 +617,10 @@ export class LexicalIndex {
     const ids = cands.map((c) => c.seq);
     const marks = ids.map(() => "?").join(",");
     const wordRows = new Map(
-      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote AS t FROM lex_word WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
+      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM lex_word WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
     );
     const stemRows = new Map(
-      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote AS t FROM lex_stem WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
+      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM lex_stem WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
     );
     // a phrase weighs as its rarest word
     const termDf = (t: Term): number => (t.special ? (vocab.words.get(t.folded) ?? 0) : Math.min(...tokens(t.lower).map((x) => vocab.prefixDf(x))));

@@ -21,6 +21,8 @@ import { classify, proposalTexts, type Classification } from "./classify.js";
 import { resolve, type Resolution } from "./resolve.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
+import type { QualityGatePort } from "../../contracts/ports.js";
+import type { ReleaseLinks } from "../../domain/release-links.js";
 
 export interface IntakeContext extends ProposeContext {
   /** Told of a `quote-not-found`, however the proposal came in: such probes have a bucket of their own (D245). */
@@ -28,6 +30,15 @@ export interface IntakeContext extends ProposeContext {
   approval: ApprovalConfig | undefined;
   /** Process log: codes and ids only (§13). */
   log: Logger;
+  /** The nightly gate (docs/memory.md §10); without one nothing is red. */
+  gate?: QualityGatePort;
+  /**
+   * Stores the proposal and decides nothing yet: `ProposalPort.settle` classifies it once the quote
+   * judge answered (docs/memory.md, "Quote support"). Secret scan and quote check still run here.
+   */
+  hold?: boolean;
+  /** What an adoption releases (`ReleaseLinks`); the memory runtime brings it to every surface. */
+  release: ReleaseLinks | undefined;
 }
 
 export type IntakeRefusal = ProposalRefusal | "secret-detected";
@@ -140,6 +151,16 @@ export function insertClassification(db: Db, ruleId: string, version: number, c:
  * `secret_finding`. Callers log the access inside an enclosing transaction.
  */
 export function intake(db: Db, input: ProposalInput, context: IntakeContext): IntakeResult {
+  const screened = screenProposal(db, input, context);
+  return screened.ok ? fileScreened(db, screened.request, context) : screened;
+}
+
+/**
+ * What runs before anything about the store may show: the request completed from its source, a source the
+ * caller may not see answered like an unknown one, and the secret scan with its finding. A caller that
+ * answers from the store itself, such as the duplicate check of the proposal port, runs this first.
+ */
+export function screenProposal(db: Db, input: ProposalInput, context: IntakeContext): { ok: true; request: ProposalRequest } | Exclude<IntakeResult, { ok: true }> {
   // Completed first: a link taken from the stored source is scanned like one the caller wrote.
   const completed = visibleTo(db, completeProposal(db, input), context);
   const secrets = findSecrets(proposalTexts(completed.ok ? completed.request : input).map((t) => t.text));
@@ -148,8 +169,11 @@ export function intake(db: Db, input: ProposalInput, context: IntakeContext): In
     context.log.warn("secret-detected", { grant: context.grantId, scope: input.scope, patterns: secrets.length });
     return { ok: false, refusal: "secret-detected" };
   }
-  if (!completed.ok) return completed;
-  const request = completed.request;
+  return completed;
+}
+
+/** The rest of `intake` for a request `screenProposal` passed. */
+export function fileScreened(db: Db, request: ProposalRequest, context: IntakeContext): IntakeResult {
   prepareIndex(db, context.search.lexical);
   // Outside the rollback too: a wrong quote would undo the forms, and the next probe would pay for them again.
   if (request.source.kind !== "manual") ensureReadings(db, request.source.id);
@@ -158,7 +182,7 @@ export function intake(db: Db, input: ProposalInput, context: IntakeContext): In
       const afterCheck: (() => void)[] = [];
       const filed = fileProposal(db, request, context, afterCheck);
       if (!filed.ok) return filed;
-      const refused = quoteRefusal(db, request.source, context.rights);
+      const refused = quoteRefusal(db, request.source, context.rights) ?? rationaleRefusal(db, request, context.rights);
       if (refused !== null) {
         if (refused.diagnosis?.cause === "dense-window") context.log.warn("quote-window-too-dense", { scope: request.scope, source: request.source.kind });
         throw new QuoteRefused(refused);
@@ -173,15 +197,27 @@ export function intake(db: Db, input: ProposalInput, context: IntakeContext): In
   }
 }
 
+/**
+ * A resolution's `rationale_quote` is checked like the quote (docs/memory.md §3): against the same
+ * source, last, with the same refusal, so it tells a grant without `read` no more than the quote does.
+ */
+function rationaleRefusal(db: Db, request: ProposalRequest, rights: readonly string[]): Refused | null {
+  if (request.kind !== "resolution" || request.source.kind === "manual") return null;
+  const quote = (request.details as { rationale_quote?: unknown } | null | undefined)?.rationale_quote;
+  if (typeof quote !== "string") return null;
+  return quoteRefusal(db, { ...request.source, quote }, rights);
+}
+
 /** Stores, classifies and resolves the proposal; `intake` rolls all of it back if the quote is wrong. */
 function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, afterCheck: (() => void)[]): IntakeResult {
   const proposed = propose(db, request, context);
   if (!proposed.ok) return proposed;
   const { ruleId, created } = proposed;
+  if (context.hold === true) return { ok: true, created: { ...created, adoption: "review", valid: false, marking: null, reasons: [] }, refs: [created.ref] };
   const { now } = context;
   const zone = context.search.zone;
 
-  const classification = classify(db, request, { ruleId, now, search: context.search, approval: context.approval });
+  const classification = classify(db, request, { ruleId, now, search: context.search, approval: context.approval, ...(context.gate === undefined ? {} : { gate: context.gate }) });
   if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
 
   const today = todayIn(zone, now);
@@ -207,7 +243,7 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
   }
   // resolve() never yields auto for mode manual, and a manual source always raises unchecked-quote.
   if (mode === "manual" || request.source.kind === "manual") throw new Error("auto outcome without a mode or a source");
-  const ref = adopt(db, ruleId, { id: classificationId, ruleset: classification.ruleset, mode }, { now, lexical: context.search.lexical });
+  const ref = adopt(db, ruleId, { id: classificationId, ruleset: classification.ruleset, mode }, { now, lexical: context.search.lexical, release: context.release });
   return {
     ok: true,
     created: {

@@ -782,8 +782,9 @@ the old text before the redaction keeps it in memory until the batch ends and se
 
 ### 4.4 Per redaction
 
-**Before anything else, under the backup lock:** `.backup-*`, `.verify-*` and `.probe-*` in the data dir are removed. A
-killed run, verify or probe leaves a whole plaintext scope file there, and the steps below would not reach it. The
+**Before anything else, under the backup lock:** `.backup-*`, `.verify-*`, `.probe-*` and `.eval-*` (the copies of the
+nightly quality run, which takes the same lock) in the data dir are removed. A killed run, verify, probe or eval run
+leaves a whole plaintext scope file there, and the steps below would not reach it. The
 service removes them at its start too, before the first file is opened. A folder that cannot be removed is logged
 (`work-leftover-remove-failed`, code only), holds no redaction back and keeps `purge_state = 'pending'`, because plaintext
 still lies there: the retry of `src/main.ts` removes it under the backup lock before it may set `purged`, and an

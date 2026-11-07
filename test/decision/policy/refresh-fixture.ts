@@ -10,6 +10,7 @@ import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { jsonLogger } from "../../../src/log.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";
+import { DECIDE_STRUCTURE } from "../../memory/identity/support.js";
 
 export const SETTINGS = searchSettings(parseConfig(validConfig()));
 export const SOURCE_ID = "jamie:m-7";
@@ -99,7 +100,7 @@ export function refresher(config: ApprovalConfig | undefined, first: SourceReque
   const holder = { current: config };
   const log = jsonLogger((line) => logs.push(line), () => NOW);
   const store = (request: SourceRequest, feeder = FEEDER, now = NOW): StoreAndRefreshResult =>
-    storeAndRefresh(db, request, { feeder, now, search: SETTINGS, approval: holder.current, log });
+    storeAndRefresh(db, request, { feeder, now, search: SETTINGS, approval: holder.current, release: undefined, log });
   if (first !== null) {
     const stored = store(first);
     if (!stored.ok) throw new Error(stored.conflict);
@@ -119,14 +120,14 @@ export function refresher(config: ApprovalConfig | undefined, first: SourceReque
         publicUrl: "https://groundnote.example.org",
         search: SETTINGS,
         approval: holder.current,
-        log,
+        release: undefined, log,
       });
       if (!result.ok) throw new Error(result.refusal);
       return result.created.ref.replace(/^rule\/(.+)@\d+$/, "$1");
     },
     person: (id, decision, version) => {
       const request = decision === "confirm" ? ({ decision, version } as const) : ({ decision, version, reason: "falsch verstanden" } as const);
-      const result = decide(db, id, request, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical });
+      const result = decide(db, id, request, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE });
       if (!result.ok) throw new Error(result.error.code);
     },
     versions: (id) => db.prepare("SELECT version, status, speaker, reason, changed_by FROM rule_version WHERE rule_id = ? ORDER BY version").all(id) as VersionRow[],

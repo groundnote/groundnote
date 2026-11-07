@@ -1,4 +1,7 @@
+import type { Identifier } from "../contracts/identity.js";
 import type { Db } from "../db/connection.js";
+import { currentEntity } from "../identity/current.js";
+import { activeOf, hasValue, toIdentifier } from "../identity/store.js";
 import { assertInScope, type GraphDeps } from "./deps.js";
 import { redactedRead, tombstoneOf } from "../domain/redacted.js";
 import type { Redacted, RedactedMark } from "../domain/schemas.js";
@@ -236,6 +239,10 @@ export interface VersionOut {
 export interface EntityPathResult extends Guidance {
   entity: EntityOut;
   versions: VersionOut[];
+  /** The identifiers it holds now; a redacted one is left out (docs/memory.md §4). */
+  identifiers: Identifier[];
+  /** Given up in a merge: what it stands for now, else null. */
+  merged_into: string | null;
 }
 
 /** What `entity_path` and `GET /v1/entities/:id` answer: a redacted entity reads as `Redacted` (docs/redaction.md 5.6). */
@@ -256,6 +263,7 @@ export function entityPath(deps: GraphDeps, input: { id: string }): EntityPathRe
     .all(row.id) as (Omit<VersionOut, "parent_path" | "reviewed" | "auto_adopted"> & { parent_id: string | null; reviewed: number; auto_adopted: number })[];
   const path = pathOf(deps.db, row.id);
   const entity = toEntityOut(deps, row);
+  const current = currentEntity(deps.db, row.id);
   const next: Next[] = [{ tool: "link_propose", why: "file the item there" }];
   if (entity.children > 0) next.push({ tool: "entity_tree", why: "see what lies below" });
   return {
@@ -273,5 +281,7 @@ export function entityPath(deps: GraphDeps, input: { id: string }): EntityPathRe
       reviewed: v.reviewed === 1,
       auto_adopted: v.auto_adopted === 1,
     })),
+    identifiers: activeOf(deps.db, row.id).filter(hasValue).map(toIdentifier),
+    merged_into: current.id === row.id ? null : entityRef(current.id),
   };
 }

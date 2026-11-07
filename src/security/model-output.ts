@@ -1,4 +1,6 @@
 import { RULE_ID, RULE_REF, SCOPE_NAME } from "../domain/ids.js";
+import { STRUCTURE_EXCEPTIONS } from "../config/approval.js";
+import { CHANNELS, Coverage, SOURCE_KINDS as ENTRY_SOURCE_KINDS } from "../contracts/output.js";
 import { REMEDY } from "../graph/errors.js";
 import { ENTITY_ID, ENTITY_REF, LINK_ID, LINK_REF, REVIEW_ID } from "../graph/ids.js";
 import { detectInjectionSignals, type Signal } from "./injection-signals.js";
@@ -85,6 +87,21 @@ const NEXT_TOOL = anyOf([
 
 const STAGE_STATE = /^(?:on|off|loading|failed|budget)$/;
 
+/**
+ * `reasons` of a rule's classification (`Reason` in src/domain/proposals.ts) and of a structure proposal
+ * (`StructureReason`). Written out, since the CLI renders with this module and must not reach the
+ * writers; test/security/model-output.test.ts holds the list against both. `injection` and `secret`
+ * never leave as a reason: they refuse.
+ */
+const RULE_REASONS = ["payment", "external-sensitive", "contradiction", "review", "unchecked-quote", "uncertain", "mode", "daily-limit", "volume", "quality-gate", "quote-support", "one-off"];
+const STRUCTURE_REASONS = ["end-unconfirmed", "relation-pending", "relation-support"];
+const REASONS = anyOf([...RULE_REASONS, ...STRUCTURE_EXCEPTIONS.filter((e) => e !== "injection" && e !== "secret"), ...STRUCTURE_REASONS].map(literal));
+
+/** The one text `why_found` has without query terms or a quote (`buildWhy`); every other value names them and stays foreign. */
+const WHY_BY_MEANING = anyOf([literal("found by meaning, not by a word of the query")]);
+/** `LIVE_NOTE` of src/knowledge/live.ts, the same test holds them equal. */
+const LIVE_NOTE = "This shows what was said. Fetch the current state from the system itself, with your own rights.";
+
 const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   id: anyOf([ID, inner(LINK_ID), inner(REVIEW_ID)]),
   parent_id: ENTITY_ID,
@@ -140,12 +157,21 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   outcome: /^(?:auto|review)$/,
   ruleset: /^r[1-9]\d{0,3}$/,
   classified_at: INSTANT,
-  reasons: /^(?:payment|external-sensitive|contradiction|review|unchecked-quote|uncertain|mode|daily-limit|duplicate|large-subtree|scope-question|parent-unconfirmed|earlier-pending|reverted-before)$/,
+  reasons: REASONS,
   auto_adopted_at: INSTANT,
   changed_by: GRANT,
   decided_by: GRANT,
   fulltext_sha256: /^[0-9a-f]{64}$/,
   quote_state: /^(?:found|lost)$/,
+  // Search answers of the memory phase (docs/memory/output.md): their codes, counts and times.
+  why_found: WHY_BY_MEANING,
+  coverage: anyOf(Coverage.options.map(literal)),
+  not_connected: anyOf(CHANNELS.map(literal)),
+  channels: anyOf(ENTRY_SOURCE_KINDS.map(literal)),
+  confirmed_by: /^(?:person|policy|none)$/,
+  last_evidence_at: INSTANT,
+  entity: ENTITY_REF,
+  note: anyOf([literal(LIVE_NOTE)]),
 };
 
 /** Objects whose keys are data (query terms), not field names. */
@@ -153,7 +179,7 @@ const DATA_MAPS: ReadonlySet<string> = new Set(["variants"]);
 /** Objects with a strict contract schema (`Relation`); their foreign text marks the enclosing record. */
 const UNMARKED: ReadonlySet<string> = new Set(["relations"]);
 const FIELD_NAME = /^[a-z][a-z0-9_]{0,39}$/;
-const SOURCE_KINDS: ReadonlySet<unknown> = new Set(["jamie", "mail", "chat", "manual"]);
+const SOURCE_KINDS: ReadonlySet<unknown> = new Set(["jamie", "mail", "chat", "notion", "manual"]);
 
 type Json = Readonly<Record<string, unknown>>;
 

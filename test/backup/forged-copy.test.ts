@@ -858,7 +858,10 @@ describe("the schema of a copy (also where no .mac exists: a key holder or a Lit
   }
 
   it("control: a real copy of every schema_version passes", () => {
-    expect(scopeMigrations.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // Phase 1 up to 11 without a gap; each package of phase 2 appends its own block, unused numbers allowed.
+    const versions = scopeMigrations.map((migration) => migration.version);
+    expect(versions.slice(0, 11)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(versions).toEqual([...new Set(versions)].sort((a, b) => a - b));
     for (const { version } of scopeMigrations) expect(copySchemaProblemOf(copyAtVersion(version, `v${String(version)}.sqlite`)), `version ${String(version)}`).toBeNull();
   });
 

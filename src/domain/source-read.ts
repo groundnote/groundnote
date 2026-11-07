@@ -25,7 +25,7 @@ export interface VersionAttachment {
   size: number | null;
   external: string | null;
   text: string | null;
-  text_origin: "ocr" | "description" | "none";
+  text_origin: "ocr" | "description" | "none" | "text-layer";
 }
 
 /** One complete version of a source, whichever table it lives in. */
@@ -265,7 +265,7 @@ function laneVersion(id: string, row: LaneRow, previous: LaneRow | undefined): S
 }
 
 function hasSegments(kind: SourceOut["kind"]): boolean {
-  return kind === "jamie" || kind === "chat";
+  return kind === "jamie" || kind === "chat" || kind === "notion";
 }
 
 function sourceOut(db: Db, v: SourceVersion, latest: number, input: { scope: string; include: SourceQuery["include"] }): SourceOut {

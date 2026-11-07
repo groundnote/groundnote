@@ -16,6 +16,7 @@ import { proposal } from "../decision/policy/refresh-fixture.js";
 import { validConfig } from "../support/config.js";
 import { closeStores, openStores, tempDir, type Stores } from "../support/db.js";
 import { json, recording } from "../support/feeders.js";
+import { pdfWithPages } from "../fixtures/feeders/pdf.js";
 import { ACCESS_TOKEN, CLIENT_SECRET, CLIENT_STATE, fakeGraph, GRAPH, GRAPH_ENV, graphFeeder, mailAnswer, MAILBOX, mailPath, MESSAGE_ID, subscriptionAnswer, type FakeGraph, type GraphAnswerFn } from "../support/graph.js";
 
 const START = new Date("2026-11-05T12:00:00.000Z");
@@ -97,6 +98,33 @@ const chatAnswer = (changes: (messages: Record<string, unknown>[]) => Record<str
   return json(JSON.stringify({ value: changes(value) }));
 };
 
+/**
+ * The content of listed attachments (package `sources`): the recorded `angebot.pdf` is a PDF with a text
+ * layer, every other listed attachment is gone by the time its content is asked for (404). A test that
+ * answers `$value` itself keeps its own answer.
+ */
+const OFFER_PDF = pdfWithPages([["Angebot 2026-114 fuer die Werkhalle Nord", "Zahlungsziel dreissig Tage netto ab Rechnungsdatum"]]);
+function withPdfContent(fake: FakeGraph): FakeGraph {
+  const on = fake.on.bind(fake);
+  const own = new Set<string>();
+  fake.on = (method, path, answer) => {
+    on(method, path, answer);
+    if (path.endsWith("/$value")) own.add(path);
+    if (method !== "GET" || !path.endsWith("/attachments")) return;
+    on(method, path, async (call) => {
+      const response = await answer(call);
+      const body = response.ok ? ((await response.clone().json()) as { value?: { id: string }[] }) : {};
+      for (const { id } of body.value ?? []) {
+        const content = `${path}/${encodeURIComponent(id)}/$value`;
+        if (own.has(content)) continue;
+        on("GET", content, () => (id === "attachment-one" ? new Response(OFFER_PDF, { status: 200, headers: { "content-type": "application/pdf" } }) : new Response(null, { status: 404 })));
+      }
+      return response;
+    });
+  };
+  return fake;
+}
+
 function harness(feeders: Record<string, unknown>[] = [graphFeeder()], start: Date = START): Harness {
   const stores = openStores(tempDir());
   open.push(stores);
@@ -105,12 +133,12 @@ function harness(feeders: Record<string, unknown>[] = [graphFeeder()], start: Da
   const clock = (): Date => now;
   const logs: string[] = [];
   const log = jsonLogger((line) => logs.push(line), clock);
-  const fake = fakeGraph();
+  const fake = withPdfContent(fakeGraph());
   let created = 0;
   fake.on("POST", "/subscriptions", () => json(subscriptionAnswer(`subscription-${String(++created)}`, new Date(now.getTime() + 10_080 * MINUTE))));
   const build = (list: Record<string, unknown>[], overrides: Record<string, unknown> = {}): FeederWorker => {
     const config = parseConfig({ ...validConfig(), ...overrides, feeders: list });
-    return feederWorker({ ops: stores.ops.db, scopes: stores.scopes, config, secrets: feederSecrets(config, { ...GRAPH_ENV, ...SECOND_ENV }), counters: new FeederCounters(clock, log), fetch: fake.fetch, now: clock, log });
+    return feederWorker({ ops: stores.ops.db, scopes: stores.scopes, config, secrets: feederSecrets(config, { ...GRAPH_ENV, ...SECOND_ENV }), counters: new FeederCounters(clock, log), fetch: fake.fetch, now: clock, release: undefined, log });
   };
   const jobs = (): Job[] => stores.ops.db.prepare("SELECT * FROM feeder_job ORDER BY seq").all() as Job[];
   const h: Harness = {
@@ -412,7 +440,7 @@ describe("a mail (§10.2, §10.3)", () => {
       ["angebot.pdf", "application/pdf", 2048, "graph:attachment-one"],
       ["logo.png", "image/png", 512, "graph:attachment-two"],
     ]);
-    expect(h.count("SELECT count(*) AS n FROM source_attachment WHERE text IS NOT NULL")).toBe(0);
+    expect(h.count("SELECT count(*) AS n FROM source_attachment WHERE text IS NOT NULL AND text_origin = 'text-layer'")).toBe(1);
     expect(h.watches()).toMatchObject([{ source_id: SOURCE, external_id: `${MAILBOX}/${MESSAGE_ID}`, step: 0, next_check: new Date(START.getTime() + 2 * HOUR).toISOString() }]);
     expect(h.job()).toMatchObject({ state: "stored", code: null, scope: "acme", source_id: SOURCE });
   });
@@ -548,6 +576,25 @@ describe("a mail (§10.2, §10.3)", () => {
   it("inline parts count although hasAttachments is false", async () => {
     const h = await storedMail({ hasAttachments: false });
     expect(h.version().attachments).toHaveLength(2);
+  });
+
+  it("stores the text layer of a PDF attachment as text-layer, and an image as a name (package sources)", async () => {
+    const h = await storedMail();
+    expect(h.version().attachments.map((a) => [a.filename, a.text_origin])).toEqual([["angebot.pdf", "text-layer"], ["logo.png", "none"]]);
+    expect(h.version().attachments[0]?.text).toContain("Werkhalle Nord");
+  });
+
+  it("stores the mail with the PDF as a name when its content cannot be fetched, and says why", async () => {
+    const h = await subscribed();
+    h.mail();
+    h.attachments();
+    h.fake.on("GET", `${mailPath()}/attachments/attachment-one/$value`, () => new Response("", { status: 503 }));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    await h.worker.tick();
+    expect(h.job().state).toBe("stored");
+    expect(h.version().attachments[0]?.text_origin).toBe("none");
+    const told = h.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line.event === "graph-attachment-no-text");
+    expect(told.map((line) => line.reason)).toEqual(["fetch-unreachable", "no-bytes"]);
   });
 });
 
@@ -1469,7 +1516,7 @@ describe("control characters and size on the feeder path (§6.1a)", () => {
     expect(h.logs.join("\n")).not.toContain("schwarzen");
     expect(h.dump()).not.toContain("schwarzen");
     const config = parseConfig(validConfig());
-    const filed = intake(db, proposal({ source: { kind: "mail", id: SOURCE, quote: "Bei den schwarzen Haken bitte immer", link: null }, speaker: null }), { channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now: h.at(), publicUrl: "https://groundnote.example.org", search: searchSettings(config), approval: config.approval, log: jsonLogger(() => undefined, () => h.at()) });
+    const filed = intake(db, proposal({ source: { kind: "mail", id: SOURCE, quote: "Bei den schwarzen Haken bitte immer", link: null }, speaker: null }), { channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now: h.at(), publicUrl: "https://groundnote.example.org", search: searchSettings(config), approval: config.approval, release: undefined, log: jsonLogger(() => undefined, () => h.at()) });
     expect(filed.ok).toBe(true);
   });
 
@@ -1610,7 +1657,7 @@ describe("an attachment that came later (§6.1, §13)", () => {
       publicUrl: "https://groundnote.example.org",
       search: searchSettings(config),
       approval: config.approval,
-      log: jsonLogger(() => undefined, () => h.at()),
+      release: undefined, log: jsonLogger(() => undefined, () => h.at()),
     });
     expect(filed.ok).toBe(true);
     const before = db.prepare("SELECT count(*) AS n FROM rule_source_check WHERE source_version = 2").get() as { n: number };

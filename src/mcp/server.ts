@@ -14,6 +14,9 @@ import { registerReadRule } from "./tools/read-rule.js";
 import { registerRuleRetract } from "./tools/rule-retract.js";
 import { registerScopes } from "./tools/scopes.js";
 import { registerSearchRules } from "./tools/search-rules.js";
+import { entityKnowledgeTool } from "./tools/entity-knowledge.js";
+import { openItemsTool } from "./tools/open-items.js";
+import { timelineTool } from "./tools/timeline.js";
 
 export const SERVER_NAME = "groundnote";
 
@@ -30,6 +33,9 @@ export function createMcpServer(ctx: ToolContext): McpServer {
   registerEntityRead(server, ctx);
   registerEntityWrite(server, ctx);
   registerLinkTools(server, ctx);
+  entityKnowledgeTool(ctx.memory.knowledge)(server, ctx);
+  timelineTool(ctx.memory.knowledge)(server, ctx);
+  openItemsTool(ctx.memory.knowledge)(server, ctx);
   registerPrompts(server);
   return server;
 }

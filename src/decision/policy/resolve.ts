@@ -18,6 +18,10 @@ const EXCEPTION_REASON: Readonly<Record<MandatoryException, Reason | null>> = {
   uncertain: "uncertain",
   access: "review",
   "large-subtree": null,
+  volume: "volume",
+  "quality-gate": "quality-gate",
+  "quote-support": "quote-support",
+  "one-off": "one-off",
 };
 
 export interface Resolution {

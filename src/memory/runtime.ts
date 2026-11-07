@@ -1,0 +1,388 @@
+import { performance } from "node:perf_hooks";
+import { jevAllowed } from "../config/memory/index.js";
+import type { Config } from "../config/file.js";
+import type { HandoffConnectorConfig, IngestConnectorConfig } from "../config/memory/connectors.js";
+import type { IngestConnector, LinkConnector } from "../contracts/connector.js";
+import type { RelationVerdict } from "../contracts/extraction.js";
+import type { EntryProposal, EntryReadPort, HandoffPort, KindRenderers, KnowledgeReadPort, QualityGatePort, RelationJudgePort, RelationRequest } from "../contracts/ports.js";
+import { paperlessClient, withPaperlessText } from "../attachments/paperless.js";
+import type { FeederSecrets } from "../config/feeders.js";
+import { clickupHandoff } from "../connectors/clickup/handoff.js";
+import { ingestRuntime } from "../connectors/runtime/ingest.js";
+import type { MemoryRunner, RunnerDeps } from "../connectors/runtime/runner.js";
+import type { SourceRequest } from "../domain/source-schemas.js";
+import { gmailRunner } from "../feeders/gmail/runner.js";
+import { imapRunner } from "../feeders/imap/runner.js";
+import { clickupLink } from "../connectors/clickup/link.js";
+import { hubspotLink } from "../connectors/hubspot/link.js";
+import { notionConnector } from "../connectors/notion/connector.js";
+import type { Db } from "../db/connection.js";
+import type { OpsStore } from "../db/ops-store.js";
+import type { ScopeStore } from "../db/scope-store.js";
+import type { IntakeContext } from "../decision/policy/intake.js";
+import { RULESET } from "../decision/policy/ruleset.js";
+import { parseRuleRef, ruleRef } from "../domain/ids.js";
+import { KindsProposalPort } from "../domain/kinds/proposal-port.js";
+import { KindsEntryReadPort } from "../domain/kinds/read-port.js";
+import { JevRelationJudge, type JevAsk as RelationAsk } from "../domain/kinds/relation-judge.js";
+import { kindRenderers } from "../domain/kinds/render.js";
+import { KindsEntryStatePort } from "../domain/kinds/state-port.js";
+import { searchSettings } from "../domain/rules.js";
+import { ExtractionListener } from "../extraction/listener.js";
+import type { PackEntry, PackEntrySource } from "../extraction/pack.js";
+import type { ExtractionSettings } from "../extraction/profile.js";
+import { ExtractionService } from "../extraction/service.js";
+import { QuoteSupportJudge, type SupportAsk } from "../extraction/support.js";
+import { HandoffService, type HandoffTarget } from "../handoff/service.js";
+import { IdentityService } from "../identity/service.js";
+import { KnowledgeService } from "../knowledge/service.js";
+import { liveFor } from "../knowledge/live.js";
+import type { Logger } from "../log.js";
+import { QualityGate } from "../quality/gate.js";
+import { ModelRunner } from "../extraction/runner.js";
+import { internalModel } from "./models.js";
+import { duplicateCandidates } from "../search/duplicates.js";
+import type { RerankStage } from "../search/rerank/stage-c.js";
+import { searchOutputOf, type SearchOutput } from "../search/search.js";
+import { askHeld, RelationSettler } from "../structure/policy/relation.js";
+import { releaseLinksAt } from "../structure/policy/adopt.js";
+import type { ReleaseLinks } from "../domain/release-links.js";
+import { applyAnswers } from "../care/care.js";
+
+/**
+ * The composition root of the memory phase (docs/memory.md §12, package 7): every port gets its real
+ * implementation here, once per instance. Routes, MCP tools, timers and the ops listener all take what
+ * they need from this one object, so a port is never built twice with different settings.
+ */
+
+/** The grant JEV usage of a background judge is booked on: the policy acts, no caller does. */
+export const SUPPORT_GRANT = "service:quote-support";
+export const RELATION_GRANT = "service:relation-judge";
+/** The grant a proposal of the extractor carries in intake. */
+export const EXTRACTION_GRANT = "service:extraction";
+/** The grant of a settle: the policy acts. */
+export const POLICY_GRANT = "service:policy";
+const RELATION_TIMEOUT_MS = 10_000;
+
+/** A fetch for an instance without network: tests and the eval harness, where nothing may leave. */
+export const NO_FETCH: typeof globalThis.fetch = () => Promise.reject(new Error("no network here"));
+
+/** The value of an environment variable named by the config (`token_env`, `webhook_secret_env`); undefined when unset. */
+export type ConnectorSecret = (name: string) => string | undefined;
+
+export interface MemoryDeps {
+  config: Config;
+  /** One entry per configured feeder; Paperless gives attachment text, Gmail and IMAP their runners. */
+  feederSecrets: FeederSecrets;
+  ops: OpsStore;
+  scopes: ScopeStore;
+  /** Stage c of the service: every JEV question goes through its caps and places. */
+  rerank: RerankStage | null;
+  secret: ConnectorSecret;
+  fetch: typeof globalThis.fetch;
+  now: () => Date;
+  log: Logger;
+}
+
+export interface MemoryRuntime {
+  gate: QualityGatePort;
+  proposals: KindsProposalPort;
+  identity: IdentityService;
+  entries: EntryReadPort;
+  state: KindsEntryStatePort;
+  knowledge: KnowledgeReadPort;
+  handoff: HandoffPort;
+  extraction: ExtractionService;
+  listener: ExtractionListener;
+  relations: { judge: RelationJudgePort; settler: RelationSettler };
+  renderers: KindRenderers;
+  searchOutput: SearchOutput;
+  /** Notion ingest connectors by id, for the webhook route and the runner. */
+  notionConnectors: ReadonlyMap<string, IngestConnector>;
+  /** The variables the config names for connectors (`token_env`, `webhook_secret_env`), read once at start. */
+  connectorEnv: Readonly<Record<string, string | undefined>>;
+  fetch: typeof globalThis.fetch;
+  /** Text of attachments that name a Paperless document (docs/memory.md §12, decision 4). */
+  attachmentText: ((request: SourceRequest, caller: { grant: string }) => Promise<SourceRequest>) | undefined;
+  /** The runners of package `sources`: Gmail, IMAP and every ingest connector, ticked by `main.ts`. */
+  runners: readonly MemoryRunner[];
+  extractionSettings: ExtractionSettings;
+  /** `jev_uses` of the scope holds `support`: a proposal waits for the judge before the policy decides. */
+  supportOn(scope: string): boolean;
+  /** `releaseLinksAt` for an adoption without a person (intake, source refresh, settle), D309. */
+  release: ReleaseLinks;
+  /** The intake context of an agent surface, with the gate and `release`; `hold` comes from {@link MemoryRuntime.supportOn}. */
+  gated<C extends object>(context: C): C & { gate: QualityGatePort; release: ReleaseLinks };
+  /**
+   * After a commit that may have held something: the scope's waiting proposals are settled, its held links
+   * judged and settled, and questions whose answer a confirmed link names are closed. One pass per scope at
+   * a time; a second kick while one runs waits for it and runs again.
+   */
+  kick(scope: string): Promise<void>;
+  /** {@link MemoryRuntime.kick} for every configured scope, then one pass of every runner; `main.ts` calls it on its timer. */
+  tick(): Promise<void>;
+}
+
+function supportAsk(rerank: RerankStage | null, log: Logger): SupportAsk {
+  return {
+    async ask(input) {
+      if (rerank === null) return { ok: false, reason: "failed" };
+      const metered = await rerank.ask(input.scope, SUPPORT_GRANT, {
+        question: input.question,
+        criteria: input.criteria,
+        state: { source: input.state },
+        items: [{ statement: input.item }],
+        deadline: input.deadline,
+        signal: input.signal,
+      });
+      if (metered.state === "stopped") return { ok: false, reason: metered.outcome.state === "budget" ? "budget" : "failed" };
+      if (!metered.result.ok) {
+        log.warn("quote-support-ask-failed", { scope: input.scope, reason: metered.result.reason });
+        return { ok: false, reason: "failed" };
+      }
+      const [score] = metered.result.scores;
+      return score === undefined ? { ok: false, reason: "failed" } : { ok: true, score };
+    },
+  };
+}
+
+/** The relation judge's `ask` names no scope, so it is bound to one per request. */
+function relationAsk(rerank: RerankStage | null, scope: string): RelationAsk {
+  return {
+    async ask(input) {
+      if (rerank === null) return { ok: false, reason: "invalid" };
+      const metered = await rerank.ask(scope, RELATION_GRANT, {
+        question: input.question,
+        criteria: { true: input.criteria, false: "The relation does not hold." },
+        state: input.state,
+        items: input.items.map((type) => ({ link_type: type })),
+        deadline: input.deadline,
+        signal: input.signal,
+      });
+      if (metered.state === "stopped") return { ok: false, reason: metered.outcome.state === "budget" ? "budget" : "network" };
+      if (!metered.result.ok) return { ok: false, reason: metered.result.reason === "timeout" ? "timeout" : "http" };
+      return { ok: true, scores: metered.result.scores };
+    },
+  };
+}
+
+/** `JevRelationJudge` per request, with an `ask` bound to the request's scope and its caps. */
+class ScopedRelationJudge implements RelationJudgePort {
+  constructor(private readonly deps: { rerank: RerankStage | null; relationOn: (scope: string) => boolean }) {}
+
+  judge(request: RelationRequest): Promise<RelationVerdict> {
+    const judge = new JevRelationJudge({ jev: relationAsk(this.deps.rerank, request.scope), relationOn: this.deps.relationOn, now: () => performance.now(), timeoutMs: RELATION_TIMEOUT_MS });
+    return judge.judge(request);
+  }
+}
+
+export function linksOf(config: Config): (scope: string) => ReadonlyMap<string, LinkConnector> {
+  const byScope = new Map<string, Map<string, LinkConnector>>();
+  for (const connector of config.connectors) {
+    if (connector.kind !== "link") continue;
+    const links = byScope.get(connector.scope) ?? new Map<string, LinkConnector>();
+    links.set(connector.system, connector.system === "hubspot" ? hubspotLink(connector) : clickupLink(connector));
+    byScope.set(connector.scope, links);
+  }
+  return (scope) => byScope.get(scope) ?? new Map();
+}
+
+function handoffTargets(config: Config, deps: Pick<MemoryDeps, "secret" | "fetch" | "now">): (scope: string) => HandoffTarget | null {
+  const targets = new Map<string, HandoffTarget>();
+  for (const connector of config.connectors) {
+    if (connector.kind !== "handoff") continue;
+    const target: HandoffConnectorConfig = connector;
+    const token = deps.secret(target.token_env);
+    targets.set(target.scope, {
+      id: target.id,
+      system: target.system,
+      connector: clickupHandoff(target, { fetch: deps.fetch, now: deps.now, ...(token === undefined ? {} : { token }) }, config.zone),
+      statusMap: target.status_map,
+    });
+  }
+  return (scope) => targets.get(scope) ?? null;
+}
+
+function notionConnectors(config: Config, deps: Pick<MemoryDeps, "secret" | "fetch" | "now">): Map<string, { config: IngestConnectorConfig; connector: IngestConnector }> {
+  const connectors = new Map<string, { config: IngestConnectorConfig; connector: IngestConnector }>();
+  for (const connector of config.connectors) {
+    if (connector.kind !== "ingest") continue;
+    const token = deps.secret(connector.token_env);
+    const webhookSecret = connector.webhook_secret_env === undefined ? undefined : deps.secret(connector.webhook_secret_env);
+    connectors.set(connector.id, {
+      config: connector,
+      connector: notionConnector(connector, { fetch: deps.fetch, now: deps.now, ...(token === undefined ? {} : { token }) }, { webhookSecret }),
+    });
+  }
+  return connectors;
+}
+
+interface PackRow {
+  rule_id: string;
+  version: number;
+  kind: PackEntry["kind"];
+  statement: string;
+  said_at: string;
+}
+
+/** Stage a of the scope for the candidates, the store for the entries citing a source; no search is logged. */
+function packEntries(scopes: ScopeStore, config: Config, now: () => Date): PackEntrySource {
+  const settings = searchSettings(config);
+  const entry = (row: PackRow): PackEntry => ({ ref: ruleRef(row.rule_id, row.version), kind: row.kind, statement: row.statement, said_at: row.said_at });
+  return {
+    candidates(scope, text, limit) {
+      const db = scopes.open(scope);
+      const found = duplicateCandidates(db, { statement: text, keywords: [] }, [], settings, now(), limit);
+      return Promise.resolve(found.map(({ row }) => entry(row)));
+    },
+    ofSource(scope, sourceId) {
+      const db = scopes.open(scope);
+      const rows = db
+        .prepare(
+          `SELECT c.rule_id, c.version, c.kind, c.statement, c.said_at FROM current_version c
+            WHERE c.source_id = ? AND c.status IN ('proposed','confirmed')
+              AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'rule/' || c.rule_id)
+            ORDER BY c.said_at, c.rule_id`,
+        )
+        .all(sourceId) as PackRow[];
+      return Promise.resolve(rows.map(entry));
+    },
+  };
+}
+
+/** Every variable the connectors name, so routes never read the environment themselves. */
+function connectorEnvOf(config: Config, secret: ConnectorSecret): Record<string, string | undefined> {
+  const names = config.connectors.flatMap((c) => [..."token_env" in c ? [c.token_env] : [], ..."webhook_secret_env" in c && c.webhook_secret_env !== undefined ? [c.webhook_secret_env] : []]);
+  return Object.fromEntries(names.map((name) => [name, secret(name)]));
+}
+
+function paperlessText(deps: MemoryDeps): MemoryRuntime["attachmentText"] {
+  const feeder = deps.config.feeders.find((f) => f.kind === "paperless");
+  const secrets = feeder === undefined ? undefined : deps.feederSecrets.get(feeder.id);
+  if (feeder?.kind !== "paperless" || secrets?.kind !== "paperless") return undefined;
+  const client = paperlessClient(feeder, secrets, deps.fetch);
+  const served = { scopes: new Set(feeder.scopes), grants: new Set(feeder.grants) };
+  return (request, caller) =>
+    withPaperlessText(request, caller, served, client, (miss) => {
+      deps.log.warn("paperless-text-missed", { feeder: feeder.id, scope: request.scope, code: miss });
+    });
+}
+
+function runnersOf(deps: MemoryDeps, notion: ReadonlyMap<string, { config: IngestConnectorConfig; connector: IngestConnector }>, listener: ExtractionListener, release: ReleaseLinks): MemoryRunner[] {
+  const runnerDeps: RunnerDeps = { ops: deps.ops.db, scopes: deps.scopes, config: deps.config, fetch: deps.fetch, now: deps.now, log: deps.log, listener, release };
+  const runners: MemoryRunner[] = [];
+  for (const feeder of deps.config.feeders) {
+    const secrets = deps.feederSecrets.get(feeder.id);
+    if (feeder.kind === "gmail" && secrets?.kind === "gmail") runners.push(gmailRunner(feeder, secrets, runnerDeps));
+    if (feeder.kind === "imap" && secrets?.kind === "imap") runners.push(imapRunner(feeder, secrets, runnerDeps));
+  }
+  for (const { config, connector } of notion.values()) runners.push(ingestRuntime(config, connector, runnerDeps));
+  return runners;
+}
+
+/** Jobs the internal runner claims per memory tick; one tick runs a minute apart and never overlaps. */
+const INTERNAL_JOBS_PER_TICK = 2;
+
+export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
+  const { config, scopes, now, log } = deps;
+  const open = (scope: string): Db => scopes.open(scope);
+  const gate = new QualityGate(deps.ops.db);
+  const search = searchSettings(config);
+  const supportOn = (scope: string): boolean => jevAllowed(config.memory, scope, "support");
+  const judge = new QuoteSupportJudge({ memory: config.memory, ask: supportAsk(deps.rerank, log), log, now: () => performance.now() });
+  const release: ReleaseLinks = (db, ref, at) => {
+    const scope = parseRuleRef(ref)?.scope;
+    if (scope !== undefined) releaseLinksAt(db, { approval: config.approval, scope, now: at, zone: config.zone, log }, ref);
+  };
+  const context = (grantId: string, canRead: boolean): IntakeContext => ({
+    channel: "mcp",
+    grantId,
+    rights: canRead ? ["read", "propose"] : ["propose"],
+    now: now(),
+    publicUrl: config.public_url,
+    search,
+    approval: config.approval,
+    log,
+    release,
+  });
+  const proposals = new KindsProposalPort({
+    open,
+    context: (proposal: EntryProposal) =>
+      proposal.origin.by === "agent" ? context(proposal.origin.grant, proposal.origin.can_read) : context(EXTRACTION_GRANT, true),
+    settleContext: () => context(POLICY_GRANT, true),
+    judge,
+    supportOn,
+    gate,
+  });
+  const identity = new IdentityService({ open, graph: config.graph, identity: config.memory.identity, approval: config.approval, zone: config.zone, publicUrl: config.public_url, now, log });
+  const entries = new KindsEntryReadPort({ open, now, kinds: config.memory.kinds, recheckAfterDays: config.recheck_after_days });
+  const state = new KindsEntryStatePort({ open, now, lexical: search.lexical });
+  const links = linksOf(config);
+  const knowledge = new KnowledgeService({ entries, identity, links, scopes: { open }, config, now });
+  const handoff = new HandoffService({ scopes: { open }, entries, state, target: handoffTargets(config, { secret: deps.secret, fetch: deps.fetch, now }), now });
+  const extractionSettings: ExtractionSettings = { memory: config.memory, scopes: config.scopes, zone: config.zone, connectors: config.connectors, ruleset: RULESET };
+  const extraction = new ExtractionService({ settings: extractionSettings, scopes: { open }, identity, proposals, entries: packEntries(scopes, config, now), log, now });
+  const listener = new ExtractionListener(extractionSettings, now);
+  const connectorEnv = connectorEnvOf(config, deps.secret);
+  const notion = notionConnectors(config, { secret: (name) => connectorEnv[name], fetch: deps.fetch, now });
+  const relationDeps = { open, approval: config.approval, zone: config.zone, now, log, isWaiting: (ref: string) => proposals.isWaiting(ref), gate };
+  const settler = new RelationSettler(relationDeps);
+  const relationJudge = new ScopedRelationJudge({ rerank: deps.rerank, relationOn: (scope) => jevAllowed(config.memory, scope, "relation") });
+  const passes = new Map<string, Promise<void>>();
+  const pass = async (scope: string): Promise<void> => {
+    if (!scopes.exists(scope)) return;
+    await proposals.settleWaiting(scope);
+    await askHeld(scope, relationDeps, relationJudge, settler);
+    await applyAnswers(open(scope), scope, state);
+  };
+  const kick = (scope: string): Promise<void> => {
+    const previous = passes.get(scope) ?? Promise.resolve();
+    const next = previous.then(() => pass(scope)).catch((error: unknown) => {
+      log.error("memory-pass-failed", { scope, name: error instanceof Error ? error.name : typeof error });
+    });
+    passes.set(scope, next);
+    return next;
+  };
+  const runners = runnersOf(deps, notion, listener, release);
+  const model = internalModel({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
+  // D355: only `runner: internal` with key and price runs in the service; the subscription runner stays outside.
+  const internal = model === null ? null : new ModelRunner({ jobs: extraction, model, scopes: config.scopes.map((s) => s.name), name: "internal", log });
+  const tick = async (): Promise<void> => {
+    for (const scope of config.scopes.map((s) => s.name)) await kick(scope);
+    if (internal !== null) {
+      await internal.tick(INTERNAL_JOBS_PER_TICK).catch((error: unknown) => {
+        log.error("memory-runner-failed", { owner: "extraction-internal", name: error instanceof Error ? error.name : typeof error });
+      });
+    }
+    for (const runner of runners) {
+      await runner.tick().catch((error: unknown) => {
+        log.error("memory-runner-failed", { owner: runner.owner, name: error instanceof Error ? error.name : typeof error });
+      });
+    }
+  };
+  return {
+    gate,
+    proposals,
+    identity,
+    entries,
+    state,
+    knowledge,
+    handoff,
+    extraction,
+    listener,
+    relations: { judge: relationJudge, settler },
+    renderers: kindRenderers(),
+    searchOutput: searchOutputOf(config, (scope, refs) => liveFor({ identity, links }, scope, refs)),
+    notionConnectors: new Map([...notion].map(([id, entry]) => [id, entry.connector])),
+    connectorEnv,
+    fetch: deps.fetch,
+    attachmentText: paperlessText(deps),
+    runners,
+    kick,
+    tick,
+    extractionSettings,
+    supportOn,
+    gated: <C extends object>(intake: C): C & { gate: QualityGatePort; release: ReleaseLinks } => ({ ...intake, gate, release }),
+    release,
+  };
+}

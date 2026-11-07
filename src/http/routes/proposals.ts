@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { scopeOfRuleId } from "../../domain/ids.js";
-import { intake, SECRET_DETECTED_MESSAGE, type IntakeResult } from "../../decision/policy/intake.js";
+import { SECRET_DETECTED_MESSAGE, type IntakeResult } from "../../decision/policy/intake.js";
 import { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { unknownRelationKind } from "../../domain/relation-kinds.js";
 import { listProposals } from "../../domain/proposals.js";
+import { intakeForSurface } from "../../domain/kinds/proposal-port.js";
 import { searchSettings } from "../../domain/rules.js";
 import { ScopeName } from "../../domain/schemas.js";
 import { callerOf, type App, type RouteDeps } from "../app.js";
@@ -43,17 +44,23 @@ export function registerProposals(app: App, deps: RouteDeps): void {
     }
     const at = deps.now();
     const result = db.transaction(() => {
-      const outcome = intake(db, request, {
-        channel: "api",
-        grantId: caller.grant.id,
-        rights: caller.grant.rights,
-        now: at,
-        publicUrl: deps.config.public_url,
-        search: searchSettings(deps.config),
-        approval: deps.config.approval,
-        log: deps.log,
-        onQuoteNotFound: () => deps.quoteRefusals.take(caller.grant.id),
-      });
+      const outcome = intakeForSurface(
+        db,
+        request,
+        deps.memory.gated({
+          channel: "api",
+          grantId: caller.grant.id,
+          rights: caller.grant.rights,
+          now: at,
+          publicUrl: deps.config.public_url,
+          search: searchSettings(deps.config),
+          approval: deps.config.approval,
+          log: deps.log,
+          onQuoteNotFound: () => deps.quoteRefusals.take(caller.grant.id),
+          hold: deps.memory.supportOn(request.scope),
+        }),
+        caller.grant.rights.includes("read"),
+      );
       logAccess([db], {
         caller,
         operation: "propose",
@@ -69,6 +76,8 @@ export function registerProposals(app: App, deps: RouteDeps): void {
       throw refusalError(result);
     }
     deps.scopes.recordWrite(request.scope);
+    // After the commit: a held proposal is judged now, never before the answer (D133).
+    void deps.memory.kick(request.scope);
     return c.json(result.created, 201);
   });
 

@@ -1,0 +1,111 @@
+{
+  "valid": [
+    {
+      "name": "supported",
+      "value": {
+        "support": "supported",
+        "confidence": 0.9
+      }
+    },
+    {
+      "name": "partial",
+      "value": {
+        "support": "partial",
+        "confidence": 0.5
+      }
+    },
+    {
+      "name": "unsupported",
+      "value": {
+        "support": "unsupported",
+        "confidence": 1
+      }
+    },
+    {
+      "name": "not-judged-off",
+      "value": {
+        "support": "not-judged",
+        "reason": "off"
+      }
+    },
+    {
+      "name": "not-judged-attachment",
+      "value": {
+        "support": "not-judged",
+        "reason": "attachment"
+      }
+    },
+    {
+      "name": "not-judged-failed",
+      "value": {
+        "support": "not-judged",
+        "reason": "failed"
+      }
+    },
+    {
+      "name": "not-judged-budget",
+      "value": {
+        "support": "not-judged",
+        "reason": "budget"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown-support",
+      "issue": "support",
+      "value": {
+        "support": "confirmed",
+        "confidence": 1
+      }
+    },
+    {
+      "name": "confidence-above-one",
+      "issue": "confidence",
+      "value": {
+        "support": "supported",
+        "confidence": 1.1
+      }
+    },
+    {
+      "name": "negative-confidence",
+      "issue": "confidence",
+      "value": {
+        "support": "partial",
+        "confidence": -0.1
+      }
+    },
+    {
+      "name": "without-confidence",
+      "issue": "confidence",
+      "value": {
+        "support": "unsupported"
+      }
+    },
+    {
+      "name": "not-judged-with-confidence",
+      "issue": "confidence",
+      "value": {
+        "support": "not-judged",
+        "reason": "off",
+        "confidence": 0.5
+      }
+    },
+    {
+      "name": "unknown-reason",
+      "issue": "reason",
+      "value": {
+        "support": "not-judged",
+        "reason": "bored"
+      }
+    },
+    {
+      "name": "reason-agent-is-gone",
+      "value": {
+        "support": "not-judged",
+        "reason": "agent"
+      },
+      "issue": "reason"
+    }
+  ]
+}

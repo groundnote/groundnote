@@ -1,0 +1,125 @@
+{
+  "valid": [
+    {
+      "name": "merge",
+      "value": {
+        "from": "entity/acme-e0002",
+        "into": "entity/acme-e0001",
+        "by": "person:anna@example.org",
+        "at": "2026-03-12T09:00:00.000Z",
+        "reason": "Dieselbe Person unter zwei Adressen.",
+        "moved": {
+          "identifiers": [
+            "email:anna@example.org"
+          ],
+          "links": [
+            "link/acme-0001"
+          ]
+        }
+      }
+    },
+    {
+      "name": "merge-without-moves",
+      "value": {
+        "from": "entity/acme-e0002",
+        "into": "entity/acme-e0001",
+        "by": "person:anna@example.org",
+        "at": "2026-03-12T09:00:00.000Z",
+        "reason": "Dieselbe Person unter zwei Adressen.",
+        "moved": {
+          "identifiers": [],
+          "links": []
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "into-itself",
+      "issue": "into",
+      "value": {
+        "from": "entity/acme-e0002",
+        "into": "entity/acme-e0002",
+        "by": "person:anna@example.org",
+        "at": "2026-03-12T09:00:00.000Z",
+        "reason": "Dieselbe Person unter zwei Adressen.",
+        "moved": {
+          "identifiers": [
+            "email:anna@example.org"
+          ],
+          "links": [
+            "link/acme-0001"
+          ]
+        }
+      }
+    },
+    {
+      "name": "missing-moved",
+      "issue": "moved",
+      "value": {
+        "from": "entity/acme-e0002",
+        "into": "entity/acme-e0001",
+        "by": "person:anna@example.org",
+        "at": "2026-03-12T09:00:00.000Z",
+        "reason": "Dieselbe Person unter zwei Adressen."
+      }
+    },
+    {
+      "name": "missing-reason",
+      "issue": "reason",
+      "value": {
+        "from": "entity/acme-e0002",
+        "into": "entity/acme-e0001",
+        "by": "person:anna@example.org",
+        "at": "2026-03-12T09:00:00.000Z",
+        "moved": {
+          "identifiers": [
+            "email:anna@example.org"
+          ],
+          "links": [
+            "link/acme-0001"
+          ]
+        }
+      }
+    },
+    {
+      "name": "moved-with-foreign-key",
+      "issue": "rules",
+      "value": {
+        "from": "entity/acme-e0002",
+        "into": "entity/acme-e0001",
+        "by": "person:anna@example.org",
+        "at": "2026-03-12T09:00:00.000Z",
+        "reason": "Dieselbe Person unter zwei Adressen.",
+        "moved": {
+          "identifiers": [
+            "email:anna@example.org"
+          ],
+          "links": [
+            "link/acme-0001"
+          ],
+          "rules": []
+        }
+      }
+    },
+    {
+      "name": "local-time",
+      "issue": "at",
+      "value": {
+        "from": "entity/acme-e0002",
+        "into": "entity/acme-e0001",
+        "by": "person:anna@example.org",
+        "at": "2026-03-12T09:00:00",
+        "reason": "Dieselbe Person unter zwei Adressen.",
+        "moved": {
+          "identifiers": [
+            "email:anna@example.org"
+          ],
+          "links": [
+            "link/acme-0001"
+          ]
+        }
+      }
+    }
+  ]
+}

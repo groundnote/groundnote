@@ -142,7 +142,8 @@ export function findCandidates(db: Db, key: string, options: FindOptions = {}): 
   );
   for (const fts of recall(db, key).values()) {
     const row = load.get(fts.seq) as EntityRow | undefined;
-    if (row === undefined || row.status === "archived") continue;
+    // A merged entity is archived, and its names still find what stands for it now (docs/memory.md §4).
+    if (row === undefined || (row.status === "archived" && !merges.has(row.id))) continue;
     if (options.type !== undefined && row.type !== options.type) continue;
     let top = scoreFor(key, fts.name, false, row.type);
     for (const alias of fts.aliases === "" ? [] : fts.aliases.split(ALIAS_SEPARATOR)) {

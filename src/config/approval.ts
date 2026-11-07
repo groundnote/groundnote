@@ -19,6 +19,13 @@ export const MANDATORY_EXCEPTIONS = [
   "uncertain",
   "access",
   "large-subtree",
+  // docs/memory.md §11 and "Quote support": more than MAX_ENTRIES_PER_SOURCE from one source, a red
+  // nightly metric of the kind or a hard one of the scope, a quote the judge did not find carrying.
+  "volume",
+  "quality-gate",
+  "quote-support",
+  // Practice test 2, Q6: a near time anchor in a rule or note, an arrangement for once (ruleset r11).
+  "one-off",
 ] as const;
 export type MandatoryException = (typeof MANDATORY_EXCEPTIONS)[number];
 
@@ -36,6 +43,14 @@ export const STRUCTURE_EXCEPTIONS = [
   "secret",
 ] as const;
 export type StructureException = (typeof STRUCTURE_EXCEPTIONS)[number];
+
+/**
+ * Guardrail of a link (docs/memory.md, "Edges"): an end that is a proposed or waiting entry or an
+ * unconfirmed entity, the counterpart of `parent-unconfirmed`. Package identity raises it in
+ * `classifyLink`; the integration joins it to `STRUCTURE_EXCEPTIONS`.
+ */
+export const LINK_END_EXCEPTIONS = ["end-unconfirmed"] as const;
+export type LinkEndException = (typeof LINK_END_EXCEPTIONS)[number];
 
 /** Without an `approval` block a large move is no smaller (D147). */
 export const DEFAULT_SUBTREE_MAX_NODES = 25;
@@ -84,7 +99,7 @@ export const ApprovalConfig = z
 export type ApprovalConfig = z.infer<typeof ApprovalConfig>;
 
 const SENSITIVE: ReadonlySet<string> = new Set(SENSITIVE_CLASSES);
-const MANDATORY: ReadonlySet<string> = new Set([...MANDATORY_EXCEPTIONS, ...STRUCTURE_EXCEPTIONS]);
+const MANDATORY: ReadonlySet<string> = new Set([...MANDATORY_EXCEPTIONS, ...STRUCTURE_EXCEPTIONS, ...LINK_END_EXCEPTIONS]);
 
 /** The validator rows of §3; runs as `superRefine` on the whole config so it sees `scopes`. */
 export function checkApproval(

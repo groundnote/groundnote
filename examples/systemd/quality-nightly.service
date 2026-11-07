@@ -1,0 +1,23 @@
+# Nightly quality run of Groundnote (docs/memory.md §10): the eval set of every scope against a copy
+# of its scope file. A red metric holds auto-adoption of that kind until a run is green again; a red
+# hard metric holds it for every kind. Started by quality-nightly.timer.
+#
+# The eval set stays with the operator, mode 700, never in a repository:
+#   /var/lib/groundnote/eval/<scope>/{search,capture,resolution,page,open}.json
+# /etc/groundnote/ops.env (root:root, 0600) holds GROUNDNOTE_DATA_DIR, GROUNDNOTE_CONFIG and
+# GROUNDNOTE_OPS_TOKEN as for the backup chain; this unit adds the eval directory.
+#
+# The JSON report on stdout holds numbers and metric names only, never a case or a statement.
+# Exit 1 when any scope is not green, so a red night shows in systemctl --failed.
+
+[Unit]
+Description=Groundnote nightly quality run
+After=groundnote.service groundnote-nightly.service
+
+[Service]
+Type=oneshot
+User=groundnote
+UMask=0077
+EnvironmentFile=/etc/groundnote/ops.env
+Environment=GROUNDNOTE_EVAL_DIR=/var/lib/groundnote/eval
+ExecStart=/usr/local/bin/groundnote eval run --json

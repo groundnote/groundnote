@@ -3,7 +3,10 @@ import type { Db } from "../db/connection.js";
 const ENTITY_LINK = /^entity\/(.+)$/;
 const MAX_HOPS = 20;
 
-/** Both ends of every entity `same_as` a person confirmed (architecture §15.4a, D137). */
+/**
+ * Both ends of every entity `same_as` a person confirmed (architecture §15.4a, D137), then every merge of
+ * docs/memory.md §4 that no split reversed.
+ */
 function confirmedPairs(db: Db): [string, string][] {
   const rows = db
     .prepare(
@@ -11,14 +14,18 @@ function confirmedPairs(db: Db): [string, string][] {
         WHERE l.type = 'same_as' AND l.valid_to IS NULL AND l.from_ref LIKE 'entity/%' AND l.to_ref LIKE 'entity/%'`,
     )
     .all() as { from_ref: string; to_ref: string }[];
-  return rows.flatMap((row) => {
+  const linked = rows.flatMap((row) => {
     const from = ENTITY_LINK.exec(row.from_ref)?.[1];
     const to = ENTITY_LINK.exec(row.to_ref)?.[1];
     return from === undefined || to === undefined ? [] : [[from, to] as [string, string]];
   });
+  const recorded = db
+    .prepare("SELECT m.from_id, m.into_id FROM entity_merge m WHERE NOT EXISTS (SELECT 1 FROM entity_split s WHERE s.merge_id = m.id) ORDER BY m.seq")
+    .all() as { from_id: string; into_id: string }[];
+  return [...linked, ...recorded.map((row) => [row.from_id, row.into_id] as [string, string])];
 }
 
-/** `to_ref` of every confirmed `same_as`; of two from one entity the later row wins. */
+/** `to_ref` of every confirmed `same_as` and open merge; later pairs win, so a recorded merge wins over a `same_as`. */
 function confirmedMerges(db: Db): Map<string, string> {
   return new Map(confirmedPairs(db));
 }

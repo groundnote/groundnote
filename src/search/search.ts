@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
+import type { Config } from "../config/file.js";
 import type { Db } from "../db/connection.js";
 import { ruleRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
@@ -8,11 +9,14 @@ import { buildBundle, type HeadHit } from "./bundle.js";
 import { hasRelation, resolveHead, targetDay, type Visibility } from "./filter.js";
 import { linkedEntities, selfAndAncestors, type GraphView } from "./graph-links.js";
 import type { LexicalOptions } from "./lexical/options.js";
+import { notConnected } from "../knowledge/connected.js";
+import { coverageOf, type RelevanceThresholds } from "../knowledge/coverage.js";
+import type { Channel as ConnectedChannel, LiveEntry } from "../contracts/output.js";
 import type { Logger } from "../log.js";
 import { currentVersionsNotRejected, type VersionRow } from "./rows.js";
 import type { Abstained, Bundle, SearchRequest, SearchResponse, StageState } from "./schemas.js";
 import { rrf } from "./fusion.js";
-import { RERANK_CANDIDATES } from "./rerank/stage-c.js";
+import { COVERAGE_CANDIDATES, RERANK_CANDIDATES } from "./rerank/stage-c.js";
 import { SEMANTIC_DEADLINE_MS } from "./semantic/stage-b.js";
 import { errorFields, STAGE_OFF, type Candidate, type SearchStage, type StageOutcome, type StageQuery, type StageRequest } from "./stage.js";
 import { rankA, runStageA, type StageAHit, type StageAResult } from "./stage-a.js";
@@ -42,6 +46,8 @@ export interface ScopeOpener {
 /** Stage c also names its time limit (`reranker.timeout_ms`), from which `search()` sets its deadline. */
 export interface RerankSearchStage extends SearchStage {
   readonly timeoutMs: number;
+  /** The coverage verdict over the kept heads of one scope; null when none was given. */
+  cover?(input: { query: StageQuery; grantId: string; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null>;
 }
 
 export interface SearchStages {
@@ -50,6 +56,28 @@ export interface SearchStages {
 }
 
 export const NO_STAGES: SearchStages = Object.freeze({ b: null, c: null });
+
+/** What an answer says beyond its bundles (docs/memory.md §9). */
+export interface SearchOutput {
+  thresholds: RelevanceThresholds;
+  notConnected(scopes: readonly string[]): ConnectedChannel[];
+  live(scope: string, entities: readonly string[]): Promise<LiveEntry[]>;
+}
+
+/** Only for a caller with no config of its own, the eval harness: no channel and no live hint is claimed. */
+const NO_OUTPUT: SearchOutput = {
+  thresholds: { relevance_conversation: 0.3, relevance_proactive: 0.5 },
+  notConnected: () => [],
+  live: () => Promise.resolve([]),
+};
+
+/**
+ * The output of a configured instance: thresholds from `memory.output`, the channels the config does not
+ * read. Live hints need the identity and link ports, which only the integration holds; without them none is claimed.
+ */
+export function searchOutputOf(config: Pick<Config, "feeders" | "connectors" | "memory">, live: SearchOutput["live"] = () => Promise.resolve([])): SearchOutput {
+  return { thresholds: config.memory.output, notConnected: (scopes) => notConnected(config, scopes), live };
+}
 
 export interface SearchDeps {
   scopes: ScopeOpener;
@@ -61,6 +89,7 @@ export interface SearchDeps {
   monotonic?: () => number;
   /** Errors of stages b and c that end in `failed: internal error` (class and code only). */
   log: Logger;
+  output?: SearchOutput;
 }
 
 export type Channel = "mcp" | "api" | "approval" | "proactive" | "task";
@@ -145,6 +174,7 @@ function scopeCandidates(db: Db, hits: readonly PoolHit[], request: SearchReques
   for (const { hit, lexical, cosine, rrf: fused } of hits) {
     const head = resolveHead(db, hit.row, visibility);
     if (head === null) continue;
+    if (request.kinds !== undefined && !request.kinds.includes(head.kind)) continue;
     if (request.relation !== undefined && !hasRelation(head, request.relation)) continue;
     if (wanted !== null && !linkedEntities(db, head.rule_id, view).some((e) => wanted.has(e.id))) continue;
     const seen = best.get(head.rule_id);
@@ -191,20 +221,26 @@ function stageQuery(request: SearchRequest, channel: Channel): StageQuery {
  * `min_coverage` does not), then the proposal heads it never saw in a+b order as a+b would keep them;
  * otherwise `min_coverage` (only when > 0). Then top `limit`.
  */
-function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[] | null, limit: number, minCoverage: number): HeadHit[] {
+/**
+ * The heads of one scope. `keepWeak`: stage c ran on this scope and put every head below its
+ * threshold, and the search serves a message; the best a+b head then stays, marked weak (Q10).
+ */
+function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[] | null, limit: number, minCoverage: number, keepWeak: boolean): HeadHit[] {
   const bySeq = new Map(candidates.map((c) => [c.row.seq, c]));
   const covered = (c: Merged): boolean => minCoverage === 0 || (c.coverage ?? 0) >= minCoverage;
-  const kept: { merged: Merged; reranker: number | null }[] =
+  const best = keepWeak ? candidates.find((c) => rerankable(c) && covered(c)) : undefined;
+  const kept: { merged: Merged; reranker: number | null; weak?: true }[] =
     reranked === null
       ? candidates.filter(covered).map((merged) => ({ merged, reranker: null }))
       : [
+          ...(best === undefined ? [] : [{ merged: best, reranker: null, weak: true as const }]),
           ...reranked.flatMap((r) => {
             const merged = bySeq.get(r.seq);
             return merged === undefined ? [] : [{ merged, reranker: r.score }];
           }),
           ...candidates.filter((c) => !rerankable(c) && covered(c)).map((merged) => ({ merged, reranker: null })),
         ];
-  return kept.slice(0, limit).map(({ merged: c, reranker }) => ({
+  return kept.slice(0, limit).map(({ merged: c, reranker, weak }) => ({
     row: c.row,
     rankA: c.score === null ? null : rankA(c.score),
     rankB: c.rankB === null ? null : round(c.rankB, 4),
@@ -213,6 +249,7 @@ function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[
     foundVia: [...c.foundVia].sort(),
     coverage: c.coverage,
     matchedTerms: c.matchedTerms,
+    ...(weak === undefined ? {} : { weak }),
   }));
 }
 
@@ -352,6 +389,35 @@ async function runStageC(
   }
 }
 
+/**
+ * The coverage verdict (J1) per scope where stage c kept heads, after stage c so it reads what the answer
+ * keeps, with a time limit of its own. Several scopes: the best verdict, as any of them can answer.
+ * Absent on a failure, which leaves the score's claim as it is.
+ */
+async function coverageVerdict(deps: SearchDeps, monotonic: () => number, request: SearchRequest, caller: SearchCaller, kept: readonly { scope: string; db: Db; candidates: readonly Candidate[] }[]): Promise<number | null> {
+  const stageC = deps.stages.c;
+  if (stageC?.cover === undefined) return null;
+  const query = stageQuery(request, caller.channel);
+  const controller = new AbortController();
+  const deadline = monotonic() + stageC.timeoutMs;
+  try {
+    const verdicts = await Promise.all(
+      kept.map(async ({ scope, db, candidates }) => {
+        try {
+          return (await stageC.cover?.({ query, grantId: caller.grantId, scope, db, candidates, deadline, signal: controller.signal })) ?? null;
+        } catch (error) {
+          deps.log.error("search-stage-error", { stage: "c", scope, ...errorFields(error) });
+          return null;
+        }
+      }),
+    );
+    const given = verdicts.filter((verdict) => verdict !== null);
+    return given.length === 0 ? null : Math.max(...given);
+  } finally {
+    controller.abort();
+  }
+}
+
 function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
@@ -438,7 +504,8 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const perScope: ScopedHit[][] = results.map(({ scope, db, result }, i) => {
     const c = cStates[i]?.outcome;
     const reranked = c?.state === "ran" ? c.candidates : null;
-    return scopeHeads(result.candidates, reranked, request.limit, settings.minCoverage).map((hit) => ({ scope, db, hit }));
+    const keepWeak = request.purpose === "message" && c?.state === "ran" && c.reason === null && c.candidates.length === 0;
+    return scopeHeads(result.candidates, reranked, request.limit, settings.minCoverage, keepWeak).map((hit) => ({ scope, db, hit }));
   });
   const scores = results.flatMap(({ result }) => (result.best === null ? [] : [result.best]));
   const bestCandidate = scores.length === 0 ? null : Math.max(...scores);
@@ -473,11 +540,15 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const stages = { a: stageA, b: aggregateStage(bByScope), c: aggregateStage(cByScope) };
   const query = mergeQueries(results.map((r) => r.stage));
   const inputHash = request.text === undefined ? null : sha256(request.text);
+  // only what the caller named, or a proactive search, which always serves a message: a default never
+  // reaches the log, so an agent that skipped the mail prompt cannot bring mail words in as a lookup
+  const purpose = caller.channel === "proactive" ? "message" : request.purpose;
   opened.forEach(({ scope, db }, i) => {
     const refs = bundles
       .filter((b) => b.head.scope === scope)
       .map((b) => b.head.ref);
-    const own = { a: stageA, b: bByScope[i]?.state ?? { ...STAGE_OFF }, c: cByScope[i]?.state ?? { ...STAGE_OFF } };
+    // `purpose` keeps terms of a foreign message apart: the gap report shows only those of a lookup
+    const own = { a: stageA, b: bByScope[i]?.state ?? { ...STAGE_OFF }, c: cByScope[i]?.state ?? { ...STAGE_OFF }, ...(purpose === undefined ? {} : { purpose }) };
     db.prepare(
       `INSERT INTO search_log (id, at, grant_id, channel, operation, outcome, cross_scope, refs,
          terms, variants, stages, input_sha256)
@@ -498,5 +569,22 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
 
   const belowThreshold = cStates.some((c) => c.outcome?.state === "ran" && c.outcome.reason === null);
   const abstained = abstention(bundles.length, bestCandidate, settings.minCoverage, belowThreshold);
-  return { search_id: searchId, scopes, stages, query, bundles, abstained };
+  const output = deps.output ?? NO_OUTPUT;
+  const kept = results.flatMap(({ scope, db }, i) => {
+    const c = cStates[i]?.outcome;
+    const candidates = c?.state === "ran" ? c.candidates.slice(0, COVERAGE_CANDIDATES) : [];
+    return candidates.length === 0 ? [] : [{ scope, db, candidates }];
+  });
+  const verdict = await coverageVerdict(deps, monotonic, request, caller, kept);
+  const live = await Promise.all(scopes.map((scope) => output.live(scope, bundles.filter((b) => b.head.scope === scope).flatMap((b) => b.head.entities.map((e) => e.ref)))));
+  const coverage = coverageOf(
+    {
+      scores: bundles.map((b) => b.head.rank.reranker),
+      reranked: cStates.some((c) => c.outcome?.state === "ran"),
+      proactive: stageQuery(request, caller.channel).proactive,
+      verdict,
+    },
+    output.thresholds,
+  );
+  return { coverage, not_connected: output.notConnected(scopes), live: live.flat(), search_id: searchId, scopes, stages, query, bundles, abstained };
 }

@@ -1,0 +1,86 @@
+{
+  "valid": [
+    {
+      "name": "done",
+      "value": {
+        "state": "done",
+        "entries": 1
+      }
+    },
+    {
+      "name": "empty",
+      "value": {
+        "state": "empty"
+      }
+    },
+    {
+      "name": "skipped",
+      "value": {
+        "state": "skipped",
+        "reason": "provider-not-allowed"
+      }
+    },
+    {
+      "name": "failed",
+      "value": {
+        "state": "failed",
+        "error": "transient-exhausted"
+      }
+    },
+    {
+      "name": "budget",
+      "value": {
+        "state": "budget"
+      }
+    },
+    {
+      "name": "rejected_output",
+      "value": {
+        "state": "rejected_output",
+        "issues": [
+          "unknown ref"
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "done-without-entries",
+      "issue": "entries",
+      "value": {
+        "state": "done",
+        "entries": 0
+      }
+    },
+    {
+      "name": "skipped-for-unknown-reason",
+      "issue": "reason",
+      "value": {
+        "state": "skipped",
+        "reason": "keine-lust"
+      }
+    },
+    {
+      "name": "rejected-without-issues",
+      "issue": "issues",
+      "value": {
+        "state": "rejected_output",
+        "issues": []
+      }
+    },
+    {
+      "name": "failed-without-error",
+      "issue": "error",
+      "value": {
+        "state": "failed"
+      }
+    },
+    {
+      "name": "not-a-result-state",
+      "issue": "state",
+      "value": {
+        "state": "queued"
+      }
+    }
+  ]
+}

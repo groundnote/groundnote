@@ -1,0 +1,167 @@
+{
+  "valid": [
+    {
+      "name": "confirmed",
+      "value": {
+        "ref": "rule/acme-0001@1",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "source_kind": "mail",
+        "origin": "person-confirmed",
+        "recheck": false,
+        "corroborated_by": 2,
+        "via": null
+      }
+    },
+    {
+      "name": "via-a-descendant",
+      "value": {
+        "ref": "rule/acme-0001@1",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "source_kind": "mail",
+        "origin": "auto-adopted",
+        "recheck": false,
+        "corroborated_by": 2,
+        "via": [
+          "Projekt Haken"
+        ]
+      }
+    },
+    {
+      "name": "proposed",
+      "value": {
+        "ref": "rule/acme-0001@1",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "source_kind": "mail",
+        "origin": "proposed",
+        "recheck": true,
+        "corroborated_by": 0,
+        "via": null
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "ref-without-version",
+      "issue": "ref",
+      "value": {
+        "ref": "rule/acme-0001",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "source_kind": "mail",
+        "origin": "person-confirmed",
+        "recheck": false,
+        "corroborated_by": 2,
+        "via": null
+      }
+    },
+    {
+      "name": "ref-version-zero",
+      "issue": "ref",
+      "value": {
+        "ref": "rule/acme-0001@0",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "source_kind": "mail",
+        "origin": "person-confirmed",
+        "recheck": false,
+        "corroborated_by": 2,
+        "via": null
+      }
+    },
+    {
+      "name": "unknown-source-kind",
+      "issue": "source_kind",
+      "value": {
+        "ref": "rule/acme-0001@1",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "source_kind": "fax",
+        "origin": "person-confirmed",
+        "recheck": false,
+        "corroborated_by": 2,
+        "via": null
+      }
+    },
+    {
+      "name": "unknown-origin",
+      "issue": "origin",
+      "value": {
+        "ref": "rule/acme-0001@1",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "source_kind": "mail",
+        "origin": "rumour",
+        "recheck": false,
+        "corroborated_by": 2,
+        "via": null
+      }
+    },
+    {
+      "name": "missing-said_at",
+      "issue": "said_at",
+      "value": {
+        "ref": "rule/acme-0001@1",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "source_kind": "mail",
+        "origin": "person-confirmed",
+        "recheck": false,
+        "corroborated_by": 2,
+        "via": null
+      }
+    },
+    {
+      "name": "missing-source_kind",
+      "issue": "source_kind",
+      "value": {
+        "ref": "rule/acme-0001@1",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "origin": "person-confirmed",
+        "recheck": false,
+        "corroborated_by": 2,
+        "via": null
+      }
+    },
+    {
+      "name": "missing-origin",
+      "issue": "origin",
+      "value": {
+        "ref": "rule/acme-0001@1",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "source_kind": "mail",
+        "recheck": false,
+        "corroborated_by": 2,
+        "via": null
+      }
+    },
+    {
+      "name": "negative-corroboration",
+      "issue": "corroborated_by",
+      "value": {
+        "ref": "rule/acme-0001@1",
+        "kind": "commitment",
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "source_kind": "mail",
+        "origin": "person-confirmed",
+        "recheck": false,
+        "corroborated_by": -1,
+        "via": null
+      }
+    }
+  ]
+}

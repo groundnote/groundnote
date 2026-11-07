@@ -74,7 +74,7 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
 | `src/domain/` | `schemas.ts` (shared Zod), `ids.ts` (ids, refs, scope from id), `time.ts` (zone, today, age), `sources.ts`, `quote-check.ts`, `proposals.ts` (only writer of `status='proposed'`), `rules.ts` (read paths, visibility), `provenance.ts` | db, config, search |
 | `src/decision/` | `decide.ts` — the person path, only writer of `rejected` and `rejected_fts`; `rejected-similar.ts`; `policy/**` — the policy path (approval-modes.md §14): `intake.ts`, `classify.ts`, `resolve.ts`, `sender.ts`, `ruleset.ts`, `adopt.ts`, `retract.ts`, `source-refresh.ts` (feeders.md §13). Together the only writers of `confirmed`/`superseded` and of `decision` rows | db, domain, search, config; `policy/**` also security |
 | `src/search/` | `schemas.ts` (search request/response), `stage-a.ts` (wires the lexical module), `lexical/` (the stage a module, `docs/search/lexical.md`), `stage.ts` (`SearchStage`), `filter.ts`, `duplicates.ts` (duplicate lookup of proposals, approval and decision), `graph-links.ts` (counted links), `bundle.ts`, `line.ts`, `excerpt.ts`, `search.ts`, `feedback.ts`; `rows.ts`, `terms.ts`, `variants.ts`, `fts-query.ts`, `stopwords.ts` are the single-index helpers | db, domain/schemas, domain/ids, domain/time, graph (read) |
-| `src/text/` | `skeleton.ts`: `skeleton()` (its steps and tables are part of the ruleset, `r9`, hashed through `src/decision/policy/ruleset.ts`), `nameSkeleton()` (the case-closed key of names in the graph), the look-alike and invisible-format tables, `hasMixedScript`, `hasUnusualCharacter` (D251, D256) | — |
+| `src/text/` | `skeleton.ts`: `skeleton()` (its steps and tables are part of the ruleset since `r9`, now `r11`, hashed through `src/decision/policy/ruleset.ts`), `nameSkeleton()` (the case-closed key of names in the graph), the look-alike and invisible-format tables, `hasMixedScript`, `hasUnusualCharacter` (D251, D256) | — |
 | `src/security/` | `untrusted.ts` (units, boundary, escaping), `model-output.ts` (model-facing rendering of results, `untrusted` markers), `injection-signals.ts` (warning signals, never a gate) | domain/ids, graph/ids |
 | `src/backup/`, `src/export/` | `run.ts` (backup run, 11.1), `probe.ts` (restore probe, 11.2), `verify.ts`, `restore.ts`, `fetch.ts`, `compare.ts`, `inspect.ts`, `runner.ts`, `directory.ts` (checked target directories, `writeNew`, `tempPath`), `snapshot.ts`, `snapshot-worker.ts` (consistent SQLite snapshot), `schemas.ts` (`RunAnswer`, `ProbeAnswer`, `Check`) (backup run, probe, verify and restore, section 11); `export.ts`, `format.ts`, `tar.ts` (section 4.4) | config, db, domain (`export` only: db, domain) |
 | `src/auth/` | `access-jwt.ts`, `credentials.ts`, `digest.ts`, `session.ts` (dev session), `service-bearer.ts`, `identity.ts`, `scope-check.ts` (pipeline), `csrf.ts`, `challenge.ts` (WWW-Authenticate) | config, db |
@@ -612,7 +612,7 @@ normalized (CRLF, CR, NEL, U+2028, U+2029 → LF) and its Markdown/HTML characte
 | Channel | Paths | cloudflare-access mode | dev-token mode | Kinds | Max rights |
 |---|---|---|---|---|---|
 | `mcp` | `/mcp` | `Cf-Access-Jwt-Assertion`, aud `aud_mcp` | `Authorization: Bearer $GROUNDNOTE_DEV_MCP_TOKEN` → `GROUNDNOTE_DEV_IDENTITY` | person | read, propose |
-| `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
+| `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
 | `api` | other `/v1/*` | JWT, aud `aud_api` (person or Access service token) **or** service bearer | service bearer | person, service | read, propose |
 
 `redact` is a separate right, for persons only: not everyone who decides may erase, and a service grant
@@ -679,6 +679,7 @@ Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SH
 | GET | `/v1/proposals?scope=` | api | read | → `{scope, proposals: ProposalSummary[]}` oldest first |
 | POST | `/v1/rules/:id/retract` | api | propose | `{version, reason}` → 200 `{ref, status: "superseded", valid_until}`; only auto-adopted rules (approval-modes.md §8) |
 | POST | `/v1/rules/:id/decision` | approval | decide | `DecisionRequest` (JSON or form) → 200 `{ref, status}` / form: 303 to `/approval/rules/:id` |
+| POST | `/v1/rules/bulk-decision` | approval | decide | `BulkDecisionRequest` (JSON or form) → 200 `{refs, status}` / form: 303 to `/approval/exceptions`; all or none (approval-modes.md §10) |
 | POST | `/v1/search` | api | read | `SearchRequest` → 200 `SearchResponse` |
 | POST | `/v1/search/:search_id/feedback` | api | read | `FeedbackRequest` → 201 `{stored}` |
 | GET | `/v1/rules?scope=&status=&relation=&limit=&after=` | api | read | → `{scope, rules: RuleVersionOut[], next: string \| null}` |

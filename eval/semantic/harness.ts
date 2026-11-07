@@ -297,9 +297,15 @@ export interface Metrics {
   ndcg5: number;
   /** no-answer queries with any hit in the top 5 */
   noAnswerWithHit: number;
-  /** queries with a forbidden rule in the top 5, and how many queries have forbidden rules */
+  /**
+   * Queries with a forbidden rule that is still current in the top 5, and how many queries forbid a
+   * current rule. A superseded rule counts apart, in `supersededInTop5`, the hard limit of
+   * docs/memory.md §10: the two were one number before and hid it.
+   */
   forbiddenInTop5: number;
   withForbidden: number;
+  /** Queries with any superseded rule in the top 5. */
+  supersededInTop5: number;
   p50: number;
   p95: number;
   stageB: Record<string, number>;
@@ -312,10 +318,11 @@ function tally(xs: readonly string[]): Record<string, number> {
   return out;
 }
 
-export function metrics(results: readonly QueryResult[]): Metrics {
+export function metrics(results: readonly QueryResult[], superseded: ReadonlySet<string> = new Set()): Metrics {
   const pos = results.filter((r) => Object.keys(r.q.relevant).length > 0);
   const neg = results.filter((r) => Object.keys(r.q.relevant).length === 0);
-  const forb = results.filter((r) => r.q.forbidden.length > 0);
+  const current = (r: QueryResult): string[] => r.q.forbidden.filter((id) => !superseded.has(id));
+  const forb = results.filter((r) => current(r).length > 0);
   return {
     n: results.length,
     positives: pos.length,
@@ -334,8 +341,9 @@ export function metrics(results: readonly QueryResult[]): Metrics {
       return ideal === 0 ? 0 : dcg(r.ranked.slice(0, 5).map((id) => r.q.relevant[id] ?? 0)) / ideal;
     })),
     noAnswerWithHit: neg.filter((r) => r.ranked.length > 0).length,
-    forbiddenInTop5: forb.filter((r) => r.ranked.slice(0, 5).some((id) => r.q.forbidden.includes(id))).length,
+    forbiddenInTop5: forb.filter((r) => r.ranked.slice(0, 5).some((id) => current(r).includes(id))).length,
     withForbidden: forb.length,
+    supersededInTop5: results.filter((r) => r.ranked.slice(0, 5).some((id) => superseded.has(id))).length,
     p50: percentile(results.map((r) => r.ms), 0.5),
     p95: percentile(results.map((r) => r.ms), 0.95),
     stageB: tally(results.map((r) => r.b)),
@@ -408,12 +416,12 @@ export function ms0(x: number): string {
 
 export function variantTable(rows: readonly { name: string; m: Metrics }[]): string {
   const head =
-    "| Variant | R@5 | Hit@5 | MRR | nDCG@5 | no-answer with hit | forbidden in top 5 | p50 ms | p95 ms |\n|---|---|---|---|---|---|---|---|---|";
+    "| Variant | R@5 | Hit@5 | MRR | nDCG@5 | no-answer with hit | forbidden in top 5 | superseded in top 5 | p50 ms | p95 ms |\n|---|---|---|---|---|---|---|---|---|---|";
   return [
     head,
     ...rows.map(
       ({ name, m }) =>
-        `| ${name} | ${f2(m.recall5)} | ${f2(m.hit5)} | ${f2(m.mrr)} | ${f2(m.ndcg5)} | ${String(m.noAnswerWithHit)}/${String(m.negatives)} | ${String(m.forbiddenInTop5)}/${String(m.withForbidden)} | ${ms0(m.p50)} | ${ms0(m.p95)} |`,
+        `| ${name} | ${f2(m.recall5)} | ${f2(m.hit5)} | ${f2(m.mrr)} | ${f2(m.ndcg5)} | ${String(m.noAnswerWithHit)}/${String(m.negatives)} | ${String(m.forbiddenInTop5)}/${String(m.withForbidden)} | ${String(m.supersededInTop5)}/${String(m.n)} | ${ms0(m.p50)} | ${ms0(m.p95)} |`,
     ),
   ].join("\n");
 }

@@ -1,0 +1,61 @@
+{
+  "valid": [
+    {
+      "name": "with-mcp",
+      "value": {
+        "url": "https://example.org/clickup/task-1",
+        "mcp": {
+          "server": "clickup",
+          "tool": "get_task",
+          "args": {
+            "id": "task-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "url-only",
+      "value": {
+        "url": "https://example.org/clickup/task-1",
+        "mcp": null
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "javascript-url",
+      "issue": "url",
+      "value": {
+        "url": "javascript:alert(1)",
+        "mcp": {
+          "server": "clickup",
+          "tool": "get_task",
+          "args": {
+            "id": "task-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "number-as-argument",
+      "issue": "id",
+      "value": {
+        "url": "https://example.org/clickup/task-1",
+        "mcp": {
+          "server": "clickup",
+          "tool": "get_task",
+          "args": {
+            "id": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "missing-mcp",
+      "issue": "mcp",
+      "value": {
+        "url": "https://example.org/clickup/task-1"
+      }
+    }
+  ]
+}

@@ -2,9 +2,11 @@ import { z } from "zod";
 import type { FeederSecrets, GraphFeederConfig } from "../config/feeders.js";
 import type { Db } from "../db/connection.js";
 import { MailId } from "../domain/schemas.js";
-import { isBlankText, type SourceLimits, type SourceRequest } from "../domain/source-schemas.js";
+import { PDF_LIMITS } from "../attachments/pdf.js";
+import { isPdf, readAttachments, type FetchedAttachment } from "../attachments/read.js";
+import { checkSourceRequest, isBlankText, type SourceLimits, type SourceRequest } from "../domain/source-schemas.js";
 import { dayBoundsInZone, dayInZone } from "../domain/time.js";
-import { graphClient, type GraphAnswer, type GraphClient, type GraphFailure, type SubscriptionAnswer } from "./graph-client.js";
+import { graphClient, type GraphAnswer, type GraphAttachment, type GraphClient, type GraphFailure, type SubscriptionAnswer } from "./graph-client.js";
 import { buildChatRequest, buildMailRequest, feederName, FINISHED_STEP, noteDropped, noteReplaced, openScope, recordStored, storeRequest, type IngestDeps } from "./ingest.js";
 import { retryAt, type JobControl } from "./job-control.js";
 import {
@@ -104,7 +106,7 @@ type ChatFetch = { kind: "request"; request: SourceRequest } | { kind: "final"; 
 type Target = { kind: "mail"; mailbox: string; messageId: string } | { kind: "chat"; mailbox: string; chat: string; day: string };
 
 /** §10.2, in the order of its table. The attachment list is always read: inline parts do not set `hasAttachments`. */
-async function fetchMail(client: GraphClient, mailbox: string, messageId: string, target: { scope: string; limits: SourceLimits; onReplaced: (replaced: number) => void }): Promise<MailFetch> {
+async function fetchMail(client: GraphClient, mailbox: string, messageId: string, target: { scope: string; limits: SourceLimits; onReplaced: (replaced: number) => void; onNoText: (reason: string) => void }): Promise<MailFetch> {
   const mail = await client.getMail(mailbox, messageId);
   if (!mail.ok) return mail.kind === "not-found" ? { kind: "gone" } : { kind: "failure", failure: mail };
   if (mail.value.isDraft) return { kind: "final", state: "empty", code: "mail-draft" };
@@ -116,7 +118,29 @@ async function fetchMail(client: GraphClient, mailbox: string, messageId: string
   const built = buildMailRequest(mail.value, attachments.value, target);
   if (!built.ok) return { kind: "final", state: "failed", code: built.code };
   target.onReplaced(built.replaced);
-  return { kind: "request", request: built.request };
+  return { kind: "request", request: await withPdfText(client, { mailbox, messageId, listed: attachments.value }, built.request, target) };
+}
+
+/**
+ * The text layer of each PDF attachment (package `sources`, docs/memory/sources.md), read after the mail
+ * was built: a PDF that cannot be fetched or read stays a name, and the mail is stored all the same. Text
+ * that would break the limits is dropped rather than the mail refused. Each reason is told to `onNoText`.
+ */
+async function withPdfText(client: GraphClient, mail: { mailbox: string; messageId: string; listed: readonly GraphAttachment[] }, request: SourceRequest, target: { limits: SourceLimits; onNoText: (reason: string) => void }): Promise<SourceRequest> {
+  if (!mail.listed.some((a) => isPdf({ filename: a.name ?? "", media_type: a.contentType ?? "" }))) return request;
+  const fetched: FetchedAttachment[] = [];
+  for (const [i, attachment] of request.attachments.entries()) {
+    const source = mail.listed[i];
+    const wanted = source !== undefined && isPdf(attachment) && (source.size ?? 0) <= PDF_LIMITS.maxBytes;
+    const content = wanted ? await client.attachmentContent(mail.mailbox, mail.messageId, source.id, PDF_LIMITS.maxBytes) : null;
+    if (content?.ok === false) target.onNoText(`fetch-${content.kind}`);
+    fetched.push({ ...attachment, bytes: content?.ok === true ? content.value : null });
+  }
+  const read = await readAttachments(fetched, target.onNoText);
+  const checked = checkSourceRequest({ ...request, attachments: read }, target.limits);
+  if (checked.ok) return checked.request;
+  target.onNoText("text-over-limits");
+  return request;
 }
 
 export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
@@ -441,7 +465,7 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
     const locator = target.kind === "mail" ? { mailbox: target.mailbox, message_id: target.messageId } : { mailbox: target.mailbox, chat: target.chat, day: target.day };
     const watched = { feeder: feeder.id, kind, externalId: watch.external_id, locator, scope: watch.scope, sourceId: watch.source_id } as const;
     const fetched: MailFetch | ChatFetch =
-      target.kind === "mail" ? await fetchMail(wire.client, target.mailbox, target.messageId, { scope: watch.scope, limits: deps.config.limits, onReplaced: (n) => { noteReplaced(deps, feeder.id, "graph-mail", n); } }) : await readChatDay(wire.client, { feeder: feeder.id, mailbox: target.mailbox, chat: target.chat, day: target.day, scope: watch.scope, sourceId: watch.source_id });
+      target.kind === "mail" ? await fetchMail(wire.client, target.mailbox, target.messageId, { scope: watch.scope, limits: deps.config.limits, onReplaced: (n) => { noteReplaced(deps, feeder.id, "graph-mail", n); }, onNoText: (reason) => { deps.log.info("graph-attachment-no-text", { feeder: feeder.id, reason }); } }) : await readChatDay(wire.client, { feeder: feeder.id, mailbox: target.mailbox, chat: target.chat, day: target.day, scope: watch.scope, sourceId: watch.source_id });
     switch (fetched.kind) {
       case "gone":
         markDeleted(deps, db, watch, actor);
@@ -520,7 +544,7 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
       return;
     }
     await inChain(`graph:${externalId}`, async () => {
-      const fetched = await fetchMail(wire.client, mailbox, messageId, { scope: route.scope, limits: deps.config.limits, onReplaced: (n) => { noteReplaced(deps, feeder.id, "graph-mail", n); } });
+      const fetched = await fetchMail(wire.client, mailbox, messageId, { scope: route.scope, limits: deps.config.limits, onReplaced: (n) => { noteReplaced(deps, feeder.id, "graph-mail", n); }, onNoText: (reason) => { deps.log.info("graph-attachment-no-text", { feeder: feeder.id, reason }); } });
       if (fetched.kind === "request") storeFirst(job, feeder.id, db, route.scope, fetched.request, externalId);
       else failMailFetch(job, fetched);
     });

@@ -1,0 +1,112 @@
+{
+  "valid": [
+    {
+      "name": "person-of-a-participant",
+      "value": {
+        "handle": "new:1",
+        "type": "person",
+        "name": "Carla Probe",
+        "aliases": [
+          "C. Probe"
+        ],
+        "participant": 2
+      }
+    },
+    {
+      "name": "organisation-without-participant",
+      "value": {
+        "handle": "new:12",
+        "type": "organisation",
+        "name": "Acme GmbH",
+        "aliases": [],
+        "participant": null
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "handle-zero",
+      "issue": "handle",
+      "value": {
+        "handle": "new:0",
+        "type": "person",
+        "name": "Carla Probe",
+        "aliases": [
+          "C. Probe"
+        ],
+        "participant": 2
+      }
+    },
+    {
+      "name": "ref-as-handle",
+      "issue": "handle",
+      "value": {
+        "handle": "entity/acme-e0001",
+        "type": "person",
+        "name": "Carla Probe",
+        "aliases": [
+          "C. Probe"
+        ],
+        "participant": 2
+      }
+    },
+    {
+      "name": "blank-name",
+      "issue": "name",
+      "value": {
+        "handle": "new:1",
+        "type": "person",
+        "name": "   ",
+        "aliases": [
+          "C. Probe"
+        ],
+        "participant": 2
+      }
+    },
+    {
+      "name": "with-identifiers",
+      "issue": "identifiers",
+      "value": {
+        "handle": "new:1",
+        "type": "person",
+        "name": "Carla Probe",
+        "aliases": [
+          "C. Probe"
+        ],
+        "participant": 2,
+        "identifiers": [
+          {
+            "kind": "email",
+            "system": null,
+            "value": "carla@example.org"
+          }
+        ]
+      }
+    },
+    {
+      "name": "participant-zero",
+      "issue": "participant",
+      "value": {
+        "handle": "new:1",
+        "type": "person",
+        "name": "Carla Probe",
+        "aliases": [
+          "C. Probe"
+        ],
+        "participant": 0
+      }
+    },
+    {
+      "name": "missing-participant",
+      "issue": "participant",
+      "value": {
+        "handle": "new:1",
+        "type": "person",
+        "name": "Carla Probe",
+        "aliases": [
+          "C. Probe"
+        ]
+      }
+    }
+  ]
+}

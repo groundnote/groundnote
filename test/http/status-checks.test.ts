@@ -53,6 +53,7 @@ describe("GET /v1/status checks (D99)", () => {
     ]);
     expect(text).not.toContain(directory);
     expect(text).not.toContain("beta");
+    expect((JSON.parse(text) as { quality: unknown }).quality).toEqual([{ scope: "acme", red: [], adoption_paused: false, proactive_paused: false }]);
   });
 
   it("fails a copy older than 26 h, a missing copy and a never-run probe", async () => {

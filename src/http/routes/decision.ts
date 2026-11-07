@@ -1,7 +1,8 @@
 import type { Context } from "hono";
 import { csrfPasses } from "../../auth/csrf.js";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
-import { decide, parseDecision, referencedRuleIds, type DecisionError } from "../../decision/decide.js";
+import { BULK_DECISION_PATH, BulkDecisionRequest, bulkConfirm, type BulkDecisionError } from "../../decision/bulk.js";
+import { decide, parseDecision, referencedRuleIds } from "../../decision/decide.js";
 import { RULE_ID, ruleRef, scopeOfRuleId } from "../../domain/ids.js";
 import { unknownRelationKind } from "../../domain/relation-kinds.js";
 import { NO_SUPERSEDES } from "../../domain/schemas.js";
@@ -73,7 +74,21 @@ async function readDecisionBody(c: Context<AppEnv>): Promise<DecisionBody> {
   throw new ApiError(400, "validation-failed", { message: "body must be JSON or a form" });
 }
 
-function apiError(error: DecisionError): ApiError {
+/** Form fields of the bulk form (`scope`, `hold`, `rule` once per rule, `csrf`) → the JSON shape of `BulkDecisionRequest`. */
+async function readBulkBody(c: Context<AppEnv>): Promise<DecisionBody> {
+  const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+  if (type === "application/json") return { body: await readJson(c), csrf: c.req.header(CSRF_FIELD), form: false };
+  if (type !== "application/x-www-form-urlencoded" && type !== "multipart/form-data") throw new ApiError(400, "validation-failed", { message: "body must be JSON or a form" });
+  const fields = await readForm(c, { all: true });
+  const one = (name: string): string | undefined => {
+    const texts = name in fields ? formText(name, fields[name] as FormValue) : [];
+    return texts.length === 1 ? texts[0] : undefined;
+  };
+  const rules = "rule" in fields ? formText("rule", fields.rule) : [];
+  return { body: { scope: one("scope"), hold: one("hold"), rules }, csrf: one(CSRF_FIELD) ?? c.req.header(CSRF_FIELD), form: true };
+}
+
+function apiError(error: BulkDecisionError): ApiError {
   const extra: ErrorExtra = {
     ...(error.message === undefined ? {} : { message: error.message }),
     ...(error.current === undefined ? {} : { current: error.current }),
@@ -83,6 +98,47 @@ function apiError(error: DecisionError): ApiError {
 }
 
 export function registerDecision(app: App, deps: RouteDeps): void {
+  // Before `/v1/rules/:id/decision` would ever see it: a path of its own, not a rule id.
+  app.post(BULK_DECISION_PATH, async (c) => {
+    const caller = callerOf(c);
+    const { body, csrf, form } = await readBulkBody(c);
+    const csrfOk = csrfPasses({
+      origin: c.req.header("origin"),
+      secFetchSite: c.req.header("sec-fetch-site"),
+      token: csrf,
+      publicUrl: deps.config.public_url,
+      secret: deps.auth.sessionSecret,
+      identity: caller.credential.identity,
+    });
+    if (!csrfOk) {
+      deps.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "csrf-failed" });
+      throw new ApiError(403, "csrf-failed");
+    }
+    const parsed = BulkDecisionRequest.safeParse(body);
+    if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: parsed.error.issues });
+    const request = parsed.data;
+    const access = checkAccess(caller, { operation: "decide", scopes: [request.scope], crossScope: false }, deps);
+    const db = access.dbs.get(request.scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const at = deps.now();
+    const result = db.transaction(() => {
+      const outcome = bulkConfirm(db, request, {
+        grantId: caller.grant.id,
+        identity: caller.credential.identity,
+        now: at,
+        lexical: searchSettings(deps.config).lexical,
+        structure: { approval: deps.config.approval, scope: request.scope, zone: deps.config.zone, log: deps.log },
+      });
+      const named = request.rules.map((rule) => ruleRef(rule.id, rule.version));
+      logAccess([db], { caller, operation: "decide", outcome: outcome.ok ? 200 : outcome.error.status, crossScope: false, refs: outcome.ok ? outcome.refs : named, at });
+      return outcome;
+    })();
+    if (!result.ok) throw apiError(result.error);
+    deps.scopes.recordWrite(request.scope);
+    if (form) return c.redirect(`/approval/exceptions?scope=${encodeURIComponent(request.scope)}`, 303);
+    return c.json({ refs: result.refs, status: "confirmed" }, 200);
+  });
+
   app.post("/v1/rules/:id/decision", async (c) => {
     const caller = callerOf(c);
     const id = c.req.param("id");
@@ -121,6 +177,7 @@ export function registerDecision(app: App, deps: RouteDeps): void {
         identity: caller.credential.identity,
         now: at,
         lexical: searchSettings(deps.config).lexical,
+        structure: { approval: deps.config.approval, scope, zone: deps.config.zone, log: deps.log },
       });
       logAccess([db], {
         caller,

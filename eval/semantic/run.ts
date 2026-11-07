@@ -234,11 +234,12 @@ async function main(): Promise<void> {
         continue;
       }
       const res = await runVariant(built, settings, stagesFor(variant, b, c), queries);
-      const m = metrics(res);
+      const superseded = new Set(rules.filter((r) => r.status === "superseded").map((r) => r.id));
+      const m = metrics(res, superseded);
       rows.push({ name: variant, m });
       rss[variant] = rssMb();
       const cats = [...new Set(queries.map((q) => q.category))].sort();
-      perCategory[variant] = Object.fromEntries(cats.map((cat) => [cat, metrics(res.filter((r) => r.q.category === cat))]));
+      perCategory[variant] = Object.fromEntries(cats.map((cat) => [cat, metrics(res.filter((r) => r.q.category === cat), superseded)]));
       if (variant === "abc") jev = { ...usage(built.stores.ops), failed: res.filter((r) => r.c !== "ran").length };
     }
     lines.push(variantTable(rows));

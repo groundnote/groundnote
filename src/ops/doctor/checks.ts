@@ -135,14 +135,14 @@ export interface TempEntry {
 }
 
 const HOUR_MS = 60 * 60 * 1000;
-const DATA_TEMP = [/^\.verify-/, /^\.probe-/, /^\.backup-/, /^\..+\.restore-/];
+const DATA_TEMP = [/^\.verify-/, /^\.probe-/, /^\.backup-/, /^\.eval-/, /^\..+\.restore-/];
 const COPY_TEMP = /^\..+\.tmp-/;
 
 function isTemp(entry: TempEntry): boolean {
   return entry.where === "data" ? DATA_TEMP.some((p) => p.test(entry.name)) : COPY_TEMP.test(entry.name);
 }
 
-/** `stale-temp`: no temporary file of verify, probe, restore or a copy older than one hour. */
+/** `stale-temp`: no temporary file of verify, probe, a nightly quality run, restore or a copy older than one hour. */
 export function checkStaleTemp(input: { host: boolean; now: Date; entries: readonly TempEntry[] }): Finding {
   if (!input.host) return skip("stale-temp", NO_HOST);
   const stale = input.entries.filter((e) => isTemp(e) && input.now.getTime() - e.mtimeMs > HOUR_MS);
@@ -150,7 +150,7 @@ export function checkStaleTemp(input: { host: boolean; now: Date; entries: reado
     return fail(
       "stale-temp",
       `left over from an interrupted run: ${stale.map((e) => e.path).slice(0, 3).join(", ")}${stale.length > 3 ? ` and ${String(stale.length - 3)} more` : ""}`,
-      "make sure no backup run, probe, verify or restore is running, then remove them",
+      "make sure no backup run, probe, verify, eval run or restore is running, then remove them",
     );
   }
   return ok("stale-temp", "no stale temporary files");

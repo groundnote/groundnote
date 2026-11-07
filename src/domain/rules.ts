@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { EntryKind } from "../contracts/kinds.js";
 import type { Config } from "../config/file.js";
 import { lexicalOptions } from "../config/lexical.js";
 import type { Db } from "../db/connection.js";
@@ -54,10 +55,10 @@ export interface RuleVersionOut {
   ref: string;
   rule_id: string;
   version: number;
-  kind: "rule" | "note";
+  kind: EntryKind;
   statement: string;
   source: {
-    kind: "jamie" | "mail" | "chat" | "manual";
+    kind: "jamie" | "mail" | "chat" | "notion" | "manual";
     id: string;
     quote: string;
     timestamp_s: number | null;
@@ -100,6 +101,7 @@ function sourceKind(sourceId: string): RuleVersionOut["source"]["kind"] {
   if (sourceId.startsWith("jamie:")) return "jamie";
   if (sourceId.startsWith("mail:")) return "mail";
   if (sourceId.startsWith("chat:")) return "chat";
+  if (sourceId.startsWith("notion:")) return "notion";
   if (sourceId.startsWith("manual:")) return "manual";
   throw new Error(`unknown source kind of ${sourceId}`);
 }

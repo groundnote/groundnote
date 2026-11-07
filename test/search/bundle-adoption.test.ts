@@ -11,6 +11,7 @@ import { callTool, mcpClient, structured } from "../e2e/stack.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { postProposal, proposalBody, serviceBearer, storeSources } from "../http/proposal-fixtures.js";
 import { NOW } from "../support/db.js";
+import { DECIDE_STRUCTURE } from "../memory/identity/support.js";
 
 const fixtures: AppFixture[] = [];
 const clients: Client[] = [];
@@ -48,7 +49,7 @@ async function propose(s: Setup, overrides: Record<string, unknown> = {}): Promi
 }
 
 function personConfirm(db: Db, id: string, version: number): void {
-  const result = decide(db, id, { decision: "confirm", version }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS });
+  const result = decide(db, id, { decision: "confirm", version }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE });
   expect(result.ok).toBe(true);
 }
 
@@ -120,12 +121,12 @@ describe("adoption marking in every answer (docs/approval-modes.md §9)", () => 
     const read = (await body(response)) as { bundle: BundleOut; decisions: unknown[]; classification: unknown };
     expect(read.bundle.head.adoption).toEqual(AUTO);
     expect(read.decisions).toEqual([
-      expect.objectContaining({ kind: "confirm", origin: "auto", mode: "classified", decided_by: "policy@r9", version: 1, new_version: 2 }),
+      expect.objectContaining({ kind: "confirm", origin: "auto", mode: "classified", decided_by: "policy@r11", version: 1, new_version: 2 }),
     ]);
-    expect(read.classification).toEqual({ outcome: "auto", reasons: [], ruleset: "r9", mode: "classified", classified_at: NOW.toISOString() });
+    expect(read.classification).toEqual({ outcome: "auto", reasons: [], ruleset: "r11", mode: "classified", classified_at: NOW.toISOString() });
   });
 
-  it("writes adoption into the export frontmatter and names policy@r9 (<mode>) and retract in the history", async () => {
+  it("writes adoption into the export frontmatter and names policy@r11 (<mode>) and retract in the history", async () => {
     const s = await setup();
     await propose(s);
     const retracted = await s.f.app.request("/v1/rules/acme-0001/retract", {
@@ -137,7 +138,7 @@ describe("adoption marking in every answer (docs/approval-modes.md §9)", () => 
     const file = buildExport(s.db, { zone: "Europe/Berlin", now: NOW }).files.find((f) => f.name === "acme-0001.md");
     const text = file?.content.toString("utf8") ?? "";
     expect(text).toContain(`adoption: {"kind":"auto","at":"${NOW.toISOString()}"}`);
-    expect(text).toMatch(/- Decision confirm on version 1 → version 2 · 2026-11-05 13:00 CET · policy@r9 \(autonomous\)\n/);
+    expect(text).toMatch(/- Decision confirm on version 1 → version 2 · 2026-11-05 13:00 CET · policy@r11 \(autonomous\)\n/);
     expect(text).toMatch(/- Decision retract on version 2 → version 3 · 2026-11-05 13:00 CET · service:\d+\n {2}Reason: wrong\n/);
   });
 
@@ -173,10 +174,10 @@ describe("adoption marking in every answer (docs/approval-modes.md §9)", () => 
     expect(text).not.toContain("auto-adopted");
   });
 
-  it("lists rule_retract among exactly 15 tools with its verbatim description (AT4)", async () => {
+  it("lists rule_retract among exactly 18 tools with its verbatim description (AT4)", async () => {
     const s = await setup();
     const { tools } = await s.mcp.listTools();
-    expect(tools).toHaveLength(15);
+    expect(tools).toHaveLength(18);
     expect(tools.find((t) => t.name === "rule_retract")?.description).toBe(RULE_RETRACT_DESCRIPTION);
     expect(tools.map((t) => t.name).filter((n) => /confirm|reject|revoke|review|decide|approve|archive|revert/.test(n))).toEqual([]);
     for (const tool of tools) {

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "gq-example-open-price-list",
+      "from": "2026-03-12",
+      "until": "2026-03-13",
+      "entity": "entity/acme-e0001",
+      "commitments": [
+        "rule/acme-0001"
+      ],
+      "questions": []
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+{
+  "valid": [
+    {
+      "name": "stored-open",
+      "shape": "stored",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "stated",
+        "state": "open",
+        "handoff": null
+      }
+    },
+    {
+      "name": "stored-handed-off",
+      "shape": "stored",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "stated",
+        "state": "open",
+        "handoff": {
+          "system": "clickup",
+          "ref": "task-1"
+        }
+      }
+    },
+    {
+      "name": "stored-no-due-date",
+      "shape": "stored",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": null,
+        "due": "none",
+        "due_basis": "stated",
+        "state": "open",
+        "handoff": null
+      }
+    },
+    {
+      "name": "stored-derived-due",
+      "shape": "stored",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "derived",
+        "state": "open",
+        "handoff": null
+      }
+    },
+    {
+      "name": "proposed",
+      "shape": "proposed",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "stated"
+      }
+    },
+    {
+      "name": "extracted-with-handle",
+      "shape": "extracted",
+      "value": {
+        "debtor": "new:1",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "derived"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-debtor",
+      "issue": "debtor",
+      "value": {
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "stated",
+        "state": "open",
+        "handoff": null
+      }
+    },
+    {
+      "name": "missing-due",
+      "issue": "due",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due_basis": "stated",
+        "state": "open",
+        "handoff": null
+      }
+    },
+    {
+      "name": "missing-due_basis",
+      "issue": "due_basis",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "state": "open",
+        "handoff": null
+      }
+    },
+    {
+      "name": "missing-state",
+      "issue": "state",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "stated",
+        "handoff": null
+      }
+    },
+    {
+      "name": "state-handed-off",
+      "issue": "state",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "stated",
+        "state": "handed-off",
+        "handoff": null
+      }
+    },
+    {
+      "name": "due-none-derived",
+      "issue": "due_basis",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "none",
+        "due_basis": "derived",
+        "state": "open",
+        "handoff": null
+      }
+    },
+    {
+      "name": "due-none-derived-proposed",
+      "shape": "proposed",
+      "issue": "due_basis",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "none",
+        "due_basis": "derived"
+      }
+    },
+    {
+      "name": "due-none-derived-extracted",
+      "shape": "extracted",
+      "issue": "due_basis",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "none",
+        "due_basis": "derived"
+      }
+    },
+    {
+      "name": "owner-state-in-proposed",
+      "shape": "proposed",
+      "issue": "state",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "stated",
+        "state": "open"
+      }
+    },
+    {
+      "name": "owner-handoff-in-proposed",
+      "shape": "proposed",
+      "issue": "handoff",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "stated",
+        "handoff": null
+      }
+    },
+    {
+      "name": "owner-state-in-extracted",
+      "shape": "extracted",
+      "issue": "state",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-03-20",
+        "due_basis": "stated",
+        "state": "done"
+      }
+    },
+    {
+      "name": "due-not-a-calendar-day",
+      "issue": "due",
+      "value": {
+        "debtor": "entity/acme-e0001",
+        "creditor": "entity/acme-e0002",
+        "due": "2026-02-30",
+        "due_basis": "stated",
+        "state": "open",
+        "handoff": null
+      }
+    }
+  ]
+}

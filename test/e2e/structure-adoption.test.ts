@@ -97,8 +97,9 @@ describe(`E2E structure adoption${SKIP_NOTE}`, () => {
     await page.goto(`${s.url}/approval/structure?scope=acme`);
     const form = page.locator("details.bulk form");
     expect(await form.getByRole("checkbox").count()).toBe(4);
-    // A new top-level entity is a person's to tick, and what is below it follows only with it: the link alone is ticked.
-    expect(await form.getByRole("checkbox", { checked: true }).count()).toBe(1);
+    // A new top-level entity is a person's to tick, and what is below it follows only with it. The link is not
+    // ticked either: its end Vertrieb is not confirmed yet (end-unconfirmed, D309), so nothing is preselected.
+    expect(await form.getByRole("checkbox", { checked: true }).count()).toBe(0);
     for (const entity of [top, sales]) await form.locator(`input[value="${(entity.entity as { ref: string }).ref}"]`).check();
     const answered = page.waitForResponse((r) => r.request().method() === "POST" && r.url() === `${s.url}/v1/reviews/bulk`);
     await form.getByRole("button", { name: "Confirm selected" }).click();
@@ -107,12 +108,13 @@ describe(`E2E structure adoption${SKIP_NOTE}`, () => {
     expect(response.status()).toBe(303);
     const shown = await page.content();
     expect(shown).not.toContain("csrf-failed");
-    expect(shown).toContain("Confirmed 3 selected changes.");
+    expect(shown).toContain("Confirmed 2 selected changes.");
 
     const left = await s.tool("entity_path", { id: idOf(buying) });
     expect(left.entity).toMatchObject({ status: "unconfirmed", pending: true });
     expect((await s.tool("entity_path", { id: idOf(sales) })).entity).toMatchObject({ status: "active", pending: false });
-    expect(await page.locator("details.bulk form").getByRole("checkbox").count()).toBe(1);
+    // Einkauf and the link stay: the link was not ticked, its end stood only after this step.
+    expect(await page.locator("details.bulk form").getByRole("checkbox").count()).toBe(2);
 
     // With the signed-in session of the browser: the right token from another origin, a wrong one from this origin.
     const target = (left.entity as { ref: string }).ref;

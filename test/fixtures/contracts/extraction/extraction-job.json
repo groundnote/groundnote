@@ -1,0 +1,192 @@
+{
+  "valid": [
+    {
+      "name": "queued",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "queued",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "claimed",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "claimed",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "retry_wait",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "retry_wait",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "budget",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "budget",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "done",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "done",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "empty",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "empty",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "skipped",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "skipped",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "failed",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "failed",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "rejected_output",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "rejected_output",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "rule-id-as-job-id",
+      "issue": "id",
+      "value": {
+        "id": "acme-0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "queued",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "short-hash",
+      "issue": "profile_hash",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "abc",
+        "state": "queued",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "unknown-state",
+      "issue": "state",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "running",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "version-zero",
+      "issue": "source_version",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 0,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "queued",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    }
+  ]
+}

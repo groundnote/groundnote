@@ -28,8 +28,17 @@ import { validConfig } from "../support/config.js";
 import { NOW, tempDir } from "../support/db.js";
 import { getSocket, postSocket } from "../support/ops.js";
 import { keyDirectory, registerKeys } from "../support/keys.js";
+import { testMemory } from "../http/fixture.js";
+import type { MemoryRuntime } from "../../src/memory/runtime.js";
+import type { JevAsker, JevClient } from "../../src/search/rerank/jev-client.js";
+import { RerankStage } from "../../src/search/rerank/stage-c.js";
+
+/** Stage c of a stack with an asker: no search reranks, the client only answers that it failed. */
+const NO_SCORE: JevClient = { score: () => Promise.resolve({ ok: false, reason: "network", status: null, usage: { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 } }) };
 import { randomSecret } from "../support/secrets.js";
 import { NO_STAGES } from "../../src/search/search.js";
+import { memoryOps } from "../../src/memory/ops.js";
+import type { ExtractionModel } from "../../src/contracts/extraction.js";
 
 export const PUBLIC_URL = "https://groundnote.example.org";
 export const TEAM_DOMAIN = "https://example.cloudflareaccess.com";
@@ -52,6 +61,8 @@ export interface Stack {
   opsGet(path: string): Promise<Response>;
   /** An Access JWT for `email`, signed by the key behind the local JWKS unless `key` is given. */
   sign(email: string, aud: string, key?: SigningKey): Promise<string>;
+  /** The memory runtime of the stack, for the tests that drive `kick()` or `tick()` themselves. */
+  memory: MemoryRuntime;
   close(): Promise<void>;
 }
 
@@ -73,6 +84,10 @@ export interface StackOptions {
   feederFetch?: FetchLike;
   /** Environment on top of the stack's, for the secrets of a configured feeder. */
   env?: RawEnv;
+  /** JEV's answers to the questions of this phase; with it stage c exists and meters them like the service. */
+  asker?: JevAsker;
+  /** The nightly probe model; none ends every scope incomplete. */
+  probe?: ExtractionModel;
 }
 
 export async function startStack(mode: Mode, options: StackOptions = {}): Promise<Stack> {
@@ -127,8 +142,13 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
   const run = (): Promise<RunAnswer> =>
     runBackup({ dataDir: startup.env.dataDir, backup: startup.config.backup, configured: startup.config.scopes.map((s) => s.name), scopes, ops, snapshot: vacuumInto, now, keyDir });
   const feederCounters = new FeederCounters(now, log);
-  const feeders = feederWorker({ ops: ops.db, scopes, config: startup.config, secrets: startup.feederSecrets, counters: feederCounters, fetch: options.feederFetch ?? (() => Promise.reject(new Error("the e2e stack has no provider"))), now, log });
-  const app = createApp({ env: startup.env, config: startup.config, ops, scopes, log, now, keys, version: "0.0.0-e2e", stages: NO_STAGES, backup: { lock, run }, feederSecrets: startup.feederSecrets, feederCounters });
+  const rerank =
+    options.asker === undefined
+      ? null
+      : new RerankStage({ reranker: startup.config.search.reranker, scopes: startup.config.scopes, client: NO_SCORE, asker: options.asker, ops, zone: startup.config.zone, now, log });
+  const memory = testMemory({ config: startup.config, ops, scopes, feederSecrets: startup.feederSecrets, env, now, log }, {}, rerank);
+  const feeders = feederWorker({ ops: ops.db, scopes, config: startup.config, secrets: startup.feederSecrets, counters: feederCounters, fetch: options.feederFetch ?? (() => Promise.reject(new Error("the e2e stack has no provider"))), now, log, listener: memory.listener, release: memory.release });
+  const app = createApp({ env: startup.env, config: startup.config, ops, scopes, log, now, keys, version: "0.0.0-e2e", stages: NO_STAGES, backup: { lock, run }, feederSecrets: startup.feederSecrets, feederCounters, memory });
   const listener: OpsListener = await startOpsListener(createOpsApp({
       token: startup.env.opsToken,
       lock,
@@ -139,6 +159,7 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
       vectorIndex: null,
     keyDir,
       feeders,
+      memory: memoryOps({ config: startup.config, ops: ops.db, scopes, stages: NO_STAGES, extraction: memory.extractionSettings, evalDir: startup.env.evalDir, dataDir: startup.env.dataDir, snapshot: vacuumInto, runners: memory.runners, connectorEnv: memory.connectorEnv, probe: options.probe ?? null, now, log }),
       verify: (names) =>
         verifyBackups(
           { dataDir: startup.env.dataDir, zone: startup.config.zone, backup: startup.config.backup, scopes, ops, runner: spawnRunner, snapshot: vacuumInto, now, lexical: DEFAULT_OPTIONS, keyDir },
@@ -161,6 +182,7 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
     config: startup.config,
     dataDir: startup.env.dataDir,
     feeders,
+    memory,
     ops: (path, body) => postSocket(listener.path, path, startup.env.opsToken, body),
     opsGet: (path) => getSocket(listener.path, path, startup.env.opsToken),
     sign: (email, aud, key = privateKey) => {

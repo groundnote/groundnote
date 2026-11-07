@@ -1,0 +1,149 @@
+{
+  "valid": [
+    {
+      "name": "every-field",
+      "value": {
+        "context": {
+          "value": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+          "origin": "extractor"
+        },
+        "questions": {
+          "value": [
+            {
+              "lang": "de",
+              "text": "Wer schickt die Preisliste an den Einkauf?"
+            }
+          ],
+          "origin": "person"
+        },
+        "applies_when": {
+          "value": "Wenn acme eine neue Preisliste anfragt.",
+          "origin": "deterministic"
+        }
+      }
+    },
+    {
+      "name": "nobody-supplied-any",
+      "value": {
+        "context": null,
+        "questions": null,
+        "applies_when": null
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "text-without-origin",
+      "issue": "context",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": {
+          "value": [
+            {
+              "lang": "de",
+              "text": "Wer schickt die Preisliste an den Einkauf?"
+            }
+          ],
+          "origin": "person"
+        },
+        "applies_when": {
+          "value": "Wenn acme eine neue Preisliste anfragt.",
+          "origin": "deterministic"
+        }
+      }
+    },
+    {
+      "name": "unknown-origin",
+      "issue": "origin",
+      "value": {
+        "context": {
+          "value": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+          "origin": "model"
+        },
+        "questions": {
+          "value": [
+            {
+              "lang": "de",
+              "text": "Wer schickt die Preisliste an den Einkauf?"
+            }
+          ],
+          "origin": "person"
+        },
+        "applies_when": {
+          "value": "Wenn acme eine neue Preisliste anfragt.",
+          "origin": "deterministic"
+        }
+      }
+    },
+    {
+      "name": "no-questions",
+      "issue": "value",
+      "value": {
+        "context": {
+          "value": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+          "origin": "extractor"
+        },
+        "questions": {
+          "value": [],
+          "origin": "person"
+        },
+        "applies_when": {
+          "value": "Wenn acme eine neue Preisliste anfragt.",
+          "origin": "deterministic"
+        }
+      }
+    },
+    {
+      "name": "missing-context",
+      "issue": "context",
+      "value": {
+        "questions": {
+          "value": [
+            {
+              "lang": "de",
+              "text": "Wer schickt die Preisliste an den Einkauf?"
+            }
+          ],
+          "origin": "person"
+        },
+        "applies_when": {
+          "value": "Wenn acme eine neue Preisliste anfragt.",
+          "origin": "deterministic"
+        }
+      }
+    },
+    {
+      "name": "missing-questions",
+      "issue": "questions",
+      "value": {
+        "context": {
+          "value": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+          "origin": "extractor"
+        },
+        "applies_when": {
+          "value": "Wenn acme eine neue Preisliste anfragt.",
+          "origin": "deterministic"
+        }
+      }
+    },
+    {
+      "name": "missing-applies_when",
+      "issue": "applies_when",
+      "value": {
+        "context": {
+          "value": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+          "origin": "extractor"
+        },
+        "questions": {
+          "value": [
+            {
+              "lang": "de",
+              "text": "Wer schickt die Preisliste an den Einkauf?"
+            }
+          ],
+          "origin": "person"
+        }
+      }
+    }
+  ]
+}

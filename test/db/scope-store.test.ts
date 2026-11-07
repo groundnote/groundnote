@@ -168,7 +168,10 @@ describe("ScopeStore.open", () => {
 
 describe("scope migrations 0004 (approval), 0005 (vectors), 0006 (redaction), 0007 (structure adoption), 0008 (feeders) and 0009 (expiry)", () => {
   it("brings a fresh file and a file at schema 3 to the latest version", () => {
-    expect(scopeMigrations.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // Phase 1 up to 11 without a gap; each package of phase 2 appends its own block, unused numbers allowed.
+    const versions = scopeMigrations.map((m) => m.version);
+    expect(versions.slice(0, 11)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(versions).toEqual([...new Set(versions)].sort((a, b) => a - b));
     const fresh = new Database(":memory:");
     migrate(fresh, scopeMigrations, (v) => fresh.prepare("INSERT INTO meta (singleton, scope, schema_version, created_at) VALUES (1, 'acme', ?, '2026-11-06T00:00:00Z')").run(v));
     expect(schemaVersion(fresh)).toBe(latestVersion(scopeMigrations));

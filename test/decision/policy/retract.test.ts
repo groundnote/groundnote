@@ -8,6 +8,7 @@ import { callTool, mcpClient, structured } from "../../e2e/stack.js";
 import { accessApp, AUD, body, PUBLIC_URL, type AppFixture } from "../../http/fixture.js";
 import { postProposal, proposalBody, serviceBearer, storeSources } from "../../http/proposal-fixtures.js";
 import { NOW } from "../../support/db.js";
+import { DECIDE_STRUCTURE } from "../../memory/identity/support.js";
 
 const fixtures: AppFixture[] = [];
 const clients: Client[] = [];
@@ -59,7 +60,7 @@ async function searchRefs(f: AppFixture, token: string, asOf: string | null = nu
 }
 
 function personDecision(db: Db, request: Parameters<typeof decide>[2]): void {
-  const result = decide(db, "acme-0001", request, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS });
+  const result = decide(db, "acme-0001", request, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE });
   expect(result.ok).toBe(true);
 }
 
@@ -74,11 +75,11 @@ describe("retract (docs/approval-modes.md §8)", () => {
 
     expect(db.prepare("SELECT version, status, valid_until, superseded_by, reason, changed_by FROM rule_version ORDER BY version").all()).toEqual([
       { version: 1, status: "proposed", valid_until: null, superseded_by: null, reason: "proposed via api", changed_by: grant },
-      { version: 2, status: "confirmed", valid_until: null, superseded_by: null, reason: "auto-adopted by policy@r9 (autonomous)", changed_by: "policy@r9" },
+      { version: 2, status: "confirmed", valid_until: null, superseded_by: null, reason: "auto-adopted by policy@r11 (autonomous)", changed_by: "policy@r11" },
       { version: 3, status: "superseded", valid_until: "2026-11-05", superseded_by: null, reason: "The person says this was a joke.", changed_by: grant },
     ]);
     expect(db.prepare("SELECT kind, origin, decided_by, decided_by_identity, version, new_version, mode, reason FROM decision ORDER BY id").all()).toEqual([
-      { kind: "confirm", origin: "auto", decided_by: "policy@r9", decided_by_identity: null, version: 1, new_version: 2, mode: "autonomous", reason: null },
+      { kind: "confirm", origin: "auto", decided_by: "policy@r11", decided_by_identity: null, version: 1, new_version: 2, mode: "autonomous", reason: null },
       { kind: "retract", origin: "grant", decided_by: grant, decided_by_identity: null, version: 2, new_version: 3, mode: null, reason: "The person says this was a joke." },
     ]);
     expect(db.prepare("SELECT operation, outcome, refs FROM search_log WHERE operation = 'retract'").all()).toEqual([

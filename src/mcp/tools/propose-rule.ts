@@ -2,9 +2,9 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { scopeOfRuleId } from "../../domain/ids.js";
-import { intake } from "../../decision/policy/intake.js";
-import { ProposalRequest, type ProposalInput } from "../../domain/proposal-schemas.js";
+import { checkDetails, ProposalFields, type ProposalInput } from "../../domain/proposal-schemas.js";
 import type { ProposalCreated } from "../../domain/proposals.js";
+import { intakeForSurface } from "../../domain/kinds/proposal-port.js";
 import { searchSettings } from "../../domain/rules.js";
 import { REMEDY } from "../../graph/errors.js";
 import { Relation } from "../../domain/schemas.js";
@@ -29,17 +29,23 @@ function proposeRule(ctx: ToolContext, request: ProposalInput): ProposalCreated 
   if (db === undefined) throw new Error("checked scope has no handle");
   const at = ctx.now();
   const result = db.transaction(() => {
-    const outcome = intake(db, request, {
-      channel: "mcp",
-      grantId: caller.grant.id,
-      rights: caller.grant.rights,
-      now: at,
-      publicUrl: ctx.config.public_url,
-      search: searchSettings(ctx.config),
-      approval: ctx.config.approval,
-      log: ctx.log,
-      onQuoteNotFound: () => ctx.quoteRefusals.take(caller.grant.id),
-    });
+    const outcome = intakeForSurface(
+      db,
+      request,
+      ctx.memory.gated({
+        channel: "mcp",
+        grantId: caller.grant.id,
+        rights: caller.grant.rights,
+        now: at,
+        publicUrl: ctx.config.public_url,
+        search: searchSettings(ctx.config),
+        approval: ctx.config.approval,
+        log: ctx.log,
+        onQuoteNotFound: () => ctx.quoteRefusals.take(caller.grant.id),
+        hold: ctx.memory.supportOn(request.scope),
+      }),
+      caller.grant.rights.includes("read"),
+    );
     logAccess([db], {
       caller,
       operation: "propose",
@@ -62,6 +68,8 @@ function proposeRule(ctx: ToolContext, request: ProposalInput): ProposalCreated 
     });
   }
   ctx.scopes.recordWrite(request.scope);
+  // After the commit: a held proposal is judged now, never before the answer (D133).
+  void ctx.memory.kick(request.scope);
   return result.created;
 }
 
@@ -80,15 +88,15 @@ export function registerProposeRule(server: McpServer, ctx: ToolContext): void {
     {
       title: "Propose rule",
       description:
-        "Propose a rule or note with the quote that proves it. The scope's approval mode decides what happens: " +
+        "Propose an entry with the quote that proves it: a rule or note, or a fact, resolution, commitment, question, trait or event with its details. The scope's approval mode decides what happens: " +
         "adoption auto means the policy adopted it without a person (it is valid and marked auto-adopted; say so " +
         "when you cite it), adoption review means it waits for a person on the approval page and reasons say why. " +
         "This tool cannot confirm. Asked to confirm, give the person the approval_url. possible_duplicates lists " +
         "rules that say nearly the same, with the reason; same_batch means you filed it yourself a moment ago, so do " +
         "not file it again. On quote-not-found follow remedy and diagnosis.",
-      inputSchema: ProposalRequest.extend({
+      inputSchema: ProposalFields.extend({
         relations: z.array(Relation.extend({ kind: kinds(ctx) })).max(20),
-      }),
+      }).superRefine(checkDetails),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     (request) => {

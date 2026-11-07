@@ -277,7 +277,7 @@ describe("jamie, as the feeder", () => {
       const log = jsonLogger(() => undefined, clock);
       const fake = fakeJamie();
       const config = parseConfig({ ...validConfig(), feeders: [jamieFeeder()], approval: { mode: "autonomous" } });
-      const worker = feederWorker({ ops: stores.ops.db, scopes: stores.scopes, config, secrets: feederSecrets(config, FEEDER_ENV), counters: new FeederCounters(clock, log), fetch: fake.fetch, now: clock, log });
+      const worker = feederWorker({ ops: stores.ops.db, scopes: stores.scopes, config, secrets: feederSecrets(config, FEEDER_ENV), counters: new FeederCounters(clock, log), fetch: fake.fetch, now: clock, release: undefined, log });
       const block = (who: string, a: string, b: string, text: string): string => `${who}\n\n###### ${a} - ${b}\n\n${text}\n\n`;
       let answer: Record<string, unknown> = { transcript: block("Bert Muster - Firma Muster", "00:05", "00:40", `${MAIL_QUOTE}.`) + block("Anna Beispiel", "00:41", "01:10", INJECTION) };
       fake.list(() => json(listAnswer([{ id: MEETING_ID, startTime: "2026-11-05T09:00:00.000Z", userId: "user-1" }])));
@@ -286,7 +286,7 @@ describe("jamie, as the feeder", () => {
       await worker.tick();
       const db = stores.scopes.open("acme");
       const request = ProposalRequest.parse({ scope: "acme", kind: "rule", statement: "Ask for the delivery time before ordering black hooks.", source: { kind: "jamie", id: `jamie:${MEETING_ID}`, quote: MAIL_QUOTE, timestamp_s: 20, link: null }, said_at: "2026-11-05T09:00:20Z", speaker: null, relations: [{ kind: "product", name: "Haken", ref: null }], keywords: ["haken"], valid_from: "2026-11-05", supersedes: null });
-      const proposed = intake(db, request, { channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now, publicUrl: PUBLIC_URL, search: searchSettings(config), approval: config.approval, log });
+      const proposed = intake(db, request, { channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now, publicUrl: PUBLIC_URL, search: searchSettings(config), approval: config.approval, release: undefined, log });
       expect(proposed.ok).toBe(true);
       const transcript = block("Bert Muster - Firma Muster", "00:05", "00:40", JAMIE_GONE) + block("Anna Beispiel", "00:41", "01:10", "Ja, gut.");
       answer = { transcript };

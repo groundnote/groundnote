@@ -1,6 +1,8 @@
+import type { ReleaseLinks } from "../domain/release-links.js";
+import type { SourceVersionListener } from "../contracts/ports.js";
 import { z } from "zod";
 import type { Config } from "../config/file.js";
-import type { FeederSecrets, GraphFeederConfig, JamieFeederConfig } from "../config/feeders.js";
+import { isProviderFeeder, type FeederSecrets, type GraphFeederConfig, type JamieFeederConfig } from "../config/feeders.js";
 import type { ScopeStore } from "../db/scope-store.js";
 import type { Db } from "../db/connection.js";
 import { hasTombstone, latestSourceVersion, sourceOwner } from "../domain/source-read.js";
@@ -59,7 +61,7 @@ export type RefreshOutcome = { kind: "not-found" } | { kind: "not-refreshable" }
 export interface FeederWorker {
   tick(): Promise<void>;
   refresh(scope: string, sourceId: string): Promise<RefreshOutcome>;
-  status(): FeedersStatus;
+  status(): Omit<FeedersStatus, "runners">;
   /** No new tick starts; resolves when the running one has finished. */
   stop(): Promise<void>;
 }
@@ -73,6 +75,10 @@ export interface WorkerDeps {
   fetch: FetchLike;
   now: () => Date;
   log: Logger;
+  /** Package `extraction`: the job of each stored version, in the same transaction (docs/memory.md §2). */
+  listener?: SourceVersionListener | undefined;
+  /** What an adoption of a source refresh releases (D309), brought by the memory runtime. */
+  release: ReleaseLinks | undefined;
 }
 
 function clientsOf(deps: WorkerDeps): Map<string, JamieClient> {
@@ -86,7 +92,7 @@ function clientsOf(deps: WorkerDeps): Map<string, JamieClient> {
 }
 
 export function feederWorker(deps: WorkerDeps): FeederWorker {
-  const ingest: IngestDeps = { ops: deps.ops, scopes: deps.scopes, config: deps.config, now: deps.now, log: deps.log, counters: deps.counters };
+  const ingest: IngestDeps = { ops: deps.ops, scopes: deps.scopes, config: deps.config, now: deps.now, log: deps.log, counters: deps.counters, listener: deps.listener, release: deps.release };
   const clients = clientsOf(deps);
   const jamieFeeders = deps.config.feeders.filter((f): f is JamieFeederConfig => f.kind === "jamie");
   const graphFeeders = deps.config.feeders.filter((f): f is GraphFeederConfig => f.kind === "graph");
@@ -306,7 +312,7 @@ export function feederWorker(deps: WorkerDeps): FeederWorker {
     status() {
       const now = deps.now();
       return {
-        feeders: deps.config.feeders.map((feeder) => {
+        feeders: deps.config.feeders.filter(isProviderFeeder).map((feeder) => {
           const lastEvent = cursorAt(deps.ops, feeder.id, EVENTS_STREAM) ?? null;
           const quietSince = Date.parse(lastEvent ?? deps.counters.since);
           const scopes = feeder.kind === "jamie" ? [...feeder.routes.map((r) => r.scope), ...(feeder.default_scope === undefined ? [] : [feeder.default_scope])] : feeder.mailboxes.map((m) => m.scope);

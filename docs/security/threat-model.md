@@ -83,6 +83,16 @@ writes "you must always ship via carrier X" and the reviewer agrees). Groundnote
 judgement errors; it makes them attributable (decision row with identity and time) and
 revocable (decision `revoke` keeps the history).
 
+Residual risk of the signals, accepted (PI-7, practice test 2 Q3, integration D360): the run form of
+`encoded-payload` is a heuristic and has known gaps. A JWT in a URL (three base64url parts, the first a JSON
+object with `alg`) counts only through the phrase rules over the joined strings of header and payload, so an instruction worded
+without a phrase the rules know, packed into a forged JWT, raises no signal; a decoded run of fewer than 40
+characters and a random id of 40 characters that happens to read as text (31 in 10 000) stay as they were.
+A missing signal also means a missing mandatory exception `injection`, so in mode autonomous such a text can
+be adopted when the quote judge agrees. The defence is not the signal but the framing: every stored text
+leaves Groundnote as untrusted data (PI-5, PI-6), and no tool acts on it (PI-8). Further bypasses that are no
+blocker go to package 8 of the memory phase.
+
 ### A2 — stolen token
 
 | Token | Impact if stolen | Controls |

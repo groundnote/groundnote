@@ -8,11 +8,14 @@ import type { StageState } from "../schemas.js";
 import type { Candidate, SearchStage, StageOutcome, StageQuery, StageReadiness, StageRequest } from "../stage.js";
 import { mergeUsage, monthIn, spentByGrantThisMonthUsd, spentThisMonthUsd, unbookedUsd, usageKey, usageRow, writeUsage, type UsageRow } from "./budget.js";
 import { errorFields } from "../stage.js";
-import { estimatedInputTokens, jevRequestBody, MAX_REQUESTS_PER_SCORE, type JevClient, type JevResult } from "./jev-client.js";
+import { coverageAsk, estimatedInputTokens, jevAskBody, jevRequestBody, MAX_REQUESTS_PER_SCORE, type JevAsk, type JevAsker, type JevClient, type JevResult } from "./jev-client.js";
 import { CallSlots } from "./slots.js";
 
 /** Heads per scope sent to the reranker (code constant, docs/search/stages-b-c.md §14.1); heads past it drop. */
 export const RERANK_CANDIDATES = 50;
+
+/** Heads of an answer the coverage verdict reads: what an agent reads first, and few enough to stay cheap. */
+export const COVERAGE_CANDIDATES = 10;
 
 /** Stage-c calls running at once per grant and per instance (D267); a search waits for a place until its deadline. */
 export const RERANK_CALLS_PER_GRANT = 2;
@@ -29,6 +32,8 @@ export interface RerankStageDeps {
   scopes: readonly RerankScope[];
   /** Null when no scope can run stage c (then there is no key either). */
   client: JevClient | null;
+  /** The general question of the other JEV uses; null or absent: coverage and `ask` give nothing. */
+  asker?: JevAsker | null;
   ops: OpsStore;
   zone: string;
   now: () => Date;
@@ -54,6 +59,9 @@ function failedReason(result: Extract<JevResult, { ok: false }>, timeoutMs: numb
       return "invalid answer";
   }
 }
+
+/** A call that cannot start or ran: `stopped` carries the reason of the stage state. */
+export type Metered = { state: "stopped"; outcome: Extract<StageOutcome, { state: "failed" | "budget" }> } | { state: "called"; result: JevResult };
 
 function statementOf(db: Db, candidate: Candidate): string {
   const row = db.prepare("SELECT statement FROM rule_version WHERE rule_id = ? AND version = ?").get(candidate.ruleId, candidate.version) as
@@ -123,6 +131,46 @@ export class RerankStage implements SearchStage {
     return this.#reachedCap(grantId, this.deps.now());
   }
 
+  /** Budget, a place and a reservation before `call`, usage after it, failed or not. */
+  async #metered(scope: string, input: { grantId: string; signal: AbortSignal; deadline: number }, body: () => string, call: () => Promise<JevResult>): Promise<Metered> {
+    const { reranker, zone, now, log } = this.deps;
+    if (!reranker.enabled) return { state: "stopped", outcome: { state: "failed", reason: "disabled in config" } };
+    const monotonic = this.deps.monotonic ?? (() => performance.now());
+    const early = this.#budgetCheck(input.grantId);
+    if (early !== null) return { state: "stopped", outcome: { state: "budget", reason: early } };
+    const release = await this.#slots.acquire(input.grantId, input.signal, input.deadline - monotonic());
+    if (release === null) {
+      log.warn("reranker-busy", { scope });
+      return { state: "stopped", outcome: { state: "failed", reason: `no free reranker place within ${String(reranker.timeout_ms)} ms` } };
+    }
+    try {
+      const reached = this.#budgetCheck(input.grantId);
+      if (reached !== null) return { state: "stopped", outcome: { state: "budget", reason: reached } };
+      const estimate = estimatedInputTokens(body());
+      const reservation = usageRow({ now: now(), zone, provider: "typesafe", model: reranker.model, scope, grantId: input.grantId, calls: 0, unmeteredCalls: 0, inputTokens: MAX_REQUESTS_PER_SCORE * estimate, outputTokens: 0 });
+      this.#reserved.add(reservation);
+      try {
+        const result = await call();
+        // the call has happened and is billed: a failed bookkeeping write (SQLITE_BUSY) is logged, kept
+        // for the cap and the next write, and does not throw the answer away
+        if (result.usage.calls > 0) {
+          let row: UsageRow | null = null;
+          try {
+            row = usageRow({ now: now(), zone, provider: "typesafe", model: reranker.model, scope, grantId: input.grantId, ...result.usage });
+          } catch (error) {
+            log.error("reranker-usage-error", { scope, ...errorFields(error) });
+          }
+          if (row !== null) this.#record(row);
+        }
+        return { state: "called", result };
+      } finally {
+        this.#reserved.delete(reservation);
+      }
+    } finally {
+      release();
+    }
+  }
+
   /** At shutdown, after the last search: one more write of what is unbooked. What it cannot write is lost, and logged. */
   flush(): void {
     this.#book();
@@ -152,48 +200,17 @@ export class RerankStage implements SearchStage {
   }
 
   start(input: { query: StageQuery; grantId: string; deadline: number; signal: AbortSignal }): StageRequest {
-    const { reranker, client, zone, now, log } = this.deps;
-    const monotonic = this.deps.monotonic ?? (() => performance.now());
+    const { reranker, client, log } = this.deps;
     const query = input.query.text ?? input.query.terms.join(" ");
     const run = async ({ scope, db, candidates }: { scope: string; db: Db; candidates: readonly Candidate[] }): Promise<StageOutcome> => {
       if (!reranker.enabled || client === null) return { state: "failed", reason: "disabled in config" };
       const redacted = redactedIds(db, "rule");
       const heads = candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, RERANK_CANDIDATES);
       if (heads.length === 0) return { state: "ran", reason: "nothing to rerank", candidates: [] };
-      const early = this.#budgetCheck(input.grantId);
-      if (early !== null) return { state: "budget", reason: early };
-      const release = await this.#slots.acquire(input.grantId, input.signal, input.deadline - monotonic());
-      if (release === null) {
-        log.warn("reranker-busy", { scope });
-        return { state: "failed", reason: `no free reranker place within ${String(reranker.timeout_ms)} ms` };
-      }
-      let result: JevResult;
-      try {
-        const reached = this.#budgetCheck(input.grantId);
-        if (reached !== null) return { state: "budget", reason: reached };
-        const statements = heads.map((h) => statementOf(db, h));
-        const estimate = estimatedInputTokens(jevRequestBody(reranker.model, query, statements));
-        const reservation = usageRow({ now: now(), zone, provider: "typesafe", model: reranker.model, scope, grantId: input.grantId, calls: 0, unmeteredCalls: 0, inputTokens: MAX_REQUESTS_PER_SCORE * estimate, outputTokens: 0 });
-        this.#reserved.add(reservation);
-        try {
-          result = await client.score({ query, statements, deadline: input.deadline, signal: input.signal });
-          // the call has happened and is billed: a failed bookkeeping write (SQLITE_BUSY) is logged, kept
-          // for the cap and the next write, and does not throw the answer away
-          if (result.usage.calls > 0) {
-            let row: UsageRow | null = null;
-            try {
-              row = usageRow({ now: now(), zone, provider: "typesafe", model: reranker.model, scope, grantId: input.grantId, ...result.usage });
-            } catch (error) {
-              log.error("reranker-usage-error", { scope, ...errorFields(error) });
-            }
-            if (row !== null) this.#record(row);
-          }
-        } finally {
-          this.#reserved.delete(reservation);
-        }
-      } finally {
-        release();
-      }
+      const statements = heads.map((h) => statementOf(db, h));
+      const metered = await this.#metered(scope, input, () => jevRequestBody(reranker.model, query, statements), () => client.score({ query, statements, deadline: input.deadline, signal: input.signal }));
+      if (metered.state === "stopped") return metered.outcome;
+      const { result } = metered;
       if (!result.ok) {
         log.warn("reranker-failed", { scope, reason: result.reason, status: result.status });
         return { state: "failed", reason: failedReason(result, reranker.timeout_ms) };
@@ -207,5 +224,39 @@ export class RerankStage implements SearchStage {
       return { state: "ran", reason: null, candidates: scored };
     };
     return { run };
+  }
+
+  /**
+   * Any JEV question of this phase under the caps, places and reservations of stage c, for one scope
+   * that may use the reranker. Whether a use is switched on (`memory.scopes.<s>.jev_uses`) the caller
+   * checks first: this only spends, and only where the scope allows the provider at all.
+   */
+  async ask(scope: string, grantId: string, question: JevAsk): Promise<Metered> {
+    const { reranker } = this.deps;
+    const asker = this.deps.asker ?? null;
+    const blocked = this.availability(scope);
+    if (blocked !== null || asker === null || !reranker.enabled) return { state: "stopped", outcome: { state: "failed", reason: blocked?.reason ?? "disabled in config" } };
+    return this.#metered(scope, { grantId, signal: question.signal, deadline: question.deadline }, () => jevAskBody(reranker.model, question), () => asker.ask(question));
+  }
+
+  /**
+   * The coverage verdict over the heads an answer keeps: the probability that one of them answers the
+   * query, null when none was given. Metered like a rerank call, because it is one. Whatever goes wrong
+   * leaves the answer as the score made it: a verdict can only lower a claim, so its absence lowers none.
+   */
+  async cover(input: { query: StageQuery; grantId: string; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null> {
+    const { log } = this.deps;
+    if (input.candidates.length === 0) return null;
+    const query = input.query.text ?? input.query.terms.join(" ");
+    const redacted = redactedIds(input.db, "rule");
+    const statements = input.candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, COVERAGE_CANDIDATES).map((h) => statementOf(input.db, h));
+    if (statements.length === 0) return null;
+    const metered = await this.ask(input.scope, input.grantId, { ...coverageAsk(query, statements), deadline: input.deadline, signal: input.signal });
+    if (metered.state === "stopped") return null;
+    if (!metered.result.ok) {
+      log.warn("reranker-cover-failed", { scope: input.scope, reason: metered.result.reason, status: metered.result.status });
+      return null;
+    }
+    return metered.result.scores[0] ?? null;
   }
 }

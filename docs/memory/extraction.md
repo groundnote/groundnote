@@ -1,0 +1,90 @@
+# Package 3 `extraction`: what was built and where it departs
+
+Contract: [docs/memory.md](../memory.md) §2, §11 and the addendum of 2026-11-06 (quote support). This page
+names what the package delivers, what the integration has to wire and the departures D311–D320.
+
+## What exists
+
+| Part | File | Contract |
+|---|---|---|
+| Job table, claims, usage, entry outcomes | `src/db/migrations/scope/0017-extraction.ts` | §2 trigger, completeness, cost |
+| Job of a stored version, in the writer's transaction | `src/extraction/listener.ts` (`ExtractionListener`) | `SourceVersionListener` |
+| Leases, retry delays, cap, deadline, backfill | `src/extraction/jobs.ts` | §2 retry, cost, completeness |
+| Segments and overlapping windows | `src/extraction/segments.ts` | §2 context pack |
+| Context pack per window | `src/extraction/pack.ts` | §2 context pack, §4 |
+| Framed prompt and output schema | `src/extraction/prompt.ts` | invariant 11, §2 runners |
+| Checks in code | `src/extraction/check.ts` | §2 checks, §2 output |
+| From entry to `EntryProposal` | `src/extraction/proposals.ts` | §2 output, §4 `ensure` |
+| Claim and deliver | `src/extraction/service.ts` (`ExtractionService`) | §2 runners |
+| Quote support | `src/extraction/support.ts` (`QuoteSupportJudge`) | `QuoteSupportPort` |
+| One runner for both ways, probe | `src/extraction/runner.ts` (`ModelRunner`, `ModelExtractionProbe`) | `ExtractionRunner`, `ExtractionProbe` |
+| Models: API and subscription CLI | `src/extraction/anthropic.ts`, `src/extraction/claude-cli.ts` | `ExtractionModel`, decision 2 |
+| External runner program | `src/extraction/external-main.ts`, `src/extraction/http-jobs.ts`, `examples/runner/` | §2 runners |
+| HTTP routes | `src/http/routes/extraction.ts` | `POST /v1/extraction/jobs/claim`, `…/:id/result` |
+| Ops answers and CLI | `src/extraction/ops.ts`, `src/extraction/ops-schemas.ts`, `src/ops/cli-extraction.ts` | `doctor`, profile change |
+| Redaction targets | `src/extraction/redaction.ts` | `RedactionTargets` |
+
+Every checked entry goes to `ProposalPort.propose`; the extractor confirms nothing, and a verdict of the
+quote support judge only reaches the proposal through `quoteSupportEffect` in package 1's `settle`.
+
+## For the integration
+
+1. Register migration 0017 in `src/db/migrations/scope/index.ts` and list the four tables
+   (`extraction_job`, `extraction_claim`, `extraction_usage`, `extraction_entry`) among the classified
+   tables of `test/db/redaction-schema.test.ts`: they hold ids, enums, counts and code-written texts only
+   (D312). The ownership check refuses both edits on this branch, although the coordinator allowed them.
+2. Call `ExtractionListener.stored` around `storeAndRefresh` in `src/feeders/ingest.ts` and
+   `src/http/routes/sources.ts`, inside their transactions.
+3. Build `ExtractionService` with the real `IdentityPort`, `ProposalPort` and a `PackEntrySource` over
+   search a+b (candidates) and `EntryReadPort` (entries citing the source); pass package 2's sighting
+   reader as `sightings` once it reads more channels (D314).
+4. `registerExtraction(app, { ...routeDeps, extraction })`, with the body limit of `/v1/sources` for the
+   result route. Add `job-not-found`, `lease-expired`, `lease-mismatch` and `windows-incomplete` to
+   `ErrorCode` if the error body should go through `ApiError` (D318).
+5. Wire `QuoteSupportJudge` with a `SupportAsk` over the `ask` method package `output` adds to the JEV
+   client; that adapter books usage in `ai_usage` and answers `budget` at the reranker's cap (D319).
+6. Ops routes `GET /ops/extraction/:scope` (`extractionStatus`) and `POST /ops/extraction/:scope/backfill`
+   (`extractionBackfill`), two entries in `CLI_ROUTES`, and `extractionCommands({ status, backfill })` in
+   the CLI command table; `doctor` turns red on `overdue > 0` (D320).
+7. Pass `RULESET` as `ExtractionSettings.ruleset` from a file AT2c lets import the policy (D317).
+8. For the internal runner: `ModelRunner({ jobs: service, model: anthropicModel(…), name: "internal" })`
+   on a timer, with the key from `memory.extraction.api_key_env`. `anthropicModel` needs a price per
+   million tokens, since an API call counts against the cap; `memory.extraction` has no key for it yet
+   (open point for package 0).
+
+## Known limits
+
+- A leaked `extract` grant can report any `usage.cost_usd` for the jobs it holds and so send its scopes
+  into `budget`: availability only, nothing is adopted or read beyond what the grant claims anyway.
+- `claim_seconds` (default 900) must cover every window of a job: a long meeting on a slow runner needs a
+  larger setting, since a lease is not extended before the delivery.
+- A model call that fails in the middle of a job is not delivered, so the internal API runner books
+  nothing for the windows that already ran; the lease runs out and the job is retried.
+- The subscription runner calls `claude -p` with `--safe-mode`, `--tools ""`, `--strict-mcp-config` and
+  `--setting-sources ""`, checked on 2026-11-07 against the CLI's help and one call.
+- The quote support judge sees the first 4000 characters of the window package 1 builds; a quote beyond
+  them is judged `unsupported`, which holds the proposal and never adopts it.
+
+## Autonomy rate
+
+Not measurable in this package: the rate comes from the approval modes of package 1 on real data, and
+the ports here are fakes. What the extractor itself holds back is countable from `extraction_entry`
+(`refused`, `held`) and the job outcomes (`rejected_output`); package 8 reports `AutonomyMeasure` with
+`package: "extraction"` from those rows and the decisions of the proposals they name. Two choices raise
+the rate: one more attempt with the remedy before an output is refused (§2, P5), and refs given on as
+the pack's versioned ref when a model drops the version.
+
+## Departures D311–D320
+
+| Number | Contract | This package | Why |
+|---|---|---|---|
+| D311 | Scope 0017–0019, ops 0014–0016. | Only scope 0017; no ops migration. Not registered in the index on this branch; tests run it through `test/helpers/migrate-with.ts`. | The job, its usage and its cap belong to the scope file; the ownership check refuses the index. |
+| D312 | Redaction covers context packs (§11). | No pack is stored: a claim keeps refs and participant entities per window, and no column holds source or model text: `remedy` and `outcome` are schema paths and codes, never Zod's messages, which can repeat a key or value of the output. A quote copied with the frame's marks (` ⏎ `, `[U+XXXX]`) goes to `propose` as the stored text. `RedactionTargets` is empty; a result for a source with a tombstone ends as `skipped(source-redacted)`. | What is not stored needs no redaction, and a pack is rebuilt from the stored version. |
+| D313 | "Every source", attachments included. | Segments of a meeting or chat, else the paragraphs of the text; attachment text is not in the pack. | Attachment text never goes to JEV and package 4 reads PDFs; extracting them without quote support would send them to a person anyway. |
+| D314 | The pack holds participants with their resolved entities; `conflict` goes to a person (§2, §4). | The default sighting reader vouches only for a meeting's participant list; every mail address is a claimed one and links no one by itself. The reader is injectable. An entry whose new entity `ensure` answers `conflict` or `pending` is not proposed: it is `held` in `extraction_entry` and logged as `extraction-identity-held`, and a job with only such entries ends as `rejected_output` without a second attempt. | Reading `Authentication-Results` per address is package 2's knowledge; guessing it here could link a forged sender. No port hands an unproposed entry to a person, so the held entries wait for one (gap for the coordinator). |
+| D315 | Above `MAX_ENTRIES_PER_SOURCE` the exception `volume` (§2). | The extractor proposes up to `MAX_ENTRIES_HARD`, sets `over_volume` on the job and logs `extraction-volume`; intake counts per source and applies `volume`. | Coordinator's decision of 2026-11-07: a field set by the sender would be a question of trust. |
+| D316 | Transient failures follow `RETRY_DELAYS_S` (§2). | A transient failure is a lease that ran out; there is no failure route. Both runners leave the lease to expire. | No route beyond the two of the contract, and an aborted runner looks the same as a failed call. |
+| D317 | A changed profile means a new job per version; the profile holds the ruleset of the classification. | Open jobs of a replaced profile end as `failed(profile-replaced)`. The first claim of a scope under a profile, and `extraction backfill`, create the missing jobs and requeue that profile's own `profile-replaced` jobs (A, B, A). A Notion source (`source.kind`) of a scope whose ingest connector has `extract: false` is skipped, at the backfill and again at every claim, under the switch as it stands then. The ruleset version is a setting (`ExtractionSettings.ruleset`) the composition root passes in. | A job of an old profile cannot be rendered with its old prompt; `src/decision/policy/**`, which holds `RULESET`, may be imported only by the proposal surfaces (AT2c). |
+| D318 | `EXTRACTION_ERRORS` as error codes. | The result route answers `{error, message}` with 404, 409 or 422 directly, outside `ApiError`. | `ErrorCode` in `src/http/errors.ts` belongs to another package. |
+| D319 | `QuoteSupportPort` judges the quote. | Scores from `SUPPORTED_FROM` 0.7 are `supported`, from `PARTIAL_FROM` 0.4 `partial`, below `unsupported`; a non-finite score, a failure or an exception is `not-judged/failed`. The call goes through `SupportAsk` to the JEV client's `ask`. | AT6 keeps `api.typesafe.ai` in the JEV client; the thresholds are a first setting until package 8 measures them. |
+| D320 | `src/ops/cli-extraction.ts`, `examples/runner/**`. | The CLI takes the two route names from the integration; the runner program is `src/extraction/external-main.ts`, and `examples/runner` holds the start script, a launchd job and the README. | The CLI route table is the only place that names a path (AT6); the runner is typed and tested in `src`, and ESLint reaches no plain script under `examples`. |

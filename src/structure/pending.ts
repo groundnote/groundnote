@@ -6,6 +6,7 @@ import { adoptedVersions, aliasesOf, isSettled, loadEntity, pathNames, pendingVe
 import { DUPLICATE_SCORE, findCandidates } from "../graph/resolve.js";
 import { detectInjectionSignals } from "../security/injection-signals.js";
 import { hasUnusualCharacter } from "../text/skeleton.js";
+import { unsettledEnds } from "./policy/classify.js";
 
 /*
  * Reads of "Structure changes" (docs/graph.md §12): agent versions after the latest approval
@@ -90,6 +91,8 @@ export interface PendingLink {
   to: LinkEnd;
   latestAt: string;
   waits: Waits;
+  /** Ends that still wait for a person or the policy (`end-unconfirmed`); empty when both stand. */
+  unsettledEnds: string[];
 }
 
 export type PendingItem = PendingEntity | PendingLink;
@@ -211,7 +214,10 @@ function endOf(db: Db, ref: string): LinkEnd {
   }
 }
 
-/** Proposed links without a review; with `of`, only those of that type touching that ref. */
+/**
+ * Proposed links without a review; with `of`, only those of that type touching that ref. A link to a
+ * rejected rule falls away with it: nothing is left to decide (it stays in the history).
+ */
 function pendingLinks(db: Db, of?: { ref: string; type: string }): PendingLink[] {
   const rows = db
     .prepare(
@@ -220,6 +226,7 @@ function pendingLinks(db: Db, of?: { ref: string; type: string }): PendingLink[]
           AND NOT EXISTS (SELECT 1 FROM review r WHERE r.target = 'link/' || l.id)
           AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'link/' || l.id)
           AND NOT EXISTS (SELECT 1 FROM structure_adoption s WHERE s.target = 'link/' || l.id)
+          AND NOT EXISTS (SELECT 1 FROM current_version cv WHERE cv.status = 'rejected' AND 'rule/' || cv.rule_id IN (l.from_ref, l.to_ref))
           AND (@ref IS NULL OR (l.type = @type AND @ref IN (l.from_ref, l.to_ref)))
         ORDER BY l.created_at DESC, l.id DESC`,
     )
@@ -247,6 +254,7 @@ function pendingLinks(db: Db, of?: { ref: string; type: string }): PendingLink[]
     to: endOf(db, row.to_ref),
     latestAt: row.created_at,
     waits: waitsOf(db, linkRef(row.id)),
+    unsettledEnds: unsettledEnds(db, row.from_ref, row.to_ref),
   }));
 }
 
@@ -290,7 +298,7 @@ export function structureSummary(db: Db): StructureSummary {
 }
 
 /** Shown with their reason, but no reason to look twice: the form itself is the look (§9). */
-const NOT_FLAGGING: ReadonlySet<string> = new Set(["parent-unconfirmed"]);
+const NOT_FLAGGING: ReadonlySet<string> = new Set(["parent-unconfirmed", "end-unconfirmed"]);
 
 /** A pending item with something a person should look at: not preselected in a bulk form (§9). */
 export function isFlagged(item: PendingItem): boolean {
@@ -346,9 +354,16 @@ export interface SourceGroup {
   items: PendingItem[];
 }
 
+/** Only an entity end can be ticked in the same form; a rule end waits for its own decision. */
+function tickedEntity(ticked: ReadonlySet<string>, ref: string): boolean {
+  const end = parseEndpoint(ref);
+  return end?.kind === "entity" && ticked.has(end.id);
+}
+
 /**
- * Ids a bulk form ticks: not flagged, and an entity only if its parent is settled or ticked in this
- * or an earlier form, so that the forms as shown are never refused with `parent-unconfirmed`.
+ * Ids a bulk form ticks: not flagged, an entity only if its parent is settled or ticked in this or an
+ * earlier form, so that the forms as shown are never refused with `parent-unconfirmed`, and a link only if
+ * each end that waits is an entity ticked before it: a person confirms the end first, as for a child.
  */
 export function preselected(groups: readonly SourceGroup[]): ReadonlySet<string> {
   const ticked = new Set<string>();
@@ -356,6 +371,7 @@ export function preselected(groups: readonly SourceGroup[]): ReadonlySet<string>
     for (const item of group.items) {
       if (isFlagged(item)) continue;
       if (item.kind === "entity" && !item.parentSettled && (item.parentId === null || !ticked.has(item.parentId))) continue;
+      if (item.kind === "link" && !item.unsettledEnds.every((end) => tickedEntity(ticked, end))) continue;
       ticked.add(item.id);
     }
   }

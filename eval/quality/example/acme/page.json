@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "gq-example-page-anna",
+      "entity": "entity/acme-e0001",
+      "expected": [
+        "rule/acme-0001"
+      ]
+    }
+  ]
+}

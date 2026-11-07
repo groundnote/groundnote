@@ -308,4 +308,29 @@ describe("relinkSpeaker (docs/feeders.md §13.5)", () => {
     relink(f, "Bob Gast", "Anna Beispiel");
     expect(f.r.db.prepare("SELECT target FROM review").all()).toEqual([{ target: `link/${id}` }]);
   });
+
+  it.each<[string, string, string]>([
+    ["a Cyrillic speaker folds onto a Latin person", "Bob Gast", "Аnna Bеispiel"],
+    ["a Latin speaker folds onto a look-alike person", "Аnna Bеispiel", "Anna Beispiel"],
+  ])("%s: the new link stays proposed below every threshold, whatever the old one had", (_, name, speaker) => {
+    const f = fixture();
+    const old = person(f, "Bob Gast");
+    const neu = person(f, name === "Bob Gast" ? "Anna Beispiel" : name);
+    judge(f, link(f, old, "concerns", "proposed"), "confirm");
+    expect(relink(f, "Bob Gast", speaker)).toEqual([
+      { entity: old, action: "closed" },
+      { entity: neu, action: "opened" },
+    ]);
+    expect(links(f)[1]).toMatchObject({ to_ref: `entity/${neu}`, origin: "proposed", confidence: 0.3, created_by: FEEDER, valid_to: null });
+    expect(countedLinks(f.r.db, `rule/${f.rule}`, ["concerns"], view(0.5))).toEqual([]);
+  });
+
+  it("a deterministic link to a look-alike match stays proposed too: the code never vouches for a folded name", () => {
+    const f = fixture();
+    const old = person(f, "Bob Gast");
+    person(f, "Anna Beispiel");
+    link(f, old, "mentions", "deterministic");
+    relink(f, "Bob Gast", "Anna Bеispiel");
+    expect(links(f)[1]).toMatchObject({ origin: "proposed", confidence: 0.3 });
+  });
 });

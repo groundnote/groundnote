@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { registerIdentityPages } from "../../approval/identity.js";
 import { structureErrorPage } from "../../approval/routes.js";
 import { csrfPasses } from "../../auth/csrf.js";
 import { checkAccess, logAccess, type Caller, type Operation } from "../../auth/scope-check.js";
@@ -164,6 +165,7 @@ async function readBulk(c: Context<AppEnv>): Promise<{ targets: readonly string[
 }
 
 export function registerStructure(app: App, deps: RouteDeps): void {
+  registerIdentityPages(app, deps);
   app.post("/v1/reviews", async (c) => {
     const caller = callerOf(c);
     const { body, csrf, form, next } = await readBody(c);

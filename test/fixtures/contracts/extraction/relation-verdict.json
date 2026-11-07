@@ -1,0 +1,81 @@
+{
+  "valid": [
+    {
+      "name": "agrees",
+      "value": {
+        "relation": "agrees",
+        "confidence": 0.9
+      }
+    },
+    {
+      "name": "disagrees",
+      "value": {
+        "relation": "disagrees",
+        "confidence": 0.8
+      }
+    },
+    {
+      "name": "not-judged-off",
+      "value": {
+        "relation": "not-judged",
+        "reason": "off"
+      }
+    },
+    {
+      "name": "not-judged-failed",
+      "value": {
+        "relation": "not-judged",
+        "reason": "failed"
+      }
+    },
+    {
+      "name": "not-judged-budget",
+      "value": {
+        "relation": "not-judged",
+        "reason": "budget"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown-value",
+      "value": {
+        "relation": "confirmed",
+        "confidence": 0.9
+      },
+      "issue": "relation"
+    },
+    {
+      "name": "confidence-above-one",
+      "value": {
+        "relation": "agrees",
+        "confidence": 1.1
+      },
+      "issue": "confidence"
+    },
+    {
+      "name": "agrees-without-confidence",
+      "value": {
+        "relation": "agrees"
+      },
+      "issue": "confidence"
+    },
+    {
+      "name": "unknown-reason",
+      "value": {
+        "relation": "not-judged",
+        "reason": "tired"
+      },
+      "issue": "reason"
+    },
+    {
+      "name": "extra-field",
+      "value": {
+        "relation": "agrees",
+        "confidence": 0.9,
+        "adopt": true
+      },
+      "issue": "adopt"
+    }
+  ]
+}

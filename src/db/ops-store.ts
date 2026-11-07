@@ -5,7 +5,7 @@ import { openConnection, type Db } from "./connection.js";
 import { migrate } from "./migrate.js";
 import { opsMigrations } from "./migrations/ops/index.js";
 
-export const RIGHTS = ["read", "propose", "decide", "redact"] as const;
+export const RIGHTS = ["read", "propose", "decide", "redact", "extract", "handoff"] as const;
 export type Right = (typeof RIGHTS)[number];
 export type GrantKind = "person" | "service";
 export type GrantAuth = "email" | "access-service" | "bearer";

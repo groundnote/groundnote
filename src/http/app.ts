@@ -16,8 +16,17 @@ import type { ScopeStore } from "../db/scope-store.js";
 import type { FeederCounters } from "../feeders/ops-tables.js";
 import type { Logger } from "../log.js";
 import type { SearchStages } from "../search/search.js";
+import type { MemoryRuntime } from "../memory/runtime.js";
+import { registerIdentityPages } from "../approval/identity.js";
+import { registerKnowledge } from "../approval/knowledge/routes.js";
+import { CLICKUP_EVENT_PATH, registerClickupEvents } from "./routes/events-clickup.js";
+import { googleKeySet, registerGmailEvents } from "./routes/events-gmail.js";
+import { registerNotionEvents } from "./routes/events-notion.js";
+import { registerExtraction } from "./routes/extraction.js";
+import { handoffRoutes } from "./routes/handoff.js";
+import { knowledgeRoutes } from "./routes/knowledge.js";
 import { registerRedactionPages } from "../approval/redaction-routes.js";
-import { approvalErrorPage, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
+import { approvalErrorPage, BULK_DECISION_PATH, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
 import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContext } from "./errors.js";
 import { RateLimiter } from "./rate-limit.js";
 import { registerDecision } from "./routes/decision.js";
@@ -57,6 +66,10 @@ export interface AppDeps {
   feederSecrets: FeederSecrets;
   /** Rejected events since the start, in memory (docs/feeders.md §16.1). */
   feederCounters: FeederCounters;
+  /** The ports of the memory phase, built once per instance (src/memory/runtime.ts). */
+  memory: MemoryRuntime;
+  /** Google's signing keys for the Gmail push; {@link googleKeySet} unless a test brings its own. */
+  gmailKeys?: JWTVerifyGetKey;
 }
 
 export interface AppEnv {
@@ -87,8 +100,8 @@ const REDACTION_PAGES = /^\/approval\/redact(?:ions\/[^/]+)?$/;
 /** The channel of a public path (section 5.1); `undefined` for paths without credentials. */
 export function channelOf(path: string): Channel | undefined {
   if (path === "/mcp" || path.startsWith("/mcp/")) return "mcp";
-  if (EVENT_PATH.test(path)) return undefined;
-  if (DECISION_PATH.test(path) || EXPORT_PATH.test(path)) return "approval";
+  if (EVENT_PATH.test(path) || CLICKUP_EVENT_PATH.test(path)) return undefined;
+  if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || EXPORT_PATH.test(path)) return "approval";
   if (STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path)) return "approval";
   if (path === "/approval/login" || path === "/approval/style.css") return undefined;
   if (path === "/approval" || path.startsWith("/approval/")) return "approval";
@@ -134,7 +147,7 @@ function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   const limiterOf = (caller: Caller, path: string): RateLimiter | undefined => {
     if (path === "/mcp") return undefined;
     if (caller.channel !== "approval") return requests;
-    if (DECISION_PATH.test(path) || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path)) return decisions;
+    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path)) return decisions;
     return EXPORT_PATH.test(path) ? exports : undefined;
   };
   return async (c, next) => {
@@ -159,7 +172,7 @@ function limitBodies(): MiddlewareHandler<AppEnv> {
   const other = bodyLimit({ maxSize: BODY_LIMIT, onError: tooLarge });
   return (c, next) => {
     // The event routes read their own limit, after the checks that come first (docs/feeders.md §8.1, §8.2).
-    if (EVENT_PATH.test(c.req.path)) return next();
+    if (EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path)) return next();
     return c.req.path === "/v1/sources" ? sources(c, next) : other(c, next);
   };
 }
@@ -180,13 +193,20 @@ export function createApp(deps: AppDeps): App {
 
   registerHealth(app, routeDeps);
   registerWellKnown(app, routeDeps);
-  registerSources(app, routeDeps);
+  const { memory } = deps;
+  registerSources(app, routeDeps, { listener: memory.listener, attachmentText: memory.attachmentText });
   registerEvents(app, routeDeps);
+  registerNotionEvents(app, { config: deps.config, ops: deps.ops, connectors: memory.notionConnectors, env: memory.connectorEnv, now: deps.now, log: deps.log });
+  registerGmailEvents(app, { config: deps.config, feederCounters: deps.feederCounters, ops: deps.ops, keys: deps.gmailKeys ?? googleKeySet(), now: deps.now, log: deps.log });
+  registerClickupEvents(app, { config: deps.config, secret: (name) => memory.connectorEnv[name], fetch: memory.fetch, handoff: memory.handoff, now: deps.now, log: deps.log });
+  registerExtraction(app, { ...routeDeps, extraction: memory.extraction });
+  knowledgeRoutes(memory.knowledge)(app, routeDeps);
+  handoffRoutes(memory.handoff, memory.entries)(app, routeDeps);
   registerSearch(app, routeDeps);
   registerFeedback(app, routeDeps);
   registerRules(app, routeDeps);
   registerProvenance(app, routeDeps);
-  registerStatus(app, routeDeps);
+  registerStatus(app, routeDeps, memory.gate);
   registerExport(app, routeDeps);
   registerProposals(app, routeDeps);
   registerEntities(app, routeDeps);
@@ -198,6 +218,8 @@ export function createApp(deps: AppDeps): App {
   registerRedactions(app, routeDeps);
   registerApproval(app, routeDeps);
   registerRedactionPages(app, routeDeps);
+  registerIdentityPages(app, routeDeps);
+  registerKnowledge(app, { ...routeDeps, knowledge: memory.knowledge, quality: memory.gate, renderers: memory.renderers });
 
   app.notFound((c) =>
     wantsApprovalHtml(c) ? approvalErrorPage(c, new ApiError(404, "not-found"), routeDeps) : errorResponse(404, "not-found", {}, routeDeps.errors),

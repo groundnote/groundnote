@@ -40,7 +40,7 @@ async function setup(feeders: Record<string, unknown>[] = [jamieFeeder()]): Prom
   const logs: string[] = [];
   const log = jsonLogger((line) => logs.push(line), () => AT);
   const config = parseConfig({ ...validConfig(), feeders });
-  const worker = feederWorker({ ops: f.stores.ops.db, scopes: f.stores.scopes, config, secrets: feederSecrets(config, FEEDER_ENV), counters: new FeederCounters(() => AT, log), fetch: fake.fetch, now: () => AT, log });
+  const worker = feederWorker({ ops: f.stores.ops.db, scopes: f.stores.scopes, config, secrets: feederSecrets(config, FEEDER_ENV), counters: new FeederCounters(() => AT, log), fetch: fake.fetch, now: () => AT, release: undefined, log });
   return { f, ops: opsFixture({ stores: f.stores, feeders: worker }), fake, worker, logs };
 }
 
@@ -154,7 +154,7 @@ describe("POST /ops/sources/:scope/:id/refresh", () => {
   it("a feeder no longer configured is 409 not-refreshable", async () => {
     const s = await setup();
     await withMeeting(s);
-    const ops = opsFixture({ stores: s.f.stores, feeders: feederWorker({ ops: s.f.stores.ops.db, scopes: s.f.stores.scopes, config: parseConfig(validConfig()), secrets: new Map(), counters: new FeederCounters(() => AT, jsonLogger(() => undefined)), fetch: s.fake.fetch, now: () => AT, log: jsonLogger(() => undefined) }) });
+    const ops = opsFixture({ stores: s.f.stores, feeders: feederWorker({ ops: s.f.stores.ops.db, scopes: s.f.stores.scopes, config: parseConfig(validConfig()), secrets: new Map(), counters: new FeederCounters(() => AT, jsonLogger(() => undefined)), fetch: s.fake.fetch, now: () => AT, release: undefined, log: jsonLogger(() => undefined) }) });
     expect((await ops.post(REFRESH)).status).toBe(409);
   });
 
@@ -187,6 +187,6 @@ describe("GET /ops/feeders", () => {
 
   it("is empty without a feeder", async () => {
     const s = await setup([]);
-    expect(await (await s.ops.get("/ops/feeders")).json()).toEqual({ feeders: [] });
+    expect(await (await s.ops.get("/ops/feeders")).json()).toEqual({ feeders: [], runners: [] });
   });
 });

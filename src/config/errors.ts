@@ -20,6 +20,9 @@ export type StartupRefusal =
   | "key-dir-invalid"
   | "feeder-secret-missing"
   | "feeder-secret-too-short"
+  | "connector-secret-missing"
+  | "connector-secret-too-short"
+  | "extraction-secret-missing"
   | "feeder-secret-reused";
 
 /**

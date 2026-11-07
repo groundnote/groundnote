@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
+import { ENTRY_KINDS } from "../config/memory/kinds.js";
 import { ENDPOINT, LINK_REF } from "../graph/ids.js";
 import { RULE_ID, RULE_REF } from "./ids.js";
 import { isCalendarDay } from "./time.js";
@@ -15,6 +16,9 @@ export const Day = z
 export const Instant = z.iso.datetime();
 export const RuleId = z.string().regex(RULE_ID);
 export const RuleRef = z.string().regex(RULE_REF);
+/** The eight kinds of an entry (docs/memory.md §3); the list stays a config leaf, see D277. */
+export const EntryKind = z.enum(ENTRY_KINDS);
+export type EntryKind = z.infer<typeof EntryKind>;
 
 /** A rule, source, attachment, entity or link ref without a version. */
 export const Ref = z.string().refine((value) => ENDPOINT.test(value) || LINK_REF.test(value), { message: "must be a ref" });

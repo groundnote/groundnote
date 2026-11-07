@@ -1,0 +1,359 @@
+{
+  "valid": [
+    {
+      "name": "deterministic-address",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "role-address",
+      "value": {
+        "entity": "entity/acme-e0100",
+        "kind": "email",
+        "system": null,
+        "value": "info@example.org",
+        "role_address": true,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "external-with-system",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "external",
+        "system": "hubspot",
+        "value": "contact-77",
+        "role_address": false,
+        "origin": "human",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "with-dated-display-name",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "notion_user",
+        "system": null,
+        "value": "user-1",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": "Anna Beispiel",
+        "display_as_of": "2026-03-12T09:00:00.000Z",
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "ended",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "role_address": false,
+        "origin": "proposed",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": "2026-03-13T10:30:00.000Z"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "external-without-system",
+      "issue": "system",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "external",
+        "system": null,
+        "value": "contact-77",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "system-on-an-address",
+      "issue": "system",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": "hubspot",
+        "value": "anna@example.org",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "display-name-without-date",
+      "issue": "display_as_of",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": "Anna Beispiel",
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "date-without-display-name",
+      "issue": "display_as_of",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": "2026-03-12T09:00:00.000Z",
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "role-address-on-a-phone",
+      "issue": "role_address",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "phone_e164",
+        "system": null,
+        "value": "+49301234567",
+        "role_address": true,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "versioned-entity",
+      "issue": "entity",
+      "value": {
+        "entity": "entity/acme-e0001@1",
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "unknown-origin",
+      "issue": "origin",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "role_address": false,
+        "origin": "guessed",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "empty-value",
+      "issue": "value",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": "",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "address-with-capitals",
+      "issue": "value",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": "Anna@Example.org",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "address-with-a-space",
+      "issue": "value",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": " anna@example.org",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "address-without-at",
+      "issue": "value",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": "anna",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "phone-with-spaces",
+      "issue": "value",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "phone_e164",
+        "system": null,
+        "value": "+49 30 1234567",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "phone-without-plus",
+      "issue": "value",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "phone_e164",
+        "system": null,
+        "value": "0301234567",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "domain-with-capitals",
+      "issue": "value",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "domain",
+        "system": null,
+        "value": "Example.org",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "domain-without-dot",
+      "issue": "value",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "domain",
+        "system": null,
+        "value": "example",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null
+      }
+    },
+    {
+      "name": "foreign-field",
+      "issue": "phone_book",
+      "value": {
+        "entity": "entity/acme-e0001",
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "role_address": false,
+        "origin": "deterministic",
+        "evidence": "source/mail:<m1@example.org> From",
+        "display_name": null,
+        "display_as_of": null,
+        "valid_from": "2026-03-12T09:00:00.000Z",
+        "valid_until": null,
+        "phone_book": "ja"
+      }
+    }
+  ]
+}

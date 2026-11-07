@@ -1,0 +1,225 @@
+{
+  "valid": [
+    {
+      "name": "stored-stated",
+      "shape": "stored",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "stated",
+        "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+        "rationale_quote": "Wir wechseln den Lieferanten, weil er zu teuer geworden ist.",
+        "alternatives": [
+          "Lieferant behalten"
+        ]
+      }
+    },
+    {
+      "name": "stored-not-stated",
+      "shape": "stored",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "not-stated",
+        "rationale": null,
+        "rationale_quote": null,
+        "alternatives": []
+      }
+    },
+    {
+      "name": "proposed-stated",
+      "shape": "proposed",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "stated",
+        "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+        "rationale_quote": "Wir wechseln den Lieferanten, weil er zu teuer geworden ist.",
+        "alternatives": [
+          "Lieferant behalten"
+        ]
+      }
+    },
+    {
+      "name": "extracted-with-handle",
+      "shape": "extracted",
+      "value": {
+        "subjects": [
+          "new:1"
+        ],
+        "decided_by": [
+          "entity/acme-e0002",
+          "new:2"
+        ],
+        "rationale_state": "not-stated",
+        "rationale": null,
+        "rationale_quote": null,
+        "alternatives": []
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-subjects",
+      "issue": "subjects",
+      "value": {
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "stated",
+        "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+        "rationale_quote": "Wir wechseln den Lieferanten, weil er zu teuer geworden ist.",
+        "alternatives": [
+          "Lieferant behalten"
+        ]
+      }
+    },
+    {
+      "name": "missing-decided_by",
+      "issue": "decided_by",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "rationale_state": "stated",
+        "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+        "rationale_quote": "Wir wechseln den Lieferanten, weil er zu teuer geworden ist.",
+        "alternatives": [
+          "Lieferant behalten"
+        ]
+      }
+    },
+    {
+      "name": "missing-rationale_state",
+      "issue": "rationale_state",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+        "rationale_quote": "Wir wechseln den Lieferanten, weil er zu teuer geworden ist.",
+        "alternatives": [
+          "Lieferant behalten"
+        ]
+      }
+    },
+    {
+      "name": "stated-without-rationale-quote",
+      "issue": "rationale_quote",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "stated",
+        "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+        "rationale_quote": null,
+        "alternatives": [
+          "Lieferant behalten"
+        ]
+      }
+    },
+    {
+      "name": "stated-without-rationale",
+      "issue": "rationale",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "stated",
+        "rationale": null,
+        "rationale_quote": "Wir wechseln den Lieferanten, weil er zu teuer geworden ist.",
+        "alternatives": [
+          "Lieferant behalten"
+        ]
+      }
+    },
+    {
+      "name": "not-stated-with-rationale",
+      "issue": "rationale",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "not-stated",
+        "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+        "rationale_quote": null,
+        "alternatives": []
+      }
+    },
+    {
+      "name": "not-stated-with-rationale-quote",
+      "issue": "rationale_quote",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "not-stated",
+        "rationale": null,
+        "rationale_quote": "Wir wechseln den Lieferanten, weil er zu teuer geworden ist.",
+        "alternatives": []
+      }
+    },
+    {
+      "name": "stated-without-rationale-quote-proposed",
+      "shape": "proposed",
+      "issue": "rationale_quote",
+      "value": {
+        "subjects": [
+          "entity/acme-e0001"
+        ],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "stated",
+        "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+        "rationale_quote": null,
+        "alternatives": [
+          "Lieferant behalten"
+        ]
+      }
+    },
+    {
+      "name": "no-subjects",
+      "issue": "subjects",
+      "value": {
+        "subjects": [],
+        "decided_by": [
+          "entity/acme-e0002"
+        ],
+        "rationale_state": "stated",
+        "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+        "rationale_quote": "Wir wechseln den Lieferanten, weil er zu teuer geworden ist.",
+        "alternatives": [
+          "Lieferant behalten"
+        ]
+      }
+    }
+  ]
+}

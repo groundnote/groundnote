@@ -10,6 +10,7 @@ import { accessApp, AUD, type AppFixture } from "../http/fixture.js";
 import { MAIL_QUOTE, proposalBody, storeSources } from "../http/proposal-fixtures.js";
 import { ATTACKS, type Attack } from "../security/redteam-corpus.js";
 import { insert, NOW } from "../support/db.js";
+import { DECIDE_STRUCTURE } from "../memory/identity/support.js";
 
 const fixtures: AppFixture[] = [];
 afterEach(() => {
@@ -178,7 +179,7 @@ describe("MCP text output frames foreign text (F4, R9)", () => {
     expect(proposed.plain).not.toContain(statement);
 
     const db = f.stores.scopes.open("acme");
-    const decided = decide(db, "acme-0001", { decision: "confirm", version: 1 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS });
+    const decided = decide(db, "acme-0001", { decision: "confirm", version: 1 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE });
     expect(decided.ok).toBe(true);
 
     const result = await callTool(mcp, "read_rule", { ref: "rule/acme-0001" });

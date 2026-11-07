@@ -1,0 +1,141 @@
+{
+  "valid": [
+    {
+      "name": "versioned-entry",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001@1",
+        "system": "clickup",
+        "external_ref": "task-1"
+      }
+    },
+    {
+      "name": "unversioned-entry",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001",
+        "system": "clickup",
+        "external_ref": "task-1"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-scope",
+      "issue": "scope",
+      "value": {
+        "entry": "rule/acme-0001@1",
+        "system": "clickup",
+        "external_ref": "task-1"
+      }
+    },
+    {
+      "name": "missing-entry",
+      "issue": "entry",
+      "value": {
+        "scope": "acme",
+        "system": "clickup",
+        "external_ref": "task-1"
+      }
+    },
+    {
+      "name": "missing-system",
+      "issue": "system",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001@1",
+        "external_ref": "task-1"
+      }
+    },
+    {
+      "name": "missing-external_ref",
+      "issue": "external_ref",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001@1",
+        "system": "clickup"
+      }
+    },
+    {
+      "name": "entry-version-zero",
+      "issue": "entry",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001@0",
+        "system": "clickup",
+        "external_ref": "task-1"
+      }
+    },
+    {
+      "name": "entity-as-entry",
+      "issue": "entry",
+      "value": {
+        "scope": "acme",
+        "entry": "entity/acme-e0001",
+        "system": "clickup",
+        "external_ref": "task-1"
+      }
+    },
+    {
+      "name": "empty-external-ref",
+      "issue": "external_ref",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001@1",
+        "system": "clickup",
+        "external_ref": ""
+      }
+    },
+    {
+      "name": "system-too-long",
+      "issue": "system",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001@1",
+        "system": "sssssssssssssssssssssssssssssssss",
+        "external_ref": "task-1"
+      }
+    },
+    {
+      "name": "system-with-capitals",
+      "issue": "system",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001@1",
+        "system": "ClickUp",
+        "external_ref": "task-1"
+      }
+    },
+    {
+      "name": "scope-with-capitals",
+      "issue": "scope",
+      "value": {
+        "scope": "Acme",
+        "entry": "rule/acme-0001@1",
+        "system": "clickup",
+        "external_ref": "task-1"
+      }
+    },
+    {
+      "name": "external-ref-with-a-space",
+      "issue": "external_ref",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001@1",
+        "system": "clickup",
+        "external_ref": "task 1"
+      }
+    },
+    {
+      "name": "with-quote",
+      "issue": "quote",
+      "value": {
+        "scope": "acme",
+        "entry": "rule/acme-0001@1",
+        "system": "clickup",
+        "external_ref": "task-1",
+        "quote": "Ich schicke die Preisliste bis Freitag an den Einkauf."
+      }
+    }
+  ]
+}

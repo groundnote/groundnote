@@ -1,0 +1,227 @@
+{
+  "valid": [
+    {
+      "name": "three-of-four",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": 0.75,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "one-of-three",
+      "value": {
+        "package": "kinds",
+        "proposals": 3,
+        "adopted_without_person": 1,
+        "rate": 0.3333333333333333,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "all",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 4,
+        "rate": 1,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "none-adopted",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 0,
+        "rate": 0,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "no-proposals",
+      "value": {
+        "package": "kinds",
+        "proposals": 0,
+        "adopted_without_person": 0,
+        "rate": null,
+        "precision": null,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "rate-does-not-fit",
+      "issue": "rate is adopted_without_person / proposals",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": 0.5,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "rate-rounded",
+      "issue": "rate is adopted_without_person / proposals",
+      "value": {
+        "package": "kinds",
+        "proposals": 3,
+        "adopted_without_person": 1,
+        "rate": 0.33,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "zero-rate-without-proposals",
+      "issue": "rate is adopted_without_person / proposals",
+      "value": {
+        "package": "kinds",
+        "proposals": 0,
+        "adopted_without_person": 0,
+        "rate": 0,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "no-rate-with-proposals",
+      "issue": "rate is adopted_without_person / proposals",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": null,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "more-adopted-than-proposed",
+      "issue": "rate",
+      "value": {
+        "package": "kinds",
+        "proposals": 2,
+        "adopted_without_person": 3,
+        "rate": 1.5,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "adopted-above-proposals",
+      "issue": "more adopted than proposed",
+      "value": {
+        "package": "kinds",
+        "proposals": 2,
+        "adopted_without_person": 3,
+        "rate": 1,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "negative-proposals",
+      "issue": "proposals",
+      "value": {
+        "package": "kinds",
+        "proposals": -1,
+        "adopted_without_person": 3,
+        "rate": 0.75,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "precision-above-one",
+      "issue": "precision",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": 0.75,
+        "precision": 1.1,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "package-with-capitals",
+      "issue": "package",
+      "value": {
+        "package": "Kinds",
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": 0.75,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "local-time",
+      "issue": "measured_at",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": 0.75,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00"
+      }
+    },
+    {
+      "name": "missing-package",
+      "issue": "package",
+      "value": {
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": 0.75,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "missing-precision",
+      "issue": "precision",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": 0.75,
+        "measured_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "missing-measured_at",
+      "issue": "measured_at",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": 0.75,
+        "precision": 0.9
+      }
+    },
+    {
+      "name": "foreign-field",
+      "issue": "target",
+      "value": {
+        "package": "kinds",
+        "proposals": 4,
+        "adopted_without_person": 3,
+        "rate": 0.75,
+        "precision": 0.9,
+        "measured_at": "2026-03-12T09:00:00.000Z",
+        "target": 0.8
+      }
+    }
+  ]
+}

@@ -1,0 +1,222 @@
+{
+  "valid": [
+    {
+      "name": "identifier",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "identifier",
+          "entity": "entity/acme-e0001",
+          "origin": "deterministic"
+        }
+      }
+    },
+    {
+      "name": "identifier-with-organisation",
+      "value": {
+        "organisation": "entity/acme-e0100",
+        "person": {
+          "stage": "identifier",
+          "entity": "entity/acme-e0001",
+          "origin": "deterministic"
+        }
+      }
+    },
+    {
+      "name": "conflict",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "conflict",
+          "entities": [
+            "entity/acme-e0001",
+            "entity/acme-e0002"
+          ]
+        }
+      }
+    },
+    {
+      "name": "name",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "name",
+          "candidates": [
+            {
+              "entity": "entity/acme-e0001",
+              "match": "alias"
+            },
+            {
+              "entity": "entity/acme-e0002",
+              "match": "token-subset"
+            },
+            {
+              "entity": "entity/acme-e0100",
+              "match": "spelling"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "none",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "none",
+          "created": "entity/acme-e0009"
+        }
+      }
+    },
+    {
+      "name": "none-at-a-known-organisation",
+      "value": {
+        "organisation": "entity/acme-e0100",
+        "person": {
+          "stage": "none",
+          "created": "entity/acme-e0009"
+        }
+      }
+    },
+    {
+      "name": "organisation-only",
+      "value": {
+        "organisation": "entity/acme-e0100",
+        "person": {
+          "stage": "organisation-only"
+        }
+      }
+    },
+    {
+      "name": "pending",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "pending",
+          "entity": "entity/acme-e0001"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "identifier-not-deterministic",
+      "issue": "origin",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "identifier",
+          "entity": "entity/acme-e0001",
+          "origin": "proposed"
+        }
+      }
+    },
+    {
+      "name": "pending-without-entity",
+      "issue": "entity",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "pending"
+        }
+      }
+    },
+    {
+      "name": "conflict-of-one",
+      "issue": "entities",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "conflict",
+          "entities": [
+            "entity/acme-e0001"
+          ]
+        }
+      }
+    },
+    {
+      "name": "name-without-candidates",
+      "issue": "candidates",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "name",
+          "candidates": []
+        }
+      }
+    },
+    {
+      "name": "name-unknown-match",
+      "issue": "match",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "name",
+          "candidates": [
+            {
+              "entity": "entity/acme-e0001",
+              "match": "phonetic"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "name-links-an-entity",
+      "issue": "entity",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "name",
+          "entity": "entity/acme-e0001",
+          "candidates": [
+            {
+              "entity": "entity/acme-e0001",
+              "match": "alias"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "unknown-stage",
+      "issue": "stage",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "guess",
+          "entity": "entity/acme-e0001"
+        }
+      }
+    },
+    {
+      "name": "domain-as-a-person-stage",
+      "issue": "stage",
+      "value": {
+        "organisation": null,
+        "person": {
+          "stage": "domain",
+          "organisation": "entity/acme-e0100"
+        }
+      }
+    },
+    {
+      "name": "flat-match",
+      "issue": "person",
+      "value": {
+        "stage": "identifier",
+        "entity": "entity/acme-e0001",
+        "origin": "deterministic"
+      }
+    },
+    {
+      "name": "without-organisation",
+      "issue": "organisation",
+      "value": {
+        "person": {
+          "stage": "organisation-only"
+        }
+      }
+    }
+  ]
+}

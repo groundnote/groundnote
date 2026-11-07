@@ -1,12 +1,15 @@
 import { isAbsolute, join, resolve } from "node:path";
 import { socketPathTooLong, type RawEnv } from "../../config/env.js";
 import { feederSecretNames } from "../../config/feeders.js";
+import { EvalStatusAnswer } from "../cli-eval.js";
+import { checkMemory, ExtractionStatuses, type MemoryFacts } from "./memory-checks.js";
 import { modelDirOf, parseConfig, type Config } from "../../config/file.js";
 import { modelDirPermissionProblem } from "../../config/startup.js";
 import { checkUrl, CliFile, cliConfigPath, loadSource, type Credential } from "../cli-credentials.js";
 import { CommandError, isRecord } from "../cli-io.js";
 import { checkOpsSocket } from "../cli-ops-client.js";
-import { FeedersStatus, OpsStatus, type Finding } from "../schemas.js";
+import { FeedersStatus, NotionVerification, OpsStatus, type Finding } from "../schemas.js";
+import type { z } from "zod";
 import { detectAtRest } from "./at-rest.js";
 import { checkInternalParticipants } from "./approval-checks.js";
 import { checkFeeders } from "./feeder-checks.js";
@@ -69,6 +72,12 @@ export interface DoctorRemote {
   opsStatus(): Promise<unknown>;
   /** `GET /ops/feeders` over the ops socket; called only after `opsStatus` answered. */
   feedersStatus(): Promise<unknown>;
+  /** `GET /ops/extraction/:scope` over the ops socket, per created scope. */
+  extractionStatus(scope: string): Promise<unknown>;
+  /** `GET /ops/eval/status` over the ops socket. */
+  evalStatus(): Promise<unknown>;
+  /** `GET /ops/notion/verification` over the ops socket; the token stays in the answer, never in a finding. */
+  notionVerification(): Promise<unknown>;
   /** `GET /health` at the credential's url. */
   health(credential: Credential): Promise<unknown>;
   /** `GET /v1/status` with the api credential. */
@@ -221,6 +230,31 @@ async function askFeeders(io: GatherIo, asked: boolean): Promise<FeedersStatus |
     if (error instanceof CommandError) return null;
     throw error;
   }
+}
+
+/** One parsed ops answer; a refused call or an unknown shape reads as not answered. */
+async function askParsed<T>(call: () => Promise<unknown>, schema: z.ZodType<T>): Promise<T | null> {
+  try {
+    const parsed = schema.safeParse(await call());
+    return parsed.success ? parsed.data : null;
+  } catch (error) {
+    if (error instanceof CommandError) return null;
+    throw error;
+  }
+}
+
+async function memoryFacts(io: GatherIo, status: OpsStatus | undefined, feeders: FeedersStatus | null): Promise<MemoryFacts> {
+  if (status === undefined) return { asked: false, runners: null, extraction: null, quality: null, verification: null, now: io.now };
+  const created = status.scopes.filter((s) => s.created).map((s) => s.scope);
+  const extraction = await askParsed(async () => Promise.all(created.map((scope) => io.remote.extractionStatus(scope))), ExtractionStatuses);
+  return {
+    asked: true,
+    runners: feeders?.runners ?? [],
+    extraction,
+    quality: await askParsed(() => io.remote.evalStatus(), EvalStatusAnswer),
+    verification: await askParsed(() => io.remote.notionVerification(), NotionVerification),
+    now: io.now,
+  };
 }
 
 async function apiFindings(io: GatherIo): Promise<{ finding: Finding; version: string | null }> {
@@ -391,7 +425,9 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
   const api = await apiFindings(io);
   const noConfig = "groundnote.json unreadable and the service did not answer (see config-file)";
   const configured = host && config !== undefined ? config.feeders : null;
-  const feederStatus = await askFeeders(io, (configured?.length ?? 0) > 0 && ops.status !== undefined);
+  // The memory runners report through /ops/feeders too: gmail and imap are feeders, notion an ingest connector.
+  const runnerConfigured = host && config?.connectors.some((c) => c.kind === "ingest") === true;
+  const feederStatus = await askFeeders(io, ((configured?.length ?? 0) > 0 || runnerConfigured) && ops.status !== undefined);
   const missingSecrets = (configured ?? []).flatMap(feederSecretNames).filter((name) => (io.env[name] ?? "") === "");
 
   return [
@@ -427,5 +463,6 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
     ...(await redactionFindings(io, host, dataDir, config, ops.status)),
     ...checkFeeders({ configured, missingSecrets, trustedProxy: config?.limits.trusted_proxy ?? false, status: feederStatus, now: io.now }),
     host ? checkInternalParticipants(config) : skip("approval-participants", NO_HOST),
+    ...checkMemory(await memoryFacts(io, ops.status, feederStatus)),
   ];
 }

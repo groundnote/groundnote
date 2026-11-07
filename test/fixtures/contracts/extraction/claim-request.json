@@ -1,0 +1,76 @@
+{
+  "valid": [
+    {
+      "name": "default-limit",
+      "value": {
+        "runner": "laptop-runner",
+        "scopes": [
+          "acme"
+        ]
+      }
+    },
+    {
+      "name": "full-limit",
+      "value": {
+        "runner": "laptop-runner",
+        "scopes": [
+          "acme",
+          "beta"
+        ],
+        "limit": 10
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "limit-zero",
+      "issue": "limit",
+      "value": {
+        "runner": "laptop-runner",
+        "scopes": [
+          "acme"
+        ],
+        "limit": 0
+      }
+    },
+    {
+      "name": "limit-eleven",
+      "issue": "limit",
+      "value": {
+        "runner": "laptop-runner",
+        "scopes": [
+          "acme"
+        ],
+        "limit": 11
+      }
+    },
+    {
+      "name": "no-scopes",
+      "issue": "scopes",
+      "value": {
+        "runner": "laptop-runner",
+        "scopes": []
+      }
+    },
+    {
+      "name": "runner-with-capitals",
+      "issue": "runner",
+      "value": {
+        "runner": "Laptop",
+        "scopes": [
+          "acme"
+        ]
+      }
+    },
+    {
+      "name": "scope-with-capitals",
+      "issue": "0",
+      "value": {
+        "runner": "laptop-runner",
+        "scopes": [
+          "Acme"
+        ]
+      }
+    }
+  ]
+}

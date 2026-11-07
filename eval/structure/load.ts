@@ -153,6 +153,7 @@ const DECISION_DAYS_MAX = 20;
 const BACKFILL_DAYS_MIN = 3;
 const BACKFILL_DAYS_MAX = 11;
 const WRITES_PER_DAY = 8;
+const LATER_LAP_TYPES = ["belongs_to", "related", "refines"] as const;
 
 /** Waits for the limit of a day alone: a following day's writes take it, no person (§6). */
 const waitsOnlyForLimit = (item: PendingItem): boolean => item.waits.reasons.length === 1 && item.waits.reasons[0] === "daily-limit";
@@ -167,7 +168,7 @@ function decideAll(db: Db, approval: ApprovalConfig, log: Logger, write: (now: D
     const now = new Date(START + (DECISION_DAY + day) * DAY_MS);
     const context: StructureContext = { scope: "acme", grantId: "person:1", identity: "anna@example.org", now, zone: "Europe/Berlin", maxDepth: 16, approval, log };
     for (;;) {
-      const item = pendingStructure(db).find((i) => !waitsOnlyForLimit(i) && (i.kind === "link" || i.parentSettled));
+      const item = pendingStructure(db).find((i) => !waitsOnlyForLimit(i) && (i.kind === "link" ? i.unsettledEnds.length === 0 : i.parentSettled));
       if (item === undefined) break;
       const target = item.kind === "entity" ? `entity/${item.id}@${String(item.version)}` : `link/${item.id}`;
       const parsed = targetOf(target);
@@ -262,10 +263,15 @@ export function runLoad(mode: Mode, schedule: LoadResult["schedule"]): LoadResul
       }
     }
     for (const op of late) writeLink(op);
-    // Ordinary writes of a day: intake is what retries the waiting items, 25 per write (§6).
+    // Ordinary writes of a day: intake is what retries the waiting items, 25 per write (§6). Links that wait for their
+    // ends drain at the grant's daily limit, so the days can outlast the entities: the targets wrap around.
     const ordinaryWrites = (now: Date, day: number, type: "mentions" | "concerns"): void => {
       for (let write = 0; write < WRITES_PER_DAY; write += 1) {
-        intakeLink(depsAt(now), { from_ref: `source/${sourceId(SOURCES)}`, to_ref: `entity/${ids.get(3 + day * 10 + write) ?? ""}`, type, confidence: 0.9, reason: "the text names it" }, intake);
+        const n = 3 + day * 10 + write;
+        const lap = Math.floor(n / ids.size);
+        // A repeated (from, type, to) is no new write, so a later lap names the entity with another type.
+        const linkType = lap === 0 ? type : LATER_LAP_TYPES[(lap - 1) % LATER_LAP_TYPES.length] ?? type;
+        intakeLink(depsAt(now), { from_ref: `source/${sourceId(SOURCES)}`, to_ref: `entity/${ids.get(n % ids.size) ?? ""}`, type: linkType, confidence: 0.9, reason: "the text names it" }, intake);
       }
     };
     const drain: number[] = [];

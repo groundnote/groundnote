@@ -1,0 +1,424 @@
+{
+  "version": 1,
+  "contract": "docs/memory.md",
+  "blocks": {
+    "scope_first": 11,
+    "ops_first": 8,
+    "departures_first": 271,
+    "scope_size": 3,
+    "ops_size": 3,
+    "departures_size": 10
+  },
+  "packages": {
+    "contracts": {
+      "branch": "feat/memory-contracts",
+      "departures": [
+        271,
+        280
+      ],
+      "scope": [
+        11,
+        11
+      ],
+      "scope_size": 1,
+      "paths": [
+        "src/contracts/**",
+        "src/config/memory/**",
+        "src/config/file.ts",
+        "src/domain/schemas.ts",
+        "src/graph/link-types.ts",
+        "src/auth/scope-check.ts",
+        "src/db/ops-store.ts",
+        "test/fixtures/contracts/**",
+        "test/helpers/migrate-with.ts",
+        "test/helpers/mcp-with.ts",
+        "test/memory/contracts/**",
+        "docs/memory.md",
+        "docs/memory/README.md",
+        "docs/memory/ownership.json",
+        "scripts/check-ownership.mjs",
+        "eslint.config.js",
+        "src/ops/app.ts",
+        "src/ops/schemas.ts",
+        "test/db/memory-operations.test.ts"
+      ],
+      "handover": [
+        "test/arch/architecture.test.ts",
+        "src/db/migrations/scope/index.ts",
+        "test/db/scope-store.test.ts",
+        "test/backup/forged-copy.test.ts",
+        "test/db/migrations-0008.test.ts",
+        "test/db/redaction-schema.test.ts"
+      ]
+    },
+    "view": {
+      "branch": "feat/memory-view",
+      "departures": [
+        281,
+        290
+      ],
+      "paths": [
+        "src/approval/knowledge/**",
+        "test/approval/knowledge/**"
+      ],
+      "handover": [
+        "src/auth/scope-check.ts"
+      ]
+    },
+    "kinds": {
+      "branch": "feat/memory-kinds",
+      "scope": [
+        12,
+        13
+      ],
+      "ops": [
+        8,
+        10
+      ],
+      "departures": [
+        291,
+        300
+      ],
+      "paths": [
+        "src/domain/proposals.ts",
+        "src/domain/rules.ts",
+        "src/domain/proposal-schemas.ts",
+        "src/domain/kinds/**",
+        "src/config/approval.ts",
+        "src/decision/decide.ts",
+        "src/decision/policy/intake.ts",
+        "src/decision/policy/classify.ts",
+        "src/decision/policy/ruleset.ts",
+        "src/decision/policy/resolve.ts",
+        "src/search/filter.ts",
+        "src/search/duplicates.ts",
+        "src/care/**",
+        "src/security/model-output.ts",
+        "src/export/**",
+        "src/approval/views.ts",
+        "src/mcp/tools/propose-rule.ts",
+        "src/decision/policy/adopt.ts",
+        "src/decision/policy/retract.ts",
+        "src/decision/policy/source-refresh.ts",
+        "src/approval/queries.ts",
+        "src/search/rows.ts",
+        "src/domain/provenance.ts",
+        "src/domain/duplicates.ts",
+        "src/http/routes/proposals.ts",
+        "src/http/routes/rules.ts",
+        "src/http/routes/retract.ts",
+        "test/approval/exceptions.test.ts",
+        "test/approval/pages.test.ts",
+        "test/approval/injection-notice.test.ts",
+        "test/decision/**",
+        "test/domain/provenance-versions.test.ts",
+        "test/export/**",
+        "test/http/proposals.test.ts",
+        "test/http/proposal-fixtures.ts",
+        "test/http/decision.test.ts",
+        "test/http/read-routes.test.ts",
+        "test/http/source-refresh-quote.test.ts",
+        "src/search/semantic/**",
+        "src/search/lexical/**",
+        "test/search/semantic/**",
+        "test/search/lexical/**"
+      ],
+      "scope_size": 2,
+      "handover": [
+        "src/approval/policy-queries.ts",
+        "src/approval/policy-views.ts",
+        "src/contracts/fakes/proposal.ts",
+        "src/db/fts.ts",
+        "src/db/migrations/scope/0020-notion-sources.ts",
+        "src/db/migrations/scope/index.ts",
+        "src/db/redaction-columns.ts",
+        "src/decision/policy/sender.ts",
+        "src/domain/quote-check.ts",
+        "src/domain/source-read.ts",
+        "src/domain/source-schemas.ts",
+        "src/redaction/derived.ts",
+        "test/arch/architecture.test.ts",
+        "test/backup/forged-copy.test.ts",
+        "test/db/migrations-0008.test.ts",
+        "test/db/redaction-schema.test.ts",
+        "test/db/scope-store.test.ts",
+        "test/db/storage-hygiene.test.ts",
+        "test/fixtures/contracts/conformance.ts",
+        "test/memory/sources/notion-source.test.ts",
+        "test/redaction/support.ts",
+        "test/search/bundle-adoption.test.ts",
+        "test/support/canary.ts"
+      ]
+    },
+    "identity": {
+      "branch": "feat/memory-identity",
+      "scope": [
+        14,
+        16
+      ],
+      "ops": [
+        11,
+        13
+      ],
+      "departures": [
+        301,
+        310
+      ],
+      "paths": [
+        "src/identity/**",
+        "src/graph/resolve.ts",
+        "src/graph/normalize.ts",
+        "src/graph/entities.ts",
+        "src/structure/review.ts",
+        "src/structure/merge.ts",
+        "src/approval/identity.ts",
+        "src/mcp/tools/entity-read.ts",
+        "src/mcp/tools/entity-write.ts",
+        "src/graph/read.ts",
+        "src/graph/links.ts",
+        "src/graph/merge.ts",
+        "src/graph/schemas.ts",
+        "src/http/routes/entities.ts",
+        "src/http/routes/links.ts",
+        "src/http/routes/structure.ts",
+        "src/structure/policy/**",
+        "test/graph/**",
+        "test/structure/**",
+        "test/mcp/graph.test.ts",
+        "test/approval/structure.test.ts",
+        "test/approval/structure-adoption.test.ts",
+        "test/http/graph-routes.test.ts",
+        "src/structure/pending.ts",
+        "src/mcp/tools/link-tools.ts",
+        "docs/graph.md"
+      ],
+      "handover": [
+        "eval/structure/load.ts",
+        "src/approval/structure-views.ts",
+        "src/db/migrations/scope/index.ts",
+        "src/db/redaction-columns.ts",
+        "src/decision/decide.ts",
+        "src/export/export.ts",
+        "src/http/routes/decision.ts",
+        "src/redaction/derived.ts",
+        "test/approval/source-events.test.ts",
+        "test/arch/architecture.test.ts",
+        "test/db/redaction-schema.test.ts",
+        "test/db/redaction-triggers.test.ts",
+        "test/decision/decide-readopt.test.ts",
+        "test/decision/policy/refresh-fixture.ts",
+        "test/decision/policy/retract.test.ts",
+        "test/decision/policy/source-refresh.test.ts",
+        "test/e2e/structure-adoption.test.ts",
+        "test/fixtures/contracts/conformance.ts",
+        "test/mcp/framing.test.ts",
+        "test/search/bundle-adoption.test.ts",
+        "test/support/canary.ts",
+        "test/support/redaction.ts"
+      ]
+    },
+    "extraction": {
+      "branch": "feat/memory-extraction",
+      "scope": [
+        17,
+        19
+      ],
+      "ops": [
+        14,
+        16
+      ],
+      "departures": [
+        311,
+        320
+      ],
+      "paths": [
+        "src/extraction/**",
+        "src/http/routes/extraction.ts",
+        "src/ops/cli-extraction.ts",
+        "examples/runner/**"
+      ]
+    },
+    "sources": {
+      "branch": "feat/memory-sources",
+      "scope": [
+        20,
+        22
+      ],
+      "ops": [
+        17,
+        19
+      ],
+      "departures": [
+        321,
+        330
+      ],
+      "paths": [
+        "src/connectors/runtime/**",
+        "src/connectors/notion/**",
+        "src/feeders/gmail/**",
+        "src/feeders/imap/**",
+        "src/feeders/routing.ts",
+        "src/feeders/worker.ts",
+        "src/feeders/watch.ts",
+        "src/feeders/ingest.ts",
+        "src/config/feeders.ts",
+        "src/domain/sources.ts",
+        "src/domain/source-schemas.ts",
+        "src/graph/ids.ts",
+        "src/http/routes/events-notion.ts",
+        "src/http/routes/events-gmail.ts",
+        "src/domain/quote-check.ts",
+        "src/domain/source-read.ts",
+        "src/http/routes/sources.ts",
+        "src/http/routes/events.ts",
+        "package.json",
+        "pnpm-lock.yaml",
+        "test/feeders/**",
+        "test/fixtures/feeders/**",
+        "test/domain/sources*",
+        "test/domain/source-versions.test.ts",
+        "test/domain/quote-*.test.ts",
+        "test/http/sources*.test.ts",
+        "test/http/events-*.test.ts",
+        "test/approval/source-events.test.ts",
+        "test/approval/source-kinds.test.ts",
+        "test/config/feeders.test.ts",
+        "src/attachments/**"
+      ],
+      "handover": [
+        "src/decision/policy/sender.ts",
+        "src/decision/policy/source-refresh.ts",
+        "src/domain/proposal-schemas.ts",
+        "src/domain/provenance.ts",
+        "src/feeders/graph-client.ts",
+        "src/feeders/graph-worker.ts",
+        "src/feeders/mail-parse.ts",
+        "src/ops/doctor/feeder-checks.ts"
+      ]
+    },
+    "output": {
+      "branch": "feat/memory-output",
+      "scope": [
+        23,
+        25
+      ],
+      "ops": [
+        20,
+        22
+      ],
+      "departures": [
+        331,
+        340
+      ],
+      "paths": [
+        "src/knowledge/**",
+        "src/search/bundle.ts",
+        "src/search/line.ts",
+        "src/search/compact.ts",
+        "src/search/schemas.ts",
+        "src/mcp/result.ts",
+        "src/mcp/instructions.ts",
+        "src/mcp/prompts.ts",
+        "src/mcp/tools/search-rules.ts",
+        "src/mcp/tools/entity-knowledge.ts",
+        "src/mcp/tools/timeline.ts",
+        "src/mcp/tools/open-items.ts",
+        "src/http/routes/knowledge.ts",
+        "src/connectors/clickup/**",
+        "src/connectors/hubspot/**",
+        "src/handoff/**",
+        "src/http/routes/events-clickup.ts",
+        "src/http/routes/handoff.ts",
+        "src/search/search.ts",
+        "src/http/routes/search.ts",
+        "docs/agents.md",
+        "test/mcp/search-compact.test.ts",
+        "test/mcp/agent-ux.test.ts",
+        "test/mcp/framing.test.ts",
+        "test/mcp/prompts.test.ts",
+        "test/search/*",
+        "src/search/rerank/**",
+        "test/search/rerank/**"
+      ],
+      "handover": [
+        "src/db/migrations/scope/index.ts",
+        "src/redaction/derived.ts",
+        "test/db/redaction-schema.test.ts"
+      ]
+    },
+    "quality": {
+      "branch": "feat/memory-quality",
+      "scope": [
+        26,
+        28
+      ],
+      "ops": [
+        23,
+        25
+      ],
+      "departures": [
+        341,
+        350
+      ],
+      "paths": [
+        "eval/**",
+        "src/quality/**",
+        "src/ops/cli-eval.ts",
+        "examples/systemd/quality-*",
+        "examples/launchd/quality-*",
+        "src/http/routes/status.ts",
+        "test/http/status-checks.test.ts"
+      ]
+    },
+    "integration": {
+      "branch": "feat/memory-integration",
+      "departures": [
+        351,
+        360
+      ],
+      "paths": [
+        "src/memory/**",
+        "src/decision/bulk.ts",
+        "src/decision/policy/one-off.ts",
+        "test/approval/bulk-decision.test.ts",
+        "src/db/migrations/scope/index.ts",
+        "src/db/migrations/ops/index.ts",
+        "src/db/migrate.ts",
+        "src/db/redaction-columns.ts",
+        "src/http/app.ts",
+        "src/mcp/server.ts",
+        "src/approval/routes.ts",
+        "src/ops/doctor/checks.ts",
+        "src/ops/cli-routes.ts",
+        "src/main.ts",
+        "src/redaction/**",
+        "test/arch/**",
+        "test/e2e/memory-*.test.ts",
+        "docs/architecture.md",
+        "docs/abweichungen.md",
+        "docs/glossary.md",
+        "docs/roadmap.md",
+        "README.md",
+        "README.de.md",
+        "CHANGELOG.md",
+        "docs/configuration.md",
+        "docs/redaction.md",
+        "test/mcp/mcp.test.ts",
+        "test/http/fixture.ts",
+        "test/http/app.test.ts",
+        "test/http/main.test.ts",
+        "test/redaction/**",
+        "test/ops/doctor-checks.test.ts",
+        "test/db/redaction-schema.test.ts"
+      ]
+    },
+    "measurement": {
+      "branch": null,
+      "departures": [
+        361,
+        370
+      ],
+      "paths": []
+    }
+  }
+}

@@ -1,8 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { checkAccess } from "../../auth/scope-check.js";
 import { searchSettings } from "../../domain/rules.js";
-import { compactResponse } from "../../search/compact.js";
-import { SearchToolRequest, type CompactSearchResponse } from "../../search/schemas.js";
+import { cappedFull, compactResponse } from "../../search/compact.js";
+import { SearchToolRequest, type CompactSearchResponse, type FullSearchAnswer } from "../../search/schemas.js";
 import { search } from "../../search/search.js";
 import type { ToolContext } from "../context.js";
 import { runToolAsync, toolResult } from "../result.js";
@@ -13,10 +13,10 @@ export const SEARCH_RULES_DESCRIPTION =
   'Ask the person "still valid?" only if a head carries `recheck`, and read `provenance` first. ' +
   "If a stage did not run and nothing was found, say which stages ran. " +
   "Prefer rules that state a restriction for the action you are planning. " +
-  "Groups list refs, each entry once in `related`; for a full bundle call `read_rule` or pass `detail: \"full\"`, and if `truncated` is set, search narrower for the omitted bundles.";
+  "Groups list refs, each entry once in `related`; for one full bundle call `read_rule` with its ref (`detail: \"full\"` has the same size cap), and if `truncated` is set, search narrower for the omitted bundles.";
 
 /** Characters the client receives: the larger of the model text and the structured JSON. */
-export function answerChars(value: CompactSearchResponse): number {
+export function answerChars(value: CompactSearchResponse | FullSearchAnswer): number {
   const result = toolResult(value);
   const [content] = result.content;
   const text = content?.type === "text" ? content.text.length : 0;
@@ -40,11 +40,11 @@ export function registerSearchRules(server: McpServer, ctx: ToolContext): void {
       runToolAsync(ctx.log, "search_rules", async () => {
         checkAccess(ctx.caller, { operation: "search", scopes: request.scopes, crossScope: request.cross_scope }, ctx);
         const full = await search(
-          { scopes: ctx.scopes, settings: searchSettings(ctx.config), stages: ctx.stages, now: ctx.now, log: ctx.log },
+          { scopes: ctx.scopes, settings: searchSettings(ctx.config), stages: ctx.stages, now: ctx.now, log: ctx.log, output: ctx.memory.searchOutput },
           { grantId: ctx.caller.grant.id, channel: ctx.caller.channel },
           request,
         );
-        return detail === "full" ? full : compactResponse(full, answerChars);
+        return detail === "full" ? cappedFull(full, answerChars) : compactResponse(full, answerChars);
       }),
   );
 }

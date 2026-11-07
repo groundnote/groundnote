@@ -1,0 +1,74 @@
+{
+  "valid": [
+    {
+      "name": "scope-only",
+      "value": {
+        "scope": "acme"
+      }
+    },
+    {
+      "name": "handoff-pending",
+      "value": {
+        "scope": "acme",
+        "handoff": "pending",
+        "limit": 50
+      }
+    },
+    {
+      "name": "person",
+      "value": {
+        "scope": "acme",
+        "person": "acme-e0001",
+        "entity": "acme-e0002"
+      }
+    },
+    {
+      "name": "limit-as-string",
+      "value": {
+        "scope": "acme",
+        "limit": "20"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "ref-as-person",
+      "issue": "person",
+      "value": {
+        "scope": "acme",
+        "person": "entity/acme-e0001"
+      }
+    },
+    {
+      "name": "ref-as-entity",
+      "issue": "entity",
+      "value": {
+        "scope": "acme",
+        "entity": "entity/acme-e0002"
+      }
+    },
+    {
+      "name": "no-scope",
+      "issue": "scope",
+      "value": {
+        "handoff": "pending"
+      }
+    },
+    {
+      "name": "other-handoff",
+      "issue": "handoff",
+      "value": {
+        "scope": "acme",
+        "handoff": "done"
+      }
+    },
+    {
+      "name": "limit-above-page",
+      "issue": "limit",
+      "value": {
+        "scope": "acme",
+        "limit": 201
+      }
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import { StartupError } from "./errors.js";
 import type { ModelDirReason } from "../search/semantic/embedder.js";
 import { feederSecrets, type FeederSecrets } from "./feeders.js";
 import { loadConfigFile, modelDirOf, rerankerScopes, type Config } from "./file.js";
+import { MIN_CLICKUP_SECRET } from "../connectors/clickup/webhook.js";
 
 /** A start that goes on but runs with less than configured; logged by the caller. */
 export interface StartupWarning {
@@ -223,6 +224,37 @@ export function startupWarnings(config: Config): StartupWarning[] {
     .map((s) => ({ code: "reranker-not-allowed", message: `scope ${s.name} sets reranker but does not allow provider typesafe` }));
 }
 
+/**
+ * The variables the connectors name (docs/memory.md §12): a token is required, as is a ClickUp webhook
+ * secret of at least {@link MIN_CLICKUP_SECRET} characters once it is named. Without this the event
+ * route would answer every delivery with a silent 404. A Notion webhook secret may still be missing:
+ * the verification token arrives before it exists.
+ */
+export function checkConnectorSecrets(config: Pick<Config, "connectors">, raw: RawEnv): void {
+  const value = (name: string): string => raw[name] ?? "";
+  for (const connector of config.connectors) {
+    if ("token_env" in connector && value(connector.token_env) === "") {
+      throw new StartupError("connector-secret-missing", `${connector.token_env} is required by connector ${connector.id}`);
+    }
+    if (connector.kind !== "handoff" || connector.webhook_secret_env === undefined) continue;
+    const secret = value(connector.webhook_secret_env);
+    if (secret === "") throw new StartupError("connector-secret-missing", `${connector.webhook_secret_env} is required by connector ${connector.id}`);
+    if (secret.length < MIN_CLICKUP_SECRET) {
+      throw new StartupError("connector-secret-too-short", `${connector.webhook_secret_env} must be at least ${String(MIN_CLICKUP_SECRET)} characters`);
+    }
+  }
+}
+
+/**
+ * The key of the internal extraction runner (D355): without it the runner would stay off without a word and
+ * jobs would pile up until `extraction-overdue` hours later. An empty value counts as missing.
+ */
+export function checkExtractionSecret(config: Pick<Config, "memory">, raw: RawEnv): void {
+  const e = config.memory.extraction;
+  if (!e.enabled || e.runner !== "internal" || e.api_key_env === undefined) return;
+  if ((raw[e.api_key_env] ?? "") === "") throw new StartupError("extraction-secret-missing", `${e.api_key_env} is required by memory.extraction with runner internal`);
+}
+
 export function loadStartup(raw: RawEnv): Startup {
   restrictUmask();
   const env = parseEnv(raw);
@@ -232,6 +264,8 @@ export function loadStartup(raw: RawEnv): Startup {
   checkModelDir(config, env.dataDir);
   const typesafeApiKey = rerankerKey(raw, env, rerankerScopes(config));
   const secrets = feederSecrets(config, raw);
+  checkConnectorSecrets(config, raw);
+  checkExtractionSecret(config, raw);
   ensureWritableDir(env.dataDir);
   checkDataDirPermissions(env.dataDir);
   // The service binds the path as given; the CLI connects to the resolved real one (cli-ops-client.ts).

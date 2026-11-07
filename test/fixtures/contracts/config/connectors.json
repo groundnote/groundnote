@@ -1,0 +1,493 @@
+{
+  "valid": [
+    {
+      "name": "none",
+      "value": []
+    },
+    {
+      "name": "one-of-each",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN"
+        },
+        {
+          "id": "clickup-link",
+          "kind": "link",
+          "system": "clickup",
+          "scope": "acme",
+          "workspace": "9001"
+        },
+        {
+          "id": "hubspot-link",
+          "kind": "link",
+          "system": "hubspot",
+          "scope": "acme",
+          "portal": "12345",
+          "mcp": {
+            "server": "hubspot",
+            "tool": "get_contact",
+            "ref_arg": "id"
+          }
+        },
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_WEBHOOK"
+        }
+      ]
+    },
+    {
+      "name": "notion-with-mcp",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN",
+          "mcp": {
+            "server": "notion",
+            "tool": "get_page",
+            "ref_arg": "page_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion-workspace",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "workspace"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "notion-mcp-switched-off",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN",
+          "mcp": null
+        }
+      ]
+    },
+    {
+      "name": "handoff-per-scope",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_WEBHOOK"
+        },
+        {
+          "id": "clickup-handoff-beta",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "beta",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_WEBHOOK"
+        }
+      ]
+    },
+    {
+      "name": "handoff-without-feedback",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "status_feedback": false
+        }
+      ]
+    },
+    {
+      "name": "link-per-system",
+      "value": [
+        {
+          "id": "clickup-link",
+          "kind": "link",
+          "system": "clickup",
+          "scope": "acme",
+          "workspace": "9001"
+        },
+        {
+          "id": "clickup-link-beta",
+          "kind": "link",
+          "system": "clickup",
+          "scope": "beta",
+          "workspace": "9001"
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "name": "token-env-outside-the-prefix",
+      "issue": "token_env",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "NOTION_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "token-env-with-the-service-prefix",
+      "issue": "token_env",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_OPS_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "webhook-env-outside-the-prefix",
+      "issue": "webhook_secret_env",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "webhook_secret_env": "GROUNDNOTE_CLICKUP_WEBHOOK"
+        }
+      ]
+    },
+    {
+      "name": "handoff-without-space",
+      "issue": "space",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_WEBHOOK"
+        }
+      ]
+    },
+    {
+      "name": "handoff-without-list-name",
+      "issue": "list_name",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_WEBHOOK"
+        }
+      ]
+    },
+    {
+      "name": "notion-root-of-another-word",
+      "issue": "0",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "workspaces"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "unknown-scope",
+      "issue": "connector-scope-unknown",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "ghost",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "duplicate-id",
+      "issue": "connector-id-duplicate",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN"
+        },
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "beta",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "two-handoff-in-a-scope",
+      "issue": "connector-handoff-duplicate",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_WEBHOOK"
+        },
+        {
+          "id": "clickup-handoff-2",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_WEBHOOK"
+        }
+      ]
+    },
+    {
+      "name": "status-feedback-without-secret",
+      "issue": "connector-webhook-secret-missing",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "two-links-to-a-system",
+      "issue": "connector-link-duplicate",
+      "value": [
+        {
+          "id": "clickup-link",
+          "kind": "link",
+          "system": "clickup",
+          "scope": "acme",
+          "workspace": "9001"
+        },
+        {
+          "id": "clickup-link-2",
+          "kind": "link",
+          "system": "clickup",
+          "scope": "acme",
+          "workspace": "9001"
+        }
+      ]
+    },
+    {
+      "name": "notion-mcp-without-ref-arg",
+      "issue": "ref_arg",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN",
+          "mcp": {
+            "server": "notion",
+            "tool": "get_page"
+          }
+        }
+      ]
+    },
+    {
+      "name": "notion-mcp-with-foreign-key",
+      "issue": "token",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN",
+          "mcp": {
+            "server": "notion",
+            "tool": "get_page",
+            "ref_arg": "page_id",
+            "token": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "poll-too-often",
+      "issue": "poll_minutes",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN",
+          "poll_minutes": 1
+        }
+      ]
+    },
+    {
+      "name": "notion-root-as-url",
+      "issue": "0",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "https://example.org/page"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "unknown-system",
+      "issue": "system",
+      "value": [
+        {
+          "id": "notion-main",
+          "kind": "ingest",
+          "system": "confluence",
+          "scope": "acme",
+          "roots": [
+            "data_source:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_TOKEN"
+        }
+      ]
+    },
+    {
+      "name": "status-map-to-handed-off",
+      "issue": "erledigt",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP_TOKEN",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_WEBHOOK",
+          "status_map": {
+            "erledigt": "handed-off"
+          }
+        }
+      ]
+    }
+  ]
+}

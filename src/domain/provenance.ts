@@ -14,7 +14,7 @@ export const WINDOW_S = 120;
 
 export interface ProvenanceSource {
   id: string;
-  kind: "jamie" | "mail" | "chat" | "manual";
+  kind: "jamie" | "mail" | "chat" | "manual" | "notion";
   /** The source version this rule version rests on (docs/feeders.md §15). */
   version: number;
   current_version: number;
@@ -41,7 +41,7 @@ export interface AttachmentOut {
   media_type: string;
   size: number | null;
   external: string | null;
-  text_origin: "ocr" | "description" | "none";
+  text_origin: "ocr" | "description" | "none" | "text-layer";
   text: string | null;
 }
 

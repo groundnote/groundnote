@@ -1,0 +1,35 @@
+{
+  "valid": [
+    {
+      "name": "stored",
+      "shape": "stored",
+      "value": null
+    },
+    {
+      "name": "proposed",
+      "shape": "proposed",
+      "value": null
+    },
+    {
+      "name": "extracted",
+      "shape": "extracted",
+      "value": null
+    }
+  ],
+  "invalid": [
+    {
+      "name": "details-object",
+      "value": {}
+    },
+    {
+      "name": "details-object-proposed",
+      "shape": "proposed",
+      "value": {}
+    },
+    {
+      "name": "details-text",
+      "shape": "extracted",
+      "value": "keine Details"
+    }
+  ]
+}

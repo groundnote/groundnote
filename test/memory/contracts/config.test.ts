@@ -1,0 +1,227 @@
+import { describe, expect, it } from "vitest";
+import { StartupError } from "../../../src/config/errors.js";
+import { parseConfig } from "../../../src/config/file.js";
+import {
+  ConnectorsConfig,
+  ENTRY_KINDS,
+  ExtractionConfig,
+  FREEMAIL_DOMAINS,
+  IdentityConfig,
+  KindsConfig,
+  MemoryConfig,
+  ROLE_LOCAL_PARTS,
+  extractionBudgetUsd,
+  isFreemailDomain,
+  isRoleAddress,
+  jevAllowed,
+  recheckDaysOf,
+  traitKeysOf,
+  type EntryKindName,
+} from "../../../src/config/memory/index.js";
+import { fixtures } from "../../fixtures/contracts/index.js";
+import { validConfig } from "../../support/config.js";
+
+/** `acme` may use JEV; `beta` has neither thing it needs, `gamma` and `delta` one each. */
+const SCOPES = [
+  { name: "acme", providers_allowed: ["local", "typesafe"], reranker: true },
+  { name: "beta", providers_allowed: ["local"] },
+  { name: "gamma", providers_allowed: ["local"], reranker: true },
+  { name: "delta", providers_allowed: ["typesafe"] },
+];
+
+function config(extra: Record<string, unknown>): Record<string, unknown> {
+  return { ...validConfig(), scopes: SCOPES, ...extra };
+}
+
+function refusalOf(json: unknown): StartupError {
+  try {
+    parseConfig(json);
+  } catch (error) {
+    if (error instanceof StartupError) return error;
+    throw error;
+  }
+  throw new Error("expected parseConfig to refuse");
+}
+
+describe.each([
+  ["memory", "config/memory"],
+  ["connectors", "config/connectors"],
+] as const)("block %s through parseConfig", (key, path) => {
+  const set = fixtures(path);
+
+  it("holds examples of both sides", () => {
+    expect(set.valid.length).toBeGreaterThan(0);
+    expect(set.invalid.length).toBeGreaterThan(0);
+  });
+
+  it.each(set.valid)("accepts $name", ({ value }) => {
+    expect(() => parseConfig(config({ [key]: value }))).not.toThrow();
+  });
+
+  it.each(set.invalid)("refuses $name", ({ value, issue }) => {
+    const refusal = refusalOf(config({ [key]: value }));
+    expect(refusal.reason).toBe("config-invalid");
+    expect(refusal.message).toContain(issue);
+  });
+});
+
+describe("a phase 1 config", () => {
+  it("stays valid without either key, and fills the defaults", () => {
+    const parsed = parseConfig(validConfig());
+    expect(parsed.connectors).toEqual([]);
+    expect(parsed.memory.extraction.enabled).toBe(false);
+    expect(parsed.memory.extraction.runner).toBe("external");
+    expect(parsed.memory.extraction.kinds).toEqual([...ENTRY_KINDS]);
+    expect(parsed.memory.budgets.extraction_usd_month).toBe(10);
+    expect(parsed.memory.knowledge_page).toEqual({ summary: false, section_limit: 20 });
+    expect(parsed.memory.scopes).toEqual({});
+  });
+
+  it("an empty `memory` block equals an absent one", () => {
+    expect(parseConfig({ ...validConfig(), memory: {} })).toEqual(parseConfig(validConfig()));
+  });
+});
+
+describe("jevAllowed", () => {
+  it("is off by default, in every scope and for every use", () => {
+    const { memory } = parseConfig(config({}));
+    expect(jevAllowed(memory, "acme", "support")).toBe(false);
+    expect(jevAllowed(memory, "acme", "relation")).toBe(false);
+  });
+
+  it("holds for the use a scope names, and only there", () => {
+    const { memory } = parseConfig(config({ memory: { scopes: { acme: { jev_uses: ["support"] } } } }));
+    expect(jevAllowed(memory, "acme", "support")).toBe(true);
+    expect(jevAllowed(memory, "acme", "relation")).toBe(false);
+    expect(jevAllowed(memory, "beta", "support")).toBe(false);
+  });
+});
+
+describe("the ingest connector", () => {
+  const notion = fixtures("config/connectors").valid.find((f) => f.name === "notion-with-mcp")?.value as [Record<string, unknown>];
+
+  it("keeps a live hint when one is named", () => {
+    expect(ConnectorsConfig.parse(notion)[0]).toHaveProperty("mcp", notion[0].mcp);
+  });
+
+  it("has none by default", () => {
+    const bare = Object.fromEntries(Object.entries(notion[0]).filter(([key]) => key !== "mcp"));
+    expect(ConnectorsConfig.parse([bare])[0]).toHaveProperty("mcp", null);
+  });
+});
+
+describe("recheckDaysOf", () => {
+  const defaults = KindsConfig.parse({});
+
+  it.each<[EntryKindName, number | null]>([
+    ["rule", 180],
+    ["note", 90],
+    ["fact", 365],
+    ["resolution", null],
+    ["commitment", 30],
+    ["question", 30],
+    ["trait", 365],
+    ["event", null],
+  ])("%s defaults to %s", (kind, days) => {
+    expect(recheckDaysOf(defaults, kind, 180)).toBe(days);
+  });
+
+  it("covers every kind in the table above", () => {
+    for (const kind of ENTRY_KINDS) expect(recheckDaysOf(defaults, kind, 180)).not.toBeUndefined();
+  });
+
+  it("a rule follows recheck_after_days until it has its own value", () => {
+    expect(recheckDaysOf(defaults, "rule", 42)).toBe(42);
+    expect(recheckDaysOf(KindsConfig.parse({ rule: { recheck_days: 7 } }), "rule", 42)).toBe(7);
+  });
+
+  it("a configured value replaces the default of its kind only", () => {
+    const kinds = KindsConfig.parse({ note: { recheck_days: 14 } });
+    expect(recheckDaysOf(kinds, "note", 180)).toBe(14);
+    expect(recheckDaysOf(kinds, "fact", 180)).toBe(365);
+  });
+
+  it.each(["resolution", "event"] as const)("%s cannot be switched on", (kind) => {
+    expect(KindsConfig.safeParse({ [kind]: { recheck_days: 30 } }).success).toBe(false);
+  });
+});
+
+describe("extractionBudgetUsd", () => {
+  it("is the global budget unless the scope has its own", () => {
+    const memory = MemoryConfig.parse({ budgets: { extraction_usd_month: 25 }, scopes: { acme: { budgets: { extraction_usd_month: 40 } }, beta: {} } });
+    expect(extractionBudgetUsd(memory, "acme")).toBe(40);
+    expect(extractionBudgetUsd(memory, "beta")).toBe(25);
+    expect(extractionBudgetUsd(memory, "gamma")).toBe(25);
+  });
+
+  it("keeps a budget of zero as zero", () => {
+    expect(extractionBudgetUsd(MemoryConfig.parse({ scopes: { acme: { budgets: { extraction_usd_month: 0 } } } }), "acme")).toBe(0);
+  });
+
+  it("defaults to ten dollars", () => {
+    expect(extractionBudgetUsd(MemoryConfig.parse({}), "acme")).toBe(10);
+  });
+});
+
+describe("traitKeysOf", () => {
+  it("is the vocabulary of the scope, empty without one", () => {
+    const memory = MemoryConfig.parse({ scopes: { acme: { trait_keys: ["contact.preferred_channel"] } } });
+    expect(traitKeysOf(memory, "acme")).toEqual(["contact.preferred_channel"]);
+    expect(traitKeysOf(memory, "beta")).toEqual([]);
+  });
+});
+
+describe("ExtractionConfig", () => {
+  it("needs a model once enabled, with any runner", () => {
+    expect(ExtractionConfig.safeParse({}).success).toBe(true);
+    expect(ExtractionConfig.safeParse({ enabled: true }).success).toBe(false);
+    expect(ExtractionConfig.safeParse({ enabled: true, model: "beispiel-modell-1" }).success).toBe(true);
+  });
+
+  it("the internal runner needs a key and a price as well, only when enabled", () => {
+    const price = { input_usd_per_mtok: 3, output_usd_per_mtok: 15 };
+    expect(ExtractionConfig.safeParse({ runner: "internal" }).success).toBe(true);
+    expect(ExtractionConfig.safeParse({ enabled: true, runner: "internal", model: "beispiel-modell-1", price }).success).toBe(false);
+    expect(ExtractionConfig.safeParse({ enabled: true, runner: "internal", model: "beispiel-modell-1", api_key_env: "GROUNDNOTE_EXTRACTION_MODEL_KEY" }).success).toBe(false);
+    expect(ExtractionConfig.safeParse({ enabled: true, runner: "internal", model: "beispiel-modell-1", api_key_env: "GROUNDNOTE_EXTRACTION_MODEL_KEY", price }).success).toBe(true);
+  });
+});
+
+describe("isFreemailDomain", () => {
+  const none = IdentityConfig.parse({});
+  const extra = IdentityConfig.parse({ freemail_domains: ["mail.example.org"] });
+
+  it.each(FREEMAIL_DOMAINS)("knows %s in any spelling", (domain) => {
+    expect(isFreemailDomain(none, domain)).toBe(true);
+    expect(isFreemailDomain(none, domain.toUpperCase())).toBe(true);
+  });
+
+  it("does not take a company domain", () => {
+    expect(isFreemailDomain(none, "example.org")).toBe(false);
+  });
+
+  it("a config adds to the list and cannot take one away", () => {
+    expect(isFreemailDomain(extra, "MAIL.example.org")).toBe(true);
+    expect(isFreemailDomain(extra, "gmail.com")).toBe(true);
+  });
+});
+
+describe("isRoleAddress", () => {
+  const none = IdentityConfig.parse({});
+  const extra = IdentityConfig.parse({ role_local_parts: ["empfang"] });
+
+  it.each(ROLE_LOCAL_PARTS)("knows %s in any spelling", (local) => {
+    expect(isRoleAddress(none, `${local}@example.org`)).toBe(true);
+    expect(isRoleAddress(none, `${local.toUpperCase()}@Example.org`)).toBe(true);
+  });
+
+  it("does not take a person", () => {
+    expect(isRoleAddress(none, "anna@example.org")).toBe(false);
+    expect(isRoleAddress(none, "info.anna@example.org")).toBe(false);
+  });
+
+  it("a config adds to the list and cannot take one away", () => {
+    expect(isRoleAddress(extra, "empfang@example.org")).toBe(true);
+    expect(isRoleAddress(extra, "info@example.org")).toBe(true);
+  });
+});

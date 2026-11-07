@@ -1,0 +1,1686 @@
+{
+  "valid": [
+    {
+      "name": "nothing-found",
+      "value": {
+        "nothing_found": true
+      }
+    },
+    {
+      "name": "list-with-new-handle",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "resolution-with-motivation",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [
+              "rule/acme-0002"
+            ],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": "Wenn acme eine neue Preisliste anfragt."
+            },
+            "kind": "resolution",
+            "details": {
+              "subjects": [
+                "entity/acme-e0001"
+              ],
+              "decided_by": [
+                "entity/acme-e0001"
+              ],
+              "rationale_state": "not-stated",
+              "rationale": null,
+              "rationale_quote": null,
+              "alternatives": []
+            }
+          }
+        ],
+        "new_entities": []
+      }
+    },
+    {
+      "name": "list-with-fulfilment",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [
+              "rule/acme-0001@1"
+            ],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "list-with-links",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": "rule/acme-0001@1",
+            "corroborates": [
+              "rule/acme-0002"
+            ],
+            "answers": [
+              "rule/acme-0003@2"
+            ],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": "Wenn acme eine neue Preisliste anfragt."
+            },
+            "kind": "rule",
+            "details": null
+          }
+        ],
+        "new_entities": []
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "owner-state-in-entry",
+      "issue": "state",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived",
+              "state": "open"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "owner-handoff-in-entry",
+      "issue": "handoff",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived",
+              "handoff": null
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown-kind",
+      "issue": "kind",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "wish",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "silence",
+      "issue": "nothing_found",
+      "value": {}
+    },
+    {
+      "name": "empty-list",
+      "issue": "entries",
+      "value": {
+        "nothing_found": false,
+        "entries": [],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing-found-with-entries",
+      "issue": "entries",
+      "value": {
+        "nothing_found": true,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "short-quote",
+      "issue": "quote",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "zu kurz",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "entry-without-relations",
+      "issue": "relations",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "too-many-relations",
+      "issue": "relations",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "product",
+                "name": "Haken 1",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 2",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 3",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 4",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 5",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 6",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 7",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 8",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 9",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 10",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 11",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 12",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 13",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 14",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 15",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 16",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 17",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 18",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 19",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 20",
+                "ref": null
+              },
+              {
+                "kind": "product",
+                "name": "Haken 21",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "said-at-from-the-model",
+      "issue": "said_at",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            },
+            "said_at": "2026-03-12T09:00:00.000Z"
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "entry-without-reading",
+      "issue": "reading",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "reading-in-one-language",
+      "issue": "questions need de and en",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "motivated-by-on-a-commitment",
+      "issue": "only a resolution has motivated_by",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [
+              "rule/acme-0001@1"
+            ],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "rule-without-applies-when",
+      "issue": "a rule or note states when it applies",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "rule",
+            "details": null
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "note-without-applies-when",
+      "issue": "a rule or note states when it applies",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "note",
+            "details": null
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "six-fulfilments",
+      "issue": "fulfils",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [
+              "rule/acme-0001@1",
+              "rule/acme-0001@1",
+              "rule/acme-0001@1",
+              "rule/acme-0001@1",
+              "rule/acme-0001@1",
+              "rule/acme-0001@1"
+            ],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "entry-without-motivated-by",
+      "issue": "motivated_by",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "entry-without-fulfils",
+      "issue": "fulfils",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "speaker-from-the-model",
+      "issue": "speaker",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            },
+            "speaker": "Anna Beispiel"
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "handle-undeclared",
+      "issue": "handle-undeclared",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": []
+      }
+    },
+    {
+      "name": "handle-of-another-entity",
+      "issue": "handle-undeclared",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:2",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "handle-duplicate",
+      "issue": "handle-duplicate",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          },
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd M.",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "identifiers-from-the-model",
+      "issue": "identifiers",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:1",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2,
+            "identifiers": [
+              {
+                "kind": "email",
+                "system": null,
+                "value": "bernd@example.org"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "handle-zero-in-details",
+      "issue": "debtor",
+      "value": {
+        "nothing_found": false,
+        "entries": [
+          {
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "segment": 1,
+            "quote": "schickst du bis Freitag die Preisliste an den Einkauf",
+            "relations": [
+              {
+                "kind": "customer",
+                "name": "Acme GmbH",
+                "ref": null
+              }
+            ],
+            "keywords": [
+              "preisliste"
+            ],
+            "valid_from": null,
+            "valid_until": null,
+            "supersedes": null,
+            "corroborates": [],
+            "answers": [],
+            "motivated_by": [],
+            "fulfils": [],
+            "reading": {
+              "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+              "questions": [
+                {
+                  "lang": "de",
+                  "text": "Wer schickt die Preisliste an den Einkauf?"
+                },
+                {
+                  "lang": "en",
+                  "text": "Who sends the price list to purchasing?"
+                }
+              ],
+              "applies_when": null
+            },
+            "kind": "commitment",
+            "details": {
+              "debtor": "new:0",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-13",
+              "due_basis": "derived"
+            }
+          }
+        ],
+        "new_entities": [
+          {
+            "handle": "new:1",
+            "type": "person",
+            "name": "Bernd Muster",
+            "aliases": [],
+            "participant": 2
+          }
+        ]
+      }
+    }
+  ]
+}

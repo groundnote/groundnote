@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { appendOnlyTables } from "../../src/backup/inspect.js";
 import { openConnection, type Db } from "../../src/db/connection.js";
-import { migrate, schemaVersion, type Migration } from "../../src/db/migrate.js";
+import { latestVersion, migrate, schemaVersion, type Migration } from "../../src/db/migrate.js";
 import { FEEDER_REDACTION_COLUMNS } from "../../src/db/migrations/scope/0008-feeders.js";
 import { scopeMigrations } from "../../src/db/migrations/scope/index.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
@@ -54,11 +54,13 @@ function seed(db: Db): void {
 
 const SNAPSHOT_TABLES = ["source", "source_segment", "source_attachment", "source_auth", "rule_version", "link"];
 
+const LATER_COLUMNS = new Set(["expires_on", "details", "reading"]);
+
 function snapshot(db: Db): Record<string, unknown[]> {
   const out: Record<string, unknown[]> = { source_rowids: db.prepare("SELECT rowid AS r, id FROM source ORDER BY rowid").all() };
   for (const table of SNAPSHOT_TABLES) {
-    // A later migration adds this column to the rows it leaves unchanged.
-    out[table] = (db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all() as Row[]).map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "expires_on")));
+    // Later migrations add these columns to the rows they leave unchanged.
+    out[table] = (db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all() as Row[]).map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !LATER_COLUMNS.has(key))));
   }
   return out;
 }
@@ -85,7 +87,7 @@ describe("0008: the rebuild of source", () => {
     expect(db.pragma("foreign_keys", { simple: true })).toBe(1);
     const before = snapshot(db);
     toLatest(db);
-    expect(schemaVersion(db)).toBe(10);
+    expect(schemaVersion(db)).toBe(latestVersion(scopeMigrations));
     expect(snapshot(db)).toEqual(before);
     expect(db.pragma("foreign_key_check")).toEqual([]);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'source_rebuild'").get()).toBeUndefined();

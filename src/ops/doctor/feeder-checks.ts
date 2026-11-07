@@ -1,3 +1,4 @@
+import type { FeederConfig } from "../../config/feeders.js";
 import type { FeedersStatus, Finding } from "../schemas.js";
 import { fail, ok, skip, warn } from "./checks.js";
 import { shownCode } from "./service-checks.js";
@@ -15,7 +16,7 @@ const FAILED_STATES = ["failed", "parse-failed", "ambiguous", "conflict", "forei
 
 export interface FeederFacts {
   /** Configured feeders with their kind; null when there is no readable config or no host. */
-  configured: readonly { id: string; kind: "jamie" | "graph" }[] | null;
+  configured: readonly Pick<FeederConfig, "id" | "kind">[] | null;
   /** Names of the configured feeders' secrets that are not set; never a value. */
   missingSecrets: readonly string[];
   /** `limits.trusted_proxy`. */

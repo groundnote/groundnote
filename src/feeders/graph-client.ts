@@ -110,6 +110,8 @@ export interface GraphClient {
   getMail(mailbox: string, messageId: string): Promise<GraphLookup<GraphMail>>;
   /** Every page, or a failure: a partial list never comes back. */
   listAttachments(mailbox: string, messageId: string): Promise<GraphLookup<GraphAttachment[]>>;
+  /** The raw content of one file attachment (`/$value`), or `answer-too-large` past `maxBytes`; package `sources` reads PDFs with it. */
+  attachmentContent(mailbox: string, messageId: string, attachmentId: string, maxBytes: number): Promise<GraphLookup<Uint8Array>>;
   /** From `since`, or from the `next` of a run that stopped at its limit. */
   mailFolderDelta(mailbox: string, folder: string, from: Date | string): Promise<GraphLookup<MessageIds>>;
   chatMessagesSince(mailbox: string, since: Date): Promise<GraphLookup<GraphChatMessage[]>>;
@@ -236,6 +238,45 @@ export function graphClient(options: { tenantId: string; clientId: string; clien
     return { ok: false, kind: "unreachable", code: "paging-unbounded" };
   }
 
+  /** The body as bytes, or null past `maxBytes`; the rest of the stream is cancelled, not read. */
+  async function bytesWithin(response: Response, maxBytes: number): Promise<Uint8Array | null> {
+    if (response.body === null) return new Uint8Array(0);
+    const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return Buffer.concat(chunks);
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  }
+
+  async function binary(url: string, maxBytes: number): Promise<GraphLookup<Uint8Array>> {
+    try {
+      const bearer = await currentToken();
+      if (!bearer.ok) return bearer;
+      const response = await options.fetch(url, { method: "GET", headers: { authorization: `Bearer ${bearer.value}`, prefer: IMMUTABLE_ID }, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (!response.ok) {
+        await response.body?.cancel();
+        if (response.status === 429) return retryAfter(response);
+        if (response.status === 401) return { ok: false, kind: "auth-failed" };
+        if (response.status === 403) return { ok: false, kind: "forbidden" };
+        if (response.status === 404) return { ok: false, kind: "not-found" };
+        return { ok: false, kind: "unreachable", code: `http-${String(response.status)}` };
+      }
+      const bytes = await bytesWithin(response, maxBytes);
+      return bytes === null ? { ok: false, kind: "unreachable", code: "answer-too-large" } : { ok: true, value: bytes };
+    } catch (error) {
+      if (isTransportError(error)) return { ok: false, kind: "unreachable", code: "transport" };
+      throw error;
+    }
+  }
+
   const subscriptionUrl = (id: string): string => `${GRAPH_ROOT}subscriptions/${encodeURIComponent(id)}`;
   const messageUrl = (mailbox: string, messageId: string): string => `${GRAPH_ROOT}users/${encodeURIComponent(mailbox)}/messages/${encodeURIComponent(messageId)}`;
   const filter = (condition: string): string => `$filter=${encodeURIComponent(condition)}`;
@@ -266,6 +307,10 @@ export function graphClient(options: { tenantId: string; clientId: string; clien
     async listAttachments(mailbox, messageId) {
       const pages = await readPages(`${messageUrl(mailbox, messageId)}/attachments?$select=${ATTACHMENT_SELECT}`, IMMUTABLE_ID, GraphAttachment);
       return pages.ok ? { ok: true, value: pages.value.items } : pages;
+    },
+
+    attachmentContent(mailbox, messageId, attachmentId, maxBytes) {
+      return binary(`${messageUrl(mailbox, messageId)}/attachments/${encodeURIComponent(attachmentId)}/$value`, maxBytes);
     },
 
     async mailFolderDelta(mailbox, folder, from) {

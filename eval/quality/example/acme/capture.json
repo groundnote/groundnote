@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "gq-example-capture-price-list",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<m1@example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Preisliste",
+          "occurred_at": "2026-03-12T09:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 2
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Anna Beispiel",
+            "text": "Bernd, schickst du bis Freitag die Preisliste an den Einkauf?"
+          },
+          {
+            "n": 2,
+            "speaker": null,
+            "text": "Mache ich."
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Anna Beispiel",
+            "entity": "entity/acme-e0001"
+          },
+          {
+            "n": 2,
+            "name": "Bernd Muster",
+            "entity": null
+          }
+        ],
+        "candidates": [
+          {
+            "ref": "rule/acme-0001@1",
+            "kind": "commitment",
+            "statement": "Bernd schickt die Preisliste an den Einkauf.",
+            "said_at": "2026-03-12T09:00:00.000Z"
+          }
+        ],
+        "previous": null,
+        "trait_keys": [
+          "contact.preferred_channel"
+        ],
+        "kinds": [
+          "commitment",
+          "question"
+        ],
+        "today": "2026-03-12"
+      },
+      "expected": [
+        {
+          "kind": "commitment",
+          "quote": "schickst du bis Freitag die Preisliste an den Einkauf"
+        }
+      ],
+      "acceptable": []
+    }
+  ]
+}

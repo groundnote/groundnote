@@ -45,6 +45,12 @@ export const CLI_ROUTES = {
   keysDiscard: { method: "POST", path: "/ops/keys/discard", channel: "ops" },
   feedersStatus: { method: "GET", path: "/ops/feeders", channel: "ops" },
   sourceRefresh: { method: "POST", path: "/ops/sources/:scope/:id/refresh", channel: "ops" },
+  extractionStatus: { method: "GET", path: "/ops/extraction/:scope", channel: "ops" },
+  extractionBackfill: { method: "POST", path: "/ops/extraction/:scope/backfill", channel: "ops" },
+  evalRun: { method: "POST", path: "/ops/eval/run", channel: "ops" },
+  evalStatus: { method: "GET", path: "/ops/eval/status", channel: "ops" },
+  evalCheck: { method: "POST", path: "/ops/eval/check", channel: "ops" },
+  notionVerification: { method: "GET", path: "/ops/notion/verification", channel: "ops" },
 } as const satisfies Record<string, CliRoute>;
 
 export type RouteName = keyof typeof CLI_ROUTES;

@@ -44,13 +44,26 @@ function holdsBytes(path: string, text: string): boolean {
   return false;
 }
 
-function indexStatement(db: Db, statement: string): void {
+/**
+ * `schema` "current" writes the lex tables through today's `LexicalIndex`; a file before 0013 has
+ * their older four columns, so its rows are written as such.
+ */
+function indexStatement(db: Db, statement: string, schema: "current" | "before-0013" = "current"): void {
   const row = { rowid: 1, keywords: "", statement, relations: "", quote: "" };
   for (const table of ["rule_fts", "rejected_fts"]) {
     db.prepare(`DELETE FROM ${table} WHERE rowid = 1`).run();
     insert(db, table, row);
   }
-  LexicalIndex.open(db, DEFAULT_OPTIONS, () => []).upsert({ ...row, seq: 1, status: "proposed", validFrom: "2026-03-12", validUntil: null });
+  if (schema === "current") {
+    LexicalIndex.open(db, DEFAULT_OPTIONS, () => []).upsert({ ...row, seq: 1, status: "proposed", validFrom: "2026-03-12", validUntil: null });
+  } else {
+    for (const table of ["lex_word", "lex_stem"]) {
+      db.prepare(`DELETE FROM ${table} WHERE rowid = 1`).run();
+      insert(db, table, row);
+    }
+    db.prepare("DELETE FROM lex_tri WHERE rowid = 1").run();
+    insert(db, "lex_tri", { rowid: 1, body: statement });
+  }
   db.prepare("DELETE FROM entity_fts WHERE rowid = 1").run();
   insert(db, "entity_fts", { rowid: 1, name: statement, aliases: "" });
 }
@@ -104,8 +117,8 @@ describe("FTS5 secure delete (R1)", () => {
     const upTo5 = scopeMigrations.filter((m) => m.version <= 5);
     const old = connect(path, false);
     migrate(old, upTo5, createMeta(old));
-    indexStatement(old, `Ask ${word} before ordering.`);
-    indexStatement(old, "Other text.");
+    indexStatement(old, `Ask ${word} before ordering.`, "before-0013");
+    indexStatement(old, "Other text.", "before-0013");
     old.pragma("wal_checkpoint(TRUNCATE)");
     old.close();
     expect(holdsBytes(path, word)).toBe(true);

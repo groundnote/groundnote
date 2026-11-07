@@ -1,6 +1,7 @@
 import type { Db } from "../../db/connection.js";
 import { reindexRule } from "../../db/fts.js";
 import { ruleRef } from "../../domain/ids.js";
+import type { ReleaseLinks } from "../../domain/release-links.js";
 import type { LexicalOptions } from "../../search/lexical/options.js";
 
 export interface Adoptable {
@@ -13,6 +14,8 @@ export interface Adoptable {
 export interface AdoptContext {
   now: Date;
   lexical: LexicalOptions;
+  /** Named on every call, so no adopting path can leave it out unseen; undefined only where no link can wait. */
+  release: ReleaseLinks | undefined;
 }
 
 /**
@@ -30,9 +33,9 @@ export function adopt(db: Db, ruleId: string, classification: Adoptable, context
   db.prepare(
     `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link,
        said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason,
-       changed_by, changed_at)
+       changed_by, changed_at, details, reading)
      SELECT rule_id, ?, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations,
-       keywords, valid_from, NULL, expires_on, supersedes, NULL, 'confirmed', ?, ?, ?
+       keywords, valid_from, NULL, expires_on, supersedes, NULL, 'confirmed', ?, ?, ?, details, reading
      FROM rule_version WHERE rule_id = ? AND version = ?`,
   ).run(next, `auto-adopted by ${by} (${classification.mode})`, by, at, ruleId, proposed.version);
   db.prepare(
@@ -41,5 +44,7 @@ export function adopt(db: Db, ruleId: string, classification: Adoptable, context
      VALUES (?, ?, 'confirm', 'auto', ?, NULL, ?, NULL, ?, ?, ?)`,
   ).run(ruleId, proposed.version, by, at, next, classification.mode, classification.id);
   reindexRule(db, ruleId, context.lexical);
+  // As after a person's confirm (decide.ts): an adoption without a person is a confirm too.
+  context.release?.(db, ruleRef(ruleId), context.now);
   return ruleRef(ruleId, next);
 }

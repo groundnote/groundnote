@@ -1,0 +1,60 @@
+{
+  "valid": [
+    {
+      "name": "done",
+      "value": {
+        "outcome": {
+          "state": "done",
+          "entries": 2
+        },
+        "retry": null
+      }
+    },
+    {
+      "name": "rejected-with-remedy",
+      "value": {
+        "outcome": {
+          "state": "rejected_output",
+          "issues": [
+            "quote not found in segment 1"
+          ]
+        },
+        "retry": {
+          "remedy": "Zitat wörtlich aus Segment 1 nehmen.",
+          "lease_until": "2026-03-12T09:00:00.000Z"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-retry",
+      "issue": "retry",
+      "value": {
+        "outcome": {
+          "state": "empty"
+        }
+      }
+    },
+    {
+      "name": "missing-outcome",
+      "issue": "outcome",
+      "value": {
+        "retry": null
+      }
+    },
+    {
+      "name": "retry-without-remedy",
+      "issue": "remedy",
+      "value": {
+        "outcome": {
+          "state": "failed",
+          "error": "timeout"
+        },
+        "retry": {
+          "lease_until": "2026-03-12T09:00:00.000Z"
+        }
+      }
+    }
+  ]
+}

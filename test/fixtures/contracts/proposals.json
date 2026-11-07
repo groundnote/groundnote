@@ -1,0 +1,612 @@
+{
+  "valid": [
+    {
+      "name": "rule",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": {
+          "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+          "questions": [
+            {
+              "lang": "de",
+              "text": "Wer schickt die Preisliste an den Einkauf?"
+            },
+            {
+              "lang": "en",
+              "text": "Who sends the price list to purchasing?"
+            }
+          ],
+          "applies_when": "Wenn acme eine neue Preisliste anfragt."
+        },
+        "kind": "rule",
+        "details": null
+      }
+    },
+    {
+      "name": "note",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "note",
+        "details": null
+      }
+    },
+    {
+      "name": "fact",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "fact",
+        "details": {
+          "subject": "entity/acme-e0001",
+          "key": "headcount",
+          "value": "12"
+        }
+      }
+    },
+    {
+      "name": "resolution",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "resolution",
+        "details": {
+          "subjects": [
+            "entity/acme-e0001"
+          ],
+          "decided_by": [
+            "entity/acme-e0002"
+          ],
+          "rationale_state": "stated",
+          "rationale": "Der bisherige Lieferant ist zu teuer geworden.",
+          "rationale_quote": "Wir wechseln den Lieferanten, weil er zu teuer geworden ist.",
+          "alternatives": [
+            "Lieferant behalten"
+          ]
+        }
+      }
+    },
+    {
+      "name": "commitment",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "commitment",
+        "details": {
+          "debtor": "entity/acme-e0001",
+          "creditor": "entity/acme-e0002",
+          "due": "2026-03-20",
+          "due_basis": "stated"
+        }
+      }
+    },
+    {
+      "name": "question",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "question",
+        "details": {
+          "asked_by": "entity/acme-e0001",
+          "asked_of": null
+        }
+      }
+    },
+    {
+      "name": "trait",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "trait",
+        "details": {
+          "person": "entity/acme-e0001",
+          "key": "contact.preferred_channel",
+          "value": "Telefon",
+          "self_stated": true
+        }
+      }
+    },
+    {
+      "name": "event",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "event",
+        "details": {
+          "occurred": "2026-03-12",
+          "precision": "day",
+          "participants": [
+            "entity/acme-e0001",
+            "entity/acme-e0002"
+          ]
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "commitment-owner-state",
+      "issue": "state",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "commitment",
+        "details": {
+          "debtor": "entity/acme-e0001",
+          "creditor": "entity/acme-e0002",
+          "due": "2026-03-20",
+          "due_basis": "stated",
+          "state": "open"
+        }
+      }
+    },
+    {
+      "name": "commitment-owner-handoff",
+      "issue": "handoff",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "commitment",
+        "details": {
+          "debtor": "entity/acme-e0001",
+          "creditor": "entity/acme-e0002",
+          "due": "2026-03-20",
+          "due_basis": "stated",
+          "handoff": {
+            "system": "clickup",
+            "ref": "task-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "question-owner-state",
+      "issue": "state",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "question",
+        "details": {
+          "asked_by": "entity/acme-e0001",
+          "asked_of": null,
+          "state": "open"
+        }
+      }
+    },
+    {
+      "name": "question-owner-answered-by",
+      "issue": "answered_by",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "question",
+        "details": {
+          "asked_by": "entity/acme-e0001",
+          "asked_of": null,
+          "answered_by": "rule/acme-0001@1"
+        }
+      }
+    },
+    {
+      "name": "unknown-kind",
+      "issue": "kind",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "wish",
+        "details": null
+      }
+    },
+    {
+      "name": "rule-with-details",
+      "issue": "details",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "rule",
+        "details": {
+          "subject": "entity/acme-e0001",
+          "key": "headcount",
+          "value": "12"
+        }
+      }
+    },
+    {
+      "name": "new-handle-in-proposal",
+      "issue": "subject",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "fact",
+        "details": {
+          "subject": "new:1",
+          "key": "headcount",
+          "value": "12"
+        }
+      }
+    },
+    {
+      "name": "short-statement",
+      "issue": "statement",
+      "value": {
+        "statement": "kurz",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "rule",
+        "details": null
+      }
+    },
+    {
+      "name": "source-field-in-body",
+      "issue": "quote",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": null,
+        "kind": "note",
+        "details": null,
+        "quote": "Wörtliches Zitat aus der Quelle, lang genug."
+      }
+    },
+    {
+      "name": "supersedes-version-zero",
+      "issue": "supersedes",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": "rule/acme-0001@0",
+        "reading": null,
+        "kind": "rule",
+        "details": null
+      }
+    },
+    {
+      "name": "without-reading",
+      "issue": "reading",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "kind": "rule",
+        "details": null
+      }
+    },
+    {
+      "name": "reading-in-one-language",
+      "issue": "questions need de and en",
+      "value": {
+        "statement": "Angebote für acme gehen immer zuerst an den Einkauf.",
+        "said_at": "2026-03-12T09:00:00.000Z",
+        "speaker": "Anna Beispiel",
+        "relations": [
+          {
+            "kind": "customer",
+            "name": "Acme GmbH",
+            "ref": null
+          }
+        ],
+        "keywords": [
+          "angebot",
+          "einkauf"
+        ],
+        "valid_from": "2026-03-12",
+        "valid_until": null,
+        "supersedes": null,
+        "reading": {
+          "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+          "questions": [
+            {
+              "lang": "de",
+              "text": "Wer schickt die Preisliste an den Einkauf?"
+            },
+            {
+              "lang": "de",
+              "text": "Wer schickt die Preisliste an den Einkauf?"
+            }
+          ],
+          "applies_when": "Wenn acme eine neue Preisliste anfragt."
+        },
+        "kind": "rule",
+        "details": null
+      }
+    }
+  ]
+}

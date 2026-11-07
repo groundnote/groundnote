@@ -21,6 +21,7 @@ export type ToolErrorCode =
   | "not-found"
   | "rate-limited"
   | "scope-locked"
+  | "answer-too-large"
   | "internal";
 
 /** Server-made facts an error may carry: the current ref of a 409 and a fixed remedy. */
@@ -123,4 +124,9 @@ function toolFailure(log: Logger, tool: string, error: unknown, kind: "rule" | "
   const requestId = randomUUID();
   log.error("internal", { request_id: requestId, tool, name: error instanceof Error ? error.name : typeof error });
   return toolError("internal", requestId);
+}
+
+/** The answer stays over `MCP_ANSWER_MAX_CHARS` with every list empty: refused, never sent cut short of its cap. */
+export function tooLarge(): never {
+  throw new ToolError("answer-too-large", { remedy: "ask with a smaller limit or for a narrower entity" });
 }

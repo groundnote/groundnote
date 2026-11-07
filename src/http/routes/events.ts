@@ -20,8 +20,8 @@ export const EVENTS_BODY_LIMIT = EVENT_BODY_MAX_BYTES;
 const SIGNATURE_TOLERANCE_S = 300;
 const SIGNATURE = /^t=(\d{1,12}),v0=([0-9a-f]{64})$/;
 
-/** The three event paths: they carry no credentials. */
-export const EVENT_PATH = /^\/v1\/events\/(?:jamie\/[^/]+|graph\/[^/]+(?:\/lifecycle)?)$/;
+/** The event paths: they carry no credentials, each route checks its provider's own proof. Notion and Gmail: package `sources`. */
+export const EVENT_PATH = /^\/v1\/events\/(?:jamie\/[^/]+|graph\/[^/]+(?:\/lifecycle)?|notion\/[^/]+|gmail\/[^/]+)$/;
 
 const JamieDelivery = z.object({
   data: z.object({

@@ -11,7 +11,10 @@ import { holdsNul } from "./nul.js";
 import { nextSeq, RULE_NOT_REDACTED, tombstoneOf } from "./redacted.js";
 import { checkQuote, diagnoseStoredQuote, QUOTE_REMEDY, type QuoteDiagnosis } from "./quote-check.js";
 import type { ProposalInput, ProposalRequest } from "./proposal-schemas.js";
-import { Instant, RuleId, RuleRef } from "./schemas.js";
+import { EntryKind, Instant, RuleId, RuleRef } from "./schemas.js";
+import { parseProposedDetails, storedDetails, unknownEntities } from "./kinds/details.js";
+import { storedReading } from "./kinds/reading.js";
+import type { ReadingOrigin } from "../contracts/kinds.js";
 
 /** Outward reasons of a classification (docs/approval-modes.md §5.5), in their order. */
 export const Reason = z.enum([
@@ -23,6 +26,10 @@ export const Reason = z.enum([
   "uncertain",
   "mode",
   "daily-limit",
+  "volume",
+  "quality-gate",
+  "quote-support",
+  "one-off",
 ]);
 export type Reason = z.infer<typeof Reason>;
 
@@ -47,7 +54,7 @@ export type Proposed = Pick<ProposalCreated, "ref" | "quote_check" | "possible_d
 
 export const ProposalSummary = z.object({
   ref: RuleRef,
-  kind: z.enum(["rule", "note"]),
+  kind: EntryKind,
   statement: z.string(),
   said_at: Instant,
   source: z.object({ kind: z.string(), id: z.string() }),
@@ -89,6 +96,8 @@ export interface ProposeContext {
   now: Date;
   publicUrl: string;
   search: SearchSettings;
+  /** Who wrote the reading fields; a model, agent or extractor, unless a person proposes. */
+  readingOrigin?: ReadingOrigin;
 }
 
 /** `<public_url>/approval/rules/<id>`. */
@@ -120,11 +129,18 @@ function recordProposedCheck(db: Db, id: string, sourceIdOfRule: string, at: str
  * A confirmed rule of the scope, or an open proposal of the caller's own (D139). Another grant's
  * proposal gives the same refusal as an unknown id, so the answer tells nothing about it.
  */
-function canBeSuperseded(db: Db, id: string, scope: string, grantId: string): boolean {
+/** The two kinds of phase 1, which hold no details and may replace each other. */
+const TEXT_KINDS: ReadonlySet<string> = new Set(["rule", "note"]);
+
+function canBeSuperseded(db: Db, id: string, scope: string, grantId: string, kind: string): boolean {
   if (scopeOfRuleId(id) !== scope) return false;
   const row = currentVersion(db, id);
-  if (row?.status === "confirmed") return true;
-  if (row?.status !== "proposed") return false;
+  // A kind is superseded only by its own kind (docs/memory.md §3); rule and note trade places as before.
+  if (row === undefined) return false;
+  const sameFamily = row.kind === kind || (TEXT_KINDS.has(row.kind) && TEXT_KINDS.has(kind));
+  if (!sameFamily) return false;
+  if (row.status === "confirmed") return true;
+  if (row.status !== "proposed") return false;
   const owner = db.prepare("SELECT created_by FROM rule WHERE id = ?").get(id) as { created_by: string } | undefined;
   return owner?.created_by === grantId;
 }
@@ -207,9 +223,14 @@ export function propose(db: Db, request: ProposalRequest, context: ProposeContex
     // Before anything reads the source: a redacted excerpt would answer a misleading `quote-not-found` (docs/redaction.md 3.4).
     if (source.kind !== "manual" && tombstoneOf(db, sourceRef(source.id)) !== undefined) return { ok: false, refusal: "redacted" };
     if (request.supersedes !== null && tombstoneOf(db, ruleRef(request.supersedes)) !== undefined) return { ok: false, refusal: "redacted" };
-    if (request.supersedes !== null && !canBeSuperseded(db, request.supersedes, request.scope, context.grantId)) {
+    if (request.supersedes !== null && !canBeSuperseded(db, request.supersedes, request.scope, context.grantId, request.kind)) {
       return { ok: false, refusal: "reference-unknown" };
     }
+    const checked = parseProposedDetails(request.kind, request.details ?? null);
+    if (!checked.ok) return invalid(checked.message);
+    if (unknownEntities(db, request.kind, checked.details).length > 0) return { ok: false, refusal: "reference-unknown" };
+    const details = storedDetails(request.kind, checked.details);
+    const reading = storedReading(request.reading ?? null, context.readingOrigin ?? "extractor");
     // A manual source has no quote to probe and no new version that would walk its rules.
     if (source.kind !== "manual" && openProposalsAt(db, source.id) >= MAX_OPEN_PROPOSALS_PER_SOURCE) return SOURCE_RULE_LIMIT;
     const seq = nextSeq(db, "rule");
@@ -219,8 +240,8 @@ export function propose(db: Db, request: ProposalRequest, context: ProposeContex
     db.prepare(
       `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link,
          said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason,
-         changed_by, changed_at)
-       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, 'proposed', ?, ?, ?)`,
+         changed_by, changed_at, details, reading)
+       VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, 'proposed', ?, ?, ?, ?, ?)`,
     ).run(
       id,
       request.kind,
@@ -239,6 +260,8 @@ export function propose(db: Db, request: ProposalRequest, context: ProposeContex
       `proposed via ${context.channel}`,
       context.grantId,
       at,
+      details === null ? null : JSON.stringify(details),
+      reading === null ? null : JSON.stringify(reading),
     );
     if (source.kind !== "manual") recordProposedCheck(db, id, source.id, at);
     reindexRule(db, id, context.search.lexical);
@@ -259,7 +282,7 @@ export function propose(db: Db, request: ProposalRequest, context: ProposeContex
 interface ProposalRow {
   rule_id: string;
   version: number;
-  kind: "rule" | "note";
+  kind: EntryKind;
   statement: string;
   said_at: string;
   source_id: string;

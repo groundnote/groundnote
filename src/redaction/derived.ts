@@ -55,11 +55,13 @@ export function derivedRowsOf(db: Db, target: ParsedTarget): number {
     }
     case "source": {
       const readings = db.prepare("SELECT count(*) AS n FROM source_reading WHERE source_id = ?").get(target.id) as { n: number };
-      return citingRules(db, target.id).length + readings.n;
+      const ensured = db.prepare("SELECT count(*) AS n FROM identity_ensure WHERE source_id = ?").get(target.id) as { n: number };
+      return citingRules(db, target.id).length + readings.n + ensured.n;
     }
     case "entity": {
       const row = db.prepare("SELECT count(*) AS n FROM entity_fts WHERE rowid = (SELECT seq FROM entity WHERE id = ?)").get(target.id) as { n: number };
-      return row.n;
+      const ensured = db.prepare("SELECT count(*) AS n FROM identity_ensure WHERE entity_id = ?").get(target.id) as { n: number };
+      return row.n + ensured.n;
     }
     case "link":
       return 0;
@@ -109,6 +111,17 @@ function requoteRejected(db: Db, source: { citing: readonly RuleRow[] }): number
  * Every derived index of a scope file, one entry each (docs/redaction.md 4.2). A later index adds one
  * entry and nothing else; the classification test fails for a table in no entry.
  */
+function removeProposalHold(db: Db, rule: RuleRow): number {
+  return db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(rule.id).changes + db.prepare("DELETE FROM proposal_key WHERE rule_id = ?").run(rule.id).changes;
+}
+
+/** A waiting proposal whose quote went is judged on nothing, so it waits no longer. */
+function removeSourceHold(db: Db, source: { id: string; citing: readonly RuleRow[] }): number {
+  const keys = db.prepare("DELETE FROM proposal_key WHERE source_id = ?").run(source.id).changes;
+  const waits = source.citing.reduce((n, rule) => n + db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(rule.id).changes, 0);
+  return keys + waits;
+}
+
 export const DERIVED_PURGES: readonly DerivedPurge[] = [
   { name: "vectors", tables: VECTOR_TABLES, purgeRule: (db, rule) => deleteRuleVectors(db, rule.id) },
   {
@@ -120,4 +133,20 @@ export const DERIVED_PURGES: readonly DerivedPurge[] = [
   { name: "rejected-index", tables: ["rejected_fts"], purgeRule: removeRejected, purgeSource: requoteRejected },
   { name: "entity-index", tables: ["entity_fts"], purgeEntity: (db, entity) => removeEntityFts(db, entity.seq) },
   { name: "source-reading", tables: ["source_reading"], purgeSource: (db, source) => db.prepare("DELETE FROM source_reading WHERE source_id = ?").run(source.id).changes },
+  // Package kinds (docs/memory.md §2, "Quote support"): no text, but a hash of the quote and the wait.
+  { name: "proposal-hold", tables: ["proposal_wait", "proposal_key"], purgeRule: removeProposalHold, purgeSource: removeSourceHold },
+  // The key of `IdentityPort.ensure` holds a normalized name: a later call makes a new entity instead (docs/memory/identity.md).
+  {
+    name: "identity-ensure",
+    tables: ["identity_ensure"],
+    purgeEntity: (db, entity) => db.prepare("DELETE FROM identity_ensure WHERE entity_id = ?").run(entity.id).changes,
+    purgeSource: (db, source) => db.prepare("DELETE FROM identity_ensure WHERE source_id = ?").run(source.id).changes,
+  },
+  // a page rests on the entries it showed: deleting one ref deletes the page (trigger), summary included
+  {
+    name: "knowledge-page",
+    tables: ["knowledge_page", "knowledge_page_ref"],
+    purgeRule: (db, rule) => db.prepare("DELETE FROM knowledge_page_ref WHERE rule = ?").run(`rule/${rule.id}`).changes,
+    purgeEntity: (db, entity) => db.prepare("DELETE FROM knowledge_page WHERE entity = ?").run(`entity/${entity.id}`).changes,
+  },
 ];

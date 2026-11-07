@@ -220,8 +220,12 @@ function doneNext(parentId: string | null): Next[] {
   ];
 }
 
-/** `entity_create` (§4): checks in contract order, then one transaction (head, version 1, closure, FTS). */
-export function createEntity(deps: GraphWriteDeps, input: CreateInput): CreateResult {
+/**
+ * `entity_create` (§4): checks in contract order, then one transaction (head, version 1, closure, FTS).
+ * `twins`: the identity service only (D302). Two people may share a name, so a literal twin is created and
+ * reported as overridden, which the structure policy flags `duplicate`, instead of being refused.
+ */
+export function createEntity(deps: GraphWriteDeps, input: CreateInput, options: { twins?: boolean } = {}): CreateResult {
   refuseNul(input);
   checkType(deps, input.type);
   checkForce(input.force, input.reason);
@@ -232,8 +236,8 @@ export function createEntity(deps: GraphWriteDeps, input: CreateInput): CreateRe
   if (level > deps.graph.max_depth) throw depthLimit(deps.graph.max_depth);
   checkEvidence(deps, input.evidence);
   const literal = literalDuplicates(deps, input.parent_id, input.type, name);
-  if (literal.length > 0) throw duplicate(deps, literal);
-  const similar = similarDuplicates(deps, input.type, [name, ...aliases]);
+  if (literal.length > 0 && options.twins !== true) throw duplicate(deps, literal);
+  const similar = [...literal, ...similarDuplicates(deps, input.type, [name, ...aliases]).filter((c) => !literal.some((l) => l.id === c.id))];
   if (similar.length > 0 && input.force !== true) throw duplicate(deps, similar);
 
   const db = deps.db;

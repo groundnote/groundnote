@@ -1,0 +1,332 @@
+{
+  "valid": [
+    {
+      "name": "one-window",
+      "value": {
+        "job": "acme-j0001",
+        "lease": "lease-0123456789abcdef",
+        "lease_until": "2026-03-12T09:15:00.000Z",
+        "max_tokens": 100000,
+        "model": "beispiel-modell-1",
+        "windows": [
+          {
+            "pack": {
+              "scope": "acme",
+              "source": {
+                "id": "mail:<m1@example.org>",
+                "version": 1,
+                "kind": "mail",
+                "title": "Preisliste",
+                "occurred_at": "2026-03-12T09:00:00.000Z"
+              },
+              "window": {
+                "index": 1,
+                "count": 1,
+                "first": 1,
+                "last": 2
+              },
+              "segments": [
+                {
+                  "n": 1,
+                  "speaker": "Anna Beispiel",
+                  "text": "Bernd, schickst du bis Freitag die Preisliste an den Einkauf?"
+                },
+                {
+                  "n": 2,
+                  "speaker": null,
+                  "text": "Mache ich."
+                }
+              ],
+              "participants": [
+                {
+                  "n": 1,
+                  "name": "Anna Beispiel",
+                  "entity": "entity/acme-e0001"
+                },
+                {
+                  "n": 2,
+                  "name": "Bernd Muster",
+                  "entity": null
+                }
+              ],
+              "candidates": [
+                {
+                  "ref": "rule/acme-0001@1",
+                  "kind": "commitment",
+                  "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                  "said_at": "2026-03-12T09:00:00.000Z"
+                }
+              ],
+              "previous": null,
+              "trait_keys": [
+                "contact.preferred_channel"
+              ],
+              "kinds": [
+                "commitment",
+                "question"
+              ],
+              "today": "2026-03-12"
+            },
+            "prompt": {
+              "system": "Rahmen des Servers.",
+              "user": "Fremder Text im Rahmen."
+            }
+          }
+        ],
+        "output_schema": {
+          "type": "object"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no-windows",
+      "issue": "windows",
+      "value": {
+        "job": "acme-j0001",
+        "lease": "lease-0123456789abcdef",
+        "lease_until": "2026-03-12T09:15:00.000Z",
+        "max_tokens": 100000,
+        "model": "beispiel-modell-1",
+        "windows": [],
+        "output_schema": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "name": "short-lease",
+      "issue": "lease",
+      "value": {
+        "job": "acme-j0001",
+        "lease": "kurz",
+        "lease_until": "2026-03-12T09:15:00.000Z",
+        "max_tokens": 100000,
+        "model": "beispiel-modell-1",
+        "windows": [
+          {
+            "pack": {
+              "scope": "acme",
+              "source": {
+                "id": "mail:<m1@example.org>",
+                "version": 1,
+                "kind": "mail",
+                "title": "Preisliste",
+                "occurred_at": "2026-03-12T09:00:00.000Z"
+              },
+              "window": {
+                "index": 1,
+                "count": 1,
+                "first": 1,
+                "last": 2
+              },
+              "segments": [
+                {
+                  "n": 1,
+                  "speaker": "Anna Beispiel",
+                  "text": "Bernd, schickst du bis Freitag die Preisliste an den Einkauf?"
+                },
+                {
+                  "n": 2,
+                  "speaker": null,
+                  "text": "Mache ich."
+                }
+              ],
+              "participants": [
+                {
+                  "n": 1,
+                  "name": "Anna Beispiel",
+                  "entity": "entity/acme-e0001"
+                },
+                {
+                  "n": 2,
+                  "name": "Bernd Muster",
+                  "entity": null
+                }
+              ],
+              "candidates": [
+                {
+                  "ref": "rule/acme-0001@1",
+                  "kind": "commitment",
+                  "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                  "said_at": "2026-03-12T09:00:00.000Z"
+                }
+              ],
+              "previous": null,
+              "trait_keys": [
+                "contact.preferred_channel"
+              ],
+              "kinds": [
+                "commitment",
+                "question"
+              ],
+              "today": "2026-03-12"
+            },
+            "prompt": {
+              "system": "Rahmen des Servers.",
+              "user": "Fremder Text im Rahmen."
+            }
+          }
+        ],
+        "output_schema": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "name": "bad-job-id",
+      "issue": "job",
+      "value": {
+        "job": "acme-0001",
+        "lease": "lease-0123456789abcdef",
+        "lease_until": "2026-03-12T09:15:00.000Z",
+        "max_tokens": 100000,
+        "model": "beispiel-modell-1",
+        "windows": [
+          {
+            "pack": {
+              "scope": "acme",
+              "source": {
+                "id": "mail:<m1@example.org>",
+                "version": 1,
+                "kind": "mail",
+                "title": "Preisliste",
+                "occurred_at": "2026-03-12T09:00:00.000Z"
+              },
+              "window": {
+                "index": 1,
+                "count": 1,
+                "first": 1,
+                "last": 2
+              },
+              "segments": [
+                {
+                  "n": 1,
+                  "speaker": "Anna Beispiel",
+                  "text": "Bernd, schickst du bis Freitag die Preisliste an den Einkauf?"
+                },
+                {
+                  "n": 2,
+                  "speaker": null,
+                  "text": "Mache ich."
+                }
+              ],
+              "participants": [
+                {
+                  "n": 1,
+                  "name": "Anna Beispiel",
+                  "entity": "entity/acme-e0001"
+                },
+                {
+                  "n": 2,
+                  "name": "Bernd Muster",
+                  "entity": null
+                }
+              ],
+              "candidates": [
+                {
+                  "ref": "rule/acme-0001@1",
+                  "kind": "commitment",
+                  "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                  "said_at": "2026-03-12T09:00:00.000Z"
+                }
+              ],
+              "previous": null,
+              "trait_keys": [
+                "contact.preferred_channel"
+              ],
+              "kinds": [
+                "commitment",
+                "question"
+              ],
+              "today": "2026-03-12"
+            },
+            "prompt": {
+              "system": "Rahmen des Servers.",
+              "user": "Fremder Text im Rahmen."
+            }
+          }
+        ],
+        "output_schema": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "name": "window-without-prompt",
+      "issue": "prompt",
+      "value": {
+        "job": "acme-j0001",
+        "lease": "lease-0123456789abcdef",
+        "lease_until": "2026-03-12T09:15:00.000Z",
+        "max_tokens": 100000,
+        "model": "beispiel-modell-1",
+        "windows": [
+          {
+            "pack": {
+              "scope": "acme",
+              "source": {
+                "id": "mail:<m1@example.org>",
+                "version": 1,
+                "kind": "mail",
+                "title": "Preisliste",
+                "occurred_at": "2026-03-12T09:00:00.000Z"
+              },
+              "window": {
+                "index": 1,
+                "count": 1,
+                "first": 1,
+                "last": 2
+              },
+              "segments": [
+                {
+                  "n": 1,
+                  "speaker": "Anna Beispiel",
+                  "text": "Bernd, schickst du bis Freitag die Preisliste an den Einkauf?"
+                },
+                {
+                  "n": 2,
+                  "speaker": null,
+                  "text": "Mache ich."
+                }
+              ],
+              "participants": [
+                {
+                  "n": 1,
+                  "name": "Anna Beispiel",
+                  "entity": "entity/acme-e0001"
+                },
+                {
+                  "n": 2,
+                  "name": "Bernd Muster",
+                  "entity": null
+                }
+              ],
+              "candidates": [
+                {
+                  "ref": "rule/acme-0001@1",
+                  "kind": "commitment",
+                  "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                  "said_at": "2026-03-12T09:00:00.000Z"
+                }
+              ],
+              "previous": null,
+              "trait_keys": [
+                "contact.preferred_channel"
+              ],
+              "kinds": [
+                "commitment",
+                "question"
+              ],
+              "today": "2026-03-12"
+            }
+          }
+        ],
+        "output_schema": {
+          "type": "object"
+        }
+      }
+    }
+  ]
+}

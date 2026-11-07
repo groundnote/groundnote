@@ -81,7 +81,7 @@ describe("groundnote serve", () => {
     writeFileSync(configPath, JSON.stringify(validConfig()));
     const dataDir = join(dir, "data");
     mkdirSync(dataDir, { mode: 0o700 });
-    const killed = [".backup-a", ".verify-b", ".probe-c"];
+    const killed = [".backup-a", ".verify-b", ".probe-c", ".eval-d"];
     for (const name of killed) {
       mkdirSync(join(dataDir, name), { mode: 0o700 });
       writeFileSync(join(dataDir, name, "copy.sqlite"), "plaintext", { mode: 0o600 });

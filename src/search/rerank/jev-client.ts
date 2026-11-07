@@ -29,6 +29,19 @@ export const RELEVANCE_QUESTION = {
   },
 } as const;
 
+/**
+ * The coverage verdict (J1 of the evaluation, docs/memory/output.md). One question over the heads an
+ * answer keeps, so it says what the score per head cannot: whether any of them answers the request.
+ * Same data as the relevance question, so it needs no switch of its own. Fixed text, like that one.
+ */
+export const COVERAGE_QUESTION = {
+  question: "Does at least one of the stored rules answer or settle the incoming request?",
+  criteria: {
+    true: "A stored rule states what someone handling this request needs: it answers the question or settles the case, even if worded differently or written in another language.",
+    false: "None of the stored rules answers the request: they only touch the same topic or share words with it.",
+  },
+} as const;
+
 /** Characters of the request text sent as `state.request` (statements are at most 500 each already). */
 export const MAX_REQUEST_CHARS = 4000;
 
@@ -70,7 +83,27 @@ export interface JevInput {
 }
 
 export interface JevClient {
+  /** One score per statement, in their order. */
   score(input: JevInput): Promise<JevResult>;
+}
+
+/**
+ * Any yes/no question to JEV, one `noul` per item, for the other uses of this phase (quote support,
+ * relation verdict, coverage). The state is read once; each item adds its fields to the question's
+ * instructions. Every text is clipped like the request; ids and scope names never belong in it.
+ */
+export interface JevAsk {
+  question: string;
+  criteria: { true: string; false: string };
+  state: Readonly<Record<string, string>>;
+  items: readonly Readonly<Record<string, string>>[];
+  deadline: number;
+  signal: AbortSignal;
+}
+
+/** The general form beside `score`; one score per item, in their order. */
+export interface JevAsker {
+  ask(input: JevAsk): Promise<JevResult>;
 }
 
 export interface JevClientDeps {
@@ -99,15 +132,31 @@ function clip(text: string): string {
   return chars.length <= MAX_REQUEST_CHARS ? text : chars.slice(0, MAX_REQUEST_CHARS).join("");
 }
 
-/** The request body: positions as question ids, statements only, no rule ids or scope names. */
-export function jevRequestBody(model: JevModel, query: string, statements: readonly string[]): string {
+/** The body of a question: positions as question ids, the item's fields beside the question. */
+export function jevAskBody(model: JevModel, ask: Pick<JevAsk, "question" | "criteria" | "state" | "items">): string {
+  const state = Object.fromEntries(Object.entries(ask.state).map(([key, text]) => [key, clip(text)]));
   const questions = Object.fromEntries(
-    statements.map((rule, i) => [
+    ask.items.map((item, i) => [
       String(i),
-      { type: "noul", instructions: { question: RELEVANCE_QUESTION.question, rule }, criteria: RELEVANCE_QUESTION.criteria },
+      { type: "noul", instructions: { question: ask.question, ...Object.fromEntries(Object.entries(item).map(([key, text]) => [key, clip(text)])) }, criteria: ask.criteria },
     ]),
   );
-  return JSON.stringify({ model, state: { request: clip(query) }, questions });
+  return JSON.stringify({ model, state, questions });
+}
+
+function relevanceAsk(query: string, statements: readonly string[]): Pick<JevAsk, "question" | "criteria" | "state" | "items"> {
+  return { ...RELEVANCE_QUESTION, state: { request: query }, items: statements.map((rule) => ({ rule })) };
+}
+
+/** The request body: positions as question ids, statements only, no rule ids or scope names. */
+export function jevRequestBody(model: JevModel, query: string, statements: readonly string[]): string {
+  return jevAskBody(model, relevanceAsk(query, statements));
+}
+
+/** The verdict: the statements once in the state, one question, no rule ids or scope names. */
+export function coverageAsk(query: string, statements: readonly string[]): Pick<JevAsk, "question" | "criteria" | "state" | "items"> {
+  const rules = statements.map((rule, i) => `${String(i + 1)}. ${rule}`).join("\n");
+  return { ...COVERAGE_QUESTION, state: { request: query, rules }, items: [{}] };
 }
 
 /** `Retry-After` in ms (delta seconds or HTTP date); null when absent or unreadable. */
@@ -239,7 +288,7 @@ function parseAnswer(text: string | null, count: number): { scores: number[] | n
   return { scores, reported: usage };
 }
 
-export function jevClient(deps: JevClientDeps): JevClient {
+export function jevClient(deps: JevClientDeps): JevClient & JevAsker {
   const headers = { Authorization: `Bearer ${deps.apiKey}`, "Content-Type": "application/json" };
 
   async function attempt(body: string, signal: AbortSignal): Promise<Attempt> {
@@ -254,38 +303,41 @@ export function jevClient(deps: JevClientDeps): JevClient {
     }
   }
 
-  return {
-    async score(input) {
-      const body = jevRequestBody(deps.model, input.query, input.statements);
-      const { signal, clear } = deadlineSignal(input.signal, input.deadline, deps.now);
-      const usage: JevUsage = { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 };
-      const failure = (reason: JevFailure, status: number | null): JevResult => ({ ok: false, reason, status, usage });
-      try {
-        for (let attempts = 1; ; attempts += 1) {
-          if (signal.aborted) return failure("timeout", null);
-          const result = await attempt(body, signal);
-          if (result.kind === "answer") {
-            const { scores, reported } = parseAnswer(result.text, input.statements.length);
-            book(usage, reported, body);
-            return scores === null ? failure("invalid", 200) : { ok: true, scores, usage };
-          }
-          if (result.kind === "timeout" || result.kind === "network") {
-            book(usage, null, body);
-            return failure(result.kind, null);
-          }
-          book(usage, usageOf(result.text), body);
-          const retryable = result.status === 429 || result.status === 529;
-          const wait = result.retryAfter ?? DEFAULT_RETRY_MS;
-          if (!retryable || attempts >= MAX_REQUESTS_PER_SCORE || deps.now() + wait >= input.deadline) return failure("http", result.status);
-          try {
-            await sleep(wait, signal);
-          } catch {
-            return failure("timeout", null);
-          }
+  /** One request with a single retry on 429/529; `count` scores are expected in the answer. */
+  async function send(body: string, count: number, input: Pick<JevInput, "deadline" | "signal">): Promise<JevResult> {
+    const { signal, clear } = deadlineSignal(input.signal, input.deadline, deps.now);
+    const usage: JevUsage = { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 };
+    const failure = (reason: JevFailure, status: number | null): JevResult => ({ ok: false, reason, status, usage });
+    try {
+      for (let attempts = 1; ; attempts += 1) {
+        if (signal.aborted) return failure("timeout", null);
+        const result = await attempt(body, signal);
+        if (result.kind === "answer") {
+          const { scores, reported } = parseAnswer(result.text, count);
+          book(usage, reported, body);
+          return scores === null ? failure("invalid", 200) : { ok: true, scores, usage };
         }
-      } finally {
-        clear();
+        if (result.kind === "timeout" || result.kind === "network") {
+          book(usage, null, body);
+          return failure(result.kind, null);
+        }
+        book(usage, usageOf(result.text), body);
+        const retryable = result.status === 429 || result.status === 529;
+        const wait = result.retryAfter ?? DEFAULT_RETRY_MS;
+        if (!retryable || attempts >= MAX_REQUESTS_PER_SCORE || deps.now() + wait >= input.deadline) return failure("http", result.status);
+        try {
+          await sleep(wait, signal);
+        } catch {
+          return failure("timeout", null);
+        }
       }
-    },
+    } finally {
+      clear();
+    }
+  }
+
+  return {
+    score: (input) => send(jevRequestBody(deps.model, input.query, input.statements), input.statements.length, input),
+    ask: (input) => send(jevAskBody(deps.model, input), input.items.length, input),
   };
 }

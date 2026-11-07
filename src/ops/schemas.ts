@@ -41,7 +41,7 @@ export const OpsStatus = z.object({
     kind: z.enum(["copy", "litestream"]),
     directory: z.string().nullable(),
     export_directory: z.string().nullable(),
-    running: z.enum(["run", "probe", "verify", "redact"]).nullable(),
+    running: z.enum(["run", "probe", "verify", "redact", "eval"]).nullable(),
     ops_backup_at: Instant.nullable(),
     last_run: BackupRunOut.nullable(),
     last_probe: BackupRunOut.nullable(),
@@ -96,7 +96,7 @@ export const GrantOut = z.object({
   identity: z.string().nullable(),
   fingerprint: z.string().nullable(),
   scopes: z.array(ScopeName),
-  rights: z.array(z.enum(["read", "propose", "decide", "redact"])),
+  rights: z.array(z.enum(["read", "propose", "decide", "redact", "extract", "handoff"])),
   label: z.string().nullable(),
   active: z.boolean(),
   created_at: Instant,
@@ -167,6 +167,10 @@ export const CHECK_IDS = [
   "feeders-silent",
   "feeders-proxy",
   "approval-participants",
+  "memory-runners",
+  "extraction-overdue",
+  "quality",
+  "notion-verification",
 ] as const;
 export const CheckId = z.enum(CHECK_IDS);
 export type CheckId = z.infer<typeof CheckId>;
@@ -223,5 +227,26 @@ export const FeedersStatus = z.object({
       route_changed: z.array(z.object({ source_id: z.string(), scope: ScopeName })),
     }),
   ),
+  /** The memory runners (gmail, imap, notion; docs/memory/sources.md): ids, counts, codes and times only. */
+  runners: z
+    .array(
+      z.object({
+        owner: z.string(),
+        kind: z.enum(["gmail", "imap", "notion"]),
+        scopes: z.array(ScopeName),
+        last_success_at: Instant.nullable(),
+        failing: z.string().nullable(),
+        items: z.object({ present: z.number().int(), gone: z.number().int() }),
+        pending: z.number().int(),
+        counters: z.record(z.string(), z.number().int()),
+      }),
+    )
+    .default([]),
 });
 export type FeedersStatus = z.infer<typeof FeedersStatus>;
+
+/** `GET /ops/notion/verification`: the one-time token Notion sent per connector, until a webhook secret is set. */
+export const NotionVerification = z
+  .object({ connectors: z.array(z.object({ connector: z.string(), token: z.string(), received_at: Instant })) })
+  .strict();
+export type NotionVerification = z.infer<typeof NotionVerification>;

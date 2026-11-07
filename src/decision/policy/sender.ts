@@ -23,6 +23,7 @@ export type SenderBasis =
   | "sender-jamie-speaker-not-listed"
   | "sender-jamie-internal"
   | "sender-chat"
+  | "sender-notion"
   | "sender-manual"
   | "sender-feeder-not-service"
   | "sender-no-auth"
@@ -53,7 +54,9 @@ export type SenderFacts =
       speakers: readonly (string | null)[];
       participants: readonly { name: string; address: string | null }[];
     }
-  | { kind: "manual"; feeder: string };
+  | { kind: "manual"; feeder: string }
+  /** A Notion page: guests can edit it, so no author makes it internal (docs/memory.md §8). */
+  | { kind: "notion"; feeder: string };
 
 export type SenderConfig = Pick<ApprovalConfig, "internal_senders" | "authserv_ids"> & {
   /** `approval.scopes.<s>.internal_participants` of the source's scope. */
@@ -250,6 +253,7 @@ function meetingVerdict(facts: Extract<SenderFacts, { kind: "jamie" | "chat" }>,
 export function classifySender(facts: SenderFacts, config: SenderConfig | undefined): SenderVerdict {
   if (facts.kind === "manual") return { sender: "none", basis: "sender-manual" };
   if (facts.kind === "chat") return external("sender-chat");
+  if (facts.kind === "notion") return external("sender-notion");
   if (facts.kind !== "mail") return meetingVerdict(facts, config?.internalParticipants ?? []);
   if (!facts.feeder.startsWith("service:") && !facts.feeder.startsWith("feeder:")) return external("sender-feeder-not-service");
   if (facts.auth === null) return external("sender-no-auth");
