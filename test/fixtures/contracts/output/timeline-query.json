@@ -1,0 +1,58 @@
+{
+  "valid": [
+    {
+      "name": "entity-only",
+      "value": {
+        "entity": "acme-e0001"
+      }
+    },
+    {
+      "name": "with-window",
+      "value": {
+        "entity": "acme-e0001",
+        "from": "2026-01-01",
+        "to": "2026-03-31",
+        "limit": 500
+      }
+    },
+    {
+      "name": "limit-as-string",
+      "value": {
+        "entity": "acme-e0001",
+        "limit": "500"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "name-as-entity",
+      "issue": "entity",
+      "value": {
+        "entity": "Acme"
+      }
+    },
+    {
+      "name": "ref-as-entity",
+      "issue": "entity",
+      "value": {
+        "entity": "entity/acme-e0001"
+      }
+    },
+    {
+      "name": "instant-as-day",
+      "issue": "from",
+      "value": {
+        "entity": "acme-e0001",
+        "from": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "limit-above-page",
+      "issue": "limit",
+      "value": {
+        "entity": "acme-e0001",
+        "limit": 501
+      }
+    }
+  ]
+}

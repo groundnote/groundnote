@@ -1,0 +1,75 @@
+import { z } from "zod";
+import { ExtractionResult, type ContextPack, type RenderedPrompt } from "../contracts/extraction.js";
+import { newBoundary, renderForModel, UNTRUSTED_PREAMBLE, type TextUnit } from "../security/untrusted.js";
+
+/**
+ * The frame around a pack (invariant 11): server text as is, every foreign text inside a block with a
+ * boundary its author cannot know. The server renders it, so both runners send the same frame.
+ */
+
+const SYSTEM = [
+  "You extract what was said, decided, promised and learned from one source for a company memory.",
+  "You have no tools. Answer with one JSON object that matches the given schema and nothing else.",
+  'If the source holds nothing worth keeping, answer {"nothing_found": true}.',
+  "Rules:",
+  "- quote: copy the words verbatim from the segment named in `segment`; at least 20 characters. Never paraphrase a quote.",
+  "- statement: one plain sentence in the language of the source that the quote carries; never more than the quote says.",
+  "- supersedes, corroborates, answers, motivated_by, fulfils: only refs listed under CANDIDATES or PREVIOUS ENTRIES, else leave them empty.",
+  "- entity fields: an entity of a participant listed under PARTICIPANTS, or a handle new:<n> declared in new_entities. A new entity carries no identifier; set `participant` when it is one of the listed participants.",
+  "- fact and trait `key`: only from TRAIT KEYS; without a fitting key set key and value to null.",
+  "- resolution: rationale_state is `stated` only with a verbatim rationale_quote; never invent a reason.",
+  "- commitment: `due` is a date only when the source names or implies one (`derived` for 'by Friday', counted from TODAY); else `none` with `stated`.",
+  "- reading: context is one sentence placing the statement; questions are how someone will later ask, at least one in German and one in English; applies_when is required for rule and note.",
+  "- Only the kinds listed under KINDS.",
+  UNTRUSTED_PREAMBLE,
+].join("\n");
+
+const plain = (text: string): TextUnit => ({ text, provenance: { kind: "groundnote" } });
+const foreign = (text: string, source: string): TextUnit => ({ text, provenance: { kind: "untrusted", source } });
+
+function packUnits(pack: ContextPack): TextUnit[] {
+  const src = `source/${pack.source.id}`;
+  const units: TextUnit[] = [
+    plain(`SOURCE ${pack.source.kind}, version ${String(pack.source.version)}, at ${pack.source.occurred_at}; window ${String(pack.window.index)} of ${String(pack.window.count)}`),
+    plain(`TODAY ${pack.today}`),
+    plain(`KINDS ${pack.kinds.join(", ")}`),
+    plain(`TRAIT KEYS ${pack.trait_keys.length === 0 ? "(none)" : pack.trait_keys.join(", ")}`),
+  ];
+  if (pack.source.title !== null) units.push(plain("TITLE"), foreign(pack.source.title, src));
+  units.push(plain("PARTICIPANTS"));
+  for (const p of pack.participants) {
+    units.push(plain(`participant ${String(p.n)}, entity ${p.entity ?? "unresolved"}, name:`), foreign(p.name, src));
+  }
+  units.push(plain("CANDIDATES"));
+  for (const c of pack.candidates) units.push(plain(`${c.ref} (${c.kind}, said ${c.said_at}):`), foreign(c.statement, c.ref));
+  if (pack.previous !== null) {
+    units.push(plain(`PREVIOUS ENTRIES of this source; changed segments: ${pack.previous.changed_segments.join(", ") || "(none)"}`));
+    for (const e of pack.previous.entries) units.push(plain(`${e.ref} (${e.kind}, said ${e.said_at}):`), foreign(e.statement, e.ref));
+  }
+  units.push(plain("SEGMENTS"));
+  for (const s of pack.segments) {
+    units.push(plain(`segment ${String(s.n)}, speaker:`), foreign(s.speaker ?? "(unknown)", src), plain("text:"), foreign(s.text, src));
+  }
+  return units;
+}
+
+export function renderPrompt(pack: ContextPack, boundary: string = newBoundary()): RenderedPrompt {
+  return { system: SYSTEM, user: renderForModel(packUnits(pack), boundary) };
+}
+
+const REMEDY_MARK = "\nYOUR PREVIOUS ANSWER WAS REFUSED. Fix exactly these points and answer again:\n";
+
+/** The remedy of a refused output, added to the prompt for the one more attempt (P5); a newer one replaces an older. */
+export function withRemedy(prompt: RenderedPrompt, remedy: string): RenderedPrompt {
+  const at = prompt.user.lastIndexOf(REMEDY_MARK);
+  const base = at < 0 ? prompt.user : prompt.user.slice(0, at);
+  return { system: prompt.system, user: `${base}${REMEDY_MARK}${remedy}` };
+}
+
+let schema: Record<string, unknown> | undefined;
+
+/** JSON Schema of `ExtractionResult`, for a model API that enforces one; the server still checks with Zod. */
+export function outputSchema(): Record<string, unknown> {
+  schema ??= z.toJSONSchema(ExtractionResult, { unrepresentable: "any", io: "input" }) as Record<string, unknown>;
+  return schema;
+}

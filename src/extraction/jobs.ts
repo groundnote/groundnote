@@ -1,0 +1,243 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { RESULT_DEADLINE_HOURS, RETRY_DELAYS_S, type ExtractionOutcome, type JobState } from "../contracts/extraction.js";
+import type { Db } from "../db/connection.js";
+import { monthIn } from "../search/rerank/budget.js";
+import { ExtractionListener } from "./listener.js";
+import { currentProfileHash, type ExtractionSettings } from "./profile.js";
+
+/** The rows of `extraction_job` and what changes them; every write names the state it expects. */
+
+export interface JobRow {
+  id: string;
+  source_id: string;
+  source_version: number;
+  profile_hash: string;
+  state: JobState;
+  attempts: number;
+  invalid_attempts: number;
+  next_attempt_at: string | null;
+  lease_sha256: string | null;
+  lease_until: string | null;
+  remedy: string | null;
+  over_volume: number;
+  created_at: string;
+}
+
+const COLUMNS = "id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at";
+
+export function jobById(db: Db, id: string): JobRow | undefined {
+  return db.prepare(`SELECT ${COLUMNS} FROM extraction_job WHERE id = ?`).get(id) as JobRow | undefined;
+}
+
+export function newLease(): { token: string; sha256: string } {
+  const token = randomBytes(24).toString("base64url");
+  return { token, sha256: leaseHash(token) };
+}
+
+export function leaseHash(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export function leaseMatches(row: JobRow, token: string): boolean {
+  if (row.lease_sha256 === null) return false;
+  return timingSafeEqual(Buffer.from(row.lease_sha256, "hex"), Buffer.from(leaseHash(token), "hex"));
+}
+
+const iso = (d: Date): string => d.toISOString();
+const plusSeconds = (d: Date, s: number): Date => new Date(d.getTime() + s * 1000);
+
+/**
+ * The one result of the version; the lease and the claim go with it. With `mark` only the delivery
+ * holding that mark can end the job, so a sweep or a second delivery in between changes nothing.
+ */
+export function finish(db: Db, id: string, outcome: ExtractionOutcome, now: Date, overVolume = false, mark: string | null = null): boolean {
+  return db.transaction(() => {
+    const changed = db
+      .prepare(
+        `UPDATE extraction_job SET state = ?, outcome = ?, lease_sha256 = NULL, lease_until = NULL, next_attempt_at = NULL, remedy = NULL,
+           over_volume = max(over_volume, ?), updated_at = ? WHERE id = ? AND (? IS NULL OR (state = 'claimed' AND lease_sha256 = ?))`,
+      )
+      .run(outcome.state, JSON.stringify(outcome), overVolume ? 1 : 0, iso(now), id, mark, mark).changes;
+    if (changed === 1) db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(id);
+    return changed === 1;
+  })();
+}
+
+/**
+ * Takes a claimed job for one delivery: the runner's lease is swapped for a mark of this delivery and
+ * the lease runs on, so a second delivery with the same lease and the sweep stay out until it ends.
+ * Null when the lease did not match or ran out at that moment.
+ */
+export function beginDelivery(db: Db, id: string, token: string, leaseSeconds: number, now: Date): string | null {
+  const mark = newLease().sha256;
+  const changed = db
+    .prepare("UPDATE extraction_job SET lease_sha256 = ?, lease_until = ?, updated_at = ? WHERE id = ? AND state = 'claimed' AND lease_sha256 = ? AND lease_until > ?")
+    .run(mark, iso(plusSeconds(now, leaseSeconds)), iso(now), id, leaseHash(token), iso(now)).changes;
+  return changed === 1 ? mark : null;
+}
+
+/**
+ * A transient failure: wait per `RETRY_DELAYS_S`, after the last wait the job is `failed`. The count of
+ * invalid outputs and the remedy stay, so the next claim carries the remedy and a lost lease grants no
+ * further attempt.
+ */
+export function transientFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, error: string, now: Date): void {
+  const attempts = row.attempts + 1;
+  const delay = RETRY_DELAYS_S[attempts - 1];
+  if (delay === undefined) {
+    db.prepare("UPDATE extraction_job SET attempts = ? WHERE id = ?").run(attempts, row.id);
+    finish(db, row.id, { state: "failed", error: error.slice(0, 200) }, now);
+    return;
+  }
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE extraction_job SET state = 'retry_wait', attempts = ?, next_attempt_at = ?, lease_sha256 = NULL, lease_until = NULL,
+         updated_at = ? WHERE id = ?`,
+    ).run(attempts, iso(plusSeconds(now, delay)), iso(now), row.id);
+    db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(row.id);
+  })();
+}
+
+/** Leases that ran out are transient failures; open jobs of a replaced profile end as `failed`. */
+export function sweep(db: Db, currentHash: string, now: Date): void {
+  const expired = db
+    .prepare("SELECT id, attempts FROM extraction_job WHERE state = 'claimed' AND lease_until <= ?")
+    .all(iso(now)) as Pick<JobRow, "id" | "attempts">[];
+  for (const row of expired) transientFailure(db, row, "lease-expired", now);
+  const replaced = db
+    .prepare("SELECT id FROM extraction_job WHERE state IN ('queued','retry_wait','budget') AND profile_hash <> ?")
+    .all(currentHash) as { id: string }[];
+  for (const row of replaced) finish(db, row.id, { state: "failed", error: "profile-replaced" }, now);
+}
+
+export function spentUsd(db: Db, zone: string, now: Date): number {
+  const row = db.prepare("SELECT coalesce(sum(cost_usd), 0) AS usd FROM extraction_usage WHERE month = ?").get(monthIn(zone, now)) as { usd: number };
+  return row.usd;
+}
+
+/**
+ * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). A cap
+ * of 0 holds every job, which is how an operator pauses a scope without losing a version.
+ */
+export function applyBudget(db: Db, capUsd: number, zone: string, now: Date): boolean {
+  const over = spentUsd(db, zone, now) >= capUsd;
+  if (over) {
+    db.prepare(
+      `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ?
+       WHERE state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?)`,
+    ).run(iso(now), iso(now));
+  } else {
+    db.prepare("UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ? WHERE state = 'budget'").run(iso(now));
+  }
+  return over;
+}
+
+/** Marks up to `limit` due jobs of the current profile as claimed; nothing else can take them now. */
+export function claimDue(db: Db, hash: string, runner: string, limit: number, leaseSeconds: number, now: Date): { row: JobRow; token: string }[] {
+  return db.transaction(() => {
+    const rows = db
+      .prepare(
+        `SELECT ${COLUMNS} FROM extraction_job WHERE profile_hash = ? AND (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?))
+         ORDER BY seq LIMIT ?`,
+      )
+      .all(hash, iso(now), limit) as JobRow[];
+    return rows.map((row) => {
+      const lease = newLease();
+      const until = iso(plusSeconds(now, leaseSeconds));
+      db.prepare(
+        `UPDATE extraction_job SET state = 'claimed', runner = ?, lease_sha256 = ?, lease_until = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ?`,
+      ).run(runner, lease.sha256, until, iso(now), row.id);
+      return { row: { ...row, state: "claimed" as const, lease_sha256: lease.sha256, lease_until: until }, token: lease.token };
+    });
+  })();
+}
+
+export function tokensUsed(db: Db, id: string): number {
+  const row = db.prepare("SELECT coalesce(sum(input_tokens + output_tokens), 0) AS t FROM extraction_usage WHERE job_id = ?").get(id) as { t: number };
+  return row.t;
+}
+
+export function recordJobUsage(db: Db, id: string, usage: { input_tokens: number; output_tokens: number; cost_usd: number | null }, zone: string, now: Date): void {
+  db.prepare("INSERT INTO extraction_usage (job_id, month, input_tokens, output_tokens, cost_usd, at) VALUES (?, ?, ?, ?, ?, ?)").run(
+    id,
+    monthIn(zone, now),
+    usage.input_tokens,
+    usage.output_tokens,
+    usage.cost_usd,
+    iso(now),
+  );
+}
+
+/** A refused first output gives the runner its lease back for the one more attempt, carrying the remedy. */
+export function holdForRetry(db: Db, id: string, mark: string, token: string, remedy: string, leaseSeconds: number, now: Date): string {
+  const until = iso(plusSeconds(now, leaseSeconds));
+  db.prepare(
+    "UPDATE extraction_job SET invalid_attempts = invalid_attempts + 1, remedy = ?, lease_sha256 = ?, lease_until = ?, updated_at = ? WHERE id = ? AND state = 'claimed' AND lease_sha256 = ?",
+  ).run(remedy, leaseHash(token), until, iso(now), id, mark);
+  return until;
+}
+
+/** Jobs for every stored version that has none under the current profile, after a profile change (§2). */
+/**
+ * Whether a version may go to a model under the connector switch as it stands now: not a Notion source
+ * of a scope whose ingest connector has `extract: false` (the one connector kind with that switch).
+ */
+export function mayExtract(db: Db, scope: string, sourceId: string, settings: ExtractionSettings): boolean {
+  const notionOff = settings.connectors.some((c) => c.kind === "ingest" && c.scope === scope && !c.extract);
+  if (!notionOff) return true;
+  const kind = (db.prepare("SELECT kind FROM source WHERE id = ?").get(sourceId) as { kind: string } | undefined)?.kind;
+  return kind !== "notion" && !sourceId.startsWith("notion:");
+}
+
+export function backfill(db: Db, scope: string, settings: ExtractionSettings, now: Date): number {
+  const hash = currentProfileHash(settings);
+  if (hash === null) return 0;
+  const versions = db
+    .prepare("SELECT id AS source_id, 1 AS version FROM source WHERE kind <> 'manual' UNION ALL SELECT source_id, version FROM source_version ORDER BY 1, 2")
+    .all() as { source_id: string; version: number }[];
+  const before = (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n;
+  const listener = new ExtractionListener(settings, () => now);
+  return db.transaction(() => {
+    // A profile that comes back (A, B, A) finds its own jobs ended by the sweep: they run again.
+    const revived = db
+      .prepare(
+        `UPDATE extraction_job SET state = 'queued', outcome = NULL, attempts = 0, invalid_attempts = 0, remedy = NULL, updated_at = ?
+         WHERE profile_hash = ? AND state = 'failed' AND json_extract(outcome, '$.error') = 'profile-replaced'`,
+      )
+      .run(iso(now), hash).changes;
+    for (const v of versions) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) });
+    return revived + (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n - before;
+  })();
+}
+
+export interface ExtractionHealth {
+  states: Partial<Record<JobState, number>>;
+  /** Versions stored more than `RESULT_DEADLINE_HOURS` ago without a result of the current profile: `doctor` red. */
+  overdue: number;
+  over_volume: number;
+  spent_usd_month: number;
+}
+
+export function health(db: Db, hash: string | null, zone: string, now: Date): ExtractionHealth {
+  const states = Object.fromEntries(
+    (db.prepare("SELECT state, count(*) AS n FROM extraction_job GROUP BY state").all() as { state: JobState; n: number }[]).map((r) => [r.state, r.n]),
+  ) as Partial<Record<JobState, number>>;
+  const cutoff = iso(new Date(now.getTime() - RESULT_DEADLINE_HOURS * 3_600_000));
+  const overdue =
+    hash === null
+      ? 0
+      : (
+          db
+            .prepare(
+              `SELECT count(*) AS n FROM (
+                 SELECT id AS source_id, 1 AS version, fetched_at FROM source WHERE kind <> 'manual'
+                 UNION ALL SELECT source_id, version, fetched_at FROM source_version) v
+               WHERE v.fetched_at <= ? AND NOT EXISTS (
+                 SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash = ?
+                   AND j.state IN ('done','empty','skipped','failed','budget','rejected_output'))`,
+            )
+            .get(cutoff, hash) as { n: number }
+        ).n;
+  const overVolume = (db.prepare("SELECT count(*) AS n FROM extraction_job WHERE over_volume = 1").get() as { n: number }).n;
+  return { states, overdue, over_volume: overVolume, spent_usd_month: spentUsd(db, zone, now) };
+}

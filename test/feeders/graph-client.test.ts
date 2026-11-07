@@ -274,3 +274,23 @@ describe("htmlToText (§7)", () => {
     expect(htmlToText("<".repeat(200_000))).toBe("<".repeat(200_000));
   });
 });
+
+describe("attachmentContent (package sources)", () => {
+  const contentPath = `${mailPath()}/attachments/attachment-one/$value`;
+
+  it("reads the bytes with the token and the immutable id", async () => {
+    const { fake, client } = setup();
+    fake.on("GET", contentPath, () => new Response(new Uint8Array([37, 80, 68, 70]), { status: 200 }));
+    const got = await client.attachmentContent(MAILBOX, MESSAGE_ID, "attachment-one", 1024);
+    expect(got.ok && [...got.value]).toEqual([37, 80, 68, 70]);
+    expect(fake.to("GET", contentPath)[0]?.headers).toMatchObject({ authorization: `Bearer ${ACCESS_TOKEN}`, prefer: 'IdType="ImmutableId"' });
+  });
+
+  it("stops reading past the limit, and names a missing attachment", async () => {
+    const { fake, client } = setup();
+    fake.on("GET", contentPath, () => new Response(new Uint8Array(2048), { status: 200 }));
+    expect(await client.attachmentContent(MAILBOX, MESSAGE_ID, "attachment-one", 1024)).toEqual({ ok: false, kind: "unreachable", code: "answer-too-large" });
+    fake.on("GET", contentPath, () => new Response(null, { status: 404 }));
+    expect(await client.attachmentContent(MAILBOX, MESSAGE_ID, "attachment-one", 1024)).toEqual({ ok: false, kind: "not-found" });
+  });
+});

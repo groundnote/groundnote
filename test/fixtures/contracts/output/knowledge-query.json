@@ -1,0 +1,79 @@
+{
+  "valid": [
+    {
+      "name": "id-only",
+      "value": {
+        "id": "acme-e0001"
+      }
+    },
+    {
+      "name": "with-limit",
+      "value": {
+        "id": "acme-e0001",
+        "limit": 200
+      }
+    },
+    {
+      "name": "limit-as-string",
+      "value": {
+        "id": "acme-e0001",
+        "limit": "50"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "empty-id",
+      "issue": "id",
+      "value": {
+        "id": ""
+      }
+    },
+    {
+      "name": "name-as-id",
+      "issue": "id",
+      "value": {
+        "id": "Acme GmbH"
+      }
+    },
+    {
+      "name": "ref-as-id",
+      "issue": "id",
+      "value": {
+        "id": "entity/acme-e0001"
+      }
+    },
+    {
+      "name": "limit-above-page",
+      "issue": "limit",
+      "value": {
+        "id": "acme-e0001",
+        "limit": 201
+      }
+    },
+    {
+      "name": "limit-above-page-as-string",
+      "issue": "limit",
+      "value": {
+        "id": "acme-e0001",
+        "limit": "201"
+      }
+    },
+    {
+      "name": "limit-not-a-number",
+      "issue": "limit",
+      "value": {
+        "id": "acme-e0001",
+        "limit": "viele"
+      }
+    },
+    {
+      "name": "foreign-key",
+      "issue": "scope",
+      "value": {
+        "id": "acme-e0001",
+        "scope": "acme"
+      }
+    }
+  ]
+}

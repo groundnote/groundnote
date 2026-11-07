@@ -30,6 +30,7 @@ interface ColumnInfo {
 }
 
 const FTS_COLUMNS = ["keywords", "statement", "relations", "quote"];
+const READING_FTS_COLUMNS = [...FTS_COLUMNS, "reading"];
 const VOCAB_COLUMNS = ["term", "doc", "cnt"];
 
 /** Group 2 to 4 of section 3.2: the text-holding columns of every table outside the registry. */
@@ -52,10 +53,10 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   feedback: ["search_id", "ref", "verdict", "given_by", "given_at"],
   search_log: ["id", "at", "grant_id", "channel", "operation", "refs", "terms", "variants", "stages", "input_sha256"],
   vec_rule: ["model", "text_sha256", "embedded_at", "vector"],
-  rule_fts: FTS_COLUMNS,
+  rule_fts: READING_FTS_COLUMNS,
   rejected_fts: FTS_COLUMNS,
-  lex_word: FTS_COLUMNS,
-  lex_stem: FTS_COLUMNS,
+  lex_word: READING_FTS_COLUMNS,
+  lex_stem: READING_FTS_COLUMNS,
   lex_tri: ["body"],
   lex_doc: ["status", "valid_from", "valid_until"],
   lex_meta: ["key", "value"],
@@ -63,10 +64,22 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   lex_stem_vocab: VOCAB_COLUMNS,
   entity_fts: ["name", "aliases"],
   source_reading: ["source_id", "form", "value"],
+  proposal_wait: ["rule_id", "since"],
+  proposal_key: ["source_id", "quote_sha256", "kind", "rule_id"],
+  identity_ensure: ["source_id", "type", "name_key", "entity_id", "created_at"],
+  relation_hold: ["link_id", "held_at", "clock_from", "settled_at", "outcome"],
+  knowledge_page: ["entity", "input_hash", "built_at", "body"],
+  knowledge_page_ref: ["entity", "rule"],
+  outbound_log: ["key", "connector", "system", "entry", "state", "external_ref", "updated_at"],
+  // Package extraction (D312): ids, enums, counts and code-written remedies; no source or model text.
+  extraction_job: ["id", "source_id", "profile_hash", "state", "next_attempt_at", "runner", "lease_sha256", "lease_until", "remedy", "outcome", "created_at", "updated_at"],
+  extraction_claim: ["job_id", "source_id", "refs", "participants"],
+  extraction_usage: ["job_id", "month", "at"],
+  extraction_entry: ["job_id", "kind", "outcome", "ref", "code", "at"],
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */
-const DERIVED_GROUP = ["vec_rule", "rule_fts", "rejected_fts", "lex_word", "lex_stem", "lex_tri", "lex_doc", "lex_meta", "lex_word_vocab", "lex_stem_vocab", "entity_fts", "source_reading"];
+const DERIVED_GROUP = ["vec_rule", "rule_fts", "rejected_fts", "lex_word", "lex_stem", "lex_tri", "lex_doc", "lex_meta", "lex_word_vocab", "lex_stem_vocab", "entity_fts", "source_reading", "proposal_wait", "proposal_key", "identity_ensure", "knowledge_page", "knowledge_page_ref"];
 
 /** Section 3.2: operator data, check names, ids and enums, and the three tables of ops migration 0005. */
 const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {
@@ -83,6 +96,12 @@ const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {
   feeder_subscription: ["feeder", "mailbox", "folder", "subscription_id", "expires_at", "renew_at", "state", "code"],
   feeder_watch: ["feeder", "scope", "source_id", "external_id", "stored_at", "next_check", "last_sha", "deleted_at"],
   feeder_cursor: ["feeder", "stream", "at"],
+  memory_cursor: ["owner", "stream", "value", "updated_at"],
+  memory_item: ["owner", "external_id", "scope", "source_id", "state", "content_sha", "edited_at", "seen_at"],
+  memory_pending: ["owner", "ref", "requested_at"],
+  quality_run: ["scope", "fingerprint", "outcome", "started_at", "finished_at"],
+  quality_metric: ["metric", "kind", "status"],
+  quality_gate: ["scope", "metric", "kind", "effect", "since"],
   schema_applied: ["applied_at"],
 };
 
@@ -186,9 +205,11 @@ describe("P6 classification of the scope file", () => {
     }
     expect(Object.fromEntries(rules)).toEqual({
       "source.sender": "NULLIFY", "source.link": "NULLIFY", "source_segment.speaker": "NULLIFY", "source_attachment.external": "NULLIFY",
-      "rule_version.speaker": "NULLIFY", "rule_version.source_link": "NULLIFY", "entity_version.evidence": "NULLIFY", "link.evidence": "NULLIFY",
+      "rule_version.speaker": "NULLIFY", "rule_version.source_link": "NULLIFY", "rule_version.details": "NULLIFY", "rule_version.reading": "NULLIFY", "entity_version.evidence": "NULLIFY", "link.evidence": "NULLIFY",
       "source.title": "MARK", "source.excerpt": "MARK", "source_segment.text": "MARK", "source_attachment.filename": "MARK", "source_attachment.text": "MARK",
       "rule_version.statement": "MARK", "rule_version.quote": "MARK", "rule_version.reason": "MARK", "decision.reason": "MARK",
+      "entity_identifier.value": "NULLIFY", "entity_identifier.evidence": "NULLIFY", "entity_identifier.display_name": "NULLIFY",
+      "entity_merge.reason": "MARK", "entity_split.reason": "MARK",
       "entity_version.name": "MARK", "entity_version.reason": "MARK", "link.reason": "MARK", "review.reason": "MARK", "move_request.reason": "MARK", "move_request.decision_reason": "MARK",
       "source_version.sender": "NULLIFY", "source_version.link": "NULLIFY", "source_version_segment.speaker": "NULLIFY", "source_version_attachment.external": "NULLIFY", "source_participant.address": "NULLIFY",
       "source_version.title": "MARK", "source_version.excerpt": "MARK", "source_version_segment.text": "MARK", "source_version_attachment.filename": "MARK", "source_version_attachment.text": "MARK", "source_participant.name": "MARK", "source_lane.request_json": "MARK",
@@ -284,7 +305,7 @@ describe("migration 0006 on a filled file", () => {
     for (const operation of ["read_source", "preview_redaction", "redact"]) {
       insert(db, "search_log", { id: operation, at: "2026-11-06T12:00:00Z", grant_id: "service:1", channel: "api", operation, outcome: 200, cross_scope: 0, refs: "[]", terms: null, variants: null, stages: null, input_sha256: null });
     }
-    expect(() => insert(db, "search_log", { id: "x", at: "2026-11-06T12:00:00Z", grant_id: "service:1", channel: "api", operation: "unknown", outcome: 200, cross_scope: 0, refs: "[]", terms: null, variants: null, stages: null, input_sha256: null })).toThrow(/CHECK/);
+    expect(() => insert(db, "search_log", { id: "x", at: "2026-11-06T12:00:00Z", grant_id: "service:1", channel: "api", operation: "Not An Operation", outcome: 200, cross_scope: 0, refs: "[]", terms: null, variants: null, stages: null, input_sha256: null })).toThrow(/CHECK/);
     db.close();
   });
 

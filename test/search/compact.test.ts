@@ -101,6 +101,9 @@ function synthetic(o: { bundles: number; kinds: string[]; title: string; quote?:
   const words = (n: number, seed: string): string => Array.from({ length: n }, (_, i) => `${seed}wort${String(i % 97)} ist hier. `).join("").slice(0, n);
   const statement = o.statement ?? words(500, "t");
   return SearchResponse.parse({
+    coverage: "partial",
+    not_connected: [],
+    live: [],
     search_id: "00000000-0000-4000-8000-000000000000",
     scopes: ["support"],
     stages: { a: { state: "ran", duration_ms: 1, reason: null }, b: { state: "off", duration_ms: null, reason: null }, c: { state: "off", duration_ms: null, reason: null } },
@@ -132,6 +135,8 @@ function synthetic(o: { bundles: number; kinds: string[]; title: string; quote?:
         found_via: ["a"],
         coverage: 1,
         matched_terms: 1,
+        evidence: { sources: 1, channels: ["mail"], confirmed_by: "person", last_evidence_at: "2026-11-01T00:00:00Z" },
+        why_found: "matches a",
         entities: [],
       },
       groups: o.kinds.map((kind, g) => ({

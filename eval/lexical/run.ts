@@ -191,6 +191,7 @@ function metrics(results: readonly QueryResult[], docs: readonly Doc[]) {
   const neg = results.filter((r) => Object.keys(r.q.relevant).length === 0);
   const avg = (xs: number[]): number => (xs.length === 0 ? NaN : xs.reduce((a, b) => a + b, 0) / xs.length);
   const superseded = new Set(docs.filter((d) => d.status === "superseded").map((d) => d.id));
+  const current = (r: QueryResult): string[] => (r.q.forbidden ?? []).filter((id) => !superseded.has(id));
   const recall = (k: number) =>
     avg(pos.map((r) => {
       const rel = Object.keys(r.q.relevant);
@@ -213,7 +214,10 @@ function metrics(results: readonly QueryResult[], docs: readonly Doc[]) {
     falseAlarm: avg(neg.map((r) => ((r.top1Coverage ?? 0) >= COVERAGE_GATE ? 1 : 0))),
     /** queries without an answer that return anything at all (no abstention) */
     anyHit: avg(neg.map((r) => (r.ranked.length > 0 ? 1 : 0))),
-    forbidden5: avg(results.filter((r) => (r.q.forbidden?.length ?? 0) > 0).map((r) => (r.ranked.slice(0, 5).some((id) => r.q.forbidden?.includes(id)) ? 1 : 0))),
+    /** forbidden rules that are still current; a superseded one counts in `superseded5` (docs/memory.md §10) */
+    forbidden5: avg(results.filter((r) => current(r).length > 0).map((r) => (r.ranked.slice(0, 5).some((id) => current(r).includes(id)) ? 1 : 0))),
+    /** queries with any superseded rule in the top 5: the hard limit, counted apart from forbidden ones */
+    superseded5: avg(results.map((r) => (r.ranked.slice(0, 5).some((id) => superseded.has(id)) ? 1 : 0))),
     /** queries where a superseded rule ranks above the best relevant rule */
     staleFirst: avg(pos.filter((r) => r.q.category === "validity").map((r) => {
       const best = r.ranked.findIndex((id) => (r.q.relevant[id] ?? 0) > 0);
@@ -400,9 +404,9 @@ function main(): void {
     lines.push(table(rows));
     report[set.name] = { rows, perCategory };
     if (rows[0]?.m.forbidden5 !== undefined && !Number.isNaN(rows[0].m.forbidden5)) {
-      lines.push(`\nRecall@5 and forbidden rules in the top 5:\n`);
-      lines.push("| Configuration | R@5 | forbidden in top 5 |\n|---|---|---|");
-      for (const { name, m } of rows) lines.push(`| ${name} | ${f2(m.recall5)} | ${f2(m.forbidden5)} |`);
+      lines.push(`\nRecall@5, current forbidden rules and superseded rules in the top 5:\n`);
+      lines.push("| Configuration | R@5 | forbidden in top 5 | superseded in top 5 |\n|---|---|---|---|");
+      for (const { name, m } of rows) lines.push(`| ${name} | ${f2(m.recall5)} | ${f2(m.forbidden5)} | ${f2(m.superseded5)} |`);
     }
     if (set.queries.some((q) => Object.keys(q.relevant).length === 0) && set.name !== "jev-pairs") {
       lines.push(`\nAbstention: stage a returns nothing when the first hit covers less than θ of the query (IDF share):\n`);

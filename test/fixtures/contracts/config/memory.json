@@ -1,0 +1,240 @@
+{
+  "valid": [
+    {
+      "name": "empty-block",
+      "value": {}
+    },
+    {
+      "name": "jev-uses",
+      "value": {
+        "scopes": {
+          "acme": {
+            "jev_uses": [
+              "support",
+              "relation"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "external-runner-with-model",
+      "value": {
+        "extraction": {
+          "enabled": true,
+          "model": "beispiel-modell-1"
+        }
+      }
+    },
+    {
+      "name": "full-block",
+      "value": {
+        "kinds": {
+          "rule": {
+            "recheck_days": 60
+          },
+          "note": {
+            "recheck_days": 45
+          }
+        },
+        "extraction": {
+          "enabled": true,
+          "runner": "internal",
+          "provider": "anthropic",
+          "model": "beispiel-modell-1",
+          "api_key_env": "GROUNDNOTE_EXTRACTION_MODEL_KEY",
+          "price": { "input_usd_per_mtok": 3, "output_usd_per_mtok": 15 },
+          "kinds": [
+            "commitment",
+            "question"
+          ],
+          "max_tokens_per_job": 5000,
+          "claim_seconds": 600
+        },
+        "budgets": {
+          "extraction_usd_month": 25
+        },
+        "scopes": {
+          "acme": {
+            "budgets": {
+              "extraction_usd_month": 40
+            },
+            "trait_keys": [
+              "contact.preferred_channel"
+            ]
+          },
+          "beta": {}
+        },
+        "identity": {
+          "freemail_domains": [
+            "mail.example.org"
+          ],
+          "role_local_parts": [
+            "empfang"
+          ]
+        },
+        "knowledge_page": {
+          "summary": true,
+          "section_limit": 50
+        },
+        "output": {
+          "relevance_conversation": 0.4,
+          "relevance_proactive": 0.6
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown-scope",
+      "issue": "memory-scope-unknown",
+      "value": {
+        "scopes": {
+          "ghost": {}
+        }
+      }
+    },
+    {
+      "name": "jev-without-typesafe-and-reranker",
+      "issue": "memory-jev-needs-reranker",
+      "value": {
+        "scopes": {
+          "beta": {
+            "jev_uses": [
+              "support"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "jev-without-typesafe",
+      "issue": "memory-jev-needs-reranker",
+      "value": {
+        "scopes": {
+          "gamma": {
+            "jev_uses": [
+              "support"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "jev-without-reranker",
+      "issue": "memory-jev-needs-reranker",
+      "value": {
+        "scopes": {
+          "delta": {
+            "jev_uses": [
+              "relation"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "jev-unknown-use",
+      "issue": "jev_uses",
+      "value": {
+        "scopes": {
+          "acme": {
+            "jev_uses": [
+              "confirm"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "unknown-key",
+      "issue": "wishes",
+      "value": {
+        "wishes": true
+      }
+    },
+    {
+      "name": "recheck-of-a-resolution",
+      "issue": "recheck_days",
+      "value": {
+        "kinds": {
+          "resolution": {
+            "recheck_days": 30
+          }
+        }
+      }
+    },
+    {
+      "name": "internal-runner-without-model",
+      "issue": "extraction-needs-model",
+      "value": {
+        "extraction": {
+          "enabled": true,
+          "runner": "internal",
+          "api_key_env": "GROUNDNOTE_EXTRACTION_MODEL_KEY"
+        }
+      }
+    },
+    {
+      "name": "external-runner-without-model",
+      "issue": "extraction-needs-model",
+      "value": {
+        "extraction": {
+          "enabled": true
+        }
+      }
+    },
+    {
+      "name": "internal-runner-without-key",
+      "issue": "extraction-internal-needs-key",
+      "value": {
+        "extraction": {
+          "enabled": true,
+          "runner": "internal",
+          "model": "beispiel-modell-1"
+        }
+      }
+    },
+    {
+      "name": "key-outside-the-prefix",
+      "issue": "api_key_env",
+      "value": {
+        "extraction": {
+          "api_key_env": "ANTHROPIC_API_KEY"
+        }
+      }
+    },
+    {
+      "name": "key-with-the-service-prefix",
+      "issue": "api_key_env",
+      "value": {
+        "extraction": {
+          "api_key_env": "GROUNDNOTE_OPS_TOKEN"
+        }
+      }
+    },
+    {
+      "name": "kinds-twice",
+      "issue": "kinds must be unique",
+      "value": {
+        "extraction": {
+          "kinds": [
+            "rule",
+            "rule"
+          ]
+        }
+      }
+    },
+    {
+      "name": "freemail-with-capitals",
+      "issue": "freemail_domains",
+      "value": {
+        "identity": {
+          "freemail_domains": [
+            "GMAIL.com"
+          ]
+        }
+      }
+    }
+  ]
+}

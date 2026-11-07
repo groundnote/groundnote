@@ -1,0 +1,107 @@
+{
+  "valid": [
+    {
+      "name": "pending",
+      "value": {
+        "key": "groundnote:acme:rule/acme-0001",
+        "connector": "clickup-handoff",
+        "entry": "rule/acme-0001@1",
+        "state": "pending",
+        "external_ref": null,
+        "attempts": 0,
+        "updated_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "created",
+      "value": {
+        "key": "groundnote:acme:rule/acme-0001",
+        "connector": "clickup-handoff",
+        "entry": "rule/acme-0001@1",
+        "state": "created",
+        "external_ref": "task-1",
+        "attempts": 1,
+        "updated_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "failed",
+      "value": {
+        "key": "groundnote:acme:rule/acme-0001",
+        "connector": "clickup-handoff",
+        "entry": "rule/acme-0001@1",
+        "state": "failed",
+        "external_ref": null,
+        "attempts": 5,
+        "updated_at": "2026-03-12T09:00:00.000Z"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "created-without-external-ref",
+      "issue": "external_ref",
+      "value": {
+        "key": "groundnote:acme:rule/acme-0001",
+        "connector": "clickup-handoff",
+        "entry": "rule/acme-0001@1",
+        "state": "created",
+        "external_ref": null,
+        "attempts": 0,
+        "updated_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "pending-with-external-ref",
+      "issue": "external_ref",
+      "value": {
+        "key": "groundnote:acme:rule/acme-0001",
+        "connector": "clickup-handoff",
+        "entry": "rule/acme-0001@1",
+        "state": "pending",
+        "external_ref": "task-1",
+        "attempts": 0,
+        "updated_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "failed-with-external-ref",
+      "issue": "external_ref",
+      "value": {
+        "key": "groundnote:acme:rule/acme-0001",
+        "connector": "clickup-handoff",
+        "entry": "rule/acme-0001@1",
+        "state": "failed",
+        "external_ref": "task-1",
+        "attempts": 0,
+        "updated_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "negative-attempts",
+      "issue": "attempts",
+      "value": {
+        "key": "groundnote:acme:rule/acme-0001",
+        "connector": "clickup-handoff",
+        "entry": "rule/acme-0001@1",
+        "state": "pending",
+        "external_ref": null,
+        "attempts": -1,
+        "updated_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "unknown-state",
+      "issue": "state",
+      "value": {
+        "key": "groundnote:acme:rule/acme-0001",
+        "connector": "clickup-handoff",
+        "entry": "rule/acme-0001@1",
+        "state": "sent",
+        "external_ref": null,
+        "attempts": 0,
+        "updated_at": "2026-03-12T09:00:00.000Z"
+      }
+    }
+  ]
+}

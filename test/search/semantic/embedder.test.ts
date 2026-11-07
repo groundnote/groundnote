@@ -42,11 +42,15 @@ describe("embeddingText", () => {
     relations: JSON.stringify([{ kind: "product", name: "Haken RAL 9005", ref: null }, { kind: "supplier", name: "Würth" }]),
     quote: "bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen",
     speaker: "Anna",
+    reading: null,
+    source_id: "jamie:meeting-0042",
+    said_at: "2026-03-31T23:30:00Z",
   };
 
-  it("joins statement, keywords and relations, without quote or speaker", () => {
+  it("joins statement, keywords, relations, source kind and month, without quote or speaker", () => {
     const text = embeddingText(version);
-    expect(text).toBe("Ask for the delivery time before ordering black hooks.\nhaken, lieferzeit\nproduct Haken RAL 9005, supplier Würth");
+    expect(text).toBe("Ask for the delivery time before ordering black hooks.\nhaken, lieferzeit\nproduct Haken RAL 9005, supplier Würth\njamie, 2026-03");
+    expect(text).not.toContain("meeting-0042");
     expect(text).not.toContain("schwarzen");
     expect(text).not.toContain("Anna");
   });

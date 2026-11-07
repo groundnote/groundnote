@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "gq-example-search-price-list",
+      "text": "Wer schickt die Preisliste an den Einkauf?",
+      "relevant": [
+        "rule/acme-0001"
+      ],
+      "forbidden": [
+        "rule/acme-0002"
+      ]
+    },
+    {
+      "id": "gq-example-search-nothing",
+      "text": "Welche Farbe hat das Firmenauto?",
+      "relevant": []
+    }
+  ]
+}

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { ENTRY_KINDS } from "../config/memory/kinds.js";
+import { Channel, Coverage, LiveEntry } from "../contracts/output.js";
 import { Day, Instant, Redacted, type RedactedAs, Relation, RelationKind, RuleId, RuleRef, ScopeName } from "../domain/schemas.js";
 import { scopeOfEntityId } from "../graph/ids.js";
 import { EntityId } from "../graph/schemas.js";
@@ -15,7 +17,10 @@ const SEARCH_FIELDS = {
   include_proposals: z.boolean().default(false),
   limit: z.number().int().min(1).max(50).default(10),
   /** `message` takes `search.reranker.threshold_proactive`. */
-  purpose: z.enum(["lookup", "message"]).default("lookup").describe("message when you search for an incoming message, which keeps fewer weak hits"),
+  /** No default: the search log names a purpose only when the caller named it (gap report). Absent reads as `lookup`. */
+  purpose: z.enum(["lookup", "message"]).optional().describe("message when you search for an incoming message, which keeps fewer weak hits"),
+  /** Only these kinds; absent means every kind (docs/memory.md §9). */
+  kinds: z.array(z.enum(ENTRY_KINDS)).min(1).max(ENTRY_KINDS.length).optional().describe("only heads of these kinds, for example commitment or resolution"),
   /** Heads with a counted link to this entity or one of its ancestors (docs/graph.md §11, G8). */
   entity: EntityId.optional().describe("entity/<id> or the bare id"),
 };
@@ -55,7 +60,7 @@ export const StageState = z.object({
 });
 export type StageState = z.infer<typeof StageState>;
 
-export const EntryKind = z.enum(["rule", "note", "meeting", "mail", "chat", "attachment", "entity"]);
+export const EntryKind = z.enum(["rule", "note", "fact", "resolution", "commitment", "question", "trait", "event", "meeting", "mail", "chat", "notion", "attachment", "entity"]);
 /** An entry without link marks: the head's base and the provenance thread (section 6.5). */
 export const EntryBase = z.object({
   ref: z.string(),
@@ -90,8 +95,20 @@ const PathItem = z.object({ ref: z.string(), name: z.string(), type: z.string() 
 export const HeadEntity = PathItem.extend({ path: z.array(z.union([PathItem, Redacted])), proposed: z.boolean(), auto_adopted: z.literal(true).optional() });
 export type HeadEntity = Omit<z.infer<typeof HeadEntity>, "path"> & { path: (z.infer<typeof PathItem> | RedactedAs<"name" | "type">)[] };
 
+/**
+ * How well a head is proven: counted on reading, never stored, and no judgement of a model. Sources are
+ * its own and those of counted `corroborates` links; a redacted one still counts, without its channel.
+ */
+export const Evidence = z.object({
+  sources: z.number().int().min(1),
+  channels: z.array(z.enum(["jamie", "mail", "chat", "manual", "notion"])),
+  confirmed_by: z.enum(["person", "policy", "none"]),
+  last_evidence_at: Instant,
+});
+export type Evidence = z.infer<typeof Evidence>;
+
 export const Head = EntryBase.extend({
-  kind: z.enum(["rule", "note"]),
+  kind: z.enum(ENTRY_KINDS),
   scope: ScopeName,
   status: z.enum(["confirmed", "proposed", "superseded"]),
   unconfirmed: z.boolean(),
@@ -104,7 +121,7 @@ export const Head = EntryBase.extend({
   age_days: z.number().int(),
   recheck: z.literal("still valid?").nullable(),
   source: z.object({
-    kind: z.enum(["jamie", "mail", "chat", "manual"]),
+    kind: z.enum(["jamie", "mail", "chat", "manual", "notion"]),
     id: z.string(),
     quote: z.string(),
     timestamp: z.string().nullable(),
@@ -125,6 +142,11 @@ export const Head = EntryBase.extend({
   coverage: z.number().min(0).max(1).nullable(),
   /** How many query terms the head matches (any variant); null for a read. */
   matched_terms: z.number().int().min(0).nullable(),
+  evidence: Evidence,
+  /** One line why this head was found: the terms and the shortest piece of its quote that holds them; null for a read. */
+  why_found: z.string().nullable(),
+  /** For a message only: stage c put every head below its threshold and this best a+b head was kept anyway; cite it as weak. */
+  weak: z.literal(true).optional(),
   entities: z.array(HeadEntity).max(10),
 });
 export type Head = Omit<z.infer<typeof Head>, "entities"> & { entities: HeadEntity[] };
@@ -170,6 +192,9 @@ export const Abstained = z.object({
 export type Abstained = z.infer<typeof Abstained>;
 
 export const SearchResponse = z.object({
+  coverage: Coverage,
+  not_connected: z.array(Channel),
+  live: z.array(LiveEntry),
   search_id: z.uuid(),
   scopes: z.array(ScopeName),
   stages: z.object({ a: StageState, b: StageState, c: StageState }),
@@ -181,6 +206,10 @@ export const SearchResponse = z.object({
   abstained: Abstained.nullable(),
 });
 export type SearchResponse = Omit<z.infer<typeof SearchResponse>, "bundles"> & { bundles: Bundle[] };
+
+/** `detail: "full"` over MCP: the full answer within the same size cap, whole bundles dropped from the end (practice test Q4). */
+export const FullSearchAnswer = SearchResponse.extend({ truncated: z.object({ omitted: z.number().int().min(1) }).nullable() });
+export type FullSearchAnswer = SearchResponse & { truncated: { omitted: number } | null };
 
 /** A group of a compact bundle: its count and the refs of its newest entries (section 9, compact). */
 export const CompactGroup = z.object({
@@ -196,7 +225,7 @@ export type CompactGroup = z.infer<typeof CompactGroup>;
 
 export const CompactHead = z.object({
   ref: z.string(),
-  kind: z.enum(["rule", "note"]),
+  kind: Head.shape.kind,
   status: Head.shape.status,
   /** Who adopted the version (docs/approval-modes.md §9, D89): the marking survives the compact form. */
   adoption: Head.shape.adoption,
@@ -210,6 +239,10 @@ export const CompactHead = z.object({
   recheck: Head.shape.recheck,
   source: Head.shape.source.omit({ quote: true }),
   coverage: Head.shape.coverage,
+  /** Only when more than its own source proves it; one source, its kind, adoption and date are in the head already. */
+  evidence: Head.shape.evidence.optional(),
+  why_found: Head.shape.why_found,
+  weak: Head.shape.weak,
 });
 export type CompactHead = z.infer<typeof CompactHead>;
 

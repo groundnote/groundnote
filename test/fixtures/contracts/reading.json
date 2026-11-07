@@ -1,0 +1,264 @@
+{
+  "valid": [
+    {
+      "name": "with-condition",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    },
+    {
+      "name": "without-condition",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          }
+        ],
+        "applies_when": null
+      }
+    },
+    {
+      "name": "three-questions",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          },
+          {
+            "lang": "de",
+            "text": "Wann kommt die Preisliste?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "one-question",
+      "issue": "questions",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    },
+    {
+      "name": "two-questions-in-one-language",
+      "issue": "questions need de and en",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    },
+    {
+      "name": "seven-questions",
+      "issue": "questions",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          },
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          },
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          },
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    },
+    {
+      "name": "unknown-language",
+      "issue": "lang",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "fr",
+            "text": "Qui envoie la liste ?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    },
+    {
+      "name": "short-context",
+      "issue": "context",
+      "value": {
+        "context": "kurz",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    },
+    {
+      "name": "blank-context",
+      "issue": "context",
+      "value": {
+        "context": "            ",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    },
+    {
+      "name": "short-condition",
+      "issue": "applies_when",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          }
+        ],
+        "applies_when": "immer"
+      }
+    },
+    {
+      "name": "missing-context",
+      "issue": "context",
+      "value": {
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    },
+    {
+      "name": "missing-questions",
+      "issue": "questions",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "applies_when": "Wenn acme eine neue Preisliste anfragt."
+      }
+    },
+    {
+      "name": "missing-applies_when",
+      "issue": "applies_when",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          }
+        ]
+      }
+    },
+    {
+      "name": "foreign-field",
+      "issue": "origin",
+      "value": {
+        "context": "Einkauf von acme, Absprache zur neuen Preisliste im März.",
+        "questions": [
+          {
+            "lang": "de",
+            "text": "Wer schickt die Preisliste an den Einkauf?"
+          },
+          {
+            "lang": "en",
+            "text": "Who sends the price list to purchasing?"
+          }
+        ],
+        "applies_when": "Wenn acme eine neue Preisliste anfragt.",
+        "origin": "extractor"
+      }
+    }
+  ]
+}

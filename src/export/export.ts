@@ -13,13 +13,17 @@ import { tarGz } from "./tar.js";
  */
 export const EXPORTED_TABLES: readonly string[] = [
   "meta", "rule", "source", "source_segment", "source_attachment", "rule_version", "decision",
-  "entity", "entity_version", "link", "review", "classification", "source_auth", "secret_finding", "structure_classification", "structure_adoption", "move_request", "move_request_member",
+  "entity", "entity_version", "link", "review", "classification", "source_auth", "secret_finding", "structure_classification", "structure_adoption", "move_request", "move_request_member", "entity_identifier", "entity_merge", "entity_split",
   "source_version", "source_version_segment", "source_version_attachment", "source_participant", "source_event",
   "rule_source_check", "source_lane", "redaction", "redaction_seal",
 ];
 
-/** Tables deliberately left out: access logs, derived tables (`lex_*`, closure, vectors), the work list of structure_release and the runner's ledger of this file; FTS is never listed. */
-export const NOT_EXPORTED_TABLES: readonly string[] = ["search_log", "feedback", "entity_closure", "structure_release", "lex_meta", "lex_doc", "vec_rule", "source_reading", "schema_applied"];
+/**
+ * Tables deliberately left out: access logs, derived tables (`lex_*`, closure, vectors, knowledge pages, proposal and
+ * identity keys), work lists (structure_release, proposal_wait, relation_hold, the extraction queue), the outbound log of
+ * handoffs and the runner's ledger of this file; FTS is never listed. The backup keeps them; an export is the knowledge.
+ */
+export const NOT_EXPORTED_TABLES: readonly string[] = ["search_log", "feedback", "entity_closure", "structure_release", "lex_meta", "lex_doc", "vec_rule", "source_reading", "schema_applied", "proposal_wait", "proposal_key", "identity_ensure", "relation_hold", "knowledge_page", "knowledge_page_ref", "outbound_log", "extraction_job", "extraction_claim", "extraction_usage", "extraction_entry"];
 
 export const EXPORT_FORMAT = "groundnote-export/1";
 
@@ -73,6 +77,9 @@ interface VersionRow {
   reason: string;
   changed_by: string;
   changed_at: string;
+  /** JSON of the kind's stored shape, NULL for rule and note and after a tombstone (docs/memory.md §3). */
+  details: string | null;
+  reading: string | null;
 }
 
 interface DecisionRow {
@@ -196,6 +203,9 @@ function ruleFile(versions: readonly VersionRow[], decisions: readonly DecisionR
     ["speaker", current.speaker],
     ["relations", JSON.parse(current.relations)],
     ["keywords", JSON.parse(current.keywords)],
+    // JSON values, so foreign text in them stays one escaped scalar like the statement's fields.
+    ["details", current.details === null ? null : JSON.parse(current.details)],
+    ["reading", current.reading === null ? null : JSON.parse(current.reading)],
     ["source", sourceOf(current)],
     ["confirmed_by", confirm?.decided_by ?? null],
     ["confirmed_at", confirm?.decided_at ?? null],

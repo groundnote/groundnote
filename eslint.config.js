@@ -23,6 +23,11 @@ export default defineConfig(
     },
   },
   {
+    // A plain Node script without a build, outside the TypeScript project like the site.
+    files: ["scripts/**"],
+    extends: [tseslint.configs.disableTypeChecked],
+  },
+  {
     // The site is plain JavaScript with its own package, outside the TypeScript project.
     files: ["site/**"],
     extends: [tseslint.configs.disableTypeChecked],

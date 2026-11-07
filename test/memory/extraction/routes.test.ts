@@ -1,0 +1,101 @@
+import { Hono } from "hono";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Caller } from "../../../src/auth/scope-check.js";
+import type { Right } from "../../../src/db/ops-store.js";
+import { HttpJobSource } from "../../../src/extraction/http-jobs.js";
+import { ModelRunner } from "../../../src/extraction/runner.js";
+import { ExtractionListener } from "../../../src/extraction/listener.js";
+import { FakeExtractionModel } from "../../../src/contracts/fakes/index.js";
+import type { AppEnv } from "../../../src/http/app.js";
+import { toErrorResponse } from "../../../src/http/errors.js";
+import { registerExtraction, type ExtractionRouteDeps } from "../../../src/http/routes/extraction.js";
+import { jsonLogger } from "../../../src/log.js";
+import { result, seedMeeting, SOURCE, USAGE, world, type World } from "./setup.js";
+
+const worlds: World[] = [];
+afterEach(() => {
+  for (const w of worlds.splice(0)) w.close();
+});
+
+function caller(rights: Right[], scopes = ["acme"]): Caller {
+  return {
+    channel: "api",
+    grant: { id: "service:runner", kind: "service", auth: "bearer", identity: "x", scopes, rights, label: null, active: true, createdAt: "2026-01-01T00:00:00Z", disabledAt: null },
+    credential: { auth: "bearer", identity: "x" },
+  };
+}
+
+function app(w: World, who: Caller): Hono<AppEnv> {
+  const log = jsonLogger(() => undefined, () => w.now.at);
+  const a = new Hono<AppEnv>();
+  a.use("*", async (c, next) => {
+    c.set("caller", who);
+    await next();
+  });
+  a.onError((error) => toErrorResponse(error, { publicUrl: "https://groundnote.example.org", log }));
+  registerExtraction(a, { scopes: w.stores.scopes, log, now: () => w.now.at, extraction: w.service } as unknown as ExtractionRouteDeps);
+  return a;
+}
+
+function setup(): World {
+  const w = world();
+  worlds.push(w);
+  seedMeeting(w.db);
+  new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+  return w;
+}
+
+function post(a: Hono<AppEnv>, path: string, body: unknown): Promise<Response> {
+  return Promise.resolve(a.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+}
+
+describe("POST /v1/extraction/jobs/claim and /:id/result", () => {
+  it("needs the right extract", async () => {
+    const w = setup();
+    const res = await post(app(w, caller(["read", "propose"])), "/v1/extraction/jobs/claim", { runner: "mini", scopes: ["acme"] });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: "channel-not-allowed" });
+  });
+
+  it("refuses a scope outside the grant", async () => {
+    const w = setup();
+    const res = await post(app(w, caller(["extract"])), "/v1/extraction/jobs/claim", { runner: "mini", scopes: ["beta"] });
+    expect(res.status).toBe(403);
+  });
+
+  it("refuses a result for a job of a scope outside the grant before reading it", async () => {
+    const w = setup();
+    const res = await post(app(w, caller(["extract"])), "/v1/extraction/jobs/beta-j0001/result", { lease: "x".repeat(32), windows: [{ index: 1, output: "{}" }], usage: USAGE });
+    expect(res.status).toBe(403);
+  });
+
+  it("answers the contract's error codes", async () => {
+    const w = setup();
+    const a = app(w, caller(["extract"]));
+    const missing = await post(a, "/v1/extraction/jobs/acme-j0042/result", { lease: "x".repeat(32), windows: [{ index: 1, output: "{}" }], usage: USAGE });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: "job-not-found" });
+    const bad = await post(a, "/v1/extraction/jobs/not a job/result", {});
+    expect(bad.status).toBe(400);
+  });
+
+  it("serves the external runner end to end through HttpJobSource, logged per scope", async () => {
+    const w = setup();
+    const a = app(w, caller(["extract"]));
+    const fetchFn = ((url: URL, init: RequestInit) => Promise.resolve(a.request(url.pathname, init))) as unknown as typeof fetch;
+    const runner = new ModelRunner({
+      jobs: new HttpJobSource("https://groundnote.example.org", "token", fetchFn),
+      model: new FakeExtractionModel([result()]),
+      scopes: ["acme"],
+      name: "mini",
+      log: jsonLogger(() => undefined, () => w.now.at),
+    });
+    expect(await runner.tick(1)).toBe(1);
+    expect(w.proposals.proposals).toHaveLength(1);
+    const logged = w.db.prepare("SELECT operation, outcome FROM search_log ORDER BY at, rowid").all();
+    expect(logged).toEqual([
+      { operation: "claim_extraction", outcome: 200 },
+      { operation: "deliver_extraction", outcome: 200 },
+    ]);
+  });
+});

@@ -48,11 +48,82 @@ const GraphFeeder = z
   })
   .strict();
 
-export const FeedersConfig = z.array(z.discriminatedUnion("kind", [JamieFeeder, GraphFeeder])).max(20);
+/** A Gmail label id: system labels are upper case (`INBOX`, `SENT`), user labels `Label_<n>`. */
+const GmailLabel = z.string().regex(/^(?:[A-Z_]{2,40}|Label_[0-9]{1,20})$/);
+
+/** One mailbox over the Gmail API, `gmail.readonly` only (docs/memory.md §8, §11). */
+const GmailFeeder = z
+  .object({
+    id: FeederId,
+    kind: z.literal("gmail"),
+    mailbox: Address,
+    scope: z.string(),
+    labels: z.array(GmailLabel).min(1).max(10).default(["INBOX", "SENT"]),
+    /** OAuth client of the installed app; the secret and the refresh token come from the environment. */
+    client_id: z.string().regex(/^[0-9A-Za-z._-]{10,200}\.apps\.googleusercontent\.com$/),
+    /** `projects/<p>/topics/<t>` that `users.watch` publishes to; without it the feeder only polls. */
+    topic: z.string().regex(/^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/topics\/[A-Za-z][A-Za-z0-9._~%+-]{2,254}$/).optional(),
+    /** Who signs the push of the subscription (OIDC); required with `topic`. */
+    push_service_account: Address.optional(),
+    poll_minutes: z.number().int().min(1).max(1440).default(15),
+  })
+  .strict();
+
+/** Loopback only: the Bridge listens there, and a password must never cross a network (docs/memory.md §11). */
+const LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"] as const;
+
+/** Proton over the Proton Mail Bridge: `EXAMINE` and `BODY.PEEK` only (docs/memory.md §8). */
+const ImapFeeder = z
+  .object({
+    id: FeederId,
+    kind: z.literal("imap"),
+    mailbox: Address,
+    host: z.enum(LOOPBACK_HOSTS).default("127.0.0.1"),
+    port: z.number().int().min(1).max(65535).default(1143),
+    /** The Bridge offers STARTTLS with its own certificate; `none` only for a loopback test server. */
+    tls: z.enum(["starttls", "none"]).default("starttls"),
+    username: z.string().min(1).max(320),
+    folders: z.array(z.object({ path: z.string().min(1).max(200), scope: z.string() }).strict()).min(1).max(20),
+    poll_minutes: z.number().int().min(1).max(1440).default(5),
+  })
+  .strict();
+
+/** `https`, or `http` to a loopback host: a token is sent with every call. */
+function isServiceUrl(text: string): boolean {
+  if (!URL.canParse(text)) return false;
+  const url = new URL(text);
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return false;
+  return url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname));
+}
+
+/** Text of scanned documents from Paperless-ngx, for attachments that carry `external: paperless:<n>` (docs/memory.md §12). */
+const PaperlessFeeder = z
+  .object({
+    id: FeederId,
+    kind: z.literal("paperless"),
+    base_url: z.string().refine(isServiceUrl, { message: "feeder-base-url-invalid" }),
+    scopes: z.array(z.string()).min(1).max(100),
+    /**
+     * Service grants allowed to name a Paperless document (`service:<n>`). The token sees every document,
+     * so any other caller naming an id could pull a text into a scope it reads; for them nothing is fetched.
+     */
+    grants: z.array(z.string().regex(/^service:\d{1,9}$/)).min(1).max(20),
+  })
+  .strict();
+
+export const FeedersConfig = z.array(z.discriminatedUnion("kind", [JamieFeeder, GraphFeeder, GmailFeeder, ImapFeeder, PaperlessFeeder])).max(20);
 export type FeedersConfig = z.infer<typeof FeedersConfig>;
 export type FeederConfig = FeedersConfig[number];
 export type JamieFeederConfig = Extract<FeederConfig, { kind: "jamie" }>;
 export type GraphFeederConfig = Extract<FeederConfig, { kind: "graph" }>;
+export type GmailFeederConfig = Extract<FeederConfig, { kind: "gmail" }>;
+export type ImapFeederConfig = Extract<FeederConfig, { kind: "imap" }>;
+export type PaperlessFeederConfig = Extract<FeederConfig, { kind: "paperless" }>;
+/** The feeders `feederWorker` runs and `/ops/feeders` reports; the others have runners of their own. */
+export type ProviderFeederConfig = JamieFeederConfig | GraphFeederConfig;
+export function isProviderFeeder(feeder: FeederConfig): feeder is ProviderFeederConfig {
+  return feeder.kind === "jamie" || feeder.kind === "graph";
+}
 
 interface FeedersOwner {
   feeders: FeedersConfig;
@@ -85,6 +156,27 @@ function checkGraph(feeder: GraphFeederConfig, path: (string | number)[], owner:
   });
 }
 
+function checkMemoryFeeder(feeder: GmailFeederConfig | ImapFeederConfig | PaperlessFeederConfig, path: (string | number)[], known: ReadonlySet<string>, mailboxes: Set<string>, ctx: z.RefinementCtx): void {
+  const scopes = feeder.kind === "gmail" ? [feeder.scope] : feeder.kind === "imap" ? feeder.folders.map((f) => f.scope) : feeder.scopes;
+  scopes.forEach((scope, i) => {
+    const where = feeder.kind === "gmail" ? [...path, "scope"] : feeder.kind === "imap" ? [...path, "folders", i, "scope"] : [...path, "scopes", i];
+    if (!known.has(scope)) ctx.addIssue({ code: "custom", path: where, message: "feeder-scope-unknown" });
+  });
+  if (feeder.kind === "paperless") {
+    if (new Set(feeder.scopes).size !== feeder.scopes.length) ctx.addIssue({ code: "custom", path: [...path, "scopes"], message: "feeder-scope-duplicate" });
+    return;
+  }
+  // One reader per mailbox (docs/memory.md §8): a second feeder on the same address would store each mail twice.
+  if (mailboxes.has(feeder.mailbox)) ctx.addIssue({ code: "custom", path: [...path, "mailbox"], message: "feeder-mailbox-duplicate" });
+  mailboxes.add(feeder.mailbox);
+  if (feeder.kind === "gmail" && (feeder.topic === undefined) !== (feeder.push_service_account === undefined)) {
+    ctx.addIssue({ code: "custom", path: [...path, "push_service_account"], message: "feeder-push-incomplete" });
+  }
+  if (feeder.kind === "imap" && new Set(feeder.folders.map((f) => f.path)).size !== feeder.folders.length) {
+    ctx.addIssue({ code: "custom", path: [...path, "folders"], message: "feeder-folder-duplicate" });
+  }
+}
+
 /** The start refusals of docs/feeders.md §4, each with its config path. */
 export function checkFeeders(owner: FeedersOwner, ctx: z.RefinementCtx): void {
   const known = new Set(owner.scopes.map((s) => s.name));
@@ -95,7 +187,8 @@ export function checkFeeders(owner: FeedersOwner, ctx: z.RefinementCtx): void {
     if (ids.has(feeder.id)) ctx.addIssue({ code: "custom", path: [...path, "id"], message: "feeder-id-duplicate" });
     ids.add(feeder.id);
     if (feeder.kind === "jamie") checkJamie(feeder, path, known, ctx);
-    else checkGraph(feeder, path, owner, known, mailboxes, ctx);
+    else if (feeder.kind === "graph") checkGraph(feeder, path, owner, known, mailboxes, ctx);
+    else checkMemoryFeeder(feeder, path, known, mailboxes, ctx);
   });
 }
 
@@ -111,8 +204,26 @@ export interface GraphSecrets {
   clientState: string;
 }
 
+export interface GmailSecrets {
+  kind: "gmail";
+  clientSecret: string;
+  refreshToken: string;
+}
+
+export interface ImapSecrets {
+  kind: "imap";
+  password: string;
+}
+
+export interface PaperlessSecrets {
+  kind: "paperless";
+  apiToken: string;
+}
+
+export type AnyFeederSecrets = JamieSecrets | GraphSecrets | GmailSecrets | ImapSecrets | PaperlessSecrets;
+
 /** The secrets of every configured feeder, by feeder id; never logged. */
-export type FeederSecrets = ReadonlyMap<string, JamieSecrets | GraphSecrets>;
+export type FeederSecrets = ReadonlyMap<string, AnyFeederSecrets>;
 
 const MIN_WEBHOOK_SECRET = 16;
 /** Graph's limits for `clientState`. */
@@ -143,15 +254,22 @@ function refuseReuse(env: Readonly<Record<string, string | undefined>>, secrets:
   }
 }
 
-/** Reads and checks the secrets of docs/feeders.md §4; a missing, short or reused one refuses the start. */
+const SECRET_SUFFIXES: Readonly<Record<FeederConfig["kind"], readonly string[]>> = {
+  jamie: ["API_KEY", "WEBHOOK_SECRET"],
+  graph: ["CLIENT_SECRET", "CLIENT_STATE"],
+  gmail: ["CLIENT_SECRET", "REFRESH_TOKEN"],
+  imap: ["PASSWORD"],
+  paperless: ["API_TOKEN"],
+};
+
 /** The variables a feeder needs; for `doctor`, which only asks whether they are set. */
-export function feederSecretNames(feeder: { id: string; kind: "jamie" | "graph" }): string[] {
-  const suffixes = feeder.kind === "jamie" ? ["API_KEY", "WEBHOOK_SECRET"] : ["CLIENT_SECRET", "CLIENT_STATE"];
-  return suffixes.map((suffix) => secretName(feeder.id, suffix));
+export function feederSecretNames(feeder: Pick<FeederConfig, "id" | "kind">): string[] {
+  return SECRET_SUFFIXES[feeder.kind].map((suffix) => secretName(feeder.id, suffix));
 }
 
+/** Reads and checks the secrets of docs/feeders.md §4; a missing, short or reused one refuses the start. */
 export function feederSecrets(config: { feeders: FeedersConfig }, env: Readonly<Record<string, string | undefined>>): FeederSecrets {
-  const secrets = new Map<string, JamieSecrets | GraphSecrets>();
+  const secrets = new Map<string, AnyFeederSecrets>();
   const named: (readonly [string, string])[] = [];
   const read = (id: string, suffix: string): string => {
     const name = secretName(id, suffix);
@@ -167,6 +285,18 @@ export function feederSecrets(config: { feeders: FeedersConfig }, env: Readonly<
         throw new StartupError("feeder-secret-too-short", `${secretName(feeder.id, "WEBHOOK_SECRET")} must be at least ${String(MIN_WEBHOOK_SECRET)} characters`);
       }
       secrets.set(feeder.id, { kind: "jamie", apiKey, webhookSecret });
+      continue;
+    }
+    if (feeder.kind === "gmail") {
+      secrets.set(feeder.id, { kind: "gmail", clientSecret: read(feeder.id, "CLIENT_SECRET"), refreshToken: read(feeder.id, "REFRESH_TOKEN") });
+      continue;
+    }
+    if (feeder.kind === "imap") {
+      secrets.set(feeder.id, { kind: "imap", password: read(feeder.id, "PASSWORD") });
+      continue;
+    }
+    if (feeder.kind === "paperless") {
+      secrets.set(feeder.id, { kind: "paperless", apiToken: read(feeder.id, "API_TOKEN") });
       continue;
     }
     const clientSecret = read(feeder.id, "CLIENT_SECRET");

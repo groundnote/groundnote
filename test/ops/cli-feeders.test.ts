@@ -113,7 +113,7 @@ describe("feeders status (§16.3)", () => {
     const r = await run(["feeders", "status", "--json"], { status: 200, body: STATUS });
     expect(r.code).toBe(0);
     expect(r.calls).toEqual([{ method: "GET", path: "/ops/feeders" }]);
-    expect(JSON.parse(r.out)).toEqual(STATUS);
+    expect(JSON.parse(r.out)).toEqual({ ...STATUS, runners: [] });
   });
 
   it("the human form names codes and silent feeders", async () => {

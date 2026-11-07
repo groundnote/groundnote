@@ -1,0 +1,1266 @@
+{
+  "valid": [
+    {
+      "name": "page",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Bernd schuldet die Preisliste.",
+            "refs": [
+              "rule/acme-0001@1"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "merged-without-summary",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": "entity/acme-e0002",
+        "summary": null,
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "summary-without-refs",
+      "issue": "refs",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Behauptung ohne Beleg.",
+            "refs": []
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "summary-with-unversioned-ref",
+      "issue": "0",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Beleg ohne Fassung.",
+            "refs": [
+              "rule/acme-0001"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "no-path",
+      "issue": "path",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Bernd schuldet die Preisliste.",
+            "refs": [
+              "rule/acme-0001@1"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "section-missing",
+      "issue": "events",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Bernd schuldet die Preisliste.",
+            "refs": [
+              "rule/acme-0001@1"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "notes-missing",
+      "issue": "notes",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Bernd schuldet die Preisliste.",
+            "refs": [
+              "rule/acme-0001@1"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "section-unknown",
+      "issue": "gossip",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Bernd schuldet die Preisliste.",
+            "refs": [
+              "rule/acme-0001@1"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "gossip": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "line-without-version",
+      "issue": "ref",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Bernd schuldet die Preisliste.",
+            "refs": [
+              "rule/acme-0001@1"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "missing-coverage",
+      "issue": "coverage",
+      "value": {
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Bernd schuldet die Preisliste.",
+            "refs": [
+              "rule/acme-0001@1"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "missing-not_connected",
+      "issue": "not_connected",
+      "value": {
+        "coverage": "partial",
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Bernd schuldet die Preisliste.",
+            "refs": [
+              "rule/acme-0001@1"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "missing-live",
+      "issue": "live",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "entity": "entity/acme-e0001",
+        "path": [
+          {
+            "ref": "entity/acme-e0001",
+            "name": "Acme GmbH"
+          }
+        ],
+        "aliases": [
+          "Acme"
+        ],
+        "identifiers": [
+          {
+            "kind": "domain",
+            "system": null,
+            "value": "example.org"
+          }
+        ],
+        "merged_into": null,
+        "summary": [
+          {
+            "text": "Bernd schuldet die Preisliste.",
+            "refs": [
+              "rule/acme-0001@1"
+            ]
+          }
+        ],
+        "sections": {
+          "facts": {
+            "items": [
+              {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          },
+          "resolutions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_by": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "commitments_to": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "questions": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "traits": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "rules": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "notes": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          },
+          "events": {
+            "items": [],
+            "total": 0,
+            "truncated": false
+          }
+        },
+        "built_at": "2026-03-12T09:00:00.000Z",
+        "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    }
+  ]
+}

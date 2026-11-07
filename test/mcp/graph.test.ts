@@ -28,6 +28,8 @@ const DESCRIPTIONS: Record<string, string> = {
     "List the links of one item: stored and derived ones, proposed ones with their confidence. With grouped: true on an entity it returns everything about the entity and its descendants, grouped by kind with dates. 50 per page.",
 };
 const CORE_TOOLS = ["open_proposals", "propose_rule", "provenance", "read_rule", "rule_retract", "scopes", "search_rules"];
+/** docs/memory.md §9: the knowledge tools of package output, read-only. */
+const MEMORY_TOOLS = ["entity_knowledge", "open_items", "timeline"];
 const GRAPH_TOOLS = Object.keys(DESCRIPTIONS);
 /** AT4 as extended by docs/graph.md §13. */
 const DECISION_LIKE = /confirm|reject|revoke|review|decide|approve|archive|revert/;
@@ -86,12 +88,12 @@ async function hierarchy(mcp: Client): Promise<{ org: string; sales: string; tea
 }
 
 describe("MCP graph tools (G4)", () => {
-  it("carries the instructions verbatim and lists 15 tools with the verbatim descriptions", async () => {
+  it("carries the instructions verbatim and lists 18 tools with the verbatim descriptions", async () => {
     const { mcp } = await setup();
     expect(mcp.getInstructions()).toBe(INSTRUCTIONS);
     expect(INSTRUCTIONS).toContain("Call entity_resolve before entity_create");
     const { tools } = await mcp.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual([...CORE_TOOLS, ...GRAPH_TOOLS].sort());
+    expect(tools.map((t) => t.name).sort()).toEqual([...CORE_TOOLS, ...GRAPH_TOOLS, ...MEMORY_TOOLS].sort());
     for (const [name, description] of Object.entries(DESCRIPTIONS)) {
       expect(tools.find((t) => t.name === name)?.description, name).toBe(description);
     }

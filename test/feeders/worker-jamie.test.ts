@@ -80,7 +80,7 @@ function harness(feeder: Record<string, unknown> = jamieFeeder()): Harness {
   const fake = fakeJamie();
   const build = (f: Record<string, unknown>): FeederWorker => {
     const config = parseConfig({ ...validConfig(), feeders: [f] });
-    return feederWorker({ ops: stores.ops.db, scopes: stores.scopes, config, secrets: feederSecrets(config, FEEDER_ENV), counters: new FeederCounters(clock, log), fetch: fake.fetch, now: clock, log });
+    return feederWorker({ ops: stores.ops.db, scopes: stores.scopes, config, secrets: feederSecrets(config, FEEDER_ENV), counters: new FeederCounters(clock, log), fetch: fake.fetch, now: clock, release: undefined, log });
   };
   const jobs = (): Job[] => stores.ops.db.prepare("SELECT * FROM feeder_job ORDER BY seq").all() as Job[];
   const h: Harness = {
@@ -259,7 +259,7 @@ describe("jamie job: the store's refusals", () => {
     const built = buildJamieRequest(JamieMeeting.parse((JSON.parse(meetingAnswer()) as { result: { data: { json: unknown } } }).result.data.json), { scope: "acme", linkTemplate: undefined, limits: NO_SOURCE_LIMITS });
     if (!built.ok) throw new Error(built.code);
     const silent = jsonLogger(() => undefined);
-    const stored1 = storeAndRefresh(h.stores.scopes.open("acme"), built.request, { feeder: "service:1", now: START, search: searchSettings(parseConfig(validConfig())), approval: undefined, log: silent });
+    const stored1 = storeAndRefresh(h.stores.scopes.open("acme"), built.request, { feeder: "service:1", now: START, search: searchSettings(parseConfig(validConfig())), approval: undefined, release: undefined, log: silent });
     expect(stored1.ok).toBe(true);
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "foreign-copy", code: "duplicate-copy", source_id: SOURCE });

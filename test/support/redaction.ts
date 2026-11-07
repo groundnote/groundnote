@@ -107,6 +107,23 @@ function seedStructure(db: Db): void {
   insert(db, "structure_release", { seq: 1, parent_id: "acme-e0001" });
 }
 
+/** Scope migration 0014 (package identity): one open and one ended identifier, a merge with its split, an ensure, an open and a settled hold. */
+function seedIdentity(db: Db): void {
+  const identifier = { kind: "email", system: null, role_address: 0, origin: "deterministic", evidence: "source/jamie:m1", display_as_of: AT, valid_from: AT, created_by: "code" };
+  insert(db, "entity_identifier", { ...identifier, seq: 1, id: "acme-i0001", entity_id: "acme-e0001", value: "anna@example.org", display_name: "Anna", valid_until: null, ended_by: null });
+  insert(db, "entity_identifier", { ...identifier, seq: 2, id: "acme-i0002", entity_id: "acme-e0001", value: "alt@example.org", display_name: null, display_as_of: null, valid_until: null, ended_by: null });
+  db.prepare("UPDATE entity_identifier SET valid_until = ?, ended_by = 'person:1' WHERE id = 'acme-i0002'").run(AT);
+  const given = addEntity(db, 5, null);
+  insert(db, "entity_version", entityVersion(given, { version: 2, status: "archived", valid_to: DAY, change: "archive", channel: "approval", changed_by: "person:1", reason: "merged into acme-e0001 (acme-m0001)" }));
+  const decided = { decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
+  const none = JSON.stringify({ identifiers: [], links: [] });
+  insert(db, "entity_merge", { ...decided, seq: 1, id: "acme-m0001", from_id: given, into_id: "acme-e0001", from_version: 2, reason: "dieselbe Abteilung", moved: none });
+  insert(db, "entity_split", { ...decided, seq: 1, id: "acme-s0001", merge_id: "acme-m0001", revived_version: 3, reason: "doch zwei", moved_back: none, undecided: none });
+  insert(db, "identity_ensure", { source_id: "jamie:m1", type: "person", name_key: "anna", entity_id: "acme-e0001", created_at: AT });
+  insert(db, "relation_hold", { link_id: "acme-l0002", held_at: AT, clock_from: AT, settled_at: null, outcome: null });
+  insert(db, "relation_hold", { link_id: "acme-l0001", held_at: AT, clock_from: AT, settled_at: AT, outcome: "person" });
+}
+
 function seedFeeders(db: Db): void {
   const later = { fetched_at: AT, occurred_at: AT, changes: '["text"]', feeder: "service:1", sender: null, link: null };
   insert(db, "source_version", { ...later, source_id: "jamie:m1", version: 2, title: "Neu", sender: "Anna", link: "https://jamie.example.org/m1", excerpt: null, fulltext_sha256: "c".repeat(64) });
@@ -132,6 +149,7 @@ export function seed(db: Db): void {
   seedRules(db);
   seedGraph(db);
   seedStructure(db);
+  seedIdentity(db);
   seedFeeders(db);
   seedLogs(db);
 }

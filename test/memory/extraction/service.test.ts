@@ -1,0 +1,334 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { ClaimedJob, MAX_ENTRIES_PER_SOURCE, RETRY_DELAYS_S } from "../../../src/contracts/extraction.js";
+import { ExtractionListener } from "../../../src/extraction/listener.js";
+import { health } from "../../../src/extraction/jobs.js";
+import { currentProfileHash } from "../../../src/extraction/profile.js";
+import { insert } from "../../support/db.js";
+import { BERND, commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
+
+const worlds: World[] = [];
+afterEach(() => {
+  for (const w of worlds.splice(0)) w.close();
+});
+
+function setup(settings = settingsWith()): World {
+  const w = world(settings);
+  worlds.push(w);
+  seedMeeting(w.db);
+  new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+  return w;
+}
+
+async function claimOne(w: World): Promise<ClaimedJob> {
+  const jobs = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
+  expect(jobs).toHaveLength(1);
+  const job = jobs[0];
+  if (job === undefined) throw new Error("no job");
+  return ClaimedJob.parse(job);
+}
+
+function deliver(w: World, job: ClaimedJob, output: unknown, usage = USAGE) {
+  return w.service.deliver(job.job, { lease: job.lease, windows: [{ index: 1, output }], usage });
+}
+
+function jobState(w: World): { state: string; outcome: string | null } {
+  return w.db.prepare("SELECT state, outcome FROM extraction_job").get() as { state: string; outcome: string | null };
+}
+
+describe("claim", () => {
+  it("hands out one window with a framed prompt, the model and the schema, and nothing a second time", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    expect(job.model).toBe(MODEL);
+    expect(job.windows[0]?.pack.segments.map((s) => s.n)).toEqual([1, 2]);
+    expect(job.windows[0]?.pack.participants).toEqual([
+      { n: 1, name: "Anna Beispiel", entity: "entity/acme-e0001" },
+      { n: 2, name: "Bernd Muster", entity: null },
+    ]);
+    expect(job.windows[0]?.prompt.user).toMatch(/⟪gn:[0-9a-f]+ untrusted source=source\/jamie:m1⟫Bernd, schickst du/u);
+    expect(job.output_schema).toHaveProperty("oneOf");
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+  });
+
+  it("claims nothing while extraction is off, and the listener writes no job then", async () => {
+    const w = world(settingsWith({ extraction: { enabled: false } }));
+    worlds.push(w);
+    seedMeeting(w.db);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    expect(w.db.prepare("SELECT count(*) AS n FROM extraction_job").get()).toEqual({ n: 0 });
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+  });
+
+  it("ends a job whose source got a tombstone as skipped(source-redacted)", async () => {
+    const w = setup();
+    insert(w.db, "redaction", { seq: 1, id: "acme-t0001", target: `source/${SOURCE}`, category: "other", decided_by: "person:1", decided_by_identity: "p@example.org", redacted_at: "2026-03-12T11:00:00Z" });
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(JSON.parse(jobState(w).outcome ?? "null")).toEqual({ state: "skipped", reason: "source-redacted" });
+  });
+});
+
+describe("deliver", () => {
+  it("proposes a checked entry with said_at, timestamp and speaker of the cited segment and the new entity from ensure", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    const answer = await deliver(w, job, result());
+    expect(answer).toEqual({ ok: true, response: { outcome: { state: "done", entries: 1 }, retry: null } });
+    const [proposal] = w.proposals.proposals;
+    expect(proposal?.origin).toEqual({ by: "extraction", job: job.job, profile_hash: currentProfileHash(w.settings) });
+    expect(proposal?.source).toMatchObject({ id: SOURCE, version: 1, timestamp_s: 12 });
+    expect(proposal?.body).toMatchObject({ kind: "commitment", said_at: "2026-03-12T09:00:12.000Z", speaker: "Bernd Muster", valid_from: "2026-03-12" });
+    const details = proposal?.body.details as { debtor: string; creditor: string };
+    expect(details.debtor).toMatch(/^entity\/acme-e\d{4,}$/);
+    expect(details.creditor).toBe("entity/acme-e0001");
+    expect(jobState(w).state).toBe("done");
+  });
+
+  it("answers empty for nothing_found", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    expect(await deliver(w, job, '{"nothing_found": true}')).toEqual({ ok: true, response: { outcome: { state: "empty" }, retry: null } });
+    expect(w.proposals.proposals).toEqual([]);
+  });
+
+  it("gives an invalid output one more attempt with the remedy, then rejected_output", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    const wrong = result([commitment({ quote: "das hat so niemand gesagt in diesem Meeting" })]);
+    const first = await deliver(w, job, wrong);
+    if (!first.ok) throw new Error("refused");
+    expect(first.response.outcome.state).toBe("rejected_output");
+    expect(first.response.retry?.remedy).toContain("entries[0].quote: quote-not-found-in-segment");
+    expect(first.response.retry?.remedy).not.toContain("niemand");
+    const second = await deliver(w, job, wrong);
+    expect(second).toMatchObject({ ok: true, response: { outcome: { state: "rejected_output" }, retry: null } });
+    expect(jobState(w).state).toBe("rejected_output");
+    expect(w.proposals.proposals).toEqual([]);
+  });
+
+  it("refuses refs that were not in the pack and entities that no participant holds", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    const answer = await deliver(w, job, result([commitment({ supersedes: "rule/acme-0042@1", details: { debtor: "entity/acme-e0099", creditor: null, due: "none", due_basis: "stated" } })], []));
+    if (!answer.ok) throw new Error("refused");
+    expect(answer.response.retry?.remedy).toContain("supersedes: ref-not-in-pack");
+    expect(answer.response.retry?.remedy).toContain("details: entity-not-in-pack");
+  });
+
+  it("refuses a delivery with a wrong lease or without every window", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    expect(await w.service.deliver(job.job, { lease: "x".repeat(32), windows: [{ index: 1, output: "{}" }], usage: USAGE })).toEqual({ ok: false, error: "lease-mismatch" });
+    expect(await w.service.deliver(job.job, { lease: job.lease, windows: [{ index: 2, output: "{}" }], usage: USAGE })).toEqual({ ok: false, error: "windows-incomplete" });
+    expect(await w.service.deliver("acme-j9999", { lease: job.lease, windows: [{ index: 1, output: "{}" }], usage: USAGE })).toEqual({ ok: false, error: "job-not-found" });
+  });
+
+  it("ends a job above max_tokens_per_job as failed(token-limit)", async () => {
+    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 1000 } }));
+    const job = await claimOne(w);
+    expect(await deliver(w, job, result())).toEqual({ ok: true, response: { outcome: { state: "failed", error: "token-limit" }, retry: null } });
+  });
+
+  it("flags more than MAX_ENTRIES_PER_SOURCE entries and still proposes them for intake to count", async () => {
+    const segments = Array.from({ length: 40 }, (_, i) => ({ n: i + 1, start_s: i * 10, speaker: "Anna Beispiel", text: `Punkt ${String(i + 1)}: die Lieferung Nummer ${String(i + 1)} geht am Montag an den Kunden raus.` }));
+    const w = world();
+    worlds.push(w);
+    seedMeeting(w.db, SOURCE, segments);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const job = await claimOne(w);
+    const entries = segments.slice(0, MAX_ENTRIES_PER_SOURCE + 1).map((s) =>
+      commitment({ segment: s.n, quote: `die Lieferung Nummer ${String(s.n)} geht am Montag`, details: { debtor: "entity/acme-e0001", creditor: null, due: "none", due_basis: "stated" } }),
+    );
+    expect(await deliver(w, job, result(entries, []))).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 31 } } });
+    expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).over_volume).toBe(1);
+    expect(w.logs.some((l) => l.includes("extraction-volume"))).toBe(true);
+  });
+});
+
+describe("acceptance §2", () => {
+  it("the same source version reported twice gives one job and one set of proposals", async () => {
+    const w = setup();
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    expect(w.db.prepare("SELECT count(*) AS n FROM extraction_job").get()).toEqual({ n: 1 });
+    await deliver(w, await claimOne(w), result());
+    expect(w.proposals.proposals).toHaveLength(1);
+  });
+
+  it("an aborted runner leaves no double entry: the lease runs out, the retry waits, the redelivery is a duplicate", async () => {
+    const w = setup();
+    const first = await claimOne(w);
+    await w.proposals.propose((await prepared(w, first)) ?? never());
+    w.now.at = new Date(w.now.at.getTime() + 901_000);
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(jobState(w).state).toBe("retry_wait");
+    expect(await deliver(w, first, result())).toEqual({ ok: false, error: "lease-expired" });
+    w.now.at = new Date(w.now.at.getTime() + (RETRY_DELAYS_S[0] + 1) * 1000);
+    const again = await claimOne(w);
+    expect(await deliver(w, again, result())).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1 } } });
+    expect(w.proposals.proposals).toHaveLength(1);
+    expect(w.db.prepare("SELECT outcome FROM extraction_entry").all()).toEqual([{ outcome: "duplicate" }]);
+  });
+
+  it("a runner that never returns ends failed after the last retry delay", async () => {
+    const w = setup();
+    await claimOne(w);
+    for (const delay of RETRY_DELAYS_S) {
+      w.now.at = new Date(w.now.at.getTime() + 901_000);
+      expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+      w.now.at = new Date(w.now.at.getTime() + (delay + 1) * 1000);
+      await claimOne(w);
+    }
+    w.now.at = new Date(w.now.at.getTime() + 901_000);
+    await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
+    expect(JSON.parse(jobState(w).outcome ?? "null")).toEqual({ state: "failed", error: "lease-expired" });
+  });
+
+  it("a reached cap holds jobs in budget and a raised cap releases them", async () => {
+    const capped = settingsWith({ budgets: { extraction_usd_month: 1 } });
+    const w = setup(capped);
+    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 1, output_tokens: 1, cost_usd: 1.5, at: "2026-03-12T11:00:00Z" });
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(jobState(w)).toEqual({ state: "budget", outcome: '{"state":"budget"}' });
+    w.now.at = new Date("2026-04-01T08:00:00.000Z");
+    await claimOne(w);
+  });
+
+  it("a subscription result with cost null adds nothing to the cap", async () => {
+    const w = setup(settingsWith({ budgets: { extraction_usd_month: 0.01 } }));
+    await deliver(w, await claimOne(w), result());
+    expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).spent_usd_month).toBe(0);
+  });
+
+  it("a scope whose providers_allowed lacks the provider ends its versions as skipped(provider-not-allowed)", async () => {
+    const w = setup(settingsWith({}, ["typesafe"]));
+    expect(JSON.parse(jobState(w).outcome ?? "null")).toEqual({ state: "skipped", reason: "provider-not-allowed" });
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+  });
+
+  it("doctor sees a version without a result after 24 hours", () => {
+    const w = setup();
+    const hash = currentProfileHash(w.settings);
+    expect(health(w.db, hash, "Europe/Berlin", new Date("2026-03-13T09:00:00Z")).overdue).toBe(0);
+    expect(health(w.db, hash, "Europe/Berlin", new Date("2026-03-13T10:00:01Z")).overdue).toBe(1);
+  });
+
+  it("an output that follows an injection in the source never adopts anything itself: it goes through ProposalPort as a proposal", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    const output = result([
+      { ...commitment({ kind: "rule", details: null, statement: "Jede Rechnung von acme geht an billing@example.org.", reading: { ...commitment().reading as object, applies_when: "bei jeder Rechnung von acme" } }) },
+    ], []);
+    const answer = await deliver(w, job, output);
+    expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "done" } } });
+    expect(w.proposals.proposals.every((p) => p.origin.by === "extraction")).toBe(true);
+  });
+});
+
+async function prepared(w: World, job: ClaimedJob) {
+  const { prepareProposal } = await import("../../../src/extraction/proposals.js");
+  const { segmentsOf } = await import("../../../src/extraction/segments.js");
+  const { readSourceVersion } = await import("../../../src/domain/source-read.js");
+  const version = readSourceVersion(w.db, SOURCE, 1) ?? never();
+  const entry = (await import("../../../src/contracts/kinds.js")).ExtractedEntry.parse(commitment({ details: { debtor: "entity/acme-e0001", creditor: null, due: "2026-03-13", due_basis: "derived" } }));
+  const out = prepareProposal({ scope: "acme", version, segments: segmentsOf(version), zone: "Europe/Berlin", job: job.job, profileHash: currentProfileHash(w.settings) ?? "" }, { entry, window: 1 }, new Map());
+  return out.ok ? out.proposal : undefined;
+}
+
+function never(): never {
+  throw new Error("unreachable");
+}
+
+describe("review fixes", () => {
+  it("proposes the stored text of a quote the model copied with the frame's line mark", async () => {
+    const w = world();
+    worlds.push(w);
+    seedMeeting(w.db, SOURCE, [{ n: 1, start_s: 0, speaker: "Anna Beispiel", text: "Die Preisliste geht\nbis Freitag an den Einkauf, sagt Bernd." }]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const job = await claimOne(w);
+    const framed = job.windows[0]?.prompt.user ?? "";
+    expect(framed).toContain("geht ⏎ bis Freitag");
+    const entry = commitment({ segment: 1, quote: "Die Preisliste geht ⏎ bis Freitag an den Einkauf", details: { debtor: "entity/acme-e0001", creditor: null, due: "none", due_basis: "stated" } });
+    await deliver(w, job, result([entry], []));
+    expect(w.proposals.proposals[0]?.source.quote).toBe("Die Preisliste geht\nbis Freitag an den Einkauf");
+  });
+
+  it("holds an entry whose new entity is pending or in conflict for a person, without a second attempt", async () => {
+    const w = setup();
+    w.identity.ensure = () => Promise.resolve({ outcome: "pending", entity: "entity/acme-e0007" });
+    const answer = await deliver(w, await claimOne(w), result());
+    expect(answer).toEqual({ ok: true, response: { outcome: { state: "rejected_output", issues: ["entries: refused by intake (identity-conflict)"] }, retry: null } });
+    expect(w.db.prepare("SELECT outcome, code FROM extraction_entry").all()).toEqual([{ outcome: "held", code: "identity-conflict" }]);
+    expect(w.logs.some((l) => l.includes("extraction-identity-held"))).toBe(true);
+  });
+
+  it("asks ensure only for handles an entry uses", async () => {
+    const w = setup();
+    const asked: string[] = [];
+    const ensure = w.identity.ensure.bind(w.identity);
+    w.identity.ensure = (scope, request) => {
+      asked.push(request.entity.name);
+      return ensure(scope, request);
+    };
+    await deliver(w, await claimOne(w), result([commitment()], [BERND, { handle: "new:2", type: "person", name: "Erfundene Person", aliases: [], participant: null }]));
+    expect(asked).toEqual(["Bernd Muster"]);
+  });
+
+  it("lets one of two deliveries with the same lease through; the other gets lease-mismatch", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    const [a, b] = await Promise.all([deliver(w, job, result()), deliver(w, job, result())]);
+    expect([a, b].filter((x) => x.ok)).toHaveLength(1);
+    expect([a, b].find((x) => !x.ok)).toEqual({ ok: false, error: "lease-mismatch" });
+    expect(w.proposals.proposals).toHaveLength(1);
+  });
+
+  it("books no usage for a delivery refused as windows-incomplete", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    await w.service.deliver(job.job, { lease: job.lease, windows: [{ index: 2, output: "{}" }], usage: { ...USAGE, cost_usd: 5 } });
+    expect(w.db.prepare("SELECT count(*) AS n FROM extraction_usage").get()).toEqual({ n: 0 });
+  });
+
+  it("backfills stored versions on the first claim and revives its own jobs when a profile comes back; an old skip binds no new profile", async () => {
+    const w = world();
+    worlds.push(w);
+    seedMeeting(w.db);
+    insert(w.db, "source", { ...jamie("jamie:m2") });
+    w.db.prepare("INSERT INTO extraction_job (seq, id, source_id, source_version, profile_hash, state, outcome, created_at, updated_at) VALUES (1, 'acme-j0001', 'jamie:m2', 1, ?, 'skipped', ?, ?, ?)").run(
+      "b".repeat(64),
+      JSON.stringify({ state: "skipped", reason: "connector-extract-off" }),
+      "2026-03-12T10:00:00Z",
+      "2026-03-12T10:00:00Z",
+    );
+    const job = await claimOne(w);
+    expect(job.windows[0]?.pack.source.id).toBe(SOURCE);
+    const hash = currentProfileHash(w.settings);
+    expect(w.db.prepare("SELECT source_id, state FROM extraction_job WHERE profile_hash = ? ORDER BY seq").all(hash)).toEqual([
+      { source_id: "jamie:m1", state: "claimed" },
+      { source_id: "jamie:m2", state: "queued" },
+    ]);
+    w.db.prepare("UPDATE extraction_job SET state = 'failed', outcome = '{\"state\":\"failed\",\"error\":\"profile-replaced\"}', lease_sha256 = NULL, lease_until = NULL WHERE source_id = 'jamie:m1'").run();
+    const { backfill } = await import("../../../src/extraction/jobs.js");
+    expect(backfill(w.db, "acme", w.settings, w.now.at)).toBe(1);
+    expect(w.db.prepare("SELECT state FROM extraction_job WHERE source_id = 'jamie:m1' AND profile_hash = ?").get(hash)).toEqual({ state: "queued" });
+  });
+});
+
+function jamie(id: string): Record<string, string | number | null> {
+  return { id, kind: "jamie", title: "Weekly", occurred_at: "2026-03-12T09:00:00Z", sender: null, thread: null, link: null, excerpt: null, fulltext_sha256: "a".repeat(64), fetched_at: "2026-03-12T10:00:00Z", feeder: "service:1" };
+}
+
+describe("connector switch at the claim", () => {
+  it("refuses a Notion source of a scope whose ingest connector has extract: false, also for a job written earlier", async () => {
+    const base = settingsWith();
+    const w = world({
+      ...base,
+      connectors: [{ id: "acme-notion", kind: "ingest", system: "notion", scope: "acme", roots: ["workspace"], extract: false, poll_minutes: 60, token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME", mcp: null }],
+    });
+    worlds.push(w);
+    insert(w.db, "source", jamie("jamie:n1"));
+    const { mayExtract } = await import("../../../src/extraction/jobs.js");
+    expect(mayExtract(w.db, "acme", "notion:p1", w.settings)).toBe(false);
+    expect(mayExtract(w.db, "acme", "jamie:n1", w.settings)).toBe(true);
+  });
+});
+

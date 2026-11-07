@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { runCli } from "../../../src/ops/cli-run.js";
+import type { OpsCall } from "../../../src/ops/cli-io.js";
+import { checkMemory, type MemoryFacts } from "../../../src/ops/doctor/memory-checks.js";
+import { tempDir } from "../../support/db.js";
+
+interface Result {
+  code: number;
+  out: string;
+  err: string;
+  calls: { method: string; path: string; body: unknown }[];
+}
+
+async function run(argv: string[], body: unknown): Promise<Result> {
+  const dir = tempDir("groundnote-cli-memory-");
+  const result: Result = { code: -1, out: "", err: "", calls: [] };
+  const ops: OpsCall = (method, path, sent) => {
+    result.calls.push({ method, path, body: sent });
+    return Promise.resolve({ status: 200, body });
+  };
+  result.code = await runCli(argv, {
+    env: {},
+    stdout: (t) => {
+      result.out += t;
+    },
+    stderr: (t) => {
+      result.err += t;
+    },
+    serve: () => Promise.resolve(),
+    cwd: dir,
+    home: dir,
+    ops,
+  });
+  return result;
+}
+
+const STATUS = { scope: "acme", enabled: true, profile_hash: "a".repeat(64), states: { queued: 1 }, overdue: 2, over_volume: 0, spent_usd_month: 0, cap_usd_month: 20 };
+const FP = "b".repeat(64);
+const TOKEN = "secret_verification_token_value";
+
+describe("the memory commands of the CLI go over the ops routes the integration added", () => {
+  it("extraction status and backfill; status exits 1 while a job is overdue", async () => {
+    const status = await run(["extraction", "status", "acme"], STATUS);
+    expect(status.calls).toEqual([{ method: "GET", path: "/ops/extraction/acme", body: undefined }]);
+    expect(status.code).toBe(1);
+    const backfill = await run(["extraction", "backfill", "acme", "--json"], { scope: "acme", created: 3 });
+    expect(backfill.calls).toEqual([{ method: "POST", path: "/ops/extraction/acme/backfill", body: undefined }]);
+    expect(JSON.parse(backfill.out)).toEqual({ scope: "acme", created: 3 });
+  });
+
+  it("eval run, status and check", async () => {
+    const run1 = await run(["eval", "run", "--scope", "acme"], { scopes: [] });
+    expect(run1.calls).toEqual([{ method: "POST", path: "/ops/eval/run", body: { scope: "acme" } }]);
+    const status = await run(["eval", "status"], { fingerprint: FP, scopes: [] });
+    expect(status.calls[0]?.path).toBe("/ops/eval/status");
+    expect(status.err).toContain(FP);
+    const check = await run(["eval", "check", "--scope", "acme", "--fingerprint", FP], { green: true });
+    expect(check.calls).toEqual([{ method: "POST", path: "/ops/eval/check", body: { scope: "acme", fingerprint: FP } }]);
+    expect(check.code).toBe(0);
+  });
+
+  it("notion verification prints the token for the operator", async () => {
+    const r = await run(["notion", "verification"], { connectors: [{ connector: "notion-main", token: TOKEN, received_at: "2026-11-07T10:00:00.000Z" }] });
+    expect(r.calls[0]?.path).toBe("/ops/notion/verification");
+    expect(r.out).toContain(TOKEN);
+  });
+});
+
+describe("doctor lines of the memory phase", () => {
+  const NOW = new Date("2026-11-07T12:00:00.000Z");
+  const facts = (over: Partial<MemoryFacts>): MemoryFacts => ({ asked: true, runners: [], extraction: [], quality: { fingerprint: null, scopes: [] }, verification: { connectors: [] }, now: NOW, ...over });
+  const byId = (findings: ReturnType<typeof checkMemory>) => Object.fromEntries(findings.map((f) => [f.id, f]));
+
+  it("fails on an overdue job, a failing runner and a red metric; warns on a waiting token without printing it", () => {
+    const f = byId(
+      checkMemory(
+        facts({
+          runners: [{ owner: "feeder:gmail-a", kind: "gmail", scopes: ["acme"], last_success_at: null, failing: "auth-failed", items: { present: 0, gone: 0 }, pending: 0, counters: {} }],
+          extraction: [STATUS],
+          quality: { fingerprint: null, scopes: [{ scope: "acme", red: ["capture_precision"], adoption_paused: false, proactive_paused: false, last: { outcome: "red", finished_at: "2026-11-07T03:30:00.000Z" } }] },
+          verification: { connectors: [{ connector: "notion-main", token: TOKEN, received_at: "2026-11-07T10:00:00.000Z" }] },
+        }),
+      ),
+    );
+    expect(f["memory-runners"]?.status).toBe("fail");
+    expect(f["extraction-overdue"]).toMatchObject({ status: "fail", message: "acme: 2 overdue" });
+    expect(f.quality?.status).toBe("fail");
+    expect(f["notion-verification"]?.status).toBe("warn");
+    expect(JSON.stringify(f)).not.toContain(TOKEN);
+  });
+
+  it("skips every line without an answer of the ops socket, and is ok when all is quiet", () => {
+    expect(checkMemory(facts({ asked: false })).every((x) => x.status === "skip")).toBe(true);
+    const quiet = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0 }] })));
+    expect(quiet["extraction-overdue"]?.status).toBe("ok");
+    expect(quiet["notion-verification"]?.status).toBe("ok");
+  });
+});

@@ -1,0 +1,138 @@
+{
+  "valid": [
+    {
+      "name": "subscription",
+      "value": {
+        "lease": "lease-0123456789abcdef",
+        "windows": [
+          {
+            "index": 1,
+            "output": {
+              "nothing_found": true
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1200,
+          "output_tokens": 300,
+          "cost_usd": null
+        }
+      }
+    },
+    {
+      "name": "metered",
+      "value": {
+        "lease": "lease-0123456789abcdef",
+        "windows": [
+          {
+            "index": 1,
+            "output": {
+              "nothing_found": true
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1200,
+          "output_tokens": 300,
+          "cost_usd": 0.12
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no-windows",
+      "issue": "windows",
+      "value": {
+        "lease": "lease-0123456789abcdef",
+        "windows": [],
+        "usage": {
+          "input_tokens": 1200,
+          "output_tokens": 300,
+          "cost_usd": null
+        }
+      }
+    },
+    {
+      "name": "negative-tokens",
+      "issue": "input_tokens",
+      "value": {
+        "lease": "lease-0123456789abcdef",
+        "windows": [
+          {
+            "index": 1,
+            "output": {
+              "nothing_found": true
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": -1,
+          "output_tokens": 300,
+          "cost_usd": null
+        }
+      }
+    },
+    {
+      "name": "missing-usage",
+      "issue": "usage",
+      "value": {
+        "lease": "lease-0123456789abcdef",
+        "windows": [
+          {
+            "index": 1,
+            "output": {
+              "nothing_found": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "short-lease",
+      "issue": "lease",
+      "value": {
+        "lease": "kurz",
+        "windows": [
+          {
+            "index": 1,
+            "output": {
+              "nothing_found": true
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1200,
+          "output_tokens": 300,
+          "cost_usd": null
+        }
+      }
+    },
+    {
+      "name": "window-twice",
+      "issue": "a window is delivered once",
+      "value": {
+        "lease": "lease-0123456789abcdef",
+        "windows": [
+          {
+            "index": 1,
+            "output": {
+              "nothing_found": true
+            }
+          },
+          {
+            "index": 1,
+            "output": {
+              "nothing_found": true
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1200,
+          "output_tokens": 300,
+          "cost_usd": null
+        }
+      }
+    }
+  ]
+}

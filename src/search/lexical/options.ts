@@ -30,6 +30,8 @@ export interface LexicalOptions {
   features: LexicalFeatures;
   /** bm25 column weights for keywords, statement, relations, quote. */
   fieldWeights: FieldWeights;
+  /** bm25 weight of the reading column (context, questions, applies_when; docs/memory.md, "Reading fields"). */
+  readingWeight: number;
   /** How sub-index rankings are combined. */
   fusion: "rrf" | "score";
   /** RRF constant k. */
@@ -80,6 +82,10 @@ export const DEFAULT_FEATURES: LexicalFeatures = {
 export const DEFAULT_OPTIONS: LexicalOptions = {
   features: DEFAULT_FEATURES,
   fieldWeights: [4, 3, 2, 1],
+  // Reading fields are the extractor's paraphrase, written to match how people ask, and nobody
+  // reviews them before search uses them. They help recall but must not outrank the reviewed
+  // statement (3): 2 puts them level with the relations, above the verbatim quote (1).
+  readingWeight: 2,
   fusion: "score",
   rrfK: 60,
   subWeights: { word: 1, stem: 1, tri: 0.5, fuzzy: 0.5, syn: 0.6, prf: 0.3 },
@@ -95,6 +101,7 @@ export const DEFAULT_OPTIONS: LexicalOptions = {
 export function resolveOptions(partial?: {
   features?: Partial<LexicalFeatures>;
   fieldWeights?: FieldWeights;
+  readingWeight?: number;
   fusion?: LexicalOptions["fusion"];
   rrfK?: number;
   subWeights?: Partial<Record<SubIndexName, number>>;

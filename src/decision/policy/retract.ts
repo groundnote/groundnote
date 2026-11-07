@@ -118,9 +118,9 @@ export function retract(db: Db, ruleId: string, request: RetractRequest, context
     db.prepare(
       `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link,
          said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason,
-         changed_by, changed_at)
+         changed_by, changed_at, details, reading)
        SELECT rule_id, ?, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations,
-         keywords, valid_from, ?, expires_on, supersedes, NULL, 'superseded', ?, ?, ?
+         keywords, valid_from, ?, expires_on, supersedes, NULL, 'superseded', ?, ?, ?, details, reading
        FROM rule_version WHERE rule_id = ? AND version = ?`,
     ).run(next, validUntil, request.reason, context.grantId, at, ruleId, row.version);
     db.prepare(

@@ -151,6 +151,36 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     about: "Checks the stage b model files in model_dir; a missing or changed file exits 3.",
     examples: ["groundnote model verify --json"],
   },
+  "extraction status": {
+    usage: ["groundnote extraction status <scope> [--json]"],
+    about: "Shows the extraction jobs of a scope by state, overdue and over-volume jobs and the month's spending (ops socket); exit 1 while a job is overdue.",
+    examples: ["groundnote extraction status acme"],
+  },
+  "extraction backfill": {
+    usage: ["groundnote extraction backfill <scope> [--json]"],
+    about: "Queues an extraction job for every current source version of the scope that has none for the current profile (ops socket).",
+    examples: ["groundnote extraction backfill acme"],
+  },
+  "eval run": {
+    usage: ["groundnote eval run [--scope <s>] [--json]"],
+    about: "Runs the quality eval set from the service's GROUNDNOTE_EVAL_DIR on copies of the scopes and moves the quality gate (ops socket); exit 0 only when every scope ran green.",
+    examples: ["groundnote eval run --scope acme"],
+  },
+  "eval status": {
+    usage: ["groundnote eval status [--json]"],
+    about: "Shows red metrics, paused adoption and proactive hints, the last run of each scope and the current profile fingerprint (ops socket); exit 1 while a metric is red.",
+    examples: ["groundnote eval status --json"],
+  },
+  "eval check": {
+    usage: ["groundnote eval check --scope <s> --fingerprint <hex> [--json]"],
+    about: "Exit 0 only when a green run measured this profile: a changed extractor, prompt, model, ruleset or search goes live only then (ops socket).",
+    examples: ["groundnote eval check --scope acme --fingerprint <hex from eval status>"],
+  },
+  "notion verification": {
+    usage: ["groundnote notion verification [--json]"],
+    about: "Prints the verification token Notion sent per connector, to enter once when the webhook subscription is created (ops socket).",
+    examples: ["groundnote notion verification"],
+  },
   "vector-index rebuild": {
     usage: ["groundnote vector-index rebuild --scope <s> [--json]"],
     about: "Queues every rule of the scope for stage b embedding (ops socket); refused with semantic-unavailable while stage b is off or the model is not loaded.",

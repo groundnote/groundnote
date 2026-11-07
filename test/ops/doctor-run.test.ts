@@ -149,6 +149,9 @@ async function doctor(args: string[], env: Record<string, string>, cwd: string, 
     remote: {
       opsStatus: () => (asked.push("ops"), remote.opsStatus?.() ?? Promise.reject(new CommandError("ops-unreachable", "none"))),
       feedersStatus: () => (asked.push("feeders"), remote.feedersStatus?.() ?? Promise.reject(new CommandError("ops-unreachable", "none"))),
+      extractionStatus: (scope) => remote.extractionStatus?.(scope) ?? Promise.reject(new CommandError("ops-unreachable", "none")),
+      evalStatus: () => remote.evalStatus?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
+      notionVerification: () => remote.notionVerification?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       health: (c) => (asked.push("health"), remote.health?.(c) ?? Promise.resolve({ ok: true, service: "groundnote", instance: "example", version: "0.1.0" })),
       apiStatus: (c) => (asked.push("status"), remote.apiStatus?.(c) ?? Promise.resolve({ instance: "example" })),
     },
@@ -199,6 +202,10 @@ describe("groundnote doctor", () => {
       "feeders-silent": "skip",
       "feeders-proxy": "skip",
       "approval-participants": "skip",
+      "memory-runners": "skip",
+      "extraction-overdue": "skip",
+      quality: "skip",
+      "notion-verification": "skip",
     });
     expect(report.checks.find((f) => f.id === "stage-b-model")?.message).toBe("stage b is disabled");
     expect(report.checks.find((f) => f.id === "stage-c-budget")?.message).toBe("stage c is disabled");

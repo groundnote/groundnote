@@ -1,0 +1,176 @@
+import { ExtractionResult } from "../contracts/extraction.js";
+import type { NewEntity } from "../contracts/identity.js";
+import { DETAIL_ENTITY_FIELDS, EntityRef, NewEntityHandle, type EntryKind, type ExtractedEntry } from "../contracts/kinds.js";
+import { normalizeQuote } from "../domain/quote-check.js";
+import type { NumberedSegment, WindowBounds } from "./segments.js";
+
+/**
+ * The checks in code of one window's output (docs/memory.md §2): schema per kind, the quote inside its
+ * window and starting in the cited segment, refs and entities only from the pack, trait keys only from
+ * the vocabulary. Issues name paths and codes and never repeat text of the output or the source, so a
+ * remedy can go back to the runner and an outcome can be stored.
+ */
+
+export interface WindowFrame {
+  bounds: WindowBounds;
+  segments: readonly NumberedSegment[];
+  /** Refs of candidates and previous entries, as the pack listed them. */
+  refs: readonly string[];
+  /** Participant number → its entity, null when unresolved. */
+  participants: readonly { n: number; entity: string | null }[];
+  traitKeys: readonly string[];
+  kinds: readonly EntryKind[];
+}
+
+export interface CheckedEntry {
+  entry: ExtractedEntry;
+  /** The window the entry came from, so its handles resolve against that window's `new_entities`. */
+  window: number;
+}
+
+export type WindowCheck =
+  | { ok: true; entries: CheckedEntry[]; newEntities: readonly NewEntity[] }
+  | { ok: false; issues: string[] };
+
+const LINK_FIELDS = ["corroborates", "answers", "motivated_by", "fulfils"] as const;
+
+/**
+ * The framing shows a line break as ` ⏎ ` and a hidden character or a frame bracket as `[U+XXXX]`
+ * (`renderForModel`); a model copies them into its quote. This gives the stored text back, so the quote
+ * that goes to `propose` is the one the writer's quote check finds in the source.
+ */
+export function unframedQuote(text: string): string {
+  return text
+    .replaceAll(" \u23CE ", "\n")
+    .replaceAll("\u23CE", "\n")
+    .replace(/\[U\+([0-9A-F]{4,6})\]/g, (_m, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    });
+}
+
+function normalizedQuote(text: string): string {
+  return normalizeQuote(unframedQuote(text));
+}
+
+/** The text a model answered: JSON, possibly inside one code fence. */
+export function parseOutput(output: unknown): unknown {
+  if (typeof output !== "string") return output;
+  const trimmed = output.trim();
+  const fenced = /^```(?:json)?\s*\n([\s\S]*)\n```$/u.exec(trimmed);
+  try {
+    return JSON.parse(fenced?.[1] ?? trimmed) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when the quote is in the window's text from segment `n` on and begins inside segment `n`. */
+export function quoteStartsIn(segments: readonly NumberedSegment[], n: number, quote: string): boolean {
+  const needle = normalizedQuote(quote);
+  if (needle.length === 0) return false;
+  const from = segments.filter((s) => s.n >= n);
+  const first = from[0];
+  if (first?.n !== n) return false;
+  const head = normalizeQuote(first.text);
+  const joined = normalizeQuote(from.map((s) => s.text).join(" "));
+  const at = joined.indexOf(needle);
+  return at >= 0 && at < head.length;
+}
+
+function inWindow(segments: readonly NumberedSegment[], quote: string): boolean {
+  return normalizeQuote(segments.map((s) => s.text).join(" ")).includes(normalizedQuote(quote));
+}
+
+/** Rule ids compare without the version; the pack's versioned ref is what goes on. */
+function refIn(frame: WindowFrame, ref: string): string | undefined {
+  const id = ref.split("@")[0];
+  return frame.refs.find((r) => r.split("@")[0] === id);
+}
+
+/** The `new:<n>` handles an entry names in its entity fields. */
+export function handlesOf(entry: ExtractedEntry): string[] {
+  return entityValues(entry).filter((v) => NewEntityHandle.safeParse(v).success);
+}
+
+function entityValues(entry: ExtractedEntry): string[] {
+  const details = (entry.details ?? {}) as Record<string, unknown>;
+  return DETAIL_ENTITY_FIELDS[entry.kind].flatMap((field) => details[field]).filter((v): v is string => typeof v === "string");
+}
+
+function checkEntry(frame: WindowFrame, entry: ExtractedEntry, at: string, issues: string[]): ExtractedEntry {
+  if (!frame.kinds.includes(entry.kind)) issues.push(`${at}.kind: kind-not-enabled`);
+  if (entry.segment < frame.bounds.first || entry.segment > frame.bounds.last) issues.push(`${at}.segment: segment-outside-window`);
+  else if (!quoteStartsIn(frame.segments, entry.segment, entry.quote)) issues.push(`${at}.quote: quote-not-found-in-segment`);
+  const known = new Set(frame.participants.map((p) => p.entity).filter((e): e is string => e !== null));
+  for (const value of entityValues(entry)) {
+    if (EntityRef.safeParse(value).success && !known.has(value)) issues.push(`${at}.details: entity-not-in-pack`);
+  }
+  const details = (entry.details ?? {}) as Record<string, unknown>;
+  const key = details.key;
+  if (typeof key === "string" && !frame.traitKeys.includes(key)) issues.push(`${at}.details.key: key-not-in-vocabulary`);
+  const rationale = details.rationale_quote;
+  if (typeof rationale === "string" && !inWindow(frame.segments, rationale)) issues.push(`${at}.details.rationale_quote: quote-not-found-in-window`);
+  const mapped = { ...entry };
+  if (entry.supersedes !== null) {
+    const ref = refIn(frame, entry.supersedes);
+    if (ref === undefined) issues.push(`${at}.supersedes: ref-not-in-pack`);
+    mapped.supersedes = ref ?? null;
+  }
+  for (const field of LINK_FIELDS) {
+    mapped[field] = entry[field].map((r, i) => {
+      const ref = refIn(frame, r);
+      if (ref === undefined) issues.push(`${at}.${field}[${String(i)}]: ref-not-in-pack`);
+      return ref ?? r;
+    });
+  }
+  return mapped;
+}
+
+/** A path segment of the schema: an index or a field name; anything else could be text of the output. */
+const SCHEMA_KEY = /^[a-z][a-z_]{0,39}$/;
+
+/**
+ * Zod's messages can repeat what the output held (an unknown key, a received value), so an issue is
+ * built from the path and the issue code alone; that text is stored and goes back into a prompt.
+ */
+function schemaIssue(label: string, issue: { path: readonly PropertyKey[]; code: string }): string {
+  const path = issue.path.map((part) => (typeof part === "number" ? `[${String(part)}]` : typeof part === "string" && SCHEMA_KEY.test(part) ? part : "?"));
+  const code = SCHEMA_KEY.test(issue.code) ? issue.code : "invalid";
+  return `${label}, ${path.join(".").replaceAll(".[", "[") || "(root)"}: schema-${code}`;
+}
+
+export function checkWindow(frame: WindowFrame, output: unknown): WindowCheck {
+  const label = `window ${String(frame.bounds.index)}`;
+  const value = parseOutput(output);
+  if (value === undefined) return { ok: false, issues: [`${label}: output-not-json`] };
+  const parsed = ExtractionResult.safeParse(value);
+  if (!parsed.success) {
+    const issues = [...new Set(parsed.error.issues.slice(0, 20).map((issue) => schemaIssue(label, issue)))];
+    return { ok: false, issues: issues.length > 0 ? issues : [`${label}: schema-invalid`] };
+  }
+  if (parsed.data.nothing_found) return { ok: true, entries: [], newEntities: [] };
+  const issues: string[] = [];
+  const participants = new Set(frame.participants.map((p) => p.n));
+  parsed.data.new_entities.forEach((entity, i) => {
+    if (entity.participant !== null && !participants.has(entity.participant)) issues.push(`${label}, new_entities[${String(i)}].participant: participant-not-in-pack`);
+  });
+  const entries = parsed.data.entries.map((entry, i) => ({ entry: checkEntry(frame, entry, `${label}, entries[${String(i)}]`, issues), window: frame.bounds.index }));
+  return issues.length > 0 ? { ok: false, issues } : { ok: true, entries, newEntities: parsed.data.new_entities };
+}
+
+/** Overlapping windows see the same statement twice: one per normalized quote and kind stays. */
+export function dedupeAcrossWindows(entries: readonly CheckedEntry[]): CheckedEntry[] {
+  const seen = new Set<string>();
+  return entries.filter(({ entry }) => {
+    const key = `${entry.kind}\n${normalizedQuote(entry.quote)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** The remedy for the one more attempt: the issues, capped to what the result shape allows. */
+export function remedyOf(issues: readonly string[]): string {
+  return issues.join("\n").slice(0, 4000);
+}

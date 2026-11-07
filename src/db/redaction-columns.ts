@@ -150,6 +150,10 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
       ...frame("valid_from", "valid_until", "supersedes", "superseded_by", "status"),
       { name: "reason", removedBy: { rule: "MARK" }, token: "text", show: "reason" },
       ...frame("changed_by", "changed_at", "expires_on"),
+      // docs/memory.md §3, §11: `details` holds what a source said (`rationale_quote`), so either tombstone
+      // clears it; `reading` paraphrases like the statement and leaves with it. Package kinds, scope 0012.
+      { name: "details", removedBy: { rule: "NULLIFY", source: "NULLIFY" }, token: "text", show: "statement" },
+      { name: "reading", removedBy: { rule: "NULLIFY" }, token: "text", show: "statement" },
     ],
   },
   {
@@ -215,6 +219,45 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
       { name: "decided_at", changedByOtherUpdate: true },
       { name: "decision_reason", removedBy: { entity: "MARK" }, nullable: true, token: "text", show: "reason" },
       { name: "new_version", changedByOtherUpdate: true },
+    ],
+  },
+  {
+    table: "entity_identifier",
+    covers: { entity: (t, row) => `${t} = 'entity/' || ${row}entity_id` },
+    otherUpdate:
+      "OLD.valid_until IS NULL AND NEW.valid_until IS NOT NULL AND NEW.ended_by IS NOT NULL AND NEW.value IS OLD.value" +
+      " AND NEW.display_name IS OLD.display_name AND NEW.evidence IS OLD.evidence",
+    columns: [
+      ...frame("seq", "id", "entity_id", "kind", "system"),
+      { name: "value", removedBy: { entity: "NULLIFY" }, nullable: true, token: "name", show: "sender" },
+      ...frame("role_address", "origin"),
+      { name: "evidence", removedBy: { entity: "NULLIFY" }, nullable: true, token: "text", show: "evidence" },
+      { name: "display_name", removedBy: { entity: "NULLIFY" }, nullable: true, token: "name", show: "name" },
+      ...frame("display_as_of", "valid_from"),
+      { name: "valid_until", changedByOtherUpdate: true },
+      { name: "created_by" },
+      { name: "ended_by", changedByOtherUpdate: true },
+    ],
+  },
+  {
+    table: "entity_merge",
+    covers: { entity: (t, row) => `(${t} = 'entity/' || ${row}from_id OR ${t} = 'entity/' || ${row}into_id)` },
+    columns: [
+      ...frame("seq", "id", "from_id", "into_id", "from_version", "decided_by", "decided_by_identity", "decided_at"),
+      { name: "reason", removedBy: { entity: "MARK" }, token: "text", show: "reason" },
+      { name: "moved" },
+    ],
+  },
+  {
+    table: "entity_split",
+    covers: {
+      entity: (t, row) =>
+        `${t} IN (SELECT 'entity/' || m.from_id FROM entity_merge m WHERE m.id = ${row}merge_id UNION ALL SELECT 'entity/' || m.into_id FROM entity_merge m WHERE m.id = ${row}merge_id)`,
+    },
+    columns: [
+      ...frame("seq", "id", "merge_id", "revived_version", "decided_by", "decided_by_identity", "decided_at"),
+      { name: "reason", removedBy: { entity: "MARK" }, token: "text", show: "reason" },
+      ...frame("moved_back", "undecided"),
     ],
   },
   {

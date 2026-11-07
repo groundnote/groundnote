@@ -324,6 +324,11 @@ describe("GET /v1/status", () => {
         { id: "backup-age", status: "warn" },
         { id: "restore-probe", status: "fail" },
       ],
+      // Package 7 wires the quality gate: nothing measured yet, so nothing is red or paused.
+      quality: [
+        { scope: "acme", red: [], adoption_paused: false, proactive_paused: false },
+        { scope: "beta", red: [], adoption_paused: false, proactive_paused: false },
+      ],
     });
     expect(logRows(s.acme)).toEqual([{ operation: "status", outcome: 200, refs: "[]" }]);
   });

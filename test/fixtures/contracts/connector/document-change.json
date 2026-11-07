@@ -1,0 +1,42 @@
+{
+  "valid": [
+    {
+      "name": "change",
+      "value": {
+        "ref": "page-0001",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "next_cursor": "cursor-2"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "empty-cursor",
+      "issue": "next_cursor",
+      "value": {
+        "ref": "page-0001",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "next_cursor": ""
+      }
+    },
+    {
+      "name": "day-as-date",
+      "issue": "edited_at",
+      "value": {
+        "ref": "page-0001",
+        "edited_at": "2026-03-12",
+        "next_cursor": "cursor-2"
+      }
+    },
+    {
+      "name": "content-in-a-change",
+      "issue": "title",
+      "value": {
+        "ref": "page-0001",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "next_cursor": "cursor-2",
+        "title": "Protokoll"
+      }
+    }
+  ]
+}

@@ -167,11 +167,11 @@ quote touches has an internal speaker, read from the stored source and never fro
 For a Graph mail, a missing `Authentication-Results` header leaves `auth` absent (`sender-no-auth`), with no fallback; Microsoft's
 documented header shows no authserv-id, so condition 5 may never hold there (feeders.md §2.2, Q3).
 
-## 5. Classification (`src/decision/policy/ruleset.ts`, `classify.ts`, ruleset `r9`)
+## 5. Classification (`src/decision/policy/ruleset.ts`, `classify.ts`, `one-off.ts`, ruleset `r11`)
 
 ### 5.1 Ruleset and scan targets
 
-`RULESET = "r9"` and `RULESET_SHA256` (SHA-256 of the canonical JSON of every pattern source and
+`RULESET = "r11"` and `RULESET_SHA256` (SHA-256 of the canonical JSON of every pattern source and
 keyword list, in code). A test recomputes the hash and fails when it differs, so any change to a
 pattern or list must bump the version (`r2` closed the separator, look-alike and compound bypasses
 found in review of `r1`; `r3` replaced single patterns by structural rules after bypasses of `r2`:
@@ -182,7 +182,10 @@ and adds the payment stems `begleich…`, `rechnung…`, `invoice…`, `zahlbar`
 digits, compound number words, more credential words, typos and the following segment; `r6` keeps the
 country code at the start of a run out of the look-alike reading; `r8` changes no finding, only makes the sentence end linear (D250); `r7` splits glued operators, reads
 weak keywords only in their own segment and starts an IBAN join only at a registry country code; `r9` decomposes before
-the look-alike table, so `ӐKIA…` and Greek `Ά` no longer pass the secret scan, and hashes the order of the steps, D231).
+the look-alike table, so `ӐKIA…` and Greek `Ά` no longer pass the secret scan, and hashes the order of the steps, D231;
+`r10` reads `external-sensitive` in S only around the quote and reads no date as a phone number, practice
+test 2, Q1 and Q2, [memory/kinds.md](memory/kinds.md); `r11` adds the mandatory exception `one-off`, §5.4,
+practice test 2, Q6, [memory/integration.md](memory/integration.md)).
 Every pattern the scans use is a table entry in the hash, including the helper patterns (marks,
 letter and space runs, token, word, digit and letter classes); only control flow is code. `classify()` is a pure function of the request, the stored
 source, `source_auth`, the scope reads of §5.4 and the config; it returns ids only. Code:
@@ -329,6 +332,7 @@ Building and checking the stream are one pass each (prefix sums for the window).
 | `unchecked-quote` | source kind `manual` (D76) |
 | `uncertain` | `quote-lost`, `speaker-suspect` (the source follow-up only, feeders.md §13.1); `scan-truncated`; `non-ascii-digits`, `mixed-script`, `combining-mark`, `foreign-letter` (§5.1); `amount-words` (§5.3a); `digit-run` (§5.3b); `attachment-unreadable` (sender external and the source has an attachment with `text_origin = 'none'`, D79); `classifier-error` (any exception thrown inside `classify()`: the proposal is stored with this outcome, `sender = 'external'`, `sender_basis = 'classifier-error'`, and the process log gets `classify-error` with the error name) |
 | `access` | the class `access` in P (§5.3): a credential keyword without a value, or an access keyword. Outward reason `review`, so the class stays on the approval channel; `approval.scopes.<s>.classes.access` is refused as `mandatory-exception-not-configurable` (D91) |
+| `one-off` | kind `rule` or `note` and a near time anchor in the skeleton of the statement (P `statement` only), stored as `one-off:<anchor>@P`: `relative-day` (heute, übermorgen, today, tonight, tomorrow), `tomorrow-de` (the adverb: `morgen` in lower case, `Morgen` only at a sentence start, never after a weekday, jeden, am, guten, der …), `week` (diese/nächste/kommende Woche, this/next/coming week, also Wochenende/weekend), `weekday` (am, diesen, nächsten, on, this, next … plus a weekday; `montags`, `every Monday` are none), `date-numeric` (`12.03.`, `12.3.2026`), `date-iso`, `date-day-month` (`12. März`, `12 March`; English `May` only capitalized), `date-month-day` (`March 12th`). Two anchors joined by a span word (`bis`, `until`, `till`, `to`, `through`, `-`, `–`, at most 6 characters before the second) are a validity, and neither counts (`vom 1.12. bis 31.12.`; `Bestellung vom 12.03.` stays one). An anchor right after a validity bound or a habit is none: `ab`, `seit`, `bis`, `from`, `until`, `till`, `since`, `starting`, `effective`, `as of`, `immer`, `stets`, `jeweils`, `jede(n)`, `always`, `usually`, `every`, with `dem`/`den`/`the`/`on`/`am` … between, in the 24 characters before it (`ONE_OFF_BOUNDARY`). Outward reason `one-off` (r11, D358) |
 | `large-subtree` | structure only (§11) |
 | `secret` | §5.2; never reaches the table (rejected) |
 
@@ -340,7 +344,7 @@ Building and checking the stream are one pass each (prefix sums for the window).
 
 In this order, without duplicates: `payment`, `external-sensitive`, `contradiction`, `review` (=
 `injection` or `access`; nothing else about the detector or the class leaves the approval channel), `unchecked-quote`,
-`uncertain`, `mode`, `daily-limit`. Pattern ids, signal ids, classes and `sender_basis` are shown
+`uncertain`, `mode`, `daily-limit`, `volume`, `quality-gate`, `quote-support`, `one-off`. Pattern ids, signal ids, classes and `sender_basis` are shown
 only on the approval channel.
 
 ## 6. Proposal path (`src/decision/policy/intake.ts`)
@@ -570,8 +574,9 @@ the person asks, you may retract an auto-adopted rule with rule_retract; you nev
 
 | Route | Shows |
 |---|---|
-| `GET /approval/exceptions?scope=` | (1) open proposals with a mandatory exception, in the order `payment`, `external-sensitive`, `injection` (with signal ids and fields), `contradiction` (with the matched rules side by side: the replaced rule and the `contra-overlap`/`contra-duplicate` matches, read again when the page is built, since `patterns` stores ids, not rules), `unchecked-quote`, `uncertain`; each with classes, pattern ids, sender and basis; (2) `secret_finding` rows: source ref, time, grant, pattern ids, with a link to the redaction of a stored source ([redaction.md](redaction.md) section 5); (3) pending agent moves with subtree size > `subtree_max_nodes` (`large-subtree`, old → new path, link to `/approval/structure`); (4) the other open proposals (`mode`, `daily-limit`, unclassified). Banner when the daily limit was reached today (time in zone). `search_log` `list_exceptions` |
+| `GET /approval/exceptions?scope=` | (1) open proposals with a mandatory exception, in the order `payment`, `external-sensitive`, `injection` (with signal ids and fields), `contradiction` (with the matched rules side by side: the replaced rule and the `contra-overlap`/`contra-duplicate` matches, read again when the page is built, since `patterns` stores ids, not rules), `unchecked-quote`, `uncertain`; each with classes, pattern ids, sender and basis; (2) `secret_finding` rows: source ref, time, grant, pattern ids, with a link to the redaction of a stored source ([redaction.md](redaction.md) section 5); (3) pending agent moves with subtree size > `subtree_max_nodes` (`large-subtree`, old → new path, link to `/approval/structure`); (4) the other open proposals (`mode`, `daily-limit`, unclassified), with one form per hold a person may confirm as a whole (`class-review:<class>`, `mode-manual`, `daily-limit`; Q9); (5) the rules adopted without a person today that still stand, each with the `revoke` form of `/approval/auto` (Q5). Banner when the daily limit was reached today (time in zone). `search_log` `list_exceptions` |
 | `GET /approval/auto?scope=&since=` | `since` = Day, default 7 days before today (zone). Auto-adopted rules newest first: statement, quote, source, mode, basis, ruleset, current state (`auto` · `retracted` · `revoked` · `superseded` · `person-reviewed`; `superseded`: a successor's confirm replaced the rule, which writes no decision on the adopted rule itself, so the state is read from its current version), and for those still `auto` a `revoke` form (reason required, `valid_until` prefilled with today) posting to `POST /v1/rules/:id/decision`; plus the retracts of the period. `search_log` `list_auto` |
+| `POST /v1/rules/bulk-decision` | Practice test 2, Q9 (D359). Approval channel, right `decide`, CSRF and origin as for a single decision, counted by `decisions_per_minute` as one request. Body (JSON or the form above): `scope`, `hold` (one of the holds above, never a mandatory exception), `rules` (1–200 `<id>@<version>`, each once, all of `scope`). One transaction: each rule must be classified at that version with outcome `review`, no mandatory exception (else `409 mandatory-exception`, invariant 12) and basis `hold` (else `409 hold-mismatch`), then goes through `decide()` as a person's confirm with reason `bulk:<hold>`, one `decision` row each; any refusal (`version-outdated`, `already-decided`, `redacted` …) rolls all back. 200 `{refs, status: "confirmed"}`, form: 303 to the exceptions page. No MCP tool |
 | `GET /approval` | as today, plus per scope its mode and the counts "exceptions" (items of sections 1–3 of the exceptions page) and "auto-adopted today" with links |
 | `GET /approval/rules/:id` | as today, plus the classification (all columns) and for every decision its origin and mode |
 
@@ -610,7 +615,7 @@ of a short PIN could be brute-forced.
 |---|---|---|
 | `src/config/approval.ts` | `ApprovalConfig`, `MODES`, `SENSITIVE_CLASSES`, `MANDATORY_EXCEPTIONS`, `effectivePolicy` | — |
 | `src/decision/policy/ruleset.ts` | `RULESET`, `RULESET_SHA256`, pattern and keyword tables, normalizer | only `src/text/skeleton.ts`, whose folding tables it re-exports and hashes (D251) |
-| `src/decision/policy/iban.ts` · `amount.ts` · `digits.ts` · `secrets.ts` | mod 97, amount parser, digit-run stream, secret scan | ruleset |
+| `src/decision/policy/iban.ts` · `amount.ts` · `digits.ts` · `secrets.ts` · `one-off.ts` | mod 97, amount parser, digit-run stream, secret scan, one-off anchor (r11) | ruleset |
 | `src/decision/policy/sender.ts` | §4 internal/external | config, ruleset |
 | `src/decision/policy/classify.ts` · `resolve.ts` | §5 (pure) · §2 | db (read), domain, search (duplicates), security (injection signals, combining marks), config |
 | `src/decision/policy/intake.ts` | §6 transaction, `classification` and `secret_finding` writer | the above, `domain/proposals.ts` (`propose`), `src/log.ts` (process log, §13) |

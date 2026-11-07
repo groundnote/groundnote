@@ -1,0 +1,169 @@
+{
+  "valid": [
+    {
+      "name": "stored-instant",
+      "shape": "stored",
+      "value": {
+        "occurred": "2026-03-12T09:00:00.000Z",
+        "precision": "instant",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "stored-day",
+      "shape": "stored",
+      "value": {
+        "occurred": "2026-03-12",
+        "precision": "day",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "stored-month",
+      "shape": "stored",
+      "value": {
+        "occurred": "2026-03",
+        "precision": "month",
+        "participants": []
+      }
+    },
+    {
+      "name": "proposed-day",
+      "shape": "proposed",
+      "value": {
+        "occurred": "2026-03-12",
+        "precision": "day",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "extracted-with-handle",
+      "shape": "extracted",
+      "value": {
+        "occurred": "2026-03-12T09:00:00.000Z",
+        "precision": "instant",
+        "participants": [
+          "new:1"
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-occurred",
+      "issue": "occurred",
+      "value": {
+        "precision": "instant",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "missing-precision",
+      "issue": "precision",
+      "value": {
+        "occurred": "2026-03-12T09:00:00.000Z",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "instant-holds-a-day",
+      "issue": "occurred",
+      "value": {
+        "occurred": "2026-03-12",
+        "precision": "instant",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "day-holds-an-instant",
+      "issue": "occurred",
+      "value": {
+        "occurred": "2026-03-12T09:00:00.000Z",
+        "precision": "day",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "day-holds-a-month",
+      "issue": "occurred",
+      "value": {
+        "occurred": "2026-03",
+        "precision": "day",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "month-holds-a-day",
+      "issue": "occurred",
+      "value": {
+        "occurred": "2026-03-12",
+        "precision": "month",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "month-thirteen",
+      "issue": "occurred",
+      "value": {
+        "occurred": "2026-13",
+        "precision": "month",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "day-not-a-calendar-day",
+      "issue": "occurred",
+      "value": {
+        "occurred": "2026-02-30",
+        "precision": "day",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    },
+    {
+      "name": "instant-with-offset",
+      "shape": "proposed",
+      "issue": "occurred",
+      "value": {
+        "occurred": "2026-03-12T09:00:00+01:00",
+        "precision": "instant",
+        "participants": [
+          "entity/acme-e0001",
+          "entity/acme-e0002"
+        ]
+      }
+    }
+  ]
+}

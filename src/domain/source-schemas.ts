@@ -39,7 +39,7 @@ export const AttachmentIn = z
     size: z.number().int().nonnegative().nullable(),
     external: SourceText().max(500).nullable(),
     text: SourceText().max(2_000_000).nullable(),
-    text_origin: z.enum(["ocr", "description"]).nullable(),
+    text_origin: z.enum(["ocr", "description", "text-layer"]).nullable(),
   })
   .strict()
   .refine((a) => (a.text === null) === (a.text_origin === null), {
@@ -102,6 +102,21 @@ const ChatSource = z
   })
   .strict();
 
+/** `notion:<page-id>`, the page id lowercase with its hyphens: one page has one source id however Notion spells it. */
+export const NotionId = z.string().regex(/^notion:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+/** A Notion page or data source row, as the ingest connector reads it (docs/memory.md §7); segments are its blocks. */
+const NotionSource = z
+  .object({
+    kind: z.literal("notion"),
+    id: NotionId,
+    title: SourceLabel().min(1).max(500),
+    occurred_at: Instant,
+    sender: SourceLabel().max(500).nullable(),
+    link: Link.nullable(),
+  })
+  .strict();
+
 /** Who the provider lists for a meeting or chat, as delivered (docs/feeders.md §6.1). */
 /** ASCII only: `toLowerCase()` would fold other letters onto a listed address, such as U+212A onto `k`. */
 export function asciiLowerCase(text: string): string {
@@ -114,7 +129,7 @@ export type Participant = z.infer<typeof Participant>;
 export const SourceRequest = z
   .object({
     scope: ScopeName,
-    source: z.discriminatedUnion("kind", [MailSource, JamieSource, ChatSource]),
+    source: z.discriminatedUnion("kind", [MailSource, JamieSource, ChatSource, NotionSource]),
     text: SourceText().min(1).max(5_000_000).optional(),
     segments: z.array(Segment).min(1).max(20_000).optional(),
     attachments: z.array(AttachmentIn).max(200),
@@ -306,7 +321,7 @@ const SourceAttachmentOut = z
     media_type: z.string(),
     size: z.number().int().nullable(),
     external: z.string().nullable(),
-    text_origin: z.enum(["ocr", "description", "none"]),
+    text_origin: z.enum(["ocr", "description", "none", "text-layer"]),
     text: z.string().nullable().optional(),
   })
   .strict();
@@ -316,7 +331,7 @@ export const SourceOut = z
   .object({
     id: z.string(),
     scope: ScopeName,
-    kind: z.enum(["mail", "jamie", "chat", "manual"]),
+    kind: z.enum(["mail", "jamie", "chat", "manual", "notion"]),
     version: z.number().int().min(1),
     latest_version: z.number().int().min(1),
     changes: z.array(z.string()).nullable(),

@@ -11,6 +11,7 @@ import { UNAUTHORIZED_REMEDY } from "../../src/http/errors.js";
 
 const TOOLS = [
   "entity_create",
+  "entity_knowledge",
   "entity_move",
   "entity_path",
   "entity_resolve",
@@ -18,6 +19,7 @@ const TOOLS = [
   "entity_update",
   "link_list",
   "link_propose",
+  "open_items",
   "open_proposals",
   "propose_rule",
   "provenance",
@@ -25,6 +27,7 @@ const TOOLS = [
   "rule_retract",
   "scopes",
   "search_rules",
+  "timeline",
 ];
 const INITIALIZE = {
   jsonrpc: "2.0",
@@ -99,7 +102,7 @@ function logRows(f: AppFixture): { channel: string; operation: string; outcome: 
 }
 
 describe("MCP server", () => {
-  it("initializes as groundnote and lists exactly the seven core and eight graph tools (15, AT4)", async () => {
+  it("initializes as groundnote and lists exactly the seven core, eight graph and three knowledge tools (18, AT4)", async () => {
     const f = await access();
     const client = await connect(f, await person(f));
     expect(client.getServerVersion()?.name).toBe("groundnote");

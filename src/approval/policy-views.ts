@@ -15,6 +15,7 @@ import type {
   ScopeCounts,
   SecretFindingView,
 } from "./policy-queries.js";
+import { BULK_DECISION_PATH, BULK_MAX_RULES, isBulkHold } from "../decision/bulk.js";
 import { sourceRef } from "../domain/ids.js";
 import { redactLink } from "./redaction-views.js";
 import type { OpenMoveRequest } from "../structure/pending.js";
@@ -43,6 +44,10 @@ const EXCEPTION_LABEL: Readonly<Record<MandatoryException, string>> = {
   uncertain: "The classification is uncertain",
   access: "Names credentials or access",
   "large-subtree": "Moves a large subtree",
+  volume: "Unusually many entries from one source",
+  "quality-gate": "The nightly quality run is red for this kind",
+  "quote-support": "The quote may not carry the statement",
+  "one-off": "Reads like an arrangement for once, not a lasting rule",
 };
 
 const STATE_LABEL: Readonly<Record<AutoState, string>> = {
@@ -159,7 +164,7 @@ function moveRequestItem(scope: string, r: OpenMoveRequest, viewer: Viewer): Htm
 
 function otherItem(p: ExceptionProposal): Html {
   const why = p.classification === null ? "unclassified" : listed(p.classification.reasons);
-  const basis = p.classification === null ? "" : html` (<code>${p.classification.basis}</code>)`;
+  const basis = p.classification === null || p.classification.reasons.includes(p.classification.basis) ? "" : html` (<code>${p.classification.basis}</code>)`;
   return html`<li><a href="${ruleHref(p.id)}">${p.statement}</a><p class="meta">Waits because: ${why}${basis}</p></li>`;
 }
 
@@ -188,13 +193,57 @@ function sourceEventItem(event: SourceEventView, zone: string): Html {
   }
 }
 
-function section(id: string, title: string, items: readonly Html[], empty: string): Html {
+function section(id: string, title: string, items: readonly Html[], empty: string, after: Html = html``): Html {
   return html`<section aria-labelledby="${id}"><h2 id="${id}">${title}</h2>${
     items.length === 0 ? html`<p class="empty">${empty}</p>` : html`<ul class="list">${items}</ul>`
-  }</section>`;
+  }${after}</section>`;
 }
 
-export function exceptionsPage(viewer: Viewer, scope: string, data: ExceptionsData): Html {
+/**
+ * Today's adoptions without a person on the exceptions page (practice test 2, Q5): a person who worked
+ * through the exceptions sees here what the policy took on its own and can revoke it in place.
+ */
+function todayItem(a: AutoAdoption, viewer: Viewer): Html {
+  return html`<li data-state="${a.state}"><a href="${ruleHref(a.id)}">${a.statement}</a>
+<p class="said" lang="">“${a.quote}”</p>
+<p class="meta">Adopted ${when(a.decidedAt, viewer.zone)}, basis <code>${a.basis}</code>.</p>
+${revokeForm(a, viewer)}</li>`;
+}
+
+function holdLabel(hold: string): string {
+  if (hold === "mode-manual") return "mode C, manual";
+  if (hold === "daily-limit") return "the daily limit";
+  return `the class ${hold.slice("class-review:".length)}, set to review`;
+}
+
+function confirmText(shown: number, held: number): string {
+  if (shown < held) return `Confirm ${String(shown)}`;
+  return shown === 1 ? "Confirm this one" : shown === 2 ? "Confirm both" : `Confirm these ${String(shown)}`;
+}
+
+/**
+ * One form per hold a person may confirm as a whole (practice test 2, Q9): every open proposal held only
+ * for that reason, never one with a mandatory exception. The route confirms all of them or none.
+ */
+function bulkForms(scope: string, others: readonly ExceptionProposal[], viewer: Viewer): Html {
+  const groups = new Map<string, ExceptionProposal[]>();
+  for (const p of others) {
+    const basis = p.classification?.basis;
+    if (basis === undefined || p.classification?.outcome !== "review" || !isBulkHold(basis)) continue;
+    groups.set(basis, [...(groups.get(basis) ?? []), p]);
+  }
+  return html`${[...groups].map(([hold, held], index) => {
+    const shown = held.slice(0, BULK_MAX_RULES);
+    const id = `bulk-${String(index)}`;
+    const first = shown.length < held.length ? ` This confirms the first ${String(shown.length)}.` : "";
+    return html`<form class="bulk" method="post" action="${BULK_DECISION_PATH}"><input type="hidden" name="scope" value="${scope}"><input type="hidden" name="hold" value="${hold}"><input type="hidden" name="csrf" value="${viewer.csrf}">
+${shown.map((p) => html`<input type="hidden" name="rule" value="${p.id}@${String(p.version)}">`)}
+<p class="meta" id="${id}">${String(held.length)} held for ${holdLabel(hold)}.${first} ${shown.length === 1 ? "Confirming accepts it as it stands." : "Confirming accepts each of them as it stands."}</p>
+<button type="submit" aria-describedby="${id}">${confirmText(shown.length, held.length)}</button></form>`;
+  })}`;
+}
+
+export function exceptionsPage(viewer: Viewer, scope: string, data: ExceptionsData, today: readonly AutoAdoption[]): Html {
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Exceptions in ${scope}` }])}
 ${limitBanner(data, viewer)}
 <div class="claim"><h1>Exceptions in ${scope}</h1>
@@ -203,19 +252,25 @@ ${section("mandatory", "Mandatory exceptions", data.mandatory.map((p) => excepti
 ${section("secrets", "Secret findings", data.secrets.map((s) => secretItem(scope, s, viewer)), "No proposal carried credentials.")}
 ${section("large-subtree", `Moves of more than ${String(data.subtreeMaxNodes)} entities`, [...data.moveRequests.map((r) => moveRequestItem(scope, r, viewer)), ...data.largeMoves.map((m) => largeMoveItem(scope, m, viewer))], "No pending move of a large subtree.")}
 ${section("source-events", "Source events", data.sourceEvents.map((e) => sourceEventItem(e, viewer.zone)), "Nothing happened to a source at its provider.")}
-${section("others", "Other open proposals", data.others.map(otherItem), "No other open proposals.")}`;
+${section("others", "Other open proposals", data.others.map(otherItem), "No other open proposals.", bulkForms(scope, data.others, viewer))}
+${section("auto-today", "Adopted without a person today", today.map((a) => todayItem(a, viewer)), "Nothing was adopted without a person today.")}`;
   return layout(`Exceptions in ${scope}`, viewer, body);
 }
 
 // ---------------------------------------------------------------- auto-adopted list
 
+/** An adoption the policy made that still stands as it made it: the one a person can revoke. */
+export function standsAuto(a: AutoAdoption): boolean {
+  return a.state === "auto" && a.current.status === "confirmed";
+}
+
 function revokeForm(a: AutoAdoption, viewer: Viewer): Html {
-  if (a.state !== "auto" || a.current.status !== "confirmed") return html``;
+  if (!standsAuto(a)) return html``;
   const id = `${a.id}-revoke`;
-  return html`<form method="post" action="/v1/rules/${encodeURIComponent(a.id)}/decision">${hidden("revoke", a.current, viewer)}
+  return html`<details class="revoke"><summary>Revoke this rule</summary><form method="post" action="/v1/rules/${encodeURIComponent(a.id)}/decision">${hidden("revoke", a.current, viewer)}
 <label for="${id}-until">No longer valid from</label><input type="date" id="${id}-until" name="valid_until" value="${viewer.today}" min="${a.current.validFrom}" required>
 <label for="${id}-reason">Why revoke it? <span class="hint">Required</span></label><textarea id="${id}-reason" name="reason" maxlength="1000" required></textarea>
-<button class="danger" type="submit">Revoke rule</button></form>`;
+<button class="danger" type="submit">Revoke rule</button></form></details>`;
 }
 
 function adoptionItem(a: AutoAdoption, viewer: Viewer): Html {

@@ -6,6 +6,7 @@ import { moveInClosure } from "../graph/closure.js";
 import { writeEntityFts } from "../graph/fts.js";
 import { entityRef, linkRef, reviewId } from "../graph/ids.js";
 import { uniqueKey } from "../graph/normalize.js";
+import { rejectedEnds, unsettledEnds } from "./policy/classify.js";
 import { adoptedVersions, aliasesOf, blockingDescendantCount, isSettled, levelOf, loadEntity, pendingVersions, type EntityRow, type EntityStatus } from "../graph/read.js";
 import type { Logger } from "../log.js";
 import { releaseChildren, type PolicyContext } from "./policy/adopt.js";
@@ -259,6 +260,14 @@ function reviewLink(db: Db, context: StructureContext, target: Extract<Target, {
   const ref = linkRef(link.id);
   if (link.origin !== "proposed" || reviewOn(db, ref) !== undefined) return fail(structureError("already-decided", { current: ref }));
   const verdict = request.verdict === "reject" ? "reject" : "confirm";
+  // A redacted link is refused as redacted by the guard of insertReview, before any question of its ends.
+  if (verdict === "confirm" && tombstoneOf(db, ref) === undefined) {
+    // A confirmed link to a rule or entity rejected later would contradict the graph: the end is decided
+    // first, and releaseLinksAt adopts the link with it (D309). Rejecting the link needs no end.
+    const ends = db.prepare("SELECT from_ref, to_ref FROM link WHERE id = ?").get(link.id) as { from_ref: string; to_ref: string };
+    const [waiting] = [...rejectedEnds(db, ends.from_ref, ends.to_ref), ...unsettledEnds(db, ends.from_ref, ends.to_ref)];
+    if (waiting !== undefined) return fail(structureError("end-unconfirmed", { current: waiting }));
+  }
   const review = insertReview(db, context, { target: ref, verdict, reason: request.reason?.trim() ?? null, newVersion: null });
   return {
     ok: true,

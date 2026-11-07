@@ -1,9 +1,11 @@
-import { DEFAULT_SUBTREE_MAX_NODES, effectivePolicy, type ApprovalConfig, type Mode, type StructureException } from "../../config/approval.js";
+import { DEFAULT_SUBTREE_MAX_NODES, effectivePolicy, type ApprovalConfig, type Mode } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
 import { dayBoundsInZone, dayInZone, todayIn } from "../../domain/time.js";
+import { RELATION_JUDGED_LINKS, type RelationJudgedLink } from "../../contracts/kinds.js";
+import { parseEndpoint } from "../../graph/ids.js";
 import { isClear, type EntityStatus } from "../../graph/read.js";
 import type { Logger } from "../../log.js";
-import { reclassify, STRUCTURE_RULESET, type StructureClassification } from "./classify.js";
+import { reclassify, STRUCTURE_RULESET, type PolicyException, type StructureClassification } from "./classify.js";
 
 /*
  * The only writer of `structure_classification` and `structure_adoption`
@@ -12,12 +14,15 @@ import { reclassify, STRUCTURE_RULESET, type StructureClassification } from "./c
  */
 
 export type StructureReason =
-  | Exclude<StructureException, "injection" | "secret">
+  | Exclude<PolicyException, "injection" | "secret">
   | "review"
+  | "relation-pending"
+  | "relation-support"
+  | "quality-gate"
   | "mode"
   | "daily-limit";
 
-const OUTWARD: Readonly<Record<StructureException, StructureReason>> = {
+const OUTWARD: Readonly<Record<PolicyException, StructureReason>> = {
   "large-subtree": "large-subtree",
   duplicate: "duplicate",
   "scope-question": "scope-question",
@@ -26,6 +31,7 @@ const OUTWARD: Readonly<Record<StructureException, StructureReason>> = {
   "reverted-before": "reverted-before",
   uncertain: "uncertain",
   contradiction: "contradiction",
+  "end-unconfirmed": "end-unconfirmed",
   injection: "review",
   secret: "review",
 };
@@ -125,6 +131,23 @@ function record(db: Db, target: string, c: StructureClassification, r: Resolutio
   );
 }
 
+/**
+ * A link of `RELATION_JUDGED_LINKS` that passed every deterministic check waits for its verdict (docs/memory.md,
+ * "Edges"): written for the page and adopted by nothing here; `LinkSettlePort` decides after the commit.
+ */
+export function holdForVerdict(db: Db, target: string, classification: StructureClassification, context: PolicyContext): StructureOutcome {
+  const { mode } = effectivePolicy({ approval: context.approval }, context.scope);
+  record(db, target, classification, { outcome: "review", reasons: ["relation-pending"], basis: "relation-wait" }, mode, context);
+  return { adoption: "review", reasons: ["relation-pending"], marking: null };
+}
+
+/** A settled link that goes to a person: `reason` is `relation-support`, `quality-gate` or the mode. */
+export function referToPerson(db: Db, target: string, classification: StructureClassification, reason: StructureReason, context: PolicyContext): void {
+  const { mode } = effectivePolicy({ approval: context.approval }, context.scope);
+  const reasons = [...new Set([reason, ...classification.exceptions.map((e) => OUTWARD[e])])];
+  record(db, target, classification, { outcome: "review", reasons, basis: `relation:${reason}` }, mode, context);
+}
+
 export function autoMarking(context: Pick<PolicyContext, "now" | "zone">): string {
   return `auto-adopted on ${dayInZone(context.now, context.zone)}`;
 }
@@ -160,6 +183,7 @@ const NOT_LATER_OR_REVIEWED = `NOT EXISTS (SELECT 1 FROM structure_classificatio
           AND NOT EXISTS (SELECT 1 FROM review r WHERE r.target = c.target)`;
 
 const PARENT_ONLY = '["parent-unconfirmed"]';
+const END_ONLY = '["end-unconfirmed"]';
 
 function entityOf(target: string): string | null {
   return /^entity\/(.+)@\d+$/.exec(target)?.[1] ?? null;
@@ -216,14 +240,19 @@ function statusOf(db: Db, id: string): EntityStatus | undefined {
   return row?.status;
 }
 
+/** Children that wait only for this entity, and links that wait only for one of their ends, this one among them. */
 function childrenWaiting(db: Db, id: string, limit: number): { target: string }[] {
   return db
     .prepare(
-      `SELECT c.target FROM entity_version v JOIN structure_classification c ON c.target = 'entity/' || v.id || '@' || v.version
-        WHERE v.parent_id = ? AND c.exceptions = '${PARENT_ONLY}' AND ${NOT_LATER_OR_REVIEWED}
-        ORDER BY c.id LIMIT ?`,
+      `SELECT target FROM (
+         SELECT c.id, c.target FROM entity_version v JOIN structure_classification c ON c.target = 'entity/' || v.id || '@' || v.version
+          WHERE v.parent_id = @id AND c.exceptions = '${PARENT_ONLY}' AND ${NOT_LATER_OR_REVIEWED}
+         UNION ALL
+         SELECT c.id, c.target FROM link l JOIN structure_classification c ON c.target = 'link/' || l.id
+          WHERE 'entity/' || @id IN (l.from_ref, l.to_ref) AND l.valid_to IS NULL AND c.exceptions = '${END_ONLY}' AND ${NOT_LATER_OR_REVIEWED})
+        ORDER BY id LIMIT @limit`,
     )
-    .all(id, limit) as { target: string }[];
+    .all({ id, limit }) as { target: string }[];
 }
 
 /** This entity's state changed in a way that may clear the way for its children: they get their turn when there is room (§6). */
@@ -285,4 +314,81 @@ export function releaseChildren(db: Db, context: PolicyContext, id: string): voi
   releaseCleared(db, room, mode, context);
   // This decision is what reached the limit, with children left: once a day, like a write over the limit.
   if (left > 0 && room.left <= 0 && db.prepare("SELECT 1 AS hit FROM structure_release LIMIT 1").get() !== undefined) logLimit(db, context, count + left, "scope");
+}
+
+/** An open item nobody decided: its latest classification goes with the copy, so its flags and its wait stay. */
+function copyClassification(db: Db, from: string, to: string): void {
+  db.prepare(
+    `INSERT INTO structure_classification (target, ruleset, mode, exceptions, detector, outcome, reasons, basis, classified_at)
+     SELECT ?, ruleset, mode, exceptions, detector, outcome, reasons, basis, classified_at FROM structure_classification WHERE target = ? ORDER BY id DESC LIMIT 1`,
+  ).run(to, from);
+}
+
+/** Merge and split: the policy's adoption of `from`, written again for its copy `to` (a standing moves, never rises). */
+export function copyAdoption(db: Db, from: string, to: string): void {
+  const adoption = db
+    .prepare(
+      `SELECT c.ruleset, c.mode, c.exceptions, c.detector, c.outcome, c.reasons, c.basis, c.classified_at, a.mode AS adopted_mode, a.decided_by, a.decided_at
+         FROM structure_adoption a JOIN structure_classification c ON c.id = a.classification_id WHERE a.target = ?`,
+    )
+    .get(from) as Record<string, string> | undefined;
+  if (adoption === undefined) {
+    copyClassification(db, from, to);
+    return;
+  }
+  const classified = db
+    .prepare(
+      `INSERT INTO structure_classification (target, ruleset, mode, exceptions, detector, outcome, reasons, basis, classified_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(to, adoption.ruleset, adoption.mode, adoption.exceptions, adoption.detector, adoption.outcome, adoption.reasons, adoption.basis, adoption.classified_at);
+  db.prepare("INSERT INTO structure_adoption (target, classification_id, mode, decided_by, decided_at) VALUES (?, ?, ?, ?, ?)").run(
+    to,
+    Number(classified.lastInsertRowid),
+    adoption.adopted_mode,
+    adoption.decided_by,
+    adoption.decided_at,
+  );
+}
+
+/**
+ * A rule a person confirmed: the links that waited only for it get their turn, as far as the day's limit has room
+ * (docs/memory.md, "Edges"; D309). An entity end goes through `releaseChildren`. A rejected or open rule releases
+ * nothing: its links still wait for a person.
+ */
+export function releaseLinksAt(db: Db, context: PolicyContext, ref: string): void {
+  const end = parseEndpoint(ref);
+  if (end?.kind !== "rule") return;
+  const row = db.prepare("SELECT status FROM current_version WHERE rule_id = ?").get(end.id) as { status: string } | undefined;
+  if (row?.status !== "confirmed") return;
+  const { mode } = effectivePolicy({ approval: context.approval }, context.scope);
+  if (mode === "manual") return;
+  const count = adoptedToday(db, context);
+  const left = limitOf(context) - count;
+  const room = { left, judgements: left, grants: adoptedByGrant(db, context) };
+  const waiting = db
+    .prepare(
+      `SELECT c.target, l.id, l.type FROM link l JOIN structure_classification c ON c.target = 'link/' || l.id
+        WHERE @ref IN (l.from_ref, l.to_ref) AND l.valid_to IS NULL AND c.exceptions = '${END_ONLY}' AND ${NOT_LATER_OR_REVIEWED} ORDER BY c.id`,
+    )
+    .all({ ref }) as { target: string; id: string; type: string }[];
+  for (const { target, id, type } of waiting) {
+    // A link whose relation a judge reads is not adopted here: once every check passes, it waits for its verdict.
+    if (isRelationJudged(type) && reclassify(db, target, context.approval?.subtree_max_nodes ?? DEFAULT_SUBTREE_MAX_NODES)?.exceptions.length === 0) {
+      holdLink(db, id, context.now);
+      continue;
+    }
+    if (room.left <= 0 || room.judgements <= 0) break;
+    retry(db, target, room, mode, context);
+  }
+}
+
+export function isRelationJudged(type: string): type is RelationJudgedLink {
+  return (RELATION_JUDGED_LINKS as readonly string[]).includes(type);
+}
+
+/** The link waits for its verdict (`relation.ts`); a hold that exists already stays as it is. */
+export function holdLink(db: Db, linkId: string, now: Date): void {
+  const at = now.toISOString();
+  db.prepare("INSERT OR IGNORE INTO relation_hold (link_id, held_at, clock_from, settled_at, outcome) VALUES (?, ?, ?, NULL, NULL)").run(linkId, at, at);
 }

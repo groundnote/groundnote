@@ -29,6 +29,7 @@ import {
   SOURCE_ID,
   type Refresher,
 } from "./refresh-fixture.js";
+import { DECIDE_STRUCTURE } from "../../memory/identity/support.js";
 
 const fixtures: AppFixture[] = [];
 const clients: Client[] = [];
@@ -82,7 +83,7 @@ describe("§13.1 step 0: terminal", () => {
       r.person(id, "reject", 1);
     } else {
       r.person(id, "confirm", 1);
-      const result = decide(r.db, id, { decision: "revoke", version: 2, valid_until: "2026-04-01", reason: "gilt nicht mehr" }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical });
+      const result = decide(r.db, id, { decision: "revoke", version: 2, valid_until: "2026-04-01", reason: "gilt nicht mehr" }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE });
       expect(result.ok).toBe(true);
     }
     const before = r.versions(id);
@@ -246,7 +247,7 @@ describe("a proposed link after a feeder's correction, on the approval page", ()
     f.person(ANNA.address, ["acme"], ["read", "decide"]);
     const jwt = await f.sign({ email: ANNA.address }, { aud: AUD.approval });
     const db = f.stores.scopes.open("acme");
-    const context = { feeder: FEEDER, now: NOW, search: SETTINGS, approval: undefined, log: jsonLogger(() => undefined, () => NOW) };
+    const context = { feeder: FEEDER, now: NOW, search: SETTINGS, approval: undefined, release: undefined, log: jsonLogger(() => undefined, () => NOW) };
     expect(storeAndRefresh(db, jamieSource(meeting(BOB.name)), context).ok).toBe(true);
     const { token } = serviceBearer(f);
     const proposed = await postProposal(f, token, proposalBody({ speaker: BOB.name, source: { kind: "jamie", id: SOURCE_ID, quote: QUOTE, timestamp_s: 120, link: null } }));
@@ -359,7 +360,7 @@ describe("§13.1 step 3a: adopted", () => {
 
   it("a person who reviewed it since makes it 3c: no evaluation", () => {
     const { r, id } = adoptedRule();
-    const result = decide(r.db, id, { decision: "review", version: 2 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical });
+    const result = decide(r.db, id, { decision: "review", version: 2 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE });
     expect(result.ok).toBe(true);
     r.config.current = approval("manual");
     expect(actions(r, jamieSource(meeting(ANNA.name), [ANNA, BOB], "Weekly 2"))[0]?.action).toBe("none");
@@ -376,7 +377,7 @@ describe("§13.1 step 3b: an open proposal", () => {
     ]);
     expect(r.versions(id).slice(-2)).toMatchObject([
       { version: 2, status: "proposed", reason: "source-refresh:speaker", speaker: ANNA.name },
-      { version: 3, status: "confirmed", changed_by: "policy@r9" },
+      { version: 3, status: "confirmed", changed_by: "policy@r11" },
     ]);
     expect(lastClassification(r, id)).toMatchObject({ version: 2, outcome: "auto", sender_basis: "sender-jamie-internal" });
     expect(r.db.prepare("SELECT version, new_version, origin, mode FROM decision WHERE rule_id = ?").all(id)).toEqual([{ version: 2, new_version: 3, origin: "auto", mode: "autonomous" }]);

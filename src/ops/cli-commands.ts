@@ -169,6 +169,9 @@ function doctorRemote(io: CommandIo, ops: () => OpsCall): DoctorRemote {
   return {
     opsStatus: () => callOps(ops, "opsStatus"),
     feedersStatus: () => callOps(ops, "feedersStatus"),
+    extractionStatus: (scope) => callOps(ops, "extractionStatus", { params: { scope } }),
+    evalStatus: () => callOps(ops, "evalStatus"),
+    notionVerification: () => callOps(ops, "notionVerification"),
     health: async (credential) => (await callApi(io, credential, "health")).body,
     apiStatus: async (credential) => (await callApi(io, credential, "status")).body,
   };

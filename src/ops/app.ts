@@ -19,9 +19,11 @@ import type { VerifyReport } from "../backup/verify.js";
 import { keyIdOf } from "../keys/age.js";
 import { INSTANCE_KEY, type KeyDirectory } from "../keys/directory.js";
 import type { Logger } from "../log.js";
+import { BackfillAnswer, ExtractionStatus } from "../extraction/ops-schemas.js";
+import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer } from "./cli-eval.js";
 import { redactionFacts } from "../redaction/residue.js";
 import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
-import { RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
+import { NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
 import { spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
 import type { VectorIndexer } from "../search/semantic/indexer.js";
 
@@ -37,8 +39,22 @@ export interface VectorIndexOps {
 
 /** The feeder worker as the ops routes see it (docs/feeders.md §16.1). */
 export interface FeederOps {
-  status(): FeedersStatus;
+  /** The phase 1 feeders; `/ops/feeders` adds the memory runners from {@link MemoryOps.runners}. */
+  status(): Omit<FeedersStatus, "runners">;
   refresh(scope: string, sourceId: string): Promise<{ kind: "not-found" } | { kind: "not-refreshable" } | { kind: "answer"; answer: RefreshAnswer }>;
+}
+
+/** The memory phase over the ops socket (docs/memory/extraction.md, docs/memory/quality.md); built by `src/memory/ops.ts`. */
+export interface MemoryOps {
+  extractionStatus(scope: string): ExtractionStatus;
+  extractionBackfill(scope: string): BackfillAnswer;
+  /** null when the service has no `GROUNDNOTE_EVAL_DIR`; a request never names a directory. */
+  evalRun(scope: string | undefined): Promise<EvalRunAnswer | null>;
+  evalStatus(): EvalStatusAnswer;
+  evalCheck(scope: string, fingerprint: string): EvalCheckAnswer;
+  /** `status()` of every memory runner, for `/ops/feeders` and `doctor`. */
+  runners(): FeedersStatus["runners"];
+  notionVerification(): NotionVerification;
 }
 
 export interface OpsDeps {
@@ -73,6 +89,7 @@ export interface OpsDeps {
   /** `GROUNDNOTE_KEY_DIR`, read only: the CLI writes the identity files (docs/redaction.md section 9). */
   keyDir: KeyDirectory;
   feeders: FeederOps;
+  memory: MemoryOps;
 }
 
 
@@ -81,7 +98,7 @@ const Reseeded = z.object({ scope: ScopeName }).strict();
 
 const Scopes = z.array(ScopeName).min(1);
 const Label = z.string().min(1).max(200).optional();
-const ServiceRights = z.array(z.enum(["read", "propose"])).min(1);
+const ServiceRights = z.array(z.enum(["read", "propose", "extract", "handoff"])).min(1);
 
 const CreateScope = z.object({ name: ScopeName }).strict();
 const VerifyBackup = z.object({ scope: ScopeName.optional() }).strict();
@@ -500,7 +517,9 @@ function registerVectorIndex(app: Hono, deps: OpsDeps): void {
 
 /** `POST /ops/sources/:scope/:id/refresh`, `GET /ops/feeders`. The log `source-refresh` is written by the store itself. */
 function registerFeeders(app: Hono, deps: OpsDeps): void {
-  app.get("/ops/feeders", (c) => c.json(deps.feeders.status(), 200));
+  registerMemoryOps(app, deps);
+
+  app.get("/ops/feeders", (c) => c.json({ ...deps.feeders.status(), runners: deps.memory.runners() }, 200));
 
   app.post("/ops/sources/:scope/:id/refresh", async (c) => {
     const scope = ScopeName.safeParse(c.req.param("scope"));
@@ -514,6 +533,50 @@ function registerFeeders(app: Hono, deps: OpsDeps): void {
       if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
       throw error;
     }
+  });
+}
+
+const EvalRunBody = z.object({ scope: ScopeName.optional() }).strict();
+const EvalCheckBody = z.object({ scope: ScopeName, fingerprint: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+
+function registerMemoryOps(app: Hono, deps: OpsDeps): void {
+  const scopeOf = (raw: string): string | null => {
+    const scope = ScopeName.safeParse(raw);
+    return scope.success && deps.scopes.exists(scope.data) ? scope.data : null;
+  };
+  app.get("/ops/extraction/:scope", (c) => {
+    const scope = scopeOf(c.req.param("scope"));
+    if (scope === null) return fail(400, "scope-unknown");
+    return c.json(ExtractionStatus.parse(deps.memory.extractionStatus(scope)), 200);
+  });
+  app.post("/ops/extraction/:scope/backfill", (c) => {
+    const scope = scopeOf(c.req.param("scope"));
+    if (scope === null) return fail(400, "scope-unknown");
+    const answer = BackfillAnswer.parse(deps.memory.extractionBackfill(scope));
+    deps.log.info("extraction-backfill", { scope, created: answer.created });
+    return c.json(answer, 200);
+  });
+  app.post("/ops/eval/run", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? EvalRunBody.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const named = parsed.data.scope;
+    if (named !== undefined && !deps.scopes.exists(named)) return fail(400, "scope-unknown");
+    return exclusive(deps.lock, "eval", async () => {
+      const answer = await deps.memory.evalRun(named);
+      if (answer === null) return fail(409, "eval-dir-unset", { message: "set GROUNDNOTE_EVAL_DIR for the service" });
+      for (const s of answer.scopes) deps.log[s.outcome === "green" ? "info" : "warn"]("quality-run", { scope: s.scope, outcome: s.outcome, cases: s.cases });
+      return c.json(EvalRunAnswer.parse(answer), 200);
+    });
+  });
+  app.get("/ops/notion/verification", (c) => c.json(NotionVerification.parse(deps.memory.notionVerification()), 200));
+  app.get("/ops/eval/status", (c) => c.json(EvalStatusAnswer.parse(deps.memory.evalStatus()), 200));
+  app.post("/ops/eval/check", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? EvalCheckBody.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    if (!deps.scopes.exists(parsed.data.scope)) return fail(400, "scope-unknown");
+    return c.json(EvalCheckAnswer.parse(deps.memory.evalCheck(parsed.data.scope, parsed.data.fingerprint)), 200);
   });
 }
 

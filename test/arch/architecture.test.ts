@@ -187,7 +187,11 @@ describe("architecture", () => {
 
   it("AT2: src/decision/** outside policy/ is imported only by the decision route and src/approval/**", () => {
     const importers = files.filter((file) => !isDecision(file) && (graph.get(file) ?? []).some(isPersonPath));
-    expect(importers.filter((file) => file !== "src/http/routes/decision.ts" && !isApproval(file))).toEqual([]);
+    // docs/memory.md §3: a state changes only on the decision path, through EntryStatePort. Its writer
+    // changes only the owner fields of `details` and writes no decision, so it confirms nothing
+    // (test/memory/kinds/state-port.test.ts).
+    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts"]);
+    expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file))).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
   });
 
@@ -199,11 +203,21 @@ describe("architecture", () => {
       "src/feeders/ingest.ts",
       "src/mcp/tools/propose-rule.ts",
       "src/mcp/tools/rule-retract.ts",
+      // docs/memory.md §12: ProposalPort is the proposal surface of extraction and agents, and the
+      // judge's window passes the same secret scan before any text leaves the server.
+      "src/domain/kinds/proposal-port.ts",
+      "src/domain/kinds/support-window.ts",
+      // Package 7: the composition root builds the proposal port with its intake context and the ruleset.
+      "src/memory/runtime.ts",
     ]);
     const importers = files.filter((file) => !isPolicy(file) && (graph.get(file) ?? []).some(isPolicy));
     // Structure's classifier reuses the pure secret scan only (AT1c).
     expect(importers.filter((file) => !allowed.has(file) && !isApproval(file) && !isStructurePolicy(file))).toEqual([]);
-    expect(importers).toEqual(expect.arrayContaining(["src/http/routes/proposals.ts", "src/http/routes/sources.ts", "src/mcp/tools/propose-rule.ts"]));
+    expect(importers).toEqual(expect.arrayContaining(["src/http/routes/sources.ts", "src/domain/kinds/proposal-port.ts"]));
+    // Package 7: both agent surfaces reach intake through the proposal port, which adds the hold of quote support.
+    for (const surface of ["src/http/routes/proposals.ts", "src/mcp/tools/propose-rule.ts"]) {
+      expect(graph.get(surface) ?? [], surface).toContain("src/domain/kinds/proposal-port.ts");
+    }
     for (const surface of ["src/http/routes/sources.ts", "src/feeders/ingest.ts"]) {
       expect((graph.get(surface) ?? []).filter(isPolicy), surface).toEqual(files.includes(surface) ? ["src/decision/policy/source-refresh.ts"] : []);
     }
@@ -238,6 +252,12 @@ describe("architecture", () => {
       "src/http/routes/entities.ts",
       "src/http/routes/links.ts",
       "src/http/routes/structure.ts",
+      // Package identity: IdentityPort.ensure creates entities through the intake (D302), and a confirmed
+      // rule releases the links that waited for it (D309).
+      "src/identity/service.ts",
+      "src/decision/decide.ts",
+      // Package 7: the composition root binds releaseLinksAt for adoptions without a person and runs askHeld.
+      "src/memory/runtime.ts",
     ]);
     const importers = files.filter((file) => !isStructure(file) && (graph.get(file) ?? []).some(isStructurePolicy));
     expect(importers.filter((file) => !allowed.has(file) && !isApproval(file))).toEqual([]);
@@ -297,7 +317,8 @@ describe("architecture", () => {
     const adopt = "src/decision/policy/adopt.ts";
     const retract = "src/decision/policy/retract.ts";
     const refresh = "src/decision/policy/source-refresh.ts";
-    const versionAllowed = new Set(["src/domain/proposals.ts", "src/decision/decide.ts", adopt, retract, refresh]);
+    // 0012 rebuilds the table to widen `kind`, copying every row as it is.
+    const versionAllowed = new Set(["src/domain/proposals.ts", "src/decision/decide.ts", adopt, retract, refresh, "src/db/migrations/scope/0012-kinds.ts"]);
     const versionWriters = filesContaining(writerOf("rule_version"));
     expect(versionWriters.filter((file) => !versionAllowed.has(file))).toEqual([]);
     expect(versionWriters).toEqual(expect.arrayContaining(["src/domain/proposals.ts", "src/decision/decide.ts", adopt]));
@@ -436,7 +457,7 @@ describe("architecture", () => {
     const reached = [...closure(staticGraph, cliRoots)];
     expect(reached.filter(inDir("src/feeders")).sort()).toEqual(["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"]);
     const parsers = [...closure(staticGraph, ["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"])].filter((file) => !file.startsWith("src/feeders/"));
-    const schemaModules = /^src\/(?:config\/(?:approval|errors|feeders|file|lexical)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
+    const schemaModules = /^src\/(?:config\/(?:approval|errors|feeders|file|lexical|memory\/\w+)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
     expect(parsers.filter((file) => !schemaModules.test(file))).toEqual([]);
     expect(CLI_ROUTES.feedersStatus).toEqual({ method: "GET", path: "/ops/feeders", channel: "ops" });
     expect(CLI_ROUTES.sourceRefresh).toEqual({ method: "POST", path: "/ops/sources/:scope/:id/refresh", channel: "ops" });
@@ -455,21 +476,24 @@ describe("architecture", () => {
       target === "src/config/approval.ts" ||
       target === "src/db/connection.ts" ||
       inDir("src/domain")(target) ||
+      // The contracts of phase 2 are leaves: limits and port types, no behaviour (docs/memory.md §12).
+      inDir("src/contracts")(target) ||
       target === "src/search/duplicates.ts" ||
       target === "src/security/injection-signals.ts" ||
       target === "src/security/combining.ts" ||
-      [policy("ruleset"), policy("iban"), policy("amount"), policy("digits"), policy("sender")].includes(target);
+      [policy("ruleset"), policy("iban"), policy("amount"), policy("digits"), policy("sender"), policy("one-off")].includes(target);
     const cut: Record<string, (target: string) => boolean> = {
       "src/text/skeleton.ts": only(),
       [policy("ruleset")]: only("src/text/skeleton.ts"),
       [policy("iban")]: only(policy("ruleset")),
       [policy("amount")]: only(policy("ruleset")),
       [policy("digits")]: only(policy("ruleset")),
+      [policy("one-off")]: only(policy("ruleset")),
       [policy("secrets")]: only(policy("ruleset")),
       [policy("sender")]: only("src/config/approval.ts", policy("ruleset")),
       [policy("classify")]: classifyMay,
       [policy("resolve")]: only("src/config/approval.ts", "src/domain/proposals.ts", policy("classify")),
-      [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/search/lexical/options.ts"),
+      [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/domain/release-links.ts", "src/search/lexical/options.ts"),
       [policy("intake")]: (target: string): boolean =>
         classifyMay(target) ||
         target === "src/log.ts" ||

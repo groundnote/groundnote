@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Db } from "../../../src/db/connection.js";
 import { normalize } from "../../../src/search/semantic/embedder.js";
 import { MODELS, type ModelSpec } from "../../../src/search/semantic/models.js";
-import { embeddingText, textSha256 } from "../../../src/search/semantic/text.js";
+import { embeddingText, textSha256, type EmbeddingSource } from "../../../src/search/semantic/text.js";
 import {
   decodeVector,
   deleteRuleVectors,
@@ -43,11 +43,7 @@ function scope(n: number): { stores: Stores; db: Db } {
 }
 
 function textOf(db: Db, seq: number): string {
-  const row = db.prepare("SELECT c.statement, c.keywords, c.relations FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE r.seq = ?").get(seq) as {
-    statement: string;
-    keywords: string;
-    relations: string;
-  };
+  const row = db.prepare("SELECT c.statement, c.keywords, c.relations, c.reading, c.source_id, c.said_at FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE r.seq = ?").get(seq) as EmbeddingSource;
   return embeddingText(row);
 }
 

@@ -1,4 +1,5 @@
-import type { Bundle, CompactBundle, CompactGroup, CompactSearchResponse, RelatedEntry, SearchResponse } from "./schemas.js";
+import { buildWhy } from "./line.js";
+import type { Bundle, CompactBundle, CompactGroup, CompactSearchResponse, FullSearchAnswer, RelatedEntry, SearchResponse } from "./schemas.js";
 
 /**
  * Upper bound for a compact `search_rules` answer, in characters of the larger of its model text
@@ -85,6 +86,9 @@ function compactBundle(bundle: Bundle, related: Map<string, RelatedEntry>, first
         ...(head.source.redacted === undefined ? {} : { redacted: head.source.redacted }),
       },
       coverage: head.coverage,
+      ...(head.evidence.sources > 1 ? { evidence: head.evidence } : {}),
+      why_found: buildWhy(head.found_via, null),
+      ...(head.weak === true ? { weak: true as const } : {}),
     },
     groups,
     line: bundle.line,
@@ -108,6 +112,9 @@ function compactOf(full: SearchResponse, keep: number, first: FirstCut = WHOLE):
       ? null
       : { omitted, ...(omittedRefs === 0 ? {} : { omitted_refs: omittedRefs }), ...(quoteCut ? { quote_cut: true as const } : {}) };
   return {
+    coverage: full.coverage,
+    not_connected: full.not_connected,
+    live: full.live,
     search_id: full.search_id,
     scopes: full.scopes,
     stages: full.stages,
@@ -119,9 +126,9 @@ function compactOf(full: SearchResponse, keep: number, first: FirstCut = WHOLE):
   };
 }
 
-interface Fitted {
+interface Fitted<T> {
   x: number;
-  value: CompactSearchResponse;
+  value: T;
   fits: boolean;
 }
 
@@ -129,9 +136,9 @@ interface Fitted {
  * The largest `x` in `[lo, hi]` whose answer fits, by binary search over a size that grows with
  * `x`; `lo` with `fits: false` when none does. About log2(hi − lo) + 1 renders, never one per step.
  */
-function largestFitting(lo: number, hi: number, render: (x: number) => CompactSearchResponse, fits: (value: CompactSearchResponse) => boolean): Fitted {
-  let best: Fitted | null = null;
-  let worst: Fitted | null = null;
+function largestFitting<T>(lo: number, hi: number, render: (x: number) => T, fits: (value: T) => boolean): Fitted<T> {
+  let best: Fitted<T> | null = null;
+  let worst: Fitted<T> | null = null;
   let low = lo;
   let high = hi;
   while (low <= high) {
@@ -146,6 +153,18 @@ function largestFitting(lo: number, hi: number, render: (x: number) => CompactSe
     }
   }
   return best ?? worst ?? { x: lo, value: render(lo), fits: false };
+}
+
+/**
+ * The full answer within `maxChars`: whole bundles are dropped from the end and counted in
+ * `truncated.omitted`. A first bundle over the cap alone leaves none; `read_rule` reads it.
+ */
+export function cappedFull(full: SearchResponse, size: (value: FullSearchAnswer) => number, maxChars: number = SEARCH_COMPACT_MAX_CHARS): FullSearchAnswer {
+  const render = (keep: number): FullSearchAnswer => ({ ...full, bundles: full.bundles.slice(0, keep), truncated: keep === full.bundles.length ? null : { omitted: full.bundles.length - keep } });
+  const fits = (value: FullSearchAnswer): boolean => size(value) <= maxChars;
+  if (fits(render(full.bundles.length))) return render(full.bundles.length);
+  const fitted = largestFitting(1, full.bundles.length, render, fits);
+  return fitted.fits ? fitted.value : render(0);
 }
 
 /**

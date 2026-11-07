@@ -33,6 +33,7 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   duplicate: "Might be a duplicate",
   "scope-question": "Decides what this scope is about",
   "parent-unconfirmed": "Its parent is not confirmed yet",
+  "end-unconfirmed": "One end is not confirmed yet",
   "earlier-pending": "An earlier change still waits",
   "reverted-before": "You reverted this before",
   uncertain: "The assistant is unsure",
@@ -167,6 +168,27 @@ function end(label: string, e: LinkEnd): Html {
   return html`<dt>${label}</dt><dd><span class="meta">${END_KIND[e.kind]}:</span> ${e.kind === "entity" ? path(e.text.split(" › ")) : html`<span lang="">${e.text}</span>`}</dd>`;
 }
 
+/** A waiting end as a link to where a person decides it; `own` is the rule whose page this is. */
+function waitingEnd(e: LinkEnd, own: string | undefined): Html {
+  const id = e.ref.replace(/^[a-z]+\//, "").replace(/@\d+$/, "");
+  if (e.ref.startsWith("rule/")) return id === own ? html`<a href="#decide">this rule</a>` : html`<a href="/approval/rules/${encodeURIComponent(id)}">the rule “<span lang="">${e.text}</span>”</a>`;
+  const scope = scopeOfEntityId(id);
+  const name = e.text.split(" › ").at(-1) ?? e.text;
+  return scope === null ? html`<span lang="">${name}</span>` : html`<a href="${structureHref(scope, id)}" lang="">${name}</a>`;
+}
+
+/**
+ * The confirm form, or while an end is undecided the note that the link follows it: deciding the rule or
+ * entity decides the link with it (`end-unconfirmed`, D309), so the note names every waiting end and links
+ * to where it is decided. Rejecting the link stays possible.
+ */
+function confirmLink(l: PendingLink, form: Html, own?: string): Html {
+  const waiting = [l.from, l.to].filter((e) => l.unsettledEnds.includes(e.ref));
+  if (waiting.length === 0) return form;
+  const [first, second] = waiting.map((e) => waitingEnd(e, own));
+  return html`<p class="meta" role="note">Decide ${first}${second === undefined ? "" : html` and ${second}`} first. This link follows ${second === undefined ? "it" : "them"}.</p>`;
+}
+
 function linkItem(l: PendingLink, viewer: Viewer): Html {
   const target = `link/${l.id}`;
   return html`<article class="change" id="${l.id}" aria-labelledby="h-${l.id}">
@@ -180,8 +202,8 @@ ${l.evidence === null ? "" : html`<dt>Evidence</dt><dd lang="">${l.evidence}</dd
 <dt>Proposed</dt><dd>for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}</dd></dl>
 ${injectionNotice("text the assistant wrote", [l.reason, l.evidence ?? "", l.from.text, l.to.text])}</div>
 <div class="decide">
-<form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "confirm" })}
-<button type="submit">Confirm link</button></form>
+${confirmLink(l, html`<form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "confirm" })}
+<button type="submit">Confirm link</button></form>`)}
 <form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "reject" })}
 <label for="j-${l.id}">Why reject it? <span class="hint">Required</span></label><textarea id="j-${l.id}" name="reason" maxlength="1000" required></textarea>
 <button class="danger" type="submit">Reject link</button></form>
@@ -209,7 +231,7 @@ ${links.length === 0 ? html`<p class="meta">No proposed links are waiting.</p>` 
     return html`<li id="${l.id}"><p>${end.kind === "entity" ? path(end.text.split(" › ")) : html`<span lang="">${end.text}</span>`}</p>
 <p class="meta">Confidence ${Math.round(l.confidence * 100)} %, proposed for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}. Reason given: <span lang="">${l.reason}</span></p>
 ${injectionNotice("text the assistant wrote", [l.reason, l.evidence ?? "", end.text])}
-<form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "confirm", next })}<button type="submit">Confirm link</button></form>
+${confirmLink(l, html`<form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "confirm", next })}<button type="submit">Confirm link</button></form>`, ruleId)}
 <form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "reject", next })}
 <label for="j-${l.id}">Why reject it? <span class="hint">Required</span></label><textarea id="j-${l.id}" name="reason" maxlength="1000" required></textarea>
 <button class="danger" type="submit">Reject link</button></form></li>`;

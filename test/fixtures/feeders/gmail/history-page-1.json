@@ -1,0 +1,8 @@
+{
+  "history": [
+    { "id": "1002", "messages": [{ "id": "18f0a1b2c3d4e5f6", "threadId": "18f0a1b2c3d4e5f6" }], "messagesAdded": [{ "message": { "id": "18f0a1b2c3d4e5f6", "threadId": "18f0a1b2c3d4e5f6", "labelIds": ["UNREAD", "INBOX", "CATEGORY_PERSONAL"] } }] },
+    { "id": "1003", "messages": [{ "id": "18f0a1b2c3d4e5f7", "threadId": "18f0a1b2c3d4e5f7" }], "messagesAdded": [{ "message": { "id": "18f0a1b2c3d4e5f7", "threadId": "18f0a1b2c3d4e5f7", "labelIds": ["DRAFT"] } }] }
+  ],
+  "nextPageToken": "page-2",
+  "historyId": "1010"
+}

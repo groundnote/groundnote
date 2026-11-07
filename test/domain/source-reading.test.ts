@@ -470,7 +470,7 @@ describe("one budget per probe", () => {
     publicUrl: "https://notes.example.org",
     search: SEARCH,
     approval: undefined,
-    log: silentLog,
+    release: undefined, log: silentLog,
   } as const;
   const proposal = (quote: string): ProposalInput =>
     ProposalRequest.parse({ scope: "acme", kind: "rule", statement: "Die Lieferzeit vorher abfragen.", source: { kind: "chat", id: CHAT, quote, link: null }, speaker: null, relations: [], keywords: [], valid_from: "2026-03-12", supersedes: null });
@@ -506,8 +506,8 @@ describe("one budget per probe", () => {
 
 describe("a new version of a chat day", () => {
   const SAID = "die Lieferzeit der schwarzen Haken wird vor der Bestellung abgefragt";
-  const context = { feeder: OWN.feeder, now: NOW, search: SEARCH, approval: undefined, log: silentLog };
-  const intakeContext = { channel: "api", grantId: OWN.feeder, rights: ["read", "propose"], now: NOW, publicUrl: "https://notes.example.org", search: SEARCH, approval: undefined, log: silentLog } as const;
+  const context = { feeder: OWN.feeder, now: NOW, search: SEARCH, approval: undefined, release: undefined, log: silentLog };
+  const intakeContext = { channel: "api", grantId: OWN.feeder, rights: ["read", "propose"], now: NOW, publicUrl: "https://notes.example.org", search: SEARCH, approval: undefined, release: undefined, log: silentLog } as const;
   const proposal = (quote: string): ProposalInput =>
     ProposalRequest.parse({ scope: "acme", kind: "rule", statement: "Die Lieferzeit vorher abfragen.", source: { kind: "chat", id: CHAT, quote, link: null }, speaker: null, relations: [], keywords: [], valid_from: "2026-03-12", supersedes: null });
   const actions = (request: SourceRequest): string[] => {
@@ -544,8 +544,8 @@ describe("a new version of a chat day", () => {
 
 describe("a mail with many rules, on a new version", () => {
   const SAID = "die Lieferzeit der schwarzen Haken wird vor der Bestellung abgefragt";
-  const context = { feeder: OWN.feeder, now: NOW, search: SEARCH, approval: undefined, log: silentLog };
-  const intakeContext = { channel: "api", grantId: OWN.feeder, rights: ["read", "propose"], now: NOW, publicUrl: "https://notes.example.org", search: SEARCH, approval: undefined, log: silentLog } as const;
+  const context = { feeder: OWN.feeder, now: NOW, search: SEARCH, approval: undefined, release: undefined, log: silentLog };
+  const intakeContext = { channel: "api", grantId: OWN.feeder, rights: ["read", "propose"], now: NOW, publicUrl: "https://notes.example.org", search: SEARCH, approval: undefined, release: undefined, log: silentLog } as const;
   const LONG = `${"Ein langer Text, damit das Normalisieren auffällt. ".repeat(40)}${SAID}.`;
 
   const normalizations = (rules: number, id: string): number => {

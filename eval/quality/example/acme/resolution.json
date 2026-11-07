@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "gq-example-resolution-anna-mail",
+      "person": "anna",
+      "sightings": [
+        {
+          "kind": "email",
+          "system": null,
+          "value": "anna@example.org",
+          "display_name": "Anna Beispiel",
+          "authenticated": true,
+          "role_address": false,
+          "evidence": "source/mail:<m1@example.org> From"
+        }
+      ],
+      "entity": "entity/acme-e0001",
+      "deterministic": true
+    }
+  ]
+}

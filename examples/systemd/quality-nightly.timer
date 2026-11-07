@@ -1,0 +1,14 @@
+# Runs quality-nightly.service once a day at 04:30 Europe/Berlin, after the backup chain at 03:30.
+# Check the next runs:  systemd-analyze calendar "*-*-* 04:30:00 Europe/Berlin"
+# Enable: systemctl enable --now quality-nightly.timer
+
+[Unit]
+Description=Daily Groundnote quality run
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Europe/Berlin
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

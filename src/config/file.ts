@@ -6,6 +6,7 @@ import { ApprovalConfig, checkApproval } from "./approval.js";
 import { StartupError } from "./errors.js";
 import { checkFeeders, FeedersConfig } from "./feeders.js";
 import { LexicalConfig } from "./lexical.js";
+import { checkMemory, ConnectorsConfig, MemoryConfig } from "./memory/index.js";
 
 export function isIanaZone(zone: string): boolean {
   if (!/^[A-Za-z]/.test(zone)) return false;
@@ -19,7 +20,7 @@ export function isIanaZone(zone: string): boolean {
 }
 
 export const ScopeName = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
-const Provider = z.enum(["local", "voyage", "openai", "jina", "typesafe"]);
+const Provider = z.enum(["local", "voyage", "openai", "jina", "typesafe", "anthropic"]);
 const Off = z.object({ enabled: z.literal(false) }).strict();
 const HttpUrl = z.url({ protocol: /^https?$/ }).refine((url) => !url.endsWith("/"), {
   message: "must not end with a slash",
@@ -208,10 +209,13 @@ export const ConfigFile = z
     graph: GraphConfig.prefault({}),
     approval: ApprovalConfig.optional(),
     feeders: FeedersConfig.default([]),
+    memory: MemoryConfig.prefault({}),
+    connectors: ConnectorsConfig.default([]),
   })
   .strict()
   .superRefine(checkApproval)
-  .superRefine(checkFeeders);
+  .superRefine(checkFeeders)
+  .superRefine(checkMemory);
 
 export type Config = z.infer<typeof ConfigFile>;
 export type SemanticConfig = Config["search"]["semantic"];

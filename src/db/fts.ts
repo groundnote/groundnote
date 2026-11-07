@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { LexicalIndex, type LexicalDoc } from "../search/lexical/index.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
+import { readingText } from "../search/semantic/text.js";
 import { deleteRuleVectors, invalidateVectors } from "../search/semantic/vector-store.js";
 import type { Db } from "./connection.js";
 import { REDACTED_TEXT } from "./redaction-columns.js";
@@ -44,16 +45,17 @@ interface CurrentRow {
   statement: string;
   relations: string;
   quote: string;
+  reading: string | null;
   valid_from: string;
   valid_until: string | null;
 }
 
 const Status = z.enum(["proposed", "confirmed", "superseded"]);
 
-const CURRENT_COLUMNS = "r.seq, c.status, c.keywords, c.statement, c.relations, c.quote, c.valid_from, c.valid_until";
+const CURRENT_COLUMNS = "r.seq, c.status, c.keywords, c.statement, c.relations, c.quote, c.reading, c.valid_from, c.valid_until";
 
 function lexicalDoc(row: CurrentRow): LexicalDoc {
-  return { ...ftsRow(row), seq: row.seq, status: Status.parse(row.status), validFrom: row.valid_from, validUntil: row.valid_until };
+  return { ...ftsRow(row), reading: readingText(row.reading), seq: row.seq, status: Status.parse(row.status), validFrom: row.valid_from, validUntil: row.valid_until };
 }
 
 /** Every rule that belongs in the search index: current versions that are neither rejected nor redacted, by `seq`. */
@@ -112,7 +114,7 @@ export function reindexRule(db: Db, ruleId: string, lexical: LexicalOptions): vo
   }
   const row = ftsRow(current);
   db.prepare(
-    "INSERT INTO rule_fts (rowid, keywords, statement, relations, quote) VALUES (?, ?, ?, ?, ?)",
-  ).run(current.seq, row.keywords, row.statement, row.relations, row.quote);
+    "INSERT INTO rule_fts (rowid, keywords, statement, relations, quote, reading) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(current.seq, row.keywords, row.statement, row.relations, row.quote, readingText(current.reading));
   index.upsert(lexicalDoc(current));
 }

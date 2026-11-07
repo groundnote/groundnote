@@ -17,9 +17,9 @@ import {
   type CountedLink,
   type GraphView,
 } from "./graph-links.js";
-import { buildLine } from "./line.js";
+import { buildLine, buildWhy } from "./line.js";
 import { currentVersion, type VersionRow } from "./rows.js";
-import type { Bundle, Entry, Group, Head, HeadEntity } from "./schemas.js";
+import type { Bundle, Entry, Evidence, Group, Head, HeadEntity } from "./schemas.js";
 
 export const GROUP_ENTRIES = 5;
 /** At most this many entities in `head.entities` (docs/graph.md §11). */
@@ -55,11 +55,13 @@ export interface HeadHit {
   /** Section 7.6a; null for a read and for hits past the first 50 candidates of stage a. */
   coverage: number | null;
   matchedTerms: number | null;
+  /** Kept for a message although stage c put every head below its threshold (practice test Q10). */
+  weak?: true;
 }
 
 interface SourceRow {
   id: string;
-  kind: "jamie" | "mail" | "chat" | "manual";
+  kind: "jamie" | "mail" | "chat" | "manual" | "notion";
   title: string | null;
   occurred_at: string | null;
   thread: string | null;
@@ -82,6 +84,34 @@ function shorten(text: string | null): string | null {
   const chars = Array.from(text);
   if (chars.length <= EXCERPT_CHARS) return text;
   return chars.slice(0, EXCERPT_CHARS - ELLIPSIS.length).join("").trimEnd() + ELLIPSIS;
+}
+
+/**
+ * What proves a head, counted on reading and stored nowhere. A `corroborates` link counts once it is no
+ * longer a mere proposal, like every link of a bundle (G5), and only from a confirmed rule that is not
+ * redacted, over a link that is not. A redacted source of such a rule still counts as a source, but
+ * gives neither channel nor date: the tombstone keeps the frame, not what it says.
+ */
+function evidenceOf(db: Db, row: VersionRow, sourceKind: Evidence["channels"][number], adoption: Head["adoption"]): Evidence {
+  const others = db
+    .prepare(
+      `SELECT DISTINCT v.source_id, s.kind, v.said_at,
+              EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || v.source_id) AS source_redacted
+         FROM link l
+         JOIN current_version v ON 'rule/' || v.rule_id = l.from_ref
+         JOIN current_source s ON s.id = v.source_id
+        WHERE l.to_ref = ? AND l.type = 'corroborates' AND l.valid_to IS NULL AND l.origin <> 'proposed'
+          AND v.status = 'confirmed' AND v.source_id <> ?
+          AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target IN (l.from_ref, 'link/' || l.id))`,
+    )
+    .all(ruleRef(row.rule_id), row.source_id) as { source_id: string; kind: Evidence["channels"][number]; said_at: string; source_redacted: number }[];
+  const readable = others.filter((other) => other.source_redacted === 0);
+  return {
+    sources: 1 + new Set(others.map((other) => other.source_id)).size,
+    channels: [...new Set([sourceKind, ...readable.map((other) => other.kind)])],
+    confirmed_by: adoption === null ? "none" : adoption.kind === "person" ? "person" : "policy",
+    last_evidence_at: [row.said_at, ...readable.map((other) => other.said_at)].sort().at(-1) ?? row.said_at,
+  };
 }
 
 function group(kind: Group["kind"], all: readonly (Entry | Redacted)[]): Group | null {
@@ -118,7 +148,8 @@ function ruleEntry(db: Db, zone: string, row: VersionRow, via?: CountedLink): En
   };
 }
 
-const SOURCE_ENTRY_KIND = { jamie: "meeting", mail: "mail", chat: "chat" } as const;
+/** A Notion page is a source with versions like a chat: segments, no meeting window (docs/memory.md §7). */
+const SOURCE_ENTRY_KIND = { jamie: "meeting", mail: "mail", chat: "chat", notion: "notion" } as const;
 
 function sourceEntry(db: Db, source: SourceRow & { kind: keyof typeof SOURCE_ENTRY_KIND }): Entry | Redacted {
   return redactedRead(db, sourceRef(source.id)) ?? {
@@ -286,6 +317,9 @@ export function buildBundle(db: Db, hit: HeadHit, ctx: BundleContext): Bundle {
     found_via: hit.foundVia,
     coverage: hit.coverage,
     matched_terms: hit.matchedTerms,
+    evidence: evidenceOf(db, row, source.kind, adoption),
+    why_found: buildWhy(hit.foundVia, sourceMark === undefined ? row.quote : null),
+    ...(hit.weak === true ? { weak: true as const } : {}),
     entities: entities
       .filter(({ linked }) => tombstoneOf(db, entityRef(linked.id)) === undefined)
       .slice(0, HEAD_ENTITIES)

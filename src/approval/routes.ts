@@ -11,6 +11,7 @@ import { SESSION_LIFETIME_S, signSession } from "../auth/session.js";
 import { ruleRef, scopeOfRuleId, sourceRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { searchSettings } from "../domain/rules.js";
+import { BULK_DECISION_PATH } from "../decision/bulk.js";
 import { todayIn } from "../domain/time.js";
 import { Day, RuleId, ScopeName } from "../domain/schemas.js";
 import { scopeOfEntityId } from "../graph/ids.js";
@@ -21,7 +22,7 @@ import { callerOf, type App, type AppEnv, type RouteDeps } from "../http/app.js"
 import { ApiError, readForm, toErrorResponse, validationFailed, rateLimited } from "../http/errors.js";
 import { clientAddress, RateLimiter } from "../http/rate-limit.js";
 import { autoData, autoStructure, defaultSince, exceptionsData, scopeCounts } from "./policy-queries.js";
-import { autoPage, classificationSection, exceptionsPage, scopePolicy } from "./policy-views.js";
+import { autoPage, classificationSection, exceptionsPage, scopePolicy, standsAuto } from "./policy-views.js";
 import { openProposals, pageRefs, rejectedProposals, rulePage } from "./queries.js";
 import { REDACTION_ERROR_TEXT, redactEntryLink, redactedRulePage, redactLink } from "./redaction-views.js";
 import { STYLESHEET } from "./style.js";
@@ -35,6 +36,7 @@ export const PAGE_CSP =
 const DECISION_PATH = /^\/v1\/rules\/([^/]+)\/decision$/;
 /** The structure review path (docs/graph.md §10): approval channel although under `/v1/`. */
 export const STRUCTURE_PATH = /^\/v1\/(?:reviews(?:\/bulk)?|move-requests\/[^/]+\/decision|entities\/([^/]+)\/archive)$/;
+export { BULK_DECISION_PATH };
 /** Endgültig löschen (docs/redaction.md 5.2): approval channel although under `/v1/`. */
 export const REDACTIONS_PATH = /^\/v1\/redactions(?:\/preview)?$/;
 
@@ -62,7 +64,7 @@ function isFormRequest(c: Context<AppEnv>): boolean {
 export function wantsApprovalHtml(c: Context<AppEnv>): boolean {
   const path = c.req.path;
   if (path === "/approval" || path.startsWith("/approval/")) return true;
-  return (DECISION_PATH.test(path) || STRUCTURE_PATH.test(path) || path === "/v1/redactions") && isFormRequest(c);
+  return (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || STRUCTURE_PATH.test(path) || path === "/v1/redactions") && isFormRequest(c);
 }
 
 const ErrorJson = z.object({
@@ -100,6 +102,8 @@ export function structureErrorPage(c: Context<AppEnv>, error: StructureError, de
 }
 
 function backLink(path: string, current: string | undefined): { href: string; text: string } {
+  const bulkScope = path === BULK_DECISION_PATH ? scopeOfRuleId(/^rule\/([^@]+)/.exec(current ?? "")?.[1] ?? "") : null;
+  if (bulkScope !== null) return { href: `/approval/exceptions?scope=${encodeURIComponent(bulkScope)}`, text: "Back to the exceptions" };
   const decided = DECISION_PATH.exec(path)?.[1];
   if (decided !== undefined) return { href: `/approval/rules/${encodeURIComponent(decided)}`, text: "Back to the rule" };
   if (STRUCTURE_PATH.test(path)) {
@@ -294,8 +298,9 @@ function registerPages(app: App, deps: RouteDeps): void {
     if (db === undefined) throw new Error("checked scope has no handle");
     const at = deps.now();
     const data = exceptionsData(db, scope, deps.config, searchSettings(deps.config), at);
+    const today = autoData(db, todayIn(deps.config.zone, at), deps.config.zone).adoptions.filter(standsAuto);
     logAccess([db], { caller, operation: "list_exceptions", outcome: 200, crossScope: false, refs: [], at });
-    return send(c, exceptionsPage(viewer(caller, deps), scope, data));
+    return send(c, exceptionsPage(viewer(caller, deps), scope, data, today));
   });
 
   app.get("/approval/auto", (c) => {

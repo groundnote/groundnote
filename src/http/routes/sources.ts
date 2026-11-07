@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
+import type { SourceVersionListener } from "../../contracts/ports.js";
 import { storeAndRefresh } from "../../decision/policy/source-refresh.js";
+import { notifyStored } from "../../feeders/ingest.js";
 import { searchSettings } from "../../domain/rules.js";
 import { readOwnSource } from "../../domain/source-read.js";
-import { checkSourceRequest, SOURCE_CONTROL_CHAR, SourceQuery, type SourceCheck } from "../../domain/source-schemas.js";
+import { checkSourceRequest, SOURCE_CONTROL_CHAR, SourceQuery, type SourceCheck, type SourceRequest } from "../../domain/source-schemas.js";
 import { callerOf, type App, type RouteDeps } from "../app.js";
 import { ApiError, readJson, validationFailed } from "../errors.js";
 
@@ -22,15 +24,31 @@ function refused(check: Exclude<SourceCheck, { ok: true }>): ApiError {
 /** `new_version=refuse`: what `sources import` sends, so a file can only add a source or repeat one (docs/feeders.md §16.3). */
 const SourceStoreQuery = z.object({ new_version: z.literal("refuse").optional() }).strict();
 
-export function registerSources(app: App, deps: RouteDeps): void {
+/** What package `sources` adds to this route; the integration passes it, and without it the route stays as in phase 1. */
+export interface SourcesMemory {
+  /** Package `extraction`'s: every new version stored here gets its job in the same transaction (docs/memory.md §2). */
+  listener?: SourceVersionListener | undefined;
+  /** Text of attachments named by a document store (`withPaperlessText`), filled before the store. */
+  attachmentText?: ((request: SourceRequest, caller: { grant: string }) => Promise<SourceRequest>) | undefined;
+}
+
+/** The request with the store's text where it still fits the limits; otherwise as sent, never refused for it. */
+async function withAttachmentText(request: SourceRequest, grant: string, memory: SourcesMemory, limits: RouteDeps["config"]["limits"]): Promise<SourceRequest> {
+  if (memory.attachmentText === undefined) return request;
+  const enriched = checkSourceRequest(await memory.attachmentText(request, { grant }), limits);
+  return enriched.ok ? enriched.request : request;
+}
+
+export function registerSources(app: App, deps: RouteDeps, memory: SourcesMemory = {}): void {
   app.post("/v1/sources", async (c) => {
     const caller = callerOf(c);
     const query = SourceStoreQuery.safeParse(c.req.query());
     if (!query.success) throw validationFailed(query.error);
     const checked = checkSourceRequest(await readJson(c), deps.config.limits);
     if (!checked.ok) throw refused(checked);
-    const request = checked.request;
-    const access = checkAccess(caller, { operation: "store_source", scopes: [request.scope], crossScope: false }, deps);
+    const access = checkAccess(caller, { operation: "store_source", scopes: [checked.request.scope], crossScope: false }, deps);
+    // After the access check: a caller without the right never makes Groundnote ask the document store.
+    const request = await withAttachmentText(checked.request, caller.grant.id, memory, deps.config.limits);
     const db = access.dbs.get(request.scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const at = deps.now();
@@ -42,7 +60,9 @@ export function registerSources(app: App, deps: RouteDeps): void {
         approval: deps.config.approval,
         log: deps.log,
         refuseNewVersion: query.data.new_version === "refuse",
+        release: deps.memory.release,
       });
+      notifyStored(memory.listener, db, { scope: request.scope, result: outcome, extract: true });
       logAccess([db], {
         caller,
         operation: "store_source",

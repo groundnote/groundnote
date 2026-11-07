@@ -35,7 +35,14 @@ export type Operation =
   | "list_exceptions"
   | "list_auto"
   | "preview_redaction"
-  | "redact";
+  | "redact"
+  | "claim_extraction"
+  | "deliver_extraction"
+  | "report_handoff"
+  | "read_knowledge"
+  | "read_timeline"
+  | "read_open"
+  | "read_gaps";
 
 export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   search: "read",
@@ -67,12 +74,19 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   list_auto: "read",
   preview_redaction: "redact",
   redact: "redact",
+  claim_extraction: "extract",
+  deliver_extraction: "extract",
+  report_handoff: "handoff",
+  read_knowledge: "read",
+  read_timeline: "read",
+  read_open: "read",
+  read_gaps: "decide",
 };
 
 export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {
   mcp: ["read", "propose"],
   approval: ["read", "decide", "redact"],
-  api: ["read", "propose"],
+  api: ["read", "propose", "extract", "handoff"],
 };
 
 const PERSON_ONLY: ReadonlySet<Channel> = new Set(["mcp", "approval"]);

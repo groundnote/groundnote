@@ -179,6 +179,22 @@ describe("P1 no update reaches a committed row", () => {
     return status !== undefined && status !== "open" && [...next.entries()].every(([k, v]) => decided.has(k) || v === (row[k] ?? null));
   }
 
+  const after = (row: Row, next: Map<string, unknown>, column: string): unknown => (next.has(column) ? next.get(column) : row[column]);
+  const othersSame = (row: Row, next: Map<string, unknown>, free: readonly string[]): boolean => [...next.entries()].every(([k, v]) => free.includes(k) || v === row[k]);
+
+  /** Package identity (0014): an open identifier is ended once, with who ended it, and nothing else of it changes. */
+  function isIdentifierEndOnce(table: string, row: Row, next: Map<string, unknown>): boolean {
+    if (table !== "entity_identifier" || row.valid_until !== null) return false;
+    return after(row, next, "valid_until") !== null && after(row, next, "ended_by") !== null && othersSame(row, next, ["valid_until", "ended_by"]);
+  }
+
+  /** Package identity (0014): an open hold moves its clock forward and is settled once; a settled one never changes. */
+  function isHoldOpen(table: string, row: Row, next: Map<string, unknown>): boolean {
+    if (table !== "relation_hold" || row.settled_at !== null) return false;
+    const clock = after(row, next, "clock_from");
+    return typeof clock === "string" && clock >= String(row.clock_from) && othersSame(row, next, ["clock_from", "settled_at", "outcome"]);
+  }
+
   it("aborts with append-only, whatever the columns and values, the redacted values included", () => {
     fc.assert(
       fc.property(update, (u) => {
@@ -200,7 +216,7 @@ describe("P1 no update reaches a committed row", () => {
           const where = whereRow(db, u.table, row);
           const statement = db.prepare(`UPDATE "${u.table}" SET ${names.map((n) => `"${n}" = ?`).join(", ")} WHERE ${where.sql}`);
           const error = failure(() => statement.run(...names.map((n) => next.get(n)), ...where.values));
-          if (isEndOnce(u.table, row, next) || isDecideOnce(u.table, row, next)) {
+          if (isEndOnce(u.table, row, next) || isDecideOnce(u.table, row, next) || isIdentifierEndOnce(u.table, row, next) || isHoldOpen(u.table, row, next)) {
             // Allowed by the guard; only the column's own constraints may still refuse the value: a CHECK,
             // or NOT NULL for a NULL status, which the guard's `NEW.status <> 'open'` lets through as unknown.
             if (error !== null) {
@@ -223,6 +239,26 @@ describe("P1 no update reaches a committed row", () => {
       db.prepare("UPDATE link SET valid_to = ? WHERE id = 'acme-l0001'").run(AT);
       expect(db.prepare("SELECT reason, evidence, valid_to FROM link WHERE id = 'acme-l0001'").get()).toEqual({ reason: REDACTED_TEXT, evidence: null, valid_to: AT });
       expect(failure(() => db.prepare("UPDATE link SET valid_to = ? WHERE id = 'acme-l0001'").run("2026-11-07T12:00:00Z"))).toBe("append-only");
+    });
+  });
+});
+
+describe("P1 for package identity (0014)", () => {
+  const db = scope();
+
+  it("an identifier is ended once, and a second end is refused", () => {
+    rolledBack(db, () => {
+      db.prepare("UPDATE entity_identifier SET valid_until = ?, ended_by = 'person:1' WHERE id = 'acme-i0001'").run(AT);
+      expect(failure(() => db.prepare("UPDATE entity_identifier SET valid_until = ?, ended_by = 'person:2' WHERE id = 'acme-i0001'").run("2026-11-07T12:00:00Z"))).toBe("append-only");
+    });
+  });
+
+  it("a hold is settled once, and a second settle or a clock after it is refused", () => {
+    rolledBack(db, () => {
+      db.prepare("UPDATE relation_hold SET clock_from = ? WHERE link_id = 'acme-l0002'").run("2026-11-06T13:00:00Z");
+      db.prepare("UPDATE relation_hold SET settled_at = ?, outcome = 'adopted' WHERE link_id = 'acme-l0002'").run(AT);
+      expect(failure(() => db.prepare("UPDATE relation_hold SET settled_at = ?, outcome = 'person' WHERE link_id = 'acme-l0002'").run("2026-11-07T12:00:00Z"))).toBe("append-only");
+      expect(failure(() => db.prepare("UPDATE relation_hold SET clock_from = ? WHERE link_id = 'acme-l0002'").run("2026-11-07T12:00:00Z"))).toBe("append-only");
     });
   });
 });

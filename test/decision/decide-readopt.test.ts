@@ -3,10 +3,11 @@ import { decide } from "../../src/decision/decide.js";
 import { NOW } from "../support/db.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
 import { approval, closeRefreshers, jamieSource, meeting, QUOTE, refresher, SETTINGS, type Refresher } from "./policy/refresh-fixture.js";
+import { DECIDE_STRUCTURE } from "../memory/identity/support.js";
 
 afterEach(closeRefreshers);
 
-const CONTEXT = { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical };
+const CONTEXT = { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE };
 
 const OTHER_SOURCE = "jamie:m-8";
 

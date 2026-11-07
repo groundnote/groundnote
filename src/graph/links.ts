@@ -1,11 +1,14 @@
+import type { Db } from "../db/connection.js";
 import { holdsNul } from "../domain/nul.js";
 import { dayInZone } from "../domain/time.js";
 import { markOf, nextSeq } from "../domain/redacted.js";
 import type { RedactedMark } from "../domain/schemas.js";
 import { EXCERPT_CHARS } from "../search/excerpt.js";
+import { hasUnusualCharacter } from "../text/skeleton.js";
 import { assertInScope, validationError, type GraphDeps, type GraphWriteDeps } from "./deps.js";
 import { GraphError, REMEDY, type Next, type PathStep } from "./errors.js";
 import { linkId, linkRef, parseEndpoint, type Endpoint } from "./ids.js";
+import { MEMORY_LINK_ENDS, type MemoryLinkType } from "../contracts/kinds.js";
 import { PROPOSABLE_TYPES, type COMPUTED_TYPES, type LinkType, type ProposableType } from "./link-types.js";
 import { mergedInto } from "./merge.js";
 import { normalize } from "./normalize.js";
@@ -205,6 +208,39 @@ function checkSameAs(deps: GraphDeps, type: ProposableType, from: Endpoint, to: 
   if (opposite !== undefined && opposite.status !== "rejected") throw validationError("the opposite same_as is already proposed");
 }
 
+/**
+ * The kinds each memory link joins (docs/memory.md, "Edges"): `MEMORY_LINK_ENDS` names the ref kinds, the
+ * addendum the entry kinds. A kind the store does not have yet simply never matches, so such a link waits
+ * for the kinds of package 1 instead of joining two rules it was not meant for.
+ */
+const ENTRY_KIND_ENDS: Readonly<Partial<Record<MemoryLinkType, { from?: readonly string[]; to?: readonly string[] }>>> = {
+  answers: { to: ["question"] },
+  motivated_by: { from: ["resolution"], to: ["fact", "event", "question"] },
+  fulfils: { from: ["event"], to: ["commitment"] },
+};
+
+function entryKind(deps: GraphDeps, end: Endpoint): string | null {
+  if (end.kind !== "rule") return null;
+  const row = deps.db.prepare("SELECT kind FROM current_version WHERE rule_id = ?").get(end.id) as { kind: string } | undefined;
+  return row?.kind ?? null;
+}
+
+/** Refuses a memory link between ends its type does not join; other types keep their rules. */
+function checkMemoryEnds(deps: GraphDeps, type: string, from: Endpoint, to: Endpoint): void {
+  if (!Object.hasOwn(MEMORY_LINK_ENDS, type)) return;
+  const linkType = type as MemoryLinkType;
+  const ends: { from: readonly string[]; to: readonly string[] } = MEMORY_LINK_ENDS[linkType];
+  if (!ends.from.includes(from.kind) || !ends.to.includes(to.kind)) {
+    throw validationError(`${type} joins ${ends.from.join(" or ")} to ${ends.to.join(" or ")}`);
+  }
+  const kinds = ENTRY_KIND_ENDS[linkType];
+  const fromKind = entryKind(deps, from);
+  const toKind = entryKind(deps, to);
+  if (linkType === "corroborates" && fromKind !== toKind) throw validationError("corroborates joins two entries of one kind");
+  if (kinds?.from !== undefined && fromKind !== null && !kinds.from.includes(fromKind)) throw validationError(`${type} starts at ${kinds.from.join(" or ")}`);
+  if (kinds?.to !== undefined && (toKind === null || !kinds.to.includes(toKind))) throw validationError(`${type} ends at ${kinds.to.join(" or ")}`);
+}
+
 /** `link_propose` (§4): both ends in this scope, idempotent per open (from, type, to). */
 export function proposeLink(deps: GraphWriteDeps, input: ProposeLinkInput): ProposeLinkResult {
   if (holdsNul(input)) throw validationError("text must not contain a NUL character");
@@ -219,6 +255,7 @@ export function proposeLink(deps: GraphWriteDeps, input: ProposeLinkInput): Prop
   endpointExists(deps, to);
   for (const end of [from, to]) refuseRedacted(deps, end.kind === "attachment" ? `source/${end.sourceId}` : end.ref);
   checkSameAs(deps, input.type, from, to);
+  checkMemoryEnds(deps, input.type, from, to);
   // Without `read`, an answer names nothing that was already there (D133).
   const path = deps.actor.canRead ? entityPathOf(deps, to, from) : [];
   const minimum = deps.graph.proposed_min_confidence;
@@ -319,7 +356,14 @@ interface SpeakerLink {
 /** What the new link inherits: a person's standing never improves on the way (invariant 10). */
 type Standing = { origin: "deterministic"; confidence: null; createdBy: "code" } | { origin: "proposed"; confidence: number | null; createdBy: string };
 
-function standingAfter(link: SpeakerLink, actor: string): Standing {
+/**
+ * A look-alike match carries no standing of its own: below any bundle minimum and the policy's
+ * adoption threshold, so it waits for a person whatever the closed link had.
+ */
+export const LOOKALIKE_CONFIDENCE = 0.3;
+
+function standingAfter(link: SpeakerLink, actor: string, lookalike: boolean): Standing {
+  if (lookalike) return { origin: "proposed", confidence: Math.min(link.confidence ?? LOOKALIKE_CONFIDENCE, LOOKALIKE_CONFIDENCE), createdBy: actor };
   if (link.origin === "proposed" && link.verdict === null) return { origin: "proposed", confidence: link.confidence, createdBy: actor };
   return { origin: "deterministic", confidence: null, createdBy: "code" };
 }
@@ -340,7 +384,9 @@ function insertSpeakerLink(deps: Pick<GraphDeps, "db" | "scope" | "now">, link: 
  * A rule's person links follow a corrected speaker (docs/feeders.md §13.5): open links to the person
  * named `from` end, and each gets a new link of its type when `to` names exactly one person by name
  * or alias. A link a person rejected stays as it is, and a link no person judged yet stays proposed,
- * so only a person raises a link's standing. No entity is created and nothing is fuzzy; `unresolved`
+ * so only a person raises a link's standing. The skeleton folds look-alikes (`Асmе` is `Acme`), so a
+ * match where either name holds a character not known to read as Latin stays proposed below every
+ * threshold: a person looks. No entity is created and nothing is fuzzy; `unresolved`
  * entries name the closed link's entity, and the caller records them. `actor` is who asks for a
  * replacement that stays proposed.
  */
@@ -379,7 +425,8 @@ export function relinkSpeaker(
     }
     const to = `${ENTITY_PREFIX}${hit.id}`;
     if (open.get(ruleEnd, link.type, to) !== undefined) continue;
-    insertSpeakerLink(deps, { from: ruleEnd, type: link.type, to, evidence: input.evidence }, standingAfter(link, input.actor));
+    const lookalike = [input.to, hit.name, ...hit.aliases].some((name) => hasUnusualCharacter(name));
+    insertSpeakerLink(deps, { from: ruleEnd, type: link.type, to, evidence: input.evidence }, standingAfter(link, input.actor, lookalike));
     relinked.push({ entity: hit.id, action: "opened" });
   }
   return relinked;
@@ -410,7 +457,7 @@ function computed(
 
 interface SourceRow {
   id: string;
-  kind: "jamie" | "mail" | "chat" | "manual";
+  kind: "jamie" | "mail" | "chat" | "manual" | "notion";
   title: string | null;
   occurred_at: string | null;
   fetched_at: string;
@@ -513,7 +560,7 @@ export interface ListLinksInput {
   page?: number | undefined;
 }
 
-export type GraphEntryKind = "rule" | "note" | "meeting" | "mail" | "chat" | "attachment" | "entity";
+export type GraphEntryKind = "rule" | "note" | "meeting" | "mail" | "chat" | "notion" | "attachment" | "entity";
 
 export interface GraphEntry {
   ref: string;
@@ -546,7 +593,7 @@ export interface ListLinksResult extends Guidance {
   pages: number;
 }
 
-const GROUP_ORDER: readonly GraphEntryKind[] = ["rule", "note", "meeting", "mail", "chat", "attachment", "entity"];
+const GROUP_ORDER: readonly GraphEntryKind[] = ["rule", "note", "meeting", "mail", "chat", "notion", "attachment", "entity"];
 
 function excerpt(text: string | null): string | null {
   if (text === null) return null;
@@ -575,7 +622,7 @@ function entryFor(deps: GraphDeps, ref: string): EntryBody | null {
     case "source": {
       const s = db.prepare("SELECT * FROM current_source WHERE id = ?").get(endpoint.sourceId) as SourceRow | undefined;
       if (s === undefined) return null;
-      const kind = s.kind === "jamie" ? "meeting" : s.kind === "chat" ? "chat" : "mail";
+      const kind = s.kind === "jamie" ? "meeting" : s.kind === "chat" || s.kind === "notion" ? s.kind : "mail";
       const redacted = markOf(db, ref);
       if (redacted !== undefined) return { ref, kind, redacted };
       return { ref, kind, title: s.title ?? s.id, excerpt: excerpt(s.excerpt), link: s.link };
@@ -655,4 +702,25 @@ function groupedLinks(deps: GraphDeps, id: string, type: LinkType | undefined, p
   }).filter((g) => g.count > 0);
   const next: Next[] = page < pages ? [{ tool: "link_list", why: `next page ${String(page + 1)}` }] : [];
   return { path, next, groups, page, pages };
+}
+
+/** Merge and split (src/structure/merge.ts): the same link between other ends, as it was proposed. */
+export function copyLinkRow(
+  db: Db,
+  scope: string,
+  row: { type: string; origin: string; confidence: number | null; reason: string | null; evidence: string | null; valid_from: string; created_at: string; created_by: string },
+  ends: { from: string; to: string },
+): string {
+  const { seq } = db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM link").get() as { seq: number };
+  const id = linkId(scope, seq);
+  db.prepare(
+    `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, evidence, valid_from, valid_to, created_at, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+  ).run(seq, id, ends.from, ends.to, row.type, row.origin, row.confidence, row.reason, row.evidence, row.valid_from, row.created_at, row.created_by);
+  return id;
+}
+
+/** Ends an open link; an ended one stays as it is. */
+export function endLink(db: Db, id: string, now: Date): void {
+  db.prepare("UPDATE link SET valid_to = ? WHERE id = ? AND valid_to IS NULL").run(now.toISOString(), id);
 }

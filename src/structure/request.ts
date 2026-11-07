@@ -9,6 +9,7 @@ export type StructureErrorCode =
   | "version-outdated"
   | "already-decided"
   | "parent-unconfirmed"
+  | "end-unconfirmed"
   | "has-children"
   | "cycle"
   | "depth-limit"
@@ -34,6 +35,7 @@ const STATUS: Readonly<Record<StructureErrorCode, StructureError["status"]>> = {
   "version-outdated": 409,
   "already-decided": 409,
   "parent-unconfirmed": 409,
+  "end-unconfirmed": 409,
   "has-children": 409,
   cycle: 409,
   "parent-archived": 422,
@@ -49,6 +51,7 @@ export const STRUCTURE_REMEDY = {
   "version-outdated": "The entity changed while the form was open. Reload the page and decide on the current version.",
   "already-decided": "This change was already decided. Nothing was changed now.",
   "parent-unconfirmed": "Confirm the parent first.",
+  "end-unconfirmed": "Decide the entity or rule at the end of the link first (see current): confirming it releases the link, rejecting it drops the link.",
   "has-children": "Move or archive the children first, or archive with cascade.",
   cycle: "The old parent now lies inside the subtree of this entity. Move it out first, then revert.",
   "depth-limit": "Restoring the old place would make the tree too deep. Move part of the subtree higher first.",

@@ -2,18 +2,22 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload
 import { parseEnv, type RawEnv } from "../../src/config/env.js";
 import { INSTANCE_KEY, type KeyDirectory } from "../../src/keys/directory.js";
 import { keyDirectory, registerKeys } from "../support/keys.js";
-import { parseConfig } from "../../src/config/file.js";
+import { parseConfig, type Config } from "../../src/config/file.js";
 import type { Grant, Right } from "../../src/db/ops-store.js";
 import { BackupLock } from "../../src/backup/lock.js";
 import type { RunAnswer } from "../../src/backup/schemas.js";
-import { feederSecrets } from "../../src/config/feeders.js";
+import { feederSecrets, type FeederSecrets } from "../../src/config/feeders.js";
 import { FeederCounters } from "../../src/feeders/ops-tables.js";
 import { createApp, type App } from "../../src/http/app.js";
-import { jsonLogger } from "../../src/log.js";
+import { jsonLogger, type Logger } from "../../src/log.js";
+import type { OpsStore } from "../../src/db/ops-store.js";
+import type { ScopeStore } from "../../src/db/scope-store.js";
+import { memoryRuntime, NO_FETCH, type MemoryRuntime } from "../../src/memory/runtime.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { validConfig } from "../support/config.js";
 import { randomSecret } from "../support/secrets.js";
 import { NO_STAGES, type SearchStages } from "../../src/search/search.js";
+import type { RerankStage } from "../../src/search/rerank/stage-c.js";
 
 export const TEAM_DOMAIN = "https://example.cloudflareaccess.com";
 export const PUBLIC_URL = "https://groundnote.example.org";
@@ -60,6 +64,17 @@ export interface FixtureOptions {
   keyDir?: string | undefined;
   /** Further environment variables, such as a feeder's secrets. */
   env?: RawEnv;
+  /** Ports of the memory runtime a test replaces, such as a recording knowledge port. */
+  memory?: Partial<MemoryRuntime>;
+}
+
+/** The real memory runtime of a test app: no reranker, no network, secrets from `env`. */
+export function testMemory(
+  deps: { config: Config; ops: OpsStore; scopes: ScopeStore; feederSecrets: FeederSecrets; env: RawEnv; now: () => Date; log: Logger },
+  overrides: Partial<MemoryRuntime> = {},
+  rerank: RerankStage | null = null,
+): MemoryRuntime {
+  return { ...memoryRuntime({ ...deps, rerank, secret: (name) => deps.env[name], fetch: NO_FETCH }), ...overrides };
 }
 
 let rsaKeys: ReturnType<typeof generateKeyPair> | undefined;
@@ -123,10 +138,12 @@ function build(
   const log = jsonLogger((line) => logs.push(line), now);
   const lock = new BackupLock();
   const config = parseConfig({ ...validConfig(), ...options.config });
+  const secrets = feederSecrets(config, env);
   const app = createApp({
     env: parseEnv(env),
     config,
-    feederSecrets: feederSecrets(config, env),
+    feederSecrets: secrets,
+    memory: testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: secrets, env, now, log }, options.memory),
     feederCounters: new FeederCounters(now, log),
     ops: stores.ops,
     scopes: stores.scopes,

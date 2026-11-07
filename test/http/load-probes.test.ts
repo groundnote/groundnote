@@ -145,17 +145,27 @@ async function timed<T>(call: () => Promise<T>): Promise<[T, number]> {
   return [result, performance.now() - start];
 }
 
+/** CPU time of this thread in ms: the work the event loop did, not the time the thread waited for a core. */
+function threadCpuMs(): number {
+  const used = process.threadCpuUsage();
+  return (used.user + used.system) / 1000;
+}
+
 /**
- * The clock of a request that arrives at a set moment. A timer fires late while a probe blocks the
- * event loop, as a socket waits unread. Started in a callback, the clock would only run once the
- * loop is free again, the search would overtake the waiting probes, and no block could ever show.
+ * The work done before a request that arrives at a set moment is answered. A timer fires late while a
+ * probe blocks the event loop, as a socket waits unread; started in a callback, the clock would only run
+ * once the loop is free again, the search would overtake the waiting probes, and no block could ever
+ * show. Counted in CPU time of this thread, not wall time: under a load above 20 the thread waits for a
+ * core, which says nothing about a probe holding the loop and turned this test red on a busy machine.
+ * The count starts when the request is sent, `SEARCH_ARRIVES_AFTER_MS` before it arrives, so it can only
+ * be larger than the work after the arrival.
  */
 function arriving(send: () => Promise<Response>): Promise<[Response, number]> {
-  const due = performance.now() + SEARCH_ARRIVES_AFTER_MS;
+  const sent = threadCpuMs();
   return new Promise((resolve, reject) => {
     setTimeout(() => {
       send().then((response) => {
-        resolve([response, performance.now() - due]);
+        resolve([response, threadCpuMs() - sent]);
       }, reject);
     }, SEARCH_ARRIVES_AFTER_MS);
   });

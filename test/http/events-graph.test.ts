@@ -312,7 +312,7 @@ describe("SSRF: nothing of a notification chooses where a request goes", () => {
   function worker(f: AppFixture, fake: ReturnType<typeof fakeGraph>): ReturnType<typeof feederWorker> {
     const config = parseConfig({ ...validConfig(), feeders: [graphFeeder()] });
     const log = jsonLogger(() => undefined, () => AT);
-    return feederWorker({ ops: f.stores.ops.db, scopes: f.stores.scopes, config, secrets: feederSecrets(config, GRAPH_ENV), counters: new FeederCounters(() => AT, log), fetch: fake.fetch, now: () => AT, log });
+    return feederWorker({ ops: f.stores.ops.db, scopes: f.stores.scopes, config, secrets: feederSecrets(config, GRAPH_ENV), counters: new FeederCounters(() => AT, log), fetch: fake.fetch, now: () => AT, release: undefined, log });
   }
 
   it("a hostile resource is never read: the worker asks only the stored mailbox, on the allow list", async () => {

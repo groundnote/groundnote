@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Nightly quality run of Groundnote on macOS (docs/memory.md §10), at 04:30 in the host's time zone
+  (set it to Europe/Berlin), an hour after the backup chain. launchd runs a missed job after wake-up.
+
+  The eval set stays in ~/.groundnote-eval/<scope>/ with mode 700 (chmod 700 ~/.groundnote-eval),
+  never in a repository. The ops token stays in the login Keychain as for the backup chain.
+
+  Replace YOUR_USER, then:
+    cp quality-nightly.plist ~/Library/LaunchAgents/local.groundnote.quality.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.groundnote.quality.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.groundnote.quality</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>GROUNDNOTE_OPS_TOKEN="$(security find-generic-password -s groundnote-ops -w)" exec /usr/local/bin/groundnote eval run --json</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>GROUNDNOTE_DATA_DIR</key>
+    <string>/Users/YOUR_USER/groundnote/data</string>
+    <key>GROUNDNOTE_CONFIG</key>
+    <string>/Users/YOUR_USER/groundnote/groundnote.json</string>
+    <key>GROUNDNOTE_EVAL_DIR</key>
+    <string>/Users/YOUR_USER/.groundnote-eval</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/groundnote-quality.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/groundnote-quality.err.log</string>
+</dict>
+</plist>

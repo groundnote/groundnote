@@ -5,6 +5,9 @@ import { ruleRef, sourceRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { Day, Instant, Keywords, Relation, RuleIdInput } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
+import { Reading } from "../contracts/kinds.js";
+import { personReading } from "../domain/kinds/reading.js";
+import { releaseLinksAt, type PolicyContext } from "../structure/policy/adopt.js";
 
 export const Change = z
   .object({
@@ -17,6 +20,8 @@ export const Change = z
     said_at: Instant,
     speaker: z.string().min(1).max(200).nullable(),
     supersedes: RuleIdInput.nullable(),
+    /** A person's reading fields replace the stored ones, each with origin `person`. */
+    reading: Reading,
   })
   .partial()
   .strict();
@@ -118,6 +123,9 @@ interface StoredVersion {
   reason: string;
   changed_by: string;
   changed_at: string;
+  /** JSON of the kind's stored shape; a person's decision carries both over (docs/memory.md §3). */
+  details: string | null;
+  reading: string | null;
 }
 
 type VersionRow = Omit<StoredVersion, "seq">;
@@ -130,6 +138,8 @@ export interface DecideContext {
   now: Date;
   /** `search.lexical`: the options the `lex_*` tables are maintained with. */
   lexical: LexicalOptions;
+  /** The structure policy of the scope: a confirmed rule releases the links that waited only for it (D309). */
+  structure: Pick<PolicyContext, "approval" | "scope" | "zone" | "log">;
 }
 
 export interface Decided {
@@ -161,10 +171,10 @@ function insertVersion(db: Db, row: VersionRow): void {
   db.prepare(
     `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link,
        said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason,
-       changed_by, changed_at)
+       changed_by, changed_at, details, reading)
      VALUES (@rule_id, @version, @kind, @statement, @source_id, @quote, @timestamp_s, @source_link, @said_at,
        @speaker, @relations, @keywords, @valid_from, @valid_until, @expires_on, @supersedes, @superseded_by, @status, @reason,
-       @changed_by, @changed_at)`,
+       @changed_by, @changed_at, @details, @reading)`,
   ).run(row);
 }
 
@@ -177,9 +187,11 @@ function insertDecision(
     `INSERT INTO decision (rule_id, version, kind, origin, decided_by, decided_by_identity, decided_at, reason, new_version)
      VALUES (?, ?, ?, 'grant', ?, ?, ?, ?, ?)`,
   ).run(row.rule_id, row.version, row.kind, context.grantId, context.identity, context.now.toISOString(), row.reason, row.new_version);
+  // A person decided, so a proposal waiting for the quote judge waits no longer (ProposalPort.isWaiting).
+  db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(row.rule_id);
 }
 
-function nextVersion(base: StoredVersion, context: DecideContext, fields: Partial<VersionRow>): VersionRow {
+function nextVersion(base: StoredVersion, context: Pick<DecideContext, "grantId" | "now">, fields: Partial<VersionRow>): VersionRow {
   return {
     rule_id: base.rule_id,
     kind: base.kind,
@@ -197,6 +209,8 @@ function nextVersion(base: StoredVersion, context: DecideContext, fields: Partia
     supersedes: base.supersedes,
     status: base.status,
     reason: base.reason,
+    details: base.details,
+    reading: base.reading,
     valid_until: null,
     superseded_by: null,
     ...fields,
@@ -210,6 +224,7 @@ function withChange(change: z.infer<typeof Change>): Partial<VersionRow> {
   const fields: Partial<VersionRow> = {};
   if (change.statement !== undefined) fields.statement = change.statement;
   if (change.kind !== undefined) fields.kind = change.kind;
+  if (change.reading !== undefined) fields.reading = JSON.stringify(personReading(change.reading));
   if (change.keywords !== undefined) fields.keywords = JSON.stringify(change.keywords);
   if (change.relations !== undefined) fields.relations = JSON.stringify(change.relations);
   if (change.valid_from !== undefined) fields.valid_from = change.valid_from;
@@ -221,6 +236,9 @@ function withChange(change: z.infer<typeof Change>): Partial<VersionRow> {
 }
 
 function confirm(db: Db, row: StoredVersion, request: Extract<DecisionRequest, { decision: "confirm" }>, context: DecideContext): DecideResult {
+  // Only a rule and a note trade places: every other kind holds `details` the other could not.
+  const kind = request.change?.kind;
+  if (kind !== undefined && kind !== row.kind && row.kind !== "rule" && row.kind !== "note") return invalid(`a ${row.kind} cannot become a ${kind}`);
   const next = nextVersion(row, context, { ...withChange(request.change ?? {}), status: "confirmed", reason: request.reason ?? "confirmed" });
   if (next.expires_on !== null && next.expires_on < next.valid_from) return invalid("expires_on is before valid_from");
   const predecessorId = next.supersedes;
@@ -302,6 +320,14 @@ function review(db: Db, row: StoredVersion, request: Extract<DecisionRequest, { 
  */
 export function decide(db: Db, ruleId: string, request: DecisionRequest, context: DecideContext): DecideResult {
   return db.transaction((): DecideResult => {
+    const result = decideRule(db, ruleId, request, context);
+    if (result.ok) releaseLinksAt(db, { ...context.structure, now: context.now }, ruleRef(ruleId));
+    return result;
+  })();
+}
+
+function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: DecideContext): DecideResult {
+  return db.transaction((): DecideResult => {
     const row = current(db, ruleId);
     if (row === undefined) return { ok: false, error: { status: 404, code: "not-found" } };
     if (tombstoneOf(db, ruleRef(ruleId)) !== undefined) return { ok: false, error: { status: 409, code: "redacted" } };
@@ -321,5 +347,48 @@ export function decide(db: Db, ruleId: string, request: DecisionRequest, context
       case "review":
         return row.status === "proposed" ? invalid("a proposal cannot be reviewed") : review(db, row, request, context);
     }
+  })();
+}
+
+export interface EntryStateWrite {
+  /** The full stored `details` of the new version, as JSON. */
+  details: string;
+  /** Names the state and its cause. */
+  reason: string;
+  /** Who caused it: a person's grant, a source ref, an event or the handoff path. */
+  changedBy: string;
+}
+
+export type EntryStateWritten = { ok: true; ref: string } | { ok: false; code: "not-found" | "redacted" | "not-confirmed" | "not-owner-field" };
+
+/** The fields of `details` only their owner path writes (docs/memory.md §3); a state change may touch nothing else. */
+const OWNER_FIELDS: ReadonlySet<string> = new Set(["state", "handoff", "answered_by"]);
+
+function onlyOwnerFields(before: string | null, after: string): boolean {
+  if (before === null) return false;
+  const old = JSON.parse(before) as Record<string, unknown>;
+  const next = JSON.parse(after) as unknown;
+  if (next === null || typeof next !== "object" || Array.isArray(next)) return false;
+  const changed = next as Record<string, unknown>;
+  const keys = new Set([...Object.keys(old), ...Object.keys(changed)]);
+  return [...keys].every((key) => OWNER_FIELDS.has(key) ? key in old && key in changed : JSON.stringify(old[key]) === JSON.stringify(changed[key]));
+}
+
+/**
+ * A state or handoff change of a commitment or question (docs/memory.md §3): the current confirmed version
+ * again, only `details` changed. No `decision` row: no person decided on the wording, and that table only
+ * holds grant decisions and adoptions. The caller (`EntryStatePort`) proves the cause before it writes.
+ */
+export function writeEntryState(db: Db, ruleId: string, write: EntryStateWrite, context: { now: Date; lexical: LexicalOptions }): EntryStateWritten {
+  return db.transaction((): EntryStateWritten => {
+    const row = current(db, ruleId);
+    if (row === undefined) return { ok: false, code: "not-found" };
+    if (tombstoneOf(db, ruleRef(ruleId)) !== undefined) return { ok: false, code: "redacted" };
+    if (row.status !== "confirmed") return { ok: false, code: "not-confirmed" };
+    if (!onlyOwnerFields(row.details, write.details)) return { ok: false, code: "not-owner-field" };
+    const next = nextVersion(row, { grantId: write.changedBy, now: context.now }, { status: "confirmed", details: write.details, reason: write.reason });
+    insertVersion(db, next);
+    reindexRule(db, ruleId, context.lexical);
+    return { ok: true, ref: ruleRef(ruleId, next.version) };
   })();
 }

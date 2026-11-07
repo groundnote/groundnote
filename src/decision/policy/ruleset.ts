@@ -1,5 +1,5 @@
 /**
- * Ruleset `r9` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
+ * Ruleset `r11` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
  * the classification uses, the keyword normalizer and the version hash. A change to any table
  * changes `rulesetCanonicalJson()`; the hash test then fails until `RULESET` is bumped and
  * `RULESET_SHA256` updated. Imports only the folding tables of src/text/skeleton.ts, which it
@@ -13,10 +13,10 @@ export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, LOOKALIKE_SCRIPT_LE
 /** A letter the skeleton left outside ASCII: no Latin base, so the doubt `foreign-letter` (§5.1). */
 export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 
-export const RULESET = "r9";
+export const RULESET = "r11";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "a90719da5b039af15449b5a2924754e06f89e14ec34af841ae703b451dc7844a";
+export const RULESET_SHA256 = "73fa8a2151842efb2510c34b28fb4f5c9972acd31dbd217f22edf541962cae84";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -385,6 +385,22 @@ export const PD_EMAIL_DOMAIN = /[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-
 export const NON_ASCII_DIGIT = /(?![0-9])\p{Nd}/u;
 export const PD_PHONE = /\+?\d[\d ()/.-]{6,}\d/;
 export const PD_PHONE_MIN_DIGITS = 8;
+/**
+ * r10 (practice test 2, Q2): valid dates and times, a date with its time as one. A `PD_PHONE` run whose digits
+ * all lie in such shapes is a date, not a number: `12.10.2026`, `2026-10-14`, `01.10.2026 14:30`. A run with one
+ * digit outside them stays a candidate, however many separators part them: `(089) 12.03.45`, `030.12.10.2026`.
+ */
+export const PD_PHONE_DATE =
+  /(?<!\d)(?:(?:(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:\d{4}|\d{2})|(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))(?:[ T](?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?|(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?!\d)/g;
+/** r10: a run is a phone number from a prefix on (`+`, or a `0` after no digit), or with one of these words just before it. */
+export const PD_PHONE_WORD = /(?:^|[^\p{L}])(?:tel|telefon\p{L}*|phone|mobil\p{L}*|handy\p{L}*|fax\p{L}*|ruf\p{L}*|hotline|durchwahl|festnetz\p{L}*)(?!\p{L})/iu;
+export const PD_PHONE_WORD_WINDOW = 24;
+/**
+ * r10 (practice test 2, Q1): `external-sensitive` reads the source only around the quote: the segments it
+ * touches plus this many on each side, or for a mail the lines it touches plus `mail_lines`.
+ */
+export const EXTERNAL_NEAR_SEGMENTS = 1;
+export const EXTERNAL_NEAR_MAIL_LINES = 2;
 
 export const PD_KEYWORDS = [
   "geburtsdatum", "geboren am", "date of birth", "krankmeldung", "krankheit", "krank", "diagnose",
@@ -446,6 +462,47 @@ export const NUMBER_WORDS = [
 export const CURRENCY_WORDS = [
   "euro", "euros", "eur", "usd", "dollar", "dollars", "chf", "franken", "gbp", "pfund", "pound", "pounds",
 ] as const;
+
+/**
+ * One-off arrangements (practice test 2, Q6): a near time anchor in the statement of a rule or note. Each
+ * pattern is matched case-insensitively and alone; the boundary decides afterwards whether the anchor only
+ * bounds a lasting validity ("ab 1.12.", "starting next week").
+ */
+export const ONE_OFF_KINDS = ["rule", "note"] as const;
+const WEEKDAY_WORDS = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonnabend", "sonntag", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+const WEEKDAYS = WEEKDAY_WORDS.join("|");
+/** Weekdays in either case without the `i` flag: `tomorrow-de` tells the adverb `morgen` from the noun `Morgen` by case. */
+const WEEKDAYS_CASED = WEEKDAY_WORDS.map((w) => `[${w.charAt(0).toUpperCase()}${w.charAt(0)}]${w.slice(1)}`).join("|");
+/** Months matched without regard to case; the English `May` is matched cased on its own, since `may` is a verb. */
+const MONTHS =
+  "januar|jänner|jaenner|februar|märz|maerz|april|mai|juni|juli|august|september|oktober|november|dezember|january|february|march|june|july|october|december";
+const DAY = "(?:0?[1-9]|[12]\\d|3[01])";
+const MORNING_BEFORE = `(?:${WEEKDAYS_CASED}|[Jj]eden|[Jj]edem|[Aa]m|[Gg]uten|[Dd]en|[Dd]em|[Dd]er|[Dd]es|[Ee]inen|[Ee]inem|[Ee]ines|[Vv]om)`;
+export const ONE_OFF_ANCHORS: readonly { id: string; pattern: RegExp }[] = [
+  { id: "relative-day", pattern: /(?<!\p{L})(?:heute|übermorgen|uebermorgen|today|tonight|tomorrow)(?!\p{L})/giu },
+  // The adverb only: lower case anywhere, upper case only where a sentence starts; never after a weekday ("Montag morgen").
+  { id: "tomorrow-de", pattern: new RegExp(`(?<!${MORNING_BEFORE}\\s{1,3})(?:(?<!\\p{L})morgen|(?<=^|[.!?:]\\s{1,3})Morgen)(?!\\p{L})`, "gu") },
+  { id: "week", pattern: /(?<!\p{L})(?:diese[rns]?|nächste[rns]?|naechste[rns]?|kommende[rns]?|this|next|coming)\s+(?:woche|wochenende|week|weekend)(?!\p{L})/giu },
+  { id: "weekday", pattern: new RegExp(`(?<!\\p{L})(?:am|diesen|nächsten|naechsten|kommenden|on|this|next|coming)\\s+(?:${WEEKDAYS})(?!\\p{L})`, "giu") },
+  { id: "date-numeric", pattern: new RegExp(`(?<![\\d.])${DAY}\\.\\s?(?:0?[1-9]|1[0-2])\\.(?:\\d{2}(?:\\d{2})?)?(?![\\d.]*\\d)`, "gu") },
+  { id: "date-iso", pattern: /(?<!\d)\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/gu },
+  { id: "date-day-month", pattern: new RegExp(`(?<!\\d)${DAY}(?:\\.|st|nd|rd|th)?\\s+(?:${MONTHS})(?!\\p{L})`, "giu") },
+  { id: "date-day-month", pattern: new RegExp(`(?<!\\d)${DAY}(?:st|nd|rd|th)?\\s+May(?!\\p{L})`, "gu") },
+  { id: "date-month-day", pattern: new RegExp(`(?<!\\p{L})(?:${MONTHS})\\s+${DAY}(?:st|nd|rd|th)?(?![\\d\\p{L}])`, "giu") },
+  { id: "date-month-day", pattern: new RegExp(`(?<!\\p{L})May\\s+${DAY}(?:st|nd|rd|th)?(?![\\d\\p{L}])`, "gu") },
+];
+/**
+ * The text before an anchor that makes it no one-off, matched against the window before it: a validity bound
+ * ("ab 1.12.", "bis 31.12.", "starting next week") or a habit ("immer am Montag", "every Monday").
+ */
+export const ONE_OFF_BOUNDARY =
+  /(?<!\p{L})(?:ab|seit|bis|from|until|till|since|starting|effective|as\s+of|immer|stets|jeweils|jede[nrs]?|always|usually|every)(?:\s+(?:dem|den|der|zum|zur|the|on|am))?\s*$/iu;
+/**
+ * The text after an anchor that makes it the start of a span ("vom 1.12. bis 31.12.", "12 March to 3 April"): a
+ * validity, not a one-off, while "Bestellung vom 12.03." stays one. Matched against the window after it.
+ */
+export const ONE_OFF_SPAN_AFTER = /^\s*(?:bis|until|till|to|through|[-\u2013])\s/iu;
+export const ONE_OFF_BOUNDARY_WINDOW = 24;
 
 const sourceOf = (pattern: RegExp): { source: string; flags: string } => ({ source: pattern.source, flags: pattern.flags });
 
@@ -525,7 +582,8 @@ export function rulesetCanonicalJson(): string {
     pay_word_starts: PAY_WORD_STARTS,
     pd_email: { local_char: sourceOf(PD_EMAIL_LOCAL_CHAR), domain: sourceOf(PD_EMAIL_DOMAIN) },
     non_ascii_digit: sourceOf(NON_ASCII_DIGIT),
-    pd_phone: { ...sourceOf(PD_PHONE), min_digits: PD_PHONE_MIN_DIGITS },
+    pd_phone: { ...sourceOf(PD_PHONE), min_digits: PD_PHONE_MIN_DIGITS, date: sourceOf(PD_PHONE_DATE), word: sourceOf(PD_PHONE_WORD), word_window: PD_PHONE_WORD_WINDOW },
+    external_near: { segments: EXTERNAL_NEAR_SEGMENTS, mail_lines: EXTERNAL_NEAR_MAIL_LINES },
     pd_keywords: PD_KEYWORDS,
     legal_keywords: LEGAL_KEYWORDS,
     price_keywords: PRICE_KEYWORDS,
@@ -541,5 +599,12 @@ export function rulesetCanonicalJson(): string {
     whole_token_max: WHOLE_TOKEN_MAX,
     scan_max_chars: SCAN_MAX_CHARS,
     duplicate_coverage: DUPLICATE_COVERAGE,
+    one_off: {
+      kinds: ONE_OFF_KINDS,
+      anchors: ONE_OFF_ANCHORS.map((a) => ({ id: a.id, ...sourceOf(a.pattern) })),
+      boundary: sourceOf(ONE_OFF_BOUNDARY),
+      span_after: sourceOf(ONE_OFF_SPAN_AFTER),
+      boundary_window: ONE_OFF_BOUNDARY_WINDOW,
+    },
   });
 }

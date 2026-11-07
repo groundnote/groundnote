@@ -79,6 +79,18 @@ export function ruleHref(id: string): string {
   return `/approval/rules/${encodeURIComponent(id)}`;
 }
 
+export const IDENTITY_PAGE = "/approval/identity";
+
+/** People and names of a scope: duplicates to merge, merges to undo (package identity). */
+export function identityHref(scope: string): string {
+  return `${IDENTITY_PAGE}?scope=${encodeURIComponent(scope)}`;
+}
+
+/** What the scope knows per entity, open items and the gap report (package view). */
+export function knowledgeHome(scope: string): string {
+  return `/approval/knowledge?scope=${encodeURIComponent(scope)}`;
+}
+
 export function layout(title: string, viewer: Viewer | null, body: Html): Html {
   const who =
     viewer === null
@@ -149,7 +161,7 @@ export function proposalsPage(viewer: Viewer, scopes: readonly ScopeProposals[])
   const body = html`<div class="claim intro"><h1>Open proposals</h1><p class="meta">${intro}</p></div>
 ${scopes.map(
   (s) => html`<section class="scope" aria-labelledby="scope-${s.scope}">
-<div class="scope-head"><h2 id="scope-${s.scope}">${s.scope}</h2><a href="/approval/rejected?scope=${encodeURIComponent(s.scope)}">Rejected proposals in ${s.scope}</a></div>
+<div class="scope-head"><h2 id="scope-${s.scope}">${s.scope}</h2><nav class="scope-links" aria-label="More in ${s.scope}"><a href="${knowledgeHome(s.scope)}">Knowledge in ${s.scope}</a><a href="${identityHref(s.scope)}">People and names in ${s.scope}</a><a href="/approval/rejected?scope=${encodeURIComponent(s.scope)}">Rejected proposals in ${s.scope}</a></nav></div>
 ${s.policy}
 ${
   s.locked
@@ -193,6 +205,10 @@ function sourceCaption(version: VersionView, source: SourceView): Html {
   if (source.kind === "chat") {
     const open = source.link === null ? "" : html` ${outLink(source.link, "Open the chat")}.`;
     return html`From the chat “${title}”.${open}`;
+  }
+  if (source.kind === "notion") {
+    const open = source.link === null ? "" : html` ${outLink(source.link, "Open the page")}.`;
+    return html`From the Notion page “${title}”.${open}`;
   }
   if (source.kind === "mail") {
     const from = source.sender === null ? "" : html` from ${source.sender}`;
@@ -270,16 +286,87 @@ function excerpt(source: SourceView, version: VersionView, zone: string): Html {
   return html`<details${source.kind === "mail" ? " open" : ""}><summary>${summary}</summary><div class="excerpt">${dated}<div lang="">${lines}</div>${cut}</div></details>`;
 }
 
+const KIND_LABEL: Readonly<Record<VersionView["kind"], string>> = {
+  rule: "Rule",
+  note: "Note",
+  fact: "Fact",
+  resolution: "Decision",
+  commitment: "Commitment",
+  question: "Open question",
+  trait: "Trait",
+  event: "Event",
+};
+
+/** Readable names of the fields of `details`; the values are foreign text and render escaped. */
+const DETAIL_LABEL: Readonly<Record<string, string>> = {
+  subject: "About",
+  key: "Key",
+  value: "Value",
+  subjects: "About",
+  decided_by: "Decided by",
+  rationale_state: "Rationale",
+  rationale: "Rationale given",
+  rationale_quote: "Rationale, word for word",
+  alternatives: "Alternatives",
+  debtor: "Who promised",
+  creditor: "To whom",
+  due: "Due",
+  due_basis: "Due date is",
+  state: "State",
+  handoff: "Handed off to",
+  asked_by: "Asked by",
+  asked_of: "Asked of",
+  answered_by: "Answered by",
+  person: "Person",
+  self_stated: "Said by the person",
+  occurred: "When",
+  precision: "Precision",
+  participants: "Participants",
+};
+
+function detailValue(value: unknown): string {
+  if (value === null) return "none";
+  if (Array.isArray(value)) return value.length === 0 ? "none" : value.map(detailValue).join(", ");
+  if (typeof value === "object") return Object.values(value as Record<string, unknown>).map(detailValue).join(" ");
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  return typeof value === "string" || typeof value === "number" ? String(value) : JSON.stringify(value);
+}
+
+/** The fields of the kind (docs/memory.md §3), in stored order. */
+function kindDetails(version: VersionView): Html {
+  if (version.details === null || typeof version.details !== "object") return html``;
+  const rows = Object.entries(version.details as Record<string, unknown>).map(
+    ([key, value]) => html`<dt>${DETAIL_LABEL[key] ?? key}</dt><dd>${detailValue(value)}</dd>`,
+  );
+  return html`<dl class="facts">${rows}</dl>${injectionNotice("details", [detailValue(version.details)])}`;
+}
+
+/**
+ * Reading fields, collapsed: a person may read and correct them but need not check them (decision 2
+ * of 2026-11-06). Each says who wrote it.
+ */
+function readingFields(version: VersionView): Html {
+  const reading = version.reading;
+  if (reading === null) return html``;
+  const origin = (o: string): string => (o === "person" ? "by a person" : o === "deterministic" ? "by code" : "by the extractor");
+  const texts = [reading.context?.value ?? "", ...(reading.questions?.value.map((q) => q.text) ?? []), reading.applies_when?.value ?? ""];
+  return html`<details class="reading"><summary>Reading fields</summary><dl class="facts">
+${reading.context === null ? "" : html`<dt>Context</dt><dd>${reading.context.value} <span class="hint">${origin(reading.context.origin)}</span></dd>`}
+${reading.questions === null ? "" : html`<dt>Asked as</dt><dd><ul>${reading.questions.value.map((q) => html`<li lang="${q.lang}">${q.text}</li>`)}</ul> <span class="hint">${origin(reading.questions.origin)}</span></dd>`}
+${reading.applies_when === null ? "" : html`<dt>Applies when</dt><dd>${reading.applies_when.value} <span class="hint">${origin(reading.applies_when.origin)}</span></dd>`}
+</dl>${injectionNotice("reading fields", texts)}</details>`;
+}
+
 function facts(version: VersionView, grant: string): Html {
   const relations = version.relations.length === 0 ? "none" : version.relations.map((r) => `${r.kind}: ${r.name}`).join(", ");
   const keywords = version.keywords.length === 0 ? "none" : version.keywords.join(", ");
   return html`<dl class="facts">
-<dt>Kind</dt><dd>${version.kind === "rule" ? "Rule" : "Note"}</dd>
+<dt>Kind</dt><dd>${KIND_LABEL[version.kind]}</dd>
 <dt>Valid</dt><dd>from ${day(version.validFrom)}${version.validUntil === null ? "" : html` until ${day(version.validUntil)}`}</dd>
 ${version.expiresOn === null ? "" : html`<dt>Expires</dt><dd>after ${day(version.expiresOn)}</dd>`}<dt>Keywords</dt><dd>${keywords}</dd>
 <dt>About</dt><dd>${relations}</dd>
 <dt>Filed by grant</dt><dd>${grant}</dd>
-</dl>`;
+</dl>${kindDetails(version)}${readingFields(version)}`;
 }
 
 /**
@@ -448,7 +535,7 @@ ${quoteLostWarning(page)}
 ${old?.status === "proposed" ? html`<p>Decide <a href="${ruleHref(old.id)}">${old.id}</a> first; then you can confirm this one.</p>` : html`<form method="post" action="${action}">${hidden("confirm", v, viewer)}
 <details><summary>Edit before confirming</summary>
 <label for="c-statement">Statement</label><textarea id="c-statement" name="change.statement" minlength="10" maxlength="500" required>${v.statement}</textarea>
-<label for="c-kind">Kind <span class="hint">A rule tells assistants what to do; a note is background they may mention.</span></label><select id="c-kind" name="change.kind"><option value="rule"${v.kind === "rule" ? " selected" : ""}>Rule</option><option value="note"${v.kind === "note" ? " selected" : ""}>Note</option></select>
+${v.kind === "rule" || v.kind === "note" ? html`<label for="c-kind">Kind <span class="hint">A rule tells assistants what to do; a note is background they may mention.</span></label><select id="c-kind" name="change.kind"><option value="rule"${v.kind === "rule" ? " selected" : ""}>Rule</option><option value="note"${v.kind === "note" ? " selected" : ""}>Note</option></select>` : ""}
 <label for="c-keywords">Keywords <span class="hint">Separate with commas</span></label><input type="text" id="c-keywords" name="change.keywords" value="${keywords}">
 <label for="c-valid-from">Valid from</label><input type="date" id="c-valid-from" name="change.valid_from" value="${v.validFrom}" required>
 <label for="c-reason">Note for the history <span class="hint">Optional</span></label><input type="text" id="c-reason" name="reason" maxlength="1000">
@@ -480,7 +567,16 @@ ${v.expiresOn !== null && v.expiresOn < viewer.today ? html`<p>This rule expired
   }${next} Nothing is left to decide.</p></aside>`;
 }
 
-const KIND_WORD: Readonly<Record<VersionView["kind"], string>> = { rule: "rule", note: "note" };
+const KIND_WORD: Readonly<Record<VersionView["kind"], string>> = {
+  rule: "rule",
+  note: "note",
+  fact: "fact",
+  resolution: "decision",
+  commitment: "commitment",
+  question: "open question",
+  trait: "trait",
+  event: "event",
+};
 const STATE_WORD: Readonly<Record<VersionView["status"], string>> = {
   proposed: "Proposed",
   confirmed: "Confirmed",
@@ -504,6 +600,9 @@ function basis(v: VersionView, source: SourceView, zone: string): Html {
   if (source.kind === "jamie" || source.kind === "chat") {
     const speaker = source.excerpt[quotedSegment(source, v)]?.speaker ?? null;
     return html`${lead}, based on what ${speaker ?? "someone"}${proposerSays(v.speaker, speaker)} said in “${title}” on ${when(v.saidAt, zone)}.`;
+  }
+  if (source.kind === "notion") {
+    return html`${lead}, based on what is written on the Notion page “${title}” on ${when(v.saidAt, zone)}.`;
   }
   if (source.kind === "mail") {
     return html`${lead}, based on what ${source.sender ?? "someone"}${proposerSays(v.speaker, source.sender)} wrote in “${title}” on ${when(v.saidAt, zone)}.`;
@@ -616,11 +715,14 @@ const ERROR_TEXT: Readonly<Record<string, { title: string; text: string }>> = {
   "reason-missing": { title: "A reason is missing", text: "Rejecting or revoking needs a reason. Go back and add one." },
   "source-immutable": { title: "The source cannot change", text: "The quote and its source stay as they were proposed." },
   "version-outdated": { title: "Already decided", text: "This rule changed while the form was open, by you or someone else. Nothing was changed now." },
+  "mandatory-exception": { title: "One of them needs its own look", text: "A rule in this group has a mandatory exception, so it cannot be confirmed with the others. Nothing was confirmed. Decide that rule on its own page, then confirm the rest." },
+  "hold-mismatch": { title: "The group changed", text: "A rule in this group no longer waits for this reason. Nothing was confirmed. Open the exceptions page again and confirm the group." },
   "already-decided": { title: "Already decided", text: "This proposal was already decided, by you or someone else. Nothing was changed now." },
   "predecessor-not-confirmed": { title: "The other rule is not in force", text: "The rule this proposal replaces is not confirmed, so there is nothing to replace yet. Reload the page: it shows what to do." },
   "reference-unknown": { title: "Unknown rule", text: "The rule this proposal replaces does not exist in this scope." },
   "has-children": { title: "It still has children", text: "Move or archive the entities below it first, or archive with everything below it." },
   "parent-unconfirmed": { title: "Confirm the parent first", text: "The entity above it is not confirmed yet. Confirm that one first." },
+  "end-unconfirmed": { title: "Decide the other end first", text: "An entity or rule this link joins is not decided yet. Confirming it releases the link; rejecting it drops the link." },
   "parent-archived": { title: "The old place is archived", text: "The parent it would return to is archived. Nothing was changed." },
   "duplicate-candidate": { title: "The old place is taken", text: "An entity with the same type and name now sits where it would return. Rename, move or archive one of them first." },
   cycle: { title: "The old place lies below it", text: "The parent it would return to now sits inside its own subtree. Move that one out first." },
@@ -644,7 +746,7 @@ export function errorPage(error: ErrorView): Html {
 ${error.issues.length === 0 ? "" : html`<ul>${error.issues.map((i) => html`<li>${i.path === "" ? "" : html`<strong>${i.path}</strong>: `}${i.message}</li>`)}</ul>`}
 ${error.message === undefined ? "" : html`<p class="code">${error.message}</p>`}
 ${signIn}
-${current === undefined ? "" : html`<p><a href="${ruleHref(current)}">View the current state</a></p>`}
+${current === undefined ? "" : html`<p><a href="${ruleHref(current)}">${error.code === "mandatory-exception" ? "Open that rule" : "View the current state"}</a></p>`}
 ${structure?.[1] === undefined || structure[2] === undefined ? "" : html`<p><a href="/approval/structure?scope=${encodeURIComponent(structure[2])}#${encodeURIComponent(structure[1])}">View the current state</a></p>`}
 <p><a href="${error.back.href}">${error.back.text}</a></p>
 <p class="code">Error ${error.status}: ${error.code}</p></div>`;

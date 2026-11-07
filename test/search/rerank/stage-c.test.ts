@@ -72,8 +72,9 @@ describe("stage c in search() (stages-b-c.md §7–§9)", () => {
     const lookup = await run(w.stores, BODY, NOW, SETTINGS, stages);
     const message = await run(w.stores, { ...BODY, purpose: "message" }, NOW, SETTINGS, stages);
     expect(lookup.bundles).not.toEqual([]);
-    expect(message.bundles).toEqual([]);
-    expect(message.abstained).toMatchObject({ reason: "below-reranker-threshold" });
+    // the threshold holds: only the best a+b head stays, marked weak and without a c score (practice test Q10)
+    expect(message.bundles.map((b) => [b.head.weak, b.head.rank.reranker])).toEqual([[true, null]]);
+    expect(message.abstained).toBeNull();
   });
 
   it("sends positions and statements only: no rule ids and no scope names", async () => {

@@ -1,0 +1,138 @@
+{
+  "valid": [
+    {
+      "name": "split",
+      "value": {
+        "merge": {
+          "from": "entity/acme-e0002",
+          "into": "entity/acme-e0001",
+          "at": "2026-03-12T09:00:00.000Z"
+        },
+        "by": "person:anna@example.org",
+        "at": "2026-03-13T10:30:00.000Z",
+        "reason": "Doch zwei Personen.",
+        "moved_back": {
+          "identifiers": [
+            "email:anna@example.org"
+          ],
+          "links": [
+            "link/acme-0001"
+          ]
+        },
+        "undecided": {
+          "identifiers": [],
+          "links": [
+            "link/acme-0002"
+          ]
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-undecided",
+      "issue": "undecided",
+      "value": {
+        "merge": {
+          "from": "entity/acme-e0002",
+          "into": "entity/acme-e0001",
+          "at": "2026-03-12T09:00:00.000Z"
+        },
+        "by": "person:anna@example.org",
+        "at": "2026-03-13T10:30:00.000Z",
+        "reason": "Doch zwei Personen.",
+        "moved_back": {
+          "identifiers": [
+            "email:anna@example.org"
+          ],
+          "links": [
+            "link/acme-0001"
+          ]
+        }
+      }
+    },
+    {
+      "name": "missing-moved_back",
+      "issue": "moved_back",
+      "value": {
+        "merge": {
+          "from": "entity/acme-e0002",
+          "into": "entity/acme-e0001",
+          "at": "2026-03-12T09:00:00.000Z"
+        },
+        "by": "person:anna@example.org",
+        "at": "2026-03-13T10:30:00.000Z",
+        "reason": "Doch zwei Personen.",
+        "undecided": {
+          "identifiers": [],
+          "links": [
+            "link/acme-0002"
+          ]
+        }
+      }
+    },
+    {
+      "name": "merge-without-date",
+      "issue": "at",
+      "value": {
+        "merge": {
+          "from": "entity/acme-e0002",
+          "into": "entity/acme-e0001"
+        },
+        "by": "person:anna@example.org",
+        "at": "2026-03-13T10:30:00.000Z",
+        "reason": "Doch zwei Personen.",
+        "moved_back": {
+          "identifiers": [
+            "email:anna@example.org"
+          ],
+          "links": [
+            "link/acme-0001"
+          ]
+        },
+        "undecided": {
+          "identifiers": [],
+          "links": [
+            "link/acme-0002"
+          ]
+        }
+      }
+    },
+    {
+      "name": "merge-with-foreign-key",
+      "issue": "moved",
+      "value": {
+        "merge": {
+          "from": "entity/acme-e0002",
+          "into": "entity/acme-e0001",
+          "at": "2026-03-12T09:00:00.000Z",
+          "moved": {
+            "identifiers": [
+              "email:anna@example.org"
+            ],
+            "links": [
+              "link/acme-0001"
+            ]
+          }
+        },
+        "by": "person:anna@example.org",
+        "at": "2026-03-13T10:30:00.000Z",
+        "reason": "Doch zwei Personen.",
+        "moved_back": {
+          "identifiers": [
+            "email:anna@example.org"
+          ],
+          "links": [
+            "link/acme-0001"
+          ]
+        },
+        "undecided": {
+          "identifiers": [],
+          "links": [
+            "link/acme-0002"
+          ]
+        }
+      }
+    }
+  ]
+}

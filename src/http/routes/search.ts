@@ -14,7 +14,7 @@ export function registerSearch(app: App, deps: RouteDeps): void {
     const request = parsed.data;
     checkAccess(caller, { operation: "search", scopes: request.scopes, crossScope: request.cross_scope }, deps);
     const response = await search(
-      { scopes: deps.scopes, settings: searchSettings(deps.config), stages: deps.stages, now: deps.now, log: deps.log },
+      { scopes: deps.scopes, settings: searchSettings(deps.config), stages: deps.stages, now: deps.now, log: deps.log, output: deps.memory.searchOutput },
       { grantId: caller.grant.id, channel: caller.channel },
       request,
     );

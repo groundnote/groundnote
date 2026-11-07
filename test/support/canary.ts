@@ -6,7 +6,7 @@ import { reindexRule, ftsRow } from "../../src/db/fts.js";
 import { writeEntityFts } from "../../src/graph/fts.js";
 import { DEFAULT_OPTIONS, type LexicalOptions } from "../../src/search/lexical/options.js";
 import { MODELS } from "../../src/search/semantic/models.js";
-import { embeddingText, textSha256 } from "../../src/search/semantic/text.js";
+import { embeddingText, textSha256, type EmbeddingSource } from "../../src/search/semantic/text.js";
 import { writeVectors } from "../../src/search/semantic/vector-store.js";
 import { insert, jamieSource, ruleRow, version } from "./db.js";
 
@@ -76,7 +76,7 @@ function seedRules(db: Db, word: string, lexical: LexicalOptions): void {
 }
 
 function seedVectors(db: Db): void {
-  const rows = db.prepare("SELECT r.seq, c.version, c.statement, c.keywords, c.relations FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE c.status <> 'rejected'").all() as { seq: number; version: number; statement: string; keywords: string; relations: string }[];
+  const rows = db.prepare("SELECT r.seq, c.version, c.statement, c.keywords, c.relations, c.reading, c.source_id, c.said_at FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE c.status <> 'rejected'").all() as (EmbeddingSource & { seq: number; version: number })[];
   writeVectors(db, rows.map((r) => ({ seq: r.seq, version: r.version, model: SPEC.id, dims: SPEC.dims, textSha256: textSha256(embeddingText(r)), vector: Float32Array.of(1, 0, 0, 0) })), new Date(AT));
 }
 
@@ -203,6 +203,10 @@ export function seedColumnWords(db: Db): { words: Map<string, ColumnWord>; contr
     relations: JSON.stringify([{ kind: "product", name: put("rule_version.relations/rule", rule), ref: null }]),
     keywords: JSON.stringify([put("rule_version.keywords/rule", rule)]),
     reason: put("rule_version.reason/rule", rule),
+    // docs/memory.md §3: a kind with details, and reading fields, so both new columns carry a word.
+    kind: "fact",
+    details: JSON.stringify({ subject: "entity/acme-e0001", key: "headcount", value: put("rule_version.details/rule", rule) }),
+    reading: JSON.stringify({ context: { value: `Im Gespräch über ${put("rule_version.reading/rule", rule)} genannt.`, origin: "extractor" }, questions: null, applies_when: null }),
   }));
   insert(db, "decision", { rule_id: COLUMN_RULE, version: 1, kind: "review", origin: "grant", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: put("decision.reason/rule", rule), new_version: null });
   const control = canaryWord();
@@ -211,6 +215,8 @@ export function seedColumnWords(db: Db): { words: Map<string, ColumnWord>; contr
     quote: put("rule_version.quote/source", source),
     source_link: `https://jamie.example.org/${put("rule_version.source_link/source", source)}`,
     speaker: put("rule_version.speaker/source", source),
+    kind: "fact",
+    details: JSON.stringify({ subject: "entity/acme-e0001", key: "headcount", value: put("rule_version.details/source", source) }),
   }));
 
   insert(db, "entity", { seq: 1, id: COLUMN_ENTITY, scope: "acme", created_at: AT, created_by: "agent" });
@@ -223,6 +229,22 @@ export function seedColumnWords(db: Db): { words: Map<string, ColumnWord>; contr
   const review = { decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
   insert(db, "review", { ...review, seq: 1, id: "acme-r0001", target: `${entity}@1`, verdict: "confirm", reason: put("review.reason/entity", entity), new_version: 2 });
   insert(db, "review", { ...review, seq: 2, id: "acme-r0002", target: link, verdict: "reject", reason: put("review.reason/link", link), new_version: null });
+  insert(db, "entity_identifier", {
+    seq: 1, id: "acme-i0001", entity_id: COLUMN_ENTITY, kind: "email", system: null, value: `${put("entity_identifier.value/entity", entity)}@example.org`, role_address: 0, origin: "deterministic",
+    evidence: put("entity_identifier.evidence/entity", entity), display_name: put("entity_identifier.display_name/entity", entity), display_as_of: AT, valid_from: AT, valid_until: null, created_by: "code", ended_by: null,
+  });
+  insert(db, "entity", { seq: 2, id: "acme-e0002", scope: "acme", created_at: AT, created_by: "agent" });
+  const merged = { id: "acme-e0002", type: "department", name: "Zweitname", aliases: "[]", parent_id: null, valid_from: "2026-03-12", evidence: null, changed_at: AT, reason: "seeded" };
+  insert(db, "entity_version", { ...merged, version: 1, status: "unconfirmed", valid_to: null, change: "create", channel: "mcp", changed_by: "service:1" });
+  insert(db, "entity_version", { ...merged, version: 2, status: "archived", valid_to: "2026-03-12", change: "archive", channel: "approval", changed_by: "person:1" });
+  insert(db, "entity_merge", {
+    seq: 1, id: "acme-m0001", from_id: "acme-e0002", into_id: COLUMN_ENTITY, from_version: 2, ...review,
+    reason: put("entity_merge.reason/entity", entity), moved: JSON.stringify({ identifiers: [], links: [] }),
+  });
+  insert(db, "entity_split", {
+    seq: 1, id: "acme-s0001", merge_id: "acme-m0001", revived_version: 3, ...review,
+    reason: put("entity_split.reason/entity", entity), moved_back: JSON.stringify({ identifiers: [], links: [] }), undecided: JSON.stringify({ identifiers: [], links: [] }),
+  });
   insert(db, "move_request", {
     seq: 1, id: "acme-q0001", entity_id: COLUMN_ENTITY, base_version: 1, from_parent: null, to_parent: null, subtree_size: 1, holds_below: 0,
     reason: put("move_request.reason/entity", entity), channel: "mcp", requested_by: "service:1", requested_at: AT, status: "open",

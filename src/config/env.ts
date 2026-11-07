@@ -16,6 +16,10 @@ interface CommonEnv {
   keyDir: string | undefined;
   /** `GROUNDNOTE_REQUIRE_MOUNTED_DIRS=1`, set by the image: backup, export and key folders must be mounts, see `onRootDevice`. */
   requireMountedDirs: boolean;
+  /** `GROUNDNOTE_EVAL_DIR`: the eval set of the nightly run, the server's own setting (docs/memory/quality.md). */
+  evalDir: string | undefined;
+  /** `GROUNDNOTE_CLAUDE`: the subscription CLI the nightly probe runs with `memory.extraction.runner` external. */
+  claudeCommand: string | undefined;
 }
 
 export interface DevEnv {
@@ -137,6 +141,13 @@ export function keyDirOf(raw: RawEnv): string | undefined {
   return value;
 }
 
+function absoluteOf(raw: RawEnv, name: string): string | undefined {
+  const value = raw[name];
+  if (value === undefined || value === "") return undefined;
+  if (!isAbsolute(value)) throw new StartupError("invalid-env", `${name} must be an absolute path`);
+  return value;
+}
+
 /** Reads and checks the process environment (section 3 of the architecture). */
 export function parseEnv(raw: RawEnv): Env {
   const mode = raw.GROUNDNOTE_AUTH_MODE;
@@ -162,6 +173,8 @@ export function parseEnv(raw: RawEnv): Env {
     sessionSecret: secret(raw, "GROUNDNOTE_SESSION_SECRET"),
     keyDir: keyDirOf(raw),
     requireMountedDirs: mountedDirsRequired(raw),
+    evalDir: absoluteOf(raw, "GROUNDNOTE_EVAL_DIR"),
+    claudeCommand: absoluteOf(raw, "GROUNDNOTE_CLAUDE"),
   };
 
   if (mode === "cloudflare-access") {

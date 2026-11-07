@@ -8,6 +8,7 @@ import { bearerChallenge } from "../auth/challenge.js";
 import { ScopeLockedError, ScopeNotCreatedError } from "../db/scope-store.js";
 import type { QuoteDiagnosis } from "../domain/quote-check.js";
 import type { Logger } from "../log.js";
+import type { ExtractionError } from "../contracts/extraction.js";
 
 /** Stable error codes of the public API (section 6.6). */
 export type ErrorCode =
@@ -24,6 +25,8 @@ export type ErrorCode =
   | "version-outdated"
   | "not-auto-adopted"
   | "already-decided"
+  | "mandatory-exception"
+  | "hold-mismatch"
   | "predecessor-not-confirmed"
   | "source-conflict"
   | "source-control-char"
@@ -48,6 +51,7 @@ export type ErrorCode =
   | "backup-running"
   | "key-missing"
   | "backup-too-large"
+  | ExtractionError
   | "internal";
 
 /**

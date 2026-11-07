@@ -1,0 +1,101 @@
+{
+  "valid": [
+    {
+      "name": "stored-open",
+      "shape": "stored",
+      "value": {
+        "asked_by": "entity/acme-e0001",
+        "asked_of": "entity/acme-e0002",
+        "state": "open",
+        "answered_by": null
+      }
+    },
+    {
+      "name": "stored-answered",
+      "shape": "stored",
+      "value": {
+        "asked_by": "entity/acme-e0001",
+        "asked_of": "entity/acme-e0002",
+        "state": "answered",
+        "answered_by": "rule/acme-0001@1"
+      }
+    },
+    {
+      "name": "stored-dropped",
+      "shape": "stored",
+      "value": {
+        "asked_by": null,
+        "asked_of": null,
+        "state": "dropped",
+        "answered_by": null
+      }
+    },
+    {
+      "name": "proposed",
+      "shape": "proposed",
+      "value": {
+        "asked_by": "entity/acme-e0001",
+        "asked_of": null
+      }
+    },
+    {
+      "name": "extracted-with-handle",
+      "shape": "extracted",
+      "value": {
+        "asked_by": "new:1",
+        "asked_of": "entity/acme-e0002"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-state",
+      "issue": "state",
+      "value": {
+        "asked_by": "entity/acme-e0001",
+        "asked_of": "entity/acme-e0002",
+        "answered_by": null
+      }
+    },
+    {
+      "name": "answered-without-answered-by",
+      "issue": "answered_by",
+      "value": {
+        "asked_by": "entity/acme-e0001",
+        "asked_of": "entity/acme-e0002",
+        "state": "answered",
+        "answered_by": null
+      }
+    },
+    {
+      "name": "open-with-answered-by",
+      "issue": "answered_by",
+      "value": {
+        "asked_by": "entity/acme-e0001",
+        "asked_of": "entity/acme-e0002",
+        "state": "open",
+        "answered_by": "rule/acme-0001@1"
+      }
+    },
+    {
+      "name": "owner-state-in-proposed",
+      "shape": "proposed",
+      "issue": "state",
+      "value": {
+        "asked_by": "entity/acme-e0001",
+        "asked_of": null,
+        "state": "open"
+      }
+    },
+    {
+      "name": "owner-answered-by-in-extracted",
+      "shape": "extracted",
+      "issue": "answered_by",
+      "value": {
+        "asked_by": "entity/acme-e0001",
+        "asked_of": null,
+        "answered_by": "rule/acme-0001@1"
+      }
+    }
+  ]
+}

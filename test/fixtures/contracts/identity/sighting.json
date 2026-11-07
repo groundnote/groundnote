@@ -1,0 +1,230 @@
+{
+  "valid": [
+    {
+      "name": "authenticated-address",
+      "value": {
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "claimed-address",
+      "value": {
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": false,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "role-address",
+      "value": {
+        "kind": "email",
+        "system": null,
+        "value": "info@example.org",
+        "display_name": null,
+        "authenticated": true,
+        "role_address": true,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "jamie-participant-as-address",
+      "value": {
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/jamie:m1 participant"
+      }
+    },
+    {
+      "name": "jamie-participant-by-name",
+      "value": {
+        "kind": "jamie_participant",
+        "system": null,
+        "value": "Speaker 2",
+        "display_name": "Anna Beispiel",
+        "authenticated": false,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "phone",
+      "value": {
+        "kind": "phone_e164",
+        "system": null,
+        "value": "+49301234567",
+        "display_name": null,
+        "authenticated": false,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "external-system-id",
+      "value": {
+        "kind": "external",
+        "system": "hubspot",
+        "value": "contact-77",
+        "display_name": null,
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "domain",
+      "value": {
+        "kind": "domain",
+        "system": null,
+        "value": "example.org",
+        "display_name": null,
+        "authenticated": false,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "external-without-system",
+      "issue": "system",
+      "value": {
+        "kind": "external",
+        "system": null,
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "system-on-an-address",
+      "issue": "system",
+      "value": {
+        "kind": "email",
+        "system": "hubspot",
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "missing-authenticated",
+      "issue": "authenticated",
+      "value": {
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "missing-role_address",
+      "issue": "role_address",
+      "value": {
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "missing-evidence",
+      "issue": "evidence",
+      "value": {
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false
+      }
+    },
+    {
+      "name": "unknown-kind",
+      "issue": "kind",
+      "value": {
+        "kind": "fax",
+        "system": null,
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "entity-field",
+      "issue": "entity",
+      "value": {
+        "kind": "email",
+        "system": null,
+        "value": "anna@example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From",
+        "entity": "entity/acme-e0001"
+      }
+    },
+    {
+      "name": "address-with-capitals",
+      "issue": "value",
+      "value": {
+        "kind": "email",
+        "system": null,
+        "value": "Anna@Example.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "phone-with-brackets",
+      "issue": "value",
+      "value": {
+        "kind": "phone_e164",
+        "system": null,
+        "value": "+49 (0)30 1234567",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    },
+    {
+      "name": "domain-with-capitals",
+      "issue": "value",
+      "value": {
+        "kind": "domain",
+        "system": null,
+        "value": "EXAMPLE.org",
+        "display_name": "Anna Beispiel",
+        "authenticated": true,
+        "role_address": false,
+        "evidence": "source/mail:<m1@example.org> From"
+      }
+    }
+  ]
+}

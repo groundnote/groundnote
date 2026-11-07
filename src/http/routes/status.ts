@@ -4,6 +4,8 @@ import { authorizeScopes, logAccess } from "../../auth/scope-check.js";
 import { scopeStatuses } from "../../domain/rules.js";
 import { checkBackupAge, checkRestoreProbe, type BackupItem } from "../../ops/doctor/service-checks.js";
 import type { CheckId, FindingStatus } from "../../ops/schemas.js";
+import type { QualityGatePort } from "../../contracts/ports.js";
+import { qualityOf } from "../../quality/status.js";
 import type { StageReadiness } from "../../search/stage.js";
 import { callerOf, type App, type RouteDeps } from "../app.js";
 
@@ -52,8 +54,11 @@ function statusChecks(deps: RouteDeps, scopes: readonly string[]): { id: CheckId
   return [age, probe].map((f) => ({ id: f.id, status: f.status }));
 }
 
-/** `GET /v1/status`: every scope of the grant; a locked scope is reported, not a 503. */
-export function registerStatus(app: App, deps: RouteDeps): void {
+/**
+ * `GET /v1/status`: every scope of the grant; a locked scope is reported, not a 503. With the quality
+ * gate wired, `quality` names per scope what is red and what it holds (docs/memory.md §10, step 1).
+ */
+export function registerStatus(app: App, deps: RouteDeps, quality?: QualityGatePort): void {
   app.get("/v1/status", (c) => {
     const caller = callerOf(c);
     const scopes = authorizeScopes(caller, { operation: "status", scopes: "grant", crossScope: false }, deps.log);
@@ -67,6 +72,7 @@ export function registerStatus(app: App, deps: RouteDeps): void {
       at: deps.now(),
     });
     const checks = statusChecks(deps, scopes);
-    return c.json({ instance: deps.config.instance, version: deps.version, scopes: result.scopes, stages: stages(deps, scopes, caller.grant.id), checks }, 200);
+    const body = { instance: deps.config.instance, version: deps.version, scopes: result.scopes, stages: stages(deps, scopes, caller.grant.id), checks };
+    return c.json(quality === undefined ? body : { ...body, quality: qualityOf(quality, scopes) }, 200);
   });
 }

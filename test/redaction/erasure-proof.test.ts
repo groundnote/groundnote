@@ -316,10 +316,10 @@ describe("a chain of merged duplicates (docs/redaction.md section 2)", () => {
 });
 
 describe("work folders a killed process left in the data dir (docs/redaction.md 4.4)", () => {
-  it("a plaintext snapshot in .backup-*, .verify-* and .probe-* is gone after the redaction: byte scan clean", async () => {
+  it("a plaintext snapshot in .backup-*, .verify-*, .probe-* and .eval-* is gone after the redaction: byte scan clean", async () => {
     const p = await proof();
     const db = p.f.stores.scopes.open("acme");
-    const leftovers = [".backup-killed", ".verify-killed", ".probe-killed"].map((name) => join(p.f.stores.dataDir, name));
+    const leftovers = [".backup-killed", ".verify-killed", ".probe-killed", ".eval-killed"].map((name) => join(p.f.stores.dataDir, name));
     for (const [i, dir] of leftovers.entries()) {
       mkdirSync(dir, { mode: 0o700 });
       db.prepare("VACUUM INTO ?").run(join(dir, `${String(i)}.sqlite`));
@@ -327,7 +327,7 @@ describe("work folders a killed process left in the data dir (docs/redaction.md 
     }
     await redactEverything(p);
     expect(filesHolding(p.f.stores.dataDir, p.word)).toEqual([]);
-    expect(readdirSync(p.f.stores.dataDir).filter((n) => /^\.(?:backup|verify|probe)-/.test(n))).toEqual([]);
+    expect(readdirSync(p.f.stores.dataDir).filter((n) => /^\.(?:backup|verify|probe|eval)-/.test(n))).toEqual([]);
   }, 60_000);
 });
 

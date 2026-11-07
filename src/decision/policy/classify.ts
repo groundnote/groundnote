@@ -11,7 +11,7 @@ import {
 import type { Db } from "../../db/connection.js";
 import type { ProposalInput, ProposalRequest } from "../../domain/proposal-schemas.js";
 import { MAX_POSSIBLE_DUPLICATES } from "../../domain/duplicates.js";
-import { allSegments, ensureReadings, jamieWindows, quoteSpan, spanSearch, windowSegments, type JamieWindow, type SpokenSegment, type WindowSegment } from "../../domain/quote-check.js";
+import { allSegments, ensureReadings, jamieWindows, locatedSpans, quoteSpan, windowSegments, type JamieWindow, type SpokenSegment, type WindowSegment } from "../../domain/quote-check.js";
 import { boundCombining } from "../../security/combining.js";
 import { Relation } from "../../domain/schemas.js";
 import { todayIn } from "../../domain/time.js";
@@ -38,7 +38,12 @@ import {
   PD_EMAIL_LOCAL_CHAR,
   PD_KEYWORDS,
   PD_PHONE,
+  PD_PHONE_DATE,
   PD_PHONE_MIN_DIGITS,
+  PD_PHONE_WORD,
+  PD_PHONE_WORD_WINDOW,
+  EXTERNAL_NEAR_MAIL_LINES,
+  EXTERNAL_NEAR_SEGMENTS,
   PRICE_KEYWORDS,
   RULESET,
   SCAN_MAX_CHARS,
@@ -54,6 +59,10 @@ import {
   type ClassPatternId,
 } from "./ruleset.js";
 import { classifySender, type Sender, type SenderBasis, type SenderConfig, type SenderFacts } from "./sender.js";
+import { MAX_ENTRIES_PER_SOURCE } from "../../contracts/extraction.js";
+import type { QualityGatePort } from "../../contracts/ports.js";
+import { detailTexts } from "../../domain/kinds/details.js";
+import { oneOffAnchor } from "./one-off.js";
 
 /**
  * §5 classification of one proposal: a function of the request, the stored source, its
@@ -63,7 +72,8 @@ import { classifySender, type Sender, type SenderBasis, type SenderConfig, type 
 /** Classes stored in `classification.classes`: the mandatory `payment` and the sensitive classes. */
 export type TouchedClass = "payment" | SensitiveClass;
 
-export type ContradictionId = "contra-supersedes" | "contra-overlap" | "contra-duplicate";
+/** `contra-key`: a confirmed fact or trait on the same subject and key says another value (docs/memory.md §6). */
+export type ContradictionId = "contra-supersedes" | "contra-overlap" | "contra-duplicate" | "contra-key";
 export type DoubtId =
   | "scan-truncated"
   | "non-ascii-digits"
@@ -102,6 +112,11 @@ export interface SourceFacts {
   sender: SenderFacts;
   texts: ScanText[];
   hasUnreadableAttachment: boolean;
+  /**
+   * The source around the quote (r10, `EXTERNAL_NEAR_*`), which alone decides `external-sensitive`; the injection
+   * scan and the doubts still read `texts`. Absent where the quote was not located: then all of `texts` counts.
+   */
+  near?: ScanText[];
 }
 
 export interface ClassifyContext {
@@ -112,7 +127,19 @@ export interface ClassifyContext {
   approval: ApprovalConfig | undefined;
   /** Given by a refresh, whose rules all read the same source. */
   reads?: SourceReads;
+  /** The nightly gate of package quality; without one nothing is red. */
+  gate?: QualityGatePort;
 }
+
+/** What the memory phase adds to a classification beside the text: counts and gates, never text. */
+export interface MemoryFacts {
+  /** More than `MAX_ENTRIES_PER_SOURCE` entries rest on the proposal's source. */
+  volume: boolean;
+  /** `QualityGatePort.isBlocked` for the kind or `adoptionPaused` for the scope. */
+  gated: boolean;
+}
+
+const NO_MEMORY_FACTS: MemoryFacts = { volume: false, gated: false };
 
 const DEFAULTS = ApprovalConfig.parse({ mode: "manual" });
 
@@ -144,6 +171,18 @@ export function proposalTexts(request: ProposalInput): ScanText[] {
     ...request.keywords.map((text) => ({ field: "keywords", text })),
     ...request.relations.flatMap((r) => [r.name, ...(r.ref === null ? [] : [r.ref])].map((text) => ({ field: "relations", text }))),
     ...(request.speaker === null ? [] : [{ field: "speaker", text: request.speaker }]),
+    ...detailTexts(request.kind, request.details ?? null),
+    ...readingScanTexts(request.reading ?? null),
+  ];
+}
+
+/** Reading fields pass the same detectors as a statement (docs/memory.md, "Reading fields"). */
+function readingScanTexts(reading: ProposalInput["reading"]): ScanText[] {
+  if (reading === null || reading === undefined) return [];
+  return [
+    { field: "reading.context", text: reading.context },
+    ...reading.questions.map((q) => ({ field: "reading.questions", text: q.text })),
+    ...(reading.applies_when === null ? [] : [{ field: "reading.applies_when", text: reading.applies_when }]),
   ];
 }
 
@@ -151,6 +190,37 @@ export function proposalTexts(request: ProposalInput): ScanText[] {
 function hasEmail(text: string): boolean {
   for (let i = text.indexOf("@"); i >= 0; i = text.indexOf("@", i + 1)) {
     if (i > 0 && PD_EMAIL_LOCAL_CHAR.test(text.charAt(i - 1)) && stickyAt(PD_EMAIL_DOMAIN, text, i + 1) !== null) return true;
+  }
+  return false;
+}
+
+/** `pd-phone` (r10): a run of enough digits that is no date, with a phone word before it or a prefix in it. */
+function hasPhone(shaped: string): boolean {
+  const inDate = new Uint8Array(shaped.length);
+  for (const date of matchesOf(PD_PHONE_DATE, shaped)) inDate.fill(1, date.index, date.index + date[0].length);
+  return matchesOf(PD_PHONE, shaped).some((m) => isPhoneRun(shaped, m, inDate));
+}
+
+const isDigit = (c: string): boolean => c >= "0" && c <= "9";
+
+function isPhoneRun(text: string, m: RegExpExecArray, inDate: Uint8Array): boolean {
+  const run = m[0];
+  let digits = 0;
+  let outsideDates = 0;
+  for (let i = 0; i < run.length; i += 1) {
+    if (!isDigit(run.charAt(i))) continue;
+    digits += 1;
+    if (inDate[m.index + i] === 0) outsideDates += 1;
+  }
+  if (digits < PD_PHONE_MIN_DIGITS || outsideDates === 0) return false;
+  if (PD_PHONE_WORD.test(text.slice(Math.max(0, m.index - PD_PHONE_WORD_WINDOW), m.index))) return true;
+  // From the end, so each prefix knows the digits after it: `+`, or a `0` after no digit (`12.10.2026 0171 …`).
+  let after = 0;
+  for (let i = run.length - 1; i >= 0; i -= 1) {
+    const c = run.charAt(i);
+    if (isDigit(c)) after += 1;
+    const prefix = c === "+" || (c === "0" && !isDigit(run.charAt(i - 1)));
+    if (prefix && after >= PD_PHONE_MIN_DIGITS) return true;
   }
   return false;
 }
@@ -173,7 +243,7 @@ export function textPatterns(text: string, thresholdEur: number): Set<ClassPatte
     found.add("pay-kw");
   }
   if (hasEmail(shaped)) found.add("pd-email");
-  if (matchesOf(PD_PHONE, shaped).some((m) => m[0].replace(/\D/g, "").length >= PD_PHONE_MIN_DIGITS)) found.add("pd-phone");
+  if (hasPhone(shaped)) found.add("pd-phone");
   if (anyKeyword(normalized, PD_KEYWORDS)) found.add("pd-kw");
   if (anyKeyword(normalized, LEGAL_KEYWORDS)) found.add("legal-kw");
   if (anyKeyword(normalized, PRICE_KEYWORDS)) found.add("price-kw");
@@ -304,6 +374,7 @@ export function classifyFacts(
   source: SourceFacts,
   contradictions: readonly ContradictionId[],
   approval: ApprovalConfig | undefined,
+  memory: MemoryFacts = NO_MEMORY_FACTS,
 ): Classification {
   const config = approval ?? DEFAULTS;
   const sender = classifySender(source.sender, senderConfig(config, request.scope));
@@ -313,6 +384,7 @@ export function classifyFacts(
 
   const pPatterns = ordered(p.patterns);
   const sPatterns = ordered(s.patterns);
+  const nearPatterns = source.near === undefined ? sPatterns : ordered(scan(source.near, config.amount_threshold_eur, external).patterns);
   const touched = new Set(pPatterns.map(classOf));
   const classes = (["payment", ...SENSITIVE_CLASSES] as const).filter((c) => touched.has(c));
   const sensitiveInP = classes.some((c) => c !== "payment");
@@ -328,17 +400,21 @@ export function classifyFacts(
   const raised = new Set<MandatoryException>();
   if (touched.has("payment")) raised.add("payment");
   if (contra.length > 0) raised.add("contradiction");
-  if (external && (sensitiveInP || sPatterns.length > 0)) raised.add("external-sensitive");
+  if (external && (sensitiveInP || nearPatterns.length > 0)) raised.add("external-sensitive");
   if (detector.length > 0) raised.add("injection");
   if (request.source.kind === "manual") raised.add("unchecked-quote");
   if (doubts.length > 0) raised.add("uncertain");
   if (touched.has("access")) raised.add("access");
+  if (memory.volume) raised.add("volume");
+  if (memory.gated) raised.add("quality-gate");
+  const oneOff = oneOffAnchor(request.kind, request.statement);
+  if (oneOff !== null) raised.add("one-off");
 
   return {
     ruleset: RULESET,
     classes,
     exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)),
-    patterns: [...pPatterns.map((id) => `${id}@P`), ...sPatterns.map((id) => `${id}@S`), ...contra, ...doubts],
+    patterns: [...pPatterns.map((id) => `${id}@P`), ...sPatterns.map((id) => `${id}@S`), ...contra, ...doubts, ...(oneOff === null ? [] : [`one-off:${oneOff}@P`])],
     detector,
     sender: sender.sender,
     senderBasis: sender.basis,
@@ -347,7 +423,7 @@ export function classifyFacts(
 }
 
 interface SourceRow {
-  kind: "mail" | "jamie" | "chat" | "manual";
+  kind: "mail" | "jamie" | "chat" | "notion" | "manual";
   feeder: string;
   version: number;
   title: string | null;
@@ -375,6 +451,7 @@ function storedAuth(db: Db, id: string): { from: string; authenticationResults: 
 function senderFactsOf(db: Db, row: SourceRow, id: string, speakers: readonly (string | null)[]): SenderFacts {
   if (row.kind === "mail") return { kind: "mail", feeder: row.feeder, auth: storedAuth(db, id) };
   if (row.kind === "manual") return { kind: "manual", feeder: row.feeder };
+  if (row.kind === "notion") return { kind: "notion", feeder: row.feeder };
   const participants = db
     .prepare("SELECT name, address FROM source_participant WHERE source_id = ? AND version = ? ORDER BY n")
     .all(id, row.version) as { name: string; address: string | null }[];
@@ -390,7 +467,7 @@ export class SourceReads {
   private held: { row: SourceRow; texts: ScanText[]; attachments: ScanText[]; unreadable: boolean } | undefined;
   private day: { segments: LabelledSegment[]; text: ScanText } | undefined;
 
-  private spans: ReturnType<typeof spanSearch> | undefined;
+  private spans: ReturnType<typeof locatedSpans> | undefined;
   private readonly windowTexts = new WeakMap<JamieWindow<SpokenSegment>, ScanText>();
 
   /** `windows` finds the windows in segments the caller already holds. */
@@ -423,11 +500,11 @@ export class SourceReads {
     return this.day;
   }
 
-  /** The quote located in the stored forms, so a right quote does not normalize the day. */
-  chatSpan(quote: string): ReturnType<ReturnType<typeof spanSearch>> {
+  /** The quote located in the stored forms, so a right quote does not normalize the day; `again` if it stands twice. */
+  chatSpan(quote: string): ReturnType<ReturnType<typeof locatedSpans>> {
     if (this.spans === undefined) {
       ensureReadings(this.db, this.id);
-      this.spans = spanSearch(this.db, this.id, this.stored().row.version);
+      this.spans = locatedSpans(this.db, this.id, this.stored().row.version);
     }
     return this.spans(quote);
   }
@@ -449,14 +526,22 @@ export function readSourceFacts(db: Db, request: ProposalRequest, given?: Source
   const { row, texts, attachments, unreadable } = reads.stored();
   const spoken: ScanText[] = [];
   let speakers: (string | null)[] = [];
-  if (source.kind === "chat") {
+  let near: ScanText[] | undefined;
+  if (source.kind === "notion" || source.kind === "chat") {
     const day = reads.chatDay();
     spoken.push(day.text);
     const span = reads.chatSpan(source.quote);
-    speakers = span === null ? [] : day.segments.filter((s) => s.n >= span.first && s.n <= span.last).map((s) => s.speaker);
-  } else if (source.kind === "jamie") {
+    // A quote that stands twice has no one place around it, so its source counts whole.
+    if (span !== null && !span.again) near = [nearText(day.segments, span, EXTERNAL_NEAR_SEGMENTS)];
+    // A page's blocks carry no speaker, and no author makes a page internal (docs/memory.md §8).
+    if (source.kind === "chat" && span !== null) speakers = day.segments.filter((s) => s.n >= span.first && s.n <= span.last).map((s) => s.speaker);
+  } else if (source.kind === "mail") {
+    near = mailNear(row.excerpt, source.quote, reads);
+  } else {
     const { window, text } = reads.jamieWindow(source.timestamp_s);
     spoken.push(text);
+    // The window is the two minutes around the quote already, if the quote stands in it; else the source counts whole.
+    if (window !== null && touchedLabels(window.core, source.quote).length > 0) near = [text];
     // The window first: the same words can stand further away, and only a quote that runs out of it touches a neighbour.
     const inWindow = touchedLabels(window?.core ?? [], source.quote);
     speakers = inWindow.length > 0 ? inWindow : touchedLabels(window?.wide ?? [], source.quote);
@@ -466,7 +551,27 @@ export function readSourceFacts(db: Db, request: ProposalRequest, given?: Source
     sender: senderFactsOf(db, row, source.id, speakers),
     texts: [...texts, ...spoken, ...attachments],
     hasUnreadableAttachment: unreadable,
+    // Title and sender head every quote, and a sensitive subject is the usual mark of a forged mail.
+    ...(near === undefined ? {} : { near: [...texts.filter((t) => t.field === "title" || t.field === "sender"), ...near] }),
   };
+}
+
+/** The segments a quote touches plus `around` on each side, as one text. */
+function nearText(segments: readonly WindowSegment[], span: { first: number; last: number }, around: number): ScanText {
+  const shown = segments.filter((s) => s.n >= span.first - around && s.n <= span.last + around);
+  return { field: "near", text: allSegments(shown) };
+}
+
+/**
+ * A mail's lines around the quote, located in the stored `lines` form as for a chat day, so the mail is not
+ * normalized again; undefined where the quote is not in the stored text (an attachment) or stands twice.
+ */
+function mailNear(excerpt: string | null, quote: string, reads: SourceReads): ScanText[] | undefined {
+  if (excerpt === null) return undefined;
+  const span = reads.chatSpan(quote);
+  if (span === null || span.again) return undefined;
+  const lines: WindowSegment[] = excerpt.split(/\r?\n/u).map((text, i) => ({ n: i + 1, start_s: 0, text }));
+  return [nearText(lines, span, EXTERNAL_NEAR_MAIL_LINES)];
 }
 
 interface OpenRuleRow {
@@ -531,7 +636,45 @@ export function readContradictions(db: Db, request: ProposalRequest, context: Cl
   return [
     ...(matches.overlap.length > 0 ? (["contra-overlap"] as const) : []),
     ...(matches.duplicate.length > 0 ? (["contra-duplicate"] as const) : []),
+    ...(keyedContradictions(db, request, context.ruleId).length > 0 ? (["contra-key"] as const) : []),
   ];
+}
+
+const KEYED: Readonly<Partial<Record<string, string>>> = { fact: "subject", trait: "person" };
+
+/**
+ * docs/memory.md §6: a fact or trait with `key` against the confirmed ones of the same kind on the same
+ * subject and key with another value. Without a key the check does not run (§3).
+ */
+export function keyedContradictions(db: Db, request: Pick<ProposalRequest, "kind" | "details">, ruleId: string): string[] {
+  const holder = KEYED[request.kind];
+  const details = request.details as Record<string, unknown> | null | undefined;
+  if (holder === undefined || details === null || details === undefined) return [];
+  const key = details.key;
+  const subject = details[holder];
+  if (typeof key !== "string" || typeof subject !== "string") return [];
+  return (
+    db
+      .prepare(
+        `SELECT c.rule_id FROM current_version c JOIN rule r ON r.id = c.rule_id
+          WHERE c.status = 'confirmed' AND c.kind = ? AND c.rule_id <> ? AND c.details IS NOT NULL
+            AND json_extract(c.details, '$.${holder}') = ? AND json_extract(c.details, '$.key') = ?
+            AND json_extract(c.details, '$.value') IS NOT ? ORDER BY r.seq`,
+      )
+      .pluck()
+      .all(request.kind, ruleId, subject, key, details.value) as string[]
+  );
+}
+
+/** Entries resting on the source, this proposal included; a manual source counts nothing. */
+export function readMemoryFacts(db: Db, request: ProposalRequest, context: ClassifyContext): MemoryFacts {
+  const source = request.source;
+  const volume =
+    source.kind !== "manual" &&
+    (db.prepare("SELECT count(*) FROM rule_version WHERE version = 1 AND source_id = ?").pluck().get(source.id) as number) > MAX_ENTRIES_PER_SOURCE;
+  const gate = context.gate;
+  const gated = gate !== undefined && (gate.isBlocked(request.scope, request.kind) || gate.adoptionPaused(request.scope));
+  return { volume, gated };
 }
 
 const CLASSIFIER_ERROR: Classification = {
@@ -559,7 +702,9 @@ function guarded(evaluate: () => Classification): Classification {
 
 /** §5 for a proposal already stored as `context.ruleId` (inside the intake transaction). */
 export function classify(db: Db, request: ProposalRequest, context: ClassifyContext): Classification {
-  return guarded(() => classifyFacts(request, readSourceFacts(db, request, context.reads), readContradictions(db, request, context), context.approval));
+  return guarded(() =>
+    classifyFacts(request, readSourceFacts(db, request, context.reads), readContradictions(db, request, context), context.approval, readMemoryFacts(db, request, context)),
+  );
 }
 
 /**

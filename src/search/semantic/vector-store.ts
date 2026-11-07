@@ -37,6 +37,9 @@ interface CurrentRow {
   statement: string;
   keywords: string;
   relations: string;
+  reading: string | null;
+  source_id: string;
+  said_at: string;
 }
 
 /** Tables of the scope file this module owns; `DERIVED_PURGES` names them (docs/redaction.md 4.2). */
@@ -48,8 +51,8 @@ export const VECTOR_TABLES = ["vec_rule"] as const;
  */
 const NOT_REDACTED = "NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'rule/' || r.id)";
 
-const CURRENT = `SELECT r.seq, r.id AS rule_id, c.version, c.status, c.statement, c.keywords, c.relations
-  FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE ${NOT_REDACTED}`;
+const CURRENT = `SELECT r.seq, r.id AS rule_id, c.version, c.status, c.statement, c.keywords, c.relations,
+  c.reading, c.source_id, c.said_at FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE ${NOT_REDACTED}`;
 
 export function encodeVector(vector: Float32Array): Buffer {
   const buffer = Buffer.alloc(vector.length * 4);
@@ -124,7 +127,7 @@ function currentWithStored(db: Db): (CurrentRow & StoredKey)[] {
   return db
     .prepare(
       `SELECT r.seq, r.id AS rule_id, c.version, c.status, c.statement, c.keywords, c.relations,
-              v.model, v.dims, v.text_sha256
+              c.reading, c.source_id, c.said_at, v.model, v.dims, v.text_sha256
          FROM rule r JOIN current_version c ON c.rule_id = r.id
          LEFT JOIN vec_rule v ON v.seq = r.seq AND v.version = c.version
         WHERE c.status <> 'rejected' AND ${NOT_REDACTED} ORDER BY r.seq`,

@@ -37,6 +37,9 @@ describe("groundnote doctor against the real ops listener", () => {
       remote: {
         opsStatus: async () => (await stack.opsGet("/ops/status")).json(),
         feedersStatus: async () => (await stack.opsGet("/ops/feeders")).json(),
+        extractionStatus: async (scope) => (await stack.opsGet(`/ops/extraction/${scope}`)).json(),
+        evalStatus: async () => (await stack.opsGet("/ops/eval/status")).json(),
+        notionVerification: async () => (await stack.opsGet("/ops/notion/verification")).json(),
         health: () => Promise.reject(new CommandError("not-used", "no api credential in this test")),
         apiStatus: () => Promise.reject(new CommandError("not-used", "no api credential in this test")),
       },

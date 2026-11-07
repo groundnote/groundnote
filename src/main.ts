@@ -32,6 +32,9 @@ import { SemanticStage } from "./search/semantic/stage-b.js";
 import { loadTransformersEmbedder } from "./search/semantic/transformers-embedder.js";
 import type { VectorIndexOps } from "./ops/app.js";
 import { verifyBackups } from "./backup/verify.js";
+import { memoryRuntime, type MemoryRuntime } from "./memory/runtime.js";
+import { probeModel } from "./memory/models.js";
+import { memoryOps } from "./memory/ops.js";
 import { removeWorkLeftovers, replayIntoLive, retryPendingPurges, type ReplayDeps } from "./redaction/replay.js";
 
 export interface Running {
@@ -97,7 +100,7 @@ function rerankStage(config: Config, apiKey: string | null, ops: OpsStore, log: 
     reranker.enabled && apiKey !== null && rerankerScopes(config).length > 0
       ? jevClient({ apiKey, model: reranker.model, fetch: (input, init) => fetch(input, init), now: () => performance.now() })
       : null;
-  return new RerankStage({ reranker, scopes: config.scopes, client, ops, zone: config.zone, now, log });
+  return new RerankStage({ reranker, scopes: config.scopes, client, asker: client, ops, zone: config.zone, now, log });
 }
 
 const FEEDER_TICK_MS = 30_000;
@@ -113,6 +116,32 @@ function startFeederTimer(worker: FeederWorker, log: Logger): () => Promise<void
   return () => {
     clearInterval(timer);
     return worker.stop();
+  };
+}
+
+/** The memory passes and the runners of package `sources` (docs/memory.md §12): settle, judge, ingest. */
+const MEMORY_TICK_MS = 60_000;
+
+/** One timer for the memory runtime; a pass never overlaps the previous one. */
+function startMemoryTimer(memory: MemoryRuntime, log: Logger): () => Promise<void> {
+  let running: Promise<void> = Promise.resolve();
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    running = memory
+      .tick()
+      .catch((error: unknown) => {
+        log.error("memory-tick-failed", { name: error instanceof Error ? error.name : typeof error });
+      })
+      .finally(() => {
+        busy = false;
+      });
+  }, MEMORY_TICK_MS);
+  timer.unref();
+  return () => {
+    clearInterval(timer);
+    return running;
   };
 }
 
@@ -153,12 +182,13 @@ export async function startService(raw: RawEnv): Promise<Running> {
       : undefined;
   const version = packageVersion();
   const feederCounters = new FeederCounters(now, log);
-  const feeders = feederWorker({ ops: ops.db, scopes, config, secrets: feederSecrets, counters: feederCounters, fetch: (input, init) => fetch(input, init), now, log });
+  const memory = memoryRuntime({ config, feederSecrets, ops, scopes, rerank: reranker, secret: (name) => raw[name], fetch: (input, init) => fetch(input, init), now, log });
+  const feeders = feederWorker({ ops: ops.db, scopes, config, secrets: feederSecrets, counters: feederCounters, fetch: (input, init) => fetch(input, init), now, log, listener: memory.listener, release: memory.release });
   const configured = config.scopes.map((s) => s.name);
   const keyDir = new KeyDirectory(env.keyDir);
   const lock = new BackupLock();
   const run = (): Promise<RunAnswer> => runBackup({ dataDir: env.dataDir, backup: config.backup, configured, scopes, ops, snapshot: vacuumInto, now, keyDir, ...mounts });
-  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters });
+  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory });
 
   let opsListener;
   try {
@@ -172,6 +202,21 @@ export async function startService(raw: RawEnv): Promise<Running> {
       vectorIndex: semantic.vectorIndex,
       keyDir,
       feeders,
+      memory: memoryOps({
+        config,
+        ops: ops.db,
+        scopes,
+        stages,
+        extraction: memory.extractionSettings,
+        evalDir: env.evalDir,
+        dataDir: env.dataDir,
+        snapshot: vacuumInto,
+        runners: memory.runners,
+        connectorEnv: memory.connectorEnv,
+        probe: probeModel({ config, secret: (name) => raw[name], claudeCommand: env.claudeCommand, fetch: (input, init) => fetch(input, init) }),
+        now,
+        log,
+      }),
       verify: (names) =>
         verifyBackups({ dataDir: env.dataDir, zone: config.zone, backup: config.backup, scopes, ops, runner: spawnRunner, snapshot: vacuumInto, now, lexical, keyDir }, names),
       run,
@@ -207,6 +252,7 @@ export async function startService(raw: RawEnv): Promise<Running> {
   }, PURGE_RETRY_MS);
   purgeRetry.unref();
   const stopFeeders = startFeederTimer(feeders, log);
+  const stopMemory = startMemoryTimer(memory, log);
   return {
     publicPort: publicListener.port,
     opsSocket: opsListener.path,
@@ -214,6 +260,7 @@ export async function startService(raw: RawEnv): Promise<Running> {
       clearInterval(purgeRetry);
       await publicListener.close();
       await stopFeeders();
+      await stopMemory();
       await opsListener.close();
       await indexer?.stop();
       await lock.idle();

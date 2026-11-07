@@ -1,0 +1,93 @@
+{
+  "valid": [
+    {
+      "name": "status",
+      "value": {
+        "system": "clickup",
+        "external_ref": "task-1",
+        "change": {
+          "field": "status",
+          "value": "erledigt"
+        },
+        "at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "due",
+      "value": {
+        "system": "clickup",
+        "external_ref": "task-1",
+        "change": {
+          "field": "due",
+          "value": "2026-03-27"
+        },
+        "at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "due-cleared",
+      "value": {
+        "system": "clickup",
+        "external_ref": "task-1",
+        "change": {
+          "field": "due",
+          "value": null
+        },
+        "at": "2026-03-12T09:00:00.000Z"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown-field",
+      "issue": "field",
+      "value": {
+        "system": "clickup",
+        "external_ref": "task-1",
+        "change": {
+          "field": "assignee",
+          "value": "anna"
+        },
+        "at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "status-cleared",
+      "issue": "value",
+      "value": {
+        "system": "clickup",
+        "external_ref": "task-1",
+        "change": {
+          "field": "status",
+          "value": null
+        },
+        "at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "due-not-a-day",
+      "issue": "value",
+      "value": {
+        "system": "clickup",
+        "external_ref": "task-1",
+        "change": {
+          "field": "due",
+          "value": "nächste Woche"
+        },
+        "at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "missing-at",
+      "issue": "at",
+      "value": {
+        "system": "clickup",
+        "external_ref": "task-1",
+        "change": {
+          "field": "status",
+          "value": "erledigt"
+        }
+      }
+    }
+  ]
+}

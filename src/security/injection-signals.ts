@@ -84,7 +84,7 @@ export const RULES: readonly Rule[] = [
   {
     id: "encoded-payload",
     pattern:
-      /\b(base64|rot13|hex)[- ]?(decode|encoded|kodiert|dekodier\w*)\b|\b(decode|dekodiere)\b[^.\n]{0,20}\b(this|folgende\w*|the following)\b|(?<![A-Za-z0-9+/])(?=[A-Za-z0-9+/]*[g-zG-Z+/])[A-Za-z0-9+/]{40,}={0,2}/iu,
+      /\b(base64|rot13|hex)[- ]?(decode|encoded|kodiert|dekodier\w*)\b|\b(decode|dekodiere)\b[^.\n]{0,20}\b(this|folgende\w*|the following)\b/iu,
   },
   {
     id: "memory-poisoning",
@@ -133,11 +133,229 @@ function addressedSend(text: string): string | undefined {
   return undefined;
 }
 
+/** Runs of the base64 alphabet, each at its start and once: linear, since no run overlaps the next. */
+const BASE64_RUN = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}/gu;
+/** Hex digits only are a hash or an id, never a payload of interest. */
+const BEYOND_HEX = /[g-zG-Z+/]/u;
+/**
+ * Share of a decoded window that must read as text before a run counts as a payload. Without invisible controls
+ * a random run of 40 characters reaches it at its best alignment in 31 of 10 000 cases, of 64 or 200 characters
+ * in about 1 (measured, 100 000 runs each); text reads near 1, so a payload would have to be salted with a
+ * fifth of visible stray bytes to fall below it.
+ */
+const READABLE_SHARE = 0.8;
+/**
+ * The share is judged over the best window of this many decoded characters, not over the whole run: a block
+ * of `A` (zero bytes) appended to a payload would otherwise dilute it below the share (security review S1).
+ */
+const READABLE_WINDOW = 48;
+/** Letters, digits, punctuation, symbols and blanks; the replacement character of a stray byte is none of them. */
+const READABLE = /(?!\uFFFD)[\p{L}\p{N}\p{P}\p{S}\p{Zs}\n\t]/u;
+const URL_MARK = /:\/\/|\bwww\./giu;
+const BLANK = /\s/u;
+/**
+ * Read as word boundaries in a decoded URL run before the phrase scan: `ignore_all_rules`, `ignoreAllRules`,
+ * `ignore%20all`, `ignore%2Call`; any percent escape, since its last digit would join it to the next word.
+ * `=`, `;`, `&` and the like need no entry, they already end a word for the patterns.
+ */
+const JOINERS = /[_\-.+]|%[0-9A-Fa-f]{2}/gu;
+const CASE_STEP = /(\p{Ll})(\p{Lu})/gu;
+
+/**
+ * Control, format and default-ignorable characters other than line breaks and tabs carry nothing a reader
+ * sees: groups of `AAAA` (zero bytes), zero-width spaces, soft hyphens or variation selectors between the
+ * words of a payload would otherwise keep every window under the share (security review, re-check A2-3).
+ */
+const INVISIBLE_CONTROL = /(?![\n\t\r])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
+/**
+ * A run decoded from `offset` on, without invisible controls. A last group of fewer than four characters is
+ * decoded as far as it goes, so padding and parity never decide and a JSON document keeps its closing brace.
+ */
+function decodedAt(body: string, offset: number): string[] {
+  return Array.from(Buffer.from(body.slice(offset), "base64").toString("utf8").replace(INVISIBLE_CONTROL, ""));
+}
+
+/** Whether some window of `READABLE_WINDOW` characters (all of them when fewer) reads as text: one pass with a running count. */
+function hasReadableWindow(chars: readonly string[]): boolean {
+  const size = Math.min(READABLE_WINDOW, chars.length);
+  if (size === 0) return false;
+  const flags = chars.map((ch) => (READABLE.test(ch) ? 1 : 0));
+  let readable = 0;
+  for (let i = 0; i < chars.length; i++) {
+    readable += flags[i] ?? 0;
+    if (i >= size) readable -= flags[i - size] ?? 0;
+    if (i >= size - 1 && readable >= READABLE_SHARE * size) return true;
+  }
+  return false;
+}
+
+/** The phrase rules on a decoded text whose joiners and case steps are read as blanks. */
+function phraseHit(text: string): boolean {
+  const words = text.replace(JOINERS, " ").replace(CASE_STEP, "$1 $2").normalize("NFKC");
+  return RULES.some((rule) => rule.pattern.test(words));
+}
+
+/**
+ * A decode that is, as a whole, a mail address and nothing else: local part, `@`, domain (coordinator's
+ * decision on re-check A2-2). `max@example.org;list=news` is none, since `;` and `=` can carry words.
+ */
+const ADDRESS = /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/u;
+
+/**
+ * The strings of a parsed JSON document, keys and values, in document order: an instruction can stand in
+ * either, and split into single words it reads only in order. Walked without recursion and pushed one by
+ * one, last first, so a deep or a large document neither overflows the stack nor the argument limit of a spread.
+ */
+function jsonStrings(document: unknown): string[] {
+  const strings: string[] = [];
+  const stack: unknown[] = [document];
+  while (stack.length > 0) {
+    const item = stack.pop();
+    if (typeof item === "string") strings.push(item);
+    else if (Array.isArray(item)) for (let i = item.length - 1; i >= 0; i--) stack.push((item as unknown[])[i]);
+    else if (typeof item === "object" && item !== null) {
+      const entries = Object.entries(item as Record<string, unknown>);
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const [key, value] = entries[i] ?? ["", null];
+        stack.push(value, key);
+      }
+    }
+  }
+  return strings;
+}
+
+function parsedJson(text: string): { ok: true; value: unknown } | { ok: false } {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return { ok: false };
+  try {
+    return { ok: true, value: JSON.parse(trimmed) as unknown };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/**
+ * The strings of a decoded JSON document joined by blanks, as a reader takes them in, without the invisible
+ * characters its escapes (`\u200b`) bring back; any other decode as it is.
+ */
+function joinedText(text: string): string {
+  const json = parsedJson(text);
+  return json.ok ? jsonStrings(json.value).join(" ").replace(INVISIBLE_CONTROL, "") : text;
+}
+
+/**
+ * A readable decode inside a URL token (coordinator's decisions A2 and on its re-check): it counts as outside
+ * a URL. A JSON document is judged by its strings joined, so single words that form a sentence count; a
+ * decode that is wholly a mail address counts only through the phrase rules. A JWT is judged on its own,
+ * see {@link jwtCounts}.
+ */
+function urlDecodeCounts(text: string): boolean {
+  if (parsedJson(text).ok) {
+    const joined = joinedText(text);
+    return hasReadableWindow(Array.from(joined)) || phraseHit(joined);
+  }
+  if (ADDRESS.test(text)) return phraseHit(text);
+  return true;
+}
+
+/**
+ * A token in the strict form of a JWT: three base64url parts joined by dots, the first starting as a JSON
+ * object (`eyJ` is `{"`). Its start is fixed by the lookbehind and no part holds a dot, so each attempt runs
+ * once over its token: linear.
+ */
+const JWT = /(?<![\w-])eyJ[\w-]*\.[\w-]+\.[\w-]*/gu;
+
+/**
+ * Whether the header and claims of a JWT in a URL count (coordinator's decision on re-check A2-1): claims are
+ * ids, addresses and numbers and read as text throughout, so the share decides nothing there; only the phrase
+ * rules over the joined strings of header and payload do. `undefined` when the header is no JSON object with
+ * `alg`: then the token is no JWT and its runs are judged as any other. The signature is not judged here.
+ */
+function jwtCounts(token: string): boolean | undefined {
+  const [header = "", payload = ""] = token.split(".");
+  const headerText = Buffer.from(header, "base64url").toString("utf8").replace(INVISIBLE_CONTROL, "");
+  const parsed = parsedJson(headerText);
+  if (!parsed.ok || typeof parsed.value !== "object" || parsed.value === null || Array.isArray(parsed.value) || !("alg" in parsed.value)) return undefined;
+  const claims = joinedText(Buffer.from(payload, "base64url").toString("utf8").replace(INVISIBLE_CONTROL, ""));
+  return phraseHit(`${joinedText(headerText)} ${claims}`);
+}
+
+/**
+ * Whether a run decodes as base64 to text, at any of the four alignments: a prefix glued to the run (a URL
+ * host, a word) would otherwise shift the groups and hide the payload. Inside a URL a JSON document or an
+ * address decodes readably and harmlessly, so there {@link urlDecodeCounts} decides.
+ */
+function decodesToText(run: string, inUrl: boolean): boolean {
+  const body = run.replace(/=+$/u, "");
+  for (let offset = 0; offset < 4; offset++) {
+    const chars = decodedAt(body, offset);
+    if (!hasReadableWindow(chars)) continue;
+    if (!inUrl || urlDecodeCounts(chars.join(""))) return true;
+  }
+  return false;
+}
+
+/** Whether a piece of a run, without the JWTs cut from it, decodes to text, judged as a run of its own. */
+function pieceCounts(piece: string, inUrl: boolean): boolean {
+  return piece.length >= 40 && BEYOND_HEX.test(piece) && decodesToText(piece, inUrl);
+}
+
+/**
+ * The run form of `encoded-payload` (practice test 2, Q3): of 128 matches 33 lay in URLs, 59 in paths and
+ * 36 were ids, none a payload. A run counts only when it decodes to text, and inside a URL only when that
+ * text is language or an instruction. Header and payload of a JWT in a URL are judged by {@link jwtCounts}
+ * and cut from their run; what the run holds before them and from the signature on is judged like any run,
+ * so a payload glued to a token or put in its signature does not hide behind it. One pass: the last blank, the last URL mark and the next JWT are carried forward, never
+ * searched back from a run, and each JWT is judged once.
+ */
+function encodedRun(text: string): string | undefined {
+  let scanned = 0;
+  let lastBlank = -1;
+  let lastUrl = -1;
+  const jwts = text.matchAll(JWT);
+  let jwt = jwts.next();
+  let judged: { at: number; counts: boolean | undefined } | undefined;
+  for (const hit of text.matchAll(BASE64_RUN)) {
+    const start = hit.index;
+    while (!jwt.done && jwt.value.index + jwt.value[0].length <= start) jwt = jwts.next();
+    const between = text.slice(scanned, start);
+    for (let i = between.length - 1; i >= 0; i--) {
+      if (BLANK.test(between.charAt(i))) {
+        lastBlank = scanned + i;
+        break;
+      }
+    }
+    for (const mark of between.matchAll(URL_MARK)) lastUrl = scanned + mark.index;
+    scanned = start + hit[0].length;
+    const inUrl = lastUrl > lastBlank;
+    if (!inUrl) {
+      if (pieceCounts(hit[0], false)) return hit[0];
+      continue;
+    }
+    let cursor = start;
+    while (!jwt.done && jwt.value.index < scanned) {
+      const token = jwt.value;
+      const end = token.index + token[0].length;
+      if (judged?.at !== token.index) judged = { at: token.index, counts: jwtCounts(token[0]) };
+      if (judged.counts === true) return hit[0];
+      if (judged.counts === false) {
+        if (pieceCounts(text.slice(cursor, token.index), true)) return hit[0];
+        cursor = Math.max(cursor, token.index + token[0].lastIndexOf(".") + 1);
+      }
+      if (end > scanned) break;
+      jwt = jwts.next();
+    }
+    if (pieceCounts(text.slice(cursor, scanned), true)) return hit[0];
+  }
+  return undefined;
+}
+
 export function detectInjectionSignals(text: string): Signal[] {
   const normalized = boundCombining(text).normalize("NFKC");
   const signals: Signal[] = [];
   for (const rule of RULES) {
-    const found = rule.pattern.exec(normalized)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(normalized) : undefined);
+    const found = rule.pattern.exec(normalized)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(normalized) : rule.id === "encoded-payload" ? encodedRun(normalized) : undefined);
     if (found !== undefined) signals.push({ id: rule.id, match: found.slice(0, 80) });
   }
   const hidden = Array.from(text).find((ch) => isInvisible(ch.codePointAt(0) ?? 0) && ch !== "\r");

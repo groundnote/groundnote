@@ -11,7 +11,7 @@ import type { Hono } from "hono";
 import type { Config } from "../../src/config/file.js";
 import { jsonLogger } from "../../src/log.js";
 import { KeyDirectory } from "../../src/keys/directory.js";
-import { createOpsApp, type FeederOps, type OpsDeps, type VectorIndexOps } from "../../src/ops/app.js";
+import { createOpsApp, type FeederOps, type MemoryOps, type OpsDeps, type VectorIndexOps } from "../../src/ops/app.js";
 import { openStores, tempDir, type Stores } from "./db.js";
 import { randomSecret } from "./secrets.js";
 
@@ -34,12 +34,18 @@ export interface OpsFixtureOptions {
   keyDir?: KeyDirectory;
   now?: () => Date;
   feeders?: FeederOps;
+  memory?: MemoryOps;
 }
 
 const NO_FEEDERS: FeederOps = {
   status: () => ({ feeders: [] }),
   refresh: () => Promise.resolve({ kind: "not-refreshable" }),
 };
+
+const unwired = (): never => {
+  throw new Error("the memory ops are not wired in this fixture");
+};
+const NO_MEMORY: MemoryOps = { extractionStatus: unwired, extractionBackfill: unwired, evalRun: unwired, evalStatus: unwired, evalCheck: unwired, runners: () => [], notionVerification: () => ({ connectors: [] }) };
 
 export const FIXTURE_NOW = new Date("2026-11-05T12:00:00.000Z");
 
@@ -63,6 +69,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
     vectorIndex: options.vectorIndex ?? null,
     keyDir,
     feeders: options.feeders ?? NO_FEEDERS,
+    memory: options.memory ?? NO_MEMORY,
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),
     probe: options.probe ?? ((scopes) => probeBackups({ ...base, snapshot: vacuumInto }, scopes)),

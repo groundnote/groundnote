@@ -1,0 +1,134 @@
+{
+  "_comment": "Invented Notion workspace for the ingest connector tests; ids, names and addresses are made up.",
+  "users": {
+    "e5000000-0000-4000-8000-000000000001": { "object": "user", "id": "e5000000-0000-4000-8000-000000000001", "type": "person", "name": "Anna Beispiel", "person": { "email": "anna@example.org" } },
+    "e5000000-0000-4000-8000-000000000002": { "object": "user", "id": "e5000000-0000-4000-8000-000000000002", "type": "bot", "name": "Import-Bot", "bot": {} }
+  },
+  "pages": {
+    "a1000000-0000-4000-8000-000000000001": {
+      "object": "page",
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "created_time": "2026-03-01T08:00:00.000Z",
+      "last_edited_time": "2026-03-12T09:00:00.000Z",
+      "created_by": { "object": "user", "id": "e5000000-0000-4000-8000-000000000001" },
+      "last_edited_by": { "object": "user", "id": "e5000000-0000-4000-8000-000000000002" },
+      "archived": false,
+      "in_trash": false,
+      "url": "https://notion.example.org/Protokoll-Einkauf-a1000000000040008000000000000001",
+      "parent": { "type": "workspace", "workspace": true },
+      "properties": { "title": { "id": "title", "type": "title", "title": [{ "type": "text", "plain_text": "Protokoll Einkauf" }] } }
+    },
+    "a1000000-0000-4000-8000-000000000002": {
+      "object": "page",
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "created_time": "2026-03-01T08:00:00.000Z",
+      "last_edited_time": "2026-03-12T10:00:00.000Z",
+      "created_by": { "object": "user", "id": "e5000000-0000-4000-8000-000000000001" },
+      "last_edited_by": { "object": "user", "id": "e5000000-0000-4000-8000-000000000001" },
+      "archived": false,
+      "in_trash": false,
+      "url": "https://notion.example.org/Unterseite-a1000000000040008000000000000002",
+      "parent": { "type": "page_id", "page_id": "a1000000-0000-4000-8000-000000000001" },
+      "properties": { "title": { "id": "title", "type": "title", "title": [] } }
+    },
+    "b2000000-0000-4000-8000-000000000001": {
+      "object": "page",
+      "id": "b2000000-0000-4000-8000-000000000001",
+      "created_time": "2026-03-01T08:00:00.000Z",
+      "last_edited_time": "2026-03-12T11:00:00.000Z",
+      "created_by": { "object": "user", "id": "e5000000-0000-4000-8000-000000000001" },
+      "last_edited_by": { "object": "user", "id": "e5000000-0000-4000-8000-000000000001" },
+      "archived": false,
+      "in_trash": false,
+      "url": "https://notion.example.org/Auftrag-1-b2000000000040008000000000000001",
+      "parent": { "type": "data_source_id", "data_source_id": "d4000000-0000-4000-8000-000000000001", "database_id": "c3000000-0000-4000-8000-000000000001" },
+      "properties": {
+        "Name": { "id": "title", "type": "title", "title": [{ "type": "text", "plain_text": "Auftrag 1" }] },
+        "Status": { "id": "s1", "type": "status", "status": { "id": "o1", "name": "Offen", "color": "blue" } },
+        "Menge": { "id": "m1", "type": "number", "number": 3 },
+        "Tags": { "id": "t1", "type": "multi_select", "multi_select": [{ "id": "x1", "name": "Eilig" }, { "id": "x2", "name": "Neu" }] },
+        "Kommentar": { "id": "k1", "type": "rich_text", "rich_text": [] },
+        "Fällig": { "id": "f1", "type": "date", "date": { "start": "2026-04-01", "end": null, "time_zone": null } },
+        "Erledigt": { "id": "e1", "type": "checkbox", "checkbox": false },
+        "Zuletzt": { "id": "z1", "type": "last_edited_time", "last_edited_time": "2026-03-12T11:00:00.000Z" },
+        "Projekt": { "id": "p1", "type": "relation", "relation": [{ "id": "a1000000-0000-4000-8000-000000000001" }], "has_more": false }
+      }
+    },
+    "b2000000-0000-4000-8000-000000000002": {
+      "object": "page",
+      "id": "b2000000-0000-4000-8000-000000000002",
+      "created_time": "2026-03-01T08:00:00.000Z",
+      "last_edited_time": "2026-03-12T11:00:00.000Z",
+      "created_by": { "object": "user", "id": "e5000000-0000-4000-8000-000000000001" },
+      "last_edited_by": { "object": "user", "id": "e5000000-0000-4000-8000-000000000001" },
+      "archived": false,
+      "in_trash": false,
+      "url": "https://notion.example.org/Auftrag-2-b2000000000040008000000000000002",
+      "parent": { "type": "data_source_id", "data_source_id": "d4000000-0000-4000-8000-000000000001", "database_id": "c3000000-0000-4000-8000-000000000001" },
+      "properties": {
+        "Name": { "id": "title", "type": "title", "title": [{ "type": "text", "plain_text": "Auftrag 2" }] },
+        "Status": { "id": "s1", "type": "status", "status": { "id": "o2", "name": "Erledigt", "color": "green" } }
+      }
+    },
+    "a1000000-0000-4000-8000-000000000003": {
+      "object": "page",
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "last_edited_time": "2026-03-11T08:00:00.000Z",
+      "archived": true,
+      "in_trash": false,
+      "url": "https://notion.example.org/Archiv-a1000000000040008000000000000003",
+      "parent": { "type": "workspace", "workspace": true },
+      "properties": { "title": { "id": "title", "type": "title", "title": [{ "type": "text", "plain_text": "Archiv" }] } }
+    },
+    "a1000000-0000-4000-8000-000000000004": {
+      "object": "page",
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "last_edited_time": "2026-03-11T08:00:00.000Z",
+      "archived": false,
+      "in_trash": true,
+      "url": "https://notion.example.org/Papierkorb-a1000000000040008000000000000004",
+      "parent": { "type": "workspace", "workspace": true },
+      "properties": { "title": { "id": "title", "type": "title", "title": [{ "type": "text", "plain_text": "Papierkorb" }] } }
+    }
+  },
+  "blocks": {
+    "a1000000-0000-4000-8000-000000000001": [
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000001", "type": "heading_1", "has_children": false, "heading_1": { "rich_text": [{ "type": "text", "plain_text": "Protokoll" }], "is_toggleable": false } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000002", "type": "paragraph", "has_children": false, "paragraph": { "rich_text": [{ "type": "text", "plain_text": "Acme bestellt die Haken " }, { "type": "text", "plain_text": "nur noch über den Einkauf." }] } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000003", "type": "heading_2", "has_children": false, "heading_2": { "rich_text": [{ "type": "text", "plain_text": "Preise" }] } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000004", "type": "bulleted_list_item", "has_children": false, "bulleted_list_item": { "rich_text": [{ "type": "text", "plain_text": "Haken: 3 Euro" }] } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000005", "type": "paragraph", "has_children": false, "paragraph": { "rich_text": [] } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000006", "type": "to_do", "has_children": false, "to_do": { "rich_text": [{ "type": "text", "plain_text": "Preisliste prüfen" }], "checked": true } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000007", "type": "file", "has_children": false, "file": { "type": "file", "caption": [], "name": "preisliste.pdf", "file": { "url": "https://files.example.org/secure/abc/preisliste.pdf?X-Signature=invented", "expiry_time": "2026-03-12T10:00:00.000Z" } } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000008", "type": "toggle", "has_children": true, "toggle": { "rich_text": [{ "type": "text", "plain_text": "Details" }] } },
+      { "object": "block", "id": "a1000000-0000-4000-8000-000000000002", "type": "child_page", "has_children": true, "child_page": { "title": "Unterseite" } },
+      { "object": "block", "id": "c3000000-0000-4000-8000-000000000001", "type": "child_database", "has_children": false, "child_database": { "title": "Aufträge" } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000010", "type": "heading_1", "has_children": false, "heading_1": { "rich_text": [{ "type": "text", "plain_text": "Anhang" }] } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000011", "type": "image", "has_children": false, "image": { "type": "external", "caption": [], "external": { "url": "https://img.example.org/plaene/plan.png" } } },
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000012", "type": "paragraph", "has_children": false, "paragraph": { "rich_text": [{ "type": "text", "plain_text": "Ende." }] } }
+    ],
+    "f6000000-0000-4000-8000-000000000008": [
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000009", "type": "paragraph", "has_children": false, "paragraph": { "rich_text": [{ "type": "text", "plain_text": "Lieferung freitags." }] } }
+    ],
+    "a1000000-0000-4000-8000-000000000002": [
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000020", "type": "paragraph", "has_children": false, "paragraph": { "rich_text": [{ "type": "text", "plain_text": "Unterseite mit Text." }] } }
+    ],
+    "b2000000-0000-4000-8000-000000000001": [
+      { "object": "block", "id": "f6000000-0000-4000-8000-000000000030", "type": "paragraph", "has_children": false, "paragraph": { "rich_text": [{ "type": "text", "plain_text": "Notiz zur Zeile." }] } }
+    ]
+  },
+  "databases": {
+    "c3000000-0000-4000-8000-000000000001": { "object": "database", "id": "c3000000-0000-4000-8000-000000000001", "parent": { "type": "page_id", "page_id": "a1000000-0000-4000-8000-000000000001" }, "data_sources": [{ "id": "d4000000-0000-4000-8000-000000000001", "name": "Aufträge" }] }
+  },
+  "data_sources": {
+    "d4000000-0000-4000-8000-000000000001": ["b2000000-0000-4000-8000-000000000001", "b2000000-0000-4000-8000-000000000002"]
+  },
+  "shared": [
+    "a1000000-0000-4000-8000-000000000001",
+    "a1000000-0000-4000-8000-000000000002",
+    "b2000000-0000-4000-8000-000000000001",
+    "b2000000-0000-4000-8000-000000000002",
+    "a1000000-0000-4000-8000-000000000003",
+    "a1000000-0000-4000-8000-000000000004"
+  ]
+}

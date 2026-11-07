@@ -1,0 +1,6 @@
+{
+  "history": [
+    { "id": "1008", "messages": [{ "id": "18f0a1b2c3d4e5f0", "threadId": "18f0a1b2c3d4e5f0" }], "messagesDeleted": [{ "message": { "id": "18f0a1b2c3d4e5f0", "threadId": "18f0a1b2c3d4e5f0", "labelIds": ["INBOX"] } }] }
+  ],
+  "historyId": "1010"
+}

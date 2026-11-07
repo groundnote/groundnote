@@ -1,0 +1,97 @@
+{
+  "valid": [
+    {
+      "name": "stored-keyed",
+      "shape": "stored",
+      "value": {
+        "subject": "entity/acme-e0001",
+        "key": "headcount",
+        "value": "12"
+      }
+    },
+    {
+      "name": "stored-plain",
+      "shape": "stored",
+      "value": {
+        "subject": "entity/acme-e0001",
+        "key": null,
+        "value": null
+      }
+    },
+    {
+      "name": "proposed-keyed",
+      "shape": "proposed",
+      "value": {
+        "subject": "entity/acme-e0001",
+        "key": "headcount",
+        "value": "12"
+      }
+    },
+    {
+      "name": "extracted-with-handle",
+      "shape": "extracted",
+      "value": {
+        "subject": "new:1",
+        "key": "headcount",
+        "value": "12"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-subject",
+      "issue": "subject",
+      "value": {
+        "key": "headcount",
+        "value": "12"
+      }
+    },
+    {
+      "name": "key-without-value",
+      "issue": "value",
+      "value": {
+        "subject": "entity/acme-e0001",
+        "key": "headcount",
+        "value": null
+      }
+    },
+    {
+      "name": "value-without-key",
+      "issue": "value",
+      "value": {
+        "subject": "entity/acme-e0001",
+        "key": null,
+        "value": "12"
+      }
+    },
+    {
+      "name": "key-without-value-extracted",
+      "shape": "extracted",
+      "issue": "value",
+      "value": {
+        "subject": "entity/acme-e0001",
+        "key": "headcount",
+        "value": null
+      }
+    },
+    {
+      "name": "handle-in-stored",
+      "issue": "subject",
+      "value": {
+        "subject": "new:1",
+        "key": "headcount",
+        "value": "12"
+      }
+    },
+    {
+      "name": "handle-in-proposed",
+      "shape": "proposed",
+      "issue": "subject",
+      "value": {
+        "subject": "new:1",
+        "key": "headcount",
+        "value": "12"
+      }
+    }
+  ]
+}

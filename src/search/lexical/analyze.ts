@@ -4,15 +4,17 @@ import type { LexicalFeatures } from "./options.js";
 import { stems } from "./stem.js";
 import { fold, hyphenJoins, words } from "./text.js";
 
-/** The four indexed fields of a rule version, as core's `ftsRow` builds them. */
+/** The indexed fields of a rule version, as core's `ftsRow` builds them. */
 export interface LexicalFields {
   keywords: string;
   statement: string;
   relations: string;
   quote: string;
+  /** Text of the reading fields; absent for an entry that has none (every phase 1 rule). */
+  reading?: string;
 }
 
-export const FIELD_NAMES = ["keywords", "statement", "relations", "quote"] as const;
+export const FIELD_NAMES = ["keywords", "statement", "relations", "quote", "reading"] as const;
 
 /** Text for the word sub-index. Contract mode keeps the original text (unicode61 folds it). */
 export function wordFieldText(text: string, features: LexicalFeatures): string {
@@ -46,5 +48,5 @@ export function stemFieldText(text: string, features: LexicalFeatures): string {
 
 /** Text for the trigram sub-index: all fields folded into one body. */
 export function trigramText(fields: LexicalFields): string {
-  return FIELD_NAMES.map((f) => fold(fields[f])).join(" \n ");
+  return FIELD_NAMES.map((f) => fold(fields[f] ?? "")).join(" \n ");
 }

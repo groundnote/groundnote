@@ -49,7 +49,7 @@ export function mailAuthOf(headers: readonly MailHeader[]): MailAuth | undefined
   return auth.success ? auth.data : undefined;
 }
 
-function firstMailId(value: string | undefined): string | null {
+export function firstMailId(value: string | undefined): string | null {
   const id = value === undefined ? undefined : MSG_ID.exec(value)?.[0];
   if (id === undefined) return null;
   const parsed = MailId.safeParse(`mail:${id}`);
@@ -105,17 +105,19 @@ interface Entity {
   body: string;
 }
 
-interface Attachment {
+export interface RawAttachment {
   filename: string | null;
   mediaType: string;
   size: number | null;
+  /** The decoded content; null when its transfer encoding could not be decoded. */
+  bytes: Uint8Array | null;
 }
 
 interface Walked {
   /** The text of this part, null when it holds none. */
   text: string | null;
   plain: boolean;
-  attachments: Attachment[];
+  attachments: RawAttachment[];
 }
 
 const MAX_DEPTH = 20;
@@ -376,10 +378,11 @@ function walkLeaf(entity: Entity, type: Structured): Walked | null {
     if (text === null) return null;
     return { text: type.value === "text/plain" ? text.trim() : htmlToText(text), plain: type.value === "text/plain", attachments: [] };
   }
+  const bytes = decodeBody(entity.body, encoding);
   return {
     text: null,
     plain: false,
-    attachments: [{ filename: named === null ? null : decodeHeaderWords(named), mediaType: type.value, size: decodeBody(entity.body, encoding)?.length ?? null }],
+    attachments: [{ filename: named === null ? null : decodeHeaderWords(named), mediaType: type.value, size: bytes?.length ?? null, bytes }],
   };
 }
 
@@ -422,6 +425,35 @@ function occurredAt(headers: readonly MailHeader[]): string | null {
   return Number.isNaN(at) ? null : new Date(at).toISOString();
 }
 
+/** A raw RFC 5322 message, walked: its top headers as written, its text and every attachment with its bytes. */
+export interface RawMail {
+  headers: MailHeader[];
+  text: string | null;
+  attachments: RawAttachment[];
+}
+
+/**
+ * The one MIME parser of the project, for a file (`importedMail`) and for a feeder that receives raw
+ * messages (Gmail `format=raw`, IMAP `BODY.PEEK[]`). Null when the message cannot be walked.
+ */
+export function parseRawMail(bytes: Uint8Array): RawMail | null {
+  const raw = binaryOf(bytes);
+  const entity = entityOf(raw);
+  if (entity === null) return null;
+  const walked = walk(raw, 0);
+  return walked === null ? null : { headers: entity.headers, text: walked.text, attachments: walked.attachments };
+}
+
+/** The `Date` header as an instant, or null when it does not parse. */
+export function mailDateOf(headers: readonly MailHeader[]): string | null {
+  return occurredAt(headers);
+}
+
+/** The first value of a header, by case-insensitive name. */
+export function firstHeader(headers: readonly MailHeader[], name: string): string | undefined {
+  return headerValue(headers, name);
+}
+
 export type ImportedMail = { ok: true; request: SourceRequest; replaced: number } | { ok: false; code: MailImportCode };
 
 /**
@@ -429,14 +461,13 @@ export type ImportedMail = { ok: true; request: SourceRequest; replaced: number 
  * control characters become spaces (§6.1a); the service alone knows its limits.
  */
 export function importedMail(bytes: Uint8Array, scope: string): ImportedMail {
-  const raw = binaryOf(bytes);
-  const entity = entityOf(raw);
+  const entity = entityOf(binaryOf(bytes));
   if (entity === null) return { ok: false, code: "import-unparsable" };
   const messageId = headerValue(entity.headers, "message-id");
   if (messageId === undefined) return { ok: false, code: "import-no-message-id" };
   const id = firstMailId(messageId);
   if (id === null) return { ok: false, code: "mail-id-invalid" };
-  const walked = walk(raw, 0);
+  const walked = parseRawMail(bytes);
   const at = occurredAt(entity.headers);
   if (walked === null || at === null) return { ok: false, code: "import-unparsable" };
   if (walked.text === null || isBlankText(walked.text)) return { ok: false, code: "mail-no-text" };

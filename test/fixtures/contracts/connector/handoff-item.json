@@ -1,0 +1,99 @@
+{
+  "valid": [
+    {
+      "name": "with-due",
+      "value": {
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "due": "2026-03-20",
+        "debtor": {
+          "entity": "entity/acme-e0002",
+          "name": "Bernd Muster"
+        },
+        "ref": "rule/acme-0001@1"
+      }
+    },
+    {
+      "name": "without-due",
+      "value": {
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "due": null,
+        "debtor": {
+          "entity": "entity/acme-e0002",
+          "name": "Bernd Muster"
+        },
+        "ref": "rule/acme-0001@1"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "with-quote",
+      "issue": "quote",
+      "value": {
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "due": "2026-03-20",
+        "debtor": {
+          "entity": "entity/acme-e0002",
+          "name": "Bernd Muster"
+        },
+        "ref": "rule/acme-0001@1",
+        "quote": "Ich schicke die Preisliste bis Freitag an den Einkauf."
+      }
+    },
+    {
+      "name": "with-other-entry",
+      "issue": "entries",
+      "value": {
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "due": "2026-03-20",
+        "debtor": {
+          "entity": "entity/acme-e0002",
+          "name": "Bernd Muster"
+        },
+        "ref": "rule/acme-0001@1",
+        "entries": [
+          "rule/acme-0001@1"
+        ]
+      }
+    },
+    {
+      "name": "debtor-with-address",
+      "issue": "email",
+      "value": {
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "due": "2026-03-20",
+        "debtor": {
+          "entity": "entity/acme-e0002",
+          "name": "Bernd Muster",
+          "email": "bernd@example.org"
+        },
+        "ref": "rule/acme-0001@1"
+      }
+    },
+    {
+      "name": "due-none",
+      "issue": "due",
+      "value": {
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "due": "none",
+        "debtor": {
+          "entity": "entity/acme-e0002",
+          "name": "Bernd Muster"
+        },
+        "ref": "rule/acme-0001@1"
+      }
+    },
+    {
+      "name": "missing-ref",
+      "issue": "ref",
+      "value": {
+        "statement": "Bernd schickt die Preisliste an den Einkauf.",
+        "due": "2026-03-20",
+        "debtor": {
+          "entity": "entity/acme-e0002",
+          "name": "Bernd Muster"
+        }
+      }
+    }
+  ]
+}

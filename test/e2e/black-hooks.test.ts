@@ -24,6 +24,7 @@ const MEETING_TITLE = `Weekly Einkauf <Lager & "Co">`;
 const MEETING_LINK = "https://jamie.example/weekly-2026-03-12";
 const TOOLS = [
   "entity_create",
+  "entity_knowledge",
   "entity_move",
   "entity_path",
   "entity_resolve",
@@ -31,6 +32,7 @@ const TOOLS = [
   "entity_update",
   "link_list",
   "link_propose",
+  "open_items",
   "open_proposals",
   "propose_rule",
   "provenance",
@@ -38,6 +40,7 @@ const TOOLS = [
   "rule_retract",
   "scopes",
   "search_rules",
+  "timeline",
 ];
 const RESOURCE_METADATA = `resource_metadata="${PUBLIC_URL}/.well-known/oauth-protected-resource"`;
 

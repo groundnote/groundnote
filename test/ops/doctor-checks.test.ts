@@ -105,7 +105,7 @@ describe("doctor checks: files", () => {
     expect(status(checkStaleTemp({ host: true, now: NOW, entries: [entry("data", "ops.sqlite"), entry("data", ".backup-1", NOW.getTime() - 2 * 3_600_000)] }))).toBe("fail");
     expect(status(checkStaleTemp({ host: true, now: NOW, entries: [entry("data", "ops.sqlite"), entry("data", ".verify-1", NOW.getTime())] }))).toBe("ok");
     expect(status(checkStaleTemp({ host: false, now: NOW, entries: [] }))).toBe("skip");
-    for (const e of [entry("data", ".verify-abc"), entry("data", ".probe-abc"), entry("data", ".acme.sqlite.restore-1"), entry("backup", ".ops.sqlite.tmp-uuid"), entry("export", ".a.tar.gz.tmp-1")]) {
+    for (const e of [entry("data", ".verify-abc"), entry("data", ".probe-abc"), entry("data", ".eval-abc"), entry("data", ".acme.sqlite.restore-1"), entry("backup", ".ops.sqlite.tmp-uuid"), entry("export", ".a.tar.gz.tmp-1")]) {
       expect(status(checkStaleTemp({ host: true, now: NOW, entries: [e] }))).toBe("fail");
     }
     expect(status(checkStaleTemp({ host: true, now: NOW, entries: [entry("backup", ".verify-abc")] }))).toBe("ok");

@@ -2,7 +2,7 @@ import type { Db } from "../../src/db/connection.js";
 import { reindexRule } from "../../src/db/fts.js";
 import { jsonLogger, type Logger } from "../../src/log.js";
 import { resolveOptions } from "../../src/search/lexical/options.js";
-import { NO_STAGES, search, type SearchCaller, type SearchRunSettings, type SearchStages } from "../../src/search/search.js";
+import { NO_STAGES, search, type SearchCaller, type SearchOutput, type SearchRunSettings, type SearchStages } from "../../src/search/search.js";
 import { SearchRequest, SearchResponse } from "../../src/search/schemas.js";
 import { insert, jamieSource, NOW, openStores, ruleRow, tempDir, version, type Stores } from "../support/db.js";
 
@@ -141,9 +141,9 @@ export async function run(
   now: Date = NOW,
   settings: SearchRunSettings = SETTINGS,
   stages: SearchStages = NO_STAGES,
-  extra: { log?: Logger; monotonic?: () => number; caller?: SearchCaller } = {},
+  extra: { log?: Logger; monotonic?: () => number; caller?: SearchCaller; output?: SearchOutput } = {},
 ): Promise<SearchResponse> {
   const request = SearchRequest.parse(body);
-  const response = await search({ scopes: stores.scopes, settings, stages, now: () => now, log: extra.log ?? jsonLogger(() => undefined), ...(extra.monotonic === undefined ? {} : { monotonic: extra.monotonic }) }, extra.caller ?? CALLER, request);
+  const response = await search({ scopes: stores.scopes, settings, stages, now: () => now, log: extra.log ?? jsonLogger(() => undefined), ...(extra.monotonic === undefined ? {} : { monotonic: extra.monotonic }), ...(extra.output === undefined ? {} : { output: extra.output }) }, extra.caller ?? CALLER, request);
   return SearchResponse.parse(response);
 }

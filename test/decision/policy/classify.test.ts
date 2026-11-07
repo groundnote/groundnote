@@ -68,9 +68,9 @@ const EXTERNAL: SourceFacts = { ...INTERNAL, sender: { kind: "mail", feeder: "se
 const facts = (statement: string, source: SourceFacts = INTERNAL) => classifyFacts(proposal({ statement }), source, [], APPROVAL);
 const patternsOf = (statement: string): string[] => facts(statement).patterns;
 
-describe("ruleset r9", () => {
+describe("ruleset r11", () => {
   it("RULESET_SHA256 is the hash of the canonical tables (bump the ruleset on any change)", () => {
-    expect(RULESET).toBe("r9");
+    expect(RULESET).toBe("r11");
     expect(createHash("sha256").update(rulesetCanonicalJson(), "utf8").digest("hex")).toBe(RULESET_SHA256);
   });
 
@@ -312,7 +312,8 @@ describe("digit runs and IBANs behind any separator (r3, §5.3b)", () => {
     "Bestellung 48213 vom 12.03.2026 bitte bestätigen",
   ])("keeps neutral German text free of the doubt: %s", (statement) => {
     expect(facts(statement).patterns).not.toContain("digit-run");
-    expect(facts(statement).exceptions).toEqual([]);
+    // A near date makes some of them a one-off (r11); the digit doubt is what this case is about.
+    expect(facts(statement).exceptions.filter((e) => e !== "one-off")).toEqual([]);
   });
 });
 
@@ -830,7 +831,7 @@ describe("classify over the scope", () => {
   it("turns any error inside classify into classifier-error (uncertain)", () => {
     const broken = { prepare: () => { throw new TypeError("boom"); } } as unknown as Db;
     expect(classify(broken, proposal(), context())).toEqual({
-      ruleset: "r9",
+      ruleset: "r11",
       classes: [],
       exceptions: ["uncertain"],
       patterns: ["classifier-error"],

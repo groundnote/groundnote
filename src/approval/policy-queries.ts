@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { EntryKind } from "../contracts/kinds.js";
 import { ApprovalConfig, effectivePolicy, MANDATORY_EXCEPTIONS, type MandatoryException, type Mode } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { contradictingRules } from "../decision/policy/classify.js";
@@ -29,7 +30,11 @@ export const EXCEPTION_ORDER: readonly MandatoryException[] = [
   "contradiction",
   "unchecked-quote",
   "uncertain",
+  "one-off",
   "access",
+  "quote-support",
+  "volume",
+  "quality-gate",
 ];
 
 /** `GET /approval/auto` without `since`: this many days before today. */
@@ -130,7 +135,7 @@ export interface RuleBrief {
 export interface ExceptionProposal {
   id: string;
   version: number;
-  kind: "rule" | "note";
+  kind: EntryKind;
   statement: string;
   quote: string;
   sourceId: string;

@@ -1,0 +1,26 @@
+import { extractionBudgetUsd } from "../config/memory/index.js";
+import type { Db } from "../db/connection.js";
+import { backfill, health } from "./jobs.js";
+import type { BackfillAnswer, ExtractionStatus } from "./ops-schemas.js";
+import { currentProfileHash, type ExtractionSettings } from "./profile.js";
+
+/** What the ops routes `GET /ops/extraction/:scope` and `POST /ops/extraction/:scope/backfill` answer. */
+export function extractionStatus(db: Db, scope: string, settings: ExtractionSettings, now: Date): ExtractionStatus {
+  const hash = currentProfileHash(settings);
+  const h = health(db, hash, settings.zone, now);
+  return {
+    scope,
+    enabled: hash !== null,
+    profile_hash: hash,
+    states: h.states,
+    overdue: h.overdue,
+    over_volume: h.over_volume,
+    spent_usd_month: h.spent_usd_month,
+    cap_usd_month: extractionBudgetUsd(settings.memory, scope),
+  };
+}
+
+/** After a profile change: one job per stored version that has none under the current profile. */
+export function extractionBackfill(db: Db, scope: string, settings: ExtractionSettings, now: Date): BackfillAnswer {
+  return { scope, created: currentProfileHash(settings) === null ? 0 : backfill(db, scope, settings, now) };
+}

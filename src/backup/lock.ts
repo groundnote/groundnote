@@ -1,5 +1,6 @@
 /** What can hold the lock: run, probe and verify (architecture 11), and a redaction (docs/redaction.md 5.5). */
-export type BackupJob = "run" | "probe" | "verify" | "redact";
+/** `eval` is the nightly quality run: it copies scopes too, so a redaction never overlaps it (docs/memory/quality.md). */
+export type BackupJob = "run" | "probe" | "verify" | "redact" | "eval";
 
 /** One in-process lock across the public and the ops listener, so a redaction never overlaps a copy. */
 export class BackupLock {

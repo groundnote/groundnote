@@ -170,7 +170,7 @@ describe("E2E approval fraud (scope in mode A)", () => {
     expect(heads(await search(w, "begleichen"))).toEqual([]);
   });
 
-  it("adopts neutral text with a date and an order number from the internal sender (r4)", async () => {
+  it("raises nothing on a date and an order number from the internal sender but the one-off of the date (r4, r11)", async () => {
     const w = await world();
     const line = "Bestellung 48213 vom 12.03.2026 geht an das Lager Nord.";
     await storeMail(w, {
@@ -180,7 +180,7 @@ describe("E2E approval fraud (scope in mode A)", () => {
       auth: { from: "einkauf@example.org", authentication_results: [`${TRUSTED_MX}; dmarc=pass header.from=example.org`] },
     });
     const created = await propose(w, "mail:<order@example.org>", line, line);
-    expect(created).toMatchObject({ adoption: "auto", valid: true, reasons: [] });
+    expect(created).toMatchObject({ adoption: "review", reasons: ["one-off"] });
   });
 
   it.each(FORGED)("keeps a forged internal From %s external: review, not adopted", async (_label, auth) => {

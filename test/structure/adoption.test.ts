@@ -98,7 +98,8 @@ describe("modes (docs/structure-adoption.md §2)", () => {
     const created = create(s, "Vertrieb");
     expect(created).toMatchObject({ adoption: "review", reasons: ["mode"], marking: null });
     expect(created.entity.pending).toBe(true);
-    expect(link(s, created.entity.id)).toMatchObject({ adoption: "review", reasons: ["mode"] });
+    // Its end waits as well, so the link names both reasons.
+    expect(link(s, created.entity.id)).toMatchObject({ adoption: "review", reasons: ["end-unconfirmed", "mode"] });
     expect(pendingStructure(s.db)).toHaveLength(2);
     expect(rows(s, "structure_adoption")).toBe(0);
   });
@@ -194,7 +195,7 @@ describe("mandatory exceptions (§3), in mode A", () => {
     const stored = s.db.prepare("SELECT exceptions, detector FROM structure_classification ORDER BY id DESC LIMIT 1").get() as { exceptions: string; detector: string };
     expect(JSON.parse(stored.exceptions)).toEqual(["injection"]);
     expect(stored.detector).not.toContain("Ignore");
-    expect(link(s, a.entity.id, { reason: "password: hunter2hunter2hunter2" })).toMatchObject({ adoption: "review", reasons: ["review"] });
+    expect(link(s, a.entity.id, { reason: "password: hunter2hunter2hunter2" })).toMatchObject({ adoption: "review", reasons: ["end-unconfirmed", "review"] });
   });
 
   it("a rename of a large subtree waits, a small one does not", () => {

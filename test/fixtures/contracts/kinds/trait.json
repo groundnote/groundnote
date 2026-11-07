@@ -1,0 +1,105 @@
+{
+  "valid": [
+    {
+      "name": "stored-keyed",
+      "shape": "stored",
+      "value": {
+        "person": "entity/acme-e0001",
+        "key": "contact.preferred_channel",
+        "value": "Telefon",
+        "self_stated": true
+      }
+    },
+    {
+      "name": "stored-plain",
+      "shape": "stored",
+      "value": {
+        "person": "entity/acme-e0001",
+        "key": null,
+        "value": null,
+        "self_stated": false
+      }
+    },
+    {
+      "name": "proposed-keyed",
+      "shape": "proposed",
+      "value": {
+        "person": "entity/acme-e0001",
+        "key": "contact.preferred_channel",
+        "value": "Telefon",
+        "self_stated": true
+      }
+    },
+    {
+      "name": "extracted-with-handle",
+      "shape": "extracted",
+      "value": {
+        "person": "new:2",
+        "key": "contact.preferred_channel",
+        "value": "Telefon",
+        "self_stated": true
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-person",
+      "issue": "person",
+      "value": {
+        "key": "contact.preferred_channel",
+        "value": "Telefon",
+        "self_stated": true
+      }
+    },
+    {
+      "name": "missing-self_stated",
+      "issue": "self_stated",
+      "value": {
+        "person": "entity/acme-e0001",
+        "key": "contact.preferred_channel",
+        "value": "Telefon"
+      }
+    },
+    {
+      "name": "key-without-value",
+      "issue": "value",
+      "value": {
+        "person": "entity/acme-e0001",
+        "key": "contact.preferred_channel",
+        "value": null,
+        "self_stated": true
+      }
+    },
+    {
+      "name": "value-without-key",
+      "issue": "value",
+      "value": {
+        "person": "entity/acme-e0001",
+        "key": null,
+        "value": "Telefon",
+        "self_stated": true
+      }
+    },
+    {
+      "name": "key-without-value-proposed",
+      "shape": "proposed",
+      "issue": "value",
+      "value": {
+        "person": "entity/acme-e0001",
+        "key": "contact.preferred_channel",
+        "value": null,
+        "self_stated": true
+      }
+    },
+    {
+      "name": "key-with-capitals",
+      "issue": "key",
+      "value": {
+        "person": "entity/acme-e0001",
+        "key": "Contact",
+        "value": "Telefon",
+        "self_stated": true
+      }
+    }
+  ]
+}

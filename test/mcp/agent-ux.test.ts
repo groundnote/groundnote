@@ -415,6 +415,17 @@ describe("instructions and prompts (P8)", () => {
     // The message is foreign text: it stays out of the instruction part.
     expect(text.split("message:")[0]).not.toContain("Kannst du");
   });
+
+  it("says nothing at coverage none and reads the sender's page before a reply (docs/memory.md §9)", async () => {
+    const s = await setup();
+    expect(INSTRUCTIONS).toContain("at none, say that nothing is on record and add nothing from your own knowledge");
+    expect(INSTRUCTIONS).toContain("entity_knowledge");
+    const prompt = await s.mcp.getPrompt({ name: "prepare_reply", arguments: { scope: "acme", message: "Wann kommt die Preisliste?", sender: "Bernd" } });
+    const [first] = prompt.messages;
+    const text = first?.content.type === "text" ? first.content.text : "";
+    expect(text.indexOf("search_rules")).toBeLessThan(text.indexOf("entity_knowledge for the sender's entity"));
+    expect(text).toContain("At coverage none");
+  });
 });
 
 describe("refs in either form (P12)", () => {

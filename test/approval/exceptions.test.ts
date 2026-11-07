@@ -122,7 +122,7 @@ describe("GET /approval/exceptions", () => {
     expect(page).toMatch(/<p class="alert banner" role="status">The daily limit of 1 automatic adoptions was reached today at <time datetime="2026-11-05T12:00:00.000Z">[^<]+<\/time> \(Europe\/Berlin\)/);
     const others = page.slice(page.indexOf('id="others"'));
     expect(others).toContain(`/approval/rules/${held.id}"`);
-    expect(others).toContain("Waits because: daily-limit (<code>daily-limit</code>)");
+    expect(others).toContain("Waits because: daily-limit</p>");
     expect(page.slice(page.indexOf('id="mandatory"'), page.indexOf('id="secrets"'))).toContain("No open proposal has a mandatory exception.");
   });
 
@@ -220,7 +220,7 @@ describe("GET /approval/auto", () => {
     expect(order.every((p) => p >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(page).toContain('data-state="auto"');
-    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r9</code>");
+    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r11</code>");
     expect(page).toContain(`<form method="post" action="/v1/rules/${first.id}/decision"><input type="hidden" name="decision" value="revoke"><input type="hidden" name="version" value="2"><input type="hidden" name="csrf" value="${s.csrf}">`);
     expect(page).toContain(`name="valid_until" value="2026-11-05"`);
     expect(page).toContain("since <time datetime=\"2026-10-29\">");
@@ -276,6 +276,35 @@ describe("GET /approval/auto", () => {
     expect(page).not.toMatch(/value="revoke"/);
   });
 
+  it("lists today's auto-adopted rules on the exceptions page with a revoke form, until a person revokes them (Q5)", async () => {
+    const s = await setup();
+    const first = await s.propose();
+    const second = await s.propose(neutral("Store black hooks in the dry hall only.", "lager"));
+    expect([first, second].map((r) => r.adoption)).toEqual(["auto", "auto"]);
+    let page = await s.page("/approval/exceptions?scope=acme");
+    const today = (): string => page.slice(page.indexOf('id="auto-today"'));
+    expect(today()).toContain(`<a href="/approval/rules/${first.id}">`);
+    expect(today()).toContain(`<a href="/approval/rules/${second.id}">`);
+    expect(today()).toContain(`<form method="post" action="/v1/rules/${first.id}/decision"><input type="hidden" name="decision" value="revoke"><input type="hidden" name="version" value="2"><input type="hidden" name="csrf" value="${s.csrf}">`);
+
+    const jwt = await s.f.sign({ email: ANNA }, { aud: AUD.approval });
+    const revoke = await s.f.app.request(`/v1/rules/${first.id}/decision`, {
+      method: "POST",
+      headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL },
+      body: new URLSearchParams({ decision: "revoke", version: "2", csrf: s.csrf, valid_until: "2026-11-05", reason: "Only for that one delivery" }).toString(),
+    });
+    expect(revoke.status).toBe(303);
+    page = await s.page("/approval/exceptions?scope=acme");
+    expect(today()).not.toContain(`<a href="/approval/rules/${first.id}">`);
+    expect(today().match(/value="revoke"/g)).toHaveLength(1);
+  });
+
+  it("names on the exceptions page that nothing was adopted without a person today", async () => {
+    const s = await setup({ mode: "manual" });
+    await s.propose();
+    expect(await s.page("/approval/exceptions?scope=acme")).toContain("Nothing was adopted without a person today.");
+  });
+
   it("filters by since and validates it", async () => {
     const s = await setup();
     await s.propose();
@@ -303,10 +332,10 @@ describe("mode, counts and classification on the existing pages", () => {
     const adopted = await s.propose();
     const page = await s.page(`/approval/rules/${adopted.id}`);
     const classification = page.slice(page.indexOf('id="classification"'), page.indexOf('id="history"'));
-    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r9</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
+    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r11</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
       expect(classification).toContain(fact);
     }
-    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r9<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
+    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r11<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
   });
 
   it("shows a service token's retract in the rule's audit: a new superseded version and a decision by that grant (§16 decision 6)", async () => {

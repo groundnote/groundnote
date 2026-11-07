@@ -4,6 +4,7 @@ import type { RawEnv } from "../config/env.js";
 import { MAINTENANCE_COMMANDS } from "./cli-commands.js";
 import { KEY_COMMANDS } from "./cli-keys.js";
 import { FEEDER_COMMANDS } from "./cli-feeders.js";
+import { MEMORY_COMMANDS } from "./cli-memory.js";
 import { MODEL_COMMANDS } from "./cli-model.js";
 import { LOCAL_COMMANDS } from "./cli-config.js";
 import { OPS_COMMANDS, type OpsHandler } from "./cli-grants.js";
@@ -41,6 +42,7 @@ const COMMANDS: Readonly<Record<string, OpsHandler>> = {
   ...VECTOR_INDEX_COMMANDS,
   ...KEY_COMMANDS,
   ...FEEDER_COMMANDS,
+  ...MEMORY_COMMANDS,
 };
 
 export const COMMAND_NAMES: readonly string[] = [...Object.keys(COMMANDS), "serve", "help"];

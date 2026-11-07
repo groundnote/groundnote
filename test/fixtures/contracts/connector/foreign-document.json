@@ -1,0 +1,470 @@
+{
+  "valid": [
+    {
+      "name": "page",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "https://example.org/notion/page-0001",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 1,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          },
+          {
+            "n": 2,
+            "anchor": "property:Status",
+            "heading_path": [],
+            "text": "Offen"
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ],
+        "fulltext_sha256": "cf0507d91db97cc0509f6d1e5e0f17135fc143b1af7e77056d09b38b1cfa12ed"
+      }
+    },
+    {
+      "name": "empty-page",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "https://example.org/notion/page-0001",
+        "authors": [],
+        "segments": [],
+        "attachments": [],
+        "fulltext_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "javascript-link",
+      "issue": "link",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "javascript:alert(1)",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 1,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          },
+          {
+            "n": 2,
+            "anchor": "property:Status",
+            "heading_path": [],
+            "text": "Offen"
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ],
+        "fulltext_sha256": "cf0507d91db97cc0509f6d1e5e0f17135fc143b1af7e77056d09b38b1cfa12ed"
+      }
+    },
+    {
+      "name": "data-link",
+      "issue": "link",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "data:text/html,x",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 1,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          },
+          {
+            "n": 2,
+            "anchor": "property:Status",
+            "heading_path": [],
+            "text": "Offen"
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ],
+        "fulltext_sha256": "cf0507d91db97cc0509f6d1e5e0f17135fc143b1af7e77056d09b38b1cfa12ed"
+      }
+    },
+    {
+      "name": "gap-in-n",
+      "issue": "segments",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "https://example.org/notion/page-0001",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 1,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          },
+          {
+            "n": 3,
+            "anchor": "property:Status",
+            "heading_path": [],
+            "text": "Offen"
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ],
+        "fulltext_sha256": "cf0507d91db97cc0509f6d1e5e0f17135fc143b1af7e77056d09b38b1cfa12ed"
+      }
+    },
+    {
+      "name": "n-from-zero",
+      "issue": "n",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "https://example.org/notion/page-0001",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 0,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ],
+        "fulltext_sha256": "cf0507d91db97cc0509f6d1e5e0f17135fc143b1af7e77056d09b38b1cfa12ed"
+      }
+    },
+    {
+      "name": "hash-too-short",
+      "issue": "fulltext_sha256",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "https://example.org/notion/page-0001",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 1,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          },
+          {
+            "n": 2,
+            "anchor": "property:Status",
+            "heading_path": [],
+            "text": "Offen"
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ],
+        "fulltext_sha256": "abc123"
+      }
+    },
+    {
+      "name": "hash-with-capitals",
+      "issue": "fulltext_sha256",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "https://example.org/notion/page-0001",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 1,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          },
+          {
+            "n": 2,
+            "anchor": "property:Status",
+            "heading_path": [],
+            "text": "Offen"
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ],
+        "fulltext_sha256": "CF0507D91DB97CC0509F6D1E5E0F17135FC143B1AF7E77056D09B38B1CFA12ED"
+      }
+    },
+    {
+      "name": "id-without-system",
+      "issue": "id",
+      "value": {
+        "id": "page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "https://example.org/notion/page-0001",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 1,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          },
+          {
+            "n": 2,
+            "anchor": "property:Status",
+            "heading_path": [],
+            "text": "Offen"
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ],
+        "fulltext_sha256": "cf0507d91db97cc0509f6d1e5e0f17135fc143b1af7e77056d09b38b1cfa12ed"
+      }
+    },
+    {
+      "name": "missing-link",
+      "issue": "link",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 1,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          },
+          {
+            "n": 2,
+            "anchor": "property:Status",
+            "heading_path": [],
+            "text": "Offen"
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ],
+        "fulltext_sha256": "cf0507d91db97cc0509f6d1e5e0f17135fc143b1af7e77056d09b38b1cfa12ed"
+      }
+    },
+    {
+      "name": "missing-fulltext_sha256",
+      "issue": "fulltext_sha256",
+      "value": {
+        "id": "notion:page-0001",
+        "title": "Protokoll Einkauf",
+        "edited_at": "2026-03-12T09:00:00.000Z",
+        "link": "https://example.org/notion/page-0001",
+        "authors": [
+          {
+            "name": "Anna Beispiel",
+            "user_id": "user-1",
+            "email": "anna@example.org"
+          },
+          {
+            "name": "Bernd Muster",
+            "user_id": null,
+            "email": null
+          }
+        ],
+        "segments": [
+          {
+            "n": 1,
+            "anchor": "block-1",
+            "heading_path": [
+              "Protokoll"
+            ],
+            "text": "Acme bestellt die Haken nur noch über den Einkauf."
+          },
+          {
+            "n": 2,
+            "anchor": "property:Status",
+            "heading_path": [],
+            "text": "Offen"
+          }
+        ],
+        "attachments": [
+          {
+            "filename": "preisliste.pdf",
+            "media_type": "application/pdf",
+            "size": 1024
+          }
+        ]
+      }
+    }
+  ]
+}

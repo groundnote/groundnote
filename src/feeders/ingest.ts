@@ -1,16 +1,18 @@
+import type { ReleaseLinks } from "../domain/release-links.js";
 import { createHash } from "node:crypto";
 import type { Config } from "../config/file.js";
 import type { Db } from "../db/connection.js";
 import { ScopeLockedError, ScopeNotCreatedError, type ScopeStore } from "../db/scope-store.js";
-import { storeAndRefresh, type SourceRefresh } from "../decision/policy/source-refresh.js";
+import { storeAndRefresh, type RefreshContext, type SourceRefresh, type StoreAndRefreshResult } from "../decision/policy/source-refresh.js";
 import { searchSettings } from "../domain/rules.js";
 import { identityOfRequest } from "../domain/source-read.js";
 import { asciiLowerCase, checkProducedRequest, isBlankLabel, isBlankText, isParticipantName, Participant, type AttachmentIn, type Segment, type SourceLimits, type SourceRefusal, type SourceRequest, type SourceStored } from "../domain/source-schemas.js";
 import type { SourceConflict } from "../domain/sources.js";
+import type { SourceVersionListener } from "../contracts/ports.js";
 import type { Logger } from "../log.js";
 import type { GraphAttachment, GraphChatMember, GraphChatMessage, GraphMail } from "./graph-client.js";
 import { splitLongBlock } from "./jamie-transcript.js";
-import { htmlToText, mailAuthOf, NO_NAME, NO_SUBJECT, threadOf } from "./mail-parse.js";
+import { decodeHeaderWords, firstHeader, firstMailId, htmlToText, mailAuthOf, mailDateOf, NO_NAME, NO_SUBJECT, threadOf, type MailHeader, type RawMail } from "./mail-parse.js";
 import { insertWatch, setWatchSha, watchOfExternal, type FeederCounters } from "./ops-tables.js";
 
 /** A provider's content on its way into a scope (docs/feeders.md F2): `feeder:<id>` is set only here. */
@@ -22,6 +24,13 @@ export interface IngestDeps {
   now: () => Date;
   log: Logger;
   counters: FeederCounters;
+  /**
+   * Package `extraction` creates the job of each stored version in the same transaction (docs/memory.md
+   * §2). Absent until the integration passes it: then no job is created, which `doctor` reports.
+   */
+  listener?: SourceVersionListener | undefined;
+  /** What an adoption of a source refresh releases (D309), brought by the memory runtime. */
+  release: ReleaseLinks | undefined;
 }
 
 const HOUR_MS = 3_600_000;
@@ -67,15 +76,35 @@ export type StoreOutcome =
   | { kind: "foreign-copy" }
   | { kind: "conflict"; reason: SourceConflict };
 
+/**
+ * Tells the extractor about a new own version, inside the caller's transaction, so a version and its job
+ * exist together or not at all. A copy on a foreign lane is no version of the source and reaches no one.
+ */
+export function notifyStored(listener: SourceVersionListener | undefined, db: Db, event: { scope: string; result: StoreAndRefreshResult; extract: boolean }): void {
+  const { result } = event;
+  if (listener === undefined || !result.ok || result.foreignCopy || !result.stored.created) return;
+  listener.stored(db, { scope: event.scope, source_id: result.stored.id, version: result.stored.version, extract: event.extract });
+}
+
+/** Store, refresh and notify in one transaction: the one way a feeder or connector writes a source. */
+export function storeNotified(db: Db, request: SourceRequest, context: RefreshContext, notify: { listener: SourceVersionListener | undefined; extract: boolean }): StoreAndRefreshResult {
+  return db.transaction(() => {
+    const result = storeAndRefresh(db, request, context);
+    notifyStored(notify.listener, db, { scope: request.scope, result, extract: notify.extract });
+    return result;
+  })();
+}
+
 /** The one way into a scope; rule versions it wrote raise the backup count, as in the route (§5.8). */
-export function storeRequest(deps: IngestDeps, feeder: string, db: Db, request: SourceRequest): StoreOutcome {
-  const result = storeAndRefresh(db, request, {
+export function storeRequest(deps: IngestDeps, feeder: string, db: Db, request: SourceRequest, extract = true): StoreOutcome {
+  const result = storeNotified(db, request, {
     feeder: feederName(feeder),
     now: deps.now(),
     search: searchSettings(deps.config),
     approval: deps.config.approval,
     log: deps.log,
-  });
+    release: deps.release,
+  }, { listener: deps.listener, extract });
   if (!result.ok) {
     deps.log.warn("source-conflict", { feeder, scope: request.scope, reason: result.conflict });
     return { kind: "conflict", reason: result.conflict };
@@ -222,4 +251,53 @@ export function buildChatRequest(input: { scope: string; day: string; chat: stri
     participants,
   }, input.limits);
   return built.ok ? { ...built, dropped: input.members.length - participants.length } : built;
+}
+
+/** The authserv-id of an `Authentication-Results` value (RFC 8601 §2.2), ASCII lowercased; null when absent. */
+function authservIdOf(value: string): string | null {
+  const id = /^\s*([^\s;]+)/.exec(value)?.[1];
+  return id === undefined ? null : asciiLowerCase(id);
+}
+
+/**
+ * The checked sender of a mail this feeder's own receiving server stamped: only the topmost
+ * `Authentication-Results`, and only when its authserv-id is that server. A lower header, or one with
+ * another id, could have been written by the sender, so it never counts (docs/memory.md §4, §8).
+ */
+export function trustedAuthOf(headers: readonly MailHeader[], receivingServer: string): ReturnType<typeof mailAuthOf> {
+  const top = headers.find((header) => header.name.toLowerCase() === "authentication-results");
+  if (top === undefined || authservIdOf(top.value) !== asciiLowerCase(receivingServer)) return undefined;
+  return mailAuthOf(headers.filter((header) => header.name.toLowerCase() !== "authentication-results" || header === top));
+}
+
+export type BuiltRawMail = Built | { ok: false; code: "mail-no-id" | "mail-no-date" | "mail-no-text" };
+
+/**
+ * A raw message of a mailbox (Gmail, IMAP) as a request, as `buildMailRequest` builds one from Graph:
+ * the Message-ID is the source id, so the same mail from two mailboxes stays one source (docs/memory.md §8).
+ * `auth` only from `trustedAuthOf`; attachments as `readAttachments` gave them.
+ */
+export function buildRawMailRequest(mail: RawMail, attachments: readonly AttachmentIn[], target: { scope: string; limits: SourceLimits; auth: ReturnType<typeof mailAuthOf>; link: string | null }): BuiltRawMail {
+  const id = firstMailId(firstHeader(mail.headers, "message-id"));
+  if (id === null) return { ok: false, code: "mail-no-id" };
+  const at = mailDateOf(mail.headers);
+  if (at === null) return { ok: false, code: "mail-no-date" };
+  if (mail.text === null || isBlankText(mail.text)) return { ok: false, code: "mail-no-text" };
+  const subject = decodeHeaderWords(firstHeader(mail.headers, "subject") ?? "").trim();
+  const from = decodeHeaderWords(firstHeader(mail.headers, "from") ?? "").trim();
+  return checked({
+    scope: target.scope,
+    source: {
+      kind: "mail",
+      id,
+      title: isBlankLabel(subject) ? NO_SUBJECT : subject,
+      occurred_at: at,
+      sender: isBlankLabel(from) ? null : from,
+      thread: threadOf(mail.headers, id),
+      link: target.link,
+      ...(target.auth === undefined ? {} : { auth: target.auth }),
+    },
+    text: mail.text,
+    attachments: attachments.map((a) => ({ ...a, filename: isBlankLabel(a.filename) ? NO_NAME : a.filename })),
+  }, target.limits);
 }

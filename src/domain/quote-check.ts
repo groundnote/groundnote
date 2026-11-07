@@ -170,16 +170,25 @@ function joined(lines: readonly { n: number; text: string }[]): JoinedReading {
   return { joined: texts.join(" "), parts, decoded: { codes: null } };
 }
 
-function spanIn(reading: JoinedReading, wanted: readonly string[], budget: WorkBudget): { first: number; last: number } | null {
+/** Where a quote stands; `again` when it stands a second time, or when the budget ran out looking. */
+export interface LocatedSpan {
+  first: number;
+  last: number;
+  again: boolean;
+}
+
+function spanIn(reading: JoinedReading, wanted: readonly string[], budget: WorkBudget, lookAgain: boolean): LocatedSpan | null {
   for (const w of wanted) {
-    const end = endOfMatch(reading.joined, searchPattern(w), budget, reading.decoded);
+    const pattern = searchPattern(w);
+    const end = endOfMatch(reading.joined, pattern, budget, reading.decoded);
     if (end < 0) continue;
     const at = end - w.length;
     const last = end - 1;
     const first = reading.parts.find((p) => at >= p.start && at < p.end);
     const final = reading.parts.find((p) => last >= p.start && last < p.end);
     if (first === undefined || final === undefined) throw new Error("a quote cannot start or end on a separator");
-    return { first: first.n, last: final.n };
+    const again = lookAgain && (endOfMatch(reading.joined, pattern, budget, reading.decoded, end) >= 0 || budget.left <= 0);
+    return { first: first.n, last: final.n, again };
   }
   return null;
 }
@@ -194,8 +203,8 @@ export function quoteSpan(segments: readonly WindowSegment[], quote: string): { 
   const wanted = wantedReadings(quote);
   const budget: WorkBudget = { left: MAX_PROBE_CHARS };
   for (const form of SEGMENT_READINGS.keys()) {
-    const span = spanIn(joinedReading(segments, form), wanted, budget);
-    if (span !== null) return span;
+    const span = spanIn(joinedReading(segments, form), wanted, budget, false);
+    if (span !== null) return { first: span.first, last: span.last };
   }
   return null;
 }
@@ -205,6 +214,18 @@ export function quoteSpan(segments: readonly WindowSegment[], quote: string): { 
  * whole day. A form over the budget ends the search like a spent budget.
  */
 export function spanSearch(db: Db, sourceId: string, version: number): (quote: string) => { first: number; last: number } | null {
+  const locate = locatedSpans(db, sourceId, version);
+  return (quote) => {
+    const span = locate(quote);
+    return span === null ? null : { first: span.first, last: span.last };
+  };
+}
+
+/**
+ * `spanSearch` that also tells whether the quote stands a second time in the form it was found in, on the
+ * same budget and without reading anything more: a quote with two places has no one window around it.
+ */
+export function locatedSpans(db: Db, sourceId: string, version: number, probeChars = MAX_PROBE_CHARS): (quote: string) => LocatedSpan | null {
   const sizes = db
     .prepare("SELECT form, octet_length(value) AS bytes FROM source_reading WHERE source_id = ? AND version = ? AND form IN ('lines', 'lines_joined') ORDER BY form")
     .all(sourceId, version) as { form: string; bytes: number }[];
@@ -219,10 +240,10 @@ export function spanSearch(db: Db, sourceId: string, version: number): (quote: s
   };
   return (quote) => {
     const wanted = wantedReadings(quote);
-    const budget: WorkBudget = { left: MAX_PROBE_CHARS };
+    const budget: WorkBudget = { left: probeChars };
     for (const { form, bytes } of sizes) {
       if (bytes > budget.left) return null;
-      const span = spanIn(load(form), wanted, budget);
+      const span = spanIn(load(form), wanted, budget, true);
       if (span !== null) return span;
     }
     return null;
@@ -399,14 +420,15 @@ function causeOf(wanted: readonly string[], text: readonly string[], kind: Store
 export type QuoteSource =
   | { kind: "jamie"; id: string; quote: string; timestamp_s: number }
   | { kind: "mail"; id: string; quote: string }
-  | { kind: "chat"; id: string; quote: string };
+  | { kind: "chat"; id: string; quote: string }
+  | { kind: "notion"; id: string; quote: string };
 
 export type QuoteCheck = "found" | "not-found" | "source-unknown";
 
 type StoredKind = QuoteSource["kind"];
 
 /** A stored text as `storeReadings` reads it; for a chat or a jamie source `n` is the stored segment number. */
-export type StoredText = { kind: "mail"; excerpt: string } | { kind: "chat" | "jamie"; segments: readonly WindowSegment[] };
+export type StoredText = { kind: "mail"; excerpt: string } | { kind: "chat" | "jamie" | "notion"; segments: readonly WindowSegment[] };
 
 const lineOf = (text: string): string => wordsOf(text).join(" ");
 
@@ -435,7 +457,7 @@ function readingForms(text: StoredText): [form: string, value: string][] {
   if (text.kind === "jamie") return [["lines", segmentLines(text.segments, lineOf)]];
   const lines = text.kind === "mail" ? text.excerpt.split(/\r?\n/u).map(lineOf).join("\n") : segmentLines(text.segments, lineOf);
   const forms = readings(text.kind === "mail" ? text.excerpt : allSegments(text.segments));
-  const joinedLines = text.kind === "chat" ? joinedSegmentLines(text.segments, lines) : null;
+  const joinedLines = text.kind === "chat" || text.kind === "notion" ? joinedSegmentLines(text.segments, lines) : null;
   return [...forms.map((value, i): [string, string] => [i === 0 ? "plain" : "joined", value]), ...(joinedLines === null ? [] : [["lines_joined", joinedLines] as [string, string]]), ["lines", lines]];
 }
 
@@ -521,13 +543,13 @@ export function searchWithin(text: string, pattern: SearchPattern, budget: WorkB
   return endOfMatch(text, pattern, budget, decoded) >= 0;
 }
 
-/** Where the first match ends, or -1. */
-function endOfMatch(text: string, pattern: SearchPattern, budget: WorkBudget, decoded: DecodedText): number {
+/** Where the first match from `from` on ends, or -1. */
+function endOfMatch(text: string, pattern: SearchPattern, budget: WorkBudget, decoded: DecodedText, from = 0): number {
   const { anchor, units, failure } = pattern;
   const end = text.length;
   let left = budget.left;
   let matched = 0;
-  let at = 0;
+  let at = from;
   while (at < end && left > 0) {
     if (matched === 0) {
       const next = text.indexOf(anchor, at);

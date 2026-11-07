@@ -1,3 +1,5 @@
+import type { EntryKind, StoredReading } from "../contracts/kinds.js";
+import { readStoredReading } from "../domain/kinds/reading.js";
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import { rejectedSimilar } from "../decision/rejected-similar.js";
@@ -28,7 +30,7 @@ const Keywords = z.array(z.string());
 export interface VersionView {
   id: string;
   version: number;
-  kind: "rule" | "note";
+  kind: EntryKind;
   status: VersionRow["status"];
   statement: string;
   quote: string;
@@ -45,6 +47,9 @@ export interface VersionView {
   supersedes: string | null;
   supersededBy: string | null;
   createdAt: string;
+  /** The kind's fields as stored; null for rule and note and after a tombstone. */
+  details: unknown;
+  reading: StoredReading | null;
 }
 
 export interface HistoryVersion {
@@ -70,7 +75,7 @@ export interface DecisionView {
 }
 
 export interface SourceView {
-  kind: "jamie" | "mail" | "chat" | "manual";
+  kind: "jamie" | "mail" | "chat" | "notion" | "manual";
   title: string | null;
   sender: string | null;
   occurredAt: string | null;
@@ -130,6 +135,8 @@ function view(row: VersionRow): VersionView {
     supersedes: row.supersedes,
     supersededBy: row.superseded_by,
     createdAt: row.created_at,
+    details: row.details === null ? null : JSON.parse(row.details),
+    reading: readStoredReading(row.reading),
   };
 }
 
@@ -150,7 +157,7 @@ interface ShownSegment {
 }
 
 function shownSegments(db: Db, kind: SourceView["kind"], row: VersionRow): ShownSegment[] {
-  if (kind === "chat") {
+  if (kind === "chat" || kind === "notion") {
     const all = db.prepare("SELECT n, start_s, speaker, text FROM current_source_segment WHERE source_id = ? ORDER BY n").all(row.source_id) as ShownSegment[];
     return chatContext(all, row.quote);
   }
@@ -288,7 +295,7 @@ export function rulePage(db: Db, scope: string, id: string, settings: SearchSett
 
 export interface OpenProposal {
   id: string;
-  kind: "rule" | "note";
+  kind: EntryKind;
   statement: string;
   saidAt: string;
   speaker: string | null;

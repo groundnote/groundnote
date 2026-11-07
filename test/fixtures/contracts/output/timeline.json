@@ -1,0 +1,365 @@
+{
+  "valid": [
+    {
+      "name": "mixed",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "items": [
+          {
+            "type": "source",
+            "at": "2026-03-12T09:00:00.000Z",
+            "ref": "source/mail:<m1@example.org>",
+            "source_kind": "mail",
+            "version": 1,
+            "title": "Preisliste"
+          },
+          {
+            "type": "entry",
+            "at": "2026-03",
+            "precision": "month",
+            "line": {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": false,
+              "corroborated_by": 2,
+              "via": null
+            }
+          },
+          {
+            "type": "entry",
+            "at": "2026-03-12T09:00:00.000Z",
+            "precision": "instant",
+            "line": {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": false,
+              "corroborated_by": 2,
+              "via": null
+            }
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "empty",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "items": [],
+        "truncated": false
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "at-does-not-fit-precision",
+      "issue": "at",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "items": [
+          {
+            "type": "entry",
+            "at": "2026-03",
+            "precision": "day",
+            "line": {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": false,
+              "corroborated_by": 2,
+              "via": null
+            }
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "instant-as-a-month",
+      "issue": "at",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "items": [
+          {
+            "type": "entry",
+            "at": "2026-03-12T09:00:00.000Z",
+            "precision": "month",
+            "line": {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": false,
+              "corroborated_by": 2,
+              "via": null
+            }
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "unknown-item",
+      "issue": "type",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "items": [
+          {
+            "type": "note",
+            "at": "2026-03-12T09:00:00.000Z"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "entry-without-version",
+      "issue": "ref",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "items": [
+          {
+            "type": "entry",
+            "at": "2026-03-12T09:00:00.000Z",
+            "precision": "instant",
+            "line": {
+              "ref": "rule/acme-0001",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": false,
+              "corroborated_by": 2,
+              "via": null
+            }
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "missing-coverage",
+      "issue": "coverage",
+      "value": {
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "items": [
+          {
+            "type": "source",
+            "at": "2026-03-12T09:00:00.000Z",
+            "ref": "source/mail:<m1@example.org>",
+            "source_kind": "mail",
+            "version": 1,
+            "title": "Preisliste"
+          },
+          {
+            "type": "entry",
+            "at": "2026-03",
+            "precision": "month",
+            "line": {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": false,
+              "corroborated_by": 2,
+              "via": null
+            }
+          },
+          {
+            "type": "entry",
+            "at": "2026-03-12T09:00:00.000Z",
+            "precision": "instant",
+            "line": {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": false,
+              "corroborated_by": 2,
+              "via": null
+            }
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "name": "missing-truncated",
+      "issue": "truncated",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "items": [
+          {
+            "type": "source",
+            "at": "2026-03-12T09:00:00.000Z",
+            "ref": "source/mail:<m1@example.org>",
+            "source_kind": "mail",
+            "version": 1,
+            "title": "Preisliste"
+          },
+          {
+            "type": "entry",
+            "at": "2026-03",
+            "precision": "month",
+            "line": {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": false,
+              "corroborated_by": 2,
+              "via": null
+            }
+          },
+          {
+            "type": "entry",
+            "at": "2026-03-12T09:00:00.000Z",
+            "precision": "instant",
+            "line": {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": false,
+              "corroborated_by": 2,
+              "via": null
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

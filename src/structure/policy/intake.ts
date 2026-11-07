@@ -1,4 +1,4 @@
-import { DEFAULT_SUBTREE_MAX_NODES, type ApprovalConfig } from "../../config/approval.js";
+import { DEFAULT_SUBTREE_MAX_NODES, effectivePolicy, type ApprovalConfig } from "../../config/approval.js";
 import type { GraphWriteDeps } from "../../graph/deps.js";
 import {
   createEntity,
@@ -16,8 +16,9 @@ import { entityRef, linkRef } from "../../graph/ids.js";
 import { proposeLink, type ProposeLinkInput, type ProposeLinkResult } from "../../graph/links.js";
 import { aliasesOf, loadEntity, pathOf, toEntityOut, type EntityRow } from "../../graph/read.js";
 import type { Logger } from "../../log.js";
-import { settle, type PolicyContext, type StructureOutcome } from "./adopt.js";
+import { holdForVerdict, settle, type PolicyContext, type StructureOutcome } from "./adopt.js";
 import { classifyCreate, classifyLink, classifyMove, classifyUpdate, type StructureClassification } from "./classify.js";
+import { holdLink, isRelationJudged } from "./relation.js";
 import { holdMove, type MoveRequestOut } from "./requests.js";
 
 /*
@@ -52,9 +53,9 @@ function current(deps: GraphWriteDeps, id: string): EntityRow {
 
 export type CreateAnswer = CreateResult & StructureOutcome;
 
-export function intakeCreate(deps: GraphWriteDeps, input: CreateInput, intake: IntakeDeps): CreateAnswer {
+export function intakeCreate(deps: GraphWriteDeps, input: CreateInput, intake: IntakeDeps, options: { twins?: boolean } = {}): CreateAnswer {
   return deps.db.transaction((): CreateAnswer => {
-    const created = createEntity(deps, input);
+    const created = createEntity(deps, input, options);
     const row = current(deps, created.entity.id);
     const classification = classified(intake, () =>
       classifyCreate(deps.db, {
@@ -149,7 +150,13 @@ export function intakeLink(deps: GraphWriteDeps, input: ProposeLinkInput, intake
     const classification = classified(intake, () =>
       classifyLink(deps.db, { from: input.from_ref, to: input.to_ref, type: input.type, confidence: input.confidence, reason: input.reason, evidence: input.evidence ?? null }),
     );
-    const outcome = settle(deps.db, linkRef(proposed.link.id), classification, contextOf(deps, intake));
+    const context = contextOf(deps, intake);
+    // A judged link that passes every check waits for its verdict; everything else is decided as before.
+    if (isRelationJudged(input.type) && classification.exceptions.length === 0 && effectivePolicy({ approval: intake.approval }, deps.scope).mode !== "manual") {
+      holdLink(deps.db, proposed.link.id, deps.now);
+      return { ...proposed, ...holdForVerdict(deps.db, linkRef(proposed.link.id), classification, context) };
+    }
+    const outcome = settle(deps.db, linkRef(proposed.link.id), classification, context);
     if (outcome.adoption !== "auto") return { ...proposed, ...outcome };
     const link = { ...proposed.link, status: "confirmed" as const, auto_adopted_at: deps.now.toISOString() };
     return { path: proposed.path, next: proposed.next, created: true, link, counts_in_bundles: true, ...outcome };

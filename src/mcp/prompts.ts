@@ -136,10 +136,10 @@ export function prepareReplyText(a: { scope: string; message: string; sender?: s
   return framing.finish(
     `Prepare a reply to ${text}${sender} in scope ${a.scope}. ` +
     `1. Call search_rules with scope ${a.scope}, purpose message and the message's main sentences as text, also for a short chat message. ` +
-    `2. Resolve the people and projects it names with entity_resolve, at most three, and search again if that narrows it. ` +
-    `3. Write the reply from the rules that apply. Cite each with its date and source, and say "auto-adopted" where it is marked so. ` +
+    `2. Resolve the sender${sender === "" ? "" : " named above"} and the people and projects the message names with entity_resolve, at most three, and call entity_knowledge for the sender's entity; search again if that narrows it. ` +
+    `3. Write the reply from the rules and entries that apply. Cite each with its ref (rule/…), date and source, say "auto-adopted" where it is marked so, and "weak match" for a head marked weak. ` +
     `4. Ask "still valid?" only for a rule whose head carries recheck. ` +
-    `5. If nothing applies, say so instead of guessing.`
+    `5. At coverage none, or if nothing applies, say so instead of guessing.`
   );
 }
 

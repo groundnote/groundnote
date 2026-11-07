@@ -34,10 +34,20 @@ export function shapesOf(tokens: readonly string[], sequences = 128): Shape[] {
   return shapes;
 }
 
+/**
+ * CPU time of this thread in ms. Wall time also counts the time the thread waits for a core: under a
+ * load above 20 a run of 10 ms fits one time slice and a run of 40 ms is preempted, so a linear pattern
+ * looked quadratic.
+ */
+export function threadCpuMs(): number {
+  const used = process.threadCpuUsage();
+  return (used.user + used.system) / 1000;
+}
+
 function timed(run: (text: string) => unknown, text: string): number {
-  const started = performance.now();
+  const started = threadCpuMs();
   run(text);
-  return performance.now() - started;
+  return threadCpuMs() - started;
 }
 
 /** Below this a doubling says nothing: the clock and the JIT outweigh the work. */
@@ -46,9 +56,18 @@ const FLOOR_MS = 12;
 const MAX_RATIO = 3;
 const ATTEMPTS = 3;
 
-/** The best of a few runs, so a pause of the machine does not count against a pattern. */
-function best(run: (text: string) => unknown, text: string, attempts: number): number {
-  return Math.min(...Array.from({ length: attempts }, () => timed(run, text)));
+/**
+ * The best of a few runs of two texts, taken in turns: a change of the machine's load during the
+ * measurement then reaches both alike instead of one, which is what bent a ratio under a load above 20.
+ */
+function bestOfPair(run: (text: string) => unknown, a: string, b: string, attempts: number): [number, number] {
+  let aMs = Number.POSITIVE_INFINITY;
+  let bMs = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < attempts; i++) {
+    aMs = Math.min(aMs, timed(run, a));
+    bMs = Math.min(bMs, timed(run, b));
+  }
+  return [aMs, bMs];
 }
 
 export interface Superlinear {
@@ -57,18 +76,25 @@ export interface Superlinear {
   largeMs: number;
 }
 
-/** The shapes on which `run` takes more than linear time from `chars` to twice `chars`. */
+/** Twice the text takes more than {@link MAX_RATIO} times as long, measured in turns. */
+function grows(run: (text: string) => unknown, shape: Shape, chars: number): { smallMs: number; largeMs: number } | null {
+  const [smallMs, largeMs] = bestOfPair(run, shape.of(chars), shape.of(2 * chars), ATTEMPTS);
+  return largeMs >= FLOOR_MS && largeMs > MAX_RATIO * Math.max(smallMs, 1) ? { smallMs, largeMs } : null;
+}
+
+/**
+ * The shapes on which `run` takes more than linear time from `chars` to twice `chars`. A shape counts only
+ * when the next doubling grows as much again, and both hold on a second measurement: quadratic work
+ * bends every ratio every time, a pause or a late JIT tier bends one.
+ */
 export function superlinearShapes(run: (text: string) => unknown, shapes: readonly Shape[], chars: number): Superlinear[] {
   const found: Superlinear[] = [];
   for (const shape of shapes) {
-    const large = shape.of(2 * chars);
-    if (timed(run, large) < FLOOR_MS) continue;
-    const small = shape.of(chars);
-    const smallMs = best(run, small, ATTEMPTS);
-    const largeMs = best(run, large, ATTEMPTS);
-    if (largeMs < FLOOR_MS || largeMs <= MAX_RATIO * Math.max(smallMs, 1)) continue;
-    // One more doubling: a pause or a late JIT tier bends one ratio, quadratic work bends every one.
-    if (best(run, shape.of(4 * chars), ATTEMPTS) > MAX_RATIO * largeMs) found.push({ shape: shape.name, smallMs, largeMs });
+    if (timed(run, shape.of(2 * chars)) < FLOOR_MS) continue;
+    const first = grows(run, shape, chars);
+    if (first === null || grows(run, shape, 2 * chars) === null) continue;
+    if (grows(run, shape, chars) === null || grows(run, shape, 2 * chars) === null) continue;
+    found.push({ shape: shape.name, ...first });
   }
   return found;
 }

@@ -1,0 +1,867 @@
+{
+  "valid": [
+    {
+      "name": "everything",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "commitments": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "none",
+              "due_basis": "stated",
+              "overdue": false,
+              "handed_off": null
+            },
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-20",
+              "due_basis": "stated",
+              "overdue": true,
+              "handed_off": {
+                "system": "clickup",
+                "ref": "task-1"
+              }
+            }
+          ],
+          "total": 2,
+          "truncated": false
+        },
+        "questions": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "question",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "asked_by": "entity/acme-e0001",
+              "asked_of": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "rechecks": {
+          "items": [
+            {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": true,
+              "corroborated_by": 2,
+              "via": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "proposals": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0002@1",
+                "kind": "fact",
+                "statement": "Acme hat zwölf Mitarbeitende.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "proposed",
+                "recheck": false,
+                "corroborated_by": 0,
+                "via": null
+              },
+              "since": "2026-03-12T09:00:00.000Z"
+            }
+          ],
+          "total": 1,
+          "truncated": true
+        }
+      }
+    },
+    {
+      "name": "nothing",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "commitments": {
+          "items": [],
+          "total": 0,
+          "truncated": false
+        },
+        "questions": {
+          "items": [],
+          "total": 0,
+          "truncated": false
+        },
+        "rechecks": {
+          "items": [],
+          "total": 0,
+          "truncated": false
+        },
+        "proposals": {
+          "items": [],
+          "total": 0,
+          "truncated": false
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "commitment-without-line",
+      "issue": "line",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "commitments": {
+          "items": [
+            {
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "none",
+              "due_basis": "stated",
+              "overdue": false,
+              "handed_off": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "questions": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "question",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "asked_by": "entity/acme-e0001",
+              "asked_of": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "rechecks": {
+          "items": [
+            {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": true,
+              "corroborated_by": 2,
+              "via": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "proposals": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0002@1",
+                "kind": "fact",
+                "statement": "Acme hat zwölf Mitarbeitende.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "proposed",
+                "recheck": false,
+                "corroborated_by": 0,
+                "via": null
+              },
+              "since": "2026-03-12T09:00:00.000Z"
+            }
+          ],
+          "total": 1,
+          "truncated": true
+        }
+      }
+    },
+    {
+      "name": "negative-total",
+      "issue": "total",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "commitments": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "none",
+              "due_basis": "stated",
+              "overdue": false,
+              "handed_off": null
+            },
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-20",
+              "due_basis": "stated",
+              "overdue": true,
+              "handed_off": {
+                "system": "clickup",
+                "ref": "task-1"
+              }
+            }
+          ],
+          "total": 2,
+          "truncated": false
+        },
+        "questions": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "question",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "asked_by": "entity/acme-e0001",
+              "asked_of": null
+            }
+          ],
+          "total": -1,
+          "truncated": false
+        },
+        "rechecks": {
+          "items": [
+            {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": true,
+              "corroborated_by": 2,
+              "via": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "proposals": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0002@1",
+                "kind": "fact",
+                "statement": "Acme hat zwölf Mitarbeitende.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "proposed",
+                "recheck": false,
+                "corroborated_by": 0,
+                "via": null
+              },
+              "since": "2026-03-12T09:00:00.000Z"
+            }
+          ],
+          "total": 1,
+          "truncated": true
+        }
+      }
+    },
+    {
+      "name": "proposal-in-the-old-form",
+      "issue": "line",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "commitments": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "none",
+              "due_basis": "stated",
+              "overdue": false,
+              "handed_off": null
+            },
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-20",
+              "due_basis": "stated",
+              "overdue": true,
+              "handed_off": {
+                "system": "clickup",
+                "ref": "task-1"
+              }
+            }
+          ],
+          "total": 2,
+          "truncated": false
+        },
+        "questions": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "question",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "asked_by": "entity/acme-e0001",
+              "asked_of": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "rechecks": {
+          "items": [
+            {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": true,
+              "corroborated_by": 2,
+              "via": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "proposals": {
+          "items": [
+            {
+              "ref": "rule/acme-0002",
+              "kind": "fact",
+              "statement": "Acme hat zwölf Mitarbeitende.",
+              "since": "2026-03-12T09:00:00.000Z"
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "proposal-without-since",
+      "issue": "since",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "commitments": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "none",
+              "due_basis": "stated",
+              "overdue": false,
+              "handed_off": null
+            },
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-20",
+              "due_basis": "stated",
+              "overdue": true,
+              "handed_off": {
+                "system": "clickup",
+                "ref": "task-1"
+              }
+            }
+          ],
+          "total": 2,
+          "truncated": false
+        },
+        "questions": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "question",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "asked_by": "entity/acme-e0001",
+              "asked_of": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "rechecks": {
+          "items": [
+            {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": true,
+              "corroborated_by": 2,
+              "via": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "proposals": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              }
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "missing-coverage",
+      "issue": "coverage",
+      "value": {
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "commitments": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "none",
+              "due_basis": "stated",
+              "overdue": false,
+              "handed_off": null
+            },
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-20",
+              "due_basis": "stated",
+              "overdue": true,
+              "handed_off": {
+                "system": "clickup",
+                "ref": "task-1"
+              }
+            }
+          ],
+          "total": 2,
+          "truncated": false
+        },
+        "questions": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "question",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "asked_by": "entity/acme-e0001",
+              "asked_of": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "rechecks": {
+          "items": [
+            {
+              "ref": "rule/acme-0001@1",
+              "kind": "commitment",
+              "statement": "Bernd schickt die Preisliste an den Einkauf.",
+              "said_at": "2026-03-12T09:00:00.000Z",
+              "source_kind": "mail",
+              "origin": "person-confirmed",
+              "recheck": true,
+              "corroborated_by": 2,
+              "via": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "proposals": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0002@1",
+                "kind": "fact",
+                "statement": "Acme hat zwölf Mitarbeitende.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "proposed",
+                "recheck": false,
+                "corroborated_by": 0,
+                "via": null
+              },
+              "since": "2026-03-12T09:00:00.000Z"
+            }
+          ],
+          "total": 1,
+          "truncated": true
+        }
+      }
+    },
+    {
+      "name": "missing-rechecks",
+      "issue": "rechecks",
+      "value": {
+        "coverage": "partial",
+        "not_connected": [
+          "gmail"
+        ],
+        "live": [
+          {
+            "entity": "entity/acme-e0001",
+            "system": "clickup",
+            "hint": {
+              "url": "https://example.org/clickup/task-1",
+              "mcp": null
+            },
+            "note": "Stand im Fremdsystem abrufen."
+          }
+        ],
+        "commitments": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "none",
+              "due_basis": "stated",
+              "overdue": false,
+              "handed_off": null
+            },
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "commitment",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "debtor": "entity/acme-e0002",
+              "creditor": "entity/acme-e0001",
+              "due": "2026-03-20",
+              "due_basis": "stated",
+              "overdue": true,
+              "handed_off": {
+                "system": "clickup",
+                "ref": "task-1"
+              }
+            }
+          ],
+          "total": 2,
+          "truncated": false
+        },
+        "questions": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0001@1",
+                "kind": "question",
+                "statement": "Bernd schickt die Preisliste an den Einkauf.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "person-confirmed",
+                "recheck": false,
+                "corroborated_by": 2,
+                "via": null
+              },
+              "asked_by": "entity/acme-e0001",
+              "asked_of": null
+            }
+          ],
+          "total": 1,
+          "truncated": false
+        },
+        "proposals": {
+          "items": [
+            {
+              "line": {
+                "ref": "rule/acme-0002@1",
+                "kind": "fact",
+                "statement": "Acme hat zwölf Mitarbeitende.",
+                "said_at": "2026-03-12T09:00:00.000Z",
+                "source_kind": "mail",
+                "origin": "proposed",
+                "recheck": false,
+                "corroborated_by": 0,
+                "via": null
+              },
+              "since": "2026-03-12T09:00:00.000Z"
+            }
+          ],
+          "total": 1,
+          "truncated": true
+        }
+      }
+    }
+  ]
+}

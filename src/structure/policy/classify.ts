@@ -1,7 +1,8 @@
 import type { StructureException } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
 import { findSecrets } from "../../decision/policy/secrets.js";
-import { normalize, tokensOf } from "../../graph/normalize.js";
+import { parseEndpoint } from "../../graph/ids.js";
+import { normalize, tokensOf, uniqueKey } from "../../graph/normalize.js";
 import { aliasesOf, isClear, loadEntity, pendingVersions, type EntityRow, type EntityStatus } from "../../graph/read.js";
 import { findCandidates, MIN_SCORE } from "../../graph/resolve.js";
 import { detectInjectionSignals } from "../../security/injection-signals.js";
@@ -19,13 +20,21 @@ export const REVIEW_SCORE = 0.7;
 /** A link its own author is unsure of is not adopted. */
 export const MIN_ADOPT_CONFIDENCE = 0.5;
 
+/**
+ * An end of a link is not settled: a proposed (or waiting) entry, or an entity no person confirmed and
+ * the policy did not adopt. `src/config/approval.ts` of package `kinds` names it `LINK_END_EXCEPTIONS`;
+ * until that lands the literal stands here, and the union stays valid once it does.
+ */
+export type LinkEndException = "end-unconfirmed";
+export type PolicyException = StructureException | LinkEndException;
+
 export interface StructureClassification {
-  exceptions: StructureException[];
+  exceptions: PolicyException[];
   /** Signal ids, never text. */
   detector: string[];
 }
 
-function scan(found: Set<StructureException>, detector: Set<string>, texts: readonly string[]): void {
+function scan(found: Set<PolicyException>, detector: Set<string>, texts: readonly string[]): void {
   const present = texts.filter((t) => t.length > 0);
   if (findSecrets(present).length > 0) found.add("secret");
   for (const text of present) {
@@ -37,14 +46,14 @@ function scan(found: Set<StructureException>, detector: Set<string>, texts: read
 }
 
 /** Only what is known to read as Latin adopts on its own: anything else may imitate a name no search would find, so a person looks. */
-function checkScripts(found: Set<StructureException>, detector: Set<string>, names: readonly string[]): void {
+function checkScripts(found: Set<PolicyException>, detector: Set<string>, names: readonly string[]): void {
   const signal = names.some((name) => hasMixedScript(name)) ? "mixed-script" : names.some((name) => hasUnusualCharacter(name)) ? "unusual-character" : null;
   if (signal === null) return;
   found.add("uncertain");
   detector.add(signal);
 }
 
-function result(found: ReadonlySet<StructureException>, detector: ReadonlySet<string>): StructureClassification {
+function result(found: ReadonlySet<PolicyException>, detector: ReadonlySet<string>): StructureClassification {
   return { exceptions: [...found], detector: [...detector] };
 }
 
@@ -55,7 +64,11 @@ function tokensSubset(a: readonly string[], b: readonly string[]): boolean {
   return small.every((token) => bigger.has(token));
 }
 
-/** Another live entity of the type that looks the same: alike names, or for a person a name inside the other's. */
+/**
+ * Another live entity of the type that looks the same: alike names, or for a person a name inside the other's.
+ * Across types only the same skeleton counts: `Асmе` as a person beside the organisation `Acme` reads as one name
+ * to the eye, and a type is no proof of difference.
+ */
 function looksDuplicate(db: Db, id: string, type: string, names: readonly string[]): boolean {
   const exclude = new Set([id]);
   for (const name of names) {
@@ -64,8 +77,17 @@ function looksDuplicate(db: Db, id: string, type: string, names: readonly string
     const candidates = findCandidates(db, key, { type, exclude, minScore: MIN_SCORE });
     if (candidates.some((c) => c.score >= REVIEW_SCORE)) return true;
     if (type === "person" && personSubset(db, id, key)) return true;
+    if (sameSkeletonElsewhere(db, exclude, type, name, key)) return true;
   }
   return false;
+}
+
+/** A live entity of another type whose name or alias has the same skeleton as `name`. */
+function sameSkeletonElsewhere(db: Db, exclude: ReadonlySet<string>, type: string, name: string, key: string): boolean {
+  const wanted = uniqueKey(name);
+  return findCandidates(db, key, { exclude, minScore: 1 }).some(
+    (c) => c.type !== type && [c.name, ...c.aliases].some((other) => uniqueKey(other) === wanted),
+  );
 }
 
 /** The trigram recall misses a short first name against a long full name, so persons are read directly. */
@@ -267,13 +289,40 @@ function linkWasRejected(db: Db, from: string, to: string): boolean {
   );
 }
 
+/** A rule end still proposed, or an entity end not settled: the link waits for it like a child for its parent. */
+function endUnconfirmed(db: Db, ref: string): boolean {
+  const end = parseEndpoint(ref);
+  if (end?.kind === "rule") {
+    const row = db.prepare("SELECT status FROM current_version WHERE rule_id = ?").get(end.id) as { status: string } | undefined;
+    return row === undefined || row.status === "proposed";
+  }
+  if (end?.kind === "entity") return parentUnsettled(db, end.id);
+  return false;
+}
+
+/** Rule ends a person rejected: a link to one never stands, so it cannot be confirmed (it falls away from the queue). */
+export function rejectedEnds(db: Db, from: string, to: string): string[] {
+  return [from, to].filter((ref) => {
+    const end = parseEndpoint(ref);
+    if (end?.kind !== "rule") return false;
+    const row = db.prepare("SELECT status FROM current_version WHERE rule_id = ?").get(end.id) as { status: string } | undefined;
+    return row?.status === "rejected";
+  });
+}
+
+/** The ends that do not stand yet: what a person settles before a link alone can be judged, like a child's parent. */
+export function unsettledEnds(db: Db, from: string, to: string): string[] {
+  return [from, to].filter((end) => endUnconfirmed(db, end));
+}
+
 export function classifyLink(db: Db, facts: LinkFacts): StructureClassification {
-  const found = new Set<StructureException>();
+  const found = new Set<PolicyException>();
   const detector = new Set<string>();
   if (facts.type === "same_as") found.add("duplicate");
   if (facts.type === "contradicts") found.add("contradiction");
   if (facts.confidence < MIN_ADOPT_CONFIDENCE) found.add("uncertain");
   if (linkWasRejected(db, facts.from, facts.to)) found.add("reverted-before");
+  if (endUnconfirmed(db, facts.from) || endUnconfirmed(db, facts.to)) found.add("end-unconfirmed");
   scan(found, detector, [facts.reason, facts.evidence ?? ""]);
   return result(found, detector);
 }
