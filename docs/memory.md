@@ -422,7 +422,13 @@ never stored.
 verdict through `quoteSupportEffect`: nothing, the state `waiting`, or the new mandatory exception `quote-support`. Without a verdict
 nothing is adopted autonomously, so attachment text, which never goes to JEV, goes to a person where the use is on. `propose` only runs
 `intake()` and answers `waiting` where the use is on, so no reply and no reply time depends on a verdict (D133) and nothing leaves the
-server before the secret scan. `settle` builds the window from the stored source, so a caller cannot name what is judged. An agent
+server before the secret scan. `settle` builds the window from the stored source, so a caller cannot name what is judged: a header with
+sender, title and date, then the quote marked with `>> ` inside its context, two segments on each side with each segment's speaker,
+or for a source without segments the two paragraphs on each side of the one that holds the quote. The window holds at most
+`SUPPORT_WINDOW_CHARS` (4000); context gives way from the outside in, the header and the quote stay. The secret scan runs over the
+whole window, and a secret anywhere in it sends the quote alone. The question asks whether the quote, read in its context, proves the
+statement; in practice test 3 the quote alone carried 13 of 112 real proposals, with speaker and sender 31, with the context 71, none of
+the 40 added by the context wrongly. An agent
 without `read` gets the quote alone judged, because retract shows whether a proposal was adopted and a verdict on hidden text would
 reach it that way.
 
