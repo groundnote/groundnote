@@ -140,14 +140,19 @@ sender uses up the budget of refusals of the rest, and all senders together get 
 
 - `jamie`: `key_scope` (`me` or `workspace`), `routes` (`[{tag, scope}]`), optional `default_scope`. Needs Jamie's Plus plan for the webhook.
 - `graph`: `tenant_id`, `client_id`, `mailboxes` (`[{address, scope, folders, chats}]`). `chats` is off by default: whether Teams chats need a
-  Protected API request or a payment model is not verified.
+  Protected API request or a payment model is not verified. The app proves itself with `CLIENT_SECRET` or `CLIENT_CERTIFICATE`
+  (recommended); `scripts/m365/setup-app.sh` creates the app ([m365.md](m365.md), way 1).
+- `graph-delegated`: `tenant_id`, `client_id` of an existing app, `mailbox`, `scope`, `folders` (default inbox and sent items), `chats`
+  (default off), `poll_minutes` (default 15). One person's own mailbox after `groundnote feeders login <id>`; no secret in the
+  environment, the refresh token is kept encrypted to the instance key ([m365.md](m365.md), way 2).
 
 The same tag twice in a feeder or the same mailbox twice refuses the start. Several tags pointing at different scopes, or no match without a
 `default_scope`, stores **nothing**: the job is `unrouted`, with a warning in the log, `GET /ops/feeders`, `groundnote feeders status` and
 `groundnote doctor`, and it is retried once the tag or config is fixed. `approval.scopes.<s>.internal_participants` lists exact addresses; only a
 speaker matched to one of them counts as internal.
 
-`Mail.Read` (Application) reads every mailbox of the tenant: limit the app in Exchange to the configured mailboxes.
+`Mail.Read` (Application) reads every mailbox of the tenant: limit the app in Exchange to the configured mailboxes (the setup script
+does it with RBAC for Applications, [m365.md](m365.md) §2).
 
 ## Backup
 

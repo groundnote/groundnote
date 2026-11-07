@@ -13,19 +13,19 @@ function feeder(changes: Partial<Feeder> = {}): Feeder {
 
 const facts = (status: readonly Feeder[] | null, changes: Partial<FeederFacts> = {}): FeederFacts => ({ configured: [{ id: "graph-one", kind: "graph" }], missingSecrets: [], trustedProxy: true, status: status === null ? null : FeedersStatus.parse({ feeders: status }), now: NOW, ...changes });
 const byId = (input: FeederFacts): Record<string, Finding> => Object.fromEntries(checkFeeders(input).map((f) => [f.id, f]));
-const IDS = ["feeders-secrets", "feeders-auth", "feeders-subscriptions", "feeders-unrouted", "feeders-failed", "feeders-silent", "feeders-proxy"];
+const IDS = ["feeders-secrets", "feeders-auth", "feeders-subscriptions", "feeders-unrouted", "feeders-failed", "feeders-silent", "feeders-proxy", "feeders-delegated"];
 const SUB = { mailbox: "post@example.org", folder: "inbox", expires_at: IN(3 * DAY), renew_at: IN(DAY), state: "active" as const, code: null };
 
 describe("doctor: feeders (§16.4)", () => {
-  it("all seven ids in table order; healthy is ok", () => {
+  it("all eight ids in table order; healthy is ok", () => {
     const findings = checkFeeders(facts([feeder({ subscriptions: [SUB] })]));
     expect(findings.map((f) => f.id)).toEqual(IDS);
-    expect(findings.map((f) => f.status)).toEqual(Array.from({ length: 7 }, () => "ok"));
+    expect(findings.map((f) => f.status)).toEqual([...Array.from({ length: 7 }, () => "ok"), "skip"]);
   });
 
   it("no feeders, or no host: all skip", () => {
     for (const configured of [[], null]) {
-      expect(checkFeeders(facts(null, { configured })).map((f) => f.status)).toEqual(Array.from({ length: 7 }, () => "skip"));
+      expect(checkFeeders(facts(null, { configured })).map((f) => f.status)).toEqual(Array.from({ length: 8 }, () => "skip"));
     }
   });
 
@@ -99,5 +99,21 @@ describe("doctor: feeders (§16.4)", () => {
 
   it("feeders-silent: warn names the feeder", () => {
     expect(byId(facts([feeder({ silent: true })]))["feeders-silent"]).toMatchObject({ status: "warn", message: "no event for 48 h: graph-one" });
+  });
+});
+
+describe("feeders-delegated (docs/m365.md)", () => {
+  const runner = (failing: string | null) => ({ owner: "feeder:anna-mail", kind: "graph-delegated", scopes: ["acme"], last_success_at: null, failing, items: { present: 0, gone: 0 }, pending: 0, counters: {} });
+  const delegated = (failing: string | null): FeederFacts => ({ configured: [{ id: "anna-mail", kind: "graph-delegated" }], missingSecrets: [], trustedProxy: true, status: FeedersStatus.parse({ feeders: [], runners: [runner(failing)] }), now: NOW });
+  const found = (f: FeederFacts) => checkFeeders(f).find((x) => x.id === "feeders-delegated");
+
+  it.each([["token-expired"], ["token-revoked"], ["login-required"], ["wrong-account"], ["token-undecryptable"]])("%s fails and names feeders login", (code) => {
+    expect(found(delegated(code))).toMatchObject({ status: "fail", message: `anna-mail: ${code}` });
+    expect(found(delegated(code))?.remedy).toContain("groundnote feeders login anna-mail");
+  });
+
+  it("a usable sign-in is ok; another failure stays memory-runners' business", () => {
+    expect(found(delegated(null))?.status).toBe("ok");
+    expect(found(delegated("http-503"))?.status).toBe("ok");
   });
 });

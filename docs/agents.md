@@ -52,8 +52,9 @@ sections 6 to 9. Example ids (`acme-e0001`) and answers below are shortened; fie
 | `entity_create`, `entity_move`, `entity_update` | propose | create under a parent, move a subtree, rename or change aliases |
 | `link_propose`, `link_list` | propose, read | connect a rule, source, attachment or entity to an entity; list links |
 
-Six prompts give a ready-made procedure: `prepare_reply` (starts with `search_rules` and `entity_knowledge` of the sender), `create_level`, `file_incoming_mail`, `assign_document`,
-`restructure`, `where_does_this_belong`. In a client that supports prompts, start with the prompt
+Seven prompts give a ready-made procedure: `prepare_reply` (starts with `search_rules` and `entity_knowledge` of the sender), `create_level`, `file_incoming_mail`, `assign_document`,
+`restructure`, `where_does_this_belong`, and `import_from_connector`, the token-costly one-off import of named Microsoft 365
+mails or chats through a connector ([m365.md](m365.md), way 3). In a client that supports prompts, start with the prompt
 instead of improvising the call order. A grant with only `propose` cannot read; the tools that
 read answer `channel-not-allowed` for it.
 

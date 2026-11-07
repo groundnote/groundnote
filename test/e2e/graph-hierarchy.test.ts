@@ -13,7 +13,7 @@ const BOB = "bob@example.org";
 const MEETING = "jamie:bereich-technik-2026-03-12";
 const QUOTE = "bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen";
 const DEPARTMENTS = ["Einkauf", "Vertrieb", "Montage", "Planung", "Service", "Lager", "Buchhaltung"];
-const PROMPTS = ["assign_document", "create_level", "file_incoming_mail", "prepare_reply", "restructure", "where_does_this_belong"];
+const PROMPTS = ["assign_document", "create_level", "file_incoming_mail", "import_from_connector", "prepare_reply", "restructure", "where_does_this_belong"];
 
 interface PathItem {
   id: string;

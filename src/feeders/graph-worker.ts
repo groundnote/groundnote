@@ -6,7 +6,7 @@ import { PDF_LIMITS } from "../attachments/pdf.js";
 import { isPdf, readAttachments, type FetchedAttachment } from "../attachments/read.js";
 import { checkSourceRequest, isBlankText, type SourceLimits, type SourceRequest } from "../domain/source-schemas.js";
 import { dayBoundsInZone, dayInZone } from "../domain/time.js";
-import { graphClient, type GraphAnswer, type GraphAttachment, type GraphClient, type GraphFailure, type SubscriptionAnswer } from "./graph-client.js";
+import { appTokens, graphClient, type GraphAnswer, type GraphAttachment, type GraphClient, type GraphFailure, type SubscriptionAnswer } from "./graph-client.js";
 import { buildChatRequest, buildMailRequest, feederName, FINISHED_STEP, noteDropped, noteReplaced, openScope, recordStored, storeRequest, type IngestDeps } from "./ingest.js";
 import { retryAt, type JobControl } from "./job-control.js";
 import {
@@ -105,8 +105,10 @@ type ChatFetch = { kind: "request"; request: SourceRequest } | { kind: "final"; 
 
 type Target = { kind: "mail"; mailbox: string; messageId: string } | { kind: "chat"; mailbox: string; chat: string; day: string };
 
-/** §10.2, in the order of its table. The attachment list is always read: inline parts do not set `hasAttachments`. */
-async function fetchMail(client: GraphClient, mailbox: string, messageId: string, target: { scope: string; limits: SourceLimits; onReplaced: (replaced: number) => void; onNoText: (reason: string) => void }): Promise<MailFetch> {
+export type { MailFetch };
+
+/** §10.2, in the order of its table. The attachment list is always read: inline parts do not set `hasAttachments`. Shared with the delegated feeder (docs/m365.md). */
+export async function fetchMail(client: GraphClient, mailbox: string, messageId: string, target: { scope: string; limits: SourceLimits; onReplaced: (replaced: number) => void; onNoText: (reason: string) => void }): Promise<MailFetch> {
   const mail = await client.getMail(mailbox, messageId);
   if (!mail.ok) return mail.kind === "not-found" ? { kind: "gone" } : { kind: "failure", failure: mail };
   if (mail.value.isDraft) return { kind: "final", state: "empty", code: "mail-draft" };
@@ -149,7 +151,8 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
   for (const feeder of deps.config.feeders) {
     const secrets = deps.secrets.get(feeder.id);
     if (feeder.kind !== "graph" || secrets?.kind !== "graph") continue;
-    const client = graphClient({ tenantId: feeder.tenant_id, clientId: feeder.client_id, clientSecret: secrets.clientSecret, fetch: deps.fetch, now: deps.now });
+    const tokens = appTokens({ tenantId: feeder.tenant_id, clientId: feeder.client_id, credential: secrets.credential, fetch: deps.fetch, now: deps.now });
+    const client = graphClient({ tokens, fetch: deps.fetch, now: deps.now });
     wired.set(feeder.id, { client, clientState: secrets.clientState });
   }
 

@@ -61,6 +61,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `sources import` | `POST /v1/sources` per message, parsed locally (feeders.md §16.3) | api | propose |
 | `sources refresh` | `POST /ops/sources/:scope/:id/refresh` | ops token | ops |
 | `feeders status` | `GET /ops/feeders` | ops token | ops |
+| `feeders login` | `POST /ops/feeders/:id/login`, `POST /ops/feeders/:id/login/:login` | ops token | ops |
 | `scopes` | `GET /v1/status` (prints `scopes`) | api | read |
 | `status` | `GET /v1/status` | api | read |
 | `export` | `GET /v1/export/:scope` | approval (person Access JWT) | decide |
@@ -446,6 +447,18 @@ groundnote feeders status [--json]
 text (D98), since it can hold speaker names. `feeders status` prints jobs, subscriptions, watches, counters of rejected events, `unrouted` and
 `route_changed` entries and `silent` feeders; per feeder `job_codes` counts jobs by `state` and `code` (codes only, no content).
 
+### `feeders login`
+
+```
+groundnote feeders login <feeder-id> [--json]
+```
+
+Signs one person in for a `graph-delegated` feeder ([m365.md](m365.md), way 2). The service asks Microsoft for a device code and
+keeps it; the CLI prints the page and the user code, then asks the service once per interval (`POST …/login/:login`, at most one
+poll upstream per interval). `done` is exit 0; `wrong-account` (another account or tenant, or a mailbox that is not the signer's own),
+`declined`, `expired` and `unknown-login` are exit 1 with `login-<state>`, `failed` is `login-failed` with Microsoft's code. The
+refresh token never reaches the CLI.
+
 ### `restore`
 
 `groundnote restore --to <path> --scope <s> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]` (architecture section 11, needs no service). It decrypts with the identities of
@@ -531,6 +544,7 @@ would tell a `read` grant that something was erased. An identity never enters a 
 | `feeders-failed` | none | jobs in `failed`, `parse-failed`, `ambiguous`, `conflict` or `foreign-copy`, counted | — | no feeders, service unreachable |
 | `feeders-silent` | an event within 48 h | a feeder is `silent` | — | no feeders, service unreachable |
 | `feeders-proxy` | `limits.trusted_proxy` is on | feeders configured and it is off: behind a tunnel all senders share one address budget; with the service reachable directly the warning does not apply | — | no feeders |
+| `feeders-delegated` | every `graph-delegated` sign-in usable | — | a runner fails with `login-required`, `token-expired`, `token-revoked`, `consent-missing`, `interaction-required`, `token-undecryptable` or `wrong-account`; the remedy names `feeders login <id>` | no graph-delegated feeder, service unreachable |
 | `approval-participants` | every scope with `internal_participants` keeps `personal-data`, `legal` and `pricing` on `review` | such a scope runs `autonomous` or sets one of them to `auto`: a prepared invitation and a guest under an absent colleague's name are enough for an adopted rule of that class (threat model FE6), scope and classes named | — | no host, no readable config, no scope lists participants |
 
 **Stage checks** (keys of [search/stages-b-c.md](search/stages-b-c.md) §8, snake_case in

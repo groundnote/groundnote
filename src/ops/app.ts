@@ -23,7 +23,7 @@ import { BackfillAnswer, ExtractionStatus } from "../extraction/ops-schemas.js";
 import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer } from "./cli-eval.js";
 import { redactionFacts } from "../redaction/residue.js";
 import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
-import { NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
+import { LoginStarted, LoginState, NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
 import { spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
 import type { VectorIndexer } from "../search/semantic/indexer.js";
 
@@ -55,6 +55,8 @@ export interface MemoryOps {
   /** `status()` of every memory runner, for `/ops/feeders` and `doctor`. */
   runners(): FeedersStatus["runners"];
   notionVerification(): NotionVerification;
+  /** The device-code sign-in of a `graph-delegated` feeder; undefined for any other id (docs/m365.md). */
+  login(feederId: string): { start(): Promise<{ ok: true; started: LoginStarted } | { ok: false; code: string }>; poll(loginId: string): Promise<LoginState> } | undefined;
 }
 
 export interface OpsDeps {
@@ -520,6 +522,24 @@ function registerFeeders(app: Hono, deps: OpsDeps): void {
   registerMemoryOps(app, deps);
 
   app.get("/ops/feeders", (c) => c.json({ ...deps.feeders.status(), runners: deps.memory.runners() }, 200));
+
+  app.post("/ops/feeders/:id/login", async (c) => {
+    const login = deps.memory.login(c.req.param("id"));
+    if (login === undefined) return fail(404, "not-found");
+    const started = await login.start();
+    if (!started.ok) {
+      deps.log.warn("feeder-login-refused", { feeder: c.req.param("id"), code: started.code });
+      return fail(502, "upstream-refused", { code: started.code });
+    }
+    deps.log.info("feeder-login-started", { feeder: c.req.param("id") });
+    return c.json(LoginStarted.parse(started.started), 200);
+  });
+
+  app.post("/ops/feeders/:id/login/:login", async (c) => {
+    const login = deps.memory.login(c.req.param("id"));
+    if (login === undefined) return fail(404, "not-found");
+    return c.json(LoginState.parse(await login.poll(c.req.param("login"))), 200);
+  });
 
   app.post("/ops/sources/:scope/:id/refresh", async (c) => {
     const scope = ScopeName.safeParse(c.req.param("scope"));

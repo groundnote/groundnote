@@ -1,3 +1,4 @@
+import type { DelegatedLogin } from "../feeders/graph-delegated.js";
 import { createHash } from "node:crypto";
 import type { Snapshot } from "../backup/snapshot.js";
 import type { Config } from "../config/file.js";
@@ -49,6 +50,8 @@ export interface MemoryOpsDeps {
   /** The model the configured runner uses (`probeModel`); null ends every scope `incomplete`. */
   probe: ExtractionModel | null;
   runners: readonly MemoryRunner[];
+  /** The device-code sign-ins of the `graph-delegated` feeders, by feeder id. */
+  logins: ReadonlyMap<string, DelegatedLogin>;
   /** The connector variables read at start (`MemoryRuntime.connectorEnv`): a set webhook secret ends the verification. */
   connectorEnv: Readonly<Record<string, string | undefined>>;
   now: () => Date;
@@ -148,6 +151,7 @@ export function memoryOps(deps: MemoryOpsDeps): MemoryOps {
       };
     },
     evalCheck: (scope, fp) => ({ green: gate.greenFor(scope, fp) }),
+    login: (feederId) => deps.logins.get(feederId),
     runners: () => deps.runners.map((runner) => runner.status()),
     notionVerification: () => ({
       connectors: notion.flatMap((connector) => {

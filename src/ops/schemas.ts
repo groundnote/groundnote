@@ -166,6 +166,7 @@ export const CHECK_IDS = [
   "feeders-failed",
   "feeders-silent",
   "feeders-proxy",
+  "feeders-delegated",
   "approval-participants",
   "memory-runners",
   "extraction-overdue",
@@ -184,6 +185,24 @@ export type Finding = z.infer<typeof Finding>;
 
 export const DoctorReport = z.object({ ok: z.boolean(), at: Instant, cli_version: z.string(), checks: z.array(Finding) });
 export type DoctorReport = z.infer<typeof DoctorReport>;
+
+/** `POST /ops/feeders/:id/login` (docs/m365.md, way 2): what the person types, never the device code. */
+export const LoginStarted = z
+  .object({ login_id: z.uuid(), user_code: z.string().min(1).max(100), verification_uri: z.url(), mailbox: z.string(), expires_at: Instant, interval_s: z.number().int().positive() })
+  .strict();
+export type LoginStarted = z.infer<typeof LoginStarted>;
+
+/** `POST /ops/feeders/:id/login/:login`: one poll, at most once per interval upstream. */
+export const LoginState = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("pending"), interval_s: z.number().int().positive() }).strict(),
+  z.object({ state: z.literal("done"), mailbox: z.string() }).strict(),
+  z.object({ state: z.enum(["declined", "expired", "wrong-account", "unknown-login"]) }).strict(),
+  z.object({ state: z.literal("failed"), code: z.string() }).strict(),
+]);
+export type LoginState = z.infer<typeof LoginState>;
+
+/** The `failing` codes of a `graph-delegated` runner after which only `groundnote feeders login <id>` helps. */
+export const DELEGATED_LOGIN_FAILURES: readonly string[] = ["login-required", "token-expired", "token-revoked", "consent-missing", "interaction-required", "token-undecryptable", "wrong-account"];
 
 /** `POST /ops/sources/:scope/:id/refresh` (docs/feeders.md §16.1). */
 export const RefreshAnswer = z
@@ -232,7 +251,7 @@ export const FeedersStatus = z.object({
     .array(
       z.object({
         owner: z.string(),
-        kind: z.enum(["gmail", "imap", "notion"]),
+        kind: z.enum(["gmail", "graph-delegated", "imap", "notion"]),
         scopes: z.array(ScopeName),
         last_success_at: Instant.nullable(),
         failing: z.string().nullable(),

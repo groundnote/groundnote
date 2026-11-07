@@ -1,3 +1,4 @@
+import { createPrivateKey, createHash, X509Certificate, type KeyObject } from "node:crypto";
 import { z } from "zod";
 import { Address } from "./approval.js";
 import { StartupError } from "./errors.js";
@@ -45,6 +46,24 @@ const GraphFeeder = z
     tenant_id: z.uuid(),
     client_id: z.uuid(),
     mailboxes: z.array(GraphMailbox).min(1).max(100),
+  })
+  .strict();
+
+/**
+ * Way 2 of docs/m365.md: one person's own mailbox over an app the company already has, signed in once by
+ * device code (`feeders login <id>`). Polls with delta queries; no webhook, so no `public_url` needed.
+ */
+const GraphDelegatedFeeder = z
+  .object({
+    id: FeederId,
+    kind: z.literal("graph-delegated"),
+    tenant_id: z.uuid(),
+    client_id: z.uuid(),
+    mailbox: Address,
+    scope: z.string(),
+    folders: z.array(z.enum(["inbox", "sentitems"])).min(1).max(2).default(["inbox", "sentitems"]),
+    chats: z.boolean().default(false),
+    poll_minutes: z.number().int().min(1).max(1440).default(15),
   })
   .strict();
 
@@ -111,11 +130,12 @@ const PaperlessFeeder = z
   })
   .strict();
 
-export const FeedersConfig = z.array(z.discriminatedUnion("kind", [JamieFeeder, GraphFeeder, GmailFeeder, ImapFeeder, PaperlessFeeder])).max(20);
+export const FeedersConfig = z.array(z.discriminatedUnion("kind", [JamieFeeder, GraphFeeder, GraphDelegatedFeeder, GmailFeeder, ImapFeeder, PaperlessFeeder])).max(20);
 export type FeedersConfig = z.infer<typeof FeedersConfig>;
 export type FeederConfig = FeedersConfig[number];
 export type JamieFeederConfig = Extract<FeederConfig, { kind: "jamie" }>;
 export type GraphFeederConfig = Extract<FeederConfig, { kind: "graph" }>;
+export type GraphDelegatedFeederConfig = Extract<FeederConfig, { kind: "graph-delegated" }>;
 export type GmailFeederConfig = Extract<FeederConfig, { kind: "gmail" }>;
 export type ImapFeederConfig = Extract<FeederConfig, { kind: "imap" }>;
 export type PaperlessFeederConfig = Extract<FeederConfig, { kind: "paperless" }>;
@@ -156,10 +176,11 @@ function checkGraph(feeder: GraphFeederConfig, path: (string | number)[], owner:
   });
 }
 
-function checkMemoryFeeder(feeder: GmailFeederConfig | ImapFeederConfig | PaperlessFeederConfig, path: (string | number)[], known: ReadonlySet<string>, mailboxes: Set<string>, ctx: z.RefinementCtx): void {
-  const scopes = feeder.kind === "gmail" ? [feeder.scope] : feeder.kind === "imap" ? feeder.folders.map((f) => f.scope) : feeder.scopes;
+function checkMemoryFeeder(feeder: GmailFeederConfig | GraphDelegatedFeederConfig | ImapFeederConfig | PaperlessFeederConfig, path: (string | number)[], known: ReadonlySet<string>, mailboxes: Set<string>, ctx: z.RefinementCtx): void {
+  const single = feeder.kind === "gmail" || feeder.kind === "graph-delegated";
+  const scopes = single ? [feeder.scope] : feeder.kind === "imap" ? feeder.folders.map((f) => f.scope) : feeder.scopes;
   scopes.forEach((scope, i) => {
-    const where = feeder.kind === "gmail" ? [...path, "scope"] : feeder.kind === "imap" ? [...path, "folders", i, "scope"] : [...path, "scopes", i];
+    const where = single ? [...path, "scope"] : feeder.kind === "imap" ? [...path, "folders", i, "scope"] : [...path, "scopes", i];
     if (!known.has(scope)) ctx.addIssue({ code: "custom", path: where, message: "feeder-scope-unknown" });
   });
   if (feeder.kind === "paperless") {
@@ -198,9 +219,12 @@ export interface JamieSecrets {
   webhookSecret: string;
 }
 
+/** How a `graph` feeder's app proves itself: a client secret or a certificate (recommended, docs/m365.md). */
+export type GraphCredential = { kind: "secret"; secret: string } | { kind: "certificate"; privateKey: KeyObject; x5tS256: string };
+
 export interface GraphSecrets {
   kind: "graph";
-  clientSecret: string;
+  credential: GraphCredential;
   clientState: string;
 }
 
@@ -221,6 +245,26 @@ export interface PaperlessSecrets {
 }
 
 export type AnyFeederSecrets = JamieSecrets | GraphSecrets | GmailSecrets | ImapSecrets | PaperlessSecrets;
+
+/**
+ * A `CLIENT_CERTIFICATE` value: base64 of one PEM file with the private key and the certificate, as
+ * `scripts/m365/setup-app.sh` prints it. Refused when either part is missing or they do not belong together;
+ * the message never shows the value.
+ */
+function certificateOf(name: string, value: string): GraphCredential {
+  const pem = Buffer.from(value, "base64").toString("utf8");
+  try {
+    const privateKey = createPrivateKey(pem);
+    // The client assertion is PS256, which needs an RSA key.
+    if (privateKey.asymmetricKeyType !== "rsa") throw new Error("not rsa");
+    const certificate = new X509Certificate(pem);
+    if (!certificate.checkPrivateKey(privateKey)) throw new Error("mismatch");
+    const x5tS256 = createHash("sha256").update(certificate.raw).digest().toString("base64url");
+    return { kind: "certificate", privateKey, x5tS256 };
+  } catch {
+    throw new StartupError("feeder-secret-invalid", `${name} must be base64 of one PEM with an RSA private key and its certificate`);
+  }
+}
 
 /** The secrets of every configured feeder, by feeder id; never logged. */
 export type FeederSecrets = ReadonlyMap<string, AnyFeederSecrets>;
@@ -256,7 +300,9 @@ function refuseReuse(env: Readonly<Record<string, string | undefined>>, secrets:
 
 const SECRET_SUFFIXES: Readonly<Record<FeederConfig["kind"], readonly string[]>> = {
   jamie: ["API_KEY", "WEBHOOK_SECRET"],
-  graph: ["CLIENT_SECRET", "CLIENT_STATE"],
+  // CLIENT_SECRET or CLIENT_CERTIFICATE: `missingFeederSecrets` checks the pair.
+  graph: ["CLIENT_STATE"],
+  "graph-delegated": [],
   gmail: ["CLIENT_SECRET", "REFRESH_TOKEN"],
   imap: ["PASSWORD"],
   paperless: ["API_TOKEN"],
@@ -265,6 +311,37 @@ const SECRET_SUFFIXES: Readonly<Record<FeederConfig["kind"], readonly string[]>>
 /** The variables a feeder needs; for `doctor`, which only asks whether they are set. */
 export function feederSecretNames(feeder: Pick<FeederConfig, "id" | "kind">): string[] {
   return SECRET_SUFFIXES[feeder.kind].map((suffix) => secretName(feeder.id, suffix));
+}
+
+/** A `graph` feeder proves itself by secret or certificate. */
+function graphCredentialNames(id: string): { secret: string; certificate: string } {
+  return { secret: secretName(id, "CLIENT_SECRET"), certificate: secretName(id, "CLIENT_CERTIFICATE") };
+}
+
+/** For `doctor`: the names of required variables that are not set; a `graph` feeder needs its secret or its certificate. */
+export function missingFeederSecrets(feeders: readonly Pick<FeederConfig, "id" | "kind">[], env: Readonly<Record<string, string | undefined>>): string[] {
+  const unset = (name: string): boolean => (env[name] ?? "") === "";
+  return feeders.flatMap((feeder) => {
+    const missing = feederSecretNames(feeder).filter(unset);
+    if (feeder.kind !== "graph") return missing;
+    const names = graphCredentialNames(feeder.id);
+    return unset(names.secret) && unset(names.certificate) ? [`${names.secret} or ${names.certificate}`, ...missing] : missing;
+  });
+}
+
+/** Exactly one of `CLIENT_SECRET` and `CLIENT_CERTIFICATE`: two would leave open which one the app proves itself with. */
+function graphCredential(env: Readonly<Record<string, string | undefined>>, id: string, named: (readonly [string, string])[]): GraphCredential {
+  const names = graphCredentialNames(id);
+  const secret = env[names.secret] ?? "";
+  const certificate = env[names.certificate] ?? "";
+  if (secret !== "" && certificate !== "") throw new StartupError("feeder-secret-ambiguous", `set ${names.secret} or ${names.certificate}, not both`);
+  if (certificate !== "") {
+    named.push([names.certificate, certificate]);
+    return certificateOf(names.certificate, certificate);
+  }
+  if (secret === "") throw new StartupError("feeder-secret-missing", `${names.secret} or ${names.certificate} is required`);
+  named.push([names.secret, secret]);
+  return { kind: "secret", secret };
 }
 
 /** Reads and checks the secrets of docs/feeders.md §4; a missing, short or reused one refuses the start. */
@@ -299,12 +376,14 @@ export function feederSecrets(config: { feeders: FeedersConfig }, env: Readonly<
       secrets.set(feeder.id, { kind: "paperless", apiToken: read(feeder.id, "API_TOKEN") });
       continue;
     }
-    const clientSecret = read(feeder.id, "CLIENT_SECRET");
+    // Way 2 keeps its refresh token in the encrypted token file, never in the environment (docs/m365.md).
+    if (feeder.kind === "graph-delegated") continue;
+    const credential = graphCredential(env, feeder.id, named);
     const clientState = read(feeder.id, "CLIENT_STATE");
     if (clientState.length < CLIENT_STATE_LENGTH.min || clientState.length > CLIENT_STATE_LENGTH.max) {
       throw new StartupError("feeder-secret-too-short", `${secretName(feeder.id, "CLIENT_STATE")} must be ${String(CLIENT_STATE_LENGTH.min)} to ${String(CLIENT_STATE_LENGTH.max)} characters`);
     }
-    secrets.set(feeder.id, { kind: "graph", clientSecret, clientState });
+    secrets.set(feeder.id, { kind: "graph", credential, clientState });
   }
   refuseReuse(env, named);
   return secrets;

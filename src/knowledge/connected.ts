@@ -11,6 +11,8 @@ function feederChannels(config: Sources, scope: string): Channel[] {
         return feeder.default_scope === scope || feeder.routes.some((route) => route.scope === scope) ? ["jamie"] : [];
       case "graph":
         return feeder.mailboxes.filter((mailbox) => mailbox.scope === scope).flatMap((mailbox): Channel[] => (mailbox.chats ? ["outlook", "teams"] : ["outlook"]));
+      case "graph-delegated":
+        return feeder.scope === scope ? (feeder.chats ? ["outlook", "teams"] : ["outlook"]) : [];
       case "gmail":
         return feeder.scope === scope ? ["gmail"] : [];
       case "imap":

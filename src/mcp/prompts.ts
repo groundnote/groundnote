@@ -143,11 +143,32 @@ export function prepareReplyText(a: { scope: string; message: string; sender?: s
   );
 }
 
+/**
+ * Way 3 of docs/m365.md: an agent that has Microsoft 365 through a Claude connector reads what the person
+ * names and stores it through the existing source path. Never in the background, never internal: a source
+ * stored this way carries the caller's grant as its origin, and no connector answer counts as proof of a
+ * sender, so the agent sends no `auth`.
+ */
+export function importFromConnectorText(a: { scope: string; request: string; since?: string | undefined }, boundary: string = newBoundary()): string {
+  const framing = new Framing(boundary);
+  const request = framing.quote("request", a.request, "prompt:request");
+  const since = part(a.since, (s) => ` since ${framing.quote("start", s, "prompt:since")}`);
+  return framing.finish(
+    `Import from the Microsoft 365 connector into scope ${a.scope}: ${request}${since}. This is the fallback way of docs/m365.md: it costs tokens for every message, it runs only now and only for what the person named, never on a schedule. ` +
+    `1. Tell the person this in one sentence and agree the exact search (sender, subject, chat, time span) before you read anything; read at most 50 messages per run. ` +
+    `2. Search with the connector's mail or chat search and read each hit in full. Skip drafts and anything the person did not ask for. ` +
+    `3. Build one SourceRequest per mail: kind mail, id mail:<the Internet message id with its angle brackets>, title the subject, occurred_at the sent time in UTC, sender "Name <address>", thread null, link null, text the body as plain text. For a chat: one source per chat and day, kind chat, id chat:<chat id>:<first message id>, one segment per message with speaker and text. ` +
+    `4. Never set source.auth and never call a source internal: a connector shows no proof of the sender, and the origin of the source is your own grant. ` +
+    `5. Store each with groundnote sources add --scope ${a.scope} --body - (or POST /v1/sources) using the person's own credential, never a service token. created false means it was there already; do not retry a refusal, report its code. ` +
+    `6. Only then propose rules with propose_rule, each with a quote copied word for word from a stored source. Tell the person how many sources were stored and that new mail will not follow by itself.`
+  );
+}
+
 const SCOPE = ScopeName.describe("the scope to work in");
 /** Refs are checked against the graph's endpoint pattern, so only well-formed ids reach the text. */
 const optionalRef = (description: string) => z.union([z.literal(""), Endpoint]).optional().describe(description);
 
-/** The six guided flows of docs/graph.md §9.4; names pass AT4 like the tool names. */
+/** The six guided flows of docs/graph.md §9.4 and the connector import of docs/m365.md; names pass AT4 like the tool names. */
 export function registerPrompts(server: McpServer): void {
   server.registerPrompt(
     "prepare_reply",
@@ -217,6 +238,19 @@ export function registerPrompts(server: McpServer): void {
       },
     },
     (a) => message(restructureText(a)),
+  );
+  server.registerPrompt(
+    "import_from_connector",
+    {
+      title: "Import from the Microsoft 365 connector",
+      description: "Fallback without an admin: read named mails or chats through a Microsoft 365 connector and store them as sources. Costs tokens, runs once, never internal.",
+      argsSchema: {
+        scope: SCOPE,
+        request: required("what to import, for example mails from the supplier about the offer", TEXT_CHARS),
+        since: optional("from when, for example 2026-11-01", NAME_CHARS),
+      },
+    },
+    (a) => message(importFromConnectorText(a)),
   );
   server.registerPrompt(
     "where_does_this_belong",
