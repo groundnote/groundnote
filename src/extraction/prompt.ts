@@ -17,6 +17,7 @@ const SYSTEM = [
   "- supersedes, corroborates, answers, motivated_by, fulfils: only refs listed under CANDIDATES or PREVIOUS ENTRIES, else leave them empty.",
   "- entity fields: an entity of a participant listed under PARTICIPANTS, or a handle new:<n> declared in new_entities. A new entity carries no identifier; set `participant` when it is one of the listed participants.",
   "- fact and trait `key`: only from TRAIT KEYS; without a fitting key set key and value to null.",
+  "- new_entities `type`: only one of ENTITY TYPES, spelled as listed.",
   "- resolution: rationale_state is `stated` only with a verbatim rationale_quote; never invent a reason.",
   "- commitment: `due` is a date only when the source names or implies one (`derived` for 'by Friday', counted from TODAY); else `none` with `stated`.",
   "- reading: context is one sentence placing the statement; questions are how someone will later ask, at least one in German and one in English; applies_when is required for rule and note.",
@@ -34,6 +35,7 @@ function packUnits(pack: ContextPack): TextUnit[] {
     plain(`TODAY ${pack.today}`),
     plain(`KINDS ${pack.kinds.join(", ")}`),
     plain(`TRAIT KEYS ${pack.trait_keys.length === 0 ? "(none)" : pack.trait_keys.join(", ")}`),
+    plain(`ENTITY TYPES ${pack.entity_types.join(", ")}`),
   ];
   if (pack.source.title !== null) units.push(plain("TITLE"), foreign(pack.source.title, src));
   units.push(plain("PARTICIPANTS"));
@@ -73,3 +75,22 @@ export function outputSchema(): Record<string, unknown> {
   schema ??= z.toJSONSchema(ExtractionResult, { unrepresentable: "any", io: "input" }) as Record<string, unknown>;
   return schema;
 }
+
+/** The one property the model answers under: a model API takes an object schema, never a union, at its root. */
+const ANSWER_KEY = "answer";
+
+/**
+ * `outputSchema()` as one object with the result under `answer`: the subscription CLI turns the schema
+ * into a tool input, which refuses `oneOf` at the root and does not know the 2020-12 `$schema` dialect.
+ */
+export function wrappedSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const inner = Object.fromEntries(Object.entries(schema).filter(([key]) => key !== "$schema"));
+  return { type: "object", properties: { [ANSWER_KEY]: inner }, required: [ANSWER_KEY], additionalProperties: false };
+}
+
+/** The result inside a wrapped answer; anything else goes on unchanged, so `checkWindow` refuses it with its own issue. */
+export function unwrapAnswer(value: unknown): unknown {
+  if (value !== null && typeof value === "object" && !Array.isArray(value) && ANSWER_KEY in value) return (value as Record<string, unknown>)[ANSWER_KEY];
+  return value;
+}
+

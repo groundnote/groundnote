@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
+import { DEFAULT_ENTITY_TYPES } from "../../../src/graph/config.js";
 import {
   ClaimRequest,
   ClaimedJob,
@@ -97,6 +98,13 @@ describe("ContextPack", () => {
     const of = (length: number): unknown => ({ ...pack, candidates: Array.from({ length }, () => candidate) });
     expect(ContextPack.safeParse(of(MAX_CANDIDATES)).success).toBe(true);
     expect(ContextPack.safeParse(of(MAX_CANDIDATES + 1)).success).toBe(false);
+  });
+
+  it("reads a pack written before entity_types with the default types", () => {
+    const pack = validFixture("extraction/context-pack", "first-version", ContextPack);
+    const older: Record<string, unknown> = { ...pack };
+    delete older.entity_types;
+    expect(ContextPack.parse(older).entity_types).toEqual([...DEFAULT_ENTITY_TYPES]);
   });
 });
 

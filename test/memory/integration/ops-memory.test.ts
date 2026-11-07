@@ -125,7 +125,7 @@ describe("the model of the internal runner and of the nightly probe (D355)", () 
   });
 
   it("a changed search setting is a new fingerprint", () => {
-    const settings = (c: ReturnType<typeof config>) => ({ memory: c.memory, scopes: c.scopes, zone: c.zone, connectors: c.connectors, ruleset: RULESET });
+    const settings = (c: ReturnType<typeof config>) => ({ memory: c.memory, scopes: c.scopes, zone: c.zone, connectors: c.connectors, graph: c.graph, ruleset: RULESET });
     const a = config({ runner: "external" });
     const b = parseConfig({ ...validConfig(), search: { ...(validConfig().search as object), min_coverage: 0.9 }, memory: { extraction: { enabled: true, model: "claude-test" } } });
     expect(qualityFingerprint(settings(a), a)).not.toBe(qualityFingerprint(settings(b), b));

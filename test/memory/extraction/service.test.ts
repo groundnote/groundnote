@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaimedJob, MAX_ENTRIES_PER_SOURCE, RETRY_DELAYS_S } from "../../../src/contracts/extraction.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
-import { health } from "../../../src/extraction/jobs.js";
+import { extractionBackfill } from "../../../src/extraction/ops.js";
+import { backfill, health, sweep } from "../../../src/extraction/jobs.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { insert } from "../../support/db.js";
 import { BERND, commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
@@ -47,6 +48,8 @@ describe("claim", () => {
     ]);
     expect(job.windows[0]?.prompt.user).toMatch(/⟪gn:[0-9a-f]+ untrusted source=source\/jamie:m1⟫Bernd, schickst du/u);
     expect(job.output_schema).toHaveProperty("oneOf");
+    expect(job.windows[0]?.pack.entity_types).toEqual(w.settings.graph.entity_types);
+    expect(job.windows[0]?.prompt.user).toContain(`ENTITY TYPES ${w.settings.graph.entity_types.join(", ")}`);
     expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
   });
 
@@ -114,6 +117,16 @@ describe("deliver", () => {
     expect(answer.response.retry?.remedy).toContain("details: entity-not-in-pack");
   });
 
+  it("refuses a new entity of a type the scope does not know with the allowed types as remedy, instead of failing the request", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    const debtor = { debtor: "new:1", creditor: null, due: "none", due_basis: "stated" };
+    const answer = await deliver(w, job, result([commitment({ details: debtor })], [{ handle: "new:1", type: "organization", name: "Einkauf", aliases: [], participant: null }]));
+    if (!answer.ok) throw new Error("refused");
+    expect(answer.response.retry?.remedy).toContain("new_entities[0].type: entity-type-unknown, use one of organisation,");
+    expect(w.proposals.proposals).toEqual([]);
+  });
+
   it("refuses a delivery with a wrong lease or without every window", async () => {
     const w = setup();
     const job = await claimOne(w);
@@ -141,6 +154,45 @@ describe("deliver", () => {
     expect(await deliver(w, job, result(entries, []))).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 31 } } });
     expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).over_volume).toBe(1);
     expect(w.logs.some((l) => l.includes("extraction-volume"))).toBe(true);
+  });
+
+  it("counts a delivery that throws as an attempt at once and ends the job as failed after the cap, with the error class only", async () => {
+    const w = setup();
+    vi.spyOn(w.proposals, "propose").mockRejectedValue(new TypeError("Anna Beispiel liefert am Montag"));
+    for (const delay of RETRY_DELAYS_S) {
+      const job = await claimOne(w);
+      await expect(deliver(w, job, result())).rejects.toThrow(TypeError);
+      expect(jobState(w).state).toBe("retry_wait");
+      w.now.at = new Date(w.now.at.getTime() + delay * 1000);
+    }
+    const last = await claimOne(w);
+    await expect(deliver(w, last, result())).rejects.toThrow(TypeError);
+    expect(jobState(w)).toEqual({ state: "failed", outcome: JSON.stringify({ state: "failed", error: "deliver-failed:TypeError" }) });
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).failed).toEqual({ "deliver-failed:TypeError": 1 });
+    expect(w.logs.filter((l) => l.includes("extraction-deliver-failed"))).toHaveLength(RETRY_DELAYS_S.length + 1);
+    expect(w.logs.join("\n")).not.toContain("Anna Beispiel liefert");
+    expect(backfill(w.db, "acme", w.settings, w.now.at)).toBe(0);
+    expect(jobState(w).state).toBe("failed");
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at).created).toBe(1);
+    expect(jobState(w)).toEqual({ state: "queued", outcome: null });
+  });
+
+  it("leaves a job the sweep ended while a delivery ran as the sweep left it when the delivery then throws", async () => {
+    const w = setup();
+    w.db.prepare("UPDATE extraction_job SET attempts = ?").run(RETRY_DELAYS_S.length);
+    const job = await claimOne(w);
+    vi.spyOn(w.proposals, "propose").mockImplementation(() => {
+      w.now.at = new Date(w.now.at.getTime() + 3_600_000);
+      sweep(w.db, currentProfileHash(w.settings) ?? "", w.now.at);
+      throw new RangeError("late");
+    });
+    await expect(deliver(w, job, result())).rejects.toThrow(RangeError);
+    expect(w.db.prepare("SELECT state, attempts, outcome FROM extraction_job").get()).toEqual({
+      state: "failed",
+      attempts: RETRY_DELAYS_S.length + 1,
+      outcome: JSON.stringify({ state: "failed", error: "lease-expired" }),
+    });
   });
 });
 

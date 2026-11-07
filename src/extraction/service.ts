@@ -1,4 +1,5 @@
 import {
+  DELIVER_FAILED,
   INVALID_OUTPUT_RETRIES,
   MAX_ENTRIES_HARD,
   MAX_ENTRIES_PER_SOURCE,
@@ -21,6 +22,7 @@ import {
   backfill,
   beginDelivery,
   claimDue,
+  errorClass,
   finish,
   holdForRetry,
   jobById,
@@ -205,6 +207,25 @@ export class ExtractionService {
     const mark = beginDelivery(db, jobId, request.lease, this.leaseSeconds, now);
     if (mark === null) return { ok: false, error: "lease-mismatch" };
     const d: Delivery = { db, row, mark, token: request.lease, now };
+    try {
+      return await this.delivered(d, scope, frames, request);
+    } catch (error) {
+      // An unexpected failure counts as an attempt now: waiting for the lease would rerun the model for nothing.
+      const name = errorClass(error);
+      this.deps.log.error("extraction-deliver-failed", { scope, job: jobId, error: name });
+      try {
+        transientFailure(db, row, `${DELIVER_FAILED}:${name}`, this.deps.now(), mark);
+      } catch (counting) {
+        // The delivery's own error is what the caller must see; the lease then counts the attempt.
+        this.deps.log.error("extraction-deliver-count-failed", { scope, job: jobId, error: errorClass(counting) });
+      }
+      throw error;
+    }
+  }
+
+  private async delivered(d: Delivery, scope: string, frames: readonly ClaimFrame[], request: ResultRequest): Promise<DeliverAnswer> {
+    const { db, row, now } = d;
+    const jobId = row.id;
     recordJobUsage(db, jobId, request.usage, this.deps.settings.zone, now);
     const version = this.readable(db, row);
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });
@@ -248,6 +269,7 @@ export class ExtractionService {
       refs: JSON.parse(frame.refs) as string[],
       participants: JSON.parse(frame.participants) as { n: number; entity: string | null }[],
       traitKeys: traitKeysOf(this.deps.settings.memory, scope),
+      entityTypes: this.deps.settings.graph.entity_types,
       kinds,
     };
   }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DELIVER_FAILED } from "../../contracts/extraction.js";
 import { ExtractionStatus } from "../../extraction/ops-schemas.js";
 import { qualityFinding } from "../../quality/status.js";
 import type { EvalStatusAnswer } from "../cli-eval.js";
@@ -15,7 +16,7 @@ const NOT_ANSWERED = "the service did not answer over the ops socket";
 /** The run is nightly: one missed night warns. */
 export const QUALITY_MAX_HOURS = 26;
 
-export const MEMORY_CHECKS = ["memory-runners", "extraction-overdue", "quality", "notion-verification"] as const;
+export const MEMORY_CHECKS = ["memory-runners", "extraction-overdue", "extraction-failed", "quality", "notion-verification"] as const;
 
 export interface MemoryFacts {
   /** False without a host or without an answer of the ops status route. */
@@ -50,6 +51,18 @@ function checkExtraction(statuses: readonly ExtractionStatus[] | null): Finding 
   return ok("extraction-overdue", `no overdue job in ${String(enabled.length)} scope(s)`);
 }
 
+/** A job that a fault of the service ended: the model ran, the result is lost. Codes only. */
+function checkFailed(statuses: readonly ExtractionStatus[] | null): Finding {
+  if (statuses === null) return skip("extraction-failed", NOT_ANSWERED);
+  const faults = statuses.flatMap((s) =>
+    Object.entries(s.failed)
+      .filter(([code]) => code.startsWith(`${DELIVER_FAILED}:`))
+      .map(([code, n]) => `${s.scope}: ${String(n)} ${code}`),
+  );
+  if (faults.length > 0) return warn("extraction-failed", faults.join("; "), "see the service log (extraction-deliver-failed) and fix the cause; then groundnote extraction backfill <scope>");
+  return ok("extraction-failed", "no job ended by a fault of the service");
+}
+
 function checkQuality(answer: EvalStatusAnswer | null, now: Date): Finding {
   if (answer === null) return skip("quality", NOT_ANSWERED);
   const finding = qualityFinding({
@@ -72,5 +85,5 @@ function checkVerification(answer: NotionVerification | null): Finding {
 
 export function checkMemory(facts: MemoryFacts): Finding[] {
   if (!facts.asked) return MEMORY_CHECKS.map((id) => skip(id, NOT_ANSWERED));
-  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
+  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
 }

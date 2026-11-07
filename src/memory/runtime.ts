@@ -332,7 +332,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const links = linksOf(config);
   const knowledge = new KnowledgeService({ entries, identity, links, scopes: { open }, config, now });
   const handoff = new HandoffService({ scopes: { open }, entries, state, target: handoffTargets(config, { secret: deps.secret, fetch: deps.fetch, now }), now });
-  const extractionSettings: ExtractionSettings = { memory: config.memory, scopes: config.scopes, zone: config.zone, connectors: config.connectors, ruleset: RULESET };
+  const extractionSettings: ExtractionSettings = { memory: config.memory, scopes: config.scopes, zone: config.zone, connectors: config.connectors, graph: config.graph, ruleset: RULESET };
   const extraction = new ExtractionService({ settings: extractionSettings, scopes: { open }, identity, proposals, entries: packEntries(scopes, config, now), log, now });
   const listener = new ExtractionListener(extractionSettings, now);
   const connectorEnv = connectorEnvOf(config, deps.secret);

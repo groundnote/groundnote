@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { ExtractionModel, RenderedPrompt, Usage } from "../contracts/extraction.js";
+import type { ExtractionModel, ModelLimits, RenderedPrompt, Usage } from "../contracts/extraction.js";
+import { unwrapAnswer, wrappedSchema } from "./prompt.js";
 
 /**
  * The model of the internal runner: the Messages API with a key from `memory.extraction.api_key_env`
@@ -26,6 +27,42 @@ export class ModelCallError extends Error {
   }
 }
 
+/** Keywords the structured output of the Messages API refuses with a 400; the server checks them with Zod anyway. */
+const UNSUPPORTED_KEYWORDS = new Set(["$schema", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "maxItems"]);
+
+/**
+ * The schema of the claim in the form `output_config.format` accepts: unions as `anyOf`, `minItems` at
+ * most 1, no length or number bounds. It only widens what the model may write; `checkWindow` still
+ * refuses an answer outside `ExtractionResult`.
+ */
+export function apiSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(apiSchema);
+  if (schema === null || typeof schema !== "object") return schema;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (UNSUPPORTED_KEYWORDS.has(key)) continue;
+    // Below these keys the names are properties or definitions, never keywords.
+    if ((key === "properties" || key === "$defs" || key === "definitions") && value !== null && typeof value === "object") {
+      out[key] = Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, sub]) => [name, apiSchema(sub)]));
+    } else if (key === "minItems") out[key] = Math.min(Number(value), 1);
+    else if (key === "oneOf") out.anyOf = apiSchema(value);
+    else if (key === "additionalProperties") out[key] = false;
+    else out[key] = apiSchema(value);
+  }
+  return out;
+}
+
+/** The result inside the wrapped JSON answer; text that is no JSON goes on as it is and `checkWindow` refuses it. */
+function answerText(text: string): string {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  return JSON.stringify(unwrapAnswer(value));
+}
+
 export interface AnthropicModelDeps {
   apiKey: string;
   model: string;
@@ -36,12 +73,13 @@ export interface AnthropicModelDeps {
 
 export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
   return {
-    async complete(prompt: RenderedPrompt, limits: { maxTokens: number; signal?: AbortSignal }): Promise<{ text: string; usage: Usage }> {
+    async complete(prompt: RenderedPrompt, limits: ModelLimits): Promise<{ text: string; usage: Usage }> {
       const body = JSON.stringify({
         model: deps.model,
         max_tokens: Math.max(1, Math.min(MAX_OUTPUT_TOKENS, limits.maxTokens)),
         system: prompt.system,
         messages: [{ role: "user", content: prompt.user }],
+        output_config: { format: { type: "json_schema", schema: apiSchema(wrappedSchema(limits.schema)) } },
       });
       const res = await deps.fetch(ANTHROPIC_MESSAGES_URL, {
         method: "POST",
@@ -63,10 +101,12 @@ export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
       const { input_tokens, output_tokens } = parsed.data.usage;
       const cost = (input_tokens * deps.price.input + output_tokens * deps.price.output) / 1_000_000;
       return {
-        text: parsed.data.content
-          .filter((c) => c.type === "text")
-          .map((c) => c.text ?? "")
-          .join(""),
+        text: answerText(
+          parsed.data.content
+            .filter((c) => c.type === "text")
+            .map((c) => c.text ?? "")
+            .join(""),
+        ),
         usage: { input_tokens, output_tokens, cost_usd: cost },
       };
     },
