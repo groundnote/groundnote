@@ -8,8 +8,8 @@ import { latestSourceVersion, readSourceVersion, type SourceVersion, type Versio
 export const SUPPORT_CONTEXT_SEGMENTS = 2;
 /**
  * Characters of the whole window. Context gives way from the outside in; when the quote's own segment or
- * paragraph still does not fit, the window is the header and the quote alone, which always fits: a quote
- * has at most 2000 characters (`EntryProposalBody`), each header field at most `HEADER_FIELD_CHARS`.
+ * paragraph still does not fit, the window is the header and the quote alone on one line, which always fits:
+ * a quote has at most 2000 characters (`EntryProposalBody`), each header field at most `HEADER_FIELD_CHARS`.
  */
 export const SUPPORT_WINDOW_CHARS = 4000;
 const HEADER_FIELD_CHARS = 300;
@@ -75,17 +75,22 @@ function segmentBlocks(segments: readonly VersionSegment[], span: { first: numbe
 }
 
 /**
- * The paragraph that holds the quote's start and its neighbours. Only when the mail text holds the whole
+ * The paragraphs from the quote's start to its end and their neighbours. Only when the mail text holds the whole
  * quote: a quote from an attachment whose start also stands in the mail goes the attachment's way.
  */
 function paragraphBlocks(excerpt: string | null, quote: string): Block[] | null {
   if (excerpt === null || !normalizeQuote(excerpt).includes(normalizeQuote(quote))) return null;
   const paragraphs = excerpt.split(/\n\s*\n/).map((p) => p.trim()).filter((p) => p !== "");
-  const key = normalizeQuote(quote).slice(0, PARAGRAPH_KEY_CHARS);
-  const at = paragraphs.findIndex((p) => normalizeQuote(p).includes(key));
+  const wanted = normalizeQuote(quote);
+  const head = wanted.slice(0, PARAGRAPH_KEY_CHARS);
+  const at = paragraphs.findIndex((p) => normalizeQuote(p).includes(head));
   if (at < 0) return null;
+  const covers = (last: number): boolean => normalizeQuote(paragraphs.slice(at, last + 1).join(" ")).includes(wanted);
+  let end = at;
+  while (end + 1 < paragraphs.length && !covers(end)) end += 1;
+  if (!covers(end)) end = at;
   const from = Math.max(0, at - SUPPORT_CONTEXT_SEGMENTS);
-  return paragraphs.slice(from, at + SUPPORT_CONTEXT_SEGMENTS + 1).map((text, i) => ({ quote: from + i === at, text }));
+  return paragraphs.slice(from, end + SUPPORT_CONTEXT_SEGMENTS + 1).map((text, i) => ({ quote: from + i >= at && from + i <= end, text }));
 }
 
 /** Every line of a block carries its mark; a `>` at the start of a source line is set apart from the mark. */
@@ -107,7 +112,7 @@ function capped(header: string, blocks: readonly Block[], quote: string): string
   while (length(text) > SUPPORT_WINDOW_CHARS) {
     const before = kept.findIndex((b) => b.quote);
     const after = kept.length - 1 - kept.findLastIndex((b) => b.quote);
-    if (before <= 0 && after <= 0) return [header, rendered({ quote: true, text: quote })].join("\n");
+    if (before <= 0 && after <= 0) return [header, rendered({ quote: true, text: quote.split(LINE_BREAK).join(" ") })].join("\n");
     if (before >= after) kept.shift();
     else kept.pop();
     text = render();

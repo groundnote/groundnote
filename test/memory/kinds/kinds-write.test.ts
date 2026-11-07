@@ -447,10 +447,33 @@ describe("the window the judge sees, from the stored source", () => {
 
   it("sends a quote from an attachment to a person even when its start stands in the mail", () => {
     const db = kindsScope(opened);
-    const start = QUOTE.slice(0, 40);
-    const raw = mailRequest({ text: `Vorab: ${start}`, attachments: [{ filename: "liste.pdf", media_type: "application/pdf", size: 10, external: null, text: QUOTE, text_origin: "ocr" }] });
+    const quote = `${QUOTE} Danach bestellen wir zwei Paletten.`;
+    const raw = mailRequest({ text: `Vorab: ${QUOTE}`, attachments: [{ filename: "liste.pdf", media_type: "application/pdf", size: 10, external: null, text: quote, text_origin: "ocr" }] });
     if (!storeSource(db, SourceRequest.parse(raw), { feeder: "service:1", now: NOW }).ok) throw new Error("not stored");
-    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true })).toEqual({ from: "attachment" });
+    expect(supportWindow(db, { sourceId: MAIL, quote, canRead: true })).toEqual({ from: "attachment" });
+  });
+
+  it("marks every paragraph a quote runs through", () => {
+    const quote = `${QUOTE}\n\nDanach bestellen wir zwei Paletten für das Lager.`;
+    const db = scopeWithMail(["Hallo,", quote, "Danke."].join("\n\n"));
+    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true });
+    if (window.from === "attachment") throw new Error("no window");
+    expect(window.window.split("\n").slice(1)).toEqual([
+      `${CONTEXT_MARK}Hallo,`,
+      `${QUOTE_MARK}${QUOTE}`,
+      `${QUOTE_MARK}Danach bestellen wir zwei Paletten für das Lager.`,
+      `${CONTEXT_MARK}Danke.`,
+    ]);
+  });
+
+  it("writes the quote on one line when it falls back, so the window stays under the cap", () => {
+    const lines = Array.from({ length: 400 }, (_, i) => `Zeile ${String(i)}`);
+    const quote = lines.join("\n");
+    const db = scopeWithMail(`${quote}\n${"Füllung ".repeat(500)}`);
+    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true });
+    if (window.from === "attachment") throw new Error("no window");
+    expect(Array.from(window.window).length).toBeLessThanOrEqual(SUPPORT_WINDOW_CHARS);
+    expect(window.window.split("\n")[1]).toBe(`${QUOTE_MARK}${lines.join(" ")}`);
   });
 
   it("shows the header and the quote when no paragraph holds it", () => {
