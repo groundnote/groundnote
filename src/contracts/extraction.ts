@@ -302,6 +302,7 @@ export type ExtractionError = (typeof EXTRACTION_ERRORS)[number];
 /**
  * What one call may spend and must answer. `schema` is the JSON Schema of `ExtractionResult` from the
  * claim (`output_schema`): the prompt names a schema, so a model that never receives it guesses the shape.
+ * A model API with tighter schema limits may send an equivalent form instead (`src/extraction/api-form.ts`).
  */
 export interface ModelLimits {
   maxTokens: number;

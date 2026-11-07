@@ -149,3 +149,20 @@ by the coordinator because the local permission check refused passing the key he
 | # | Severity | Finding | Proposal |
 |---|---|---|---|
 | Q10 | medium | The reranker threshold also removes the expected rule (2 of 11 lost, 1 gained). | Tune `threshold_proactive` on this data; for `purpose: "message"` keep the best a+b head when c abstains, marked as weak. |
+
+## Practice test 3: the API runner's output schema
+
+The internal extraction runner (Messages API, `output_config.format`) could not finish a single job:
+the API compiles a schema only within its limits, and probes with real calls on 2026-11-07 showed
+which ones bind.
+
+| Schema sent | Unions | Optional | Answer |
+|---|---|---|---|
+| `ExtractionResult` as the claim carries it | 62 | 0 | 400, more than 16 parameters with union types |
+| one flat entry, `details` fields of every kind optional | 13 | 20 | 400, compiled grammar too large |
+| one optional `details` object per kind | 15 | 6 | 400, compiled grammar too large |
+| `details` as JSON text, every field required | 6 | 0 | 200 |
+
+| # | Severity | Finding | Proposal |
+|---|---|---|---|
+| Q11 | high | Optional fields, not unions or bytes, drive the compiled grammar of structured outputs; the documented limits (16 unions, 24 optional) are not enough to pass. | The API runner sends `src/extraction/api-form.ts` (no optional field, `details` as JSON text) and maps the answer back; the full contract is still checked afterwards. A test keeps the sent schema at 0 optional fields. |

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ExtractionModel, ModelLimits, RenderedPrompt, Usage } from "../contracts/extraction.js";
-import { unwrapAnswer, wrappedSchema } from "./prompt.js";
+import { apiFormSchema, fromApiForm } from "./api-form.js";
 
 /**
  * The model of the internal runner: the Messages API with a key from `memory.extraction.api_key_env`
@@ -31,9 +31,9 @@ export class ModelCallError extends Error {
 const UNSUPPORTED_KEYWORDS = new Set(["$schema", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "maxItems"]);
 
 /**
- * The schema of the claim in the form `output_config.format` accepts: unions as `anyOf`, `minItems` at
- * most 1, no length or number bounds. It only widens what the model may write; `checkWindow` still
- * refuses an answer outside `ExtractionResult`.
+ * A schema in the form `output_config.format` accepts: unions as `anyOf`, `minItems` at most 1, no
+ * length or number bounds. It only widens what the model may write; `checkWindow` still refuses an
+ * answer outside `ExtractionResult`.
  */
 export function apiSchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(apiSchema);
@@ -52,7 +52,7 @@ export function apiSchema(schema: unknown): unknown {
   return out;
 }
 
-/** The result inside the wrapped JSON answer; text that is no JSON goes on as it is and `checkWindow` refuses it. */
+/** The answer in the contract's shape (`fromApiForm`); text that is no JSON goes on as it is and `checkWindow` refuses it. */
 function answerText(text: string): string {
   let value: unknown;
   try {
@@ -60,7 +60,7 @@ function answerText(text: string): string {
   } catch {
     return text;
   }
-  return JSON.stringify(unwrapAnswer(value));
+  return JSON.stringify(fromApiForm(value));
 }
 
 export interface AnthropicModelDeps {
@@ -79,7 +79,8 @@ export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
         max_tokens: Math.max(1, Math.min(MAX_OUTPUT_TOKENS, limits.maxTokens)),
         system: prompt.system,
         messages: [{ role: "user", content: prompt.user }],
-        output_config: { format: { type: "json_schema", schema: apiSchema(wrappedSchema(limits.schema)) } },
+        // `ExtractionResult` compiles to a grammar the API refuses; `api-form.ts` says why and what goes instead.
+        output_config: { format: { type: "json_schema", schema: apiSchema(apiFormSchema()) } },
       });
       const res = await deps.fetch(ANTHROPIC_MESSAGES_URL, {
         method: "POST",
