@@ -47,6 +47,8 @@ describe("claim", () => {
     ]);
     expect(job.windows[0]?.prompt.user).toMatch(/⟪gn:[0-9a-f]+ untrusted source=source\/jamie:m1⟫Bernd, schickst du/u);
     expect(job.output_schema).toHaveProperty("oneOf");
+    expect(job.windows[0]?.pack.entity_types).toEqual(w.settings.graph.entity_types);
+    expect(job.windows[0]?.prompt.user).toContain(`ENTITY TYPES ${w.settings.graph.entity_types.join(", ")}`);
     expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
   });
 
@@ -112,6 +114,16 @@ describe("deliver", () => {
     if (!answer.ok) throw new Error("refused");
     expect(answer.response.retry?.remedy).toContain("supersedes: ref-not-in-pack");
     expect(answer.response.retry?.remedy).toContain("details: entity-not-in-pack");
+  });
+
+  it("refuses a new entity of a type the scope does not know with the allowed types as remedy, instead of failing the request", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    const debtor = { debtor: "new:1", creditor: null, due: "none", due_basis: "stated" };
+    const answer = await deliver(w, job, result([commitment({ details: debtor })], [{ handle: "new:1", type: "organization", name: "Einkauf", aliases: [], participant: null }]));
+    if (!answer.ok) throw new Error("refused");
+    expect(answer.response.retry?.remedy).toContain("new_entities[0].type: entity-type-unknown, use one of organisation,");
+    expect(w.proposals.proposals).toEqual([]);
   });
 
   it("refuses a delivery with a wrong lease or without every window", async () => {

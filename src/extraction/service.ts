@@ -248,6 +248,7 @@ export class ExtractionService {
       refs: JSON.parse(frame.refs) as string[],
       participants: JSON.parse(frame.participants) as { n: number; entity: string | null }[],
       traitKeys: traitKeysOf(this.deps.settings.memory, scope),
+      entityTypes: this.deps.settings.graph.entity_types,
       kinds,
     };
   }

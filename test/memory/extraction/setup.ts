@@ -1,3 +1,4 @@
+import { GraphConfig } from "../../../src/graph/config.js";
 import { MemoryConfig } from "../../../src/config/memory/index.js";
 import { FakeIdentityPort, FakeProposalPort } from "../../../src/contracts/fakes/index.js";
 import type { Db } from "../../../src/db/connection.js";
@@ -20,6 +21,7 @@ export function settingsWith(memory: Record<string, unknown> = {}, providers: st
   return {
     ruleset: "r8",
     connectors: [],
+    graph: GraphConfig.parse({}),
     zone: "Europe/Berlin",
     scopes: [
       { name: "acme", providers_allowed: providers as ExtractionSettings["scopes"][number]["providers_allowed"], reranker: true },

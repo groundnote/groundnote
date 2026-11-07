@@ -122,6 +122,7 @@ export async function buildPacks(
       candidates: [...candidates],
       previous,
       trait_keys: [...traitKeysOf(deps.settings.memory, scope)],
+      entity_types: [...deps.settings.graph.entity_types],
       kinds: [...kinds],
       today: dayIn(deps.settings.zone, new Date(occurred)),
     };

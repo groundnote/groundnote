@@ -12,6 +12,7 @@ const frame: WindowFrame = {
     { n: 2, entity: null },
   ],
   traitKeys: ["contact.preferred_channel"],
+  entityTypes: ["organisation", "person"],
   kinds: ["commitment", "trait", "rule"],
 };
 
@@ -72,6 +73,12 @@ describe("checkWindow", () => {
   it("refuses a new entity naming a participant the pack does not list", () => {
     expect(issues(result([commitment()], [{ handle: "new:1", type: "person", name: "Bernd Muster", aliases: [], participant: 7 }]))).toEqual([
       "window 1, new_entities[0].participant: participant-not-in-pack",
+    ]);
+  });
+
+  it("refuses a new entity whose type is not configured and names the configured ones", () => {
+    expect(issues(result([commitment()], [{ handle: "new:1", type: "organization", name: "Einkauf", aliases: [], participant: null }]))).toEqual([
+      "window 1, new_entities[0].type: entity-type-unknown, use one of organisation, person",
     ]);
   });
 

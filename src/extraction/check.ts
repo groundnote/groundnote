@@ -19,6 +19,8 @@ export interface WindowFrame {
   /** Participant number → its entity, null when unresolved. */
   participants: readonly { n: number; entity: string | null }[];
   traitKeys: readonly string[];
+  /** `graph.entity_types`; the remedy names them, since they are configuration, never source text. */
+  entityTypes: readonly string[];
   kinds: readonly EntryKind[];
 }
 
@@ -154,6 +156,7 @@ export function checkWindow(frame: WindowFrame, output: unknown): WindowCheck {
   const participants = new Set(frame.participants.map((p) => p.n));
   parsed.data.new_entities.forEach((entity, i) => {
     if (entity.participant !== null && !participants.has(entity.participant)) issues.push(`${label}, new_entities[${String(i)}].participant: participant-not-in-pack`);
+    if (!frame.entityTypes.includes(entity.type)) issues.push(`${label}, new_entities[${String(i)}].type: entity-type-unknown, use one of ${frame.entityTypes.join(", ")}`);
   });
   const entries = parsed.data.entries.map((entry, i) => ({ entry: checkEntry(frame, entry, `${label}, entries[${String(i)}]`, issues), window: frame.bounds.index }));
   return issues.length > 0 ? { ok: false, issues } : { ok: true, entries, newEntities: parsed.data.new_entities };

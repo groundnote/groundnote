@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { Day, Instant, ScopeName } from "../domain/schemas.js";
+import { DEFAULT_ENTITY_TYPES, EntityType } from "../graph/config.js";
 import { NewEntity } from "./identity.js";
 import { DETAIL_ENTITY_FIELDS, EntityRef, EntryKind, EntryRef, ExtractedEntry, NewEntityHandle, TraitKey } from "./kinds.js";
 
@@ -129,6 +130,8 @@ export const ContextPack = z
       .strict()
       .nullable(),
     trait_keys: z.array(TraitKey).max(500),
+    /** The entity types of `graph.entity_types`: a new entity of another type cannot be created. A case written before them gets the defaults. */
+    entity_types: z.array(EntityType).min(1).max(100).default([...DEFAULT_ENTITY_TYPES]),
     kinds: z.array(EntryKind).min(1),
     /** The day that "by Friday" is counted from. */
     today: Day,

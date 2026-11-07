@@ -117,6 +117,7 @@ export class ModelExtractionProbe implements ExtractionProbe {
       refs: [...pack.candidates.map((c) => c.ref), ...(pack.previous?.entries.map((e) => e.ref) ?? [])],
       participants: pack.participants.map((p) => ({ n: p.n, entity: p.entity })),
       traitKeys: pack.trait_keys,
+      entityTypes: pack.entity_types,
       kinds: pack.kinds,
     };
     let prompt = renderPrompt(pack);
