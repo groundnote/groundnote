@@ -12,7 +12,7 @@ import type { ExtractedEntry } from "../contracts/kinds.js";
 import type { ExtractionProbe } from "../contracts/ports.js";
 import type { Logger } from "../log.js";
 import { checkWindow, dedupeAcrossWindows, remedyOf } from "./check.js";
-import { renderPrompt, withRemedy } from "./prompt.js";
+import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
 import type { DeliverAnswer } from "./service.js";
 
 /**
@@ -37,7 +37,12 @@ function addUsage(a: Usage, b: Usage): Usage {
 
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: null };
 
-async function runWindows(model: ExtractionModel, prompts: readonly RenderedPrompt[], maxTokens: number): Promise<{ outputs: string[]; usage: Usage }> {
+async function runWindows(
+  model: ExtractionModel,
+  prompts: readonly RenderedPrompt[],
+  maxTokens: number,
+  schema: Record<string, unknown>,
+): Promise<{ outputs: string[]; usage: Usage }> {
   let usage = NO_USAGE;
   const outputs: string[] = [];
   for (const prompt of prompts) {
@@ -47,7 +52,7 @@ async function runWindows(model: ExtractionModel, prompts: readonly RenderedProm
       outputs.push("");
       continue;
     }
-    const answer = await model.complete(prompt, { maxTokens: left });
+    const answer = await model.complete(prompt, { maxTokens: left, schema });
     outputs.push(answer.text);
     usage = addUsage(usage, answer.usage);
   }
@@ -85,7 +90,7 @@ export class ModelRunner implements ExtractionRunner {
     let prompts = job.windows.map((w) => w.prompt);
     let budget = job.max_tokens;
     for (let attempt = 0; attempt <= INVALID_OUTPUT_RETRIES; attempt += 1) {
-      const { outputs, usage } = await runWindows(this.deps.model, prompts, budget);
+      const { outputs, usage } = await runWindows(this.deps.model, prompts, budget, job.output_schema);
       const windows = job.windows.map((w, i) => ({ index: w.pack.window.index, output: outputs[i] ?? "" }));
       const answer = await this.deps.jobs.deliver(job.job, { lease: job.lease, windows, usage });
       if (!answer.ok) return false;
@@ -117,7 +122,7 @@ export class ModelExtractionProbe implements ExtractionProbe {
     let prompt = renderPrompt(pack);
     let issues: string[] = [];
     for (let attempt = 0; attempt <= INVALID_OUTPUT_RETRIES; attempt += 1) {
-      const answer = await this.model.complete(prompt, { maxTokens: this.maxTokens });
+      const answer = await this.model.complete(prompt, { maxTokens: this.maxTokens, schema: outputSchema() });
       const checked = checkWindow(frame, answer.text);
       if (checked.ok) {
         const entries = dedupeAcrossWindows(checked.entries).map((c) => c.entry);

@@ -73,3 +73,22 @@ export function outputSchema(): Record<string, unknown> {
   schema ??= z.toJSONSchema(ExtractionResult, { unrepresentable: "any", io: "input" }) as Record<string, unknown>;
   return schema;
 }
+
+/** The one property the model answers under: a model API takes an object schema, never a union, at its root. */
+const ANSWER_KEY = "answer";
+
+/**
+ * `outputSchema()` as one object with the result under `answer`: the subscription CLI turns the schema
+ * into a tool input, which refuses `oneOf` at the root and does not know the 2020-12 `$schema` dialect.
+ */
+export function wrappedSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const inner = Object.fromEntries(Object.entries(schema).filter(([key]) => key !== "$schema"));
+  return { type: "object", properties: { [ANSWER_KEY]: inner }, required: [ANSWER_KEY], additionalProperties: false };
+}
+
+/** The result inside a wrapped answer; anything else goes on unchanged, so `checkWindow` refuses it with its own issue. */
+export function unwrapAnswer(value: unknown): unknown {
+  if (value !== null && typeof value === "object" && !Array.isArray(value) && ANSWER_KEY in value) return (value as Record<string, unknown>)[ANSWER_KEY];
+  return value;
+}
+

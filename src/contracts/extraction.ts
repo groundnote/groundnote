@@ -294,9 +294,19 @@ export type ResultResponse = z.infer<typeof ResultResponse>;
 export const EXTRACTION_ERRORS = ["job-not-found", "lease-expired", "lease-mismatch", "windows-incomplete"] as const;
 export type ExtractionError = (typeof EXTRACTION_ERRORS)[number];
 
+/**
+ * What one call may spend and must answer. `schema` is the JSON Schema of `ExtractionResult` from the
+ * claim (`output_schema`): the prompt names a schema, so a model that never receives it guesses the shape.
+ */
+export interface ModelLimits {
+  maxTokens: number;
+  schema: Record<string, unknown>;
+  signal?: AbortSignal;
+}
+
 /** A model behind a runner: no tools by construction, the interface has none to pass. */
 export interface ExtractionModel {
-  complete(prompt: RenderedPrompt, limits: { maxTokens: number; signal?: AbortSignal }): Promise<{ text: string; usage: Usage }>;
+  complete(prompt: RenderedPrompt, limits: ModelLimits): Promise<{ text: string; usage: Usage }>;
 }
 
 /** Both runners do exactly this; the server checks their results alike. */
