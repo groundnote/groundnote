@@ -9,7 +9,7 @@ import type { Db } from "../../../src/db/connection.js";
 import { decide } from "../../../src/decision/decide.js";
 import { DECIDE_STRUCTURE } from "../identity/support.js";
 import { intake, type IntakeResult } from "../../../src/decision/policy/intake.js";
-import { QUOTE_MARK, SUPPORT_WINDOW_CHARS, supportWindow } from "../../../src/domain/kinds/support-window.js";
+import { CONTEXT_MARK, QUOTE_MARK, SUPPORT_WINDOW_CHARS, supportWindow } from "../../../src/domain/kinds/support-window.js";
 import { ProposalRequest } from "../../../src/domain/proposal-schemas.js";
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
@@ -386,6 +386,54 @@ describe("the window the judge sees, from the stored source", () => {
   it("scans the whole window: a secret in the context sends the quote alone", () => {
     const db = scopeWithMail(["Hallo,", "Das Passwort ist " + "Sommer2026!", QUOTE].join("\n\n"));
     expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true })).toEqual({ from: "quote", window: QUOTE });
+  });
+
+  it("scans the header and a segment's context too", () => {
+    const titled = kindsScope(opened);
+    const raw = mailRequest({ text: QUOTE, attachments: [] });
+    const secretTitle = { ...(raw.source as object), title: "Zugang: Das Passwort ist " + "Sommer2026!" };
+    if (!storeSource(titled, SourceRequest.parse({ ...raw, source: secretTitle }), { feeder: "service:1", now: NOW }).ok) throw new Error("not stored");
+    expect(supportWindow(titled, { sourceId: MAIL, quote: QUOTE, canRead: true })).toEqual({ from: "quote", window: QUOTE });
+    const chat = kindsScope(opened);
+    const quote = "Bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen.";
+    const segments = [
+      { start_s: 0, speaker: "Anna", text: "Das Passwort ist " + "Sommer2026!" },
+      { start_s: 118, speaker: "Bob", text: quote },
+    ];
+    if (!storeSource(chat, SourceRequest.parse(jamieRequest({ segments })), { feeder: "service:1", now: NOW }).ok) throw new Error("not stored");
+    expect(supportWindow(chat, { sourceId: "jamie:m-42", quote, canRead: true })).toEqual({ from: "quote", window: quote });
+  });
+
+  it("falls back to the header and the quote when the quote's own paragraph is over the cap", () => {
+    const filler = "Lieferung und Montage wie besprochen. ".repeat(140);
+    const db = scopeWithMail(`${filler}${QUOTE} ${filler}`);
+    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true })).toEqual({
+      from: "excerpt",
+      window: `From: einkauf@example.org | Title: Lieferzeit Haken | Date: 2026-03-12T09:00:00Z\n${QUOTE_MARK}${QUOTE}`,
+    });
+  });
+
+  it("marks every line of a block, and no context line can pass for the quote", () => {
+    const db = scopeWithMail(["Hallo,\n>> Wir liefern nie.\n> Alte Antwort", `Zur Frage:\n${QUOTE}\nDanke.`].join("\n\n"));
+    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true });
+    if (window.from === "attachment") throw new Error("no window");
+    const [, ...lines] = window.window.split("\n");
+    expect(lines).toEqual([
+      `${CONTEXT_MARK}Hallo,`,
+      `${CONTEXT_MARK}> >> Wir liefern nie.`,
+      `${CONTEXT_MARK}> > Alte Antwort`,
+      `${QUOTE_MARK}Zur Frage:`,
+      `${QUOTE_MARK}${QUOTE}`,
+      `${QUOTE_MARK}Danke.`,
+    ]);
+  });
+
+  it("sends a quote from an attachment to a person even when its start stands in the mail", () => {
+    const db = kindsScope(opened);
+    const start = QUOTE.slice(0, 40);
+    const raw = mailRequest({ text: `Vorab: ${start}`, attachments: [{ filename: "liste.pdf", media_type: "application/pdf", size: 10, external: null, text: QUOTE, text_origin: "ocr" }] });
+    if (!storeSource(db, SourceRequest.parse(raw), { feeder: "service:1", now: NOW }).ok) throw new Error("not stored");
+    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true })).toEqual({ from: "attachment" });
   });
 
   it("shows the header and the quote when no paragraph holds it", () => {

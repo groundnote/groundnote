@@ -87,8 +87,8 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
   on `extraction-failed` while one ended this way; after the fix `extraction backfill` queues those
   jobs again. The backfill of the first claim after a start does not, so a restart never reruns a
   cause nobody fixed.
-- The quote support judge sees the first 4000 characters of the window package 1 builds; a quote beyond
-  them is judged `unsupported`, which holds the proposal and never adopts it.
+- The quote support judge sees the window package 1 builds, at most 4000 characters with the quote always
+  inside (docs/memory.md, "Quote support").
 
 ## Autonomy rate
 
