@@ -466,6 +466,14 @@ describe("the window the judge sees, from the stored source", () => {
     ]);
   });
 
+  it("marks where the whole quote stands, not an earlier paragraph with the same start", () => {
+    const quote = `${QUOTE} Danach bestellen wir.`;
+    const db = scopeWithMail([`Alt: ${QUOTE}`, "Zwischentext.", quote].join("\n\n"));
+    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true });
+    if (window.from === "attachment") throw new Error("no window");
+    expect(window.window.split("\n").slice(1)).toEqual([`${CONTEXT_MARK}Alt: ${QUOTE}`, `${CONTEXT_MARK}Zwischentext.`, `${QUOTE_MARK}${quote}`]);
+  });
+
   it("writes the quote on one line when it falls back, so the window stays under the cap", () => {
     const lines = Array.from({ length: 400 }, (_, i) => `Zeile ${String(i)}`);
     const quote = lines.join("\n");

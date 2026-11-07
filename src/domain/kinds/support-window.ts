@@ -16,8 +16,6 @@ const HEADER_FIELD_CHARS = 300;
 /** Starts every line of the quote; every context line starts with `CONTEXT_MARK`, so no source line can pass for the quote. */
 export const QUOTE_MARK = ">> ";
 export const CONTEXT_MARK = "   ";
-/** Characters of the quote's start that find its paragraph in a source without segments. */
-const PARAGRAPH_KEY_CHARS = 60;
 /** Every character a reader may take for a line break, so no source text starts a line the mark does not see. */
 const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
 
@@ -75,20 +73,26 @@ function segmentBlocks(segments: readonly VersionSegment[], span: { first: numbe
 }
 
 /**
- * The paragraphs from the quote's start to its end and their neighbours. Only when the mail text holds the whole
- * quote: a quote from an attachment whose start also stands in the mail goes the attachment's way.
+ * The paragraphs the quote spans and their neighbours, or null when the mail text does not hold the whole
+ * quote: a quote from an attachment whose start also stands in the mail goes the attachment's way. Each
+ * paragraph is normalized once and the quote found once in their join, so the work stays linear.
  */
 function paragraphBlocks(excerpt: string | null, quote: string): Block[] | null {
-  if (excerpt === null || !normalizeQuote(excerpt).includes(normalizeQuote(quote))) return null;
+  if (excerpt === null) return null;
   const paragraphs = excerpt.split(/\n\s*\n/).map((p) => p.trim()).filter((p) => p !== "");
+  const normalized = paragraphs.map(normalizeQuote);
+  const starts: number[] = [];
+  let offset = 0;
+  for (const text of normalized) {
+    starts.push(offset);
+    offset += text.length + 1;
+  }
   const wanted = normalizeQuote(quote);
-  const head = wanted.slice(0, PARAGRAPH_KEY_CHARS);
-  const at = paragraphs.findIndex((p) => normalizeQuote(p).includes(head));
-  if (at < 0) return null;
-  const covers = (last: number): boolean => normalizeQuote(paragraphs.slice(at, last + 1).join(" ")).includes(wanted);
-  let end = at;
-  while (end + 1 < paragraphs.length && !covers(end)) end += 1;
-  if (!covers(end)) end = at;
+  const hit = wanted === "" ? -1 : normalized.join(" ").indexOf(wanted);
+  if (hit < 0) return null;
+  const paragraphAt = (position: number): number => starts.findLastIndex((s) => s <= position);
+  const at = paragraphAt(hit);
+  const end = paragraphAt(hit + wanted.length - 1);
   const from = Math.max(0, at - SUPPORT_CONTEXT_SEGMENTS);
   return paragraphs.slice(from, end + SUPPORT_CONTEXT_SEGMENTS + 1).map((text, i) => ({ quote: from + i >= at && from + i <= end, text }));
 }
