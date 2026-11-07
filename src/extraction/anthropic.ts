@@ -79,7 +79,7 @@ export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
         max_tokens: Math.max(1, Math.min(MAX_OUTPUT_TOKENS, limits.maxTokens)),
         system: prompt.system,
         messages: [{ role: "user", content: prompt.user }],
-        // The job's `ExtractionResult` schema is over the API's union limit; the flat form says the same.
+        // `ExtractionResult` compiles to a grammar the API refuses; `api-form.ts` says why and what goes instead.
         output_config: { format: { type: "json_schema", schema: apiSchema(apiFormSchema()) } },
       });
       const res = await deps.fetch(ANTHROPIC_MESSAGES_URL, {
