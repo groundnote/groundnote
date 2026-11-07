@@ -62,14 +62,21 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
   nothing for the windows that already ran; the lease runs out and the job is retried.
 - The subscription runner calls `claude -p` with `--safe-mode`, `--tools ""`, `--strict-mcp-config` and
   `--setting-sources ""`, checked on 2026-11-07 against the CLI's help and one call.
-- Both runners hand the job's output schema to the model, wrapped as `{answer: <schema>}` without
+- The subscription runner hands the job's output schema to the model, wrapped as `{answer: <schema>}` without
   `$schema`: `claude -p --json-schema` turns the schema into a tool's `input_schema`, which refuses the
   2020-12 dialect and a union (`oneOf`, `anyOf`, `allOf`) at the root, and returns the answer in
-  `structured_output`. The API runner sends the same wrapper as `output_config.format` (`json_schema`),
-  with the keywords structured outputs do not take removed (lengths, bounds, `maxItems`, `minItems` above
-  1) and `oneOf` as `anyOf`; the service's check still applies every bound. The CLI form was checked on
-  2026-11-07 with one call; the API form was not called, so the API's limits on schema complexity are
-  unverified.
+  `structured_output`. The API runner cannot send that schema. Probes with real calls on 2026-11-07:
+  `ExtractionResult` (62 unions) answered 400 "too many parameters with union types (limit: 16)"; a
+  flat entry with the `details` fields of every kind as optional fields (13 unions, 20 optional)
+  answered 400 "compiled grammar is too large", and so did one optional object per kind (6 optional);
+  `details` as JSON text (6 unions, no optional field) answered 200. Optional fields drive the grammar,
+  not unions or bytes. The API runner therefore sends `src/extraction/api-form.ts`: one entry with
+  `kind` as discriminator, every field required, `details` as the JSON text of the kind's object, with
+  the fields of each kind in the schema's description (`DETAILS_GUIDE`). `fromApiForm` turns the answer
+  back: nothing found with both lists empty becomes `{nothing_found: true}` and each `details` text is
+  read as JSON. Everything else goes on as it came, so text that is no JSON or details of the wrong
+  kind fail the check, which parses the full `ExtractionResult`, and come back with its remedy. The
+  shared prompt does not mention the text form, since the subscription runner gets the object.
 - The pack names the scope's entity types (`graph.entity_types`) and the check refuses any other type
   of a new entity with them as remedy (`entity-type-unknown`); before, `organization` for `organisation`
   failed the delivery with a 500.
