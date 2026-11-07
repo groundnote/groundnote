@@ -7,3 +7,18 @@ allowBuilds:
   protobufjs: false
   # Prebuilt libvips comes as @img/sharp-*; the script would only build from source.
   sharp: false
+
+# Security overrides (Dependabot). Each pins a patched version where no parent release pulls one in.
+overrides:
+  # GHSA-f88m-g3jw-g9cj, GHSA-rgj7-g3m4-5g8c, GHSA-wq5f-xc86-pv6w. @huggingface/transformers 3.8.1 asks for
+  # ^0.34.1. Version 4.x pulls a fixed sharp but pins onnxruntime-node 1.30, whose int8 kernels change the
+  # bge-m3 vectors (cosine of a fixed pair 0.80934 -> 0.79631), so stored rule vectors would no longer match
+  # new query vectors. transformers imports sharp only for image inputs, which Groundnote never passes.
+  "@huggingface/transformers>sharp": 0.35.5
+  # GHSA-q8mj-m7cp-5q26, GHSA-4mjr-xmp4-gh2g, GHSA-x5fp-wj9c-mxmx, GHSA-6pq8-jhm2-2vcw. typed-rest-client
+  # 2.3.1 pins qs 6.15.1 exactly; @stryker-mutator/core 10.1.1 (latest) asks for typed-rest-client ~2.3.0.
+  "typed-rest-client>qs": 6.16.1
+  # GHSA-g3hv-75wg-m249. eslint 10.14 (latest) and @stryker-mutator/core ask for minimatch ^10.2.4; the
+  # fix exists only in 11.0.1+. 11 drops makeRe, AST and the debug option; eslint, typescript-estree and
+  # stryker use only minimatch() and Minimatch, which are unchanged.
+  minimatch: 11.0.5
