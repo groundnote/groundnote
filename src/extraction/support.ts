@@ -13,10 +13,10 @@ import type { Logger } from "../log.js";
 
 /** The fixed question; changing it is a re-measure, as for the relevance question of stage c. */
 export const SUPPORT_QUESTION = {
-  question: "Does the quoted source text state everything the statement says, so that the statement can be proven by this quote alone?",
+  question: "Does the quoted source text, read in its context, state everything the statement says, so that the statement can be proven by this quote in its context?",
   criteria: {
-    true: "Every claim of the statement (who, what, when, how much, which condition) is said in the quoted text, possibly in other words or another language.",
-    false: "The statement adds, changes or generalises something the quoted text does not say, or the quoted text is about something else.",
+    true: "Every claim of the statement (who, what, when, how much, which condition) is said in the quoted text or follows from the marked context around it (speaker, sender, date, the thing referred to), possibly in other words or another language.",
+    false: "The statement adds, changes or generalises something neither the quoted text nor its context says, or the quoted text is about something else.",
   },
 } as const;
 

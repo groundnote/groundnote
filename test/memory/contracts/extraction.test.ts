@@ -237,8 +237,9 @@ describe("the window of a quote check", () => {
     expectTypeOf<Extract<QuoteSupportRequest, { from: "attachment" }>>().not.toHaveProperty("window");
   });
 
-  it("segments and a quote carry one, and every request names scope and statement", () => {
+  it("segments, an excerpt and a quote carry one, and every request names scope and statement", () => {
     expectTypeOf<Extract<QuoteSupportRequest, { from: "segments" }>>().toHaveProperty("window");
+    expectTypeOf<Extract<QuoteSupportRequest, { from: "excerpt" }>>().toHaveProperty("window");
     expectTypeOf<Extract<QuoteSupportRequest, { from: "quote" }>>().toHaveProperty("window");
     expectTypeOf<QuoteSupportRequest>().toHaveProperty("scope");
     expectTypeOf<QuoteSupportRequest>().toHaveProperty("statement");

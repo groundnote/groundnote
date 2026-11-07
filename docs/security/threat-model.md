@@ -167,10 +167,11 @@ cannot write, approve or call tools, so the damage is a hidden or a promoted rul
 | Control | Where | State |
 |---|---|---|
 | Stage c is off by default: it runs in a scope only with `search.reranker.enabled`, `scopes[].reranker: true` **and** `typesafe` in `providers_allowed` | `src/config/file.ts` (`rerankerScopes`), `src/search/rerank/stage-c.ts` | built |
-| No rule ids or scope names go out; the questions are positional; the quote, speaker and source link are never sent | `src/search/rerank/jev-client.ts` | built |
+| No rule ids or scope names go out; the questions are positional; stage c never sends the quote, speaker or source link (quote support: next row) | `src/search/rerank/jev-client.ts` | built |
 | One search, one answer: c runs only when every scope of the search may run it, else `skipped` and no request, so a query about a forbidden scope does not leave because of an allowed one. Per request: the same text in a search of the allowed scope alone does go out | `src/search/search.ts` (`runStageC`) | built |
 | Proposals (unconfirmed text) never go to c; with `include_proposals` they stand behind the reranked heads in a+b order with `rank.reranker: null` | `src/search/search.ts` | built |
 | The query sent is cut to 4000 characters; the response body is capped at 1 MiB | `jev-client.ts` | built |
+| Quote support (`jev_uses: support`, off by default) sends the statement and a window from the stored source: sender, title, date, speaker names, the quote and up to two segments or paragraphs on each side, at most 4000 characters, never attachment text and nothing for an agent without `read`; the secret scan runs over the whole window and a hit sends the quote alone | `src/domain/kinds/support-window.ts`, `src/extraction/support.ts` | built |
 | Monthly cap (`monthly_cap_usd`, and `monthly_cap_usd_per_grant` so one grant cannot spend the instance's budget) in `ai_usage`; reached → `stages.c: budget`, no call; failed calls without `usage` are booked with an estimate; a usage write that fails is kept in memory, counts against the caps until it is written, and is written once more at shutdown; lost on a crash (stages-b-c.md §6.2) | `src/search/rerank/budget.ts`, `stage-c.ts` | built |
 | `TYPESAFE_API_KEY` from the environment only, distinct from other secrets, never logged | startup | built |
 | Failure or timeout of c → the result is that of a (or a+b); stage a stays the recall floor | `src/search/search.ts` | built |

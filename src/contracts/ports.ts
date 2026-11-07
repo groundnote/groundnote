@@ -25,7 +25,7 @@ export interface ProposalSourceRef {
 export type ProposalOrigin = { by: "agent"; grant: string; can_read: boolean } | { by: "extraction"; job: string; profile_hash: string };
 
 /** An attachment names no text: it never goes to JEV. Never caller input: see `ProposalPort.propose`. */
-export type SupportWindow = { from: "segments" | "quote"; window: string } | { from: "attachment" };
+export type SupportWindow = { from: "segments" | "excerpt" | "quote"; window: string } | { from: "attachment" };
 
 export interface EntryProposal {
   scope: string;

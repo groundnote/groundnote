@@ -37,7 +37,7 @@ function subject(judge: QuoteSupportPort): ProposalSubject {
       if (attachments.has(id)) return { from: "attachment" };
       const window = segments.get(id);
       if (window === undefined || !query.canRead) return { from: "quote", window: query.quote };
-      return segmentsOrQuote(window, query.quote);
+      return segmentsOrQuote(window, query.quote, "segments");
     },
   });
   return {
