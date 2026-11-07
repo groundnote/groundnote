@@ -23,5 +23,5 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
 
 /** After a profile change: one job per stored version that has none under the current profile. */
 export function extractionBackfill(db: Db, scope: string, settings: ExtractionSettings, now: Date): BackfillAnswer {
-  return { scope, created: currentProfileHash(settings) === null ? 0 : backfill(db, scope, settings, now) };
+  return { scope, created: currentProfileHash(settings) === null ? 0 : backfill(db, scope, settings, now, true) };
 }
