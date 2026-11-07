@@ -39,7 +39,7 @@
     "hono": "4.13.16",
     "imapflow": "2.10.2",
     "jose": "6.2.15",
-    "pdfjs-dist": "6.4.299",
+    "pdfjs-dist": "6.5.438",
     "snowball-stemmers": "0.6.0",
     "zod": "4.6.7"
   },
