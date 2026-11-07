@@ -166,3 +166,113 @@ which ones bind.
 | # | Severity | Finding | Proposal |
 |---|---|---|---|
 | Q11 | high | Optional fields, not unions or bytes, drive the compiled grammar of structured outputs; the documented limits (16 unions, 24 optional) are not enough to pass. | The API runner sends `src/extraction/api-form.ts` (no optional field, `details` as JSON text) and maps the answer back; the full contract is still checked afterwards. A test keeps the sent schema at 0 optional fields. |
+
+## Practice test 3: memory phase on real data
+
+A fresh instance with three scopes and the same real sources as practice test 2, plus Notion (read only)
+and Jamie through the live feeder. Capture ran as in daily use: the subscription runner for extraction
+(174 calls) and 44 agent sessions that proposed entries. No person decided anything before the
+measurements below. All raw material stays outside the repository; numbers only.
+
+### Autonomy in mode A
+
+| | first measure | after the window fix (#14) |
+|---|---|---|
+| all scopes | 21 / 857 (2.5 %) | 99 / 857 (11.6 %) |
+| extraction | 18 / 550 | 87 / 550 (15.8 %) |
+| agents | 3 / 255 | 12 / 255 (4.7 %) |
+
+- 195 proposals in the largest scope were held only by `quote-support`. Re-judged with the code of #14,
+  78 of them are supported, and the 21 adopted before all stay supported.
+- A hand check of the 78 newly adopted found 0 clearly wrong, 4 with no lasting value, 2 doubtful and
+  1 duplicate pair.
+- Mandatory exceptions at the first measure (multiple per proposal): quote-support 648,
+  uncertain/digit-run 489, external-sensitive 409, injection 134, contradiction 85, payment 48,
+  volume 39, access 33, one-off 13.
+
+### Quote support
+
+On 112 sampled proposals, threshold 0.7:
+
+| Window | Supported |
+|---|---|
+| quote only (before) | 13 |
+| with speaker and sender | 31 |
+| with marked context | 71 |
+
+A hand check of the 40 cases the context added found 0 wrong and 2 only partly backed.
+
+### Detectors
+
+| Detector | Hits | Sample | Result |
+|---|---|---|---|
+| pd-phone | 243 `@S`, 10 `@P` | 30 | all real numbers apart from 1; no date false alarms (Q2 holds) |
+| encoded-payload | 104 from 28 sources | 12 | 12 false alarms, all Teams image placeholders (`…/hostedContents/<base64>`) |
+| external-sensitive | 409 | – | 122 from `@S` patterns only |
+| one-off | 13 | 13 + 30 | precision ≈ 54 %, recall ≈ 7 % |
+
+### Search stages, without a person's round
+
+Same 22 messages, 11 with an expected rule. Only the 21 auto-adopted entries were confirmed.
+
+| Stage | full / partial / missed | Recall | Wrongly applied | Agent cost |
+|---|---|---|---|---|
+| a | 3 / 3 / 5 | 0.41 | 0 | $6.76 |
+| a+b | 3 / 1 / 7 | 0.32 | 0 | $5.28 |
+| a+b+c | 3 / 1 / 7 | 0.32 | 2 (marked) | $3.80 |
+
+There were 0 leaks in 66 sessions. Cost falls mainly because the cache warms (the stages ran in order),
+not because of the stage. In 6 sessions the expected entry was among the hits as a proposal and went
+unused.
+
+### page and open, upper bound
+
+Measured on a separate copy in which all 568 extraction proposals were confirmed. Expectations were
+derived from the sources before any proposal was looked at: 12 entities with 96 statements, and 26 open
+commitments and questions. In a sample of 100 confirmed entries, 8 were wrong (8 %, Wilson 95 % [4.1 %,
+15.0 %]): 7 had no lasting value and 1 was not backed.
+
+| Measure | Recall | Weighted (× 0.92) |
+|---|---|---|
+| page, named entity only | 13.5 % | 12.5 % |
+| page, including same-name duplicates | 26.6 % | 24.5 % |
+| open, commitments and questions | 55.8 % | 51.3 % |
+
+### Costs (list price)
+
+| Item | Unit cost |
+|---|---|
+| extraction, chat day | ≈ $0.14 per job |
+| extraction, mail | ≈ $0.27 per job |
+| extraction, Notion page | ≈ $0.35 per job |
+| extraction, Jamie meeting | ≈ $0.58 per job |
+| agent capture session | ≈ $1.32 |
+| JEV quote support | < $0.0001 per call (857 calls ≈ $0.03) |
+
+### New findings
+
+| # | Severity | Finding | Proposal |
+|---|---|---|---|
+| Q12 | high | The quote support judge saw the bare segment text: no speaker, no sender, no context. Mode A adopted 2.5 %. | Fixed in #14: a header and the marked context, capped and fully scanned. |
+| Q13 | high | Entities are duplicated heavily: one person 28 times in one scope, a company 12 times, a partner 7 times under different types. Statements land on the speaker's page rather than the topic's. | Merge suggestions on same name and type, then measure `page_recall` again. |
+| Q14 | medium | `token-limit` (default 100k) ended 13 of 22 meeting jobs; cache reads count in full, one window needs ≈ 22k and the largest meeting 235k. Failed jobs still spend tokens. | Raise the default to 400–500k; stop counting cache reads against it at full weight. |
+| Q15 | medium | The budget cap does not hold for the subscription runner, which reports `cost_usd: null`. | Estimate list cost from usage for the cap, as stage c does. |
+| Q16 | medium | `encoded-payload` fires on Teams `hostedContents` placeholders (12 of 12 sampled). | Exempt that URL shape. |
+| Q17 | medium | `one-off` has a precision of ≈ 54 % and a recall of ≈ 7 %. | Rework the check rather than tune a threshold. |
+| Q18 | low | 199 MCP validation refusals on `propose_rule` details (commitment `due` 42, fact `key` 18, debtor 15, subject 12, details as text 11). P12 still holds: 36 refusals on a bare source id. | Name the missing field and its kind in the remedy; accept a bare source id in `link_propose`. |
+
+### Q7 resolved: no cosine floor
+
+- I replayed 108 searches with `purpose: "message"`. They gave 222 heads, 13 of them found by stage b
+  alone.
+- Relevant heads had a cosine from 0.452 to 0.569, irrelevant ones from 0.491 to 0.558. No floor
+  separates the two.
+- Proposal: keep `SEMANTIC_MIN_COSINE` at 0.45 with no message-specific floor.
+- Option: in `purpose: "message"`, drop semantic-only heads that stage c did not judge. On this data that
+  would have dropped 4 irrelevant heads and 1 relevant one; n = 13 is thin.
+
+### Proposed targets (the operator decides)
+
+- `open_recall` ≥ 0.45, measured on commitments and questions only.
+- `page_recall` ≥ 0.20, but only after the entity duplicates are merged. Until then report it without
+  gating on it.
