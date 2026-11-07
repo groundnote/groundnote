@@ -44,6 +44,8 @@ export const CLI_ROUTES = {
   keysList: { method: "GET", path: "/ops/keys", channel: "ops" },
   keysDiscard: { method: "POST", path: "/ops/keys/discard", channel: "ops" },
   feedersStatus: { method: "GET", path: "/ops/feeders", channel: "ops" },
+  feederLogin: { method: "POST", path: "/ops/feeders/:id/login", channel: "ops" },
+  feederLoginPoll: { method: "POST", path: "/ops/feeders/:id/login/:login", channel: "ops" },
   sourceRefresh: { method: "POST", path: "/ops/sources/:scope/:id/refresh", channel: "ops" },
   extractionStatus: { method: "GET", path: "/ops/extraction/:scope", channel: "ops" },
   extractionBackfill: { method: "POST", path: "/ops/extraction/:scope/backfill", channel: "ops" },

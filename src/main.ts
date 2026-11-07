@@ -5,7 +5,7 @@ import { accessKeySet } from "./auth/access-jwt.js";
 import { lexicalOptions } from "./config/lexical.js";
 import { loadStartup, modelDirPermissionProblem, onRootDevice } from "./config/startup.js";
 import type { RawEnv } from "./config/env.js";
-import { OpsStore } from "./db/ops-store.js";
+import { OpsStore, readDiscardedKeyIds } from "./db/ops-store.js";
 import { ScopeStore } from "./db/scope-store.js";
 import { FeederCounters } from "./feeders/ops-tables.js";
 import { feederWorker, type FeederWorker } from "./feeders/worker.js";
@@ -14,7 +14,9 @@ import { listen } from "./http/listen.js";
 import { jsonLogger } from "./log.js";
 import { createOpsApp, startOpsListener } from "./ops/app.js";
 import { BackupLock } from "./backup/lock.js";
-import { KeyDirectory } from "./keys/directory.js";
+import { INSTANCE_KEY, KeyDirectory } from "./keys/directory.js";
+import { fileTokenVault, type VaultCipher } from "./feeders/token-vault.js";
+import { decryptBuffer, encryptBuffer, hasAgeHeader, Undecryptable } from "./keys/age.js";
 import { probeBackups } from "./backup/probe.js";
 import { runBackup } from "./backup/run.js";
 import type { RunAnswer } from "./backup/schemas.js";
@@ -182,10 +184,11 @@ export async function startService(raw: RawEnv): Promise<Running> {
       : undefined;
   const version = packageVersion();
   const feederCounters = new FeederCounters(now, log);
-  const memory = memoryRuntime({ config, feederSecrets, ops, scopes, rerank: reranker, secret: (name) => raw[name], fetch: (input, init) => fetch(input, init), now, log });
+  const keyDir = new KeyDirectory(env.keyDir);
+  const tokenVault = fileTokenVault({ dataDir: env.dataDir, cipher: instanceCipher(ops, keyDir) });
+  const memory = memoryRuntime({ config, feederSecrets, ops, scopes, rerank: reranker, secret: (name) => raw[name], fetch: (input, init) => fetch(input, init), now, log, tokenVault });
   const feeders = feederWorker({ ops: ops.db, scopes, config, secrets: feederSecrets, counters: feederCounters, fetch: (input, init) => fetch(input, init), now, log, listener: memory.listener, release: memory.release });
   const configured = config.scopes.map((s) => s.name);
-  const keyDir = new KeyDirectory(env.keyDir);
   const lock = new BackupLock();
   const run = (): Promise<RunAnswer> => runBackup({ dataDir: env.dataDir, backup: config.backup, configured, scopes, ops, snapshot: vacuumInto, now, keyDir, ...mounts });
   const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory });
@@ -212,6 +215,7 @@ export async function startService(raw: RawEnv): Promise<Running> {
         dataDir: env.dataDir,
         snapshot: vacuumInto,
         runners: memory.runners,
+        logins: memory.logins,
         connectorEnv: memory.connectorEnv,
         probe: probeModel({ config, secret: (name) => raw[name], claudeCommand: env.claudeCommand, fetch: (input, init) => fetch(input, init) }),
         now,
@@ -267,6 +271,27 @@ export async function startService(raw: RawEnv): Promise<Running> {
       reranker.flush();
       scopes.close();
       ops.close();
+    },
+  };
+}
+
+/** The age cipher of the token vault (docs/m365.md): encrypts to the current instance key, decrypts with its identities. */
+function instanceCipher(ops: OpsStore, keyDir: KeyDirectory): VaultCipher {
+  return {
+    async encrypt(plain) {
+      const recipient = ops.currentKey(INSTANCE_KEY)?.recipient;
+      return recipient === undefined ? null : encryptBuffer(plain, recipient);
+    },
+    async decrypt(cipher) {
+      if (!hasAgeHeader(cipher)) return { ok: false, code: "token-undecryptable" };
+      const loaded = await keyDir.load(INSTANCE_KEY, new Set(readDiscardedKeyIds(ops.db, INSTANCE_KEY)));
+      if (!loaded.ok) return { ok: false, code: loaded.code === "key-missing" ? "key-missing" : "token-unreadable" };
+      try {
+        return { ok: true, plain: (await decryptBuffer(cipher, loaded.identities)).plain };
+      } catch (error) {
+        if (error instanceof Undecryptable) return { ok: false, code: "token-undecryptable" };
+        throw error;
+      }
     },
   };
 }

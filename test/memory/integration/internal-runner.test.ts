@@ -1,3 +1,4 @@
+import { memoryVault } from "../../support/token-vault.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../../../src/config/file.js";
 import { ANTHROPIC_MESSAGES_URL } from "../../../src/extraction/anthropic.js";
@@ -30,7 +31,7 @@ function setup(runner: "internal" | "external") {
     calls.push(input instanceof Request ? input.url : input.toString());
     return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: "kein json" }], usage: { input_tokens: 10, output_tokens: 2 } }), { status: 200 }));
   };
-  const memory = memoryRuntime({ config, feederSecrets: new Map(), ops: stores.ops, scopes: stores.scopes, rerank: null, secret: (name) => (name === KEY ? "k".repeat(40) : undefined), fetch, now: () => AT, log: jsonLogger(() => undefined) });
+  const memory = memoryRuntime({ config, feederSecrets: new Map(), ops: stores.ops, scopes: stores.scopes, rerank: null, secret: (name) => (name === KEY ? "k".repeat(40) : undefined), fetch, now: () => AT, log: jsonLogger(() => undefined), tokenVault: memoryVault() });
   const db = stores.scopes.open("acme");
   seedMeeting(db);
   new ExtractionListener(memory.extractionSettings, () => AT).stored(db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });

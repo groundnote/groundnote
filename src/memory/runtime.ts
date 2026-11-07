@@ -12,6 +12,8 @@ import { ingestRuntime } from "../connectors/runtime/ingest.js";
 import type { MemoryRunner, RunnerDeps } from "../connectors/runtime/runner.js";
 import type { SourceRequest } from "../domain/source-schemas.js";
 import { gmailRunner } from "../feeders/gmail/runner.js";
+import { graphDelegatedRunner, type DelegatedLogin } from "../feeders/graph-delegated.js";
+import type { TokenVault } from "../feeders/token-vault.js";
 import { imapRunner } from "../feeders/imap/runner.js";
 import { clickupLink } from "../connectors/clickup/link.js";
 import { hubspotLink } from "../connectors/hubspot/link.js";
@@ -82,6 +84,8 @@ export interface MemoryDeps {
   fetch: typeof globalThis.fetch;
   now: () => Date;
   log: Logger;
+  /** Refresh tokens of the `graph-delegated` feeders (docs/m365.md), encrypted to the instance key. */
+  tokenVault: TokenVault;
 }
 
 export interface MemoryRuntime {
@@ -106,6 +110,8 @@ export interface MemoryRuntime {
   attachmentText: ((request: SourceRequest, caller: { grant: string }) => Promise<SourceRequest>) | undefined;
   /** The runners of package `sources`: Gmail, IMAP and every ingest connector, ticked by `main.ts`. */
   runners: readonly MemoryRunner[];
+  /** The device-code sign-in of each `graph-delegated` feeder, by feeder id (`feeders login`). */
+  logins: ReadonlyMap<string, DelegatedLogin>;
   extractionSettings: ExtractionSettings;
   /** `jev_uses` of the scope holds `support`: a proposal waits for the judge before the policy decides. */
   supportOn(scope: string): boolean;
@@ -268,16 +274,22 @@ function paperlessText(deps: MemoryDeps): MemoryRuntime["attachmentText"] {
     });
 }
 
-function runnersOf(deps: MemoryDeps, notion: ReadonlyMap<string, { config: IngestConnectorConfig; connector: IngestConnector }>, listener: ExtractionListener, release: ReleaseLinks): MemoryRunner[] {
+function runnersOf(deps: MemoryDeps, notion: ReadonlyMap<string, { config: IngestConnectorConfig; connector: IngestConnector }>, listener: ExtractionListener, release: ReleaseLinks): { runners: MemoryRunner[]; logins: Map<string, DelegatedLogin> } {
   const runnerDeps: RunnerDeps = { ops: deps.ops.db, scopes: deps.scopes, config: deps.config, fetch: deps.fetch, now: deps.now, log: deps.log, listener, release };
   const runners: MemoryRunner[] = [];
+  const logins = new Map<string, DelegatedLogin>();
   for (const feeder of deps.config.feeders) {
     const secrets = deps.feederSecrets.get(feeder.id);
     if (feeder.kind === "gmail" && secrets?.kind === "gmail") runners.push(gmailRunner(feeder, secrets, runnerDeps));
     if (feeder.kind === "imap" && secrets?.kind === "imap") runners.push(imapRunner(feeder, secrets, runnerDeps));
+    if (feeder.kind === "graph-delegated") {
+      const runner = graphDelegatedRunner(feeder, { ...runnerDeps, vault: deps.tokenVault });
+      runners.push(runner);
+      logins.set(feeder.id, runner.login);
+    }
   }
   for (const { config, connector } of notion.values()) runners.push(ingestRuntime(config, connector, runnerDeps));
-  return runners;
+  return { runners, logins };
 }
 
 /** Jobs the internal runner claims per memory tick; one tick runs a minute apart and never overlaps. */
@@ -343,7 +355,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     passes.set(scope, next);
     return next;
   };
-  const runners = runnersOf(deps, notion, listener, release);
+  const { runners, logins } = runnersOf(deps, notion, listener, release);
   const model = internalModel({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
   // D355: only `runner: internal` with key and price runs in the service; the subscription runner stays outside.
   const internal = model === null ? null : new ModelRunner({ jobs: extraction, model, scopes: config.scopes.map((s) => s.name), name: "internal", log });
@@ -378,6 +390,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     fetch: deps.fetch,
     attachmentText: paperlessText(deps),
     runners,
+    logins,
     kick,
     tick,
     extractionSettings,

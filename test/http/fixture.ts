@@ -1,3 +1,4 @@
+import { memoryVault } from "../support/token-vault.js";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { parseEnv, type RawEnv } from "../../src/config/env.js";
 import { INSTANCE_KEY, type KeyDirectory } from "../../src/keys/directory.js";
@@ -74,7 +75,7 @@ export function testMemory(
   overrides: Partial<MemoryRuntime> = {},
   rerank: RerankStage | null = null,
 ): MemoryRuntime {
-  return { ...memoryRuntime({ ...deps, rerank, secret: (name) => deps.env[name], fetch: NO_FETCH }), ...overrides };
+  return { ...memoryRuntime({ ...deps, rerank, secret: (name) => deps.env[name], fetch: NO_FETCH, tokenVault: memoryVault() }), ...overrides };
 }
 
 let rsaKeys: ReturnType<typeof generateKeyPair> | undefined;

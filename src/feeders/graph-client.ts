@@ -1,11 +1,14 @@
+import { constants, createHash, randomUUID, sign, type KeyObject } from "node:crypto";
 import { z } from "zod";
 import { digits, isTransportError, parseJson, readLimited, TIMEOUT_MS, type FetchLike, type ProviderFailure } from "./provider-http.js";
 
 /**
  * The only module that calls Microsoft Graph (docs/feeders.md §2.2, §10). The fetch and the clock are
  * injected; no config object. Every URL is built here from `encodeURIComponent`ed parts, a paging link
- * is followed only inside {@link GRAPH_ROOT}, redirects are refused. The client secret goes into the
- * token request and the token into one header: failures carry a code, never a URL or a body.
+ * is followed only inside {@link GRAPH_ROOT}, redirects are refused. A client secret, a signed assertion
+ * or a refresh token goes into the token request and the access token into one header: failures carry a
+ * code, never a URL, a body or a token. The token requests of all three ways (docs/m365.md) live here, so
+ * `login.microsoftonline.com` stays in this file (AT9).
  */
 
 const GRAPH_ROOT = "https://graph.microsoft.com/v1.0/";
@@ -71,6 +74,18 @@ const SubscriptionAnswer = z.object({ id: z.string().min(1).max(200), expiration
 export type SubscriptionAnswer = z.infer<typeof SubscriptionAnswer>;
 
 const TokenAnswer = z.object({ access_token: z.string().min(1), expires_in: z.number().positive() });
+const DelegatedTokenAnswer = TokenAnswer.extend({ refresh_token: z.string().min(1).optional(), id_token: z.string().min(1).optional() });
+const TokenError = z.object({ error: z.string(), error_codes: z.array(z.number().int()).optional() });
+const DeviceCodeAnswer = z.object({
+  device_code: z.string().min(1).max(4000),
+  user_code: z.string().min(1).max(100),
+  verification_uri: z.url(),
+  expires_in: z.number().int().positive(),
+  interval: z.number().int().positive().default(5),
+});
+const FolderAnswer = z.object({ id: z.string().min(1) });
+const ChatRef = z.object({ id: z.string().min(1), lastMessagePreview: z.object({ createdDateTime: GraphDate.nullish() }).nullish() });
+export type ChatRef = z.infer<typeof ChatRef>;
 
 export type GraphFailure =
   | ProviderFailure
@@ -100,7 +115,18 @@ export interface MessageIds {
   ids: string[];
   /** The limit of one run stopped the reading: where the next run goes on (§10.1); null when all was read. */
   next: string | null;
+  /** Graph's `@odata.deltaLink` of a run read to the end; the delegated feeder starts its next run there. */
+  delta: string | null;
 }
+
+/** An access token and its lifetime, or why there is none. */
+export type AccessToken = { ok: true; value: string; expiresInS: number } | GraphFailure;
+
+/** Where the client gets its access tokens: app-only (secret or certificate) or one person's refresh token. */
+export type TokenSource = () => Promise<AccessToken>;
+
+/** How an app proves itself in the client-credentials grant. */
+export type AppCredential = { kind: "secret"; secret: string } | { kind: "certificate"; privateKey: KeyObject; x5tS256: string };
 
 export interface GraphClient {
   createSubscription(subscription: NewSubscription): Promise<GraphAnswer<SubscriptionAnswer>>;
@@ -116,6 +142,10 @@ export interface GraphClient {
   mailFolderDelta(mailbox: string, folder: string, from: Date | string): Promise<GraphLookup<MessageIds>>;
   chatMessagesSince(mailbox: string, since: Date): Promise<GraphLookup<GraphChatMessage[]>>;
   chatMembers(chat: string): Promise<GraphLookup<GraphChatMember[]>>;
+  /** Delegated: the signed-in person's chats with the time of their last message (`Chat.Read`). */
+  myChats(): Promise<GraphLookup<ChatRef[]>>;
+  /** Delegated: the messages of one chat modified after `since`, every page (`Chat.Read`). */
+  chatMessagesOf(chat: string, since: Date): Promise<GraphLookup<GraphChatMessage[]>>;
 }
 
 /** Whether a link stays inside the allowed origin, also after the URL parser has resolved `..` and `%2e`. */
@@ -125,7 +155,229 @@ export function isGraphLink(link: string): boolean {
   return url.href.startsWith(GRAPH_ROOT) && url.username === "" && url.password === "";
 }
 
-export function graphClient(options: { tenantId: string; clientId: string; clientSecret: string; fetch: FetchLike; now: () => Date }): GraphClient {
+function tokenUrl(tenantId: string): string {
+  return `${LOGIN_ROOT}${encodeURIComponent(tenantId)}/oauth2/v2.0/token`;
+}
+
+function postForm(request: FetchLike, url: string, form: Record<string, string>): Promise<Response> {
+  return request(url, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams(form).toString(),
+    redirect: "error",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+}
+
+function rateLimited(response: Response): GraphFailure {
+  const after = digits(response.headers.get("retry-after"));
+  return { ok: false, kind: "rate-limited", retry: after === null ? null : { afterS: after } };
+}
+
+const base64url = (bytes: Uint8Array | string): string => Buffer.from(bytes).toString("base64url");
+
+/** The SHA-256 thumbprint of a DER certificate as `x5t#S256` wants it. */
+export function certificateThumbprint(der: Uint8Array): string {
+  return base64url(createHash("sha256").update(der).digest());
+}
+
+/**
+ * The signed `client_assertion` of the certificate credential (Microsoft identity platform, "certificate
+ * credentials"): PS256, `x5t#S256`, audience the token endpoint, ten minutes. The private key never leaves
+ * the process; only the signature goes out.
+ */
+export function clientAssertion(input: { tenantId: string; clientId: string; privateKey: KeyObject; x5tS256: string; now: Date }): string {
+  const nowS = Math.floor(input.now.getTime() / 1000);
+  const header = base64url(JSON.stringify({ alg: "PS256", typ: "JWT", "x5t#S256": input.x5tS256 }));
+  const payload = base64url(JSON.stringify({ aud: tokenUrl(input.tenantId), iss: input.clientId, sub: input.clientId, jti: randomUUID(), nbf: nowS, iat: nowS, exp: nowS + 600 }));
+  const signature = sign("sha256", Buffer.from(`${header}.${payload}`), { key: input.privateKey, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 });
+  return `${header}.${payload}.${base64url(signature)}`;
+}
+
+async function accessTokenOf(response: Response): Promise<AccessToken> {
+  if (response.status === 429) return rateLimited(response);
+  if (response.status >= 400 && response.status < 500) {
+    await response.body?.cancel();
+    return { ok: false, kind: "auth-failed" };
+  }
+  if (!response.ok) return { ok: false, kind: "unreachable", code: `http-${String(response.status)}` };
+  const text = await readLimited(response);
+  const parsed = TokenAnswer.safeParse(text === null ? undefined : parseJson(text));
+  return parsed.success ? { ok: true, value: parsed.data.access_token, expiresInS: parsed.data.expires_in } : { ok: false, kind: "invalid" };
+}
+
+/** Way 1 (docs/m365.md): the app's own token, `client_credentials` with `.default`, by secret or certificate. */
+export function appTokens(options: { tenantId: string; clientId: string; credential: AppCredential; fetch: FetchLike; now: () => Date }): TokenSource {
+  return async () => {
+    const proof: Record<string, string> =
+      options.credential.kind === "secret"
+        ? { client_secret: options.credential.secret }
+        : {
+            client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            client_assertion: clientAssertion({ tenantId: options.tenantId, clientId: options.clientId, privateKey: options.credential.privateKey, x5tS256: options.credential.x5tS256, now: options.now() }),
+          };
+    try {
+      return await accessTokenOf(await postForm(options.fetch, tokenUrl(options.tenantId), { client_id: options.clientId, ...proof, grant_type: "client_credentials", scope: TOKEN_SCOPE }));
+    } catch (error) {
+      if (isTransportError(error)) return { ok: false, kind: "unreachable", code: "transport" };
+      throw error;
+    }
+  };
+}
+
+/** Way 2 (docs/m365.md): delegated, one person, read only; `Chat.Read` only for a feeder with chats. `offline_access` brings the refresh token. */
+export function delegatedScopes(chats: boolean): string {
+  return ["openid", "offline_access", "https://graph.microsoft.com/Mail.Read", ...(chats ? ["https://graph.microsoft.com/Chat.Read"] : [])].join(" ");
+}
+
+/**
+ * Why a refresh token or a device code no longer works, from the AADSTS codes of the answer: a person has
+ * to sign in again in every case, the code only says why (docs/m365.md, "Fehlerbilder").
+ */
+export type LoginCode = "token-expired" | "token-revoked" | "consent-missing" | "interaction-required" | "login-required";
+const LOGIN_CODES: readonly (readonly [LoginCode, readonly number[]])[] = [
+  ["token-expired", [70008, 700082, 700084]],
+  ["token-revoked", [50173, 50133, 50135, 50057, 50053, 50034]],
+  ["consent-missing", [65001, 65004, 650057]],
+  ["interaction-required", [50076, 50079, 50158, 53003, 530003, 50105]],
+];
+
+function loginCodeOf(codes: readonly number[]): LoginCode {
+  return LOGIN_CODES.find(([, known]) => codes.some((c) => known.includes(c)))?.[0] ?? "login-required";
+}
+
+/** A token answer of the delegated grants: the new refresh token (Microsoft may rotate it) and the id token's tenant. */
+export type DelegatedGrant =
+  | { ok: true; accessToken: string; expiresInS: number; refreshToken: string | null; tenantId: string | null; userId: string | null }
+  | { ok: false; kind: "login"; code: LoginCode }
+  | GraphFailure;
+
+/** `tid` and `oid` of an id token taken straight from the token endpoint over TLS (OIDC Core 3.1.3.7: no signature check needed there). */
+function claimsOfIdToken(idToken: string | undefined): { tenantId: string | null; userId: string | null } {
+  const payload = idToken?.split(".")[1];
+  if (payload === undefined) return { tenantId: null, userId: null };
+  const claims = z.object({ tid: z.string().optional(), oid: z.string().optional() }).safeParse(parseJson(Buffer.from(payload, "base64url").toString("utf8")));
+  return claims.success ? { tenantId: claims.data.tid ?? null, userId: claims.data.oid ?? null } : { tenantId: null, userId: null };
+}
+
+async function delegatedGrantOf(response: Response): Promise<DevicePoll> {
+  if (response.status === 429) return rateLimited(response);
+  const text = await readLimited(response);
+  const json = text === null ? undefined : parseJson(text);
+  if (response.status >= 400 && response.status < 500) {
+    const error = TokenError.safeParse(json);
+    if (!error.success) return { ok: false, kind: "auth-failed" };
+    switch (error.data.error) {
+      case "authorization_pending":
+        return { ok: false, kind: "pending" };
+      case "slow_down":
+        return { ok: false, kind: "slow-down" };
+      case "authorization_declined":
+        return { ok: false, kind: "declined" };
+      case "expired_token":
+      case "bad_verification_code":
+        return { ok: false, kind: "expired" };
+      case "invalid_grant":
+      case "interaction_required":
+      case "consent_required":
+        return { ok: false, kind: "login", code: loginCodeOf(error.data.error_codes ?? []) };
+      default:
+        return { ok: false, kind: "auth-failed" };
+    }
+  }
+  if (!response.ok) return { ok: false, kind: "unreachable", code: `http-${String(response.status)}` };
+  const parsed = DelegatedTokenAnswer.safeParse(json);
+  if (!parsed.success) return { ok: false, kind: "invalid" };
+  return { ok: true, accessToken: parsed.data.access_token, expiresInS: parsed.data.expires_in, refreshToken: parsed.data.refresh_token ?? null, ...claimsOfIdToken(parsed.data.id_token) };
+}
+
+/** A new access token from a person's refresh token; a public client sends no secret (device code needs one). */
+export async function refreshDelegated(options: { tenantId: string; clientId: string; refreshToken: string; chats: boolean; fetch: FetchLike }): Promise<DelegatedGrant> {
+  try {
+    const answer = await delegatedGrantOf(await postForm(options.fetch, tokenUrl(options.tenantId), { client_id: options.clientId, grant_type: "refresh_token", refresh_token: options.refreshToken, scope: delegatedScopes(options.chats) }));
+    if (answer.ok) return answer;
+    switch (answer.kind) {
+      case "pending":
+      case "slow-down":
+      case "declined":
+      case "expired":
+        // The device-code states have no meaning for a refresh token.
+        return { ok: false, kind: "auth-failed" };
+      default:
+        return answer;
+    }
+  } catch (error) {
+    if (isTransportError(error)) return { ok: false, kind: "unreachable", code: "transport" };
+    throw error;
+  }
+}
+
+/** What the person sees: where to go and the code. `deviceCode` stays in the service and never reaches an answer. */
+export type DeviceCode = { ok: true; deviceCode: string; userCode: string; verificationUri: string; expiresInS: number; intervalS: number } | GraphFailure;
+
+export async function startDeviceCode(options: { tenantId: string; clientId: string; chats: boolean; fetch: FetchLike }): Promise<DeviceCode> {
+  try {
+    const response = await postForm(options.fetch, `${LOGIN_ROOT}${encodeURIComponent(options.tenantId)}/oauth2/v2.0/devicecode`, { client_id: options.clientId, scope: delegatedScopes(options.chats) });
+    if (response.status === 429) return rateLimited(response);
+    if (response.status >= 400 && response.status < 500) {
+      await response.body?.cancel();
+      return { ok: false, kind: "auth-failed" };
+    }
+    if (!response.ok) return { ok: false, kind: "unreachable", code: `http-${String(response.status)}` };
+    const text = await readLimited(response);
+    const parsed = DeviceCodeAnswer.safeParse(text === null ? undefined : parseJson(text));
+    if (!parsed.success || !parsed.data.verification_uri.startsWith("https://")) return { ok: false, kind: "invalid" };
+    return { ok: true, deviceCode: parsed.data.device_code, userCode: parsed.data.user_code, verificationUri: parsed.data.verification_uri, expiresInS: parsed.data.expires_in, intervalS: parsed.data.interval };
+  } catch (error) {
+    if (isTransportError(error)) return { ok: false, kind: "unreachable", code: "transport" };
+    throw error;
+  }
+}
+
+export type DevicePoll = DelegatedGrant | { ok: false; kind: "pending" | "slow-down" | "declined" | "expired" };
+
+/** One poll of the device-code grant (RFC 8628 §3.4); the caller keeps to the interval. */
+export async function pollDeviceCode(options: { tenantId: string; clientId: string; deviceCode: string; fetch: FetchLike }): Promise<DevicePoll> {
+  try {
+    return await delegatedGrantOf(await postForm(options.fetch, tokenUrl(options.tenantId), { client_id: options.clientId, grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: options.deviceCode }));
+  } catch (error) {
+    if (isTransportError(error)) return { ok: false, kind: "unreachable", code: "transport" };
+    throw error;
+  }
+}
+
+/**
+ * Whether `mailbox` is the signed-in person's own: the id of `me`'s inbox must equal the id of `mailbox`'s
+ * inbox. With `Mail.Read` (and no `Mail.Read.Shared`) Graph answers another person's mailbox with a `403`,
+ * so a token of a colleague can never be bound to a mailbox that is not theirs.
+ */
+export async function ownsMailbox(options: { accessToken: string; mailbox: string; fetch: FetchLike }): Promise<{ ok: true; own: boolean } | GraphFailure> {
+  const folder = async (path: string): Promise<{ ok: true; id: string | null } | GraphFailure> => {
+    const response = await options.fetch(`${GRAPH_ROOT}${path}/mailFolders/inbox?$select=id`, { method: "GET", headers: { authorization: `Bearer ${options.accessToken}`, accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (response.status === 403 || response.status === 404) {
+      await response.body?.cancel();
+      return { ok: true, id: null };
+    }
+    if (response.status === 401) return { ok: false, kind: "auth-failed" };
+    if (response.status === 429) return rateLimited(response);
+    if (!response.ok) return { ok: false, kind: "unreachable", code: `http-${String(response.status)}` };
+    const text = await readLimited(response);
+    const parsed = FolderAnswer.safeParse(text === null ? undefined : parseJson(text));
+    return parsed.success ? { ok: true, id: parsed.data.id } : { ok: false, kind: "invalid" };
+  };
+  try {
+    const mine = await folder("me");
+    if (!mine.ok) return mine;
+    const named = await folder(`users/${encodeURIComponent(options.mailbox)}`);
+    if (!named.ok) return named;
+    return { ok: true, own: mine.id !== null && mine.id === named.id };
+  } catch (error) {
+    if (isTransportError(error)) return { ok: false, kind: "unreachable", code: "transport" };
+    throw error;
+  }
+}
+
+export function graphClient(options: { tokens: TokenSource; fetch: FetchLike; now: () => Date }): GraphClient {
   let token: { value: string; until: number } | null = null;
 
   type Tokened = { ok: true; value: string } | GraphFailure;
@@ -136,28 +388,11 @@ export function graphClient(options: { tenantId: string; clientId: string; clien
     prefer?: string;
   }
 
-  function retryAfter(response: Response): GraphFailure {
-    const after = digits(response.headers.get("retry-after"));
-    return { ok: false, kind: "rate-limited", retry: after === null ? null : { afterS: after } };
-  }
-
   async function freshToken(): Promise<Tokened> {
-    const body = new URLSearchParams({ client_id: options.clientId, client_secret: options.clientSecret, grant_type: "client_credentials", scope: TOKEN_SCOPE });
-    const response = await options.fetch(`${LOGIN_ROOT}${encodeURIComponent(options.tenantId)}/oauth2/v2.0/token`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-      body: body.toString(),
-      redirect: "error",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (response.status === 429) return retryAfter(response);
-    if (response.status >= 400 && response.status < 500) return { ok: false, kind: "auth-failed" };
-    if (!response.ok) return { ok: false, kind: "unreachable", code: `http-${String(response.status)}` };
-    const text = await readLimited(response);
-    const parsed = TokenAnswer.safeParse(text === null ? undefined : parseJson(text));
-    if (!parsed.success) return { ok: false, kind: "invalid" };
-    token = { value: parsed.data.access_token, until: options.now().getTime() + (parsed.data.expires_in - TOKEN_MARGIN_S) * 1000 };
-    return { ok: true, value: parsed.data.access_token };
+    const answer = await options.tokens();
+    if (!answer.ok) return answer;
+    token = { value: answer.value, until: options.now().getTime() + (answer.expiresInS - TOKEN_MARGIN_S) * 1000 };
+    return { ok: true, value: answer.value };
   }
 
   function currentToken(): Promise<Tokened> {
@@ -181,7 +416,7 @@ export function graphClient(options: { tenantId: string; clientId: string; clien
   }
 
   async function answerOf(response: Response): Promise<Called> {
-    if (response.status === 429) return retryAfter(response);
+    if (response.status === 429) return rateLimited(response);
     if (response.status === 401) return { ok: false, kind: "auth-failed" };
     if (response.status === 403) return { ok: false, kind: "forbidden" };
     if (response.status === 404) return { ok: false, kind: "not-found" };
@@ -220,7 +455,7 @@ export function graphClient(options: { tenantId: string; clientId: string; clien
    * All pages; a later page that answers `404` has no documented meaning. `limit` stops at the end of
    * the page that reaches it and keeps that whole page, since the `next` it reports starts after it.
    */
-  async function readPages<T>(first: string, prefer: string | undefined, schema: z.ZodType<T>, limit?: number): Promise<GraphLookup<{ items: T[]; next: string | null }>> {
+  async function readPages<T>(first: string, prefer: string | undefined, schema: z.ZodType<T>, limit?: number): Promise<GraphLookup<{ items: T[]; next: string | null; delta: string | null }>> {
     const Page = z.object({ value: z.array(schema), "@odata.nextLink": z.string().nullish(), "@odata.deltaLink": z.string().nullish() });
     const items: T[] = [];
     let url = first;
@@ -231,8 +466,8 @@ export function graphClient(options: { tenantId: string; clientId: string; clien
       const delta = called.value["@odata.deltaLink"];
       const next = called.value["@odata.nextLink"];
       if ((delta !== undefined && delta !== null && !isGraphLink(delta)) || (next !== undefined && next !== null && !isGraphLink(next))) return { ok: false, kind: "bad-link" };
-      if (next === undefined || next === null) return { ok: true, value: { items, next: null } };
-      if (limit !== undefined && items.length >= limit) return { ok: true, value: { items, next } };
+      if (next === undefined || next === null) return { ok: true, value: { items, next: null, delta: delta ?? null } };
+      if (limit !== undefined && items.length >= limit) return { ok: true, value: { items, next, delta: null } };
       url = next;
     }
     return { ok: false, kind: "unreachable", code: "paging-unbounded" };
@@ -263,7 +498,7 @@ export function graphClient(options: { tenantId: string; clientId: string; clien
       const response = await options.fetch(url, { method: "GET", headers: { authorization: `Bearer ${bearer.value}`, prefer: IMMUTABLE_ID }, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!response.ok) {
         await response.body?.cancel();
-        if (response.status === 429) return retryAfter(response);
+        if (response.status === 429) return rateLimited(response);
         if (response.status === 401) return { ok: false, kind: "auth-failed" };
         if (response.status === 403) return { ok: false, kind: "forbidden" };
         if (response.status === 404) return { ok: false, kind: "not-found" };
@@ -318,7 +553,7 @@ export function graphClient(options: { tenantId: string; clientId: string; clien
       const url = typeof from === "string" ? from : `${GRAPH_ROOT}users/${encodeURIComponent(mailbox)}/mailFolders/${encodeURIComponent(folder)}/messages/delta?$select=id&${filter(`receivedDateTime ge ${from.toISOString()}`)}`;
       const pages = await readPages(url, IMMUTABLE_ID, MessageRef, CATCH_UP_LIMIT);
       if (!pages.ok) return pages;
-      return { ok: true, value: { ids: pages.value.items.filter((message) => message["@removed"] === undefined).map((message) => message.id), next: pages.value.next } };
+      return { ok: true, value: { ids: pages.value.items.filter((message) => message["@removed"] === undefined).map((message) => message.id), next: pages.value.next, delta: pages.value.delta } };
     },
 
     async chatMessagesSince(mailbox, since) {
@@ -329,6 +564,18 @@ export function graphClient(options: { tenantId: string; clientId: string; clien
 
     async chatMembers(chat) {
       const pages = await readPages(`${GRAPH_ROOT}chats/${encodeURIComponent(chat)}/members`, undefined, GraphChatMember);
+      return pages.ok ? { ok: true, value: pages.value.items } : pages;
+    },
+
+    async myChats() {
+      const pages = await readPages(`${GRAPH_ROOT}me/chats?$select=id&$expand=lastMessagePreview`, undefined, ChatRef);
+      return pages.ok ? { ok: true, value: pages.value.items } : pages;
+    },
+
+    async chatMessagesOf(chat, since) {
+      // Graph filters a chat's messages on lastModifiedDateTime only together with this order.
+      const url = `${GRAPH_ROOT}chats/${encodeURIComponent(chat)}/messages?${filter(`lastModifiedDateTime gt ${since.toISOString()}`)}&$orderby=${encodeURIComponent("lastModifiedDateTime desc")}`;
+      const pages = await readPages(url, undefined, GraphChatMessage);
       return pages.ok ? { ok: true, value: pages.value.items } : pages;
     },
   };

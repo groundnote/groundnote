@@ -97,7 +97,7 @@ describe("feederSecrets", () => {
   it("reads every secret by the upper-cased id", () => {
     const secrets = feederSecrets({ feeders: parsed([JAMIE, GRAPH]) }, FULL);
     expect(secrets.get("jamie-one")).toEqual({ kind: "jamie", apiKey: VALUES.api, webhookSecret: VALUES.hook });
-    expect(secrets.get("graph-one")).toEqual({ kind: "graph", clientSecret: VALUES.secret, clientState: VALUES.state });
+    expect(secrets.get("graph-one")).toEqual({ kind: "graph", credential: { kind: "secret", secret: VALUES.secret }, clientState: VALUES.state });
   });
 
   it("needs nothing without a feeder", () => {

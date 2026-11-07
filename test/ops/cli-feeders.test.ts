@@ -135,3 +135,58 @@ describe("feeders status (§16.3)", () => {
     expect(CLI_ROUTES.sourceRefresh.channel).toBe("ops");
   });
 });
+
+describe("feeders login (docs/m365.md, way 2)", () => {
+  const STARTED = { login_id: "00000000-0000-4000-8000-0000000000aa", user_code: "ABCD-EFGH", verification_uri: "https://microsoft.com/devicelogin", mailbox: "anna@example.org", expires_at: "2026-11-07T10:15:00.000Z", interval_s: 5 };
+
+  async function login(states: unknown[]): Promise<Result & { slept: number[] }> {
+    const dir = tempDir("groundnote-cli-login-");
+    const result = { code: -1, out: "", err: "", calls: [] as { method: string; path: string }[], slept: [] as number[] };
+    const ops: OpsCall = (method, path) => {
+      result.calls.push({ method, path });
+      return Promise.resolve({ status: 200, body: path.endsWith("/login") ? STARTED : states.shift() });
+    };
+    result.code = await runCli(["feeders", "login", "anna-mail"], {
+      env: {},
+      stdout: (t) => {
+        result.out += t;
+      },
+      stderr: (t) => {
+        result.err += t;
+      },
+      serve: () => Promise.resolve(),
+      cwd: dir,
+      home: dir,
+      ops,
+      sleep: (ms) => {
+        result.slept.push(ms);
+        return Promise.resolve();
+      },
+    });
+    return result;
+  }
+
+  it("shows page and code, waits the interval the service names, and ends on done", async () => {
+    const r = await login([{ state: "pending", interval_s: 10 }, { state: "done", mailbox: "anna@example.org" }]);
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("https://microsoft.com/devicelogin");
+    expect(r.err).toContain("ABCD-EFGH");
+    expect(r.err).toContain("Sign in as anna@example.org");
+    expect(r.slept).toEqual([5000, 10_000]);
+    expect(r.calls).toEqual([
+      { method: "POST", path: "/ops/feeders/anna-mail/login" },
+      { method: "POST", path: `/ops/feeders/anna-mail/login/${STARTED.login_id}` },
+      { method: "POST", path: `/ops/feeders/anna-mail/login/${STARTED.login_id}` },
+    ]);
+  });
+
+  it.each([["wrong-account"], ["declined"], ["expired"]])("exits 1 on %s", async (state) => {
+    const r = await login([{ state }]);
+    expect(r.code).toBe(1);
+  });
+
+  it("uses only declared routes", () => {
+    expect(CLI_ROUTES.feederLogin.path).toBe("/ops/feeders/:id/login");
+    expect(CLI_ROUTES.feederLoginPoll.path).toBe("/ops/feeders/:id/login/:login");
+  });
+});

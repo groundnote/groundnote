@@ -159,7 +159,7 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
       vectorIndex: null,
     keyDir,
       feeders,
-      memory: memoryOps({ config: startup.config, ops: ops.db, scopes, stages: NO_STAGES, extraction: memory.extractionSettings, evalDir: startup.env.evalDir, dataDir: startup.env.dataDir, snapshot: vacuumInto, runners: memory.runners, connectorEnv: memory.connectorEnv, probe: options.probe ?? null, now, log }),
+      memory: memoryOps({ config: startup.config, ops: ops.db, scopes, stages: NO_STAGES, extraction: memory.extractionSettings, evalDir: startup.env.evalDir, dataDir: startup.env.dataDir, snapshot: vacuumInto, runners: memory.runners, logins: memory.logins, connectorEnv: memory.connectorEnv, probe: options.probe ?? null, now, log }),
       verify: (names) =>
         verifyBackups(
           { dataDir: startup.env.dataDir, zone: startup.config.zone, backup: startup.config.backup, scopes, ops, runner: spawnRunner, snapshot: vacuumInto, now, lexical: DEFAULT_OPTIONS, keyDir },

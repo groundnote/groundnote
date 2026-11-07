@@ -1,6 +1,6 @@
 import { isAbsolute, join, resolve } from "node:path";
 import { socketPathTooLong, type RawEnv } from "../../config/env.js";
-import { feederSecretNames } from "../../config/feeders.js";
+import { missingFeederSecrets } from "../../config/feeders.js";
 import { EvalStatusAnswer } from "../cli-eval.js";
 import { checkMemory, ExtractionStatuses, type MemoryFacts } from "./memory-checks.js";
 import { modelDirOf, parseConfig, type Config } from "../../config/file.js";
@@ -428,7 +428,7 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
   // The memory runners report through /ops/feeders too: gmail and imap are feeders, notion an ingest connector.
   const runnerConfigured = host && config?.connectors.some((c) => c.kind === "ingest") === true;
   const feederStatus = await askFeeders(io, ((configured?.length ?? 0) > 0 || runnerConfigured) && ops.status !== undefined);
-  const missingSecrets = (configured ?? []).flatMap(feederSecretNames).filter((name) => (io.env[name] ?? "") === "");
+  const missingSecrets = missingFeederSecrets(configured ?? [], io.env);
 
   return [
     checkConfigFile({ host, euid: sys.euid, config: { stat: configStat, path: configPath, parsed }, cliJson: { stat: cliStat, path: cliPath, parsed: cli.parsed, ambiguous: cli.ambiguous } }),

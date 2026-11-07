@@ -1,5 +1,5 @@
 import type { FeederConfig } from "../../config/feeders.js";
-import type { FeedersStatus, Finding } from "../schemas.js";
+import { DELEGATED_LOGIN_FAILURES, type FeedersStatus, type Finding } from "../schemas.js";
 import { fail, ok, skip, warn } from "./checks.js";
 import { shownCode } from "./service-checks.js";
 
@@ -87,17 +87,37 @@ function checkProxy(trustedProxy: boolean): Finding {
   return warn("feeders-proxy", "feeders are configured and limits.trusted_proxy is off: behind a tunnel or proxy all senders share one address budget", "behind a tunnel or reverse proxy set limits.trusted_proxy to true; with the service reachable directly this warning does not apply (docs/feeders.md §8)");
 }
 
-/** All seven ids, in table order. */
+/**
+ * docs/m365.md, way 2: a `graph-delegated` feeder whose refresh token expired, was revoked or cannot be read
+ * any more needs the person to sign in again; other failures are `memory-runners`' business.
+ */
+function checkDelegated(configured: readonly Pick<FeederConfig, "id" | "kind">[], status: FeedersStatus | null): Finding {
+  const ids = configured.filter((f) => f.kind === "graph-delegated").map((f) => f.id);
+  if (ids.length === 0) return skip("feeders-delegated", "no graph-delegated feeder");
+  if (status === null) return skip("feeders-delegated", NOT_ANSWERED);
+  const signIn = status.runners.flatMap((r) => {
+    const id = r.owner.replace(/^feeder:/, "");
+    return r.kind === "graph-delegated" && ids.includes(id) && r.failing !== null && DELEGATED_LOGIN_FAILURES.includes(r.failing) ? [{ id, code: r.failing }] : [];
+  });
+  if (signIn.length > 0) {
+    const commands = signIn.map((s) => `groundnote feeders login ${s.id}`).join("; ");
+    return fail("feeders-delegated", signIn.map((s) => `${s.id}: ${s.code}`).join("; "), `the person of the mailbox signs in again: ${commands} (docs/m365.md, error patterns)`);
+  }
+  return ok("feeders-delegated", `${String(ids.length)} delegated sign-in(s) usable`);
+}
+
+/** All eight ids, in table order. */
 export function checkFeeders(facts: FeederFacts): Finding[] {
   const { configured, status } = facts;
   if (configured === null || configured.length === 0) {
-    return (["feeders-secrets", "feeders-auth", "feeders-subscriptions", "feeders-unrouted", "feeders-failed", "feeders-silent", "feeders-proxy"] as const).map((id) => skip(id, NO_FEEDERS));
+    return (["feeders-secrets", "feeders-auth", "feeders-subscriptions", "feeders-unrouted", "feeders-failed", "feeders-silent", "feeders-proxy", "feeders-delegated"] as const).map((id) => skip(id, NO_FEEDERS));
   }
   const secrets = checkSecrets(facts);
   const proxy = checkProxy(facts.trustedProxy);
+  const delegated = checkDelegated(configured, status);
   if (status === null) {
     const graph = configured.some((f) => f.kind === "graph");
-    return [secrets, skip("feeders-auth", NOT_ANSWERED), skip("feeders-subscriptions", graph ? NOT_ANSWERED : "no graph feeder"), skip("feeders-unrouted", NOT_ANSWERED), skip("feeders-failed", NOT_ANSWERED), skip("feeders-silent", NOT_ANSWERED), proxy];
+    return [secrets, skip("feeders-auth", NOT_ANSWERED), skip("feeders-subscriptions", graph ? NOT_ANSWERED : "no graph feeder"), skip("feeders-unrouted", NOT_ANSWERED), skip("feeders-failed", NOT_ANSWERED), skip("feeders-silent", NOT_ANSWERED), proxy, delegated];
   }
-  return [secrets, checkAuth(status.feeders), checkSubscriptions(status.feeders, facts.now), checkUnrouted(status.feeders), checkFailed(status.feeders), checkSilent(status.feeders), proxy];
+  return [secrets, checkAuth(status.feeders), checkSubscriptions(status.feeders, facts.now), checkUnrouted(status.feeders), checkFailed(status.feeders), checkSilent(status.feeders), proxy, delegated];
 }

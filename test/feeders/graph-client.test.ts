@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CATCH_UP_LIMIT, graphClient, isGraphLink, type GraphClient } from "../../src/feeders/graph-client.js";
+import { appTokens, CATCH_UP_LIMIT, graphClient, isGraphLink, type GraphClient } from "../../src/feeders/graph-client.js";
+import type { FetchLike } from "../../src/feeders/provider-http.js";
 import { htmlToText } from "../../src/feeders/mail-parse.js";
 import { MAX_ANSWER_BYTES } from "../../src/feeders/provider-http.js";
 import { json, recording } from "../support/feeders.js";
@@ -8,10 +9,14 @@ import { ACCESS_TOKEN, CLIENT_SECRET, fakeGraph, GRAPH, mailAnswer, MAILBOX, mai
 const START = new Date("2026-11-05T12:00:00.000Z");
 const TOKEN_PATH = `/${TENANT}/oauth2/v2.0/token`;
 
+function appClient(fetch: FetchLike, now: () => Date): GraphClient {
+  return graphClient({ tokens: appTokens({ tenantId: TENANT, clientId: "client-id", credential: { kind: "secret", secret: CLIENT_SECRET }, fetch, now }), fetch, now });
+}
+
 function setup(): { fake: FakeGraph; client: GraphClient; advance: (ms: number) => void } {
   const fake = fakeGraph();
   let now = START;
-  const client = graphClient({ tenantId: TENANT, clientId: "client-id", clientSecret: CLIENT_SECRET, fetch: fake.fetch, now: () => now });
+  const client = appClient(fake.fetch, () => now);
   return {
     fake,
     client,
@@ -123,7 +128,7 @@ describe("answers", () => {
     const seen: RequestInit[] = [];
     const fake = fakeGraph();
     answerMail(fake);
-    const client = graphClient({ tenantId: TENANT, clientId: "client-id", clientSecret: CLIENT_SECRET, now: () => START, fetch: (url, init) => { seen.push(init); return fake.fetch(url, init); } });
+    const client = appClient((url, init) => { seen.push(init); return fake.fetch(url, init); }, () => START);
     await client.getMail(MAILBOX, MESSAGE_ID);
     expect(seen).toHaveLength(2);
     for (const init of seen) {
@@ -166,7 +171,7 @@ describe("URLs", () => {
     const path = `/users/post%40example.org/mailFolders/inbox/messages/delta`;
     fake.on("GET", path, () => json(JSON.stringify({ value: [{ id: "one" }, { id: "gone", "@removed": { reason: "deleted" } }] })));
     const answer = await client.mailFolderDelta(MAILBOX, "inbox", START);
-    expect(answer).toEqual({ ok: true, value: { ids: ["one"], next: null } });
+    expect(answer).toEqual({ ok: true, value: { ids: ["one"], next: null, delta: null } });
     const url = new URL(fake.to("GET", path)[0]?.url ?? "");
     expect(url.searchParams.get("$filter")).toBe(`receivedDateTime ge ${START.toISOString()}`);
     expect(fake.to("GET", path)[0]?.headers.prefer).toBe('IdType="ImmutableId"');

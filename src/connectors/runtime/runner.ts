@@ -21,7 +21,7 @@ export interface MemoryRunner {
 /** Ids, counts, codes and times only: never a subject, an address or a text. */
 export interface MemoryRunnerStatus {
   owner: string;
-  kind: "gmail" | "imap" | "notion";
+  kind: "gmail" | "graph-delegated" | "imap" | "notion";
   scopes: string[];
   last_success_at: string | null;
   /** The code of the last failure, cleared by the next success; null when the last pass succeeded. */

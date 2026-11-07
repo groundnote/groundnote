@@ -147,7 +147,8 @@ Secrets, only from the environment, names with `ID` = the id upper-cased and `-`
 |---|---|---|
 | `GROUNDNOTE_FEEDER_<ID>_API_KEY` | jamie | required |
 | `GROUNDNOTE_FEEDER_<ID>_WEBHOOK_SECRET` | jamie | required, ≥ 16 characters (Jamie generates it; its length is not documented) |
-| `GROUNDNOTE_FEEDER_<ID>_CLIENT_SECRET` | graph | required |
+| `GROUNDNOTE_FEEDER_<ID>_CLIENT_SECRET` | graph | this or `CLIENT_CERTIFICATE`, never both (`feeder-secret-ambiguous`) |
+| `GROUNDNOTE_FEEDER_<ID>_CLIENT_CERTIFICATE` | graph | base64 of one PEM with private key and certificate; a signed PS256 assertion replaces the secret (`feeder-secret-invalid` if key and certificate do not match). [m365.md](m365.md) |
 | `GROUNDNOTE_FEEDER_<ID>_CLIENT_STATE` | graph | required, 32–128 characters (Graph's limit) |
 
 Missing, too short, or equal to another secret → `StartupError` (`feeder-secret-missing`,

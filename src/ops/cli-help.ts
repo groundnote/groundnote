@@ -83,6 +83,11 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     about: "Asks the provider now and follows up as the watch does (ops socket). upstream unreachable is exit 1, deleted exit 0.",
     examples: ['groundnote sources refresh "jamie:7000000000000000001" --scope acme'],
   },
+  "feeders login": {
+    usage: ["groundnote feeders login <feeder-id> [--json]"],
+    about: "Signs one person in for a graph-delegated feeder (device code, docs/m365.md). Prints a code and a Microsoft page; the person signs in there with the configured mailbox. The service keeps the refresh token encrypted. Exit 1 when the sign-in was declined, expired or made with another account.",
+    examples: ["groundnote feeders login ruben-mail"],
+  },
   "feeders status": {
     usage: ["groundnote feeders status [--json]"],
     about: "Shows jobs with their codes, subscriptions, watches, rejected events, unrouted entries and silent feeders (ops socket).",

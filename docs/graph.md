@@ -434,7 +434,7 @@ children → `entity_tree` on the first node with `hidden_children > 0`, or the 
 ## 9. MCP (`src/mcp/instructions.ts`, `src/mcp/prompts.ts`, `src/mcp/tools/entity-*.ts`, `link-*.ts`)
 
 `new McpServer({name: "groundnote", version}, {instructions: INSTRUCTIONS})`. `tools/list` returns
-the seven core tools (with `rule_retract`, approval-modes.md §8) and the eight graph tools; `prompts/list` the six prompts of §9.4.
+the seven core tools (with `rule_retract`, approval-modes.md §8) and the eight graph tools; `prompts/list` the six prompts of §9.4 and `import_from_connector` ([m365.md](m365.md), way 3).
 
 ### 9.1 Server instructions (verbatim)
 

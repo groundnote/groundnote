@@ -201,6 +201,7 @@ describe("groundnote doctor", () => {
       "feeders-failed": "skip",
       "feeders-silent": "skip",
       "feeders-proxy": "skip",
+      "feeders-delegated": "skip",
       "approval-participants": "skip",
       "memory-runners": "skip",
       "extraction-overdue": "skip",
