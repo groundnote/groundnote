@@ -17,6 +17,8 @@ export const MAX_ENTRIES_HARD = 200;
 export const MAX_CANDIDATES = 20;
 /** Waits of a transient failure, in seconds; after the last one the job is `failed`. */
 export const RETRY_DELAYS_S = [60, 600, 3600, 21_600, 86_400] as const;
+/** The error code of a job that a failure inside `deliver` ended, before `:` and the error's class. */
+export const DELIVER_FAILED = "deliver-failed";
 /** An invalid output gets this many more attempts, carrying the remedy of the check. */
 export const INVALID_OUTPUT_RETRIES = 1;
 /** A source version without a result after this long turns `doctor` red. */

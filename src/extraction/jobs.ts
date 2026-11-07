@@ -43,6 +43,12 @@ export function leaseMatches(row: JobRow, token: string): boolean {
   return timingSafeEqual(Buffer.from(row.lease_sha256, "hex"), Buffer.from(leaseHash(token), "hex"));
 }
 
+/** The class of an error as a code: its name, never its message, which may quote the source. */
+export function errorClass(error: unknown): string {
+  const name = error instanceof Error ? error.name.replace(/[^A-Za-z0-9_]/g, "").slice(0, 60) : "";
+  return name === "" ? "unknown" : name;
+}
+
 const iso = (d: Date): string => d.toISOString();
 const plusSeconds = (d: Date, s: number): Date => new Date(d.getTime() + s * 1000);
 
@@ -79,17 +85,21 @@ export function beginDelivery(db: Db, id: string, token: string, leaseSeconds: n
 /**
  * A transient failure: wait per `RETRY_DELAYS_S`, after the last wait the job is `failed`. The count of
  * invalid outputs and the remedy stay, so the next claim carries the remedy and a lost lease grants no
- * further attempt.
+ * further attempt. With `mark` only the delivery holding that mark counts it, as in `finish`.
  */
-export function transientFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, error: string, now: Date): void {
+export function transientFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, error: string, now: Date, mark: string | null = null): void {
   const attempts = row.attempts + 1;
   const delay = RETRY_DELAYS_S[attempts - 1];
-  if (delay === undefined) {
-    db.prepare("UPDATE extraction_job SET attempts = ? WHERE id = ?").run(attempts, row.id);
-    finish(db, row.id, { state: "failed", error: error.slice(0, 200) }, now);
-    return;
-  }
   db.transaction(() => {
+    const held = db
+      .prepare("SELECT 1 FROM extraction_job WHERE id = ? AND (? IS NULL OR (state = 'claimed' AND lease_sha256 = ?))")
+      .get(row.id, mark, mark);
+    if (held === undefined) return;
+    if (delay === undefined) {
+      db.prepare("UPDATE extraction_job SET attempts = ? WHERE id = ?").run(attempts, row.id);
+      finish(db, row.id, { state: "failed", error: error.slice(0, 200) }, now, false, mark);
+      return;
+    }
     db.prepare(
       `UPDATE extraction_job SET state = 'retry_wait', attempts = ?, next_attempt_at = ?, lease_sha256 = NULL, lease_until = NULL,
          updated_at = ? WHERE id = ?`,
@@ -215,6 +225,8 @@ export interface ExtractionHealth {
   /** Versions stored more than `RESULT_DEADLINE_HOURS` ago without a result of the current profile: `doctor` red. */
   overdue: number;
   over_volume: number;
+  /** Failed jobs of the current profile by error code; a `deliver-failed:` code is a fault of the service. */
+  failed: Record<string, number>;
   spent_usd_month: number;
 }
 
@@ -239,5 +251,14 @@ export function health(db: Db, hash: string | null, zone: string, now: Date): Ex
             .get(cutoff, hash) as { n: number }
         ).n;
   const overVolume = (db.prepare("SELECT count(*) AS n FROM extraction_job WHERE over_volume = 1").get() as { n: number }).n;
-  return { states, overdue, over_volume: overVolume, spent_usd_month: spentUsd(db, zone, now) };
+  const failed =
+    hash === null
+      ? []
+      : (db
+          .prepare(
+            `SELECT coalesce(json_extract(outcome, '$.error'), 'unknown') AS error, count(*) AS n FROM extraction_job
+             WHERE state = 'failed' AND profile_hash = ? GROUP BY 1 ORDER BY 1`,
+          )
+          .all(hash) as { error: string; n: number }[]);
+  return { states, overdue, over_volume: overVolume, failed: Object.fromEntries(failed.map((r) => [r.error, r.n])), spent_usd_month: spentUsd(db, zone, now) };
 }

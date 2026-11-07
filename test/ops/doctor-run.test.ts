@@ -205,6 +205,7 @@ describe("groundnote doctor", () => {
       "approval-participants": "skip",
       "memory-runners": "skip",
       "extraction-overdue": "skip",
+      "extraction-failed": "skip",
       quality: "skip",
       "notion-verification": "skip",
     });

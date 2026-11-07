@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaimedJob, MAX_ENTRIES_PER_SOURCE, RETRY_DELAYS_S } from "../../../src/contracts/extraction.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { health } from "../../../src/extraction/jobs.js";
@@ -153,6 +153,24 @@ describe("deliver", () => {
     expect(await deliver(w, job, result(entries, []))).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 31 } } });
     expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).over_volume).toBe(1);
     expect(w.logs.some((l) => l.includes("extraction-volume"))).toBe(true);
+  });
+
+  it("counts a delivery that throws as an attempt at once and ends the job as failed after the cap, with the error class only", async () => {
+    const w = setup();
+    vi.spyOn(w.proposals, "propose").mockRejectedValue(new TypeError("Anna Beispiel liefert am Montag"));
+    for (const delay of RETRY_DELAYS_S) {
+      const job = await claimOne(w);
+      await expect(deliver(w, job, result())).rejects.toThrow(TypeError);
+      expect(jobState(w).state).toBe("retry_wait");
+      w.now.at = new Date(w.now.at.getTime() + delay * 1000);
+    }
+    const last = await claimOne(w);
+    await expect(deliver(w, last, result())).rejects.toThrow(TypeError);
+    expect(jobState(w)).toEqual({ state: "failed", outcome: JSON.stringify({ state: "failed", error: "deliver-failed:TypeError" }) });
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).failed).toEqual({ "deliver-failed:TypeError": 1 });
+    expect(w.logs.filter((l) => l.includes("extraction-deliver-failed"))).toHaveLength(RETRY_DELAYS_S.length + 1);
+    expect(w.logs.join("\n")).not.toContain("Anna Beispiel liefert");
   });
 });
 

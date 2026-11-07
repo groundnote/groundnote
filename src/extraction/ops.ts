@@ -15,6 +15,7 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
     states: h.states,
     overdue: h.overdue,
     over_volume: h.over_volume,
+    failed: h.failed,
     spent_usd_month: h.spent_usd_month,
     cap_usd_month: extractionBudgetUsd(settings.memory, scope),
   };
