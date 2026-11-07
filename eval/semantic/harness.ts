@@ -158,7 +158,7 @@ export function evalConfig(scopes: readonly string[], modelDir: string, reranker
       semantic: { enabled: true, model: "bge-m3", model_dir: modelDir },
       reranker: reranker ? { enabled: true, monthly_cap_usd: 0.5 } : { enabled: false },
     },
-    backup: { kind: "litestream", target: "s3://bucket/groundnote", prefix: "eval", deadman_url: "https://hc.example.org/ping/abc" },
+    backup: { kind: "litestream", target: "s3://bucket/groundnote", prefix: "eval", deadman_url: "https://hc.example.org/ping/abc", retention_days: 30 },
     at_rest: { kind: "volume" },
   });
 }
