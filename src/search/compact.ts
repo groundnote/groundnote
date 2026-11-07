@@ -1,0 +1,175 @@
+import type { Bundle, CompactBundle, CompactGroup, CompactSearchResponse, RelatedEntry, SearchResponse } from "./schemas.js";
+
+/**
+ * Upper bound for a compact `search_rules` answer, in characters of the larger of its model text
+ * and its structured JSON (section 9). The practice test saw agents fail on answers of 51 000
+ * characters and more; 30 000 keeps 40 % below the smallest of them (roughly 8 000–10 000 tokens
+ * of marked-up text, within the 25 000-token default of common MCP clients). Ten bundles with
+ * 300-character quotes and a shared relation need about 24 000 (test/mcp/search-compact.test.ts),
+ * so the default `limit: 10` fits; longer quotes or a higher `limit` drop the last bundles.
+ */
+export const SEARCH_COMPACT_MAX_CHARS = 30_000;
+
+/**
+ * Characters of a title in `related`, the ellipsis included. Mail subjects, attachment names and
+ * entity paths are foreign text of up to 3200 characters, and the model text frames every sentence
+ * of it, so a title of short sentences grows several times over; 120 keeps a common subject whole.
+ */
+export const RELATED_TITLE_CHARS = 120;
+
+const ELLIPSIS = "…";
+
+/** `text` cut to at most `max` code points, the last one an ellipsis when anything was cut. */
+function cut(text: string, max: number): string {
+  const points = Array.from(text);
+  if (points.length <= max) return text;
+  return max === 0 ? "" : `${points.slice(0, max - 1).join("")}${ELLIPSIS}`;
+}
+
+/** How much of the first bundle stays when it alone is over the cap; `Infinity` keeps everything. */
+interface FirstCut {
+  /** Group refs kept, counted across its groups in their fixed order. */
+  refs: number;
+  /** Code points of the head quote kept. */
+  quote: number;
+}
+
+const WHOLE: FirstCut = { refs: Infinity, quote: Infinity };
+
+function compactGroups(bundle: Bundle, limit: number): CompactGroup[] {
+  let left = limit;
+  return bundle.groups
+    .filter((g) => g.kind !== "source")
+    .map((g) => {
+      const entries = g.entries.slice(0, Math.max(0, left));
+      left -= entries.length;
+      const proposed = entries.filter((e) => !("redacted" in e) && e.proposed).map((e) => e.ref);
+      const adopted = entries.filter((e) => !("redacted" in e) && e.auto_adopted === true).map((e) => e.ref);
+      return {
+        kind: g.kind,
+        count: g.count,
+        refs: entries.map((e) => e.ref),
+        ...(proposed.length === 0 ? {} : { proposed_refs: proposed }),
+        ...(adopted.length === 0 ? {} : { auto_adopted_refs: adopted }),
+      };
+    });
+}
+
+function compactBundle(bundle: Bundle, related: Map<string, RelatedEntry>, first: FirstCut): CompactBundle {
+  const { head } = bundle;
+  const groups = compactGroups(bundle, first.refs);
+  const entries = new Map(bundle.groups.flatMap((g) => g.entries.map((e) => [e.ref, e] as const)));
+  for (const ref of groups.flatMap((g) => g.refs)) {
+    const entry = entries.get(ref);
+    if (entry !== undefined && !("redacted" in entry) && !related.has(ref)) related.set(ref, { ref, kind: entry.kind, date: entry.date, title: cut(entry.title, RELATED_TITLE_CHARS) });
+  }
+  return {
+    head: {
+      ref: head.ref,
+      kind: head.kind,
+      status: head.status,
+      adoption: head.adoption,
+      scope: head.scope,
+      title: head.title,
+      quote: Number.isFinite(first.quote) ? cut(head.source.quote, first.quote) : head.source.quote,
+      date: head.date,
+      valid_from: head.valid_from,
+      valid_until: head.valid_until,
+      expires_on: head.expires_on,
+      recheck: head.recheck,
+      source: {
+        kind: head.source.kind,
+        id: head.source.id,
+        timestamp: head.source.timestamp,
+        link: head.source.link,
+        ...(head.source.redacted === undefined ? {} : { redacted: head.source.redacted }),
+      },
+      coverage: head.coverage,
+    },
+    groups,
+    line: bundle.line,
+  };
+}
+
+function refCount(bundle: Bundle): number {
+  return bundle.groups.filter((g) => g.kind !== "source").reduce((sum, g) => sum + g.entries.length, 0);
+}
+
+/** The compact form of the first `keep` bundles, the first one cut by `first`; `related` holds only what they name. */
+function compactOf(full: SearchResponse, keep: number, first: FirstCut = WHOLE): CompactSearchResponse {
+  const related = new Map<string, RelatedEntry>();
+  const bundles = full.bundles.slice(0, keep).map((b, i) => compactBundle(b, related, i === 0 ? first : WHOLE));
+  const omitted = full.bundles.length - bundles.length;
+  const [lead] = full.bundles;
+  const omittedRefs = lead === undefined || !Number.isFinite(first.refs) ? 0 : Math.max(0, refCount(lead) - first.refs);
+  const quoteCut = lead !== undefined && bundles[0] !== undefined && bundles[0].head.quote !== lead.head.source.quote;
+  const truncated =
+    omitted === 0 && omittedRefs === 0 && !quoteCut
+      ? null
+      : { omitted, ...(omittedRefs === 0 ? {} : { omitted_refs: omittedRefs }), ...(quoteCut ? { quote_cut: true as const } : {}) };
+  return {
+    search_id: full.search_id,
+    scopes: full.scopes,
+    stages: full.stages,
+    query: { terms: full.query.terms },
+    bundles,
+    related: [...related.values()],
+    abstained: full.abstained,
+    truncated,
+  };
+}
+
+interface Fitted {
+  x: number;
+  value: CompactSearchResponse;
+  fits: boolean;
+}
+
+/**
+ * The largest `x` in `[lo, hi]` whose answer fits, by binary search over a size that grows with
+ * `x`; `lo` with `fits: false` when none does. About log2(hi − lo) + 1 renders, never one per step.
+ */
+function largestFitting(lo: number, hi: number, render: (x: number) => CompactSearchResponse, fits: (value: CompactSearchResponse) => boolean): Fitted {
+  let best: Fitted | null = null;
+  let worst: Fitted | null = null;
+  let low = lo;
+  let high = hi;
+  while (low <= high) {
+    const x: number = high === hi && best === null && worst === null ? hi : Math.floor((low + high) / 2);
+    const value = render(x);
+    if (fits(value)) {
+      best = { x, value, fits: true };
+      low = x + 1;
+    } else {
+      if (x === lo) worst = { x, value, fits: false };
+      high = x - 1;
+    }
+  }
+  return best ?? worst ?? { x: lo, value: render(lo), fits: false };
+}
+
+/**
+ * The compact answer within `maxChars` as `size` measures it, in this order until it fits: whole
+ * bundles are dropped from the end (`truncated.omitted`); when the first bundle alone is over, its
+ * group refs are dropped from the end of its last group (`truncated.omitted_refs`), then its quote
+ * is cut with an ellipsis (`truncated.quote_cut`). Titles in `related` are always cut to
+ * {@link RELATED_TITLE_CHARS}. The first head stays, so a non-empty search never answers empty;
+ * statement (≤ 500 characters) and `line` are never cut, because the line repeats the statement
+ * and the model text marks it human-confirmed only while both agree. Each step is a binary search,
+ * so a search with `limit: 50` renders about 25 times, not once per dropped bundle.
+ */
+export function compactResponse(
+  full: SearchResponse,
+  size: (value: CompactSearchResponse) => number,
+  maxChars: number = SEARCH_COMPACT_MAX_CHARS,
+): CompactSearchResponse {
+  const fits = (value: CompactSearchResponse): boolean => size(value) <= maxChars;
+  const [lead] = full.bundles;
+  if (lead === undefined) return compactOf(full, 0);
+  let fitted = largestFitting(1, full.bundles.length, (keep) => compactOf(full, keep), fits);
+  const refs = refCount(lead);
+  if (!fitted.fits && refs > 0) fitted = largestFitting(0, refs - 1, (r) => compactOf(full, 1, { refs: r, quote: Infinity }), fits);
+  const quote = Array.from(lead.head.source.quote).length;
+  if (!fitted.fits && quote > 0) fitted = largestFitting(0, quote - 1, (q) => compactOf(full, 1, { refs: 0, quote: q }), fits);
+  return fitted.value;
+}

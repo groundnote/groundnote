@@ -1,0 +1,24 @@
+# Nightly backup chain of Groundnote (docs/cli.md §8): copy, restore probe, dead-man ping.
+# Started by groundnote-nightly.timer. The ping is sent only when copy and probe both passed,
+# so a stopped service, a failed copy or a failed probe lets the dead-man switch alert.
+#
+# /etc/groundnote/ops.env (owner root:root, mode 0600; systemd reads EnvironmentFile as root before
+# it switches to User=groundnote) holds the three variables; never put the token into this file:
+#   GROUNDNOTE_DATA_DIR=/var/lib/groundnote/data
+#   GROUNDNOTE_CONFIG=/etc/groundnote/groundnote.json
+#   GROUNDNOTE_OPS_TOKEN=<the service's ops token>
+#
+# The JSON report on stdout holds paths, counts and hashes, never content or tokens; the journal
+# may keep it (journalctl -u groundnote-nightly).
+
+[Unit]
+Description=Groundnote nightly backup run, restore probe and dead-man ping
+# No Requires=: a stopped service must fail the run, not be started by it.
+After=groundnote.service
+
+[Service]
+Type=oneshot
+User=groundnote
+UMask=0077
+EnvironmentFile=/etc/groundnote/ops.env
+ExecStart=/usr/local/bin/groundnote backup nightly --json

@@ -1,0 +1,209 @@
+import type { JWTVerifyGetKey } from "jose";
+import { Hono, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { getCookie } from "hono/cookie";
+import { authSettings, readCredential, type AuthSettings } from "../auth/credentials.js";
+import type { Channel } from "../auth/identity.js";
+import type { MountGuard } from "../backup/directory.js";
+import type { BackupLock } from "../backup/lock.js";
+import type { RunAnswer } from "../backup/schemas.js";
+import { identifyCaller, type Caller } from "../auth/scope-check.js";
+import type { Env } from "../config/env.js";
+import type { Config } from "../config/file.js";
+import type { FeederSecrets } from "../config/feeders.js";
+import type { OpsStore } from "../db/ops-store.js";
+import type { ScopeStore } from "../db/scope-store.js";
+import type { FeederCounters } from "../feeders/ops-tables.js";
+import type { Logger } from "../log.js";
+import type { SearchStages } from "../search/search.js";
+import { registerRedactionPages } from "../approval/redaction-routes.js";
+import { approvalErrorPage, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
+import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContext } from "./errors.js";
+import { RateLimiter } from "./rate-limit.js";
+import { registerDecision } from "./routes/decision.js";
+import { registerRetract } from "./routes/retract.js";
+import { registerEntities } from "./routes/entities.js";
+import { EVENT_PATH, registerEvents } from "./routes/events.js";
+import { registerExport } from "./routes/export.js";
+import { registerHealth } from "./routes/health.js";
+import { registerLinks } from "./routes/links.js";
+import { registerMcp } from "./routes/mcp.js";
+import { registerProposals } from "./routes/proposals.js";
+import { registerRedactions } from "./routes/redactions.js";
+import { registerFeedback } from "./routes/feedback.js";
+import { registerProvenance } from "./routes/provenance.js";
+import { registerRules } from "./routes/rules.js";
+import { registerSearch } from "./routes/search.js";
+import { registerSources } from "./routes/sources.js";
+import { registerStatus } from "./routes/status.js";
+import { registerStructure } from "./routes/structure.js";
+import { registerWellKnown } from "./routes/well-known.js";
+
+export interface AppDeps {
+  env: Env;
+  config: Config;
+  ops: OpsStore;
+  scopes: ScopeStore;
+  log: Logger;
+  now: () => Date;
+  /** JWKS resolver for Access JWTs; required in cloudflare-access mode, unused in dev-token mode. */
+  keys: JWTVerifyGetKey | undefined;
+  version: string;
+  /** Stages b and c of the running service; `NO_STAGES` when none is built. */
+  stages: SearchStages;
+  /** The lock shared with the ops listener and the run a redaction starts (docs/redaction.md 5.5, 7.1). */
+  backup: { lock: BackupLock; run: () => Promise<RunAnswer>; mountGuard?: MountGuard };
+  /** One entry per configured feeder (docs/feeders.md §4). */
+  feederSecrets: FeederSecrets;
+  /** Rejected events since the start, in memory (docs/feeders.md §16.1). */
+  feederCounters: FeederCounters;
+}
+
+export interface AppEnv {
+  Variables: { caller: Caller | undefined };
+}
+
+export type App = Hono<AppEnv>;
+
+/** Everything a route needs: the app dependencies plus the derived auth settings. */
+export interface RouteDeps extends AppDeps {
+  auth: AuthSettings;
+  errors: ErrorContext;
+  /** Per grant, shared by `POST /v1/proposals` and MCP `propose_rule`: each proposal is a quote probe, whichever way it comes. */
+  proposalProbes: RateLimiter;
+  /** Failed quote probes per grant, on both channels: the expensive answer, and one an honest agent seldom gets. */
+  quoteRefusals: RateLimiter;
+}
+
+export const BODY_LIMIT = 256 * 1024;
+export const SOURCES_BODY_LIMIT = 10 * 1024 * 1024;
+
+const DECISION_PATH = /^\/v1\/rules\/[^/]+\/decision$/;
+/** The export is the whole scope incl. rejected rules: approval channel, persons with `decide` (D71). */
+const EXPORT_PATH = /^\/v1\/export\/[^/]+$/;
+/** The entry and result pages of Endgültig löschen: they read whole targets, so they count like their routes (docs/redaction.md 5.2). */
+const REDACTION_PAGES = /^\/approval\/redact(?:ions\/[^/]+)?$/;
+
+/** The channel of a public path (section 5.1); `undefined` for paths without credentials. */
+export function channelOf(path: string): Channel | undefined {
+  if (path === "/mcp" || path.startsWith("/mcp/")) return "mcp";
+  if (EVENT_PATH.test(path)) return undefined;
+  if (DECISION_PATH.test(path) || EXPORT_PATH.test(path)) return "approval";
+  if (STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path)) return "approval";
+  if (path === "/approval/login" || path === "/approval/style.css") return undefined;
+  if (path === "/approval" || path.startsWith("/approval/")) return "approval";
+  if (path.startsWith("/v1/")) return "api";
+  return undefined;
+}
+
+/** The caller set by the auth middleware; a route outside a channel asking for it is a bug. */
+export function callerOf(c: { get(key: "caller"): Caller | undefined }): Caller {
+  const caller = c.get("caller");
+  if (caller === undefined) throw new Error("route has no channel");
+  return caller;
+}
+
+function authenticate(deps: RouteDeps): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const channel = channelOf(c.req.path);
+    if (channel !== undefined) {
+      const credential = await readCredential(
+        { header: (name) => c.req.header(name), cookie: (name) => getCookie(c, name) },
+        channel,
+        deps.auth,
+        deps.now,
+      );
+      c.set("caller", identifyCaller(credential, channel, deps));
+    }
+    await next();
+  };
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * Per-grant limits (threat model "Abuse limits", F1): requests on `/v1`, decisions and exports on
+ * the approval channel. Runs after authentication, so only callers with an active grant count.
+ * `/mcp` limits itself in its route, because its limit depends on the JSON-RPC method (D131).
+ */
+function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
+  const limits = deps.config.limits;
+  const requests = new RateLimiter(limits.requests_per_minute, deps.now);
+  const decisions = new RateLimiter(limits.decisions_per_minute, deps.now);
+  const exports = new RateLimiter(limits.exports_per_hour, deps.now, HOUR_MS);
+  const limiterOf = (caller: Caller, path: string): RateLimiter | undefined => {
+    if (path === "/mcp") return undefined;
+    if (caller.channel !== "approval") return requests;
+    if (DECISION_PATH.test(path) || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path)) return decisions;
+    return EXPORT_PATH.test(path) ? exports : undefined;
+  };
+  return async (c, next) => {
+    const caller = c.get("caller");
+    const limiter = caller === undefined ? undefined : limiterOf(caller, c.req.path);
+    if (caller !== undefined && limiter !== undefined) {
+      const retryAfter = limiter.take(caller.grant.id);
+      if (retryAfter > 0) {
+        deps.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "rate-limited" });
+        throw rateLimited(retryAfter);
+      }
+    }
+    await next();
+  };
+}
+
+function limitBodies(): MiddlewareHandler<AppEnv> {
+  const tooLarge = (): never => {
+    throw new ApiError(413, "payload-too-large");
+  };
+  const sources = bodyLimit({ maxSize: SOURCES_BODY_LIMIT, onError: tooLarge });
+  const other = bodyLimit({ maxSize: BODY_LIMIT, onError: tooLarge });
+  return (c, next) => {
+    // The event routes read their own limit, after the checks that come first (docs/feeders.md §8.1, §8.2).
+    if (EVENT_PATH.test(c.req.path)) return next();
+    return c.req.path === "/v1/sources" ? sources(c, next) : other(c, next);
+  };
+}
+
+/** The public app. Credentials are checked before any body is read. */
+export function createApp(deps: AppDeps): App {
+  const routeDeps: RouteDeps = {
+    ...deps,
+    auth: authSettings(deps.env, deps.config, deps.keys),
+    errors: { publicUrl: deps.config.public_url, log: deps.log },
+    proposalProbes: new RateLimiter(deps.config.limits.grant_requests_per_minute, deps.now),
+    quoteRefusals: new RateLimiter(deps.config.limits.requests_per_minute, deps.now),
+  };
+  const app = new Hono<AppEnv>();
+  app.use("*", authenticate(routeDeps));
+  app.use("*", limitRates(routeDeps));
+  app.use("*", limitBodies());
+
+  registerHealth(app, routeDeps);
+  registerWellKnown(app, routeDeps);
+  registerSources(app, routeDeps);
+  registerEvents(app, routeDeps);
+  registerSearch(app, routeDeps);
+  registerFeedback(app, routeDeps);
+  registerRules(app, routeDeps);
+  registerProvenance(app, routeDeps);
+  registerStatus(app, routeDeps);
+  registerExport(app, routeDeps);
+  registerProposals(app, routeDeps);
+  registerEntities(app, routeDeps);
+  registerLinks(app, routeDeps);
+  registerMcp(app, routeDeps);
+  registerDecision(app, routeDeps);
+  registerRetract(app, routeDeps);
+  registerStructure(app, routeDeps);
+  registerRedactions(app, routeDeps);
+  registerApproval(app, routeDeps);
+  registerRedactionPages(app, routeDeps);
+
+  app.notFound((c) =>
+    wantsApprovalHtml(c) ? approvalErrorPage(c, new ApiError(404, "not-found"), routeDeps) : errorResponse(404, "not-found", {}, routeDeps.errors),
+  );
+  app.onError((error, c) =>
+    wantsApprovalHtml(c) ? approvalErrorPage(c, error, routeDeps) : toErrorResponse(error, routeDeps.errors),
+  );
+  return app;
+}

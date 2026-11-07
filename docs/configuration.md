@@ -1,0 +1,167 @@
+# Configuration
+
+Groundnote is configured by one JSON file without secrets and by environment variables for
+everything secret.
+
+Groundnote reads `groundnote.json` (path from `GROUNDNOTE_CONFIG`, default `./groundnote.json`).
+The file contains no secrets. It is validated at start; invalid configuration refuses to start.
+
+```json
+{
+  "instance": "my-company",
+  "zone": "Europe/Berlin",
+  "public_url": "https://groundnote.example.org",
+  "scopes": [
+    { "name": "sales", "providers_allowed": [] }
+  ],
+  "access": {
+    "team_domain": "https://my-team.cloudflareaccess.com",
+    "aud_mcp": "<audience tag of the MCP application>",
+    "aud_approval": "<audience tag of the approval application>",
+    "aud_api": "<audience tag of the API application>"
+  },
+  "search": {
+    "synonyms": [["hook", "bracket", "hanger"]],
+    "languages": ["de", "en"],
+    "min_coverage": 0,
+    "semantic": { "enabled": false },
+    "reranker": { "enabled": false }
+  },
+  "recheck_after_days": 180,
+  "approval": {
+    "mode": "classified",
+    "scopes": { "sales": { "mode": "classified", "internal_participants": ["anna@example.org"] } }
+  },
+  "feeders": [
+    { "id": "jamie-main", "kind": "jamie", "key_scope": "me",
+      "routes": [{ "tag": "sales", "scope": "sales" }] },
+    { "id": "graph-main", "kind": "graph",
+      "tenant_id": "00000000-0000-4000-8000-000000000000",
+      "client_id": "00000000-0000-4000-8000-000000000001",
+      "mailboxes": [{ "address": "sales@example.org", "scope": "sales",
+                      "folders": ["inbox", "sentitems"], "chats": false }] }
+  ],
+  "backup": {
+    "kind": "litestream",
+    "target": "https://<account-id>.r2.cloudflarestorage.com/<bucket>",
+    "prefix": "groundnote-prod",
+    "deadman_url": "https://<your dead-man switch ping URL>",
+    "retention_days": 30
+  },
+  "at_rest": { "kind": "volume" }
+}
+```
+
+`at_rest` is required: put the data directory on an encrypted volume, then state it with
+`{"kind": "volume"}`, optionally with `attested_at` where `groundnote doctor` cannot see the volume
+([security/data-at-rest.md](security/data-at-rest.md)). Any other kind, such as `sqlcipher`, fails the start.
+
+`keys.rotation_days` (30 to 3650, default 365) is the age from which `groundnote doctor` fails a current
+backup key (`scope-keys`). Create the keys with `groundnote key create` after `scope create`
+([backup.md](backup.md)).
+
+`search.semantic` (`{enabled, model: "bge-m3" | "qwen3-embedding-0.6b", model_dir}`) switches on
+stage b for every scope whose `providers_allowed` names `local`; fetch the model once with
+`groundnote model fetch` and check it with `groundnote doctor`. `search.reranker` (`{enabled,
+monthly_cap_usd, monthly_cap_usd_per_grant, timeout_ms, threshold, threshold_proactive}`) switches on stage c for scopes with `reranker: true`
+and `typesafe` allowed; a search over several scopes reranks only when every one of them allows it. Keys and defaults: [search/stages-b-c.md](search/stages-b-c.md) §8.
+
+The `scopes` list is what *may* exist. A scope file is only created by
+`groundnote scope create <name>`. `recheck_after_days` (30 to 730) controls when a rule is shown
+with "still valid?". `approval.mode` is `autonomous`, `classified` (the project default shown
+here) or `manual`; without the `approval` block every scope runs `manual`, and the mandatory
+exceptions are never configurable ([approval-modes.md](approval-modes.md) §3). Modes A and B also adopt entities and links ([structure-adoption.md](structure-adoption.md)): `approval.max_auto_structure_per_day` (default 200) bounds that per scope and day, `approval.max_auto_structure_per_grant_per_day` (default 50) per grant in a scope and day, and a move of more than `approval.subtree_max_nodes` entities (default 25, also without the block) waits as a request for a person. The `access` block is only used in `cloudflare-access` mode. `backup.kind` is `litestream` (needs `target`, `prefix`, `deadman_url`, `retention_days`) or
+`copy` (needs `directory`, `deadman_url`, `retention_days`); see [backup.md](backup.md). `retention_days` is your restic or Litestream retention: approval pages name it as the erasure deadline, so it has no default. `max_plain_bytes` (default 1 GiB) bounds one file of a backup or export. With `litestream`, `bucket_encryption_attested_at` is the day you last checked the bucket's encryption, which Groundnote cannot see. Unknown keys
+fail the start. The file in the example must match your auth mode: `access` is required in
+`cloudflare-access` mode, together with an `https` `public_url`.
+
+| Variable | Meaning |
+|---|---|
+| `GROUNDNOTE_AUTH_MODE` | `cloudflare-access` or `dev-token`. No default: without it the server refuses to start. |
+| `GROUNDNOTE_CONFIG` | Path to `groundnote.json` (default `./groundnote.json`). |
+| `GROUNDNOTE_DATA_DIR` | Data directory (default `./data`). Created `0700`; SQLite files are created `0600`. The server refuses to start (`data-dir-permissions`) if the directory, `scopes/` or any SQLite file in them is group- or world-accessible; fix with `chmod 700` on directories, `chmod 600` on files. Holds the ops socket `ops.sock`. With a bind mount instead of a named volume, the host directory must be owned by uid 10001 and have mode `0700`. |
+| `GROUNDNOTE_KEY_DIR` | Absolute path of the age identities for backups and exports (`instance/<key-id>.key`, `scopes/<scope>/<key-id>.key`; directories `0700` or `0500`, files `0600` or `0400`). Must lie outside the data directory, `backup.directory` and `backup.export_directory` (`key-dir-invalid`). Without it the service starts and reads work, but backup runs, probes, verifies and exports fail with `key-missing`, and no dead-man ping is sent. The service only reads it. |
+| `GROUNDNOTE_REQUIRE_MOUNTED_DIRS` | `1` (set by the container image; default off): `backup.directory`, `backup.export_directory` and `GROUNDNOTE_KEY_DIR` must not lie on the same device as `/`. A key folder without a mount refuses the start (`key-dir-invalid`), a backup or export folder refuses the run (`backup-directory-invalid`, `export-directory-invalid`), and an export folder without a mount keeps a purge `pending` ([redaction.md](redaction.md) 4.4). |
+| `GROUNDNOTE_SESSION_SECRET` | Signs approval sessions and CSRF tokens. |
+| `GROUNDNOTE_HOST`, `GROUNDNOTE_PORT` | Public listener (default `127.0.0.1`, `8794`). |
+| `GROUNDNOTE_OPS_TOKEN` | Required, at least 32 characters. Bearer for the ops socket used by the `groundnote` CLI. `GROUNDNOTE_OPS_PORT` no longer exists; setting it refuses the start. |
+| `GROUNDNOTE_DEV_MCP_TOKEN` | Dev-token mode: bearer for `/mcp`. At least 32 characters. |
+| `GROUNDNOTE_DEV_APPROVAL_TOKEN` | Dev-token mode: password for the approval login. At least 32 characters, different from the MCP token. |
+| `GROUNDNOTE_DEV_IDENTITY` | Dev-token mode: email of the single approving person. |
+| `GROUNDNOTE_DEV_ALLOW_NON_LOOPBACK` | Dev-token mode: allow a non-loopback bind (container use only). |
+| `TYPESAFE_API_KEY` | Stage c only: required as soon as a scope can run the reranker (`search.reranker.enabled`, `reranker: true` and `typesafe` in its `providers_allowed`); otherwise the start is refused with `reranker-key-missing`. |
+| `GROUNDNOTE_FEEDER_<ID>_API_KEY`, `_WEBHOOK_SECRET` | Jamie feeder, `<ID>` = its id upper-cased with `-` → `_`: the REST key and the webhook secret (≥ 16 characters). A configured feeder without them refuses the start. |
+| `GROUNDNOTE_FEEDER_<ID>_CLIENT_SECRET`, `_CLIENT_STATE` | Graph feeder: the app's client secret and the `clientState` of its subscriptions (32–128 characters). A configured feeder without them refuses the start. |
+
+The default bind is `127.0.0.1:8794`; any two secrets that are equal, or too short, refuse the start. Secrets come only from the environment, never from the
+config file, and are never logged.
+
+## The CLI
+
+`groundnote help` lists every command; the full reference is [cli.md](cli.md). The api commands
+use the caller's own credential (`GROUNDNOTE_URL` with `GROUNDNOTE_API_TOKEN`, or `cli.json` from
+`groundnote config init`). The ops commands talk to the ops listener on the Unix socket `ops.sock`
+in the data directory (mode `0600`, no TCP port) and read `GROUNDNOTE_DATA_DIR` and
+`GROUNDNOTE_OPS_TOKEN`; they refuse to send the token to a socket that another user owns.
+`groundnote doctor` checks the setup and names a remedy for each finding. In dev-token mode,
+never publish the server port on a public interface.
+
+## Production: Cloudflare Access
+
+In production run Groundnote behind **Cloudflare Access** (`GROUNDNOTE_AUTH_MODE=cloudflare-access`)
+with **Managed OAuth** enabled on the MCP application. Groundnote verifies the
+`Cf-Access-Jwt-Assertion` header (RS256 against your team's JWKS, issuer and audience) and serves
+`/.well-known/oauth-protected-resource` (RFC 9728) so clients can discover the login. Use three
+Access applications with **separate audiences** for `/mcp`, `/approval` and the rest of `/v1/*`;
+an MCP token is rejected on the approval routes. With feeders, set a **bypass** policy for `/v1/events/*`: a provider
+cannot log in, and the service checks the signature or `clientState` itself ([feeders.md](feeders.md) §8). Dev-token mode with a bearer token is for local
+tests only.
+
+## Limits
+
+`limits` are in-process token buckets ([architecture.md](architecture.md) §3); every key is optional. Besides the request, decision, login
+and export budgets, feeders add `events_per_minute` (600, proven deliveries per feeder id), `event_rejections_per_minute` (60, refused event
+requests per client address), `event_validations_per_minute` (30, Graph validations per client address), `event_reads_per_address` (4) and
+`event_read_bytes_per_address` (20 MiB, at least 10 MiB) for what one client address may read at once, `event_reads_per_feeder` (16) and `event_reads_total` (32) bodies read at once, `event_read_bytes_per_feeder`
+(40 MiB) and `event_read_bytes_total` (60 MiB, each at least 10 MiB), `event_read_timeout_ms` (20 000, at most 29 000), `source_max_bytes`
+(2 MiB) and `segment_max_bytes` (64 KiB). `source_max_bytes` counts the UTF-8 bytes received and, against the same number, the
+characters of text, segments and attachments after NFKC, which can lengthen a text eighteenfold (`422 source-too-large`, D247).
+`requests_per_minute` (60) is per grant on `/v1`; `/mcp` counts `grant_requests_per_minute` (600) per grant, with a bucket of twice
+that for handshake and list messages (D241, D242). `POST /v1/proposals` and `propose_rule` share one bucket per grant of
+`grant_requests_per_minute`, each message of a batch counted (D243). Failed quote checks take from a bucket of their own,
+`requests_per_minute` per grant on both channels, because one failed check costs a whole probe (D245). The quote budget itself is
+fixed: one probe compares at most 16 MiB of characters and then answers `quote-not-found` (D245). **`trusted_proxy`** (default `false`) makes the last `X-Forwarded-For` entry the client address; it
+applies to the login page and to `/v1/events/*`. Behind a proxy without it, all event requests share the proxy's address: one bad
+sender uses up the budget of refusals of the rest, and all senders together get the four reads of one address.
+
+## Feeders
+
+`feeders` connects meetings and mail ([feeders.md](feeders.md); built). Each entry has an `id` and a `kind`:
+
+- `jamie`: `key_scope` (`me` or `workspace`), `routes` (`[{tag, scope}]`), optional `default_scope`. Needs Jamie's Plus plan for the webhook.
+- `graph`: `tenant_id`, `client_id`, `mailboxes` (`[{address, scope, folders, chats}]`). `chats` is off by default: whether Teams chats need a
+  Protected API request or a payment model is not verified.
+
+The same tag twice in a feeder or the same mailbox twice refuses the start. Several tags pointing at different scopes, or no match without a
+`default_scope`, stores **nothing**: the job is `unrouted`, with a warning in the log, `GET /ops/feeders`, `groundnote feeders status` and
+`groundnote doctor`, and it is retried once the tag or config is fixed. `approval.scopes.<s>.internal_participants` lists exact addresses; only a
+speaker matched to one of them counts as internal.
+
+`Mail.Read` (Application) reads every mailbox of the tenant: limit the app in Exchange to the configured mailboxes.
+
+## Backup
+
+Each scope is one SQLite file in WAL mode. **The service never schedules a backup.**
+`groundnote backup nightly` (copy, restore probe with the nightly export, then the dead-man ping
+to `backup.deadman_url`) is meant for one OS timer a day ([cli.md](cli.md) §8); the service does
+not start or supervise Litestream yet. Around it: `groundnote export <scope>` (complete Markdown
+archive encrypted to the scope key, persons with `decide` only), `groundnote backup verify` (compares the newest backup with
+the live scope) and `groundnote restore --to <file>`. Choose one way per instance with `backup.kind`:
+`copy` (consistent copies, encrypted with `age` to a key per scope, into a directory that restic or
+similar picks up, **the recommended default**) or
+`litestream` (continuous replication to S3-compatible storage for a low recovery point).
+Copies and exports are refused without a key (`key-missing`); the live data directory must lie on an
+encrypted volume. Litestream 0.5.x cannot encrypt client-side: replicated pages are plaintext to the
+bucket operator, so use it only with a trusted bucket and bucket-side encryption.
+The container image ships `sqlite3`, `age` and Litestream. See [backup.md](backup.md) and
+[examples/litestream.yml](../examples/litestream.yml).

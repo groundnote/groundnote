@@ -1,0 +1,31 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.groundnote/groundnote",
+  "title": "Groundnote",
+  "description": "Keeps the rules from your meetings and mail with quote, source and date, on your own server.",
+  "websiteUrl": "https://groundnote.dev",
+  "repository": {
+    "url": "https://github.com/groundnote/groundnote",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/groundnote/groundnote:0.1.0",
+      "runtimeHint": "docker",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:8794/mcp",
+        "headers": [
+          {
+            "name": "Authorization",
+            "description": "Bearer token of the MCP channel, or a Cloudflare Access token in production.",
+            "isRequired": true,
+            "isSecret": true
+          }
+        ]
+      }
+    }
+  ]
+}

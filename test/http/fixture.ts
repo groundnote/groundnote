@@ -1,0 +1,171 @@
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
+import { parseEnv, type RawEnv } from "../../src/config/env.js";
+import { INSTANCE_KEY, type KeyDirectory } from "../../src/keys/directory.js";
+import { keyDirectory, registerKeys } from "../support/keys.js";
+import { parseConfig } from "../../src/config/file.js";
+import type { Grant, Right } from "../../src/db/ops-store.js";
+import { BackupLock } from "../../src/backup/lock.js";
+import type { RunAnswer } from "../../src/backup/schemas.js";
+import { feederSecrets } from "../../src/config/feeders.js";
+import { FeederCounters } from "../../src/feeders/ops-tables.js";
+import { createApp, type App } from "../../src/http/app.js";
+import { jsonLogger } from "../../src/log.js";
+import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
+import { validConfig } from "../support/config.js";
+import { randomSecret } from "../support/secrets.js";
+import { NO_STAGES, type SearchStages } from "../../src/search/search.js";
+
+export const TEAM_DOMAIN = "https://example.cloudflareaccess.com";
+export const PUBLIC_URL = "https://groundnote.example.org";
+export const AUD = { mcp: "aud-mcp", approval: "aud-approval", api: "aud-api" } as const;
+export const CHALLENGE = `Bearer resource_metadata="${PUBLIC_URL}/.well-known/oauth-protected-resource"`;
+
+type SigningKey = Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
+
+export interface SignOptions {
+  aud?: string;
+  iss?: string;
+  expiresInS?: number;
+  notBeforeInS?: number;
+  issuedAtInS?: number;
+  key?: SigningKey;
+  kid?: string;
+}
+
+/** The run a redaction starts, when a test does not care about the copy. */
+const NOTHING_COPIED: RunAnswer = { ok: true, kind: "litestream", ran: false, started_at: NOW.toISOString(), finished_at: NOW.toISOString(), ops: null, scopes: [] };
+
+export interface AppFixture {
+  lock: BackupLock;
+  app: App;
+  stores: Stores;
+  logs: string[];
+  env: RawEnv;
+  sign(claims: JWTPayload, options?: SignOptions): Promise<string>;
+  person(email: string, scopes?: string[], rights?: Right[]): Grant;
+  service(commonName: string, scopes?: string[], rights?: Right[]): Grant;
+  close(): void;
+}
+
+const KID = "test-key";
+
+/** Optional changes to the standard test app: config keys on top of `validConfig()` and a clock. */
+export interface FixtureOptions {
+  /** The follow-up run of a redaction (docs/redaction.md 7.1); default: nothing is copied. */
+  backupRun?: () => Promise<RunAnswer>;
+  config?: Record<string, unknown>;
+  now?: () => Date;
+  stages?: SearchStages;
+  /** `GROUNDNOTE_KEY_DIR`; `keyedAccessApp` sets it and registers the keys. */
+  keyDir?: string | undefined;
+  /** Further environment variables, such as a feeder's secrets. */
+  env?: RawEnv;
+}
+
+let rsaKeys: ReturnType<typeof generateKeyPair> | undefined;
+
+/** RSA generation takes a random time, seconds under load; no test here needs a key of its own app. */
+function sharedRsaKeys(): ReturnType<typeof generateKeyPair> {
+  rsaKeys ??= generateKeyPair("RS256");
+  return rsaKeys;
+}
+
+/** In-process public app in cloudflare-access mode, signed with a locally generated RSA key. */
+export async function accessApp(scopes: readonly string[] = ["acme", "beta"], options: FixtureOptions = {}): Promise<AppFixture> {
+  const { publicKey, privateKey } = await sharedRsaKeys();
+  const jwk = { ...(await exportJWK(publicKey)), kid: KID, alg: "RS256", use: "sig" };
+  const keys = createLocalJWKSet({ keys: [jwk] });
+  const env: RawEnv = {
+    GROUNDNOTE_AUTH_MODE: "cloudflare-access",
+    GROUNDNOTE_OPS_TOKEN: randomSecret(),
+    GROUNDNOTE_SESSION_SECRET: randomSecret(),
+    ...(options.keyDir === undefined ? {} : { GROUNDNOTE_KEY_DIR: options.keyDir }),
+    ...options.env,
+  };
+  return build(env, keys, scopes, privateKey, options);
+}
+
+/** `accessApp` with a key directory and a registered key for the instance and each scope: what an export needs. */
+export async function keyedAccessApp(scopes: readonly string[] = ["acme", "beta"], options: FixtureOptions = {}): Promise<AppFixture & { keyDir: KeyDirectory }> {
+  const keyDir = keyDirectory();
+  const f = await accessApp(scopes, { ...options, keyDir: keyDir.root });
+  await registerKeys(keyDir, f.stores.ops, [INSTANCE_KEY, ...scopes]);
+  return { ...f, keyDir };
+}
+
+/** In-process public app in dev-token mode. */
+export function devApp(env: RawEnv, scopes: readonly string[] = ["acme", "beta"], options: FixtureOptions = {}): AppFixture {
+  return build(env, undefined, scopes, undefined, options);
+}
+
+export function devEnv(): RawEnv {
+  return {
+    GROUNDNOTE_AUTH_MODE: "dev-token",
+    GROUNDNOTE_OPS_TOKEN: randomSecret(),
+    GROUNDNOTE_SESSION_SECRET: randomSecret(),
+    GROUNDNOTE_DEV_MCP_TOKEN: randomSecret(),
+    GROUNDNOTE_DEV_APPROVAL_TOKEN: randomSecret(),
+    GROUNDNOTE_DEV_IDENTITY: "dev@example.org",
+  };
+}
+
+function build(
+  env: RawEnv,
+  keys: ReturnType<typeof createLocalJWKSet> | undefined,
+  created: readonly string[],
+  privateKey: SigningKey | undefined,
+  options: FixtureOptions,
+): AppFixture {
+  const stores = openStores(tempDir());
+  for (const scope of created) stores.scopes.create(scope);
+  const logs: string[] = [];
+  const now = options.now ?? ((): Date => NOW);
+  const log = jsonLogger((line) => logs.push(line), now);
+  const lock = new BackupLock();
+  const config = parseConfig({ ...validConfig(), ...options.config });
+  const app = createApp({
+    env: parseEnv(env),
+    config,
+    feederSecrets: feederSecrets(config, env),
+    feederCounters: new FeederCounters(now, log),
+    ops: stores.ops,
+    scopes: stores.scopes,
+    log,
+    now,
+    keys,
+    stages: options.stages ?? NO_STAGES,
+    version: "0.0.0-test",
+    backup: { lock, run: options.backupRun ?? ((): Promise<RunAnswer> => Promise.resolve(NOTHING_COPIED)) },
+  });
+  const nowS = Math.floor(NOW.getTime() / 1000);
+  return {
+    app,
+    stores,
+    lock,
+    logs,
+    env,
+    sign: async (claims, options = {}) => {
+      const key = options.key ?? privateKey;
+      if (key === undefined) throw new Error("dev-token fixture cannot sign JWTs");
+      const jwt = new SignJWT(claims)
+        .setProtectedHeader({ alg: "RS256", kid: options.kid ?? KID })
+        .setIssuer(options.iss ?? TEAM_DOMAIN)
+        .setAudience(options.aud ?? AUD.api)
+        .setIssuedAt(nowS + (options.issuedAtInS ?? 0))
+        .setExpirationTime(nowS + (options.expiresInS ?? 300));
+      if (options.notBeforeInS !== undefined) jwt.setNotBefore(nowS + options.notBeforeInS);
+      return jwt.sign(key);
+    },
+    person: (email, scopes = ["acme"], rights = ["read", "propose"]) =>
+      stores.ops.createGrant({ kind: "person", auth: "email", identity: email, scopes, rights, label: null }),
+    service: (commonName, scopes = ["acme"], rights = ["read", "propose"]) =>
+      stores.ops.createGrant({ kind: "service", auth: "access-service", identity: commonName, scopes, rights, label: null }),
+    close: () => {
+      closeStores(stores);
+    },
+  };
+}
+
+export async function body(response: Response): Promise<Record<string, unknown>> {
+  return (await response.json()) as Record<string, unknown>;
+}

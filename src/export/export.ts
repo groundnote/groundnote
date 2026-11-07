@@ -1,0 +1,305 @@
+import { createHash } from "node:crypto";
+import type { Db } from "../db/connection.js";
+import { markOf } from "../domain/redacted.js";
+import type { RedactedMark } from "../domain/schemas.js";
+import { dayInZone, formatOffset } from "../domain/time.js";
+import { formatInZone, inlineCell, quoteBlock, yamlValue } from "./format.js";
+import { tarGz } from "./tar.js";
+
+/**
+ * Tables whose every row goes to history.jsonl: the append-only source of truth of the scope (0001),
+ * of the graph (0002), of the approval policy (0004) and the tombstones (0006). An allowlist, so a new table is exported
+ * only after someone decided it belongs there; derived tables (indexes, closure) are rebuilt from these rows and stay out.
+ */
+export const EXPORTED_TABLES: readonly string[] = [
+  "meta", "rule", "source", "source_segment", "source_attachment", "rule_version", "decision",
+  "entity", "entity_version", "link", "review", "classification", "source_auth", "secret_finding", "structure_classification", "structure_adoption", "move_request", "move_request_member",
+  "source_version", "source_version_segment", "source_version_attachment", "source_participant", "source_event",
+  "rule_source_check", "source_lane", "redaction", "redaction_seal",
+];
+
+/** Tables deliberately left out: access logs, derived tables (`lex_*`, closure, vectors), the work list of structure_release and the runner's ledger of this file; FTS is never listed. */
+export const NOT_EXPORTED_TABLES: readonly string[] = ["search_log", "feedback", "entity_closure", "structure_release", "lex_meta", "lex_doc", "vec_rule", "source_reading", "schema_applied"];
+
+export const EXPORT_FORMAT = "groundnote-export/1";
+
+export interface ExportFile {
+  name: string;
+  content: Buffer;
+}
+
+export interface ManifestFile {
+  name: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface Manifest {
+  format: typeof EXPORT_FORMAT;
+  scope: string;
+  exported_at: string;
+  zone: string;
+  schema_version: number;
+  counts: Record<string, number>;
+  files: ManifestFile[];
+}
+
+export interface ScopeExport {
+  scope: string;
+  /** INDEX.md, one `<id>.md` per rule, history.jsonl, then manifest.json. */
+  files: ExportFile[];
+  manifest: Manifest;
+}
+
+interface VersionRow {
+  rule_id: string;
+  version: number;
+  kind: string;
+  statement: string;
+  source_id: string;
+  quote: string;
+  timestamp_s: number | null;
+  source_link: string | null;
+  said_at: string;
+  speaker: string | null;
+  relations: string;
+  keywords: string;
+  valid_from: string;
+  valid_until: string | null;
+  expires_on: string | null;
+  supersedes: string | null;
+  superseded_by: string | null;
+  status: string;
+  reason: string;
+  changed_by: string;
+  changed_at: string;
+}
+
+interface DecisionRow {
+  rule_id: string;
+  version: number;
+  kind: string;
+  origin: "grant" | "auto";
+  mode: string | null;
+  decided_by: string;
+  /** NULL for the policy and for a retract by a service grant. */
+  decided_by_identity: string | null;
+  decided_at: string;
+  reason: string | null;
+  new_version: number | null;
+}
+
+export function sha256Hex(content: Buffer): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+interface TableListRow {
+  schema: string;
+  name: string;
+  type: string;
+}
+
+/** Ordinary tables of the file (no FTS virtual or shadow tables, no `sqlite_*`), in creation order. */
+export function ordinaryTables(db: Db): string[] {
+  const listed = db.prepare("PRAGMA table_list").all() as TableListRow[];
+  const tables = new Set(listed.filter((t) => t.schema === "main" && t.type === "table" && !t.name.startsWith("sqlite_")).map((t) => t.name));
+  const ordered = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY rowid").all() as { name: string }[];
+  return ordered.map((t) => t.name).filter((name) => tables.has(name));
+}
+
+/** The allowlisted tables present in this file, in creation order. */
+export function exportedTables(db: Db): string[] {
+  return ordinaryTables(db).filter((name) => EXPORTED_TABLES.includes(name));
+}
+
+function quoteIdentifier(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
+}
+
+/** Rowid tables in insertion order, WITHOUT ROWID tables by primary key. */
+function rowOrder(db: Db, table: string): string {
+  const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string }).sql;
+  if (!/without\s+rowid/i.test(sql)) return "rowid";
+  const pk = (db.prepare(`PRAGMA table_info(${quoteIdentifier(table)})`).all() as { name: string; pk: number }[])
+    .filter((c) => c.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map((c) => quoteIdentifier(c.name));
+  return pk.join(", ");
+}
+
+function jsonCell(value: unknown): unknown {
+  if (Buffer.isBuffer(value)) return { $base64: value.toString("base64") };
+  if (typeof value === "bigint") return value.toString();
+  return value;
+}
+
+/** Every row of every exported table, one JSON object per line: `{"table": …, "row": {…}}`. */
+function history(db: Db, tables: readonly string[]): { text: string; counts: Record<string, number> } {
+  const lines: string[] = [];
+  const counts: Record<string, number> = {};
+  for (const table of tables) {
+    const rows = db.prepare(`SELECT * FROM ${quoteIdentifier(table)} ORDER BY ${rowOrder(db, table)}`).all() as Record<string, unknown>[];
+    counts[table] = rows.length;
+    for (const row of rows) {
+      const cells: Record<string, unknown> = {};
+      for (const [column, value] of Object.entries(row)) cells[column] = jsonCell(value);
+      lines.push(JSON.stringify({ table, row: cells }));
+    }
+  }
+  return { text: lines.length === 0 ? "" : `${lines.join("\n")}\n`, counts };
+}
+
+function sourceOf(v: VersionRow): Record<string, unknown> {
+  const kind = v.source_id.slice(0, v.source_id.indexOf(":"));
+  return {
+    kind,
+    id: v.source_id,
+    timestamp: v.timestamp_s === null ? null : formatOffset(v.timestamp_s),
+    link: v.source_link,
+  };
+}
+
+/** `policy@<ruleset> (<mode>)`, `person:<n> (<email>)` or a service grant without identity. */
+function decider(d: DecisionRow): string {
+  if (d.origin === "auto") return `${d.decided_by} (${d.mode ?? ""})`;
+  return d.decided_by_identity === null ? d.decided_by : `${d.decided_by} (${inlineCell(d.decided_by_identity)})`;
+}
+
+/** A redacted rule keeps its id, version and status and nothing of its content (docs/redaction.md section 8). */
+function redactedRuleFile(current: VersionRow, mark: RedactedMark): string {
+  const front: [string, unknown][] = [
+    ["id", current.rule_id],
+    ["version", current.version],
+    ["status", current.status],
+    ["redacted", { at: mark.at, category: mark.category }],
+  ];
+  return ["---", ...front.map(([key, value]) => `${key}: ${yamlValue(value)}`), "---", ""].join("\n");
+}
+
+function ruleFile(versions: readonly VersionRow[], decisions: readonly DecisionRow[], zone: string): string {
+  const current = versions[versions.length - 1];
+  if (current === undefined) throw new Error("rule without version");
+  const confirm = decisions.filter((d) => d.kind === "confirm").at(-1);
+  const review = decisions.filter((d) => d.kind === "review").at(-1);
+  const adopted = decisions.filter((d) => d.kind === "confirm" || d.kind === "review").at(-1);
+  const front: [string, unknown][] = [
+    ["id", current.rule_id],
+    ["version", current.version],
+    ["kind", current.kind],
+    ["status", current.status],
+    ["valid_from", current.valid_from],
+    ["valid_until", current.valid_until],
+    ["expires_on", current.expires_on],
+    ["supersedes", current.supersedes],
+    ["superseded_by", current.superseded_by],
+    ["said_at", current.said_at],
+    ["speaker", current.speaker],
+    ["relations", JSON.parse(current.relations)],
+    ["keywords", JSON.parse(current.keywords)],
+    ["source", sourceOf(current)],
+    ["confirmed_by", confirm?.decided_by ?? null],
+    ["confirmed_at", confirm?.decided_at ?? null],
+    ["last_reviewed", review?.decided_at ?? null],
+    ["adoption", adopted === undefined ? null : { kind: adopted.origin === "auto" ? "auto" : "person", at: adopted.decided_at }],
+    ["changed_by", current.changed_by],
+    ["changed_at", current.changed_at],
+  ];
+  const lines = ["---", ...front.map(([key, value]) => `${key}: ${yamlValue(value)}`), "---", ""];
+  lines.push(`# ${current.rule_id}`, "", "## Statement", "", quoteBlock(current.statement), "", "## Quote", "", quoteBlock(current.quote), "");
+  lines.push("## History", "");
+  for (const v of versions) {
+    lines.push(`- Version ${String(v.version)} · ${v.status} · ${formatInZone(v.changed_at, zone)} · ${v.changed_by}`);
+    lines.push(`  Reason: ${inlineCell(v.reason)}`);
+  }
+  for (const d of decisions) {
+    const result = d.new_version === null ? "no new version" : `version ${String(d.new_version)}`;
+    lines.push(
+      `- Decision ${d.kind} on version ${String(d.version)} → ${result} · ${formatInZone(d.decided_at, zone)} · ${decider(d)}`,
+    );
+    if (d.reason !== null) lines.push(`  Reason: ${inlineCell(d.reason)}`);
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+const SHORT = 80;
+
+function indexFile(scope: string, zone: string, rules: readonly VersionRow[], redacted: ReadonlyMap<string, RedactedMark>): string {
+  const row = (v: VersionRow): string => {
+    const mark = redacted.get(v.rule_id);
+    const shortened = v.statement.length > SHORT ? `${v.statement.slice(0, SHORT)}…` : v.statement;
+    const statement = mark === undefined ? shortened : `redacted (${dayInZone(new Date(mark.at), zone)}, ${mark.category})`;
+    return `| [${v.rule_id}](${v.rule_id}.md) | ${v.kind} | ${v.status} | ${inlineCell(statement)} | ${formatInZone(v.changed_at, zone)} |`;
+  };
+  const head = ["| Id | Kind | Status | Statement | Changed |", "|---|---|---|---|---|"];
+  const active = rules.filter((v) => v.status !== "rejected");
+  const rejected = rules.filter((v) => v.status === "rejected");
+  return [
+    `# Export of scope ${scope}`,
+    "",
+    `Times in ${zone}. Generated from one consistent snapshot; never read back. Complete data: history.jsonl.`,
+    "",
+    "## Rules",
+    "",
+    ...(active.length === 0 ? ["None."] : [...head, ...active.map(row)]),
+    "",
+    "## Rejected",
+    "",
+    ...(rejected.length === 0 ? ["None."] : [...head, ...rejected.map(row)]),
+    "",
+  ].join("\n");
+}
+
+/**
+ * The Markdown export of one scope file (architecture section 4.4). Runs in one read transaction,
+ * so every file reflects the same state. Reusable for the live handle and for restored copies.
+ */
+export function buildExport(db: Db, options: { zone: string; now: Date }): ScopeExport {
+  return db.transaction((): ScopeExport => {
+    const meta = db.prepare("SELECT scope, schema_version FROM meta WHERE singleton = 1").get() as
+      | { scope: string; schema_version: number }
+      | undefined;
+    if (meta === undefined) throw new Error("scope file without meta");
+    const versions = db.prepare("SELECT v.* FROM rule_version v JOIN rule r ON r.id = v.rule_id ORDER BY r.seq, v.version").all() as VersionRow[];
+    const decisions = db.prepare("SELECT * FROM decision ORDER BY id").all() as DecisionRow[];
+    const byRule = new Map<string, VersionRow[]>();
+    for (const v of versions) byRule.set(v.rule_id, [...(byRule.get(v.rule_id) ?? []), v]);
+
+    const files: ExportFile[] = [];
+    const currents: VersionRow[] = [];
+    const redacted = new Map<string, RedactedMark>();
+    for (const [id, list] of byRule) {
+      const current = list[list.length - 1];
+      if (current === undefined) continue;
+      currents.push(current);
+      const mark = markOf(db, `rule/${id}`);
+      if (mark !== undefined) redacted.set(id, mark);
+      const own = decisions.filter((d) => d.rule_id === id);
+      const text = mark === undefined ? ruleFile(list, own, options.zone) : redactedRuleFile(current, mark);
+      files.push({ name: `${id}.md`, content: Buffer.from(text, "utf8") });
+    }
+    files.unshift({ name: "INDEX.md", content: Buffer.from(indexFile(meta.scope, options.zone, currents, redacted), "utf8") });
+    const { text, counts } = history(db, exportedTables(db));
+    files.push({ name: "history.jsonl", content: Buffer.from(text, "utf8") });
+
+    const manifest: Manifest = {
+      format: EXPORT_FORMAT,
+      scope: meta.scope,
+      exported_at: options.now.toISOString(),
+      zone: options.zone,
+      schema_version: meta.schema_version,
+      counts,
+      files: files.map((f) => ({ name: f.name, bytes: f.content.length, sha256: sha256Hex(f.content) })),
+    };
+    files.push({ name: "manifest.json", content: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8") });
+    return { scope: meta.scope, files, manifest };
+  })();
+}
+
+/** The export as `<scope>/<file>` entries of one `.tar.gz`. */
+export function exportArchive(result: ScopeExport): Buffer {
+  return tarGz(
+    result.files.map((f) => ({ name: `${result.scope}/${f.name}`, content: f.content })),
+    new Date(result.manifest.exported_at),
+  );
+}

@@ -1,0 +1,72 @@
+import { lstatSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { authorizeScopes, logAccess } from "../../auth/scope-check.js";
+import { scopeStatuses } from "../../domain/rules.js";
+import { checkBackupAge, checkRestoreProbe, type BackupItem } from "../../ops/doctor/service-checks.js";
+import type { CheckId, FindingStatus } from "../../ops/schemas.js";
+import type { StageReadiness } from "../../search/stage.js";
+import { callerOf, type App, type RouteDeps } from "../app.js";
+
+/**
+ * The stages as a search of this grant would meet them now (section 7.8): b `loading` until its
+ * model is loaded, c `budget` once the monthly cap or the grant's is reached. States only, no amount or path.
+ */
+function stages(deps: RouteDeps, scopes: readonly string[], grantId: string): { a: "on"; b: StageReadiness; c: StageReadiness } {
+  return { a: "on", b: deps.stages.b?.readiness(scopes, grantId) ?? "off", c: deps.stages.c?.readiness(scopes, grantId) ?? "off" };
+}
+
+function mtimeMs(path: string): number | null {
+  try {
+    return lstatSync(path).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `checks` of `/v1/status` (D99): doctor's pure `backup-age` and `restore-probe` over the grant's
+ * created scopes only (the copy of `ops.sqlite` is the ops side's, seen by doctor), reduced to id and
+ * status, so no path, no other scope and no message leaves the service.
+ */
+function statusChecks(deps: RouteDeps, scopes: readonly string[]): { id: CheckId; status: FindingStatus }[] {
+  const now = deps.now();
+  const { backup, doctor } = deps.config;
+  const directory = backup.kind === "copy" ? resolve(backup.directory) : null;
+  const copy = (file: string): number | null => (directory === null ? null : mtimeMs(join(directory, file)));
+  const created = scopes.filter((scope) => deps.scopes.exists(scope)).map((scope) => ({ scope, state: deps.ops.getBackupState(scope) }));
+  const items: BackupItem[] = created.map(({ scope, state }) => ({
+    name: scope,
+    recordedAt: state?.lastBackupAt ?? null,
+    copyMtimeMs: copy(join("scopes", `${scope}.sqlite.age`)),
+  }));
+  const age = checkBackupAge({ host: true, now, kind: backup.kind, maxHours: doctor.max_backup_age_hours, items });
+  const probe = checkRestoreProbe({
+    host: true,
+    now,
+    maxHours: doctor.max_probe_age_hours,
+    scopes: created.map(({ scope, state }) => {
+      const proven = deps.ops.provenKey(scope)?.keyId;
+      return { scope, probedAt: state?.probedAt ?? null, probeOk: state?.probeOk ?? null, provenKeyDiscarded: proven !== undefined && deps.ops.discardedKeyIds(scope).has(proven) };
+    }),
+  });
+  return [age, probe].map((f) => ({ id: f.id, status: f.status }));
+}
+
+/** `GET /v1/status`: every scope of the grant; a locked scope is reported, not a 503. */
+export function registerStatus(app: App, deps: RouteDeps): void {
+  app.get("/v1/status", (c) => {
+    const caller = callerOf(c);
+    const scopes = authorizeScopes(caller, { operation: "status", scopes: "grant", crossScope: false }, deps.log);
+    const result = scopeStatuses(deps, scopes);
+    logAccess(result.opened, {
+      caller,
+      operation: "status",
+      outcome: 200,
+      crossScope: scopes.length > 1,
+      refs: [],
+      at: deps.now(),
+    });
+    const checks = statusChecks(deps, scopes);
+    return c.json({ instance: deps.config.instance, version: deps.version, scopes: result.scopes, stages: stages(deps, scopes, caller.grant.id), checks }, 200);
+  });
+}

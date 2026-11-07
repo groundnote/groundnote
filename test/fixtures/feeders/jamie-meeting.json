@@ -1,0 +1,32 @@
+{
+  "result": {
+    "data": {
+      "json": {
+        "id": "7000000000000000001",
+        "title": "Abstimmung Schwarze Haken",
+        "generatedTitle": "Lieferzeiten der schwarzen Haken",
+        "startTime": "2026-11-05T09:00:00.000Z",
+        "endTime": "2026-11-05T09:30:00.000Z",
+        "locked": false,
+        "user": { "id": "user-1", "email": "anna.beispiel@example.org" },
+        "summary": { "markdown": "# Zusammenfassung Geheimwort-Summary", "html": "<h1>Geheimwort-Summary</h1>", "short": "Geheimwort-Summary" },
+        "transcript": "Anna Beispiel\n\n###### 00:05 - 00:40\n\nBei den schwarzen Haken bitte immer erst die Lieferzeit abfragen.\n\nBert Muster - Firma Muster\n\n###### 00:41 - 01:10\n\nDas machen wir ab sofort so, auch bei den Geheimwort-Transcript-Teilen.",
+        "scratchpadNotes": null,
+        "participants": [
+          { "id": "1", "name": "Bert Muster - Firma Muster", "email": "Bert.Muster@Example.com" },
+          { "id": "2", "name": "Anna Beispiel", "email": "anna.beispiel@example.org" }
+        ],
+        "tasks": [],
+        "tags": [{ "name": "Einkauf", "color": "#4A90D9" }],
+        "event": {
+          "id": "event-1", "externalId": null, "title": "Abstimmung", "scheduledTime": "2026-11-05T09:00:00.000Z", "endTime": null,
+          "attendees": [
+            { "name": "Bert Muster", "email": "bert.muster@example.com", "responseStatus": "accepted", "organizer": false },
+            { "name": "Anna Beispiel", "email": "Anna.Beispiel@example.org", "responseStatus": "accepted", "organizer": true },
+            { "name": "Clara Abwesend", "email": "clara.abwesend@example.org", "responseStatus": "declined", "organizer": false }
+          ]
+        }
+      }
+    }
+  }
+}

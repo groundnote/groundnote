@@ -1,0 +1,9 @@
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  # CPU binaries ship in the package; the script only fetches CUDA providers on Linux x64.
+  onnxruntime-node: false
+  # Only prints a version hint.
+  protobufjs: false
+  # Prebuilt libvips comes as @img/sharp-*; the script would only build from source.
+  sharp: false

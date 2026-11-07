@@ -1,0 +1,181 @@
+import { openConnection, type Db } from "../../src/db/connection.js";
+import { migrate } from "../../src/db/migrate.js";
+import { scopeMigrations } from "../../src/db/migrations/scope/index.js";
+import { insert, jamieSource, NOW, ruleRow, version } from "./db.js";
+
+// A scope file with every content column filled and every nullable one empty somewhere, for the
+// trigger and schema tests of docs/redaction.md 3.5. All data is invented.
+
+export type Row = Record<string, string | number | null>;
+
+const AT = "2026-03-12T10:00:00Z";
+const DAY = "2026-03-12";
+const QUOTE = "bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen";
+export const MAIL = "mail:<a.b@example.org>";
+export const MAIL_NO_AUTH = "mail:<no-auth@example.org>";
+export const MANUAL = "manual:service:1";
+
+/** Every target with a row in the fixture. */
+export const TARGETS: readonly string[] = [
+  "rule/acme-0001", "rule/acme-0002", "rule/acme-0003", "rule/acme-0004",
+  "source/jamie:m1", "source/jamie:m2", `source/${MAIL}`, `source/${MAIL_NO_AUTH}`,
+  "entity/acme-e0001", "entity/acme-e0002", "entity/acme-e0003", "entity/acme-e0004",
+  "link/acme-l0001", "link/acme-l0002", "link/acme-l0003", "link/acme-l0004",
+];
+
+function mailSource(id: string, overrides: Row = {}): Row {
+  return {
+    id, kind: "mail", title: "Lieferzeit", occurred_at: AT, sender: "anna@example.org", thread: id,
+    link: "https://mail.example.org/1", excerpt: "Bitte die Lieferzeit erst abfragen.", fulltext_sha256: "b".repeat(64),
+    fetched_at: AT, feeder: "service:1", ...overrides,
+  };
+}
+
+function seedSources(db: Db): void {
+  insert(db, "source", jamieSource({ sender: "Anna", link: "https://jamie.example.org/m1" }));
+  insert(db, "source", jamieSource({ id: "jamie:m2" }));
+  insert(db, "source", mailSource(MAIL));
+  insert(db, "source", mailSource(MAIL_NO_AUTH, { sender: null, link: null }));
+  insert(db, "source", { id: MANUAL, kind: "manual", title: null, occurred_at: null, sender: null, thread: null, link: null, excerpt: null, fulltext_sha256: null, fetched_at: AT, feeder: "service:1" });
+  insert(db, "source_segment", { source_id: "jamie:m1", n: 1, start_s: 0, speaker: "Anna", text: QUOTE });
+  insert(db, "source_segment", { source_id: "jamie:m1", n: 2, start_s: 9, speaker: null, text: "Und danach bestellen." });
+  insert(db, "source_attachment", { source_id: "jamie:m1", n: 1, filename: "folien.pdf", media_type: "application/pdf", size: 10, external: "paperless:1", text: "Folientext", text_origin: "ocr" });
+  insert(db, "source_attachment", { source_id: "jamie:m1", n: 2, filename: "bild.png", media_type: "image/png", size: null, external: null, text: null, text_origin: "none" });
+  insert(db, "source_attachment", { source_id: MAIL, n: 1, filename: "anhang.pdf", media_type: "application/pdf", size: 3, external: null, text: "Anhangtext", text_origin: "ocr" });
+  insert(db, "source_auth", { source_id: MAIL, from_address: "anna@example.org", authentication_results: '["dkim=pass"]' });
+}
+
+function seedRules(db: Db): void {
+  for (const seq of [1, 2, 3, 4]) insert(db, "rule", ruleRow(seq));
+  const cited = { speaker: "Anna", source_link: "https://jamie.example.org/m1#t=120" };
+  insert(db, "rule_version", version(cited));
+  insert(db, "rule_version", version({ ...cited, version: 2, status: "confirmed", reason: "confirmed", changed_by: "person:1" }));
+  insert(db, "decision", { rule_id: "acme-0001", version: 1, kind: "confirm", origin: "grant", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: null, new_version: 2 });
+  insert(db, "rule_version", version({ rule_id: "acme-0002", source_id: MAIL, timestamp_s: null, source_link: "https://mail.example.org/1" }));
+  insert(db, "rule_version", version({ rule_id: "acme-0003", source_id: MANUAL, timestamp_s: null, quote: "kurz" }));
+  insert(db, "rule_version", version({ rule_id: "acme-0004", source_id: "jamie:m2" }));
+  insert(db, "rule_version", version({ rule_id: "acme-0004", source_id: "jamie:m2", version: 2, status: "rejected", reason: "wrong", changed_by: "person:1" }));
+  insert(db, "decision", { rule_id: "acme-0004", version: 1, kind: "reject", origin: "grant", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: "wrong", new_version: 2 });
+  insert(db, "classification", { rule_id: "acme-0002", version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: "[]", patterns: "[]", detector: "[]", sender: "none", sender_basis: "none", model: null, outcome: "review", reasons: '["manual"]', basis: "manual", classified_at: AT });
+  insert(db, "secret_finding", { source_id: MAIL, ruleset: "r1", patterns: "[]", grant_id: "service:1", channel: "api", found_at: AT });
+}
+
+export function entityVersion(id: string, overrides: Row = {}): Row {
+  return {
+    id, version: 1, type: "department", name: `Name ${id}`, aliases: '["Kurzname"]', parent_id: null, status: "unconfirmed",
+    valid_from: DAY, valid_to: null, evidence: "aus der Mail", change: "create", channel: "mcp", changed_by: "service:1",
+    changed_at: AT, reason: "angelegt", ...overrides,
+  };
+}
+
+export function addEntity(db: Db, seq: number, parent: string | null, overrides: Row = {}): string {
+  const id = `acme-e${String(seq).padStart(4, "0")}`;
+  insert(db, "entity", { seq, id, scope: "acme", created_at: AT, created_by: "agent" });
+  insert(db, "entity_version", entityVersion(id, { parent_id: parent, ...overrides }));
+  insert(db, "entity_closure", { ancestor_id: id, descendant_id: id, depth: 0 });
+  if (parent !== null) insert(db, "entity_closure", { ancestor_id: parent, descendant_id: id, depth: 1 });
+  return id;
+}
+
+function seedGraph(db: Db): void {
+  const root = addEntity(db, 1, null);
+  const child = addEntity(db, 2, root, { evidence: null });
+  const parent = addEntity(db, 3, null);
+  addEntity(db, 4, parent);
+  const confirm = { version: 2, status: "active", change: "confirm", channel: "approval", changed_by: "person:1", reason: "bestätigt" };
+  insert(db, "entity_version", entityVersion(root, confirm));
+  insert(db, "entity_version", entityVersion(child, { ...confirm, parent_id: root, evidence: null }));
+  insert(db, "link", { seq: 1, id: "acme-l0001", from_ref: "rule/acme-0001", to_ref: `entity/${root}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: "nennt die Abteilung", evidence: "aus der Mail", valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
+  insert(db, "link", { seq: 2, id: "acme-l0002", from_ref: "source/jamie:m1", to_ref: `entity/${root}`, type: "belongs_to", origin: "deterministic", confidence: null, reason: null, evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "code" });
+  insert(db, "link", { seq: 3, id: "acme-l0003", from_ref: `attachment/${MAIL}#1`, to_ref: `entity/${child}`, type: "mentions", origin: "human", confidence: null, reason: "steht im Anhang", evidence: null, valid_from: AT, valid_to: "2026-04-01T00:00:00Z", created_at: AT, created_by: "person:1" });
+  const review = { verdict: "confirm", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
+  insert(db, "review", { ...review, seq: 1, id: "acme-r0001", target: `entity/${child}@1`, reason: "passt", new_version: 2 });
+  insert(db, "review", { ...review, seq: 2, id: "acme-r0002", target: `entity/${root}@1`, reason: null, new_version: 2 });
+  insert(db, "review", { ...review, seq: 3, id: "acme-r0003", target: "link/acme-l0001", verdict: "reject", reason: "falsch", new_version: null });
+}
+
+function seedStructure(db: Db): void {
+  const classified = { ruleset: "s2", mode: "autonomous", exceptions: "[]", detector: "[]", outcome: "auto", reasons: "[]", basis: "mode-autonomous", classified_at: AT };
+  insert(db, "link", { seq: 4, id: "acme-l0004", from_ref: "rule/acme-0002", to_ref: "entity/acme-e0003", type: "concerns", origin: "proposed", confidence: 0.9, reason: "nennt die Abteilung", evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
+  insert(db, "structure_classification", { ...classified, id: 1, target: "link/acme-l0004" });
+  insert(db, "structure_adoption", { id: 1, target: "link/acme-l0004", classification_id: 1, mode: "autonomous", decided_by: "policy@s2", decided_at: AT });
+  const request = { base_version: 1, from_parent: "acme-e0003", subtree_size: 1, holds_below: 1, channel: "mcp", requested_by: "service:1", requested_at: AT, status: "open", decided_by: null, decided_by_identity: null, decided_at: null, decision_reason: null, new_version: null };
+  insert(db, "move_request", { ...request, seq: 1, id: "acme-q0001", entity_id: "acme-e0004", to_parent: "acme-e0001", reason: "gehört jetzt zur Abteilung" });
+  insert(db, "move_request", { ...request, seq: 2, id: "acme-q0002", entity_id: "acme-e0002", from_parent: "acme-e0001", to_parent: null, reason: "eigener Bereich" });
+  db.prepare("UPDATE move_request SET status = 'declined', decided_by = 'person:1', decided_by_identity = 'anna@example.org', decided_at = ?, decision_reason = 'bleibt' WHERE id = 'acme-q0002'").run(AT);
+  insert(db, "move_request_member", { request_id: "acme-q0001", entity_id: "acme-e0004" });
+  insert(db, "structure_release", { seq: 1, parent_id: "acme-e0001" });
+}
+
+function seedFeeders(db: Db): void {
+  const later = { fetched_at: AT, occurred_at: AT, changes: '["text"]', feeder: "service:1", sender: null, link: null };
+  insert(db, "source_version", { ...later, source_id: "jamie:m1", version: 2, title: "Neu", sender: "Anna", link: "https://jamie.example.org/m1", excerpt: null, fulltext_sha256: "c".repeat(64) });
+  insert(db, "source_version", { ...later, source_id: MAIL, version: 2, title: "Neu", excerpt: "Neuer Text.", fulltext_sha256: "d".repeat(64) });
+  insert(db, "source_version_segment", { source_id: "jamie:m1", version: 2, n: 1, start_s: 0, speaker: "Anna", text: "Neuer Satz." });
+  insert(db, "source_version_segment", { source_id: "jamie:m1", version: 2, n: 2, start_s: 5, speaker: null, text: "Noch einer." });
+  insert(db, "source_version_attachment", { source_id: "jamie:m1", version: 2, n: 1, filename: "neu.pdf", media_type: "application/pdf", size: 3, external: "graph:1", text: "Neu", text_origin: "ocr" });
+  insert(db, "source_version_attachment", { source_id: "jamie:m1", version: 2, n: 2, filename: "ohne.png", media_type: "image/png", size: null, external: null, text: null, text_origin: "none" });
+  insert(db, "source_participant", { source_id: "jamie:m1", version: 1, n: 1, name: "Anna", address: "anna@example.org" });
+  insert(db, "source_participant", { source_id: "jamie:m1", version: 2, n: 1, name: "Gast", address: null });
+  insert(db, "source_lane", { feeder: "service:2", source_id: MAIL, version: 1, request_json: '{"text":"fremde Kopie"}', fulltext_sha256: "e".repeat(64), stored_at: AT });
+  insert(db, "source_event", { source_id: "jamie:m1", kind: "foreign-copy", actor: "service:2", ref: null, at: AT });
+  insert(db, "rule_source_check", { rule_id: "acme-0001", rule_version: 1, source_id: "jamie:m1", source_version: 1, outcome: "proposed", at: AT });
+}
+
+function seedLogs(db: Db): void {
+  insert(db, "search_log", { id: "search-1", at: AT, grant_id: "service:1", channel: "api", operation: "search", outcome: 200, cross_scope: 0, refs: '["rule/acme-0001@2"]', terms: '["haken"]', variants: '["haken"]', stages: '["a"]', input_sha256: "c".repeat(64) });
+  insert(db, "feedback", { search_id: "search-1", ref: "rule/acme-0001@2", verdict: "relevant", given_by: "service:1", given_at: AT });
+}
+
+export function seed(db: Db): void {
+  seedSources(db);
+  seedRules(db);
+  seedGraph(db);
+  seedStructure(db);
+  seedFeeders(db);
+  seedLogs(db);
+}
+
+/** The real migrations and connection pragmas, in memory. */
+export function emptyScope(): Db {
+  const db = openConnection(":memory:", { mustExist: false });
+  migrate(db, scopeMigrations, (v) => {
+    insert(db, "meta", { singleton: 1, scope: "acme", schema_version: v, created_at: NOW.toISOString() });
+  });
+  return db;
+}
+
+export function redactionScope(): Db {
+  const db = emptyScope();
+  seed(db);
+  return db;
+}
+
+export function tombstone(db: Db, target: string, category = "erasure-request"): void {
+  const { seq } = db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM redaction").get() as { seq: number };
+  insert(db, "redaction", { seq, id: `acme-t${String(seq).padStart(4, "0")}`, target, category, decided_by: "person:1", decided_by_identity: "anna@example.org", redacted_at: "2026-11-06T12:00:00Z" });
+}
+
+/** Runs `body` and undoes all of it, so one file serves many property runs. */
+export function rolledBack<T>(db: Db, body: () => T): T {
+  db.exec("SAVEPOINT probe");
+  try {
+    return body();
+  } finally {
+    db.exec("ROLLBACK TO probe; RELEASE probe");
+  }
+}
+
+export function allRows(db: Db, table: string): Row[] {
+  return db.prepare(`SELECT * FROM "${table}"`).all() as Row[];
+}
+
+export function nextRuleVersion(db: Db, ruleId: string, overrides: Row): Row {
+  const base = db.prepare("SELECT * FROM rule_version WHERE rule_id = ? ORDER BY version DESC LIMIT 1").get(ruleId) as Row;
+  return { ...base, version: Number(base.version) + 1, ...overrides };
+}
+
+export function nextEntityVersion(db: Db, id: string, overrides: Row): Row {
+  const base = db.prepare("SELECT * FROM entity_version WHERE id = ? ORDER BY version DESC LIMIT 1").get(id) as Row;
+  return { ...base, version: Number(base.version) + 1, ...overrides };
+}

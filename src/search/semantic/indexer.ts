@@ -1,0 +1,181 @@
+import type { Db } from "../../db/connection.js";
+import type { Logger } from "../../log.js";
+import type { Embedder, EmbedderHandle } from "./embedder.js";
+import { textSha256 } from "./text.js";
+import { errorFields } from "../stage.js";
+import { deleteRejectedVectors, indexStats, missingVectors, writeVectors, type IndexStats } from "./vector-store.js";
+
+export const NOTIFY_DEBOUNCE_MS = 500;
+export const INDEX_BATCH = 8;
+/** Waits before the next pass after a pass with failed batches; the last one repeats until a pass is clean. */
+export const RETRY_BACKOFF_MS: readonly number[] = [30_000, 120_000, 600_000];
+
+export interface VectorIndexer {
+  /** After a committed write (debounced {@link NOTIFY_DEBOUNCE_MS}). */
+  notify(scope: string): void;
+  /** Re-embeds every current version in place; search keeps serving the old rows until each is replaced. */
+  rebuild(scope: string): { queued: number };
+  status(scope: string): IndexStats & { running: boolean; lastError: string | null };
+  stop(): Promise<void>;
+}
+
+export interface IndexerDeps {
+  handle: EmbedderHandle;
+  /** Scopes where stage b may run (`local` allowed); others are never indexed. */
+  scopes: readonly string[];
+  exists: (scope: string) => boolean;
+  open: (scope: string) => Db;
+  now: () => Date;
+  log: Logger;
+  debounceMs?: number;
+  /** {@link RETRY_BACKOFF_MS} by default. */
+  backoffMs?: readonly number[];
+}
+
+interface ScopeState {
+  timer: NodeJS.Timeout | undefined;
+  running: Promise<void> | null;
+  /** A run was asked for while one was running; `force` if any of the asks was a rebuild. */
+  again: { force: boolean } | null;
+  lastError: string | null;
+  /** Passes in a row with a failed batch; picks the backoff. */
+  failures: number;
+  retry: NodeJS.Timeout | undefined;
+}
+
+/**
+ * Background catch-up of the rule vectors (docs/search/stages-b-c.md §5.3): at start for every scope
+ * (after crash, restore or model change, rows of another model count as missing), after writes, and
+ * on rebuild. One run per scope at a time; batches of {@link INDEX_BATCH} documents go through the
+ * embedder queue behind waiting queries. `writeVectors` discards rows that went stale in flight. A
+ * failed batch is remembered and skipped, the rest of the pass goes on, and the scope gets another
+ * pass after {@link RETRY_BACKOFF_MS}. Vectors of rejected rules are deleted at the start of a pass.
+ */
+export function startVectorIndexer(deps: IndexerDeps): VectorIndexer {
+  const spec = deps.handle.model;
+  const debounce = deps.debounceMs ?? NOTIFY_DEBOUNCE_MS;
+  const backoff = deps.backoffMs ?? RETRY_BACKOFF_MS;
+  const states = new Map<string, ScopeState>(
+    deps.scopes.map((s) => [s, { timer: undefined, running: null, again: null, lastError: null, failures: 0, retry: undefined }]),
+  );
+  let stopped = false;
+  // read through a call: the flag changes while a pass awaits the embedder
+  const isStopped = (): boolean => stopped;
+  let onStop: () => void = () => undefined;
+  // a pass waiting for the model gives up on stop instead of holding stop() until the model loaded
+  const stopping = new Promise<null>((resolve) => {
+    onStop = () => {
+      resolve(null);
+    };
+  });
+
+  async function embedBatch(db: Db, embedder: Embedder, batch: readonly { seq: number; version: number; text: string }[]): Promise<void> {
+    const vectors = await embedder.embed(batch.map((m) => m.text), "document");
+    if (isStopped()) return;
+    writeVectors(
+      db,
+      batch.map((m, j) => {
+        const vector = vectors[j];
+        if (vector === undefined) throw new Error(`embedder returned ${String(vectors.length)} vectors for ${String(batch.length)} texts`);
+        return { seq: m.seq, version: m.version, model: spec.id, dims: spec.dims, textSha256: textSha256(m.text), vector };
+      }),
+      deps.now(),
+    );
+  }
+
+  /** Failed batches of the pass; 0 when it ran clean or did not run. */
+  async function pass(scope: string, force: boolean): Promise<number> {
+    const loaded = await Promise.race([deps.handle.ready, stopping]);
+    if (loaded?.state !== "ready" || isStopped() || !deps.exists(scope)) return 0;
+    const db = deps.open(scope);
+    deleteRejectedVectors(db);
+    const missing = missingVectors(db, spec, { force });
+    let failed = 0;
+    for (let i = 0; i < missing.length && !isStopped(); i += INDEX_BATCH) {
+      try {
+        await embedBatch(db, loaded.embedder, missing.slice(i, i + INDEX_BATCH));
+      } catch (error) {
+        failed += 1;
+        deps.log.warn("vector-index-error", { scope, ...errorFields(error) });
+      }
+    }
+    return failed;
+  }
+
+  /** A failed rebuild retries as a rebuild: rows it did not replace still look fresh to a plain pass. */
+  function retryLater(scope: string, state: ScopeState, force: boolean): void {
+    const wait = backoff[Math.min(state.failures, backoff.length) - 1] ?? 0;
+    clearTimeout(state.retry);
+    state.retry = setTimeout(() => {
+      state.retry = undefined;
+      schedule(scope, force);
+    }, wait);
+  }
+
+  function schedule(scope: string, force: boolean): void {
+    const state = states.get(scope);
+    if (state === undefined || stopped) return;
+    if (state.running !== null) {
+      state.again = { force: force || (state.again?.force ?? false) };
+      return;
+    }
+    state.running = pass(scope, force)
+      .then(
+        (failed) => {
+          if (failed === 0) {
+            state.lastError = null;
+            state.failures = 0;
+            return;
+          }
+          state.lastError = `embedding error in ${String(failed)} batch(es), retrying`;
+          state.failures += 1;
+          if (!stopped) retryLater(scope, state, force);
+        },
+        (error: unknown) => {
+          state.lastError = "embedding error";
+          state.failures += 1;
+          deps.log.warn("vector-index-error", { scope, ...errorFields(error) });
+          if (!stopped) retryLater(scope, state, force);
+        },
+      )
+      .finally(() => {
+        state.running = null;
+        const again = state.again;
+        state.again = null;
+        if (again !== null) schedule(scope, again.force);
+      });
+  }
+
+  for (const scope of deps.scopes) schedule(scope, false);
+
+  return {
+    notify(scope) {
+      const state = states.get(scope);
+      if (state === undefined || stopped) return;
+      clearTimeout(state.timer);
+      state.timer = setTimeout(() => {
+        state.timer = undefined;
+        schedule(scope, false);
+      }, debounce);
+    },
+    rebuild(scope) {
+      if (!states.has(scope) || !deps.exists(scope)) return { queued: 0 };
+      const queued = missingVectors(deps.open(scope), spec, { force: true }).length;
+      schedule(scope, true);
+      return { queued };
+    },
+    status(scope) {
+      const state = states.get(scope);
+      return { ...indexStats(deps.open(scope), spec), running: (state?.running ?? null) !== null, lastError: state?.lastError ?? null };
+    },
+    async stop() {
+      stopped = true;
+      onStop();
+      for (const state of states.values()) {
+        clearTimeout(state.timer);
+        clearTimeout(state.retry);
+      }
+      await Promise.all([...states.values()].flatMap((s) => (s.running === null ? [] : [s.running])));
+    },
+  };
+}

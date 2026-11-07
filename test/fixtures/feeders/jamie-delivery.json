@@ -1,0 +1,11 @@
+{
+  "metadata": { "id": "delivery-1", "event": "meeting.completed", "created": "2026-11-05T09:35:00.000Z" },
+  "data": {
+    "title": "Geheimwort-Title",
+    "startTime": "2026-11-05T09:00:00.000Z",
+    "user": { "id": "user-1", "email": "anna.beispiel@example.org" },
+    "summary": "Geheimwort-Summary",
+    "participants": ["Geheimwort-Participant"],
+    "transcript": [{ "speaker": "Geheimwort-Participant", "text": "Geheimwort-Transcript" }]
+  }
+}

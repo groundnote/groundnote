@@ -1,0 +1,68 @@
+/**
+ * Every HTTP request the CLI can make (architecture §2, AT6): the api channel with the caller's own
+ * credential, `GET /health` without any credential, the one approval-channel route `GET /v1/export/:scope`, and the ops socket. No route
+ * here decides, reviews, archives or opens an approval page; the architecture test reads this table.
+ */
+export interface CliRoute {
+  readonly method: "GET" | "POST";
+  readonly path: string;
+  readonly channel: "public" | "api" | "approval" | "ops";
+}
+
+export const CLI_ROUTES = {
+  search: { method: "POST", path: "/v1/search", channel: "api" },
+  rule: { method: "GET", path: "/v1/rules/:id", channel: "api" },
+  provenance: { method: "GET", path: "/v1/provenance/:id", channel: "api" },
+  proposalsList: { method: "GET", path: "/v1/proposals", channel: "api" },
+  propose: { method: "POST", path: "/v1/proposals", channel: "api" },
+  ruleRetract: { method: "POST", path: "/v1/rules/:id/retract", channel: "api" },
+  entityResolve: { method: "GET", path: "/v1/entities/resolve", channel: "api" },
+  entityList: { method: "GET", path: "/v1/entities", channel: "api" },
+  entityTree: { method: "GET", path: "/v1/entities/:id/tree", channel: "api" },
+  entityPath: { method: "GET", path: "/v1/entities/:id/path", channel: "api" },
+  entityCreate: { method: "POST", path: "/v1/entities", channel: "api" },
+  entityMove: { method: "POST", path: "/v1/entities/:id/move", channel: "api" },
+  linkList: { method: "GET", path: "/v1/links", channel: "api" },
+  linkPropose: { method: "POST", path: "/v1/links", channel: "api" },
+  sourceAdd: { method: "POST", path: "/v1/sources", channel: "api" },
+  sourceGet: { method: "GET", path: "/v1/sources/:id", channel: "api" },
+  status: { method: "GET", path: "/v1/status", channel: "api" },
+  health: { method: "GET", path: "/health", channel: "public" },
+  export: { method: "GET", path: "/v1/export/:scope", channel: "approval" },
+  scopeCreate: { method: "POST", path: "/ops/scopes", channel: "ops" },
+  grantsList: { method: "GET", path: "/ops/grants", channel: "ops" },
+  grantsAdd: { method: "POST", path: "/ops/grants", channel: "ops" },
+  grantsDisable: { method: "POST", path: "/ops/grants/:id/disable", channel: "ops" },
+  backupVerify: { method: "POST", path: "/ops/backup/verify", channel: "ops" },
+  backupRun: { method: "POST", path: "/ops/backup/run", channel: "ops" },
+  backupProbe: { method: "POST", path: "/ops/backup/probe", channel: "ops" },
+  backupReseeded: { method: "POST", path: "/ops/backup/reseeded", channel: "ops" },
+  opsStatus: { method: "GET", path: "/ops/status", channel: "ops" },
+  vectorIndexRebuild: { method: "POST", path: "/ops/vector-index/:scope/rebuild", channel: "ops" },
+  vectorIndexStatus: { method: "GET", path: "/ops/vector-index", channel: "ops" },
+  keysRegister: { method: "POST", path: "/ops/keys", channel: "ops" },
+  keysList: { method: "GET", path: "/ops/keys", channel: "ops" },
+  keysDiscard: { method: "POST", path: "/ops/keys/discard", channel: "ops" },
+  feedersStatus: { method: "GET", path: "/ops/feeders", channel: "ops" },
+  sourceRefresh: { method: "POST", path: "/ops/sources/:scope/:id/refresh", channel: "ops" },
+} as const satisfies Record<string, CliRoute>;
+
+export type RouteName = keyof typeof CLI_ROUTES;
+
+export interface RouteRequest {
+  params?: Readonly<Record<string, string>>;
+  query?: Readonly<Record<string, string | undefined>>;
+}
+
+/** Path and query of a route; every `:param` must be given and is percent-encoded. */
+export function routeTarget(name: RouteName, request: RouteRequest = {}): string {
+  const path = CLI_ROUTES[name].path.replace(/:([a-z]+)/g, (_, key: string) => {
+    const value = request.params?.[key];
+    if (value === undefined) throw new Error(`route ${name} needs :${key}`);
+    return encodeURIComponent(value);
+  });
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(request.query ?? {})) if (value !== undefined) query.set(key, value);
+  const search = query.toString();
+  return search === "" ? path : `${path}?${search}`;
+}

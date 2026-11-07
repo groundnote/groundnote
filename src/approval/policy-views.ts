@@ -1,0 +1,270 @@
+import { html } from "hono/html";
+import type { MandatoryException, Mode } from "../config/approval.js";
+import type { SignalId } from "../security/injection-signals.js";
+import type {
+  AutoAdoption,
+  AutoData,
+  AutoState,
+  ClassificationView,
+  ExceptionProposal,
+  ExceptionsData,
+  SourceEventView,
+  LargeMove,
+  RetractView,
+  RuleBrief,
+  ScopeCounts,
+  SecretFindingView,
+} from "./policy-queries.js";
+import { sourceRef } from "../domain/ids.js";
+import { redactLink } from "./redaction-views.js";
+import type { OpenMoveRequest } from "../structure/pending.js";
+import type { StructureAdoptionView } from "./policy-queries.js";
+import { structureHref } from "./structure-views.js";
+import { crumbs, day, hidden, layout, ruleHref, SIGNAL_LABEL, when, type Html, type Viewer } from "./views.js";
+
+/*
+ * The approval-mode pages (docs/approval-modes.md §10). Statements and quotes come from mails and
+ * meetings and are escaped like everywhere else; a secret finding has no text to show at all.
+ */
+
+export const MODE_LABEL: Readonly<Record<Mode, string>> = {
+  autonomous: "A, autonomous",
+  classified: "B, classified",
+  manual: "C, manual",
+};
+
+const EXCEPTION_LABEL: Readonly<Record<MandatoryException, string>> = {
+  payment: "Payment details",
+  secret: "Credentials",
+  contradiction: "Contradicts a rule",
+  "external-sensitive": "External sender, sensitive content",
+  injection: "Reads like instructions to an assistant",
+  "unchecked-quote": "Quote not checked against a source",
+  uncertain: "The classification is uncertain",
+  access: "Names credentials or access",
+  "large-subtree": "Moves a large subtree",
+};
+
+const STATE_LABEL: Readonly<Record<AutoState, string>> = {
+  auto: "Auto-adopted, not reviewed by a person",
+  retracted: "Retracted",
+  revoked: "Revoked by a person",
+  superseded: "Superseded by a later rule",
+  "person-reviewed": "Reviewed by a person",
+  "moved-to-review": "Moved back to review: its source changed",
+};
+
+function exceptionsHref(scope: string): string {
+  return `/approval/exceptions?scope=${encodeURIComponent(scope)}`;
+}
+
+function autoHref(scope: string): string {
+  return `/approval/auto?scope=${encodeURIComponent(scope)}`;
+}
+
+const listed = (items: readonly string[]): string => (items.length === 0 ? "none" : items.join(", "));
+
+/** `<signal-id>@<field>` as the detector stored it, in words. */
+function signal(entry: string): Html {
+  const at = entry.indexOf("@");
+  const id = at < 0 ? entry : entry.slice(0, at);
+  const field = at < 0 ? "" : entry.slice(at + 1);
+  const label = Object.hasOwn(SIGNAL_LABEL, id) ? SIGNAL_LABEL[id as SignalId] : id;
+  return html`<li>${label} <code>${id}</code> in <code>${field}</code></li>`;
+}
+
+// ---------------------------------------------------------------- overview and rule page
+
+/** The line `GET /approval` shows under each scope. */
+export function scopePolicy(scope: string, counts: ScopeCounts): Html {
+  return html`<p class="meta policy">Approval mode ${MODE_LABEL[counts.mode]}. <a href="${exceptionsHref(scope)}">Exceptions: ${counts.exceptions}</a> · <a href="${autoHref(scope)}">Auto-adopted today: ${counts.autoToday}, structure ${counts.structureToday}</a></p>`;
+}
+
+/** Every column of the rule's classification, on `GET /approval/rules/:id`. */
+export function classificationSection(c: ClassificationView | null, zone: string): Html {
+  if (c === null) {
+    return html`<section aria-labelledby="classification"><h2 id="classification">Classification</h2><p class="meta">Unclassified: filed before approval modes existed.</p></section>`;
+  }
+  return html`<section aria-labelledby="classification"><h2 id="classification">Classification</h2>
+<dl class="facts">
+<dt>Outcome</dt><dd>${c.outcome === "auto" ? "Adopted by the policy" : "Waits for a person"}</dd>
+<dt>Reasons</dt><dd>${listed(c.reasons)}</dd>
+<dt>Basis</dt><dd><code>${c.basis}</code></dd>
+<dt>Mode</dt><dd>${MODE_LABEL[c.mode]}</dd>
+<dt>Ruleset</dt><dd><code>${c.ruleset}</code></dd>
+<dt>Exceptions</dt><dd>${listed(c.exceptions)}</dd>
+<dt>Classes</dt><dd>${listed(c.classes)}</dd>
+<dt>Patterns</dt><dd>${listed(c.patterns)}</dd>
+<dt>Injection detector</dt><dd>${listed(c.detector)}</dd>
+<dt>Sender</dt><dd>${c.sender} (<code>${c.senderBasis}</code>)</dd>
+<dt>Model</dt><dd>none</dd>
+<dt>Version</dt><dd>${c.version}</dd>
+<dt>Classified</dt><dd>${when(c.classifiedAt, zone)}</dd>
+</dl></section>`;
+}
+
+// ---------------------------------------------------------------- exceptions page
+
+function side(label: string, rule: Pick<RuleBrief, "id" | "statement" | "quote">): Html {
+  return html`<article><h3>${label} <a href="${ruleHref(rule.id)}">${rule.id}</a></h3><p>${rule.statement}</p><p class="said" lang="">“${rule.quote}”</p></article>`;
+}
+
+function contradiction(p: ExceptionProposal): Html {
+  const c = p.contradicts;
+  if (c === null) return html``;
+  const matched: [string, RuleBrief][] = [
+    ...(c.supersedes === null ? [] : [["Would replace", c.supersedes] as [string, RuleBrief]]),
+    ...c.overlap.map((r): [string, RuleBrief] => ["Overlaps", r]),
+    ...c.duplicate.map((r): [string, RuleBrief] => ["Duplicates", r]),
+  ];
+  if (matched.length === 0) return html`<p class="meta">The rules it met at classification no longer match.</p>`;
+  return html`${matched.map(([label, rule]) => html`<div class="compare">${side("Proposal", p)}${side(label, rule)}</div>`)}`;
+}
+
+function exceptionItem(p: ExceptionProposal, zone: string): Html {
+  const c = p.classification;
+  if (c === null) return html``;
+  const injection = c.exceptions.includes("injection") && c.detector.length > 0 ? html`<ul>${c.detector.map(signal)}</ul>` : "";
+  return html`<li data-exceptions="${c.exceptions.join(" ")}"><a href="${ruleHref(p.id)}">${p.statement}</a>
+<p>${c.exceptions.map((e) => html`<span class="pill-caution">${EXCEPTION_LABEL[e]}</span> `)}</p>
+${injection}
+${c.exceptions.includes("contradiction") ? contradiction(p) : ""}
+<dl class="facts">
+<dt>Classes</dt><dd>${listed(c.classes)}</dd>
+<dt>Patterns</dt><dd>${listed(c.patterns)}</dd>
+<dt>Sender</dt><dd>${c.sender} (<code>${c.senderBasis}</code>)</dd>
+<dt>Source</dt><dd>${p.sourceId}</dd>
+<dt>Filed</dt><dd>${when(p.createdAt, zone)}</dd>
+</dl></li>`;
+}
+
+function secretItem(scope: string, s: SecretFindingView, viewer: Viewer): Html {
+  return html`<li data-finding="${s.id}"><p>${s.sourceId === null ? "No stored source" : html`Source ${s.sourceId}`}, ${when(s.foundAt, viewer.zone)}, filed by ${viewer.grantLabel(s.grantId)} via ${s.channel}.</p>
+<p class="meta">Patterns (${s.ruleset}): ${listed(s.patterns)}. Nothing of the proposal was stored.</p>${s.sourceId === null ? "" : redactLink(viewer, scope, sourceRef(s.sourceId))}</li>`;
+}
+
+function pathText(names: readonly string[] | null): string {
+  return names === null || names.length === 0 ? "top level" : names.join(" › ");
+}
+
+function largeMoveItem(scope: string, m: LargeMove, viewer: Viewer): Html {
+  return html`<li data-entity="${m.id}"><a href="${structureHref(scope, m.id)}">${m.name}</a> <span class="pill-caution">${EXCEPTION_LABEL["large-subtree"]}: ${m.subtreeSize} entities</span>
+<p class="meta">${m.type}, moved ${when(m.changedAt, viewer.zone)}: ${pathText(m.pathBefore)} → ${pathText(m.pathAfter)}</p></li>`;
+}
+
+function moveRequestItem(scope: string, r: OpenMoveRequest, viewer: Viewer): Html {
+  return html`<li data-request="${r.id}"><a href="${structureHref(scope, r.id)}">${r.name}</a> <span class="pill-caution">Move request: ${r.subtreeSize} entities</span>
+<p class="meta">Requested ${when(r.requestedAt, viewer.zone)}, not moved yet: ${pathText(r.pathBefore)} → ${pathText(r.pathAfter)}</p></li>`;
+}
+
+function otherItem(p: ExceptionProposal): Html {
+  const why = p.classification === null ? "unclassified" : listed(p.classification.reasons);
+  const basis = p.classification === null ? "" : html` (<code>${p.classification.basis}</code>)`;
+  return html`<li><a href="${ruleHref(p.id)}">${p.statement}</a><p class="meta">Waits because: ${why}${basis}</p></li>`;
+}
+
+function limitBanner(data: ExceptionsData, viewer: Viewer): Html {
+  const limit = data.dailyLimit;
+  if (limit === null) return html``;
+  const at = limit.reachedAt === null ? html`` : html` at ${when(limit.reachedAt, viewer.zone)} (${viewer.zone})`;
+  return html`<p class="alert banner" role="status">The daily limit of ${limit.max} automatic adoptions was reached today${at}. Until tomorrow every new proposal waits for a person.</p>`;
+}
+
+/** docs/feeders.md §16.2. Jamie tells deleted from no longer shared in no answer (§2.1, Q2), so the notice names both. */
+function sourceEventItem(event: SourceEventView, zone: string): Html {
+  const source = html`<code>${event.sourceId}</code>`;
+  const at = when(event.at, zone);
+  switch (event.kind) {
+    case "deleted-upstream": {
+      const resting = event.rules === 1 ? "1 rule rests on it" : `${String(event.rules)} rules rest on it`;
+      return html`<li data-source-event="${event.kind}">${source} is deleted or no longer accessible at the provider.<p class="meta">${at}. ${resting}. Nothing was removed; use redaction to remove.</p></li>`;
+    }
+    case "restored-upstream":
+      return html`<li data-source-event="${event.kind}">${source} is available at the provider again.<p class="meta">${at}.</p></li>`;
+    case "foreign-copy":
+      return html`<li data-source-event="${event.kind}">${source} was stored by another writer as well; that copy has no effect on knowledge.<p class="meta">${at}, by <code>${event.actor}</code>.</p></li>`;
+    case "link-unresolved":
+      return html`<li data-source-event="${event.kind}">The speaker of <a href="${ruleHref(event.ruleId)}">${event.ruleId}</a> changed and no person could be linked.<p class="meta">${at}.</p></li>`;
+  }
+}
+
+function section(id: string, title: string, items: readonly Html[], empty: string): Html {
+  return html`<section aria-labelledby="${id}"><h2 id="${id}">${title}</h2>${
+    items.length === 0 ? html`<p class="empty">${empty}</p>` : html`<ul class="list">${items}</ul>`
+  }</section>`;
+}
+
+export function exceptionsPage(viewer: Viewer, scope: string, data: ExceptionsData): Html {
+  const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Exceptions in ${scope}` }])}
+${limitBanner(data, viewer)}
+<div class="claim"><h1>Exceptions in ${scope}</h1>
+<p class="meta">Approval mode ${MODE_LABEL[data.mode]}. These need a person in every mode. <a href="${autoHref(scope)}">Auto-adopted rules</a></p></div>
+${section("mandatory", "Mandatory exceptions", data.mandatory.map((p) => exceptionItem(p, viewer.zone)), "No open proposal has a mandatory exception.")}
+${section("secrets", "Secret findings", data.secrets.map((s) => secretItem(scope, s, viewer)), "No proposal carried credentials.")}
+${section("large-subtree", `Moves of more than ${String(data.subtreeMaxNodes)} entities`, [...data.moveRequests.map((r) => moveRequestItem(scope, r, viewer)), ...data.largeMoves.map((m) => largeMoveItem(scope, m, viewer))], "No pending move of a large subtree.")}
+${section("source-events", "Source events", data.sourceEvents.map((e) => sourceEventItem(e, viewer.zone)), "Nothing happened to a source at its provider.")}
+${section("others", "Other open proposals", data.others.map(otherItem), "No other open proposals.")}`;
+  return layout(`Exceptions in ${scope}`, viewer, body);
+}
+
+// ---------------------------------------------------------------- auto-adopted list
+
+function revokeForm(a: AutoAdoption, viewer: Viewer): Html {
+  if (a.state !== "auto" || a.current.status !== "confirmed") return html``;
+  const id = `${a.id}-revoke`;
+  return html`<form method="post" action="/v1/rules/${encodeURIComponent(a.id)}/decision">${hidden("revoke", a.current, viewer)}
+<label for="${id}-until">No longer valid from</label><input type="date" id="${id}-until" name="valid_until" value="${viewer.today}" min="${a.current.validFrom}" required>
+<label for="${id}-reason">Why revoke it? <span class="hint">Required</span></label><textarea id="${id}-reason" name="reason" maxlength="1000" required></textarea>
+<button class="danger" type="submit">Revoke rule</button></form>`;
+}
+
+function adoptionItem(a: AutoAdoption, viewer: Viewer): Html {
+  return html`<li data-state="${a.state}"><a href="${ruleHref(a.id)}">${a.statement}</a>
+<p class="said" lang="">“${a.quote}”</p>
+<p class="meta"><span class="status">${STATE_LABEL[a.state]}</span>. Adopted as version ${a.version} on ${when(a.decidedAt, viewer.zone)}, source ${a.sourceId}, mode ${MODE_LABEL[a.mode]}, basis <code>${a.basis}</code>, ruleset <code>${a.ruleset}</code>.</p>
+${revokeForm(a, viewer)}</li>`;
+}
+
+function retractItem(r: RetractView, viewer: Viewer): Html {
+  const by = r.identity ?? viewer.grantLabel(r.decidedBy);
+  return html`<li><a href="${ruleHref(r.id)}">${r.statement}</a><p class="meta">Retracted version ${r.version} by ${by} on ${when(r.decidedAt, viewer.zone)}. Reason: ${r.reason}</p></li>`;
+}
+
+const STRUCTURE_STATE: Readonly<Record<StructureAdoptionView["state"], string>> = {
+  auto: "Adopted, no person looked",
+  "person-confirmed": "Confirmed by a person",
+  reverted: "Reverted",
+  rejected: "Rejected",
+  archived: "Archived",
+};
+
+function structureRetract(a: StructureAdoptionView, viewer: Viewer): Html {
+  const id = `s-${a.target.replace(/[^a-z0-9-]/gi, "-")}`;
+  const field = (name: string, value: string): Html => html`<input type="hidden" name="${name}" value="${value}">`;
+  if (a.retract !== null) {
+    return html`<form method="post" action="/v1/reviews">${field("target", a.retract.target)}${field("verdict", a.retract.verdict)}${field("csrf", viewer.csrf)}
+<label for="${id}">Why take it back? <span class="hint">Required</span></label><textarea id="${id}" name="reason" maxlength="1000" required></textarea>
+<button class="danger" type="submit">${a.kind === "link" ? "Reject link" : (a.later ?? 0) > 0 ? `Take back this and ${String(a.later)} later` : "Take back"}</button></form>`;
+  }
+  if (a.archive === null) return html``;
+  return html`<form method="post" action="/v1/entities/${encodeURIComponent(a.archive.id)}/archive">${field("version", String(a.archive.version))}${field("csrf", viewer.csrf)}
+<label for="${id}">Why archive it? <span class="hint">Required</span></label><textarea id="${id}" name="reason" maxlength="1000" required></textarea>
+<button class="danger" type="submit">Archive entity</button></form>`;
+}
+
+function structureAdoptionItem(a: StructureAdoptionView, viewer: Viewer): Html {
+  return html`<li data-state="${a.state}"><span lang="">${a.text}</span>
+<p class="meta"><span class="status">${STRUCTURE_STATE[a.state]}</span>. Adopted ${when(a.decidedAt, viewer.zone)}, mode ${MODE_LABEL[a.mode]}, basis <code>${a.basis}</code>.</p>
+${structureRetract(a, viewer)}</li>`;
+}
+
+export function autoPage(viewer: Viewer, scope: string, data: AutoData, structure: readonly StructureAdoptionView[] = []): Html {
+  const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Auto-adopted in ${scope}` }])}
+<div class="claim"><h1>Auto-adopted in ${scope}</h1>
+<p class="meta">Rules the policy adopted without a person since ${day(data.since)}, newest first. <a href="${exceptionsHref(scope)}">Exceptions</a></p>
+<form method="get" action="/approval/auto"><input type="hidden" name="scope" value="${scope}"><label for="since">Since</label><input type="date" id="since" name="since" value="${data.since}" required><button class="quiet" type="submit">Show</button></form></div>
+${section("adopted", "Adopted", data.adoptions.map((a) => adoptionItem(a, viewer)), "Nothing was adopted automatically in this period.")}
+${section("retracts", "Retracted in this period", data.retracts.map((r) => retractItem(r, viewer)), "Nothing was retracted in this period.")}
+${section("structure", "Adopted structure", structure.map((a) => structureAdoptionItem(a, viewer)), "No structure was adopted automatically in this period.")}`;
+  return layout(`Auto-adopted in ${scope}`, viewer, body);
+}

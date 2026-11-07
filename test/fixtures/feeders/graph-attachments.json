@@ -1,0 +1,6 @@
+{
+  "value": [
+    { "id": "attachment-one", "name": "angebot.pdf", "contentType": "application/pdf", "size": 2048, "isInline": false, "contentBytes": "R0VIRUlNRVIgQU5IQU5H" },
+    { "id": "attachment-two", "name": "logo.png", "contentType": "image/png", "size": 512, "isInline": true, "contentBytes": "R0VIRUlNRVIgQU5IQU5H" }
+  ]
+}

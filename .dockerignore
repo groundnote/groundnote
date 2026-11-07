@@ -1,0 +1,11 @@
+# Allowlist: only what the image build needs. Everything else (data, local config,
+# .env files, node_modules, dist, .git) stays out of the build context.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!tsconfig.build.json
+!src/
+!LICENSE
+!NOTICE

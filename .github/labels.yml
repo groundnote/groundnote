@@ -1,0 +1,68 @@
+# Applied by .github/scripts/sync-labels.sh. Keep the flat form: the script reads these three keys
+# line by line. Colours follow docs/brand/README.md where a brand role fits.
+- name: bug
+  color: d73a4a
+  description: Something does not work as documented
+- name: enhancement
+  color: 2e6a4c
+  description: A new feature or an improvement
+- name: documentation
+  color: 7cc49a
+  description: Docs, README or the website
+- name: security
+  color: 9c4e26
+  description: Hardening or a fixed advisory; report vulnerabilities through SECURITY.md
+- name: breaking-change
+  color: b60205
+  description: Changes the API, the config or the data format
+- name: good first issue
+  color: 7057ff
+  description: Small, well described, a good place to start
+- name: help wanted
+  color: 008672
+  description: Open for anyone to pick up
+- name: needs-triage
+  color: fbca04
+  description: Not looked at by a maintainer yet
+- name: needs-reproduction
+  color: e4e669
+  description: Waiting for steps that show the problem
+- name: question
+  color: d876e3
+  description: Asks something rather than reports something
+- name: duplicate
+  color: cfd3d7
+  description: Already covered by another issue or pull request
+- name: wontfix
+  color: 55615a
+  description: Understood, and not going to change
+- name: dependencies
+  color: 0366d6
+  description: Dependency update
+- name: github-actions
+  color: 000000
+  description: Update of a GitHub Action
+- name: docker
+  color: 1d63ed
+  description: Dockerfile or image
+- name: area/search
+  color: c5def5
+  description: Search stages a, b and c
+- name: area/approval
+  color: c5def5
+  description: Approval modes, classification and the approval page
+- name: area/mcp
+  color: c5def5
+  description: MCP tools and prompts
+- name: area/cli
+  color: c5def5
+  description: CLI and doctor
+- name: area/backup
+  color: c5def5
+  description: Backup, restore and export
+- name: area/graph
+  color: c5def5
+  description: Knowledge graph
+- name: area/site
+  color: c5def5
+  description: groundnote.dev

@@ -1,0 +1,616 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { chmodSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
+import { connect } from "node:net";
+import { resolve } from "node:path";
+import { createAdaptorServer, type ServerType } from "@hono/node-server";
+import Database from "better-sqlite3";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
+import { StartupError } from "../config/errors.js";
+import { ScopeName, type Config } from "../config/file.js";
+import { storagePragmasOf, tryCompact } from "../db/connection.js";
+import { bearerIdentity, type BackupRun, type Grant, type NewGrant, type OpsStore } from "../db/ops-store.js";
+import { ScopeLockedError, ScopeNotCreatedError, type ScopeStore } from "../db/scope-store.js";
+import { BackupRefused } from "../backup/directory.js";
+import { RestoreRefused } from "../backup/restore.js";
+import type { BackupJob, BackupLock } from "../backup/lock.js";
+import type { VerifyReport } from "../backup/verify.js";
+import { keyIdOf } from "../keys/age.js";
+import { INSTANCE_KEY, type KeyDirectory } from "../keys/directory.js";
+import type { Logger } from "../log.js";
+import { redactionFacts } from "../redaction/residue.js";
+import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
+import { RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
+import { spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
+import type { VectorIndexer } from "../search/semantic/indexer.js";
+
+/** Stage b's index for the ops routes; null when `search.semantic` is off. */
+export interface VectorIndexOps {
+  model: string;
+  /** Scopes where stage b may run (`local` allowed), in config order. */
+  scopes: readonly string[];
+  /** The embedder loaded; false while loading or after a failed load. */
+  available: () => boolean;
+  indexer: VectorIndexer;
+}
+
+/** The feeder worker as the ops routes see it (docs/feeders.md §16.1). */
+export interface FeederOps {
+  status(): FeedersStatus;
+  refresh(scope: string, sourceId: string): Promise<{ kind: "not-found" } | { kind: "not-refreshable" } | { kind: "answer"; answer: RefreshAnswer }>;
+}
+
+export interface OpsDeps {
+  /** Shared with the public app: a redaction takes it too (docs/redaction.md 5.5). */
+  lock: BackupLock;
+  token: string;
+  ops: OpsStore;
+  scopes: ScopeStore;
+  log: Logger;
+  /** `groundnote backup verify`: the named scopes, already known to exist. */
+  verify: (scopes: readonly string[]) => Promise<VerifyReport>;
+  /** Configured scope names, in config order. */
+  configured: readonly string[];
+  /** `POST /ops/backup/run` (11.1); may throw `BackupRefused`. */
+  run: () => Promise<RunAnswer>;
+  /** `POST /ops/backup/probe` (11.2) for the named scopes, already known to exist; may throw `BackupRefused`. */
+  probe: (scopes: readonly string[]) => Promise<ProbeAnswer>;
+  /** The service's own facts for `GET /ops/status`. */
+  facts: {
+    instance: string;
+    version: string;
+    startedAt: string;
+    /** Instance zone: the month of the stage c spending (docs/search/stages-b-c.md §6.2). */
+    zone: string;
+    /** Real path of the data dir. */
+    dataDir: string;
+    backup: Config["backup"];
+  };
+  now: () => Date;
+  /** Stage b's index for `/ops/vector-index`; null when `search.semantic` is off. */
+  vectorIndex: VectorIndexOps | null;
+  /** `GROUNDNOTE_KEY_DIR`, read only: the CLI writes the identity files (docs/redaction.md section 9). */
+  keyDir: KeyDirectory;
+  feeders: FeederOps;
+}
+
+
+const BODY_LIMIT = 256 * 1024;
+const Reseeded = z.object({ scope: ScopeName }).strict();
+
+const Scopes = z.array(ScopeName).min(1);
+const Label = z.string().min(1).max(200).optional();
+const ServiceRights = z.array(z.enum(["read", "propose"])).min(1);
+
+const CreateScope = z.object({ name: ScopeName }).strict();
+const VerifyBackup = z.object({ scope: ScopeName.optional() }).strict();
+const ProbeBackup = VerifyBackup;
+const RunBackup = z.object({}).strict();
+const GrantsQuery = z.object({ scope: ScopeName.optional(), all: z.enum(["true", "false"]).optional() }).strict();
+const CreateGrant = z.union([
+  z
+    .object({
+      kind: z.literal("person"),
+      email: z.email(),
+      scopes: Scopes,
+      rights: z.array(z.enum(["read", "propose", "decide", "redact"])).min(1),
+      label: Label,
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal("service"), auth: z.literal("bearer"), scopes: Scopes, rights: ServiceRights, label: Label })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("service"),
+      auth: z.literal("access-service"),
+      common_name: z.string().min(1).max(200),
+      scopes: Scopes,
+      rights: ServiceRights,
+      label: Label,
+    })
+    .strict(),
+]);
+
+const KeyOwner = z.union([ScopeName, z.literal(INSTANCE_KEY)]);
+const KeyId = z.string().regex(/^k[0-9a-f]{12}$/);
+/** X25519 only, as the key table: the bech32 data of its one length holds no `1`, which every other kind has after its name. */
+const Recipient = z.string().regex(/^age1[02-9ac-hj-np-z]{58}$/, { message: "must be an X25519 recipient" });
+const RegisterKey = z.object({ scope: KeyOwner, key_id: KeyId, recipient: Recipient, rotate: z.boolean().optional() }).strict();
+const DiscardKey = z.object({ scope: KeyOwner, key_id: KeyId }).strict();
+const KeysQuery = z.object({ scope: KeyOwner.optional() }).strict();
+
+function digest(value: string): Buffer {
+  return createHash("sha256").update(value, "utf8").digest();
+}
+
+function fail(status: number, error: string, extra: object = {}): Response {
+  return Response.json({ error, ...extra }, { status });
+}
+
+async function readJson(c: Context): Promise<{ ok: true; value: unknown } | { ok: false }> {
+  try {
+    return { ok: true, value: await c.req.json() };
+  } catch (error) {
+    if (error instanceof SyntaxError) return { ok: false };
+    throw error;
+  }
+}
+
+function runOut(run: BackupRun | undefined): BackupRunOut | null {
+  if (run === undefined) return null;
+  return { seq: run.seq, kind: run.kind, started_at: run.startedAt, finished_at: run.finishedAt, ok: run.ok };
+}
+
+/** A bearer grant shows a fingerprint of its stored hash, never the hash or a token (cli.md §5). */
+export function grantOut(grant: Grant): GrantOut {
+  const bearer = grant.auth === "bearer";
+  return {
+    id: grant.id,
+    kind: grant.kind,
+    auth: grant.auth,
+    identity: bearer ? null : grant.identity,
+    fingerprint: bearer ? `sha256:${grant.identity.slice(0, 12)}` : null,
+    scopes: grant.scopes,
+    rights: grant.rights,
+    label: grant.label,
+    active: grant.active,
+    created_at: grant.createdAt,
+    disabled_at: grant.disabledAt,
+  };
+}
+
+/** `gn_` + 32 random bytes as base64url (43 characters). */
+export function newServiceToken(): string {
+  return `gn_${randomBytes(32).toString("base64url")}`;
+}
+
+/** Run, probe and verify share one in-process lock (section 11); a second call is `409 backup-running`. */
+async function exclusive(lock: BackupLock, job: BackupJob, work: () => Promise<Response>): Promise<Response> {
+  const release = lock.tryAcquire(job);
+  if (release === null) return fail(409, "backup-running", { running: lock.running() });
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof BackupRefused || error instanceof RestoreRefused) return fail(409, error.code, { message: error.message });
+    throw error;
+  } finally {
+    release();
+  }
+}
+
+/** A configured directory as the backup run would use it: its real path, or absolute against the service's cwd while it does not exist. */
+function resolvedDirectory(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** `GET /ops/status`: the service's facts, the backup state and every configured scope. */
+function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
+  /** Runs the open check (4.3) of a scope the service knows, so `locked` is what a request would meet. */
+  function lockReason(scope: string, known: boolean): string | null {
+    if (!known) return null;
+    try {
+      deps.scopes.open(scope);
+    } catch (error) {
+      if (!(error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError || error instanceof Database.SqliteError)) throw error;
+    }
+    return deps.scopes.lockReason(scope) ?? null;
+  }
+
+  /** After `lockReason`: the open has run, so the replay has too. A locked or missing scope reports no facts. */
+  function redactionOf(scope: string, created: boolean, reason: string | null): OpsStatus["scopes"][number]["redaction"] {
+    return created && reason === null ? redactionFacts(deps.ops, scope, deps.scopes.open(scope), deps.facts.backup) : undefined;
+  }
+
+  function status(): OpsStatus {
+    const { backup } = deps.facts;
+    const scopes = deps.configured.map((scope) => {
+      const state = deps.ops.getBackupState(scope);
+      const created = deps.scopes.exists(scope);
+      const reason = lockReason(scope, created || state !== undefined);
+      return {
+        scope,
+        created,
+        locked: reason !== null,
+        lock_reason: reason,
+        version_count: state?.versionCount ?? null,
+        last_backup_at: state?.lastBackupAt ?? null,
+        verified_at: state?.verifiedAt ?? null,
+        verify_ok: state?.verifyOk ?? null,
+        probed_at: state?.probedAt ?? null,
+        probe_ok: state?.probeOk ?? null,
+        exported_at: state?.exportedAt ?? null,
+        export_sha256: state?.exportSha256 ?? null,
+        newest_redaction_at: deps.ops.newestRedactionAt(scope),
+        proven_key_id: deps.ops.provenKey(scope)?.keyId ?? null,
+        redaction: redactionOf(scope, created, reason),
+      };
+    });
+    return {
+      service: "groundnote",
+      instance: deps.facts.instance,
+      version: deps.facts.version,
+      started_at: deps.facts.startedAt,
+      now: deps.now().toISOString(),
+      data_dir: deps.facts.dataDir,
+      backup: {
+        kind: backup.kind,
+        directory: backup.kind === "copy" ? resolvedDirectory(backup.directory) : null,
+        export_directory: backup.export_directory === undefined ? null : resolvedDirectory(backup.export_directory),
+        running: lock.running(),
+        ops_backup_at: deps.ops.opsBackupAt(),
+        last_run: runOut(deps.ops.lastBackupRun("run")),
+        last_probe: runOut(deps.ops.lastBackupRun("probe")),
+      },
+      scopes,
+      usage: { reranker_month_usd: spentThisMonthUsd(deps.ops, deps.now(), deps.facts.zone), reranker_month_usd_by_grant: spentPerGrantThisMonthUsd(deps.ops, deps.now(), deps.facts.zone) },
+      storage: { handles: [{ file: "ops.sqlite", ...storagePragmasOf(deps.ops.db) }, ...deps.scopes.storagePragmas()] },
+      keys: deps.ops.listKeys(undefined).map((key) => ({
+        scope: key.scope,
+        key_id: key.keyId,
+        recipient: key.recipient,
+        created_at: key.createdAt,
+        rotated_at: key.rotatedAt,
+        discarded_at: key.discardedAt,
+        rotation_requested: key.rotatedAt === null && deps.ops.rotationRequestedSince(key.scope, key.createdAt),
+      })),
+    };
+  }
+
+  app.get("/ops/status", (c) => c.json(status(), 200));
+}
+
+/** `POST /ops/scopes`. */
+function registerScopes(app: Hono, deps: OpsDeps): void {
+  app.post("/ops/scopes", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? CreateScope.safeParse(body.value) : undefined;
+    if (!parsed?.success) {
+      return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    }
+    const name = parsed.data.name;
+    const result = deps.scopes.create(name);
+    if (result === "not-configured") return fail(400, "scope-not-configured");
+    if (result === "exists") return fail(409, "scope-exists");
+    deps.log.info("scope-created", { scope: name });
+    return c.json({ scope: name }, 201);
+  });
+}
+
+/** `POST /ops/grants`, `POST /ops/grants/:id/disable`, `GET /ops/grants`. */
+function registerGrants(app: Hono, deps: OpsDeps): void {
+  app.post("/ops/grants", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? CreateGrant.safeParse(body.value) : undefined;
+    if (!parsed?.success) {
+      return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    }
+    const input = parsed.data;
+    if (!input.scopes.every((s) => deps.scopes.exists(s))) return fail(400, "scope-unknown");
+
+    const label = input.label ?? null;
+    let token: string | undefined;
+    let grant: NewGrant;
+    if (input.kind === "person") {
+      grant = { kind: "person", auth: "email", identity: input.email.toLowerCase(), scopes: input.scopes, rights: input.rights, label };
+    } else if (input.auth === "bearer") {
+      token = newServiceToken();
+      grant = { kind: "service", auth: "bearer", identity: bearerIdentity(token), scopes: input.scopes, rights: input.rights, label };
+    } else {
+      grant = { kind: "service", auth: "access-service", identity: input.common_name, scopes: input.scopes, rights: input.rights, label };
+    }
+
+    try {
+      const created = deps.ops.createGrant(grant);
+      deps.log.info("grant-created", { grant: created.id });
+      return c.json(token === undefined ? { id: created.id } : { id: created.id, token }, 201);
+    } catch (error) {
+      if (error instanceof Database.SqliteError && error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+        return fail(409, "grant-exists");
+      }
+      throw error;
+    }
+  });
+
+  app.post("/ops/grants/:id/disable", (c) => {
+    const id = c.req.param("id");
+    const grant = deps.ops.disableGrant(id);
+    if (grant === undefined) return fail(404, "not-found");
+    deps.log.info("grant-disabled", { grant: grant.id });
+    return c.json({ id: grant.id, active: grant.active, disabled_at: grant.disabledAt }, 200);
+  });
+
+  app.get("/ops/grants", (c) => {
+    const parsed = GrantsQuery.safeParse(c.req.query());
+    if (!parsed.success) return fail(400, "validation-failed", { issues: parsed.error.issues });
+    const grants = deps.ops.listGrants({ scope: parsed.data.scope, all: parsed.data.all === "true" });
+    return c.json({ grants: grants.map(grantOut) }, 200);
+  });
+}
+
+/** `POST /ops/backup/verify`, `/run` and `/probe` (section 11, 11.1, 11.2), under the backup lock. */
+function registerBackup(app: Hono, deps: OpsDeps, lock: BackupLock): void {
+  app.post("/ops/backup/verify", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? VerifyBackup.safeParse(body.value) : undefined;
+    if (!parsed?.success) {
+      return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    }
+    const named = parsed.data.scope;
+    if (named !== undefined && !deps.scopes.exists(named)) return fail(400, "scope-unknown");
+    const scopes = named === undefined ? deps.configured.filter((s) => deps.scopes.exists(s)) : [named];
+    return exclusive(lock, "verify", async () => {
+      const result = await deps.verify(scopes);
+      for (const r of result.scopes) {
+        deps.log[r.ok ? "info" : "error"]("backup-verified", { scope: r.scope, ok: r.ok, exceptions: r.exceptions.length });
+      }
+      return c.json(result, 200);
+    });
+  });
+
+  app.post("/ops/backup/run", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? RunBackup.safeParse(body.value) : undefined;
+    if (!parsed?.success) {
+      return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    }
+    return exclusive(lock, "run", async () => {
+      const result = await deps.run();
+      deps.log[result.ok ? "info" : "error"]("backup-run", {
+        ok: result.ok,
+        kind: result.kind,
+        failed: [...(result.ops?.ok === false ? ["ops"] : []), ...result.scopes.filter((s) => !s.ok).map((s) => s.scope)].join(" "),
+      });
+      return c.json(result, 200);
+    });
+  });
+
+  /** Step 3 of the reseed (docs/redaction.md 4.5): records the operator's statement about the bucket; `busy` means Litestream still reads. */
+  app.post("/ops/backup/reseeded", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? Reseeded.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const { scope } = parsed.data;
+    if (!deps.scopes.exists(scope)) return fail(400, "scope-unknown");
+    return exclusive(lock, "run", () => {
+      if (!tryCompact(deps.scopes.open(scope))) return Promise.resolve(fail(409, "litestream-running"));
+      const open = deps.ops.openPurges(scope, ["litestream"]);
+      deps.ops.setPurgeState(open, "purged");
+      deps.log.info("backup-reseeded", { scope, purged: open.length });
+      return Promise.resolve(c.json({ scope, purged: open.length }, 200));
+    });
+  });
+
+  app.post("/ops/backup/probe", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? ProbeBackup.safeParse(body.value) : undefined;
+    if (!parsed?.success) {
+      return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    }
+    const named = parsed.data.scope;
+    if (named !== undefined && !deps.scopes.exists(named)) return fail(400, "scope-unknown");
+    const scopes = named === undefined ? deps.configured.filter((s) => deps.scopes.exists(s)) : [named];
+    return exclusive(lock, "probe", async () => {
+      const result = await deps.probe(scopes);
+      for (const r of result.scopes) {
+        deps.log[r.ok ? "info" : "error"]("backup-probed", { scope: r.scope, ok: r.ok, exported: r.export !== null });
+      }
+      if (!result.ops.ok) deps.log.error("backup-probed", { scope: "ops", ok: false });
+      return c.json(result, 200);
+    });
+  });
+}
+
+/** `POST /ops/keys`, `POST /ops/keys/discard`, `GET /ops/keys` (docs/redaction.md section 9). The service never sees an identity from the outside. */
+function registerKeys(app: Hono, deps: OpsDeps): void {
+  const knownOwner = (scope: string): boolean => scope === INSTANCE_KEY || deps.scopes.exists(scope);
+
+  /** The service must be able to read the matching identity, or copies to this key could never be restored. */
+  async function identityReadable(scope: string, keyId: string, recipient: string): Promise<boolean> {
+    const loaded = await deps.keyDir.load(scope);
+    return loaded.ok && loaded.identities.some((key) => key.keyId === keyId && key.recipient === recipient) && keyIdOf(recipient) === keyId;
+  }
+
+  function keyOut(key: ReturnType<OpsStore["listKeys"]>[number]): KeyOut {
+    return {
+      scope: key.scope,
+      key_id: key.keyId,
+      recipient: key.recipient,
+      current: key.rotatedAt === null,
+      created_at: key.createdAt,
+      rotated_at: key.rotatedAt,
+      discarded_at: key.discardedAt,
+      identity_present: deps.keyDir.present(key.scope, key.keyId),
+    };
+  }
+
+  app.post("/ops/keys", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? RegisterKey.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const { scope, key_id: keyId, recipient, rotate } = parsed.data;
+    if (!knownOwner(scope)) return fail(400, "scope-unknown");
+    const current = deps.ops.currentKey(scope);
+    if (rotate === true && current === undefined) return fail(409, "key-missing");
+    if (rotate !== true && current !== undefined) return fail(409, "key-exists");
+    if (!(await identityReadable(scope, keyId, recipient))) return fail(409, "key-unreadable");
+    if (deps.ops.getKey(scope, keyId) !== undefined) return fail(409, "key-exists");
+    const key = rotate === true ? deps.ops.rotateKey({ scope, keyId, recipient }) : deps.ops.createKey({ scope, keyId, recipient });
+    deps.log.info(rotate === true ? "key-rotated" : "key-created", { scope, key_id: key.keyId });
+    const answer: KeyRegistered = { scope, key_id: key.keyId, recipient: key.recipient, rotated: rotate === true ? (current?.keyId ?? null) : null };
+    return c.json(answer, 201);
+  });
+
+  app.get("/ops/keys", (c) => {
+    const parsed = KeysQuery.safeParse(c.req.query());
+    if (!parsed.success) return fail(400, "validation-failed", { issues: parsed.error.issues });
+    if (parsed.data.scope !== undefined && !knownOwner(parsed.data.scope)) return fail(400, "scope-unknown");
+    const answer: KeyList = { keys: deps.ops.listKeys(parsed.data.scope).map(keyOut) };
+    return c.json(answer, 200);
+  });
+
+  app.post("/ops/keys/discard", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? DiscardKey.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const { scope, key_id: keyId } = parsed.data;
+    const key = deps.ops.getKey(scope, keyId);
+    if (key === undefined) return fail(404, "not-found");
+    if (key.rotatedAt === null) return fail(409, "key-is-current");
+    if (key.discardedAt === null) {
+      const proof = scope === INSTANCE_KEY ? deps.ops.provenInstanceKey() : deps.ops.provenKey(scope);
+      // A copy to the current key must have passed a restore after this rotation, or discarding could orphan every backup.
+      if (proof?.keyId !== deps.ops.currentKeyId(scope) || proof.at <= key.rotatedAt) return fail(409, "discard-needs-verified-backup");
+    }
+    const discarded = deps.ops.discardKey(scope, keyId);
+    deps.log.info("key-discarded", { scope, key_id: keyId });
+    const answer: KeyDiscarded = { scope, key_id: keyId, rotated_at: key.rotatedAt, discarded_at: discarded.discardedAt ?? "" };
+    return c.json(answer, 200);
+  });
+}
+
+function registerVectorIndex(app: Hono, deps: OpsDeps): void {
+  app.post("/ops/vector-index/:scope/rebuild", (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    const index = deps.vectorIndex;
+    if (index === null || !index.available() || !index.scopes.includes(scope.data)) return fail(409, "semantic-unavailable");
+    const { queued } = index.indexer.rebuild(scope.data);
+    deps.log.info("vector-index-rebuild", { scope: scope.data, queued });
+    return c.json({ scope: scope.data, model: index.model, queued }, 202);
+  });
+
+  app.get("/ops/vector-index", (c) => {
+    const index = deps.vectorIndex;
+    if (index === null) return c.json([], 200);
+    const rows = index.scopes
+      .filter((scope) => deps.scopes.exists(scope))
+      .map((scope) => {
+        const s = index.indexer.status(scope);
+        return { scope, model: index.model, total: s.total, embedded: s.embedded, other_model: s.otherModel, running: s.running, last_error: s.lastError };
+      });
+    return c.json(rows, 200);
+  });
+}
+
+/** `POST /ops/sources/:scope/:id/refresh`, `GET /ops/feeders`. The log `source-refresh` is written by the store itself. */
+function registerFeeders(app: Hono, deps: OpsDeps): void {
+  app.get("/ops/feeders", (c) => c.json(deps.feeders.status(), 200));
+
+  app.post("/ops/sources/:scope/:id/refresh", async (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    try {
+      const outcome = await deps.feeders.refresh(scope.data, c.req.param("id"));
+      if (outcome.kind === "not-found") return fail(404, "not-found");
+      if (outcome.kind === "not-refreshable") return fail(409, "not-refreshable");
+      return c.json(RefreshAnswer.parse(outcome.answer), 200);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+  });
+}
+
+export function createOpsApp(deps: OpsDeps): Hono {
+  const app = new Hono();
+  const expected = digest(deps.token);
+  const lock = deps.lock;
+
+  app.use("*", async (c, next) => {
+    const header = c.req.header("authorization") ?? "";
+    const presented = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
+    if (presented === "" || !timingSafeEqual(digest(presented), expected)) {
+      return fail(401, "unauthorized");
+    }
+    await next();
+    return undefined;
+  });
+  app.use("*", bodyLimit({ maxSize: BODY_LIMIT, onError: () => fail(413, "payload-too-large") }));
+
+  registerStatus(app, deps, lock);
+  registerScopes(app, deps);
+  registerGrants(app, deps);
+  registerBackup(app, deps, lock);
+  registerVectorIndex(app, deps);
+  registerKeys(app, deps);
+  registerFeeders(app, deps);
+
+  app.notFound(() => fail(404, "not-found"));
+  app.onError((error) => {
+    const requestId = randomUUID();
+    deps.log.error("ops-internal", { request_id: requestId, name: error.name });
+    return fail(500, "internal", { message: `request ${requestId}` });
+  });
+  return app;
+}
+
+export interface OpsListener {
+  server: ServerType;
+  path: string;
+  close(): Promise<void>;
+}
+
+function answers(path: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(path);
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => {
+      resolve(false);
+    });
+  });
+}
+
+/** A socket left behind by a crashed process is removed; a live one or any other file refuses the start. */
+async function clearStaleSocket(path: string): Promise<void> {
+  let isSocket: boolean;
+  try {
+    isSocket = lstatSync(path).isSocket();
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+  if (!isSocket) throw new StartupError("ops-socket-unavailable", `${path} exists and is not a socket`);
+  if (await answers(path)) {
+    throw new StartupError("ops-socket-unavailable", `${path} is served by another running process`);
+  }
+  unlinkSync(path);
+}
+
+/**
+ * Binds the ops app to a Unix socket, mode 0600 (threat model R7). There is no TCP listener: only
+ * the user that owns the data directory can reach ops.
+ */
+export async function startOpsListener(app: Hono, path: string): Promise<OpsListener> {
+  await clearStaleSocket(path);
+  const server = createAdaptorServer({ fetch: app.fetch });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(path, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  const close = (): Promise<void> =>
+    new Promise((done, failed) => {
+      server.close((error) => {
+        if (error === undefined) done();
+        else failed(error);
+      });
+    });
+  try {
+    chmodSync(path, 0o600);
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return { server, path, close };
+}

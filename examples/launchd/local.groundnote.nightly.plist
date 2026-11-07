@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Nightly backup chain of Groundnote on macOS (docs/cli.md §8): copy, restore probe, dead-man ping.
+  Runs at 03:30 in the host's time zone (set it to Europe/Berlin). launchd runs a missed job once
+  after wake-up.
+
+  The ops token stays in the login Keychain, never in this file. Store it once:
+    security add-generic-password -a "$USER" -s groundnote-ops -w
+  (the command asks for the token; it is not put into the shell history).
+
+  Replace YOUR_USER with the account that owns the data directory, then:
+    cp local.groundnote.nightly.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.groundnote.nightly.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.groundnote.nightly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>GROUNDNOTE_OPS_TOKEN="$(security find-generic-password -s groundnote-ops -w)" exec /usr/local/bin/groundnote backup nightly --json</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>GROUNDNOTE_DATA_DIR</key>
+    <string>/Users/YOUR_USER/groundnote/data</string>
+    <key>GROUNDNOTE_CONFIG</key>
+    <string>/Users/YOUR_USER/groundnote/groundnote.json</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/groundnote-nightly.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/groundnote-nightly.err.log</string>
+</dict>
+</plist>

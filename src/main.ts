@@ -1,0 +1,238 @@
+import { readFileSync, realpathSync } from "node:fs";
+import { performance } from "node:perf_hooks";
+import { z } from "zod";
+import { accessKeySet } from "./auth/access-jwt.js";
+import { lexicalOptions } from "./config/lexical.js";
+import { loadStartup, modelDirPermissionProblem, onRootDevice } from "./config/startup.js";
+import type { RawEnv } from "./config/env.js";
+import { OpsStore } from "./db/ops-store.js";
+import { ScopeStore } from "./db/scope-store.js";
+import { FeederCounters } from "./feeders/ops-tables.js";
+import { feederWorker, type FeederWorker } from "./feeders/worker.js";
+import { createApp } from "./http/app.js";
+import { listen } from "./http/listen.js";
+import { jsonLogger } from "./log.js";
+import { createOpsApp, startOpsListener } from "./ops/app.js";
+import { BackupLock } from "./backup/lock.js";
+import { KeyDirectory } from "./keys/directory.js";
+import { probeBackups } from "./backup/probe.js";
+import { runBackup } from "./backup/run.js";
+import type { RunAnswer } from "./backup/schemas.js";
+import { spawnRunner } from "./backup/runner.js";
+import { vacuumInto } from "./backup/snapshot.js";
+import { rerankerScopes, type Config } from "./config/file.js";
+import type { Logger } from "./log.js";
+import { jevClient } from "./search/rerank/jev-client.js";
+import { RerankStage } from "./search/rerank/stage-c.js";
+import type { SearchStages } from "./search/search.js";
+import { EmbedderHandle } from "./search/semantic/embedder.js";
+import { startVectorIndexer, type VectorIndexer } from "./search/semantic/indexer.js";
+import { modelSpec } from "./search/semantic/models.js";
+import { SemanticStage } from "./search/semantic/stage-b.js";
+import { loadTransformersEmbedder } from "./search/semantic/transformers-embedder.js";
+import type { VectorIndexOps } from "./ops/app.js";
+import { verifyBackups } from "./backup/verify.js";
+import { removeWorkLeftovers, replayIntoLive, retryPendingPurges, type ReplayDeps } from "./redaction/replay.js";
+
+export interface Running {
+  publicPort: number;
+  opsSocket: string;
+  close(): Promise<void>;
+}
+
+/** A compaction a reader held back is tried again at this interval (docs/redaction.md 4.4). */
+const PURGE_RETRY_MS = 60_000;
+
+const PackageJson = z.object({ version: z.string().min(1) });
+
+function packageVersion(): string {
+  const raw: unknown = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  return PackageJson.parse(raw).version;
+}
+
+interface Semantic {
+  b: SemanticStage;
+  vectorIndex: VectorIndexOps | null;
+  indexer: VectorIndexer | null;
+}
+
+/**
+ * Stage b (docs/search/stages-b-c.md §5, §8): the embedder loads in the background, the indexer
+ * catches up every scope that allows `local`. A missing package or model is a warning, not a refusal.
+ */
+function semanticStage(config: Config, dataDir: string, scopes: ScopeStore, log: Logger, now: () => Date): Semantic {
+  const semantic = config.search.semantic;
+  const local = config.scopes.filter((s) => s.providers_allowed.includes("local")).map((s) => s.name);
+  const allowed = (scope: string): boolean => local.includes(scope);
+  if (!semantic.enabled) {
+    return { b: new SemanticStage({ handle: null, allowed, monotonic: () => performance.now(), log }), vectorIndex: null, indexer: null };
+  }
+  const spec = modelSpec(semantic.model);
+  const modelDir = modelDirPermissionProblem(config, dataDir);
+  const handle = new EmbedderHandle(spec, () =>
+    modelDir.problem === null
+      ? loadTransformersEmbedder(spec, modelDir.dir)
+      : Promise.resolve({ ok: false, reason: modelDir.problem.reason, detail: modelDir.problem.detail }),
+  );
+  void handle.ready.then((state) => {
+    if (state.state === "failed") log.warn("semantic-unavailable", { model: spec.id, reason: state.reason, detail: state.detail });
+    else log.info("semantic-ready", { model: spec.id });
+  });
+  const indexer = startVectorIndexer({ handle, scopes: local, exists: (s) => scopes.exists(s), open: (s) => scopes.open(s), now, log });
+  return {
+    b: new SemanticStage({ handle, allowed, monotonic: () => performance.now(), log }),
+    vectorIndex: { model: spec.id, scopes: local, available: () => handle.state.state === "ready", indexer },
+    indexer,
+  };
+}
+
+/**
+ * Stage c (docs/search/stages-b-c.md §7–§9). Built always, so a scope that switches it on without
+ * allowing `typesafe` reports `not-allowed`; the client exists only when a scope can run it, and then
+ * startup has already required the key.
+ */
+function rerankStage(config: Config, apiKey: string | null, ops: OpsStore, log: Logger, now: () => Date): RerankStage {
+  const reranker = config.search.reranker;
+  const client =
+    reranker.enabled && apiKey !== null && rerankerScopes(config).length > 0
+      ? jevClient({ apiKey, model: reranker.model, fetch: (input, init) => fetch(input, init), now: () => performance.now() })
+      : null;
+  return new RerankStage({ reranker, scopes: config.scopes, client, ops, zone: config.zone, now, log });
+}
+
+const FEEDER_TICK_MS = 30_000;
+
+/** The one timer of the feeders; a failed tick is logged and the next one tries again. */
+function startFeederTimer(worker: FeederWorker, log: Logger): () => Promise<void> {
+  const timer = setInterval(() => {
+    worker.tick().catch((error: unknown) => {
+      log.error("feeder-tick-failed", { name: error instanceof Error ? error.name : typeof error });
+    });
+  }, FEEDER_TICK_MS);
+  timer.unref();
+  return () => {
+    clearInterval(timer);
+    return worker.stop();
+  };
+}
+
+/** Wiring for `groundnote serve`: public listener on HOST:PORT, ops listener on `<data dir>/ops.sock`. */
+export async function startService(raw: RawEnv): Promise<Running> {
+  const { env, config, warnings, typesafeApiKey, feederSecrets } = loadStartup(raw);
+  const now = (): Date => new Date();
+  const startedAt = now().toISOString();
+  const log = jsonLogger((line) => process.stdout.write(line), now);
+  for (const warning of warnings) log.warn(warning.code, { detail: warning.message });
+  for (const code of removeWorkLeftovers(env.dataDir)) log.error("work-leftover-remove-failed", { code });
+  const ops = OpsStore.open(env.dataDir, now);
+  let indexer: VectorIndexer | null = null;
+  const lexical = lexicalOptions(config.search.lexical, config.search.synonyms, config.search.languages);
+  const mounts = env.requireMountedDirs ? { mountGuard: onRootDevice } : {};
+  const replay: ReplayDeps = { ops, lexical, backup: config.backup, log, dataDir: env.dataDir, configured: config.scopes.map((s) => s.name), ...mounts };
+  const scopes = new ScopeStore({
+    dataDir: env.dataDir,
+    scopes: config.scopes.map((s) => s.name),
+    ops,
+    now,
+    log,
+    onWrite: (scope) => {
+      indexer?.notify(scope);
+    },
+    afterOpen: (scope, db) => {
+      replayIntoLive(replay, scope, db);
+    },
+  });
+  scopes.warnUnknownFiles();
+  const semantic = semanticStage(config, env.dataDir, scopes, log, now);
+  indexer = semantic.indexer;
+  const reranker = rerankStage(config, typesafeApiKey, ops, log, now);
+  const stages: SearchStages = { b: semantic.b, c: reranker };
+  const keys =
+    env.authMode === "cloudflare-access" && config.access !== undefined
+      ? accessKeySet(config.access.team_domain)
+      : undefined;
+  const version = packageVersion();
+  const feederCounters = new FeederCounters(now, log);
+  const feeders = feederWorker({ ops: ops.db, scopes, config, secrets: feederSecrets, counters: feederCounters, fetch: (input, init) => fetch(input, init), now, log });
+  const configured = config.scopes.map((s) => s.name);
+  const keyDir = new KeyDirectory(env.keyDir);
+  const lock = new BackupLock();
+  const run = (): Promise<RunAnswer> => runBackup({ dataDir: env.dataDir, backup: config.backup, configured, scopes, ops, snapshot: vacuumInto, now, keyDir, ...mounts });
+  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters });
+
+  let opsListener;
+  try {
+    const opsApp = createOpsApp({
+      token: env.opsToken,
+      lock,
+      ops,
+      scopes,
+      log,
+      configured,
+      vectorIndex: semantic.vectorIndex,
+      keyDir,
+      feeders,
+      verify: (names) =>
+        verifyBackups({ dataDir: env.dataDir, zone: config.zone, backup: config.backup, scopes, ops, runner: spawnRunner, snapshot: vacuumInto, now, lexical, keyDir }, names),
+      run,
+      probe: (names) =>
+        probeBackups(
+          { dataDir: env.dataDir, zone: config.zone, backup: config.backup, scopes, ops, runner: spawnRunner, snapshot: vacuumInto, now, lexical, keyDir, ...mounts },
+          names,
+        ),
+      facts: { instance: config.instance, version, startedAt, zone: config.zone, dataDir: realpathSync(env.dataDir), backup: config.backup },
+      now,
+    });
+    opsListener = await startOpsListener(opsApp, env.opsSocket);
+  } catch (error) {
+    await indexer?.stop();
+    scopes.close();
+    ops.close();
+    throw error;
+  }
+  log.info("ops-listening", { socket: opsListener.path });
+  let publicListener;
+  try {
+    publicListener = await listen(app.fetch, env.host, env.port);
+  } catch (error) {
+    await opsListener.close();
+    await indexer?.stop();
+    scopes.close();
+    ops.close();
+    throw error;
+  }
+  log.info("listening", { host: publicListener.host, port: publicListener.port, mode: env.authMode });
+  const purgeRetry = setInterval(() => {
+    retryPendingPurges(replay, lock, (scope) => scopes.open(scope));
+  }, PURGE_RETRY_MS);
+  purgeRetry.unref();
+  const stopFeeders = startFeederTimer(feeders, log);
+  return {
+    publicPort: publicListener.port,
+    opsSocket: opsListener.path,
+    close: async () => {
+      clearInterval(purgeRetry);
+      await publicListener.close();
+      await stopFeeders();
+      await opsListener.close();
+      await indexer?.stop();
+      await lock.idle();
+      reranker.flush();
+      scopes.close();
+      ops.close();
+    },
+  };
+}
+
+/** Starts the service and keeps it running until SIGINT or SIGTERM. */
+export async function serve(raw: RawEnv): Promise<void> {
+  const running = await startService(raw);
+  await new Promise<void>((resolve) => {
+    const stop = (): void => {
+      resolve();
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  });
+  await running.close();
+}

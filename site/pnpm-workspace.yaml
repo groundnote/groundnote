@@ -1,0 +1,5 @@
+# site/ is its own workspace root so that it keeps its own lockfile and never touches the root one.
+allowBuilds:
+  esbuild: true
+  sharp: false
+  workerd: true

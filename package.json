@@ -1,0 +1,63 @@
+{
+  "name": "groundnote",
+  "version": "0.1.0",
+  "description": "Self-hosted MCP server that keeps rules from meetings and mails with source, date and validity.",
+  "license": "Apache-2.0",
+  "author": "Ruben Sylvester",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/groundnote/groundnote.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@11.10.0",
+  "bin": {
+    "groundnote": "dist/ops/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "tsx watch src/ops/cli.ts serve",
+    "test:security": "vitest run test/security",
+    "mutation": "stryker run",
+    "eval:lexical": "NODE_OPTIONS=--expose-gc tsx eval/lexical/run.ts",
+    "eval:structure": "tsx eval/structure/run.ts",
+    "eval:semantic": "NODE_OPTIONS=--expose-gc tsx eval/semantic/run.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.6",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "age-encryption": "0.3.1",
+    "better-sqlite3": "13.0.3",
+    "hono": "4.13.16",
+    "jose": "6.2.15",
+    "snowball-stemmers": "0.6.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "22.20.5",
+    "eslint": "10.14.0",
+    "fast-check": "4.10.2",
+    "globals": "17.14.0",
+    "playwright": "1.64.1",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vite": "8.3.5",
+    "vitest": "5.1.0"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "3.8.1"
+  }
+}

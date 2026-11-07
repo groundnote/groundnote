@@ -1,0 +1,151 @@
+import { z } from "zod";
+
+/** Approval modes A, B, C (docs/approval-modes.md §2); German `autonom`, `klassifiziert`, `standard`. */
+export const MODES = ["autonomous", "classified", "manual"] as const;
+export type Mode = (typeof MODES)[number];
+
+/** Sensitive classes of the ruleset (§5.3); the only keys `approval.scopes.<s>.classes` may name. */
+export const SENSITIVE_CLASSES = ["personal-data", "legal", "pricing", "access"] as const;
+export type SensitiveClass = (typeof SENSITIVE_CLASSES)[number];
+
+/** Guardrails of §5.4: apply in every mode and are never configurable (invariant 12, M4). */
+export const MANDATORY_EXCEPTIONS = [
+  "payment",
+  "secret",
+  "contradiction",
+  "external-sensitive",
+  "injection",
+  "unchecked-quote",
+  "uncertain",
+  "access",
+  "large-subtree",
+] as const;
+export type MandatoryException = (typeof MANDATORY_EXCEPTIONS)[number];
+
+/** Guardrails of structure adoption (docs/structure-adoption.md §3): every mode, never configurable. */
+export const STRUCTURE_EXCEPTIONS = [
+  "large-subtree",
+  "duplicate",
+  "scope-question",
+  "parent-unconfirmed",
+  "earlier-pending",
+  "reverted-before",
+  "uncertain",
+  "contradiction",
+  "injection",
+  "secret",
+] as const;
+export type StructureException = (typeof STRUCTURE_EXCEPTIONS)[number];
+
+/** Without an `approval` block a large move is no smaller (D147). */
+export const DEFAULT_SUBTREE_MAX_NODES = 25;
+
+export type ClassVerdict = "auto" | "review";
+
+/** Lowercase ASCII domain, IDN as punycode (§3). */
+export const Domain = z
+  .string()
+  .regex(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/);
+/** Lowercase addr-spec with a `Domain` (§3); also `auth.from` of a mail source (§4). */
+export const Address = z
+  .string()
+  .max(320)
+  .regex(/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[^@\s]+$/)
+  .refine((address) => Domain.safeParse(address.split("@")[1]).success, { message: "invalid domain" });
+
+const ScopePolicy = z
+  .object({
+    mode: z.enum(MODES),
+    classes: z.record(z.string(), z.enum(["auto", "review"])).optional(),
+    /** Exact addresses, no domains (docs/feeders.md §14). */
+    internal_participants: z.array(Address).max(200).default([]),
+  })
+  .strict();
+
+/**
+ * Key `approval` of `groundnote.json` (§3). Scope keys and class keys are checked by
+ * `checkApproval`, which needs the configured scope list.
+ */
+export const ApprovalConfig = z
+  .object({
+    mode: z.enum(MODES),
+    scopes: z.record(z.string(), ScopePolicy).default({}),
+    max_auto_per_day: z.number().int().min(0).max(10_000).default(20),
+    max_auto_structure_per_day: z.number().int().min(0).max(100_000).default(200),
+    max_auto_structure_per_grant_per_day: z.number().int().min(0).max(100_000).default(50),
+    amount_threshold_eur: z.number().min(0).max(1_000_000_000).default(1000),
+    subtree_max_nodes: z.number().int().min(1).max(100_000).default(DEFAULT_SUBTREE_MAX_NODES),
+    internal_senders: z.array(z.union([Domain, Address])).max(200).default([]),
+    authserv_ids: z.array(Domain).max(10).default([]),
+    model_classifier: z.literal(false).default(false),
+    digest: z.null().default(null),
+  })
+  .strict();
+export type ApprovalConfig = z.infer<typeof ApprovalConfig>;
+
+const SENSITIVE: ReadonlySet<string> = new Set(SENSITIVE_CLASSES);
+const MANDATORY: ReadonlySet<string> = new Set([...MANDATORY_EXCEPTIONS, ...STRUCTURE_EXCEPTIONS]);
+
+/** The validator rows of §3; runs as `superRefine` on the whole config so it sees `scopes`. */
+export function checkApproval(
+  config: { scopes: readonly { name: string }[]; approval?: ApprovalConfig | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  const approval = config.approval;
+  if (approval === undefined) return;
+  const configured = new Set(config.scopes.map((s) => s.name));
+  for (const [scope, policy] of Object.entries(approval.scopes)) {
+    const path = ["approval", "scopes", scope];
+    if (!configured.has(scope)) {
+      ctx.addIssue({ code: "custom", path, message: "approval-scope-unknown" });
+    }
+    if (new Set(policy.internal_participants).size !== policy.internal_participants.length) {
+      ctx.addIssue({ code: "custom", path: [...path, "internal_participants"], message: "approval-participant-duplicate" });
+    }
+    if (policy.classes === undefined) continue;
+    for (const key of Object.keys(policy.classes)) {
+      if (MANDATORY.has(key)) {
+        ctx.addIssue({ code: "custom", path: [...path, "classes", key], message: "mandatory-exception-not-configurable" });
+      } else if (!SENSITIVE.has(key)) {
+        ctx.addIssue({ code: "custom", path: [...path, "classes", key], message: "approval-class-unknown" });
+      }
+    }
+    if (policy.mode === "manual") {
+      ctx.addIssue({ code: "custom", path: [...path, "classes"], message: "approval-classes-in-manual" });
+    }
+  }
+  if (new Set(approval.internal_senders).size !== approval.internal_senders.length) {
+    ctx.addIssue({ code: "custom", path: ["approval", "internal_senders"], message: "approval-sender-duplicate" });
+  }
+  if (approval.internal_senders.length > 0 && approval.authserv_ids.length === 0) {
+    ctx.addIssue({ code: "custom", path: ["approval", "authserv_ids"], message: "internal-senders-without-authserv-id" });
+  }
+}
+
+export interface EffectivePolicy {
+  mode: Mode;
+  classes: Readonly<Record<SensitiveClass, ClassVerdict>>;
+}
+
+/**
+ * Mode and class verdicts of one scope (§2): the scope's mode, else the block's, else `manual`
+ * without the block; a class not set resolves to `auto` in `autonomous`, else `review`.
+ * With `internalParticipantsOf`, the only reader of `approval.scopes`.
+ */
+export function effectivePolicy(config: { approval?: ApprovalConfig | undefined }, scope: string): EffectivePolicy {
+  const approval = config.approval;
+  const scoped = approval === undefined ? undefined : Object.hasOwn(approval.scopes, scope) ? approval.scopes[scope] : undefined;
+  const mode: Mode = scoped?.mode ?? approval?.mode ?? "manual";
+  const fallback: ClassVerdict = mode === "autonomous" ? "auto" : "review";
+  const set = scoped?.classes ?? {};
+  const classes = Object.fromEntries(
+    SENSITIVE_CLASSES.map((c) => [c, Object.hasOwn(set, c) ? (set[c] ?? fallback) : fallback]),
+  ) as Record<SensitiveClass, ClassVerdict>;
+  return { mode, classes };
+}
+
+/** The listed addresses a meeting's speakers are checked against (docs/feeders.md §14). */
+export function internalParticipantsOf(approval: ApprovalConfig | undefined, scope: string): readonly string[] {
+  if (approval === undefined || !Object.hasOwn(approval.scopes, scope)) return [];
+  return approval.scopes[scope]?.internal_participants ?? [];
+}

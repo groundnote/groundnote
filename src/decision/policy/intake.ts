@@ -1,0 +1,224 @@
+import { effectivePolicy, type ApprovalConfig } from "../../config/approval.js";
+import type { Db } from "../../db/connection.js";
+import { adoptionMarking } from "../../domain/adoption.js";
+import { ruleRef } from "../../domain/ids.js";
+import { ensureReadings } from "../../domain/quote-check.js";
+import {
+  propose,
+  prepareIndex,
+  completeProposal,
+  quoteRefusal,
+  type ProposalCreated,
+  type ProposalRefusal,
+  type ProposeContext,
+  type Refused,
+} from "../../domain/proposals.js";
+import type { ProposalInput, ProposalRequest } from "../../domain/proposal-schemas.js";
+import { dayBoundsInZone, todayIn } from "../../domain/time.js";
+import type { Logger } from "../../log.js";
+import { adopt } from "./adopt.js";
+import { classify, proposalTexts, type Classification } from "./classify.js";
+import { resolve, type Resolution } from "./resolve.js";
+import { RULESET } from "./ruleset.js";
+import { findSecrets } from "./secrets.js";
+
+export interface IntakeContext extends ProposeContext {
+  /** Told of a `quote-not-found`, however the proposal came in: such probes have a bucket of their own (D245). */
+  onQuoteNotFound?: () => void;
+  approval: ApprovalConfig | undefined;
+  /** Process log: codes and ids only (§13). */
+  log: Logger;
+}
+
+export type IntakeRefusal = ProposalRefusal | "secret-detected";
+
+export type IntakeResult =
+  | { ok: true; created: ProposalCreated; refs: string[] }
+  | Refused
+  | { ok: false; refusal: "secret-detected" };
+
+/** The body of `422 secret-detected` (§5.2): no pattern id, no part of the value. */
+export const SECRET_DETECTED_MESSAGE = "The proposal contains credentials; nothing was stored.";
+
+/** §5.2: one `secret_finding` row with scope-level facts and no text; the source only if it is stored. */
+function recordSecret(db: Db, request: ProposalInput, patterns: readonly string[], context: IntakeContext): void {
+  const named = request.source.kind === "manual" ? null : request.source.id;
+  const stored = named !== null && db.prepare("SELECT 1 FROM source WHERE id = ?").get(named) !== undefined;
+  db.prepare(
+    `INSERT INTO secret_finding (source_id, ruleset, patterns, grant_id, channel, found_at) VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(stored ? named : null, RULESET, JSON.stringify(patterns), context.grantId, context.channel, context.now.toISOString());
+}
+
+/**
+ * A grant without `read` tests quotes only against sources it stored itself; any other id answers
+ * like an unknown one. Applied before the secret scan, or a link taken from a foreign source would
+ * show through as `secret-detected`, and after `completeProposal`, so its checks fail as early for
+ * a known id as for an unknown one.
+ */
+function visibleTo(db: Db, completed: ReturnType<typeof completeProposal>, context: IntakeContext): ReturnType<typeof completeProposal> {
+  if (!completed.ok) return completed;
+  const { source } = completed.request;
+  if (source.kind === "manual" || context.rights.includes("read")) return completed;
+  const feeder = db.prepare("SELECT feeder FROM source WHERE id = ?").pluck().get(source.id);
+  return feeder === context.grantId ? completed : { ok: false, refusal: "source-unknown" };
+}
+
+/** Leaves the intake transaction, so nothing of a proposal with a wrong quote stays. */
+class QuoteRefused extends Error {
+  constructor(readonly refused: Refused) {
+    super("quote refused");
+  }
+}
+
+function countAuto(db: Db, start: Date, end: Date): number {
+  const row = db
+    .prepare("SELECT count(*) AS n FROM decision WHERE origin = 'auto' AND decided_at >= ? AND decided_at < ?")
+    .get(start.toISOString(), end.toISOString()) as { n: number };
+  return row.n;
+}
+
+function limitLoggedToday(db: Db, start: Date, end: Date): boolean {
+  return (
+    db
+      .prepare("SELECT 1 FROM classification WHERE basis = 'daily-limit' AND classified_at >= ? AND classified_at < ? LIMIT 1")
+      .get(start.toISOString(), end.toISOString()) !== undefined
+  );
+}
+
+/**
+ * `resolve()` with the scope's daily limit (§12), counted in the instance zone; the first time the
+ * limit stops a rule on a day goes to the process log.
+ */
+export function resolveWithLimit(
+  db: Db,
+  classification: Classification,
+  scope: string,
+  context: { approval: ApprovalConfig | undefined; zone: string; now: Date; onLimit: (count: number) => void },
+): Resolution {
+  const { start, end } = dayBoundsInZone(todayIn(context.zone, context.now), context.zone);
+  const adopted = countAuto(db, start, end);
+  const limitReached = adopted >= (context.approval?.max_auto_per_day ?? 0);
+  const resolution = resolve(classification, effectivePolicy({ approval: context.approval }, scope), limitReached);
+  if (resolution.basis === "daily-limit" && !limitLoggedToday(db, start, end)) {
+    context.onLimit(adopted);
+  }
+  return resolution;
+}
+
+export function insertClassification(db: Db, ruleId: string, version: number, c: Classification, r: Resolution, now: Date): number {
+  const result = db
+    .prepare(
+      `INSERT INTO classification (rule_id, version, ruleset, mode, classes, exceptions, patterns, detector, sender,
+         sender_basis, model, outcome, reasons, basis, classified_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+    )
+    .run(
+      ruleId,
+      version,
+      c.ruleset,
+      r.mode,
+      JSON.stringify(c.classes),
+      JSON.stringify(c.exceptions),
+      JSON.stringify(c.patterns),
+      JSON.stringify(c.detector),
+      c.sender,
+      c.senderBasis,
+      r.outcome,
+      JSON.stringify(r.reasons),
+      r.basis,
+      now.toISOString(),
+    );
+  return Number(result.lastInsertRowid);
+}
+
+/**
+ * The proposal path of §6: secret scan (→ `secret-detected`, one `secret_finding` row, nothing of
+ * the proposal stored), then in one transaction `propose()`, `classify()`, `resolve()`, the
+ * `classification` row, for `auto` `adopt()`, and last the quote check, whose refusal undoes all of
+ * it: what can fail after the check would tell a grant without `read` that its guess is right (D133).
+ * The only writer of `classification` and
+ * `secret_finding`. Callers log the access inside an enclosing transaction.
+ */
+export function intake(db: Db, input: ProposalInput, context: IntakeContext): IntakeResult {
+  // Completed first: a link taken from the stored source is scanned like one the caller wrote.
+  const completed = visibleTo(db, completeProposal(db, input), context);
+  const secrets = findSecrets(proposalTexts(completed.ok ? completed.request : input).map((t) => t.text));
+  if (secrets.length > 0) {
+    recordSecret(db, input, secrets, context);
+    context.log.warn("secret-detected", { grant: context.grantId, scope: input.scope, patterns: secrets.length });
+    return { ok: false, refusal: "secret-detected" };
+  }
+  if (!completed.ok) return completed;
+  const request = completed.request;
+  prepareIndex(db, context.search.lexical);
+  // Outside the rollback too: a wrong quote would undo the forms, and the next probe would pay for them again.
+  if (request.source.kind !== "manual") ensureReadings(db, request.source.id);
+  try {
+    return db.transaction((): IntakeResult => {
+      const afterCheck: (() => void)[] = [];
+      const filed = fileProposal(db, request, context, afterCheck);
+      if (!filed.ok) return filed;
+      const refused = quoteRefusal(db, request.source, context.rights);
+      if (refused !== null) {
+        if (refused.diagnosis?.cause === "dense-window") context.log.warn("quote-window-too-dense", { scope: request.scope, source: request.source.kind });
+        throw new QuoteRefused(refused);
+      }
+      for (const report of afterCheck) report();
+      return filed;
+    })();
+  } catch (error) {
+    if (!(error instanceof QuoteRefused)) throw error;
+    if (error.refused.refusal === "quote-not-found") context.onQuoteNotFound?.();
+    return error.refused;
+  }
+}
+
+/** Stores, classifies and resolves the proposal; `intake` rolls all of it back if the quote is wrong. */
+function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, afterCheck: (() => void)[]): IntakeResult {
+  const proposed = propose(db, request, context);
+  if (!proposed.ok) return proposed;
+  const { ruleId, created } = proposed;
+  const { now } = context;
+  const zone = context.search.zone;
+
+  const classification = classify(db, request, { ruleId, now, search: context.search, approval: context.approval });
+  if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
+
+  const today = todayIn(zone, now);
+  const resolution = resolveWithLimit(db, classification, request.scope, {
+    approval: context.approval,
+    zone,
+    now,
+    onLimit: (count) => {
+      afterCheck.push(() => {
+        context.log.info("approval-daily-limit", { scope: request.scope, count });
+      });
+    },
+  });
+  const classificationId = insertClassification(db, ruleId, 1, classification, resolution, now);
+
+  const mode = resolution.mode;
+  if (resolution.outcome === "review") {
+    return {
+      ok: true,
+      created: { ...created, adoption: "review", valid: false, marking: null, reasons: resolution.reasons },
+      refs: [created.ref],
+    };
+  }
+  // resolve() never yields auto for mode manual, and a manual source always raises unchecked-quote.
+  if (mode === "manual" || request.source.kind === "manual") throw new Error("auto outcome without a mode or a source");
+  const ref = adopt(db, ruleId, { id: classificationId, ruleset: classification.ruleset, mode }, { now, lexical: context.search.lexical });
+  return {
+    ok: true,
+    created: {
+      ...created,
+      ref,
+      status: "confirmed",
+      adoption: "auto",
+      valid: true,
+      marking: adoptionMarking(today, request.source.id),
+      reasons: [],
+    },
+    refs: [ruleRef(ruleId, 1), ref],
+  };
+}

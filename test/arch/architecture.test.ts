@@ -1,0 +1,597 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { channelOf } from "../../src/http/app.js";
+import { CLI_ROUTES } from "../../src/ops/cli-routes.js";
+import { opsFixture } from "../support/ops.js";
+import { COMMAND_NAMES } from "../../src/ops/cli-run.js";
+import { closure, dynamicImports, importGraph, registeredToolNames, ROOT, sourceFiles, staticImportGraph } from "./graph.js";
+
+const graph = importGraph();
+const files = [...graph.keys()];
+const inDir = (dir: string) => (file: string): boolean => file.startsWith(`${dir}/`);
+const isDecision = inDir("src/decision");
+const isStructure = inDir("src/structure");
+const isStructurePolicy = inDir("src/structure/policy");
+const isMcp = inDir("src/mcp");
+const isApproval = inDir("src/approval");
+const isMigration = inDir("src/db/migrations");
+const isPolicy = inDir("src/decision/policy");
+const isRedaction = inDir("src/redaction");
+const isPersonPath = (file: string): boolean => isDecision(file) && !isPolicy(file);
+
+/** AT6: the CLI (`src/ops/cli.ts`, `src/ops/cli-*.ts`, `src/ops/doctor/**`) never reaches these. */
+const CLI_FORBIDDEN_DIRS = ["decision", "structure", "approval", "redaction", "mcp", "http", "auth"].map((d) => `src/${d}`);
+const WRITERS = [
+  "src/domain/proposals.ts",
+  "src/domain/sources.ts",
+  "src/graph/entities.ts",
+  "src/graph/links.ts",
+  "src/db/fts.ts",
+  "src/search/rerank/budget.ts",
+  "src/search/semantic/vector-store.ts",
+];
+/** AT6: route paths of the decision path and the approval pages, and command names that decide (D97). */
+const CLI_FORBIDDEN_ROUTE = /^\/v1\/rules\/[^/]+\/decision|^\/v1\/reviews|^\/v1\/entities\/[^/]+\/archive|^\/approval(\/|$)|decision|review|archive|revert|redact/;
+const CLI_FORBIDDEN_NAME = /confirm|reject|revoke|review|decide|approve|archive|revert|redact/;
+/** AT6: what the CLI reaches only through `src/backup/restore.ts → src/redaction/replay.ts`. Keep the list by hand: it is the check. */
+const REPLAY_EXTRA: readonly string[] = [
+  "src/db/fts.ts",
+  "src/domain/archive-name.ts",
+  "src/graph/fts.ts",
+  "src/graph/merge.ts",
+  "src/redaction/derived.ts",
+  "src/redaction/purge.ts",
+  "src/redaction/replay.ts",
+  "src/redaction/residue.ts",
+  "src/redaction/targets.ts",
+  "src/search/lexical/analyze.ts",
+  "src/search/lexical/codes.ts",
+  "src/search/lexical/decompound.ts",
+  "src/search/lexical/fuzzy.ts",
+  "src/search/lexical/index.ts",
+  "src/search/lexical/keyterms.ts",
+  "src/search/lexical/lexicon-de.ts",
+  "src/search/lexical/schema.ts",
+  "src/search/lexical/stem.ts",
+  "src/search/lexical/stopwords.ts",
+  "src/search/lexical/synonyms-base.ts",
+  "src/search/lexical/synonyms.ts",
+  "src/search/lexical/text.ts",
+  "src/search/lexical/vocabulary.ts",
+  "src/search/semantic/text.ts",
+  "src/search/semantic/vector-store.ts",
+];
+
+function withoutReplayEdge(staticGraph: ReadonlyMap<string, readonly string[]>): Map<string, readonly string[]> {
+  const cut = new Map(staticGraph);
+  cut.set("src/backup/restore.ts", (staticGraph.get("src/backup/restore.ts") ?? []).filter((file) => file !== "src/redaction/replay.ts"));
+  return cut;
+}
+
+const isCliFile = (file: string): boolean =>
+  file === "src/ops/cli.ts" || /^src\/ops\/cli-[^/]+\.ts$/.test(file) || file.startsWith("src/ops/doctor/");
+
+/** Files of the static import closure of `roots` that the CLI must not reach (architecture §2, AT6). */
+function cliViolations(staticGraph: ReadonlyMap<string, readonly string[]>, roots: readonly string[]): string[] {
+  return [...closure(staticGraph, roots)]
+    .filter((file) => CLI_FORBIDDEN_DIRS.some((dir) => inDir(dir)(file)) || WRITERS.includes(file))
+    .sort();
+}
+
+/** File text with whitespace collapsed, so SQL split over lines still matches. */
+function flatText(file: string): string {
+  return readFileSync(join(ROOT, file), "utf8").replace(/\s+/g, " ");
+}
+
+function filesContaining(pattern: RegExp): string[] {
+  return files.filter((file) => pattern.test(flatText(file)));
+}
+
+/** Any SQL statement that inserts into `table`: `INSERT`, `INSERT OR <action>`, `REPLACE`, quoted names. */
+function writerOf(table: string): RegExp {
+  return new RegExp(`\\b(?:INSERT(?:\\s+OR\\s+\\w+)?|REPLACE)\\s+INTO\\s+["\`\\[]?${table}\\b`, "i");
+}
+
+/** Any SQL statement that changes `table`: the inserts of `writerOf`, `UPDATE [OR <action>]`, `DELETE FROM`. */
+function changerOf(table: string): RegExp {
+  return new RegExp(
+    `\\b(?:(?:INSERT(?:\\s+OR\\s+\\w+)?|REPLACE)\\s+INTO|UPDATE(?:\\s+OR\\s+\\w+)?|DELETE\\s+FROM)\\s+["\`\\[]?${table}\\b`,
+    "i",
+  );
+}
+
+describe("architecture", () => {
+  it("resolves relative imports of src/ (sanity check of the graph)", () => {
+    expect(files).toContain("src/decision/decide.ts");
+    expect(closure(graph, ["src/http/app.ts"])).toContain("src/decision/decide.ts");
+    for (const [file, imports] of graph) {
+      for (const target of imports) expect(files, `${file} → ${target}`).toContain(target);
+    }
+  });
+
+  it("AT1: the import closure of src/mcp/** reaches the policy intakes but no other file of src/decision/** or src/structure/**", () => {
+    const reached = [...closure(graph, files.filter(isMcp))];
+    expect(reached.filter(isPersonPath)).toEqual([]);
+    expect(reached).not.toContain("src/decision/decide.ts");
+    expect(reached).toContain("src/decision/policy/intake.ts");
+    expect(reached).toContain("src/structure/policy/intake.ts");
+    expect(reached.filter((file) => isStructure(file) && !isStructurePolicy(file))).toEqual([]);
+    expect(reached.filter(inDir("src/redaction"))).toEqual([]);
+    expect(reached.filter(inDir("src/keys"))).toEqual([]);
+  });
+
+  it("AT2e: files of src/redaction/** are imported only as docs/redaction.md §6 says", () => {
+    const allowed: Record<string, (file: string) => boolean> = {
+      "src/redaction/targets.ts": isRedaction,
+      "src/redaction/derived.ts": isRedaction,
+      "src/redaction/purge.ts": isRedaction,
+      "src/redaction/residue.ts": (file) => isRedaction(file) || file === "src/ops/app.ts",
+      "src/redaction/redact.ts": (file) => file === "src/http/routes/redactions.ts" || isApproval(file),
+      "src/redaction/replay.ts": (file) => ["src/main.ts", "src/backup/restore.ts", "src/backup/verify.ts"].includes(file),
+      "src/redaction/schemas.ts": (file) => isRedaction(file) || inDir("src/http")(file) || isApproval(file),
+      "src/redaction/preview.ts": isRedaction,
+    };
+    for (const file of files.filter(isRedaction)) {
+      const may = allowed[file];
+      expect(may, `${file} is not in the table of §6`).toBeDefined();
+      const importers = files.filter((importer) => (graph.get(importer) ?? []).includes(file));
+      expect(importers.filter((importer) => may?.(importer) !== true), file).toEqual([]);
+    }
+    expect(files.filter((file) => (graph.get(file) ?? []).includes("src/redaction/replay.ts"))).toEqual(["src/backup/restore.ts", "src/main.ts"]);
+  });
+
+  it("the service hands the mount guard to the two callers of checkedDirectory and to both ways a purge starts", () => {
+    const main = flatText("src/main.ts");
+    expect(main).toMatch(/runBackup\(\{[^}]*\.\.\.mounts \}\)/);
+    expect(main).toMatch(/probeBackups\(\s*\{[^}]*\.\.\.mounts \}/);
+    expect(main).toMatch(/const replay: ReplayDeps = \{[^}]*\.\.\.mounts \}/);
+    expect(main).toMatch(/backup: \{ lock, run, \.\.\.mounts \}/);
+    expect(flatText("src/http/routes/redactions.ts")).toMatch(/await redact\(\s*\{[^\n]*mountGuard: deps\.backup\.mountGuard/);
+    expect(filesContaining(/\bcheckedDirectory\(/).sort()).toEqual(["src/backup/directory.ts", "src/backup/probe.ts", "src/backup/run.ts"]);
+  });
+
+  it("AT3: tombstones, their seal and the journal have their writers only (docs/redaction.md §6)", () => {
+    expect(filesContaining(writerOf("redaction")).filter((file) => !isMigration(file)).sort()).toEqual(["src/redaction/redact.ts", "src/redaction/replay.ts"]);
+    // the generator holds the text of the apply trigger, the export names the table it reads (section 8)
+    expect(filesContaining(/\bredaction_seal\b/i).filter((file) => !isMigration(file))).toEqual(["src/db/redaction-columns.ts", "src/export/export.ts"]);
+    expect(filesContaining(changerOf("redaction_seal")).filter((file) => !isMigration(file))).toEqual(["src/db/redaction-columns.ts"]);
+    expect(flatText("src/db/ops-store.ts")).toMatch(/INSERT INTO redaction_log/);
+    for (const table of ["redaction_log", "redaction_purge", "redaction_foreign_scrub", "scope_key"]) {
+      expect(filesContaining(new RegExp(`\\b${table}\\b`, "i")).filter((file) => !isMigration(file) && file !== "src/db/ops-store.ts"), table).toEqual([]);
+    }
+  });
+
+  it("AT8: age-encryption is imported only by src/keys/age.ts", () => {
+    expect(filesContaining(/from "age-encryption"/)).toEqual(["src/keys/age.ts"]);
+  });
+
+  it("src/keys/** is imported only by backup, the export route, ops and the wiring (docs/redaction.md section 6)", () => {
+    const importers = files.filter((file) => !inDir("src/keys")(file) && (graph.get(file) ?? []).some(inDir("src/keys")));
+    const allowed = (file: string): boolean => inDir("src/backup")(file) || inDir("src/ops")(file) || file === "src/http/routes/export.ts" || file === "src/main.ts";
+    expect(importers.filter((file) => !allowed(file))).toEqual([]);
+    expect(importers).toContain("src/http/routes/export.ts");
+  });
+
+  it("AT1c: the closure of src/structure/policy/** stays out of the person path, approval, http and mcp", () => {
+    const reached = [...closure(graph, files.filter(isStructurePolicy))];
+    const allowedDecision = new Set(["src/decision/policy/secrets.ts", "src/decision/policy/ruleset.ts"]);
+    const forbidden = (file: string): boolean =>
+      (isStructure(file) && !isStructurePolicy(file)) ||
+      (isDecision(file) && !allowedDecision.has(file)) ||
+      isApproval(file) ||
+      inDir("src/http")(file) ||
+      isMcp(file);
+    expect(reached.filter(forbidden)).toEqual([]);
+  });
+
+  it("AT2: src/decision/** outside policy/ is imported only by the decision route and src/approval/**", () => {
+    const importers = files.filter((file) => !isDecision(file) && (graph.get(file) ?? []).some(isPersonPath));
+    expect(importers.filter((file) => file !== "src/http/routes/decision.ts" && !isApproval(file))).toEqual([]);
+    expect(importers).toContain("src/http/routes/decision.ts");
+  });
+
+  it("AT2c: src/decision/policy/** is imported only by the proposal and retract surfaces and src/approval/**", () => {
+    const allowed = new Set([
+      "src/http/routes/proposals.ts",
+      "src/http/routes/retract.ts",
+      "src/http/routes/sources.ts",
+      "src/feeders/ingest.ts",
+      "src/mcp/tools/propose-rule.ts",
+      "src/mcp/tools/rule-retract.ts",
+    ]);
+    const importers = files.filter((file) => !isPolicy(file) && (graph.get(file) ?? []).some(isPolicy));
+    // Structure's classifier reuses the pure secret scan only (AT1c).
+    expect(importers.filter((file) => !allowed.has(file) && !isApproval(file) && !isStructurePolicy(file))).toEqual([]);
+    expect(importers).toEqual(expect.arrayContaining(["src/http/routes/proposals.ts", "src/http/routes/sources.ts", "src/mcp/tools/propose-rule.ts"]));
+    for (const surface of ["src/http/routes/sources.ts", "src/feeders/ingest.ts"]) {
+      expect((graph.get(surface) ?? []).filter(isPolicy), surface).toEqual(files.includes(surface) ? ["src/decision/policy/source-refresh.ts"] : []);
+    }
+  });
+
+  it("AT2f, docs/feeders.md §19: the named import storeSource occurs only in src/decision/policy/source-refresh.ts", () => {
+    const importsStoreSource = /import\s*\{[^}]*\bstoreSource\b[^}]*\}\s*from\s*["'][^"']*domain\/sources\.js["']/;
+    expect(filesContaining(importsStoreSource)).toEqual(["src/decision/policy/source-refresh.ts"]);
+    expect(importsStoreSource.test('import { recordSourceEvent, storeSource } from "../../domain/sources.js"')).toBe(true);
+    expect(importsStoreSource.test('import { recordSourceEvent } from "../../domain/sources.js"')).toBe(false);
+  });
+
+  it("AT2d: the named import propose of src/domain/proposals.ts occurs only in src/decision/policy/intake.ts", () => {
+    const importsPropose = /import\s*\{[^}]*\bpropose\b[^}]*\}\s*from\s*["'][^"']*domain\/proposals\.js["']/;
+    expect(filesContaining(importsPropose)).toEqual(["src/decision/policy/intake.ts"]);
+    expect(importsPropose.test('import { listProposals, propose } from "../../domain/proposals.js"')).toBe(true);
+    expect(importsPropose.test('import { proposeRule } from "../../domain/proposals.js"')).toBe(false);
+  });
+
+  it("AT2b: src/structure/** outside policy/ is imported only by the structure route and src/approval/**", () => {
+    expect(files).toContain("src/structure/review.ts");
+    const personPath = (file: string): boolean => isStructure(file) && !isStructurePolicy(file);
+    const importers = files.filter((file) => !isStructure(file) && (graph.get(file) ?? []).some(personPath));
+    expect(importers.filter((file) => file !== "src/http/routes/structure.ts" && !isApproval(file))).toEqual([]);
+    expect(importers).toContain("src/http/routes/structure.ts");
+  });
+
+  it("AT2e: src/structure/policy/** is imported from outside only by the structure surfaces and src/approval/**", () => {
+    const allowed = new Set([
+      "src/mcp/tools/entity-write.ts",
+      "src/mcp/tools/link-tools.ts",
+      "src/http/routes/entities.ts",
+      "src/http/routes/links.ts",
+      "src/http/routes/structure.ts",
+    ]);
+    const importers = files.filter((file) => !isStructure(file) && (graph.get(file) ?? []).some(isStructurePolicy));
+    expect(importers.filter((file) => !allowed.has(file) && !isApproval(file))).toEqual([]);
+    expect(importers).toEqual(expect.arrayContaining(["src/mcp/tools/entity-write.ts", "src/http/routes/links.ts"]));
+  });
+
+  it("AT2f: the named graph writers are imported only by the structure intake", () => {
+    const importsWriter = /import\s*\{[^}]*\b(?:createEntity|moveEntity|updateEntity|proposeLink)\b[^}]*\}\s*from\s*["'][^"']*graph\/(?:entities|links)\.js["']/;
+    expect(filesContaining(importsWriter)).toEqual(["src/structure/policy/intake.ts"]);
+    expect(importsWriter.test('import { listLinks, proposeLink } from "../../graph/links.js"')).toBe(true);
+    expect(importsWriter.test('import { listLinks } from "../../graph/links.js"')).toBe(false);
+  });
+
+  it("AT3: structure adoption and move requests have their writers (docs/structure-adoption.md §10)", () => {
+    for (const table of ["structure_classification", "structure_adoption"]) {
+      expect(filesContaining(writerOf(table)).filter((f) => !f.includes("/migrations/"))).toEqual(["src/structure/policy/adopt.ts"]);
+    }
+    expect(filesContaining(writerOf("move_request")).filter((f) => !f.includes("/migrations/"))).toEqual(["src/structure/policy/requests.ts"]);
+    expect(filesContaining(writerOf("move_request_member")).filter((f) => !f.includes("/migrations/"))).toEqual(["src/structure/policy/requests.ts"]);
+    expect(filesContaining(changerOf("move_request")).filter((f) => !f.includes("/migrations/")).sort()).toEqual([
+      "src/structure/move-requests.ts",
+      "src/structure/policy/requests.ts",
+    ]);
+  });
+
+  it("AT8: no MCP tool, prompt or tool input can name an adoption or a mode", () => {
+    const sources = files.filter(inDir("src/mcp/tools")).map(flatText).join("\n");
+    expect(sources).not.toMatch(/\b(?:adopt|adoption|mode)\s*:\s*z\./);
+    expect(flatText("src/graph/schemas.ts")).not.toMatch(/\b(?:adopt|adoption|mode)\s*:/);
+  });
+
+  it("AT6b: src/structure/policy/** writes no entity_version, review or link", () => {
+    for (const table of ["entity_version", "review", "link"]) {
+      expect(filesContaining(writerOf(table)).filter(isStructurePolicy), table).toEqual([]);
+    }
+  });
+
+  it("AT3: graph rows are written only by their writers (docs/graph.md §4)", () => {
+    const graphEntities = "src/graph/entities.ts";
+    const versionWriters = filesContaining(writerOf("entity_version"));
+    expect(versionWriters.filter((file) => file !== graphEntities && !isStructure(file))).toEqual([]);
+    expect(versionWriters).toEqual(expect.arrayContaining([graphEntities, "src/structure/review.ts"]));
+    expect(flatText(graphEntities)).toMatch(/INSERT INTO entity_version \([^)]*\) VALUES \([^)]*'unconfirmed'[^)]*'create'/);
+    // The graph writer never names the approval channel or a person-only change kind in its inserts.
+    expect(flatText(graphEntities)).not.toMatch(/'approval'|'confirm'|'revert'|'archive'/);
+
+    expect(filesContaining(writerOf("entity")).filter((file) => file !== graphEntities)).toEqual([]);
+    const linkWriters = filesContaining(writerOf("link"));
+    expect(linkWriters).toEqual(["src/graph/links.ts"]);
+    expect(flatText("src/graph/links.ts")).toMatch(/'proposed'/);
+    expect(flatText("src/graph/links.ts")).toMatch(/'deterministic'/);
+    expect(filesContaining(writerOf("review")).filter((file) => !isStructure(file))).toEqual([]);
+    expect(filesContaining(writerOf("review"))).toContain("src/structure/review.ts");
+  });
+
+  it("AT3: rule_version and decision rows and rejected_fts are written only where the contract allows", () => {
+    const adopt = "src/decision/policy/adopt.ts";
+    const retract = "src/decision/policy/retract.ts";
+    const refresh = "src/decision/policy/source-refresh.ts";
+    const versionAllowed = new Set(["src/domain/proposals.ts", "src/decision/decide.ts", adopt, retract, refresh]);
+    const versionWriters = filesContaining(writerOf("rule_version"));
+    expect(versionWriters.filter((file) => !versionAllowed.has(file))).toEqual([]);
+    expect(versionWriters).toEqual(expect.arrayContaining(["src/domain/proposals.ts", "src/decision/decide.ts", adopt]));
+    expect(flatText("src/domain/proposals.ts")).toMatch(/INSERT INTO rule_version \([^)]*\) VALUES \([^)]*'proposed'/);
+    expect(flatText(adopt)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'confirmed'/);
+    expect(versionWriters).toContain(retract);
+    expect(flatText(retract)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'superseded'/);
+    expect(versionWriters).toContain(refresh);
+    expect(filesContaining(writerOf("decision"))).not.toContain(refresh);
+
+    const decisionAllowed = new Set(["src/decision/decide.ts", adopt, retract]);
+    expect(filesContaining(writerOf("decision")).filter((file) => !decisionAllowed.has(file) && !isMigration(file))).toEqual([]);
+    expect(flatText(adopt)).toMatch(/INSERT INTO decision \([^)]*\) VALUES \([^)]*'auto'/);
+    expect(flatText(retract)).toMatch(/INSERT INTO decision \([^)]*\) VALUES \([^)]*'retract'/);
+    expect(filesContaining(writerOf("rejected_fts")).filter(isPolicy)).toEqual([]);
+
+    const outside = (file: string): boolean => !isDecision(file) && !isMigration(file);
+    expect(filesContaining(writerOf("rejected_fts")).filter(outside)).toEqual(["src/redaction/derived.ts"]);
+    // Stricter than the writer pattern: elsewhere rejected_fts is not even read; residue only counts its rows.
+    expect(filesContaining(/rejected_fts/i).filter(outside).sort()).toEqual(["src/redaction/derived.ts", "src/redaction/residue.ts"]);
+  });
+
+  it("AT3 self-test: the writer pattern catches every insert form and nothing else", () => {
+    for (const table of ["rule_version", "decision", "rejected_fts"]) {
+      const writer = writerOf(table);
+      for (const sql of [
+        `INSERT INTO ${table} (a) VALUES (1)`,
+        `insert or replace into ${table} (a) values (1)`,
+        `INSERT OR IGNORE INTO "${table}" (a) VALUES (1)`,
+        `REPLACE INTO \`${table}\` (a) VALUES (1)`,
+        `INSERT INTO [${table}] (a) VALUES (1)`,
+      ]) {
+        expect(writer.test(sql), sql).toBe(true);
+      }
+      for (const sql of [`SELECT * FROM ${table}`, `INSERT INTO ${table}_archive (a) VALUES (1)`, `INSERT INTO x${table} (a) VALUES (1)`]) {
+        expect(writer.test(sql), sql).toBe(false);
+      }
+    }
+  });
+
+  it("AT4: no registered MCP tool or prompt name confirms, rejects, revokes, reviews, decides, approves, archives, reverts or redacts", () => {
+    const names = sourceFiles().filter(isMcp).flatMap(registeredToolNames);
+    expect(names.filter((name) => /confirm|reject|revoke|review|decide|approve|archive|revert|redact|erase|purge|tombstone/.test(name))).toEqual([]);
+  });
+
+  it("AT7: the ops app registers no route for a redaction", () => {
+    const { app } = opsFixture();
+    expect(app.routes.length).toBeGreaterThan(5);
+    expect(app.routes.filter((route) => route.path.includes("redact")).map((route) => route.path)).toEqual([]);
+  });
+
+  it("AT5: entity_closure and entity_fts are changed only by their writers and migrations", () => {
+    const own = (writer: string) => (file: string): boolean => file !== writer && !isMigration(file);
+    expect(filesContaining(changerOf("entity_closure")).filter(own("src/graph/closure.ts"))).toEqual([]);
+    expect(filesContaining(changerOf("entity_fts")).filter(own("src/graph/fts.ts"))).toEqual([]);
+    expect(filesContaining(changerOf("entity_closure"))).toContain("src/graph/closure.ts");
+    expect(filesContaining(changerOf("entity_fts"))).toContain("src/graph/fts.ts");
+  });
+
+  it("AT5 self-test: the change pattern catches insert, update and delete and nothing else", () => {
+    const changer = changerOf("entity_closure");
+    for (const sql of [
+      "INSERT INTO entity_closure (a) VALUES (1)",
+      "insert or ignore into entity_closure (a) values (1)",
+      "UPDATE entity_closure SET depth = 1",
+      "update or replace \"entity_closure\" set depth = 1",
+      "DELETE FROM [entity_closure] WHERE 1",
+      "REPLACE INTO entity_closure (a) VALUES (1)",
+    ]) {
+      expect(changer.test(sql), sql).toBe(true);
+    }
+    for (const sql of ["SELECT * FROM entity_closure", "DELETE FROM entity_closure_old", "UPDATE xentity_closure SET a = 1"]) {
+      expect(changer.test(sql), sql).toBe(false);
+    }
+  });
+
+  it("AT3: source_auth, classification and secret_finding rows have one writer each (docs/approval-modes.md §7.2)", () => {
+    expect(filesContaining(writerOf("source_auth")).filter((file) => !isMigration(file))).toEqual(["src/domain/sources.ts"]);
+    expect(filesContaining(writerOf("classification")).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/intake.ts"]);
+    expect(filesContaining(writerOf("secret_finding")).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/intake.ts"]);
+  });
+
+  it("AT3, docs/feeders.md §5.9: source versions, participants, lanes and source events have one writer", () => {
+    for (const table of ["source_version", "source_version_segment", "source_version_attachment", "source_participant", "source_lane", "source_event"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual(["src/domain/sources.ts"]);
+    }
+    expect(filesContaining(writerOf("rule_source_check")).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/source-refresh.ts", "src/domain/proposals.ts"]);
+  });
+
+  it("AT3, docs/feeders.md §19: the mark feeder-refresh@ occurs only in migrations and in source-refresh", () => {
+    expect(filesContaining(/feeder-refresh@/).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/source-refresh.ts"]);
+  });
+
+  it("AT10, docs/feeders.md §19: source_lane only in the two source modules, migrations, the redaction registry and the export list", () => {
+    expect(filesContaining(/\bsource_lane\b/).filter((file) => !isMigration(file))).toEqual(["src/db/redaction-columns.ts", "src/domain/source-read.ts", "src/domain/sources.ts", "src/export/export.ts"]);
+  });
+
+  it("AT8, docs/feeders.md §19: src/feeders/** reaches no person path, structure, approval, mcp or http; the event route no decide.ts", () => {
+    const forbidden = (file: string): boolean => file === "src/decision/decide.ts" || isStructure(file) || isApproval(file) || isMcp(file) || inDir("src/http")(file);
+    const roots = files.filter(inDir("src/feeders"));
+    expect(roots).toEqual(expect.arrayContaining(["src/feeders/worker.ts", "src/feeders/ingest.ts", "src/feeders/watch.ts"]));
+    expect([...closure(graph, roots)].filter(forbidden)).toEqual([]);
+    expect([...closure(graph, ["src/http/routes/events.ts"])]).not.toContain("src/decision/decide.ts");
+  });
+
+  it("AT9, docs/feeders.md §19: the provider hosts have one client each; src/feeders/** has no bare fetch, timer or clock", () => {
+    expect(filesContaining(/beta-api\.meetjamie\.ai/)).toEqual(["src/feeders/jamie-client.ts"]);
+    expect(filesContaining(/graph\.microsoft\.com|login\.microsoftonline\.com/).filter((file) => file !== "src/feeders/graph-client.ts")).toEqual([]);
+    const inFeeders = (pattern: RegExp): string[] => filesContaining(pattern).filter(inDir("src/feeders"));
+    expect(inFeeders(/(?<![.\w])fetch\(/)).toEqual([]);
+    expect(inFeeders(/\bsetInterval\b|\bDate\.now\b|\bnew Date\(\s*\)/)).toEqual([]);
+  });
+
+  it("AT10, docs/feeders.md §19: the feeder tables only in ops-tables.ts and the migration", () => {
+    expect(filesContaining(/\bfeeder_(?:job|subscription|watch|cursor)\b/).filter((file) => !isMigration(file))).toEqual(["src/feeders/ops-tables.ts"]);
+  });
+
+  it("AT11, docs/feeders.md §19: channelOf is undefined for exactly the three event paths, and their route never calls callerOf", () => {
+    for (const path of ["/v1/events/jamie/a", "/v1/events/graph/a", "/v1/events/graph/a/lifecycle"]) expect(channelOf(path), path).toBeUndefined();
+    for (const path of ["/v1/events", "/v1/events/", "/v1/events/jamie", "/v1/events/jamie/a/b", "/v1/events/graph", "/v1/events/graph/a/b", "/v1/events/graph/a/lifecycle/b", "/v1/events/other/a"]) {
+      expect(channelOf(path), path).toBe("api");
+    }
+    expect(flatText("src/http/routes/events.ts")).not.toMatch(/\bcallerOf\b/);
+  });
+
+  it("AT9 self-test: the patterns catch a bare fetch and a clock, and not an injected fetch or a parsed date", () => {
+    expect(/(?<![.\w])fetch\(/.test("await fetch(url)")).toBe(true);
+    expect(/(?<![.\w])fetch\(/.test("deps.fetch(url)")).toBe(false);
+    expect(/\bnew Date\(\s*\)/.test("new Date( )")).toBe(true);
+    expect(/\bnew Date\(\s*\)/.test("new Date(at)")).toBe(false);
+  });
+
+  it("AT6, docs/feeders.md §19: the CLI reaches of src/feeders/** only the two pure parsers, and those only schema modules", () => {
+    const staticGraph = staticImportGraph();
+    const cliRoots = files.filter(isCliFile);
+    const reached = [...closure(staticGraph, cliRoots)];
+    expect(reached.filter(inDir("src/feeders")).sort()).toEqual(["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"]);
+    const parsers = [...closure(staticGraph, ["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"])].filter((file) => !file.startsWith("src/feeders/"));
+    const schemaModules = /^src\/(?:config\/(?:approval|errors|feeders|file|lexical)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
+    expect(parsers.filter((file) => !schemaModules.test(file))).toEqual([]);
+    expect(CLI_ROUTES.feedersStatus).toEqual({ method: "GET", path: "/ops/feeders", channel: "ops" });
+    expect(CLI_ROUTES.sourceRefresh).toEqual({ method: "POST", path: "/ops/sources/:scope/:id/refresh", channel: "ops" });
+  });
+
+  it("AT6: src/decision/policy/** writes no structure (entity_version, review, link)", () => {
+    for (const table of ["entity_version", "review", "link"]) {
+      expect(filesContaining(writerOf(table)).filter(isPolicy), table).toEqual([]);
+    }
+  });
+
+  it("§14 module cut: each policy module imports only what docs/approval-modes.md §14 allows", () => {
+    const policy = (name: string): string => `src/decision/policy/${name}.ts`;
+    const only = (...allowed: string[]) => (target: string): boolean => allowed.includes(target);
+    const classifyMay = (target: string): boolean =>
+      target === "src/config/approval.ts" ||
+      target === "src/db/connection.ts" ||
+      inDir("src/domain")(target) ||
+      target === "src/search/duplicates.ts" ||
+      target === "src/security/injection-signals.ts" ||
+      target === "src/security/combining.ts" ||
+      [policy("ruleset"), policy("iban"), policy("amount"), policy("digits"), policy("sender")].includes(target);
+    const cut: Record<string, (target: string) => boolean> = {
+      "src/text/skeleton.ts": only(),
+      [policy("ruleset")]: only("src/text/skeleton.ts"),
+      [policy("iban")]: only(policy("ruleset")),
+      [policy("amount")]: only(policy("ruleset")),
+      [policy("digits")]: only(policy("ruleset")),
+      [policy("secrets")]: only(policy("ruleset")),
+      [policy("sender")]: only("src/config/approval.ts", policy("ruleset")),
+      [policy("classify")]: classifyMay,
+      [policy("resolve")]: only("src/config/approval.ts", "src/domain/proposals.ts", policy("classify")),
+      [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/search/lexical/options.ts"),
+      [policy("intake")]: (target: string): boolean =>
+        classifyMay(target) ||
+        target === "src/log.ts" ||
+        [policy("classify"), policy("resolve"), policy("adopt"), policy("secrets")].includes(target),
+      [policy("source-refresh")]: (target: string): boolean =>
+        classifyMay(target) ||
+        target === "src/log.ts" ||
+        target === "src/db/fts.ts" ||
+        target === "src/graph/links.ts" ||
+        [policy("classify"), policy("resolve"), policy("adopt"), policy("intake"), policy("secrets")].includes(target),
+    };
+    for (const [file, allowed] of Object.entries(cut)) {
+      expect(files, file).toContain(file);
+      expect((graph.get(file) ?? []).filter((target) => !allowed(target)), file).toEqual([]);
+    }
+  });
+
+  it("AT1b: the closure of src/decision/policy/** stays out of the person path, structure, approval, http and mcp", () => {
+    const reached = [...closure(graph, files.filter(isPolicy))];
+    const forbidden = (file: string): boolean =>
+      (isDecision(file) && !isPolicy(file)) || isStructure(file) || isApproval(file) || inDir("src/http")(file) || isMcp(file) || inDir("src/feeders")(file);
+    expect(reached.filter(forbidden)).toEqual([]);
+  });
+
+  it("AT6: with the one edge restore → replay cut, the static closure of the CLI holds no writer and nothing of decision, structure, approval, redaction, mcp, http, auth", () => {
+    const staticGraph = staticImportGraph();
+    const roots = files.filter(isCliFile);
+    expect(roots).toEqual(expect.arrayContaining(["src/ops/cli.ts", "src/ops/cli-run.ts", "src/ops/cli-commands.ts"]));
+    for (const writer of WRITERS) expect(files, writer).toContain(writer);
+    const cut = withoutReplayEdge(staticGraph);
+    const reached = closure(cut, roots);
+    expect(reached).toContain("src/backup/restore.ts");
+    expect(reached).not.toContain("src/main.ts");
+    expect(reached).not.toContain("src/redaction/replay.ts");
+    expect(cliViolations(cut, roots)).toEqual([]);
+  });
+
+  it("AT6: through that edge the CLI reaches exactly the closure of replay.ts, and that closure holds no forbidden directory but redaction", () => {
+    const staticGraph = staticImportGraph();
+    const roots = files.filter(isCliFile);
+    const withEdge = closure(staticGraph, roots);
+    const without = closure(withoutReplayEdge(staticGraph), roots);
+    expect([...withEdge].filter((file) => !without.has(file)).sort()).toEqual([...REPLAY_EXTRA].sort());
+    const replay = [...closure(staticGraph, ["src/redaction/replay.ts"])];
+    expect(replay.filter((file) => CLI_FORBIDDEN_DIRS.some((dir) => inDir(dir)(file))).every(isRedaction)).toBe(true);
+    // redact.ts is the writer of new tombstones and stays out: the CLI can only replay what a journal holds.
+    expect(withEdge).not.toContain("src/redaction/redact.ts");
+  });
+
+  it("AT6: the only dynamic import() in src/ops/** is ../main.js in src/ops/cli.ts", () => {
+    const dynamic = files
+      .filter(inDir("src/ops"))
+      .flatMap((file) => dynamicImports(file).map((specifier) => `${file} → ${specifier}`));
+    expect(dynamic).toEqual(["src/ops/cli.ts → ../main.js"]);
+  });
+
+  it("AT6: the CLI route table holds no decision, review, archive or approval route; export is its only approval-channel route", () => {
+    const routes = Object.values(CLI_ROUTES);
+    expect(routes.filter((r) => CLI_FORBIDDEN_ROUTE.test(r.path)).map((r) => r.path)).toEqual([]);
+    expect(routes.filter((r) => r.channel === "approval").map((r) => `${r.method} ${r.path}`)).toEqual(["GET /v1/export/:scope"]);
+    // `GET /health` (for doctor) is the one route outside /v1/ and /ops/, and it carries no credential.
+    expect(routes.filter((r) => !r.path.startsWith(r.channel === "ops" ? "/ops/" : "/v1/")).map((r) => `${r.method} ${r.path} ${r.channel}`)).toEqual(["GET /health public"]);
+  });
+
+  it("AT6: the route table is the only place in the CLI that names a request path; only cli-http.ts fetches", () => {
+    const cli = files.filter(isCliFile);
+    const read = (file: string): string => readFileSync(join(ROOT, file), "utf8");
+    expect(cli.filter((f) => f !== "src/ops/cli-routes.ts" && /["'`]\/(v1|ops)\//.test(read(f)))).toEqual([]);
+    expect(cli.filter((f) => /\bfetch\(/.test(read(f)))).toEqual(["src/ops/cli-http.ts"]);
+  });
+
+  it("AT6: no CLI command name confirms, rejects, revokes, reviews, decides, approves, archives, reverts or redacts", () => {
+    expect(COMMAND_NAMES.length).toBeGreaterThan(20);
+    expect(COMMAND_NAMES.filter((name) => CLI_FORBIDDEN_NAME.test(name))).toEqual([]);
+  });
+
+  it("AT6 self-test: the route and name patterns catch the decision path and nothing the CLI needs", () => {
+    const caught = ["/v1/rules/:id/decision", "/v1/reviews", "/v1/entities/:id/archive", "/approval", "/approval/rules/:id", "/v1/entities/:id/revert"];
+    expect(caught.filter((p) => !CLI_FORBIDDEN_ROUTE.test(p))).toEqual([]);
+    expect(["/v1/rules/:id", "/v1/export/:scope", "/v1/entities/:id/move", "/ops/grants/:id/disable"].filter((p) => CLI_FORBIDDEN_ROUTE.test(p))).toEqual([]);
+    expect(["rule confirm", "proposals reject", "grants revoke", "entity archive", "approvals approve"].every((n) => CLI_FORBIDDEN_NAME.test(n))).toBe(true);
+    expect(CLI_FORBIDDEN_NAME.test("approvals open")).toBe(false);
+  });
+
+  it("AT6 self-test: a writer or a forbidden module reached through a schema module is caught, import() is not followed", () => {
+    const fake = new Map<string, string[]>([
+      ["src/ops/cli-x.ts", ["src/domain/source-schemas.ts", "src/ops/doctor/checks.ts"]],
+      ["src/domain/source-schemas.ts", ["src/domain/sources.ts"]],
+      ["src/ops/doctor/checks.ts", ["src/auth/identity.ts", "src/graph/link-types.ts"]],
+      ["src/graph/link-types.ts", []],
+    ]);
+    expect(cliViolations(fake, ["src/ops/cli-x.ts"])).toEqual(["src/auth/identity.ts", "src/domain/sources.ts"]);
+    expect(cliViolations(new Map([["src/ops/cli.ts", []]]), ["src/ops/cli.ts"])).toEqual([]);
+    expect(staticImportGraph().get("src/ops/cli.ts")).not.toContain("src/main.ts");
+    expect(importGraph().get("src/ops/cli.ts")).toContain("src/main.ts");
+    expect(["src/ops/cli.ts", "src/ops/cli-run.ts", "src/ops/doctor/a/b.ts"].every(isCliFile)).toBe(true);
+    expect(["src/ops/app.ts", "src/ops/client.ts"].some(isCliFile)).toBe(false);
+  });
+
+  it("AT6: vec_rule is named only by the vector store, its migration and the export deny list", () => {
+    const vectorStore = "src/search/semantic/vector-store.ts";
+    const naming = filesContaining(/\bvec_rule\b/i).filter((file) => !isMigration(file));
+    expect(naming.sort()).toEqual(["src/export/export.ts", vectorStore]);
+    expect(filesContaining(changerOf("vec_rule")).filter((file) => !isMigration(file))).toEqual([vectorStore]);
+    // The export only lists the table as not exported; it never reads it.
+    expect(flatText("src/export/export.ts")).not.toMatch(/(FROM|JOIN)\s+vec_rule\b/i);
+    expect(flatText("src/export/export.ts")).toMatch(/NOT_EXPORTED_TABLES[^;]*"vec_rule"/);
+  });
+
+  it("AT6: @huggingface/transformers is loaded only by the transformers embedder, and only dynamically", () => {
+    const embedder = "src/search/semantic/transformers-embedder.ts";
+    expect(filesContaining(/(?:from|import\s*\()\s*["'`]@huggingface\/transformers/)).toEqual([]);
+    expect(filesContaining(/["'`]@huggingface\/transformers["'`]/)).toEqual([embedder]);
+    expect(flatText(embedder)).toMatch(/await import\(PACKAGE\)/);
+  });
+
+  it("AT6: api.typesafe.ai is called only by the JEV client", () => {
+    expect(filesContaining(/api\.typesafe\.ai/i)).toEqual(["src/search/rerank/jev-client.ts"]);
+  });
+
+  it("AT6: ai_usage is named only by the budget module and its migration", () => {
+    expect(filesContaining(/\bai_usage\b/i).filter((file) => !isMigration(file))).toEqual(["src/search/rerank/budget.ts"]);
+    expect(filesContaining(changerOf("ai_usage")).filter((file) => !isMigration(file))).toEqual(["src/search/rerank/budget.ts"]);
+  });
+});

@@ -1,0 +1,80 @@
+import { z } from "zod";
+import { checkAccess, logAccess } from "../../auth/scope-check.js";
+import { storeAndRefresh } from "../../decision/policy/source-refresh.js";
+import { searchSettings } from "../../domain/rules.js";
+import { readOwnSource } from "../../domain/source-read.js";
+import { checkSourceRequest, SOURCE_CONTROL_CHAR, SourceQuery, type SourceCheck } from "../../domain/source-schemas.js";
+import { callerOf, type App, type RouteDeps } from "../app.js";
+import { ApiError, readJson, validationFailed } from "../errors.js";
+
+/** One answer for every conflict (docs/feeders.md §6.1, cases 2, 6, 9): the reason goes to the process log only. */
+export const SOURCE_CONFLICT_MESSAGE = "this source id cannot be stored again with this request";
+
+/** docs/feeders.md §6.1a: fixed texts and field paths, never a value. */
+function refused(check: Exclude<SourceCheck, { ok: true }>): ApiError {
+  if (check.code === "source-invalid") return validationFailed(check.error);
+  if (check.code === SOURCE_CONTROL_CHAR) {
+    return new ApiError(422, check.code, { message: "a text field holds a control character other than tab, CR or LF", issues: check.paths.map((path) => ({ path })) });
+  }
+  return new ApiError(422, check.code, { message: "the source is over source_max_bytes or a segment is over segment_max_bytes" });
+}
+
+/** `new_version=refuse`: what `sources import` sends, so a file can only add a source or repeat one (docs/feeders.md §16.3). */
+const SourceStoreQuery = z.object({ new_version: z.literal("refuse").optional() }).strict();
+
+export function registerSources(app: App, deps: RouteDeps): void {
+  app.post("/v1/sources", async (c) => {
+    const caller = callerOf(c);
+    const query = SourceStoreQuery.safeParse(c.req.query());
+    if (!query.success) throw validationFailed(query.error);
+    const checked = checkSourceRequest(await readJson(c), deps.config.limits);
+    if (!checked.ok) throw refused(checked);
+    const request = checked.request;
+    const access = checkAccess(caller, { operation: "store_source", scopes: [request.scope], crossScope: false }, deps);
+    const db = access.dbs.get(request.scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const at = deps.now();
+    const result = db.transaction(() => {
+      const outcome = storeAndRefresh(db, request, {
+        feeder: caller.grant.id,
+        now: at,
+        search: searchSettings(deps.config),
+        approval: deps.config.approval,
+        log: deps.log,
+        refuseNewVersion: query.data.new_version === "refuse",
+      });
+      logAccess([db], {
+        caller,
+        operation: "store_source",
+        outcome: outcome.ok ? (outcome.stored.created ? 201 : 200) : 409,
+        crossScope: false,
+        refs: [`source/${request.source.id}`],
+        at,
+      });
+      return outcome;
+    })();
+    if (!result.ok) {
+      deps.log.warn("source-conflict", { grant: caller.grant.id, scope: request.scope, reason: result.conflict });
+      throw new ApiError(409, "source-conflict", { message: SOURCE_CONFLICT_MESSAGE });
+    }
+    if (result.foreignCopy) deps.log.info("source-foreign-copy", { grant: caller.grant.id, scope: request.scope });
+    if (result.refresh?.wroteVersions === true) deps.scopes.recordWrite(request.scope);
+    return c.json(result.stored, result.stored.created ? 201 : 200);
+  });
+
+  app.get("/v1/sources/:id", (c) => {
+    const caller = callerOf(c);
+    const parsed = SourceQuery.safeParse(c.req.query());
+    if (!parsed.success) throw validationFailed(parsed.error);
+    const { scope, include, version } = parsed.data;
+    const access = checkAccess(caller, { operation: "read_source", scopes: [scope], crossScope: false }, deps);
+    const db = access.dbs.get(scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const result = readOwnSource(db, { id: c.req.param("id"), scope, feeder: caller.grant.id, include, version });
+    const outcome = result.kind === "not-found" ? 404 : 200;
+    const refs = result.kind === "not-found" ? [] : [`source/${c.req.param("id")}`];
+    logAccess([db], { caller, operation: "read_source", outcome, crossScope: false, refs, at: deps.now() });
+    if (result.kind === "not-found") throw new ApiError(404, "not-found");
+    return c.json(result.kind === "redacted" ? result.redacted : result.source, 200);
+  });
+}

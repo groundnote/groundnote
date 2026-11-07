@@ -1,0 +1,12 @@
+{
+  "value": [
+    {
+      "subscriptionId": "subscription-inbox",
+      "clientState": "client-state-value-0123456789012345",
+      "changeType": "created",
+      "resource": "users/fremd@example.com/messages/fremd",
+      "tenantId": "00000000-0000-4000-8000-000000000001",
+      "resourceData": { "id": "AAMkAGraphMessage-one=", "@odata.type": "#Microsoft.Graph.Message" }
+    }
+  ]
+}
