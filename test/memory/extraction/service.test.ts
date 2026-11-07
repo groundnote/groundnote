@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaimedJob, MAX_ENTRIES_PER_SOURCE, RETRY_DELAYS_S } from "../../../src/contracts/extraction.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
-import { health } from "../../../src/extraction/jobs.js";
+import { backfill, health, sweep } from "../../../src/extraction/jobs.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { insert } from "../../support/db.js";
 import { BERND, commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
@@ -171,6 +171,25 @@ describe("deliver", () => {
     expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).failed).toEqual({ "deliver-failed:TypeError": 1 });
     expect(w.logs.filter((l) => l.includes("extraction-deliver-failed"))).toHaveLength(RETRY_DELAYS_S.length + 1);
     expect(w.logs.join("\n")).not.toContain("Anna Beispiel liefert");
+    expect(backfill(w.db, "acme", w.settings, w.now.at)).toBe(1);
+    expect(jobState(w)).toEqual({ state: "queued", outcome: null });
+  });
+
+  it("leaves a job the sweep ended while a delivery ran as the sweep left it when the delivery then throws", async () => {
+    const w = setup();
+    w.db.prepare("UPDATE extraction_job SET attempts = ?").run(RETRY_DELAYS_S.length);
+    const job = await claimOne(w);
+    vi.spyOn(w.proposals, "propose").mockImplementation(() => {
+      w.now.at = new Date(w.now.at.getTime() + 3_600_000);
+      sweep(w.db, currentProfileHash(w.settings) ?? "", w.now.at);
+      throw new RangeError("late");
+    });
+    await expect(deliver(w, job, result())).rejects.toThrow(RangeError);
+    expect(w.db.prepare("SELECT state, attempts, outcome FROM extraction_job").get()).toEqual({
+      state: "failed",
+      attempts: RETRY_DELAYS_S.length + 1,
+      outcome: JSON.stringify({ state: "failed", error: "lease-expired" }),
+    });
   });
 });
 

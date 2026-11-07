@@ -41,7 +41,10 @@ export function apiSchema(schema: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (UNSUPPORTED_KEYWORDS.has(key)) continue;
-    if (key === "minItems") out[key] = Math.min(Number(value), 1);
+    // Below these keys the names are properties or definitions, never keywords.
+    if ((key === "properties" || key === "$defs" || key === "definitions") && value !== null && typeof value === "object") {
+      out[key] = Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, sub]) => [name, apiSchema(sub)]));
+    } else if (key === "minItems") out[key] = Math.min(Number(value), 1);
     else if (key === "oneOf") out.anyOf = apiSchema(value);
     else if (key === "additionalProperties") out[key] = false;
     else out[key] = apiSchema(value);

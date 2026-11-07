@@ -213,7 +213,12 @@ export class ExtractionService {
       // An unexpected failure counts as an attempt now: waiting for the lease would rerun the model for nothing.
       const name = errorClass(error);
       this.deps.log.error("extraction-deliver-failed", { scope, job: jobId, error: name });
-      transientFailure(db, row, `${DELIVER_FAILED}:${name}`, now, mark);
+      try {
+        transientFailure(db, row, `${DELIVER_FAILED}:${name}`, this.deps.now(), mark);
+      } catch (counting) {
+        // The delivery's own error is what the caller must see; the lease then counts the attempt.
+        this.deps.log.error("extraction-deliver-count-failed", { scope, job: jobId, error: errorClass(counting) });
+      }
       throw error;
     }
   }

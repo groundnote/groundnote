@@ -77,7 +77,8 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
   and after the last one ends the job as `failed(deliver-failed:<error class>)`; the route still answers
   500. The log line `extraction-deliver-failed` and the code carry the class (`TypeError`), never the
   message. `extraction status` lists the failed jobs of the current profile by code, and `doctor` warns
-  on `extraction-failed` while one ended this way.
+  on `extraction-failed` while one ended this way; after the fix `extraction backfill` queues those
+  jobs again, as it does with `profile-replaced`.
 - The quote support judge sees the first 4000 characters of the window package 1 builds; a quote beyond
   them is judged `unsupported`, which holds the proposal and never adopts it.
 

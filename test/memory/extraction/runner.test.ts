@@ -222,4 +222,9 @@ describe("apiSchema", () => {
     expect(keys.has("required")).toBe(true);
     expect(keys.has("const")).toBe(true);
   });
+
+  it("reads a property's name as a name, not as a keyword", () => {
+    const schema = { type: "object", properties: { maximum: { type: "integer", maximum: 3 }, minItems: { type: "string" } }, required: ["maximum", "minItems"] };
+    expect(apiSchema(schema)).toEqual({ type: "object", properties: { maximum: { type: "integer" }, minItems: { type: "string" } }, required: ["maximum", "minItems"] });
+  });
 });

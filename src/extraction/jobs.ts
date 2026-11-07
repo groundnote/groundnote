@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { RESULT_DEADLINE_HOURS, RETRY_DELAYS_S, type ExtractionOutcome, type JobState } from "../contracts/extraction.js";
+import { DELIVER_FAILED, RESULT_DEADLINE_HOURS, RETRY_DELAYS_S, type ExtractionOutcome, type JobState } from "../contracts/extraction.js";
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
 import { ExtractionListener } from "./listener.js";
@@ -208,11 +208,13 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
   const before = (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n;
   const listener = new ExtractionListener(settings, () => now);
   return db.transaction(() => {
-    // A profile that comes back (A, B, A) finds its own jobs ended by the sweep: they run again.
+    // A profile that comes back (A, B, A) finds its own jobs ended by the sweep, and jobs a fault of the
+    // service ended wait for the operator's fix: both run again.
     const revived = db
       .prepare(
         `UPDATE extraction_job SET state = 'queued', outcome = NULL, attempts = 0, invalid_attempts = 0, remedy = NULL, updated_at = ?
-         WHERE profile_hash = ? AND state = 'failed' AND json_extract(outcome, '$.error') = 'profile-replaced'`,
+         WHERE profile_hash = ? AND state = 'failed'
+           AND (json_extract(outcome, '$.error') = 'profile-replaced' OR json_extract(outcome, '$.error') LIKE '${DELIVER_FAILED}:%')`,
       )
       .run(iso(now), hash).changes;
     for (const v of versions) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) });
