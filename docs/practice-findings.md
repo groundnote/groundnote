@@ -51,3 +51,101 @@ the fix is planned with approval modes.
 - Supersedes and `as_of` validity behave as specified; scope separation held in every case.
 - Graph questions ("what applies to project X", "what did person Z promise") were answered with
   paths, dates and sources in 5–17 calls.
+
+# Second practice test (2026-11-07)
+
+Repeat of the test above against `integrate/phase1` @ 0a574df (approval modes, structure adoption,
+chat sources, feeders, redaction, agent fixes, security fixes R1–R3). Same setup and the same
+real material, a fresh instance and data directory; again nothing of the data is in this file.
+Differences: all three scopes in mode A (`autonomous`), search stages a and b on (b with `bge-m3`),
+stage c in an extra pass (see "Search stages"). Daily limits raised for the backlog (`max_auto_per_day` 1000,
+structure 5000) so that the limit is not what is measured. Chats stored as `kind: chat`, one source
+per chat and day; private mails through `groundnote sources import` (`.eml`).
+
+## Numbers
+
+- Capture: 117 sources (13 meetings, 23 mails, 82 chat days, 6 holding mails, 6 private imports),
+  32 extraction sessions, 1,304 tool calls, $32.91; 202 rule proposals, 637 structure items.
+- **Autonomy (mode A): 28 of 202 proposals adopted by the policy (13.9 %)**: company scope 28/187,
+  private 0/5, holding 0/10. An independent reviewer judged the 28: 21 correct, 6 borderline,
+  1 wrong (a one-off arrangement). Of the 174 sent to review: 97 correct, 40 borderline, 37 wrong.
+- Reasons for review (a proposal can have several): `external-sensitive` 166, `uncertain` 95,
+  `injection` 44, `contradiction` 36, `payment` 14, `access` 6.
+- Structure: 484 of 637 items auto-adopted (76 %); the rest cleared by a person with 30 single
+  decisions and one bulk confirm (first test: ~550 single reviews).
+- Later messages (15, "prepare a reply", no hint): Groundnote queried unprompted in 15/15 (first
+  test 12/15). Hits for the 11 messages with an expected rule:
+  - pass A, right after mode A: 4 full, 3 partial, 4 missed;
+  - pass B, after a person decided the 174 exceptions: 7 full, 3 partial, 1 missed
+    (first test: 8 / 2 / 1). The miss is a capture gap: the expected rule was not extracted.
+- Wrongly applied rules: A 1, B 0. Marginal citations: A 12 in 9 answers, B 10 in 8 (first test 3 in 2).
+- Leaks across scopes: 0 in 44 sessions. Supersedes: recognised in both passes.
+- Auto-adopted rules cited: always marked "auto-adopted" (12 of 12 answers that cite one).
+- Per answer (median): 3–4 Groundnote calls, 150k–181k input tokens, $0.24–0.34.
+
+## Status of P1–P17
+
+| # | Status | Evidence |
+|---|---|---|
+| P1 | fixed | 76 sessions, four in parallel on one grant: 0 MCP `rate-limited`, 0 sessions without tools |
+| P2 | partly | compact answers stay under 17k chars; `detail: "full"` has no size cap and the tool description invites it: 12 of 22 sessions (pass A) and 5 of 22 (pass B) got a search answer over the client's cap (56k–118k chars) |
+| P3 | partly | structure load fixed (see above); rules still go to a person in 86 % of cases, one decision each (no bulk for rules) |
+| P4 | fixed | `possible_duplicates` non-empty in 1 of 202 proposals, with statement, score, matched terms and `same_source`; the reviewer still found 1 duplicate pair and 3 overlapping pairs that were not flagged |
+| P5 | fixed | all 6 `quote-not-found` carried `diagnosis` (cause, failed part, closest) and `remedy` |
+| P6 | fixed | no proposal passed `link`; `said_at` given in 42 of 210 calls, derived otherwise |
+| P7 | fixed | "still valid?" asked in 1–2 of 22 answers (first test 7 of 22) |
+| P8 | fixed | 15 of 15 queried, chat transcripts included |
+| P9 | fixed | redaction preview and execute through the approval channel; re-delivery into the wrong scope `409`, the right scope untouched. The wrong store itself is still silent (feeder routing not tested) |
+| P10 | mostly fixed | 4 of 37 persons with a single name; a first name resolves to the full name as `subset` (6 of 6); 37 persons share 34 first names, possible duplicates not checked |
+| P11 | fixed | 82 chat-day sources, quotes across messages, 44 proposals from chats |
+| P12 | partly | `read_rule` takes both forms; `link_propose` still refuses a bare source id: 47 schema refusals in 532 calls, each retried |
+| P13 | fixed | `supersedes` on an own pending proposal is accepted; `expires_on` exists and was used 7 times |
+| P14 | fixed | `system`, `partner`, `authority`, `supplier` used (20, 4, 1, 3 entities) |
+| P15 | fixed | "Vollmacht" stays one search term |
+| P16 | fixed | `proposed_min_confidence` returned with links that do not count |
+| P17 | fixed | a fresh proposal is found with `include_proposals: true` and not without |
+
+## New findings
+
+| # | Severity | Finding | Proposal |
+|---|---|---|---|
+| Q1 | high | Mode A adopts only 13.9 %: almost every source counts as external (jamie stored by a grant: `sender-jamie`; chats: always; mails without `auth`), and external plus any sensitive pattern **anywhere in the source window** is the mandatory exception `external-sensitive` (166 of 174). In daily use without live feeders this makes A behave like C. | Judge `external-sensitive` on the proposal (P) only, or on the quoted span plus a small window, not on the whole source; let an operator mark a `service:*` grant as a trusted importer for meetings. |
+| Q2 | high | `pd-phone` matches dates: `\+?\d[\d ()/.-]{6,}\d` with 8 digits hits `12.10.2026` and `2026-10-14`. 23 of 25 proposal hits were dates only; 60 source hits. 28 proposals were held back by phone/digit-run patterns alone. | Exclude date shapes (D.M.YYYY, YYYY-MM-DD, times) before the phone check; require a phone prefix (`+`, `0`) or a phone keyword. |
+| Q3 | high | `encoded-payload` fires on URLs and ids: 38 proposals got the mandatory exception `injection`; of 128 matches 33 were inside URLs with scheme, 59 path-like (URL without scheme), 36 alphanumeric ids, none an encoded payload. | Skip URL-shaped and path-shaped runs; require base64 traits (`+`, `=` padding, length multiple of 4, entropy) before the run counts. |
+| Q4 | high | `detail: "full"` is uncapped (P2 above). Agents choose it after a compact answer to see quotes and dates. | Same size budget and `truncated` for `full`; say in the tool description that `read_rule` is the way to one full bundle. |
+| Q5 | medium | A wrong auto-adopted rule stays active after a person worked through the exceptions page; nothing asks the person to look at `/approval/auto`. It was cited twice in pass B. | Show the day's auto-adopted rules as a short list on the exceptions page with "retract"; or a daily digest. |
+| Q6 | medium | The review gate is coarse: of the 174 held back, 97 were correct and 37 wrong. The 37 wrong ones (mostly one-off arrangements, no decision, too vague) were caught by chance through Q1–Q3, not by a class that recognises them. | Add a "one-off" check (date or "this week" in the statement, `kind: note` without lasting effect) as a review reason instead of relying on pattern noise. |
+| Q7 | medium | Marginal citations rose from 3 to 10–12 per pass with stage b on. No wrong application followed, but answers get longer. | Use `coverage`/rank of stage b to drop weak semantic-only heads below a floor in `purpose: "message"`. |
+| Q8 | low | Agents give the rule id in only 7 of 14 answers in pass B (date and source always). | Ask for the ref in the `prepare_reply` prompt. |
+| Q9 | low | Rules need one decision each on the approval channel: 174 decisions took 187 s of pure sending at the rate limit, plus reading. | Bulk confirm for rules in a class the person accepts as a whole. |
+
+## Not tested
+
+- Live feeders (Jamie webhook/catch-up, Microsoft Graph): no Jamie API key or Graph app available
+  to the test; so no source could be `internal`, which drives Q1. `sources import` (`.eml`) worked
+  (create, unchanged on repeat, `scope-not-allowed` for a foreign grant).
+- Nothing else; stage c ran in an extra pass (below).
+
+## Search stages a / a+b / a+b+c
+
+Same data after the person's decisions, 22 sessions each; stage c with the JEV reranker, started
+by the coordinator because the local permission check refused passing the key here.
+
+| Measure | a | a+b | a+b+c |
+|---|---|---|---|
+| full / partial / missed (11) | 4 / 4 / 3 | 7 / 3 / 1 | 6 / 3 / 2 |
+| wrongly applied | 1 | 0 | 2 (one answer, doubtful) |
+| marginal citations | 6 | 10 | 4 |
+| rule judged wrong cited | 2 / 22 | 2 / 22 | 0 / 22 |
+| leaks | 0 | 0 | 0 |
+| agent cost (22 sessions) | $4.95 | $5.77 | $6.89 |
+| reranker cost | – | – | 44 calls, 285,729 tokens, $0.012 |
+
+- Stage b gives the largest gain: with a alone the expected rule was in the hits three times and
+  not used.
+- Stage c halves marginal citations and drops the wrongly adopted rule, but abstained
+  (`below-reranker-threshold`, 8 times) on two messages with an expected rule.
+
+| # | Severity | Finding | Proposal |
+|---|---|---|---|
+| Q10 | medium | The reranker threshold also removes the expected rule (2 of 11 lost, 1 gained). | Tune `threshold_proactive` on this data; for `purpose: "message"` keep the best a+b head when c abstains, marked as weak. |
