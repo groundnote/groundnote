@@ -4,7 +4,8 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeExtractionModel } from "../../../src/contracts/fakes/index.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
-import { ContextPack } from "../../../src/contracts/extraction.js";
+import { ContextPack, ExtractionResult } from "../../../src/contracts/extraction.js";
+import { ApiResult, apiFormSchema, DETAILS_GUIDE, fromApiForm } from "../../../src/extraction/api-form.js";
 import { anthropicModel, apiSchema } from "../../../src/extraction/anthropic.js";
 import { CLAUDE_ARGS, claudeCliModel, parseCliAnswer } from "../../../src/extraction/claude-cli.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
@@ -186,12 +187,16 @@ describe("anthropicModel", () => {
     const seen: { headers: Record<string, string>; body: Record<string, unknown> }[] = [];
     const fetchFn = ((_url: string, init: RequestInit) => {
       seen.push({ headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) as Record<string, unknown> });
-      return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: '{"answer":{}}' }], usage: { input_tokens: 1_000_000, output_tokens: 0 } }), { status: 200 }));
+      const text = JSON.stringify({ nothing_found: true, entries: [], new_entities: [] });
+      return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 1_000_000, output_tokens: 0 } }), { status: 200 }));
     }) as typeof fetch;
     const model = anthropicModel({ apiKey: "sk-test", model: "claude-sonnet-5-5", fetch: fetchFn, price: { input: 3, output: 15 } });
-    expect(await model.complete({ system: "S", user: "U" }, { maxTokens: 500, schema: outputSchema() })).toEqual({ text: "{}", usage: { input_tokens: 1_000_000, output_tokens: 0, cost_usd: 3 } });
+    expect(await model.complete({ system: "S", user: "U" }, { maxTokens: 500, schema: outputSchema() })).toEqual({
+      text: '{"nothing_found":true}',
+      usage: { input_tokens: 1_000_000, output_tokens: 0, cost_usd: 3 },
+    });
     expect(seen[0]?.body).not.toHaveProperty("tools");
-    expect(seen[0]?.body.output_config).toEqual({ format: { type: "json_schema", schema: apiSchema(wrappedSchema(outputSchema())) } });
+    expect(seen[0]?.body.output_config).toEqual({ format: { type: "json_schema", schema: apiSchema(apiFormSchema()) } });
     expect(seen[0]?.body.max_tokens).toBe(500);
     expect(seen[0]?.headers["x-api-key"]).toBe("sk-test");
   });
@@ -200,6 +205,105 @@ describe("anthropicModel", () => {
     const fetchFn = (() => Promise.resolve(new Response("{}", { status: 529 }))) as unknown as typeof fetch;
     const model = anthropicModel({ apiKey: "sk-secret", model: "m", fetch: fetchFn, price: { input: 1, output: 1 } });
     await expect(model.complete({ system: "S", user: "U" }, { maxTokens: 1, schema: outputSchema() })).rejects.toThrow(/^model call failed: http 529$/);
+  });
+});
+
+/** Parameters of a schema the Messages API counts against its limits: with a union, and not required. */
+function complexity(schema: unknown): { unions: number; optional: number } {
+  let unions = 0;
+  let optional = 0;
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (node === null || typeof node !== "object") return;
+    const o = node as Record<string, unknown>;
+    if ("anyOf" in o || "oneOf" in o || Array.isArray(o.type)) unions += 1;
+    if (o.properties !== null && typeof o.properties === "object") {
+      const required = new Set(Array.isArray(o.required) ? o.required : []);
+      optional += Object.keys(o.properties).filter((name) => !required.has(name)).length;
+    }
+    Object.values(o).forEach(walk);
+  };
+  walk(schema);
+  return { unions, optional };
+}
+
+describe("the schema of the API runner", () => {
+  async function sentSchema(): Promise<unknown> {
+    let sent: unknown;
+    const fetchFn = ((_url: string, init: RequestInit) => {
+      sent = (JSON.parse(init.body as string) as { output_config: { format: { schema: unknown } } }).output_config.format.schema;
+      return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: "{}" }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 }));
+    }) as typeof fetch;
+    await anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input: 1, output: 1 } }).complete({ system: "S", user: "U" }, { maxTokens: 1, schema: outputSchema() });
+    return sent;
+  }
+
+  it("has no optional field and at most 16 union parameters, which the API compiles (probe of 2026-11-07)", async () => {
+    const sent = await sentSchema();
+    const { unions, optional } = complexity(sent);
+    expect(optional).toBe(0);
+    expect(unions).toBeLessThanOrEqual(16);
+    expect(JSON.stringify(sent)).not.toContain('"$schema"');
+  });
+
+  it("names every field of the contract's entry, and every details field of every kind in the guide", () => {
+    const contract = outputSchema() as { oneOf: { properties: Record<string, { items?: { oneOf: { properties: Record<string, { properties?: Record<string, unknown> }> }[] } }> }[] };
+    const variants = contract.oneOf[1]?.properties.entries?.items?.oneOf ?? [];
+    expect(variants).toHaveLength(8);
+    const api = apiFormSchema() as { properties: { entries: { items: { properties: Record<string, unknown> } } } };
+    const apiKeys = Object.keys(api.properties.entries.items.properties).sort();
+    for (const variant of variants) {
+      expect(Object.keys(variant.properties).sort()).toEqual(apiKeys);
+      for (const field of Object.keys(variant.properties.details?.properties ?? {})) expect(DETAILS_GUIDE).toContain(`"${field}"`);
+    }
+  });
+
+  it("holds every valid result of the contract, and gives it back unchanged", () => {
+    for (const name of ["nothing-found", "list-with-new-handle", "resolution-with-motivation", "list-with-fulfilment", "list-with-links"]) {
+      const contract = validFixture("extraction/extraction-result", name, ExtractionResult);
+      const api = contract.nothing_found
+        ? { nothing_found: true, entries: [], new_entities: [] }
+        : { ...contract, entries: contract.entries.map((e) => ({ ...e, details: JSON.stringify(e.details) })) };
+      expect(ApiResult.safeParse(api).success, name).toBe(true);
+      expect(ExtractionResult.parse(fromApiForm(api)), name).toEqual(contract);
+    }
+  });
+
+  it("drops nothing: a list beside nothing_found, details of another kind and text that is no JSON reach the check", () => {
+    const listed = { nothing_found: true, entries: [{ kind: "rule", details: "null" }], new_entities: [] };
+    expect(fromApiForm(listed)).toEqual({ nothing_found: true, entries: [{ kind: "rule", details: null }], new_entities: [] });
+    expect(ExtractionResult.safeParse(fromApiForm(listed)).success).toBe(false);
+    const foreign = { nothing_found: false, entries: [{ kind: "note", details: '{"person":"new:1"}' }], new_entities: [] };
+    expect(fromApiForm(foreign)).toEqual({ ...foreign, entries: [{ kind: "note", details: { person: "new:1" } }] });
+    const broken = { nothing_found: false, entries: [{ kind: "fact", details: '{"subject": ' }], new_entities: [] };
+    expect(fromApiForm(broken)).toEqual(broken);
+  });
+
+  it("refuses details text that is no JSON with a remedy, and ends as rejected_output after the retry", async () => {
+    const pack = validFixture("extraction/context-pack", "first-version", ContextPack);
+    const segment = pack.segments[0];
+    if (segment === undefined) throw new Error("fixture without segment");
+    const valid = JSON.parse(result()) as { entries: Record<string, unknown>[]; new_entities: unknown[] };
+    const answer = {
+      nothing_found: false,
+      entries: [{ ...valid.entries[0], segment: segment.n, quote: segment.text, details: '{"debtor": ' }],
+      new_entities: valid.new_entities,
+    };
+    const prompts: RenderedPrompt[] = [];
+    const fetchFn = ((_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { system: string; messages: { content: string }[] };
+      prompts.push({ system: body.system, user: body.messages[0]?.content ?? "" });
+      return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(answer) }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 }));
+    }) as typeof fetch;
+    const probe = new ModelExtractionProbe(anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input: 1, output: 1 } }), 1000);
+    const outcome = (await probe.extract(pack)).outcome;
+    expect(outcome.state).toBe("rejected_output");
+    expect(outcome.state === "rejected_output" ? outcome.issues.some((i) => i.includes("entries[0].details")) : false).toBe(true);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]?.user).toContain("entries[0].details");
   });
 });
 
