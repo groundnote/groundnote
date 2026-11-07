@@ -1,0 +1,18 @@
+node_modules/
+dist/
+coverage/
+data/
+groundnote.json
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+*.log
+.DS_Store
+tmp/
+reports/
+.stryker-tmp/
+
+# Evaluation sets of the lexical stage (invented data only; real data never goes here)
+!eval/lexical/data/

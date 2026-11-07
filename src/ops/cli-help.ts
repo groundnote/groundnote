@@ -1,0 +1,239 @@
+/** Help texts of every command (consistent with docs/cli.md); printed on stderr, never stdout. */
+
+export interface CommandHelp {
+  readonly usage: readonly string[];
+  readonly about: string;
+  readonly examples: readonly string[];
+}
+
+export const HELP: Readonly<Record<string, CommandHelp>> = {
+  search: {
+    usage: [
+      "groundnote search [<text>] --scope <s>... [--cross-scope] [--term <t>]... [--relation <kind>:<name>]",
+      "                  [--as-of <YYYY-MM-DD>] [--include-proposals] [--limit <1-50>] [--entity <id>] [--body <file|->] [--json]",
+    ],
+    about: "Searches rules in one or more scopes and prints the bundles (head, groups, line). Body: SearchRequest.",
+    examples: ['groundnote search "Haken in RAL 9005, tiefschwarz" --scope acme', 'groundnote search --scope acme --term lieferzeit --relation customer:"Müller GmbH" --json'],
+  },
+  get: { usage: ["groundnote get <rule-id> [--version <n>] [--json]"], about: "Shows a rule with all versions and decisions.", examples: ["groundnote get acme-0012"] },
+  bundle: { usage: ["groundnote bundle <rule-id> [--version <n>] [--json]"], about: "Shows only what a search would show for the rule.", examples: ["groundnote bundle acme-0012 --json"] },
+  provenance: {
+    usage: ["groundnote provenance <rule-id> [--version <n>] [--json]"],
+    about: "Shows source, quote, excerpt or meeting window, thread and attachments of a rule.",
+    examples: ["groundnote provenance acme-0012 --version 2 --json"],
+  },
+  "proposals list": { usage: ["groundnote proposals list --scope <s> [--json]"], about: "Lists the open proposals of a scope.", examples: ["groundnote proposals list --scope acme"] },
+  propose: {
+    usage: [
+      "groundnote propose [--body <file|->] [--scope <s>] [--kind rule|note] [--statement <text>]",
+      "                   [--source-kind jamie|mail|chat|manual] [--source-id <id>] [--quote <text>] [--timestamp-s <n>] [--link <url> | --no-link]",
+      "                   [--said-at <instant>] (--speaker <name> | --no-speaker) [--relation <kind>:<name>]... [--keyword <k>]...",
+      "                   [--valid-from <day>] [--supersedes <rule-id>] [--json]",
+    ],
+    about:
+      "Stores a proposed rule; it counts only after a person confirms it on the approval page (approval_url). Body: ProposalRequest. No defaults: speaker and, for a manual source, the link are stated (--speaker or --no-speaker, --link or --no-link) unless the body has them; only relations and keywords ([]) and supersedes (null) are filled.",
+    examples: [
+      'groundnote propose --scope acme --kind rule --statement "Schwarze Haken: immer erst die Lieferzeit abfragen" --source-kind manual --quote "Lieferzeit abfragen" --no-link --said-at 2026-11-04T09:12:34Z --no-speaker --valid-from 2026-11-04',
+      "groundnote propose --body proposal.json --json",
+    ],
+  },
+  "rule retract": {
+    usage: ["groundnote rule retract <rule/id@n> --reason <text> [--json]"],
+    about: "Retracts a rule version that the policy adopted automatically; a new superseded version ends it. Anything else answers not-auto-adopted: a person revokes it on the approval page.",
+    examples: ['groundnote rule retract rule/acme-0012@2 --reason "the person says this was a joke"'],
+  },
+  "entity resolve": { usage: ["groundnote entity resolve --scope <s> <name> [--type <t>] [--json]"], about: "Finds entities by name or alias. Resolve before create.", examples: ['groundnote entity resolve --scope acme "Sales North"'] },
+  "entity list": { usage: ["groundnote entity list --scope <s> [--page <n>] [--json]"], about: "Lists the top-level entities of a scope.", examples: ["groundnote entity list --scope acme --page 2"] },
+  "entity tree": { usage: ["groundnote entity tree <entity-id> [--depth <1-3>] [--page <n>] [--json]"], about: "Shows an entity with its children.", examples: ["groundnote entity tree acme-e0002 --depth 2"] },
+  "entity path": { usage: ["groundnote entity path <entity-id> [--json]"], about: "Shows the path from the top to the entity.", examples: ["groundnote entity path acme-e0007"] },
+  "entity create": {
+    usage: [
+      "groundnote entity create [--body <file|->] [--scope <s>] [--type <t>] [--name <n>] [--alias <a>]...",
+      "                         (--parent <entity-id> | --top) [--evidence <text>] [--force --reason <text>] [--json]",
+    ],
+    about: "Creates an entity at once; the scope's approval mode adopts it or a person confirms it. --parent or --top is required. Body: CreateInput.",
+    examples: ['groundnote entity create --scope acme --type department --name "Sales North" --parent acme-e0002'],
+  },
+  "entity move": {
+    usage: ["groundnote entity move <entity-id> (--parent <entity-id> | --top) --reason <text> [--json]"],
+    about: "Moves an entity as a new version; the approval mode adopts it or a person confirms it. A large subtree waits as a request a person decides.",
+    examples: ['groundnote entity move acme-e0007 --parent acme-e0020 --reason "reorganisation 2026-11"'],
+  },
+  "link list": { usage: ["groundnote link list --scope <s> --ref <endpoint> [--type <t>] [--grouped] [--page <n>] [--json]"], about: "Lists the links of an endpoint.", examples: ["groundnote link list --scope acme --ref entity/acme-e0011 --grouped"] },
+  "link propose": {
+    usage: [
+      "groundnote link propose [--body <file|->] [--scope <s>] [--from <endpoint>] [--to <endpoint>]",
+      "                        [--type concerns|belongs_to|mentions|contradicts|same_as|refines|related] [--confidence <0-1>] [--reason <text>] [--evidence <text>] [--json]",
+    ],
+    about: "Stores a proposed link (201, or 200 when it exists). Body: ProposeLinkInput.",
+    examples: ['groundnote link propose --scope acme --from "source/mail:<2026-11-04.abc@example.org>" --to entity/acme-e0011 --type belongs_to --confidence 0.9 --reason "subject and signature name the machine"'],
+  },
+  "sources add": {
+    usage: ["groundnote sources add --body <file|-> [--scope <s>] [--json]"],
+    about: "Stores a mail or meeting transcript (SourceRequest, at most 10 MiB). A new source and an identical repeat both exit 0; the answer tells created.",
+    examples: ["groundnote sources add --scope acme --body mail.json"],
+  },
+  "sources import": {
+    usage: ["groundnote sources import <file> --scope <s> [--json]"],
+    about: "Sends the messages of an .eml, .mbox or .json (a Jamie meetings.get body) one by one. Nothing from a file counts as authenticated. Answers counts and a code per failed message; exit 1 if any failed.",
+    examples: ["groundnote sources import archive.mbox --scope acme --json"],
+  },
+  "sources refresh": {
+    usage: ["groundnote sources refresh <source-id> --scope <s> [--json]"],
+    about: "Asks the provider now and follows up as the watch does (ops socket). upstream unreachable is exit 1, deleted exit 0.",
+    examples: ['groundnote sources refresh "jamie:7000000000000000001" --scope acme'],
+  },
+  "feeders status": {
+    usage: ["groundnote feeders status [--json]"],
+    about: "Shows jobs with their codes, subscriptions, watches, rejected events, unrouted entries and silent feeders (ops socket).",
+    examples: ["groundnote feeders status --json"],
+  },
+  "sources get": {
+    usage: ["groundnote sources get <source-id> --scope <s> [--include text,attachments] [--json]"],
+    about: "Reads back a source this grant stored: metadata, fulltext_sha256, attachments; --include adds the texts.",
+    examples: ['groundnote sources get "mail:<2026-11-04.abc@example.org>" --scope acme --json'],
+  },
+  scopes: { usage: ["groundnote scopes [--json]"], about: "Shows the grant's scopes with counts and lock state.", examples: ["groundnote scopes"] },
+  status: { usage: ["groundnote status [--json]"], about: "Shows instance, version, stages, scopes and the check summary.", examples: ["groundnote status --json"] },
+  export: {
+    usage: ["groundnote export <scope> [--out <file>] [--json]"],
+    about: "Writes the complete scope as .tar.gz.age, encrypted to the scope's key (mode 600, never overwrites); the key holder decrypts with age. Needs a person with decide: GROUNDNOTE_ACCESS_JWT.",
+    examples: ["GROUNDNOTE_ACCESS_JWT=$(cloudflared access token -app https://groundnote.example.org) groundnote export acme"],
+  },
+  "approvals open": {
+    usage: ["groundnote approvals open [--rule <rule-id>] [--json]"],
+    about: "Prints the link to the approval page (stdout). No request, no browser: the person decides there.",
+    examples: ["groundnote approvals open --rule acme-0012"],
+  },
+  "scope create": { usage: ["groundnote scope create <name> [--json]"], about: "Creates a configured scope (ops socket).", examples: ["groundnote scope create acme"] },
+  "grants list": {
+    usage: ["groundnote grants list [--scope <s>] [--all] [--json]"],
+    about: "Lists active grants (--all includes disabled ones); a bearer grant shows a fingerprint, never a token.",
+    examples: ["groundnote grants list --scope acme"],
+  },
+  "grants add": {
+    usage: [
+      "groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide [--label <l>] [--json]",
+      "groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose [--label <l>] [--json]",
+    ],
+    about: "Adds a grant. A bearer service grant prints its new token on stdout once (--json: inside {id, token}).",
+    examples: ['groundnote grants add --kind service --scope acme --rights propose --label "mail feeder" > feeder.token'],
+  },
+  "grants disable": { usage: ["groundnote grants disable <grant-id> [--json]"], about: "Disables a grant for good.", examples: ["groundnote grants disable service:3"] },
+  "backup run": {
+    usage: ["groundnote backup run [--json]"],
+    about: "Writes an encrypted copy of ops.sqlite and every created scope into backup.directory (ops socket); a failed copy exits 1, Litestream has nothing to copy.",
+    examples: ["groundnote backup run", "groundnote backup run --json | jq '.scopes[] | select(.ok == false)'"],
+  },
+  "backup probe": {
+    usage: ["groundnote backup probe [--scope <s>] [--json]"],
+    about: "Restore drill: decrypts the newest backup into a throw-away directory, applies the live journal and compares it with live (ops socket); a failed check exits 3.",
+    examples: ["groundnote backup probe --scope acme"],
+  },
+  "backup nightly": {
+    usage: ["groundnote backup nightly [--json]"],
+    about: "Runs backup run, then backup probe, then one GET to backup.deadman_url, only if both succeeded; for the daily timer.",
+    examples: ["groundnote backup nightly --json", "docker exec groundnote groundnote backup nightly --json"],
+  },
+  "backup reseeded": {
+    usage: ["groundnote backup reseeded --scope <s> [--json]"],
+    about: "Records that the scope's Litestream prefix and local metadata are deleted; refused while Litestream still reads the file. Groundnote cannot see the bucket.",
+    examples: ["groundnote backup reseeded --scope acme"],
+  },
+  "backup verify": { usage: ["groundnote backup verify [--scope <s>] [--json]"], about: "Checks the backups against live (ops socket); a failed check exits 3.", examples: ["groundnote backup verify --scope acme --json"] },
+  "model fetch": {
+    usage: ["groundnote model fetch [--model <id>] [--json]"],
+    about: "Downloads the stage b model files into model_dir and checks size and SHA-256 of each; a mismatch exits 3 and keeps no file. Local, no ops socket.",
+    examples: ["groundnote model fetch --model bge-m3"],
+  },
+  "model verify": {
+    usage: ["groundnote model verify [--model <id>] [--json]"],
+    about: "Checks the stage b model files in model_dir; a missing or changed file exits 3.",
+    examples: ["groundnote model verify --json"],
+  },
+  "vector-index rebuild": {
+    usage: ["groundnote vector-index rebuild --scope <s> [--json]"],
+    about: "Queues every rule of the scope for stage b embedding (ops socket); refused with semantic-unavailable while stage b is off or the model is not loaded.",
+    examples: ["groundnote vector-index rebuild --scope acme"],
+  },
+  "vector-index status": {
+    usage: ["groundnote vector-index status [--json]"],
+    about: "Shows per scope how many rules the stage b index holds for the configured model (ops socket).",
+    examples: ["groundnote vector-index status --json"],
+  },
+  "key create": {
+    usage: ["groundnote key create --scope <s> [--json]", "groundnote key create --instance [--json]"],
+    about: "Creates an age key under GROUNDNOTE_KEY_DIR and registers its public recipient (ops socket); keep a second copy of the file in a vault.",
+    examples: ["groundnote key create --scope acme", "groundnote key create --instance"],
+  },
+  "key rotate": {
+    usage: ["groundnote key rotate --scope <s> [--json]", "groundnote key rotate --instance [--json]"],
+    about: "Makes a new age key current; new copies and exports use only it, older states stay readable with the old key until it is discarded.",
+    examples: ["groundnote key rotate --scope acme && groundnote backup run && groundnote backup probe --scope acme"],
+  },
+  "key list": {
+    usage: ["groundnote key list [--scope <s>] [--instance] [--json]"],
+    about: "Lists key ids, recipients and times, and whether the identity file exists; never an identity.",
+    examples: ["groundnote key list --scope acme --json"],
+  },
+  "key discard": {
+    usage: ["groundnote key discard --scope <s> --key <id> --confirm <id> [--json]", "groundnote key discard --instance --key <id> --confirm <id> [--json]"],
+    about: "Destroys a rotated key: every copy and export encrypted before its rotation becomes unreadable for good. Needs a passed probe of a copy under the new key (ops socket).",
+    examples: ["groundnote key discard --scope acme --key k0123456789ab --confirm k0123456789ab"],
+  },
+  restore: {
+    usage: ["groundnote restore --to <path> --scope <s> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]", "groundnote restore --ops --to <path> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]"],
+    about: "Restores a scope from its backup into a new file, with checks and the journal's tombstones; needs no service. Without a journal newer than the restored state it refuses, unless --accept-lost-tombstones. --ops brings ops.sqlite back the same way, with its schema compared.",
+    examples: ["groundnote restore --to /tmp/acme-restored.sqlite --scope acme --from copy", "groundnote restore --ops --to /tmp/ops-restored.sqlite"],
+  },
+  doctor: {
+    usage: ["groundnote doctor [--json]"],
+    about: "Checks the installation (files, ops socket, API, backups) and prints one finding per check; any fail exits 3.",
+    examples: ["groundnote doctor", "groundnote doctor --json | jq '.checks[] | select(.status == \"fail\")'"],
+  },
+  "config path": { usage: ["groundnote config path [--json]"], about: "Prints the path of cli.json (stdout).", examples: ["groundnote config path"] },
+  "config show": { usage: ["groundnote config show [--json]"], about: "Tells where credentials come from, never showing them.", examples: ["groundnote config show --json"] },
+  "config init": {
+    usage: ["groundnote config init --url <url> (--token-stdin | --api-access-jwt-stdin | --access-jwt-stdin) [--json]"],
+    about: "Creates cli.json (mode 600) with one credential read from stdin only; never overwrites. --json: {path, credential}.",
+    examples: ["printf '%s\\n' \"$NEW_TOKEN\" | groundnote config init --url https://groundnote.example.org --token-stdin"],
+  },
+  serve: { usage: ["groundnote serve"], about: "Runs the service (public listener and ops socket).", examples: ["groundnote serve"] },
+  version: { usage: ["groundnote version [--json]"], about: "Prints the CLI version (stdout); groundnote --version and -V do the same.", examples: ["groundnote version", "groundnote --version"] },
+};
+
+const FOOTER = `
+credentials: GROUNDNOTE_URL with GROUNDNOTE_API_TOKEN or GROUNDNOTE_API_ACCESS_JWT (export: GROUNDNOTE_ACCESS_JWT),
+  else cli.json (groundnote config path); ops commands: GROUNDNOTE_DATA_DIR and GROUNDNOTE_OPS_TOKEN; key and restore: GROUNDNOTE_KEY_DIR.
+stdout carries only --json answers, a new service token once, and the bare values of version, config path, approvals open.
+exit codes: 0 ok, 1 error (code on stderr), 2 usage, 3 a check failed
+details: groundnote help <command> or groundnote <command> --help
+`;
+
+const OVERVIEW_EXAMPLES = [
+  'groundnote search "Haken in RAL 9005, tiefschwarz" --scope acme',
+  "groundnote get acme-0012",
+  "groundnote sources add --scope acme --body mail.json",
+  "groundnote grants add --kind person --email anna@example.org --scope acme --rights read,propose",
+  "groundnote doctor",
+  "groundnote backup nightly --json",
+];
+
+/** The first sentence of a help text: one line per command in the overview. */
+function summary(about: string): string {
+  return /^.*?\.(?=\s|$)/.exec(about)?.[0] ?? about;
+}
+
+/** `groundnote help`, `--help`, no argument: every command with one line, a few examples, the conventions. */
+export function generalHelp(): string {
+  const names = [...Object.keys(HELP)];
+  const width = Math.max(...names.map((n) => n.length));
+  const commands = names.map((name) => `  ${name.padEnd(width)}  ${summary(HELP[name]?.about ?? "")}`);
+  return `usage: groundnote <command> [flags] [--json]\n\ncommands:\n${commands.join("\n")}\n\nexamples:\n${OVERVIEW_EXAMPLES.map((e) => `  ${e}`).join("\n")}\n${FOOTER}`;
+}
+
+export function commandHelp(name: string): string | undefined {
+  const help = HELP[name];
+  if (help === undefined) return undefined;
+  return `usage:\n${help.usage.map((u) => `  ${u}`).join("\n")}\n\n${help.about}\n\nexamples:\n${help.examples.map((e) => `  ${e}`).join("\n")}\n`;
+}

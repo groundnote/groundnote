@@ -1,0 +1,502 @@
+import { createHash, randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
+import type { Db } from "../db/connection.js";
+import { ruleRef } from "../domain/ids.js";
+import { tombstoneOf } from "../domain/redacted.js";
+import { todayIn } from "../domain/time.js";
+import { buildBundle, type HeadHit } from "./bundle.js";
+import { hasRelation, resolveHead, targetDay, type Visibility } from "./filter.js";
+import { linkedEntities, selfAndAncestors, type GraphView } from "./graph-links.js";
+import type { LexicalOptions } from "./lexical/options.js";
+import type { Logger } from "../log.js";
+import { currentVersionsNotRejected, type VersionRow } from "./rows.js";
+import type { Abstained, Bundle, SearchRequest, SearchResponse, StageState } from "./schemas.js";
+import { rrf } from "./fusion.js";
+import { RERANK_CANDIDATES } from "./rerank/stage-c.js";
+import { SEMANTIC_DEADLINE_MS } from "./semantic/stage-b.js";
+import { errorFields, STAGE_OFF, type Candidate, type SearchStage, type StageOutcome, type StageQuery, type StageRequest } from "./stage.js";
+import { rankA, runStageA, type StageAHit, type StageAResult } from "./stage-a.js";
+import type { Language } from "./stopwords.js";
+
+/** The search part of `groundnote.json` plus the recheck interval. */
+export interface SearchSettings {
+  zone: string;
+  synonyms: readonly (readonly string[])[];
+  languages: readonly Language[];
+  recheckAfterDays: number;
+  /** `graph.proposed_min_confidence` (docs/graph.md §7); null: only confirmed proposed links count. */
+  proposedMinConfidence: number | null;
+  /** `search.lexical`, with `search.synonyms` and `search.languages` folded in (section 7). */
+  lexical: LexicalOptions;
+}
+
+/** What `search()` needs on top: `search.min_coverage` of `groundnote.json` (section 7.6a, 0 = off). */
+export interface SearchRunSettings extends SearchSettings {
+  minCoverage: number;
+}
+
+export interface ScopeOpener {
+  open(scope: string): Db;
+}
+
+/** Stage c also names its time limit (`reranker.timeout_ms`), from which `search()` sets its deadline. */
+export interface RerankSearchStage extends SearchStage {
+  readonly timeoutMs: number;
+}
+
+export interface SearchStages {
+  b: SearchStage | null;
+  c: RerankSearchStage | null;
+}
+
+export const NO_STAGES: SearchStages = Object.freeze({ b: null, c: null });
+
+export interface SearchDeps {
+  scopes: ScopeOpener;
+  settings: SearchRunSettings;
+  stages: SearchStages;
+  now: () => Date;
+  newId?: () => string;
+  /** Clock of the stage deadlines, in ms; `performance.now` by default. */
+  monotonic?: () => number;
+  /** Errors of stages b and c that end in `failed: internal error` (class and code only). */
+  log: Logger;
+}
+
+export type Channel = "mcp" | "api" | "approval" | "proactive" | "task";
+
+/** Who searches; the scope-check pipeline (section 5.2) has already admitted every scope. */
+export interface SearchCaller {
+  grantId: string;
+  channel: Channel;
+}
+
+interface ScopedHit {
+  scope: string;
+  db: Db;
+  hit: HeadHit;
+}
+
+/** The deduplicated heads of one scope in pool order, and the best coverage of all of them. */
+interface ScopeCandidates {
+  candidates: Merged[];
+  best: number | null;
+}
+
+interface Merged {
+  row: VersionRow;
+  /** Stage a fusion value; null for a hit only stage b found. */
+  score: number | null;
+  rankB: number | null;
+  rankRrf: number | null;
+  coverage: number | null;
+  matchedTerms: number | null;
+  foundVia: Set<string>;
+}
+
+/** A pool entry before head resolution: the stage-a hit (or the b-only hit) with its b and RRF values. */
+interface PoolHit {
+  hit: StageAHit;
+  lexical: boolean;
+  cosine: number | null;
+  rrf: number | null;
+}
+
+/** `rank.b`: cosine, 4 decimals; `rank.rrf`: RRF sum, 6 decimals (docs/search/stages-b-c.md §7). */
+function round(value: number, decimals: number): number {
+  const f = 10 ** decimals;
+  return Math.round(value * f) / f + 0;
+}
+
+/**
+ * The pool of one scope (§7): every stage-a hit stays (recall floor); stage-b neighbours are added,
+ * b-only ones checked against the query by stage a (`coverage`, `found_via` + `semantic`). Order by
+ * RRF over the a and b lists when b ran, else the stage-a order.
+ */
+function pool(stage: StageAResult, outcome: StageOutcome): PoolHit[] {
+  if (outcome.state !== "ran") return stage.hits.map((hit) => ({ hit, lexical: true, cosine: null, rrf: null }));
+  const bySeq = new Map<number, Candidate>(outcome.candidates.map((c) => [c.seq, c]));
+  const aSeqs = stage.hits.map((h) => h.row.seq);
+  const bSeqs = outcome.candidates.map((c) => c.seq);
+  const inA = new Set(aSeqs);
+  const extra = stage.explain(bSeqs.filter((seq) => !inA.has(seq))).map((hit) => ({ ...hit, foundVia: [...hit.foundVia, "semantic"] }));
+  const fused = rrf([aSeqs, bSeqs]);
+  const entries: PoolHit[] = [
+    ...stage.hits.map((hit) => ({ hit, lexical: true, cosine: bySeq.get(hit.row.seq)?.score ?? null, rrf: fused.get(hit.row.seq) ?? 0 })),
+    ...extra.map((hit) => ({ hit, lexical: false, cosine: bySeq.get(hit.row.seq)?.score ?? null, rrf: fused.get(hit.row.seq) ?? 0 })),
+  ];
+  const position = new Map(entries.map((e, i) => [e.hit.row.seq, i]));
+  return entries.sort((x, y) => (y.rrf ?? 0) - (x.rrf ?? 0) || (position.get(x.hit.row.seq) ?? 0) - (position.get(y.hit.row.seq) ?? 0));
+}
+
+function maxOrNull(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.max(a, b);
+}
+
+/**
+ * Section 7.5 for one scope: pool hits → visible head → relation → entity (docs/graph.md §11) → dedupe (best fusion value,
+ * union of `found_via`).
+ */
+function scopeCandidates(db: Db, hits: readonly PoolHit[], request: SearchRequest, visibility: Visibility, view: GraphView): ScopeCandidates {
+  const best = new Map<string, Merged>();
+  const wanted = request.entity === undefined ? null : selfAndAncestors(db, [request.entity]);
+  for (const { hit, lexical, cosine, rrf: fused } of hits) {
+    const head = resolveHead(db, hit.row, visibility);
+    if (head === null) continue;
+    if (request.relation !== undefined && !hasRelation(head, request.relation)) continue;
+    if (wanted !== null && !linkedEntities(db, head.rule_id, view).some((e) => wanted.has(e.id))) continue;
+    const seen = best.get(head.rule_id);
+    if (seen === undefined) {
+      best.set(head.rule_id, {
+        row: head,
+        score: lexical ? hit.score : null,
+        rankB: cosine,
+        rankRrf: fused,
+        coverage: hit.coverage,
+        matchedTerms: hit.matchedTerms,
+        foundVia: new Set(hit.foundVia),
+      });
+      continue;
+    }
+    for (const v of hit.foundVia) seen.foundVia.add(v);
+    seen.coverage = maxOrNull(seen.coverage, hit.coverage);
+    seen.matchedTerms = maxOrNull(seen.matchedTerms, hit.matchedTerms);
+    seen.score ??= lexical ? hit.score : null;
+    seen.rankB = maxOrNull(seen.rankB, cosine);
+  }
+  const candidates = [...best.values()];
+  const top = candidates.length === 0 ? null : Math.max(...candidates.map((c) => c.coverage ?? 0));
+  return { candidates, best: top };
+}
+
+/** Proposals never go to the external reranker (§7): only decided heads leave the instance. */
+function rerankable(candidate: Merged): boolean {
+  return candidate.row.status === "confirmed" || candidate.row.status === "superseded";
+}
+
+function stageQuery(request: SearchRequest, channel: Channel): StageQuery {
+  return {
+    text: request.text,
+    terms: request.terms ?? [],
+    variants: {},
+    includeProposals: request.include_proposals,
+    proactive: channel === "proactive" || request.purpose === "message",
+  };
+}
+
+/**
+ * Section 7.6a and §14.3: where stage c ran, its scored heads in its order (threshold already applied,
+ * `min_coverage` does not), then the proposal heads it never saw in a+b order as a+b would keep them;
+ * otherwise `min_coverage` (only when > 0). Then top `limit`.
+ */
+function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[] | null, limit: number, minCoverage: number): HeadHit[] {
+  const bySeq = new Map(candidates.map((c) => [c.row.seq, c]));
+  const covered = (c: Merged): boolean => minCoverage === 0 || (c.coverage ?? 0) >= minCoverage;
+  const kept: { merged: Merged; reranker: number | null }[] =
+    reranked === null
+      ? candidates.filter(covered).map((merged) => ({ merged, reranker: null }))
+      : [
+          ...reranked.flatMap((r) => {
+            const merged = bySeq.get(r.seq);
+            return merged === undefined ? [] : [{ merged, reranker: r.score }];
+          }),
+          ...candidates.filter((c) => !rerankable(c) && covered(c)).map((merged) => ({ merged, reranker: null })),
+        ];
+  return kept.slice(0, limit).map(({ merged: c, reranker }) => ({
+    row: c.row,
+    rankA: c.score === null ? null : rankA(c.score),
+    rankB: c.rankB === null ? null : round(c.rankB, 4),
+    rankRrf: c.rankRrf === null ? null : round(c.rankRrf, 6),
+    rankReranker: reranker === null ? null : round(reranker, 3),
+    foundVia: [...c.foundVia].sort(),
+    coverage: c.coverage,
+    matchedTerms: c.matchedTerms,
+  }));
+}
+
+/**
+ * Section 7.6a: why a response without bundles is empty; null when it has bundles. Candidates that
+ * only stage c's threshold removed (§14.2) abstain with `below-reranker-threshold`.
+ */
+function abstention(bundles: number, best: number | null, minCoverage: number, belowThreshold: boolean): Abstained | null {
+  if (bundles > 0) return null;
+  if (best === null) return { reason: "no-candidate", best_coverage: null, min_coverage: minCoverage };
+  if (belowThreshold) return { reason: "below-reranker-threshold", best_coverage: best, min_coverage: minCoverage };
+  return { reason: "below-min-coverage", best_coverage: best, min_coverage: minCoverage };
+}
+
+/** Section 7.1: the terms of all scopes in first-seen order, variants merged per term. */
+function mergeQueries(stages: readonly StageAResult[]): { terms: string[]; variants: Record<string, string[]> } {
+  const terms = [...new Set(stages.flatMap((s) => s.terms))];
+  const variants = new Map<string, Set<string>>();
+  for (const stage of stages) {
+    for (const [term, list] of Object.entries(stage.variants)) {
+      const merged = variants.get(term) ?? new Set<string>();
+      for (const v of list) merged.add(v);
+      variants.set(term, merged);
+    }
+  }
+  return { terms, variants: Object.fromEntries([...variants].map(([term, set]) => [term, [...set]])) };
+}
+
+/** Section 7.7: interleave by per-scope position, ties in request order; `limit` bundles in total. */
+function interleave<T>(lists: readonly (readonly T[])[], limit: number): T[] {
+  const out: T[] = [];
+  const longest = Math.max(0, ...lists.map((l) => l.length));
+  for (let i = 0; i < longest && out.length < limit; i += 1) {
+    for (const list of lists) {
+      const item = list[i];
+      if (item !== undefined && out.length < limit) out.push(item);
+    }
+  }
+  return out;
+}
+
+/** One stage in one scope, with the time it took. */
+interface ScopeStage {
+  scope: string;
+  state: StageState;
+}
+
+/**
+ * Cross-scope view of one stage (§7): `ran` if it ran in any scope, else `skipped` if a scope stopped it for
+ * another, else the first scope's state;
+ * the longest duration; the common reason when all scopes agree, else `<scope>: <reason>; …` in
+ * request order.
+ */
+export function aggregateStage(perScope: readonly ScopeStage[]): StageState {
+  const first = perScope[0];
+  if (first === undefined) return { ...STAGE_OFF };
+  const decisive = perScope.find((s) => s.state.state === "ran") ?? perScope.find((s) => s.state.state === "skipped") ?? first;
+  const durations = perScope.flatMap((s) => (s.state.duration_ms === null ? [] : [s.state.duration_ms]));
+  const reasons = new Set(perScope.map((s) => s.state.reason));
+  const reason =
+    reasons.size === 1
+      ? first.state.reason
+      : perScope.flatMap((s) => (s.state.reason === null ? [] : [`${s.scope}: ${s.state.reason}`])).join("; ");
+  return {
+    state: decisive.state.state,
+    duration_ms: durations.length === 0 ? null : Math.max(...durations),
+    reason,
+  };
+}
+
+function stageState(outcome: StageOutcome, durationMs: number): StageState {
+  return { state: outcome.state, duration_ms: Math.round(durationMs), reason: outcome.reason };
+}
+
+/**
+ * One stage run for one scope; an error the stage did not turn into an outcome (SQLITE_BUSY, a
+ * broken index) is `failed: internal error`, so the scope keeps what the earlier stages found.
+ */
+async function guarded(log: Logger, stage: "b" | "c", scope: string, request: StageRequest, input: Parameters<StageRequest["run"]>[0]): Promise<StageOutcome> {
+  try {
+    return await request.run(input);
+  } catch (error) {
+    log.error("search-stage-error", { stage, scope, ...errorFields(error) });
+    return { state: "failed", reason: "internal error" };
+  }
+}
+
+interface CRun {
+  /** null: stage c did not run in this scope (off, not-allowed, skipped). */
+  outcome: StageOutcome | null;
+  state: StageState;
+}
+
+/**
+ * Stage c over the heads of every scope of the search (§7), in parallel: the first
+ * {@link RERANK_CANDIDATES} confirmed or superseded heads in pool order. All or nothing: the query names
+ * what it is about, whichever scope's heads go with it, so one scope that does not allow the reranker
+ * keeps the query from the provider for all of them. A stage-c outcome other than `ran` leaves that
+ * scope exactly as stages a and b left it.
+ */
+async function runStageC(
+  deps: SearchDeps,
+  monotonic: () => number,
+  request: SearchRequest,
+  caller: SearchCaller,
+  results: readonly { scope: string; db: Db; result: ScopeCandidates }[],
+): Promise<CRun[]> {
+  const stageC = deps.stages.c;
+  const availability = results.map(({ scope }) => (stageC === null ? { ...STAGE_OFF } : stageC.availability(scope)));
+  if (stageC === null || availability.every((a) => a !== null)) {
+    return availability.map((a) => ({ outcome: null, state: a ?? { ...STAGE_OFF } }));
+  }
+  if (availability.some((a) => a !== null)) {
+    return availability.map((a) => ({ outcome: null, state: a ?? { state: "skipped", duration_ms: null, reason: "another scope of this search does not allow the reranker" } }));
+  }
+  const controller = new AbortController();
+  const started = monotonic();
+  const cRequest = stageC.start({
+    query: stageQuery(request, caller.channel),
+    grantId: caller.grantId,
+    deadline: started + stageC.timeoutMs,
+    signal: controller.signal,
+  });
+  try {
+    return await Promise.all(
+      results.map(async ({ scope, db, result }): Promise<CRun> => {
+        const candidates: Candidate[] = result.candidates
+          .filter(rerankable)
+          .slice(0, RERANK_CANDIDATES)
+          .map((c) => ({ scope, ruleId: c.row.rule_id, seq: c.row.seq, version: c.row.version, score: c.rankRrf ?? c.score ?? 0 }));
+        const outcome = await guarded(deps.log, "c", scope, cRequest, { scope, db, candidates });
+        return { outcome, state: stageState(outcome, monotonic() - started) };
+      }),
+    );
+  } finally {
+    controller.abort();
+  }
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/**
+ * `POST /v1/search` and the MCP search tool: stage a over every requested scope (each file opened
+ * separately, merged in code), stages b and c where they may run, bundles, and one `search_log` row per
+ * scope (hash, never the text). Stage b or c not running is never an error: its state and reason are
+ * part of the answer.
+ */
+export async function search(deps: SearchDeps, caller: SearchCaller, request: SearchRequest): Promise<SearchResponse> {
+  const searchId = (deps.newId ?? randomUUID)();
+  const now = deps.now();
+  const { settings } = deps;
+  const monotonic = deps.monotonic ?? (() => performance.now());
+  const scopes = [...new Set(request.scopes)];
+  const opened = scopes.map((scope) => ({ scope, db: deps.scopes.open(scope) }));
+
+  const stageB = deps.stages.b;
+  const bAvailability = opened.map(({ scope }) => (stageB === null ? { ...STAGE_OFF } : stageB.availability(scope)));
+  const controller = new AbortController();
+  const bStarted = monotonic();
+  // started before stage a, so the query embedding (native threads) runs while stage a runs
+  const bRequest =
+    stageB === null || bAvailability.every((a) => a !== null)
+      ? null
+      : stageB.start({
+          query: stageQuery(request, caller.channel),
+          grantId: caller.grantId,
+          deadline: bStarted + SEMANTIC_DEADLINE_MS,
+          signal: controller.signal,
+        });
+
+  const started = performance.now();
+  const visibility: Visibility = {
+    today: todayIn(settings.zone, now),
+    asOf: request.as_of,
+    includeProposals: request.include_proposals,
+  };
+  const lexical = opened.map(({ scope, db }) => ({
+    scope,
+    db,
+    stage: runStageA(db, settings.lexical, {
+      text: request.text,
+      terms: request.terms,
+      day: targetDay(visibility),
+      includeProposals: request.include_proposals,
+    }),
+  }));
+  const aDuration = performance.now() - started;
+
+  // b's own time starts here: the embedding that overlapped stage a is not b's time
+  const bRunStarted = monotonic();
+  const bStates = await Promise.all(
+    lexical.map(async ({ scope, db, stage }, i): Promise<{ outcome: StageOutcome; state: StageState }> => {
+      const off = bAvailability[i] ?? null;
+      if (off !== null || bRequest === null) {
+        const state = off ?? { ...STAGE_OFF };
+        return { outcome: { state: "failed", reason: state.reason ?? "" }, state };
+      }
+      const candidates: Candidate[] = stage.hits.map((h) => ({ scope, ruleId: h.row.rule_id, seq: h.row.seq, version: h.row.version, score: h.score }));
+      const outcome = await guarded(deps.log, "b", scope, bRequest, { scope, db, candidates });
+      return { outcome, state: stageState(outcome, monotonic() - bRunStarted) };
+    }),
+  );
+  controller.abort();
+
+  const bundling = performance.now();
+  const results = lexical.map(({ scope, db, stage }, i) => {
+    const view: GraphView = {
+      scope,
+      zone: settings.zone,
+      day: targetDay(visibility),
+      minConfidence: settings.proposedMinConfidence,
+    };
+    const outcome = bStates[i]?.outcome ?? { state: "failed", reason: "" };
+    return { scope, db, stage, result: scopeCandidates(db, pool(stage, outcome), request, visibility, view) };
+  });
+  const resolving = performance.now() - bundling;
+
+  const cStates = await runStageC(deps, monotonic, request, caller, results);
+
+  const finishing = performance.now();
+  const perScope: ScopedHit[][] = results.map(({ scope, db, result }, i) => {
+    const c = cStates[i]?.outcome;
+    const reranked = c?.state === "ran" ? c.candidates : null;
+    return scopeHeads(result.candidates, reranked, request.limit, settings.minCoverage).map((hit) => ({ scope, db, hit }));
+  });
+  const scores = results.flatMap(({ result }) => (result.best === null ? [] : [result.best]));
+  const bestCandidate = scores.length === 0 ? null : Math.max(...scores);
+  const rulesByScope = new Map<string, readonly VersionRow[]>();
+  // A redaction may have committed while stage b or c was waiting: a head read before it never leaves.
+  const standing = perScope.map((hits) => hits.filter(({ db, hit }) => tombstoneOf(db, ruleRef(hit.row.rule_id)) === undefined));
+  const bundles: Bundle[] = interleave(standing, request.limit).map(({ scope, db, hit }) =>
+    buildBundle(db, hit, {
+      scope,
+      zone: settings.zone,
+      now,
+      recheckAfterDays: settings.recheckAfterDays,
+      visibility,
+      proposedMinConfidence: settings.proposedMinConfidence,
+      visibleRules: () => {
+        const cached = rulesByScope.get(scope);
+        if (cached !== undefined) return cached;
+        const rules = currentVersionsNotRejected(db);
+        rulesByScope.set(scope, rules);
+        return rules;
+      },
+    }),
+  );
+  const stageA: StageState = {
+    state: "ran",
+    duration_ms: Math.round(aDuration + resolving + performance.now() - finishing),
+    reason: null,
+  };
+
+  const bByScope = opened.map(({ scope }, i) => ({ scope, state: bStates[i]?.state ?? { ...STAGE_OFF } }));
+  const cByScope = opened.map(({ scope }, i) => ({ scope, state: cStates[i]?.state ?? { ...STAGE_OFF } }));
+  const stages = { a: stageA, b: aggregateStage(bByScope), c: aggregateStage(cByScope) };
+  const query = mergeQueries(results.map((r) => r.stage));
+  const inputHash = request.text === undefined ? null : sha256(request.text);
+  opened.forEach(({ scope, db }, i) => {
+    const refs = bundles
+      .filter((b) => b.head.scope === scope)
+      .map((b) => b.head.ref);
+    const own = { a: stageA, b: bByScope[i]?.state ?? { ...STAGE_OFF }, c: cByScope[i]?.state ?? { ...STAGE_OFF } };
+    db.prepare(
+      `INSERT INTO search_log (id, at, grant_id, channel, operation, outcome, cross_scope, refs,
+         terms, variants, stages, input_sha256)
+       VALUES (?, ?, ?, ?, 'search', 200, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      searchId,
+      now.toISOString(),
+      caller.grantId,
+      caller.channel,
+      request.cross_scope ? 1 : 0,
+      JSON.stringify(refs),
+      JSON.stringify(query.terms),
+      JSON.stringify(query.variants),
+      JSON.stringify(own),
+      inputHash,
+    );
+  });
+
+  const belowThreshold = cStates.some((c) => c.outcome?.state === "ran" && c.outcome.reason === null);
+  const abstained = abstention(bundles.length, bestCandidate, settings.minCoverage, belowThreshold);
+  return { search_id: searchId, scopes, stages, query, bundles, abstained };
+}

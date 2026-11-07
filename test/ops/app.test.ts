@@ -1,0 +1,494 @@
+import { createHash } from "node:crypto";
+import { chmodSync, lstatSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { startOpsListener, type OpsListener } from "../../src/ops/app.js";
+import { BackupRefused } from "../../src/backup/directory.js";
+import { RestoreRefused } from "../../src/backup/restore.js";
+import { ProbeAnswer, RunAnswer } from "../../src/backup/schemas.js";
+import { GrantList, OpsStatus } from "../../src/ops/schemas.js";
+import { keyedDirectory } from "../support/keys.js";
+import { richScope } from "../backup/seed.js";
+import { closeStores, tempDir } from "../support/db.js";
+import { spentThisMonthUsd, recordUsage } from "../../src/search/rerank/budget.js";
+import { FIXTURE_NOW, opsFixture, postSocket, type OpsFixture, type OpsFixtureOptions } from "../support/ops.js";
+import { randomSecret } from "../support/secrets.js";
+
+const fixtures: OpsFixture[] = [];
+const listeners: OpsListener[] = [];
+
+function fixture(options: OpsFixtureOptions = {}): OpsFixture {
+  const f = opsFixture(options);
+  fixtures.push(f);
+  return f;
+}
+
+afterEach(async () => {
+  for (const l of listeners.splice(0)) await l.close();
+  for (const f of fixtures.splice(0)) closeStores(f.stores);
+});
+
+async function json(response: Response): Promise<Record<string, unknown>> {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+function socketPath(f: OpsFixture): string {
+  return join(f.stores.dataDir, "ops.sock");
+}
+
+/** Leaves a socket file nobody listens on, as a crashed process would. */
+async function staleSocket(path: string): Promise<void> {
+  const server = createServer();
+  const bound = `${path}.tmp`;
+  await new Promise<void>((resolve) => server.listen(bound, resolve));
+  renameSync(bound, path);
+  await new Promise<void>((resolve) => server.close(() => {
+    resolve();
+  }));
+}
+
+describe("ops listener", () => {
+  it("listens only on a Unix socket with mode 0600", async () => {
+    const f = fixture();
+    const listener = await startOpsListener(f.app, socketPath(f));
+    listeners.push(listener);
+    expect(listener.server.address()).toBe(socketPath(f));
+    const stat = lstatSync(socketPath(f));
+    expect(stat.isSocket()).toBe(true);
+    expect(stat.mode & 0o777).toBe(0o600);
+    const response = await postSocket(socketPath(f), "/ops/scopes", f.token, { name: "acme" });
+    expect(response.status).toBe(201);
+  });
+
+  it("refuses a socket that another listener serves", async () => {
+    const f = fixture();
+    const listener = await startOpsListener(f.app, socketPath(f));
+    listeners.push(listener);
+    await expect(startOpsListener(f.app, socketPath(f))).rejects.toThrow(/ops-socket-unavailable: .* another running process/);
+  });
+
+  it("refuses a path that is not a socket", async () => {
+    const f = fixture();
+    writeFileSync(socketPath(f), "");
+    await expect(startOpsListener(f.app, socketPath(f))).rejects.toThrow(/ops-socket-unavailable: .* not a socket/);
+  });
+
+  it("replaces a stale socket left by a crashed process", async () => {
+    const f = fixture();
+    await staleSocket(socketPath(f));
+    expect(lstatSync(socketPath(f)).isSocket()).toBe(true);
+    const listener = await startOpsListener(f.app, socketPath(f));
+    listeners.push(listener);
+    expect((await postSocket(socketPath(f), "/ops/scopes", f.token, { name: "acme" })).status).toBe(201);
+  });
+});
+
+describe("ops token", () => {
+  it.each([
+    ["missing", null],
+    ["wrong", randomSecret()],
+    ["empty", ""],
+  ])("answers 401 when the token is %s", async (_name, token) => {
+    const f = fixture();
+    const response = await f.post("/ops/scopes", { name: "acme" }, token);
+    expect(response.status).toBe(401);
+    expect(await json(response)).toEqual({ error: "unauthorized" });
+    expect(f.stores.scopes.exists("acme")).toBe(false);
+  });
+
+  it("answers 401 for a non-bearer scheme and on unknown routes", async () => {
+    const f = fixture();
+    const basic = await f.app.request("/ops/scopes", { method: "POST", headers: { authorization: `Basic ${f.token}` } });
+    expect(basic.status).toBe(401);
+    expect((await f.post("/ops/unknown", {}, null)).status).toBe(401);
+    expect((await f.post("/ops/unknown")).status).toBe(404);
+  });
+});
+
+describe("POST /ops/scopes", () => {
+  it("creates a configured scope once", async () => {
+    const f = fixture();
+    const created = await f.post("/ops/scopes", { name: "acme" });
+    expect(created.status).toBe(201);
+    expect(await json(created)).toEqual({ scope: "acme" });
+    expect(f.stores.scopes.exists("acme")).toBe(true);
+    expect(f.stores.ops.getBackupState("acme")?.versionCount).toBe(0);
+
+    const again = await f.post("/ops/scopes", { name: "acme" });
+    expect(again.status).toBe(409);
+    expect(await json(again)).toEqual({ error: "scope-exists" });
+  });
+
+  it("refuses a scope that is not configured", async () => {
+    const f = fixture();
+    const response = await f.post("/ops/scopes", { name: "gamma" });
+    expect(response.status).toBe(400);
+    expect(await json(response)).toEqual({ error: "scope-not-configured" });
+  });
+
+  it.each([{ name: "Acme" }, { name: "acme", extra: 1 }, {}, "{"])("answers validation-failed for %j", async (body) => {
+    const f = fixture();
+    const response = await f.post("/ops/scopes", body);
+    expect(response.status).toBe(400);
+    expect((await json(response)).error).toBe("validation-failed");
+  });
+
+  it("answers 413 above the body limit", async () => {
+    const f = fixture();
+    const response = await f.post("/ops/scopes", { name: "acme", pad: "x".repeat(300 * 1024) });
+    expect(response.status).toBe(413);
+  });
+});
+
+describe("POST /ops/grants", () => {
+  async function withScopes(): Promise<OpsFixture> {
+    const f = fixture();
+    await f.post("/ops/scopes", { name: "acme" });
+    await f.post("/ops/scopes", { name: "beta" });
+    return f;
+  }
+
+  it("creates a person grant without a token and lowercases the email", async () => {
+    const f = await withScopes();
+    const response = await f.post("/ops/grants", {
+      kind: "person",
+      email: "Person@Example.org",
+      scopes: ["acme", "beta"],
+      rights: ["read", "propose", "decide"],
+    });
+    expect(response.status).toBe(201);
+    expect(await json(response)).toEqual({ id: "person:1" });
+    expect(f.stores.ops.getGrant("person:1")).toMatchObject({ auth: "email", identity: "person@example.org" });
+  });
+
+  it("returns a service bearer once and stores only its SHA-256", async () => {
+    const f = await withScopes();
+    const response = await f.post("/ops/grants", { kind: "service", auth: "bearer", scopes: ["acme"], rights: ["read", "propose"], label: "mail feeder" });
+    expect(response.status).toBe(201);
+    const body = await json(response);
+    expect(body.id).toBe("service:1");
+    const token = body.token;
+    if (typeof token !== "string") throw new Error("token missing");
+    expect(token).toMatch(/^gn_[A-Za-z0-9_-]{43}$/);
+
+    const hash = createHash("sha256").update(token).digest("hex");
+    expect(f.stores.ops.getGrant("service:1")).toMatchObject({ auth: "bearer", identity: hash });
+    const dump = JSON.stringify(f.stores.ops.db.prepare("SELECT * FROM grant").all());
+    expect(dump).not.toContain(token);
+    expect(dump).not.toContain(token.slice(3));
+    expect(f.logs.join("")).toContain("grant-created");
+    expect(f.logs.join("")).not.toContain(token);
+
+    const second = await json(await f.post("/ops/grants", { kind: "service", auth: "bearer", scopes: ["acme"], rights: ["read"] }));
+    expect(second.token).not.toBe(token);
+  });
+
+  it("creates an Access service-token grant without a bearer", async () => {
+    const f = await withScopes();
+    const response = await f.post("/ops/grants", { kind: "service", auth: "access-service", common_name: "abc.access", scopes: ["acme"], rights: ["read"] });
+    expect(response.status).toBe(201);
+    expect(await json(response)).toEqual({ id: "service:1" });
+    expect(f.stores.ops.getGrant("service:1")).toMatchObject({ auth: "access-service", identity: "abc.access" });
+  });
+
+  it("refuses decide for a service", async () => {
+    const f = await withScopes();
+    for (const body of [
+      { kind: "service", auth: "bearer", scopes: ["acme"], rights: ["read", "decide"] },
+      { kind: "service", auth: "access-service", common_name: "cn", scopes: ["acme"], rights: ["decide"] },
+    ]) {
+      const response = await f.post("/ops/grants", body);
+      expect(response.status).toBe(400);
+      expect((await json(response)).error).toBe("validation-failed");
+    }
+    expect(f.stores.ops.getGrant("service:1")).toBeUndefined();
+  });
+
+  it("refuses a scope without a file", async () => {
+    const f = fixture();
+    await f.post("/ops/scopes", { name: "acme" });
+    for (const scopes of [["beta"], ["acme", "gamma"]]) {
+      const response = await f.post("/ops/grants", { kind: "person", email: "p@example.org", scopes, rights: ["read"] });
+      expect(response.status).toBe(400);
+      expect(await json(response)).toEqual({ error: "scope-unknown" });
+    }
+  });
+
+  it("answers 409 for a second active grant of the same identity", async () => {
+    const f = await withScopes();
+    const body = { kind: "person", email: "p@example.org", scopes: ["acme"], rights: ["read"] };
+    await f.post("/ops/grants", body);
+    const response = await f.post("/ops/grants", body);
+    expect(response.status).toBe(409);
+    expect(await json(response)).toEqual({ error: "grant-exists" });
+  });
+
+  it.each([
+    { kind: "person", scopes: ["acme"], rights: ["read"] },
+    { kind: "person", email: "not-an-email", scopes: ["acme"], rights: ["read"] },
+    { kind: "person", email: "p@example.org", scopes: [], rights: ["read"] },
+    { kind: "person", email: "p@example.org", scopes: ["acme"], rights: [] },
+    { kind: "person", email: "p@example.org", scopes: ["acme"], rights: ["admin"] },
+    { kind: "service", scopes: ["acme"], rights: ["read"] },
+    { kind: "service", auth: "bearer", identity: "x", scopes: ["acme"], rights: ["read"] },
+  ])("answers validation-failed for %j", async (body) => {
+    const f = await withScopes();
+    expect((await json(await f.post("/ops/grants", body))).error).toBe("validation-failed");
+  });
+});
+
+describe("POST /ops/grants/:id/disable", () => {
+  it("disables for good", async () => {
+    const f = fixture();
+    await f.post("/ops/scopes", { name: "acme" });
+    await f.post("/ops/grants", { kind: "person", email: "p@example.org", scopes: ["acme"], rights: ["read"] });
+
+    const response = await f.post("/ops/grants/person:1/disable");
+    expect(response.status).toBe(200);
+    expect(await json(response)).toMatchObject({ id: "person:1", active: false });
+    expect(f.stores.ops.findActiveGrant("email", "p@example.org")).toBeUndefined();
+
+    const again = await f.post("/ops/grants/person:1/disable");
+    expect(again.status).toBe(200);
+    expect((await f.post("/ops/grants/person:1/enable")).status).toBe(404);
+    expect(f.stores.ops.getGrant("person:1")?.active).toBe(false);
+  });
+
+  it("answers 404 for an unknown grant", async () => {
+    const f = fixture();
+    const response = await f.post("/ops/grants/person:7/disable");
+    expect(response.status).toBe(404);
+    expect(await json(response)).toEqual({ error: "not-found" });
+  });
+});
+
+const DEADMAN = "https://hc.example.org/ping/abc";
+
+/** Scope `acme` with rules and a private backup directory of the service user. */
+async function backupFixture(extra: { export_directory?: string } = {}): Promise<{ f: OpsFixture; directory: string }> {
+  const { stores } = richScope();
+  const directory = realpathSync(tempDir("groundnote-copy-"));
+  const keyDir = await keyedDirectory(stores.ops, ["acme"]);
+  return { f: fixture({ stores, keyDir, backup: { kind: "copy", directory, deadman_url: DEADMAN, retention_days: 30, max_plain_bytes: 2 ** 30, ...extra } }), directory };
+}
+
+/** A job that runs until the test releases it. */
+function held<T>(value: T): { job: () => Promise<T>; release: () => void } {
+  let release = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { job: async () => { await gate; return value; }, release };
+}
+
+describe("POST /ops/backup/run", () => {
+  it("copies and answers RunAnswer", async () => {
+    const { f, directory } = await backupFixture();
+    const response = await f.post("/ops/backup/run", {});
+    expect(response.status).toBe(200);
+    const answer = RunAnswer.parse(await response.json());
+    expect(answer).toMatchObject({ ok: true, kind: "copy", ran: true, ops: { ok: true, file: join(directory, "ops.sqlite.age") } });
+    expect(answer.scopes.map((s) => [s.scope, s.ok])).toEqual([["acme", true]]);
+    expect(f.logs.some((l) => l.includes('"backup-run"'))).toBe(true);
+  });
+
+  it("answers litestream without copying", async () => {
+    const f = fixture({ backup: { kind: "litestream", target: "s3://b/g", prefix: "g", deadman_url: DEADMAN, retention_days: 30, max_plain_bytes: 2 ** 30 } });
+    expect(RunAnswer.parse(await (await f.post("/ops/backup/run", {})).json())).toMatchObject({ ok: true, ran: false, kind: "litestream" });
+  });
+
+  it("answers 409 backup-directory-invalid naming the reason", async () => {
+    const { f, directory } = await backupFixture();
+    chmodSync(directory, 0o755);
+    const response = await f.post("/ops/backup/run", {});
+    expect(response.status).toBe(409);
+    expect(await json(response)).toEqual({ error: "backup-directory-invalid", message: `${directory} has mode 755, not 700 (chmod 700)` });
+  });
+
+  it.each([{ scope: "acme" }, "not json", []])("answers validation-failed for %j", async (body) => {
+    const f = fixture();
+    const response = await f.post("/ops/backup/run", body);
+    expect(response.status).toBe(400);
+    expect((await json(response)).error).toBe("validation-failed");
+  });
+
+  it("needs the ops token", async () => {
+    const f = fixture();
+    expect((await f.post("/ops/backup/run", {}, null)).status).toBe(401);
+    expect((await f.get("/ops/status", "wrong")).status).toBe(401);
+    expect((await f.get("/ops/grants", null)).status).toBe(401);
+  });
+});
+
+describe("one lock for run, probe and verify", () => {
+  it("answers 409 backup-running while a job runs and shows it in the status", async () => {
+    const answer: RunAnswer = { ok: true, kind: "litestream", ran: false, started_at: "2026-11-05T12:00:00.000Z", finished_at: "2026-11-05T12:00:00.000Z", ops: null, scopes: [] };
+    const gate = held(answer);
+    const f = fixture({ run: gate.job });
+    await f.post("/ops/scopes", { name: "acme" });
+    const first = f.post("/ops/backup/run", {});
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const [path, body] of [["/ops/backup/run", {}], ["/ops/backup/probe", {}], ["/ops/backup/verify", {}]] as const) {
+      const response = await f.post(path, body);
+      expect(response.status).toBe(409);
+      expect(await json(response)).toEqual({ error: "backup-running", running: "run" });
+    }
+    expect(OpsStatus.parse(await (await f.get("/ops/status")).json()).backup.running).toBe("run");
+    gate.release();
+    expect((await first).status).toBe(200);
+    expect(OpsStatus.parse(await (await f.get("/ops/status")).json()).backup.running).toBeNull();
+    expect((await f.post("/ops/backup/verify", {})).status).toBe(200);
+  });
+
+  it("releases the lock after a refusal and after an internal error", async () => {
+    let calls = 0;
+    const f = fixture({
+      run: () => {
+        calls += 1;
+        return calls === 1 ? Promise.reject(new BackupRefused("backup-directory-invalid", "x")) : Promise.reject(new Error("boom"));
+      },
+    });
+    expect((await f.post("/ops/backup/run", {})).status).toBe(409);
+    expect((await f.post("/ops/backup/run", {})).status).toBe(500);
+    expect((await json(await f.post("/ops/backup/run", {}))).error).toBe("internal");
+  });
+});
+
+describe("POST /ops/backup/probe", () => {
+  it("probes every created scope after a run and writes the export", async () => {
+    const exportDir = realpathSync(tempDir("groundnote-export-"));
+    const { f } = await backupFixture({ export_directory: exportDir });
+    await f.post("/ops/backup/run", {});
+    const response = await f.post("/ops/backup/probe", {});
+    expect(response.status).toBe(200);
+    const answer = ProbeAnswer.parse(await response.json());
+    expect(answer.ok).toBe(true);
+    expect(answer.scopes.map((s) => s.scope)).toEqual(["acme"]);
+    expect(answer.scopes[0]?.export?.file.startsWith(join(exportDir, "acme"))).toBe(true);
+  });
+
+  it("names a restore that is refused as a 409, not a 500", async () => {
+    const f = fixture({ probe: () => Promise.reject(new RestoreRefused("target-in-backup-dir", "x")) });
+    const response = await f.post("/ops/backup/probe", {});
+    expect(response.status).toBe(409);
+    expect(await json(response)).toEqual({ error: "target-in-backup-dir", message: "x" });
+    expect((await json(await f.get("/ops/status"))).backup).toMatchObject({ running: null });
+  });
+
+  it("answers scope-unknown, validation-failed and export-directory-invalid", async () => {
+    const { f } = await backupFixture({ export_directory: "/nonexistent-groundnote-export" });
+    expect(await json(await f.post("/ops/backup/probe", { scope: "beta" }))).toEqual({ error: "scope-unknown" });
+    expect((await json(await f.post("/ops/backup/probe", { scope: "Not A Scope" }))).error).toBe("validation-failed");
+    expect((await json(await f.post("/ops/backup/probe", { scopes: ["acme"] }))).error).toBe("validation-failed");
+    const response = await f.post("/ops/backup/probe", { scope: "acme" });
+    expect(response.status).toBe(409);
+    expect(await json(response)).toEqual({ error: "export-directory-invalid", message: "/nonexistent-groundnote-export does not exist" });
+  });
+});
+
+describe("GET /ops/status", () => {
+  it("reports the service facts, the backup state and every configured scope in config order", async () => {
+    const { f, directory } = await backupFixture();
+    const before = OpsStatus.parse(await (await f.get("/ops/status")).json());
+    expect(before).toMatchObject({
+      service: "groundnote",
+      instance: "example",
+      version: "0.0.0-test",
+      started_at: "2026-11-05T11:00:00.000Z",
+      now: "2026-11-05T12:00:00.000Z",
+      data_dir: f.stores.dataDir,
+      backup: { kind: "copy", directory, export_directory: null, running: null, ops_backup_at: null, last_run: null, last_probe: null },
+    });
+    expect(before.scopes.map((s) => [s.scope, s.created, s.locked, s.version_count])).toEqual([["acme", true, false, 5], ["beta", false, false, null]]);
+    expect(before.usage).toEqual({ reranker_month_usd: 0, reranker_month_usd_by_grant: [] });
+    recordUsage(f.stores.ops, { now: FIXTURE_NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 2, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    const november = spentThisMonthUsd(f.stores.ops, FIXTURE_NOW, "Europe/Berlin");
+    expect(november).toBeGreaterThan(0);
+    // 2026-10-31T22:30Z is 23:30 CET, still October in the instance zone: not this month's spending
+    recordUsage(f.stores.ops, { now: new Date("2026-10-31T22:30:00.000Z"), zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    expect(OpsStatus.parse(await (await f.get("/ops/status")).json()).usage).toEqual({ reranker_month_usd: november, reranker_month_usd_by_grant: [{ grant_id: "service:1", usd: november }] });
+
+    await f.post("/ops/backup/run", {});
+    await f.post("/ops/backup/probe", {});
+    const after = OpsStatus.parse(await (await f.get("/ops/status")).json());
+    expect(after.backup).toMatchObject({
+      ops_backup_at: "2026-11-05T12:00:00.000Z",
+      last_run: { seq: 1, kind: "run", ok: true },
+      last_probe: { seq: 2, kind: "probe", ok: true },
+    });
+    expect(after.scopes[0]).toMatchObject({
+      scope: "acme", last_backup_at: "2026-11-05T12:00:00.000Z", probed_at: "2026-11-05T12:00:00.000Z", probe_ok: true,
+      verified_at: null, verify_ok: null, exported_at: null, export_sha256: null,
+    });
+  });
+
+  it("reports a locked scope with its reason", async () => {
+    const { f } = await backupFixture();
+    f.stores.scopes.close();
+    f.stores.ops.raiseVersionCount("acme", 99);
+    const status = OpsStatus.parse(await (await f.get("/ops/status")).json());
+    expect(status.scopes[0]).toMatchObject({ scope: "acme", created: true, locked: true, lock_reason: "versions-missing", version_count: 99 });
+  });
+
+  it("reports backup.directory and export_directory resolved like data_dir", async () => {
+    const { stores } = richScope();
+    const real = realpathSync(tempDir("groundnote-copy-"));
+    const link = join(tempDir("groundnote-link-"), "copies");
+    symlinkSync(real, link);
+    const missingExport = join(real, "exports", "..", "not-yet");
+    const f = fixture({ stores, backup: { kind: "copy", directory: link, deadman_url: DEADMAN, retention_days: 30, max_plain_bytes: 2 ** 30, export_directory: missingExport } });
+    const status = OpsStatus.parse(await (await f.get("/ops/status")).json());
+    expect(status.backup).toMatchObject({ directory: real, export_directory: join(real, "not-yet") });
+  });
+});
+
+describe("GET /ops/grants", () => {
+  async function withGrants(): Promise<{ f: OpsFixture; token: string }> {
+    const f = fixture();
+    await f.post("/ops/scopes", { name: "acme" });
+    await f.post("/ops/scopes", { name: "beta" });
+    await f.post("/ops/grants", { kind: "person", email: "P@example.org", scopes: ["acme"], rights: ["read", "decide"] });
+    const created = await json(await f.post("/ops/grants", { kind: "service", auth: "bearer", scopes: ["acme", "beta"], rights: ["read"], label: "feeder" }));
+    await f.post("/ops/grants", { kind: "service", auth: "access-service", common_name: "cn.example", scopes: ["beta"], rights: ["propose"] });
+    await f.post("/ops/grants/person:1/disable");
+    return { f, token: String(created.token) };
+  }
+
+  it("lists active grants in seq order; a bearer grant shows only a fingerprint", async () => {
+    const { f, token } = await withGrants();
+    const response = await f.get("/ops/grants");
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    const hash = createHash("sha256").update(token).digest("hex");
+    expect(text).not.toContain(token);
+    expect(text).not.toContain(hash);
+    const { grants } = GrantList.parse(JSON.parse(text));
+    expect(grants).toEqual([
+      {
+        id: "service:2", kind: "service", auth: "bearer", identity: null, fingerprint: `sha256:${hash.slice(0, 12)}`,
+        scopes: ["acme", "beta"], rights: ["read"], label: "feeder", active: true, created_at: "2026-11-05T12:00:00.000Z", disabled_at: null,
+      },
+      expect.objectContaining({ id: "service:3", auth: "access-service", identity: "cn.example", fingerprint: null }),
+    ]);
+  });
+
+  it("includes disabled grants with all=true and filters by scope", async () => {
+    const { f } = await withGrants();
+    const ids = async (query: string): Promise<string[]> =>
+      GrantList.parse(await (await f.get(`/ops/grants${query}`)).json()).grants.map((g) => g.id);
+    expect(await ids("?all=true")).toEqual(["person:1", "service:2", "service:3"]);
+    expect(await ids("?scope=acme&all=true")).toEqual(["person:1", "service:2"]);
+    expect(await ids("?scope=beta")).toEqual(["service:2", "service:3"]);
+    expect(await ids("?all=false&scope=acme")).toEqual(["service:2"]);
+    const person = GrantList.parse(await (await f.get("/ops/grants?all=true")).json()).grants[0];
+    expect(person).toMatchObject({ identity: "p@example.org", fingerprint: null, active: false, disabled_at: "2026-11-05T12:00:00.000Z" });
+  });
+
+  it.each(["?all=yes", "?scope=Not", "?limit=3"])("answers validation-failed for %s", async (query) => {
+    const f = fixture();
+    const response = await f.get(`/ops/grants${query}`);
+    expect(response.status).toBe(400);
+    expect((await json(response)).error).toBe("validation-failed");
+  });
+});

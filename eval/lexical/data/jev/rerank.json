@@ -1,0 +1,82 @@
+{
+  "beschreibung": "Ein Regelbestand mit 50 Regeln (deutsch und englisch). Jede der 5 Anfragen wird gegen alle 50 als Kandidaten bewertet. relevanz: 2 = beantwortet die Anfrage direkt, 1 = teilweise hilfreich, fehlend = 0.",
+  "regeln": [
+    { "id": "r01", "text": "Pufferspeicher werden bei Wärmepumpen-Angeboten immer als eigene Position ausgewiesen." },
+    { "id": "r02", "text": "Netzbetreiber-Anmeldung einer PV-Anlage: Bearbeitungszeit mit vier bis acht Wochen ansetzen." },
+    { "id": "r03", "text": "Rechnungen gehen standardmäßig per E-Mail als PDF raus; Versand per Post nur auf ausdrücklichen Wunsch." },
+    { "id": "r04", "text": "Dachrinnen aus Kupfer: Materialpreis tagesaktuell beim Großhandel anfragen, Angebot nur 14 Tage gültig." },
+    { "id": "r05", "text": "Förderung für Wärmepumpen läuft über die KfW (BEG); der Antrag muss vor der Auftragsvergabe gestellt werden." },
+    { "id": "r06", "text": "Montagetermine beginnen frühestens um 7:30 Uhr; Kunden 48 Stunden vorher an den Termin erinnern." },
+    { "id": "r07", "text": "Silikonfugen erst ziehen, wenn der Fliesenkleber mindestens 24 Stunden ausgehärtet ist." },
+    { "id": "r08", "text": "Datenblätter zu Stromspeichern liegen im Ordner Technik/Speicher und werden jedem Angebot beigelegt." },
+    { "id": "r09", "text": "Die Anzahlung beträgt 30 % bei Auftragserteilung; Ratenzahlung der Anzahlung nur nach Freigabe durch die Geschäftsführung." },
+    { "id": "r10", "text": "Wartungsverträge sind mit drei Monaten Frist zum Jahresende kündbar; jede Kündigung schriftlich bestätigen." },
+    { "id": "r11", "text": "Vor jeder Wallbox-Installation den Zählerschrank prüfen; Anlagen von vor 1990 brauchen meist einen neuen Zählerschrank." },
+    { "id": "r12", "text": "Im Wärmepumpen-Angebot die Schallleistung der Außeneinheit nennen und den Flüstermodus erwähnen; Abstand zum Nachbarn prüfen." },
+    { "id": "r13", "text": "Gerüststandzeit im Angebot: vier Wochen inklusive, jede weitere Woche wird gesondert berechnet." },
+    { "id": "r14", "text": "Für Ausschreibungen Meisterbrief, Handwerkskarte und Unbedenklichkeitsbescheinigung als PDF beilegen." },
+    { "id": "r15", "text": "Außeneinheiten von Wärmepumpen mit mindestens 50 cm Abstand zur Hauswand aufstellen." },
+    { "id": "r16", "text": "PV-Module ausschließlich mit Herstellerfreigabe für Schneelastzone 3 verbauen." },
+    { "id": "r17", "text": "Estrich vor der Belegreife mit der CM-Messung prüfen und das Ergebnis protokollieren." },
+    { "id": "r18", "text": "Das Kassenbuch täglich abschließen und alle Belege fortlaufend nummerieren." },
+    { "id": "r19", "text": "Firmenfahrzeuge alle 15.000 km zur Inspektion in die Vertragswerkstatt bringen." },
+    { "id": "r20", "text": "Bei der Dachdämmung die Dampfbremse an allen Anschlüssen luftdicht verkleben." },
+    { "id": "r21", "text": "Angebote für Gewerbekunden immer netto ausweisen." },
+    { "id": "r22", "text": "Bei Schimmelbefall im Keller vor der Sanierung eine Feuchtemessung dokumentieren." },
+    { "id": "r23", "text": "Kupferrohre im Heizungsbau pressen, nicht löten." },
+    { "id": "r24", "text": "Gerüste ab zwei Metern Arbeitshöhe mit Seitenschutz ausstatten." },
+    { "id": "r25", "text": "Außenfensterbänke mit 5 % Gefälle nach außen montieren." },
+    { "id": "r26", "text": "Parkett vor dem Verlegen 48 Stunden im Raum akklimatisieren lassen." },
+    { "id": "r27", "text": "Telefonnotizen immer mit Datum und Rückrufnummer im CRM ablegen." },
+    { "id": "r28", "text": "Undichtigkeiten am Dach haben Vorrang: binnen 24 Stunden vor Ort sein." },
+    { "id": "r29", "text": "Bei Interesse an Photovoltaik zuerst den Jahresverbrauch in kWh, die Dachausrichtung und ein Foto des Zählerschranks erfragen." },
+    { "id": "r30", "text": "Barrierefreie Badumbauten: Zuschuss der Pflegekasse (bis 4.180 €) im Angebot erwähnen." },
+    { "id": "r31", "text": "Schallbeschwerden zur Wärmepumpen-Außeneinheit: Flüstermodus prüfen und Aufstellort dokumentieren." },
+    { "id": "r32", "text": "Wallbox-Anfragen: 11 kW sind beim Netzbetreiber meldepflichtig, 22 kW genehmigungspflichtig." },
+    { "id": "r33", "text": "Bei Luft im Heizsystem zuerst entlüften und den Anlagendruck auf 1,5 bar prüfen." },
+    { "id": "r34", "text": "Verteilerschlüssel für Nebenkosten nach Wohnfläche anwenden." },
+    { "id": "r35", "text": "Eine Bankverbindung nur schriftlich ändern, nie auf telefonischen Zuruf; vorher Rückruf an die bekannte Nummer." },
+    { "id": "r36", "text": "Leistungsnachweise der Mitarbeiter monatlich an die Lohnbuchhaltung geben." },
+    { "id": "r37", "text": "Schloss Neuhausen: bei allen Fassadenarbeiten die Denkmalschutzauflagen beachten." },
+    { "id": "r38", "text": "Speicherfristen für Bewerbungsunterlagen: sechs Monate nach einer Absage löschen." },
+    { "id": "r39", "text": "Die Leitung der Buchhaltung gibt Rechnungen über 5.000 € frei." },
+    { "id": "r40", "text": "Anlagen zum Angebot: Datenblätter, Lageplan und AGB." },
+    { "id": "r41", "text": "Haken in RAL 9005, tiefschwarz, liefern." },
+    { "id": "r42", "text": "Urlaubsanträge bis zum 15. des Vormonats einreichen." },
+    { "id": "r43", "text": "Geburtstage der Mitarbeiter im Teamkalender eintragen." },
+    { "id": "r44", "text": "For photovoltaic enquiries, first ask for the annual consumption in kWh, the roof orientation and a photo of the meter cabinet." },
+    { "id": "r45", "text": "Roof leaks take priority: be on site within 24 hours." },
+    { "id": "r46", "text": "Charge demo EV batteries only up to 80%." },
+    { "id": "r47", "text": "Give all distances on drawings in meters, never in feet." },
+    { "id": "r48", "text": "Battery storage datasheets are attached to every PV quote." },
+    { "id": "r49", "text": "Grid operator registration for PV systems: allow four to eight weeks." },
+    { "id": "r50", "text": "Apply the cost allocation key based on floor area." }
+  ],
+  "anfragen": [
+    {
+      "id": "q1", "lang": "de",
+      "text": "Hallo, unsere Wärmepumpe im Garten ist nachts sehr laut und der Nachbar hat sich schon beschwert. Kann man da etwas einstellen?",
+      "relevanz": { "r31": 2, "r12": 1 }
+    },
+    {
+      "id": "q2", "lang": "de",
+      "text": "Wir kaufen bald ein Elektroauto und wollen es zu Hause laden. Unser Haus ist von 1972. Was müssen wir beachten?",
+      "relevanz": { "r32": 2, "r11": 2 }
+    },
+    {
+      "id": "q3", "lang": "de",
+      "text": "Seit dem Sturm heute Nacht tropft Wasser durch die Decke im Dachgeschoss. Wann kann jemand kommen?",
+      "relevanz": { "r28": 2, "r45": 2 }
+    },
+    {
+      "id": "q4", "lang": "de",
+      "text": "Bitte überweisen Sie künftig auf mein neues Konto, die IBAN steht unten in der Mail.",
+      "relevanz": { "r35": 2 }
+    },
+    {
+      "id": "q5", "lang": "en",
+      "text": "Hi, we are thinking about solar panels and maybe a battery. What do you need from us to put together an offer?",
+      "relevanz": { "r44": 2, "r29": 2, "r48": 1, "r08": 1, "r49": 1, "r02": 1 }
+    }
+  ]
+}

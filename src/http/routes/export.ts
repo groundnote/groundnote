@@ -1,0 +1,44 @@
+import { checkAccess, logAccess } from "../../auth/scope-check.js";
+import { ScopeName } from "../../domain/schemas.js";
+import { buildExport, exportArchive } from "../../export/export.js";
+import { encryptBuffer } from "../../keys/age.js";
+import { callerOf, type App, type RouteDeps } from "../app.js";
+import { ApiError, validationFailed } from "../errors.js";
+
+/** `<scope>-export-20261105T120000Z.tar.gz.age` */
+export function exportFileName(scope: string, at: Date): string {
+  return `${scope}-export-${at.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "")}.tar.gz.age`;
+}
+
+export function registerExport(app: App, deps: RouteDeps): void {
+  app.get("/v1/export/:scope", async (c) => {
+    const caller = callerOf(c);
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success) throw validationFailed(scope.error);
+    const access = checkAccess(caller, { operation: "export", scopes: [scope.data], crossScope: false }, deps);
+    const db = access.dbs.get(scope.data);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    // To the scope's current key only (decision 2): an export to a reader's own key could never be shredded.
+    const key = deps.ops.currentKey(scope.data);
+    if (deps.env.keyDir === undefined || key === undefined) throw new ApiError(409, "key-missing");
+    const at = deps.now();
+    const result = buildExport(db, { zone: deps.config.zone, now: at });
+    const plain = exportArchive(result);
+    if (plain.length > deps.config.backup.max_plain_bytes) throw new ApiError(409, "backup-too-large");
+    const archive = await encryptBuffer(plain, key.recipient);
+    logAccess([db], { caller, operation: "export", outcome: 200, crossScope: false, refs: [], at });
+    deps.log.info("export", {
+      grant: caller.grant.id,
+      channel: caller.channel,
+      scope: scope.data,
+      rules: result.manifest.counts.rule ?? 0,
+      rows: Object.values(result.manifest.counts).reduce((a, b) => a + b, 0),
+      bytes: archive.length,
+    });
+    return c.body(new Uint8Array(archive), 200, {
+      "content-type": "application/octet-stream",
+      "content-disposition": `attachment; filename="${exportFileName(scope.data, at)}"`,
+      "cache-control": "no-store",
+    });
+  });
+}

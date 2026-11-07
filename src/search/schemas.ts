@@ -1,0 +1,256 @@
+import { z } from "zod";
+import { Day, Instant, Redacted, type RedactedAs, Relation, RelationKind, RuleId, RuleRef, ScopeName } from "../domain/schemas.js";
+import { scopeOfEntityId } from "../graph/ids.js";
+import { EntityId } from "../graph/schemas.js";
+
+/* Search request/response schemas of section 6.5; the shared schemas of 6.1 come from `domain/schemas.ts`. */
+
+const SEARCH_FIELDS = {
+  scopes: z.array(ScopeName).min(1).max(20),
+  cross_scope: z.boolean().default(false),
+  text: z.string().min(1).max(20_000).optional(),
+  terms: z.array(z.string().min(1).max(100)).max(20).optional(),
+  relation: z.object({ kind: RelationKind, name: z.string().min(1) }).strict().optional(),
+  as_of: Day.nullable().default(null),
+  include_proposals: z.boolean().default(false),
+  limit: z.number().int().min(1).max(50).default(10),
+  /** `message` takes `search.reranker.threshold_proactive`. */
+  purpose: z.enum(["lookup", "message"]).default("lookup").describe("message when you search for an incoming message, which keeps fewer weak hits"),
+  /** Heads with a counted link to this entity or one of its ancestors (docs/graph.md §11, G8). */
+  entity: EntityId.optional().describe("entity/<id> or the bare id"),
+};
+
+interface SearchChecked {
+  scopes: string[];
+  text?: string | undefined;
+  terms?: string[] | undefined;
+  entity?: string | undefined;
+}
+
+function withSearchChecks<T extends z.ZodType<SearchChecked>>(schema: T): T {
+  return schema
+    .refine((r) => r.text !== undefined || (r.terms?.length ?? 0) > 0, {
+      message: "text or terms is required",
+    })
+    .refine((r) => r.entity === undefined || (new Set(r.scopes).size === 1 && scopeOfEntityId(r.entity) === r.scopes[0]), {
+      message: "entity needs exactly one scope, the entity's own",
+      path: ["entity"],
+    });
+}
+
+export const SearchRequest = withSearchChecks(z.object(SEARCH_FIELDS).strict());
+export type SearchRequest = z.infer<typeof SearchRequest>;
+
+/** `compact` (default) or the full `SearchResponse`; only the MCP tool takes it (section 9). */
+export const SearchDetail = z.enum(["compact", "full"]);
+export const SearchToolRequest = withSearchChecks(
+  z.object({ ...SEARCH_FIELDS, detail: SearchDetail.default("compact") }).strict(),
+);
+export type SearchToolRequest = z.infer<typeof SearchToolRequest>;
+
+export const StageState = z.object({
+  state: z.enum(["ran", "off", "failed", "budget", "not-allowed", "skipped"]),
+  duration_ms: z.number().int().nullable(),
+  reason: z.string().nullable(),
+});
+export type StageState = z.infer<typeof StageState>;
+
+export const EntryKind = z.enum(["rule", "note", "meeting", "mail", "chat", "attachment", "entity"]);
+/** An entry without link marks: the head's base and the provenance thread (section 6.5). */
+export const EntryBase = z.object({
+  ref: z.string(),
+  kind: EntryKind,
+  date: Instant,
+  title: z.string(),
+  excerpt: z.string().nullable(),
+  link: z.string().nullable(),
+});
+export type EntryBase = z.infer<typeof EntryBase>;
+/** Who adopted a rule version (docs/approval-modes.md §9); `null` for proposals and non-rule entries. */
+export const Adoption = z.object({
+  kind: z.enum(["person", "auto"]),
+  at: Instant,
+  source: z.string(),
+  marking: z.string().nullable(),
+});
+export type Adoption = z.infer<typeof Adoption>;
+
+/** A group entry; `origin` is that of the link it hangs on, `proposed` = proposed and not yet confirmed (G5). */
+export const Entry = EntryBase.extend({
+  origin: z.enum(["deterministic", "proposed", "human"]),
+  proposed: z.boolean(),
+  /** The link was adopted by the approval mode, no person looked at it; absent otherwise. */
+  auto_adopted: z.literal(true).optional(),
+  adoption: Adoption.nullable(),
+});
+export type Entry = z.infer<typeof Entry>;
+
+const PathItem = z.object({ ref: z.string(), name: z.string(), type: z.string() });
+/** An entity linked to the head rule with its path, root first (docs/graph.md §11). */
+export const HeadEntity = PathItem.extend({ path: z.array(z.union([PathItem, Redacted])), proposed: z.boolean(), auto_adopted: z.literal(true).optional() });
+export type HeadEntity = Omit<z.infer<typeof HeadEntity>, "path"> & { path: (z.infer<typeof PathItem> | RedactedAs<"name" | "type">)[] };
+
+export const Head = EntryBase.extend({
+  kind: z.enum(["rule", "note"]),
+  scope: ScopeName,
+  status: z.enum(["confirmed", "proposed", "superseded"]),
+  unconfirmed: z.boolean(),
+  adoption: Adoption.nullable(),
+  valid_from: Day,
+  valid_until: Day.nullable(),
+  expires_on: Day.nullable(),
+  superseded_by: RuleId.nullable(),
+  last_reviewed_at: Instant,
+  age_days: z.number().int(),
+  recheck: z.literal("still valid?").nullable(),
+  source: z.object({
+    kind: z.enum(["jamie", "mail", "chat", "manual"]),
+    id: z.string(),
+    quote: z.string(),
+    timestamp: z.string().nullable(),
+    link: z.string().nullable(),
+    /** The source has a tombstone: `quote` is the marker, the statement stays (docs/redaction.md 5.6). */
+    redacted: Redacted.shape.redacted.optional(),
+  }),
+  speaker: z.string().nullable(),
+  relations: z.array(Relation),
+  rank: z.object({
+    a: z.number().nullable(),
+    b: z.number().nullable(),
+    rrf: z.number().nullable(),
+    reranker: z.number().min(0).max(1).nullable(),
+  }),
+  found_via: z.array(z.string()),
+  /** Share of the query's term weight (IDF) the head matches (section 7.6a); null for a read. */
+  coverage: z.number().min(0).max(1).nullable(),
+  /** How many query terms the head matches (any variant); null for a read. */
+  matched_terms: z.number().int().min(0).nullable(),
+  entities: z.array(HeadEntity).max(10),
+});
+export type Head = Omit<z.infer<typeof Head>, "entities"> & { entities: HeadEntity[] };
+
+export const GroupKind = z.enum([
+  "source",
+  "thread",
+  "attachment",
+  "entity",
+  "predecessor",
+  "successor",
+  "contradicts",
+  "same-relation",
+]);
+export const Group = z.object({
+  kind: GroupKind,
+  count: z.number().int(),
+  /** A redacted entry counts, without title or excerpt (docs/redaction.md 5.6). */
+  entries: z.array(z.union([Entry, Redacted])).max(5),
+  more: z.number().int(),
+});
+/** `Redacted` beside `Entry`: the keys it lacks read as absent. */
+export type RedactedEntry = RedactedAs<Exclude<keyof Entry, "ref">>;
+export type Group = Omit<z.infer<typeof Group>, "entries"> & { entries: (Entry | RedactedEntry)[] };
+
+export const Bundle = z.object({ head: Head, groups: z.array(Group), line: z.string() });
+export interface Bundle {
+  head: Head;
+  groups: Group[];
+  line: string;
+}
+
+/**
+ * Why a response carries no bundle (section 7.6a); null when it carries at least one.
+ * `below-min-coverage` only occurs with `search.min_coverage` > 0; `below-reranker-threshold` only
+ * when stage c ran and no head reached its reranker threshold (docs/search/stages-b-c.md §14.2).
+ */
+export const Abstained = z.object({
+  reason: z.enum(["below-min-coverage", "below-reranker-threshold", "no-candidate"]),
+  best_coverage: z.number().min(0).max(1).nullable(),
+  min_coverage: z.number().min(0).max(1),
+});
+export type Abstained = z.infer<typeof Abstained>;
+
+export const SearchResponse = z.object({
+  search_id: z.uuid(),
+  scopes: z.array(ScopeName),
+  stages: z.object({ a: StageState, b: StageState, c: StageState }),
+  query: z.object({
+    terms: z.array(z.string()),
+    variants: z.record(z.string(), z.array(z.string())),
+  }),
+  bundles: z.array(Bundle),
+  abstained: Abstained.nullable(),
+});
+export type SearchResponse = Omit<z.infer<typeof SearchResponse>, "bundles"> & { bundles: Bundle[] };
+
+/** A group of a compact bundle: its count and the refs of its newest entries (section 9, compact). */
+export const CompactGroup = z.object({
+  kind: GroupKind,
+  count: z.number().int(),
+  refs: z.array(z.string()).max(5),
+  /** The refs among `refs` whose link is proposed and not yet confirmed (G5); absent when none is. */
+  proposed_refs: z.array(z.string()).min(1).max(5).optional(),
+  /** The refs among `refs` whose link the approval mode adopted; absent when none is. */
+  auto_adopted_refs: z.array(z.string()).min(1).max(5).optional(),
+});
+export type CompactGroup = z.infer<typeof CompactGroup>;
+
+export const CompactHead = z.object({
+  ref: z.string(),
+  kind: z.enum(["rule", "note"]),
+  status: Head.shape.status,
+  /** Who adopted the version (docs/approval-modes.md §9, D89): the marking survives the compact form. */
+  adoption: Head.shape.adoption,
+  scope: ScopeName,
+  title: z.string(),
+  quote: z.string(),
+  date: Instant,
+  valid_from: Day,
+  valid_until: Day.nullable(),
+  expires_on: Day.nullable(),
+  recheck: Head.shape.recheck,
+  source: Head.shape.source.omit({ quote: true }),
+  coverage: Head.shape.coverage,
+});
+export type CompactHead = z.infer<typeof CompactHead>;
+
+export const CompactBundle = z.object({ head: CompactHead, groups: z.array(CompactGroup), line: z.string() });
+export type CompactBundle = z.infer<typeof CompactBundle>;
+
+/** A group entry listed once per response, however many bundles name it. */
+export const RelatedEntry = EntryBase.pick({ ref: true, kind: true, date: true, title: true });
+export type RelatedEntry = z.infer<typeof RelatedEntry>;
+
+/**
+ * The MCP default (section 9): no `source` group (it is `head.source`), group entries by ref and
+ * each once in `related`, query terms without variants, at most `SEARCH_COMPACT_MAX_CHARS`.
+ */
+export const CompactSearchResponse = SearchResponse.omit({ bundles: true, query: true }).extend({
+  query: SearchResponse.shape.query.pick({ terms: true }),
+  bundles: z.array(CompactBundle),
+  related: z.array(RelatedEntry),
+  /**
+   * What the size cap left out: whole bundles from the end, then group refs of the first bundle,
+   * then the end of its quote (cut with an ellipsis); null when nothing was.
+   */
+  truncated: z
+    .object({
+      omitted: z.number().int().min(0),
+      omitted_refs: z.number().int().min(1).optional(),
+      quote_cut: z.literal(true).optional(),
+    })
+    .nullable(),
+});
+export type CompactSearchResponse = z.infer<typeof CompactSearchResponse>;
+
+export const FeedbackRequest = z
+  .object({
+    bundles: z
+      .array(z.object({ ref: RuleRef, verdict: z.enum(["relevant", "irrelevant"]) }).strict())
+      .max(50),
+    missing: z.array(RuleRef).max(50),
+  })
+  .strict()
+  .refine((f) => f.bundles.length + f.missing.length > 0, {
+    message: "bundles or missing must not be empty",
+  });
+export type FeedbackRequest = z.infer<typeof FeedbackRequest>;

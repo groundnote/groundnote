@@ -1,0 +1,38 @@
+# Litestream configuration for Groundnote (Litestream >= 0.5).
+# Credentials are read only from the environment, never written into this file.
+# Docs: https://litestream.io/reference/config/ (retrieved 2026-11-05)
+#
+# Required environment variables:
+#   LITESTREAM_ACCESS_KEY_ID      object-storage access key (read/write for this bucket only)
+#   LITESTREAM_SECRET_ACCESS_KEY  object-storage secret key
+#   BACKUP_BUCKET                 bucket name
+#   BACKUP_ENDPOINT               S3 endpoint, e.g. <account-id>.r2.cloudflarestorage.com
+#                                 (EU jurisdiction: <account-id>.eu.r2.cloudflarestorage.com)
+#   BACKUP_PREFIX                 key prefix for this instance, e.g. groundnote-prod
+
+snapshot:
+  interval: 1h      # full snapshot every hour: shorter restores (default 24h)
+  retention: 168h   # keep one week of snapshots
+
+dbs:
+  # One file per scope. With "watch" Litestream picks up scopes that are
+  # created after start. Each file gets its own prefix automatically:
+  # s3://<bucket>/<prefix>/scopes/<scope>.sqlite/
+  - dir: /data/scopes
+    pattern: "*.sqlite"
+    watch: true
+    replica:
+      type: s3
+      bucket: ${BACKUP_BUCKET}
+      path: ${BACKUP_PREFIX}/scopes
+      endpoint: ${BACKUP_ENDPOINT}
+      region: auto
+
+  # Operations database (grants, search log, scope version counters).
+  - path: /data/ops.sqlite
+    replica:
+      type: s3
+      bucket: ${BACKUP_BUCKET}
+      path: ${BACKUP_PREFIX}/ops
+      endpoint: ${BACKUP_ENDPOINT}
+      region: auto

@@ -1,0 +1,404 @@
+import { z } from "zod";
+import { effectivePolicy, type ApprovalConfig, type MandatoryException } from "../../config/approval.js";
+import type { Db } from "../../db/connection.js";
+import { reindexRule } from "../../db/fts.js";
+import { adoptionOf } from "../../domain/adoption.js";
+import { ruleRef } from "../../domain/ids.js";
+import type { ProposalRequest } from "../../domain/proposal-schemas.js";
+import type { ProposeContext } from "../../domain/proposals.js";
+import { jamieWindows, quoteInWindow, quoteSearch, quoteSpan, type JamieWindow } from "../../domain/quote-check.js";
+import { Relation } from "../../domain/schemas.js";
+import { hasTombstone, readSourceVersion, type VersionSegment } from "../../domain/source-read.js";
+import type { SourceChange, SourceRequest } from "../../domain/source-schemas.js";
+import { recordSourceEvent, storeSource, type StoreSourceResult } from "../../domain/sources.js";
+import { relinkSpeaker, type RelinkedLink } from "../../graph/links.js";
+import type { Logger } from "../../log.js";
+import { detectInjectionSignals } from "../../security/injection-signals.js";
+import { adopt } from "./adopt.js";
+import { classify, classifyAfterSourceChange, SourceReads, storedSender, type Classification } from "./classify.js";
+import { insertClassification, resolveWithLimit } from "./intake.js";
+import { resolve, type Resolution } from "./resolve.js";
+import { RULESET } from "./ruleset.js";
+import { findSecrets } from "./secrets.js";
+
+/**
+ * What a new source version does to the rules resting on it (docs/feeders.md §13): deterministic by
+ * the kind of change, the third entrance of the policy. The only writer of the `feeder-refresh@`
+ * versions, so the transition `confirmed → proposed` happens only here.
+ */
+
+export interface RefreshContext {
+  /** The caller's grant id, or `feeder:<id>` for a feeder. */
+  feeder: string;
+  now: Date;
+  search: ProposeContext["search"];
+  approval: ApprovalConfig | undefined;
+  /** Process log: codes and ids only. */
+  log: Logger;
+  /** See `storeSource`: a changed repeat is a conflict, so no refresh can follow. */
+  refuseNewVersion?: boolean;
+}
+
+export type RefreshAction = "none" | "terminal" | "speaker-updated" | "moved-to-review" | "reclassified" | "adopted" | "quote-lost" | "speaker-suspect";
+
+/** One entry per written version, or per rule without a write. */
+export interface RefreshedRule {
+  ref: string;
+  action: RefreshAction;
+  links?: RelinkedLink[];
+}
+
+export interface SourceRefresh {
+  source: string;
+  version_before: number;
+  version_after: number;
+  changes: SourceChange[];
+  rules: RefreshedRule[];
+  /** Whether any `rule_version` row was written, so the caller records the write. */
+  wroteVersions: boolean;
+}
+
+export type StoreAndRefreshResult =
+  | (Omit<Extract<StoreSourceResult, { ok: true }>, "newVersion"> & { refresh: SourceRefresh | null })
+  | Extract<StoreSourceResult, { ok: false }>;
+
+type CheckOutcome = "quote-found" | "quote-lost" | "speaker-updated" | "speaker-suspect";
+
+interface RuleRow {
+  rule_id: string;
+  version: number;
+  kind: "rule" | "note";
+  statement: string;
+  source_id: string;
+  quote: string;
+  timestamp_s: number | null;
+  source_link: string | null;
+  said_at: string;
+  speaker: string | null;
+  relations: string;
+  keywords: string;
+  valid_from: string;
+  supersedes: string | null;
+  status: "proposed" | "confirmed" | "superseded" | "rejected";
+}
+
+type Windows = (timestampS: number) => JamieWindow<VersionSegment> | null;
+
+/** One new source version and what every rule step reads of it. */
+interface Refresh {
+  db: Db;
+  scope: string;
+  sourceId: string;
+  kind: "mail" | "jamie" | "chat";
+  version: number;
+  changes: readonly SourceChange[];
+  before: readonly VersionSegment[];
+  after: readonly VersionSegment[];
+  /** Over the stored forms of the new version, read once for all its rules; not for a jamie source. */
+  findQuote: (quote: string) => boolean;
+  reads: SourceReads;
+  /** The bounded windows of either version; a jamie rule reads nothing else of it. */
+  windowsBefore: Windows;
+  windowsAfter: Windows;
+  owner: string;
+  context: RefreshContext;
+}
+
+const CHANGED_BY_PREFIX = "feeder-refresh@";
+
+function writeVersion(run: Refresh, row: RuleRow, fields: { status: "proposed" | "confirmed"; speaker: string | null; reason: string }): RuleRow {
+  const next = row.version + 1;
+  run.db
+    .prepare(
+      `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link,
+         said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason,
+         changed_by, changed_at)
+       SELECT rule_id, ?, kind, statement, source_id, quote, timestamp_s, source_link, said_at, ?, relations,
+         keywords, valid_from, NULL, expires_on, supersedes, NULL, ?, ?, ?, ?
+       FROM rule_version WHERE rule_id = ? AND version = ?`,
+    )
+    .run(next, fields.speaker, fields.status, fields.reason, `${CHANGED_BY_PREFIX}${run.owner}`, run.context.now.toISOString(), row.rule_id, row.version);
+  return { ...row, version: next, status: fields.status, speaker: fields.speaker };
+}
+
+function recordCheck(run: Refresh, row: RuleRow, outcome: CheckOutcome): void {
+  run.db
+    .prepare(
+      `INSERT INTO rule_source_check (rule_id, rule_version, source_id, source_version, outcome, at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(row.rule_id, row.version, row.source_id, run.version, outcome, run.context.now.toISOString());
+}
+
+function requestOf(run: Refresh, row: RuleRow): ProposalRequest {
+  return {
+    scope: run.scope,
+    kind: row.kind,
+    statement: row.statement,
+    source: proposalSource(run.kind, row),
+    said_at: row.said_at,
+    speaker: row.speaker,
+    relations: z.array(Relation).parse(JSON.parse(row.relations)),
+    keywords: z.array(z.string()).parse(JSON.parse(row.keywords)),
+    valid_from: row.valid_from,
+    supersedes: row.supersedes,
+  };
+}
+
+function timestampOf(row: RuleRow): number {
+  if (row.timestamp_s === null) throw new Error(`jamie rule ${row.rule_id} has no timestamp`);
+  return row.timestamp_s;
+}
+
+function proposalSource(kind: Refresh["kind"], row: RuleRow): ProposalRequest["source"] {
+  const common = { id: row.source_id, quote: row.quote, link: row.source_link };
+  if (kind === "jamie") return { kind, ...common, timestamp_s: timestampOf(row) };
+  return { kind, ...common };
+}
+
+/** Step 1: the evidence is exactly the new version, whatever kind of change it is. */
+function quoteInNewVersion(run: Refresh, row: RuleRow): boolean {
+  return run.kind === "jamie" ? quoteInWindow(row.quote, run.windowsAfter(timestampOf(row))) : run.findQuote(row.quote);
+}
+
+/** The classification row of a demotion the steps decided themselves, with the sender of the stored source. */
+function fixedClassification(
+  run: Refresh,
+  row: RuleRow,
+  found: { exceptions: MandatoryException[]; patterns: string[]; detector: string[] },
+): { classification: Classification; resolution: Resolution } {
+  const { approval } = run.context;
+  const classification: Classification = {
+    ruleset: RULESET,
+    classes: [],
+    ...found,
+    ...storedSender(run.db, requestOf(run, row), approval, run.reads),
+    error: null,
+  };
+  return { classification, resolution: resolve(classification, effectivePolicy({ approval }, run.scope), false) };
+}
+
+function demote(run: Refresh, row: RuleRow, reason: string, classification: Classification, resolution: Resolution): RuleRow {
+  const next = writeVersion(run, row, { status: "proposed", speaker: row.speaker, reason });
+  insertClassification(run.db, row.rule_id, next.version, classification, resolution, run.context.now);
+  return next;
+}
+
+/** §13.3: a label the detector or the secret scan hits; its text is never written to the rule. */
+function suspectLabel(label: string | null): { exceptions: MandatoryException[]; patterns: string[]; detector: string[] } | null {
+  if (label === null) return null;
+  const signals = detectInjectionSignals(label);
+  if (signals.length > 0) return { exceptions: ["injection"], patterns: [], detector: [...new Set(signals.map((s) => `${s.id}@speaker`))] };
+  return findSecrets([label]).length > 0 ? { exceptions: ["uncertain"], patterns: ["speaker-suspect"], detector: [] } : null;
+}
+
+/** §13.2: "said by" is the label of the first segment the quote touches, in the same window as the quote check. */
+function labelAtQuote(run: Refresh, row: RuleRow, segments: readonly VersionSegment[], windows: Windows): { label: string | null } | null {
+  const window = run.kind === "jamie" ? (windows(timestampOf(row))?.core ?? []) : segments;
+  const span = quoteSpan(window, row.quote);
+  if (span === null) return null;
+  return { label: window.find((s) => s.n === span.first)?.speaker ?? null };
+}
+
+/** The label a clean or suspect step 2 acts on, or null when step 2 does not apply to this rule. */
+function changedLabel(run: Refresh, row: RuleRow): { label: string | null } | null {
+  if (run.kind === "mail" || !(run.changes.includes("speakers") || run.changes.includes("text"))) return null;
+  const before = labelAtQuote(run, row, run.before, run.windowsBefore);
+  const after = labelAtQuote(run, row, run.after, run.windowsAfter);
+  if (before === null || after === null) return null;
+  return before.label !== after.label && after.label !== row.speaker ? after : null;
+}
+
+function wasEverConfirmed(db: Db, ruleId: string): boolean {
+  return db.prepare("SELECT 1 AS hit FROM rule_version WHERE rule_id = ? AND status = 'confirmed' LIMIT 1").get(ruleId) !== undefined;
+}
+
+function logClassifierError(run: Refresh, classification: Classification): void {
+  if (classification.error !== null) run.context.log.error("classify-error", { name: classification.error });
+}
+
+/** Step 3a: the policy adopted it; a verdict other than `auto` takes it back. Reads no contradiction and no limit. */
+function evaluateAdopted(run: Refresh, row: RuleRow, entries: RefreshedRule[]): RuleRow {
+  const { approval } = run.context;
+  const classification = classifyAfterSourceChange(run.db, requestOf(run, row), approval, run.reads);
+  logClassifierError(run, classification);
+  const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false);
+  if (resolution.outcome === "auto") return row;
+  const next = demote(run, row, "source-refresh:review", classification, resolution);
+  entries.push({ ref: ruleRef(row.rule_id, next.version), action: "moved-to-review" });
+  return next;
+}
+
+/** Step 3b: a proposal never confirmed is classified like a new one, with the real limit. */
+function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolean, entries: RefreshedRule[]): RuleRow {
+  const { approval, now, search, log } = run.context;
+  const request = requestOf(run, row);
+  if (!speakerWritten) {
+    // resolve() never yields auto for mode manual, and nothing else would keep what a scan finds.
+    const policy = effectivePolicy({ approval }, run.scope);
+    if (policy.mode === "manual") return row;
+    // Reads of the scope only add reasons: what stays in review without them is kept without searching the scope for each rule.
+    const cheap = classifyAfterSourceChange(run.db, request, approval, run.reads);
+    logClassifierError(run, cheap);
+    if (resolve(cheap, policy, false).outcome !== "auto") return row;
+  }
+  const classification = classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads });
+  logClassifierError(run, classification);
+  const resolution = resolveWithLimit(run.db, classification, run.scope, {
+    approval,
+    zone: search.zone,
+    now,
+    onLimit: (count) => {
+      log.info("approval-daily-limit", { scope: run.scope, count });
+    },
+  });
+  if (resolution.outcome === "review") {
+    if (speakerWritten) insertClassification(run.db, row.rule_id, row.version, classification, resolution, now);
+    return row;
+  }
+  // resolve() never yields auto for mode manual.
+  if (resolution.mode === "manual") throw new Error("auto outcome without a mode");
+  let proposed = row;
+  if (!speakerWritten) {
+    proposed = writeVersion(run, row, { status: "proposed", speaker: row.speaker, reason: "source-refresh:reclassify" });
+    entries.push({ ref: ruleRef(row.rule_id, proposed.version), action: "reclassified" });
+  }
+  const id = insertClassification(run.db, row.rule_id, proposed.version, classification, resolution, now);
+  const ref = adopt(run.db, row.rule_id, { id, ruleset: classification.ruleset, mode: resolution.mode }, { now, lexical: search.lexical });
+  entries.push({ ref, action: "adopted" });
+  return { ...proposed, version: proposed.version + 1, status: "confirmed" };
+}
+
+/** Step 3c: only a person decides it. A proposed version written by step 2 still gets its row. */
+function keepForPerson(run: Refresh, row: RuleRow, speakerWritten: boolean): void {
+  if (!speakerWritten || row.status !== "proposed") return;
+  const { approval, now } = run.context;
+  const classification: Classification = {
+    ruleset: RULESET,
+    classes: [],
+    exceptions: [],
+    patterns: [],
+    detector: [],
+    ...storedSender(run.db, requestOf(run, row), approval, run.reads),
+    error: null,
+  };
+  const { mode } = effectivePolicy({ approval }, run.scope);
+  insertClassification(run.db, row.rule_id, row.version, classification, { outcome: "review", reasons: ["review"], basis: "source-refresh:person-required", mode }, now);
+}
+
+function isAutoAdopted(run: Refresh, row: RuleRow): boolean {
+  return adoptionOf(run.db, row, run.context.search.zone)?.kind === "auto";
+}
+
+function evaluate(run: Refresh, row: RuleRow, speakerWritten: boolean, entries: RefreshedRule[]): RuleRow {
+  if (row.status === "confirmed" && isAutoAdopted(run, row)) return evaluateAdopted(run, row, entries);
+  if (row.status === "proposed" && !wasEverConfirmed(run.db, row.rule_id)) return evaluateOpenProposal(run, row, speakerWritten, entries);
+  keepForPerson(run, row, speakerWritten);
+  return row;
+}
+
+/** Steps 1 and 2 ended on this rule: a demotion if it counted, the check in any case. */
+function endWith(
+  run: Refresh,
+  row: RuleRow,
+  ending: { reason: string; outcome: "quote-lost" | "speaker-suspect"; found: { exceptions: MandatoryException[]; patterns: string[]; detector: string[] } },
+): RuleRow {
+  let last = row;
+  if (row.status === "confirmed") {
+    const { classification, resolution } = fixedClassification(run, row, ending.found);
+    last = demote(run, row, ending.reason, classification, resolution);
+  }
+  recordCheck(run, last, ending.outcome);
+  return last;
+}
+
+function recordUnresolved(run: Refresh, ruleId: string, links: readonly RelinkedLink[]): void {
+  for (const link of links) {
+    if (link.action !== "unresolved") continue;
+    recordSourceEvent(run.db, { sourceId: run.sourceId, kind: "link-unresolved", actor: run.owner, ref: `rule/${ruleId}`, at: run.context.now });
+  }
+}
+
+function refreshRule(run: Refresh, row: RuleRow): RefreshedRule[] {
+  const entries: RefreshedRule[] = [];
+  // Not only on `text`: a version that changes only the title must neither adopt a rule without its quote nor clear the warning.
+  if (!quoteInNewVersion(run, row)) {
+    const last = endWith(run, row, {
+      reason: "source-refresh:quote-lost",
+      outcome: "quote-lost",
+      found: { exceptions: ["uncertain"], patterns: ["quote-lost"], detector: [] },
+    });
+    return [{ ref: ruleRef(row.rule_id, last.version), action: "quote-lost" }];
+  }
+
+  let current = row;
+  const changed = changedLabel(run, row);
+  if (changed !== null) {
+    const suspect = suspectLabel(changed.label);
+    if (suspect !== null) {
+      const last = endWith(run, row, { reason: "source-refresh:speaker-suspect", outcome: "speaker-suspect", found: suspect });
+      return [{ ref: ruleRef(row.rule_id, last.version), action: "speaker-suspect" }];
+    }
+    current = writeVersion(run, row, { status: row.status === "confirmed" ? "confirmed" : "proposed", speaker: changed.label, reason: "source-refresh:speaker" });
+    const links = relinkSpeaker(
+      { db: run.db, scope: run.scope, now: run.context.now },
+      { ruleId: row.rule_id, from: row.speaker, to: changed.label, evidence: `source/${run.sourceId}@${String(run.version)}`, actor: run.owner },
+    );
+    recordUnresolved(run, row.rule_id, links);
+    entries.push({ ref: ruleRef(row.rule_id, current.version), action: "speaker-updated", ...(links.length === 0 ? {} : { links }) });
+  }
+
+  const speakerWritten = current !== row;
+  const last = evaluate(run, current, speakerWritten, entries);
+  recordCheck(run, last, speakerWritten ? "speaker-updated" : "quote-found");
+  return entries.length === 0 ? [{ ref: ruleRef(row.rule_id, last.version), action: "none" }] : entries;
+}
+
+function isTerminal(db: Db, row: RuleRow): boolean {
+  return row.status === "rejected" || row.status === "superseded" || hasTombstone(db, `rule/${row.rule_id}`);
+}
+
+function refreshRules(db: Db, request: SourceRequest, version: number, changes: SourceChange[], context: RefreshContext): SourceRefresh {
+  const sourceId = request.source.id;
+  const after = readSourceVersion(db, sourceId, version);
+  const before = readSourceVersion(db, sourceId, version - 1);
+  if (after === undefined || before === undefined) throw new Error(`source ${sourceId} lacks version ${String(version)} or its predecessor`);
+  const { kind } = request.source;
+  const owner = db.prepare("SELECT feeder FROM source WHERE id = ?").get(sourceId) as { feeder: string };
+  const windowsAfter = jamieWindows(kind === "jamie" ? after.segments : []);
+  const windowsBefore = jamieWindows(kind === "jamie" ? before.segments : []);
+  const reads = new SourceReads(db, sourceId, kind === "jamie" ? windowsAfter : undefined);
+  const run: Refresh = { db, scope: request.scope, sourceId, kind, version, changes, before: before.segments, after: after.segments, findQuote: quoteSearch(db, sourceId, version), reads, windowsBefore, windowsAfter, owner: owner.feeder, context };
+  const rows = db
+    .prepare("SELECT c.* FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE c.source_id = ? ORDER BY r.seq")
+    .all(sourceId) as RuleRow[];
+  const rules: RefreshedRule[] = [];
+  let written = 0;
+  for (const row of rows) {
+    if (isTerminal(db, row)) {
+      rules.push({ ref: ruleRef(row.rule_id, row.version), action: "terminal" });
+      continue;
+    }
+    const entries = refreshRule(run, row);
+    rules.push(...entries);
+    const newest = db.prepare("SELECT version FROM current_version WHERE rule_id = ?").get(row.rule_id) as { version: number };
+    if (newest.version === row.version) continue;
+    written += 1;
+    reindexRule(db, row.rule_id, context.search.lexical);
+  }
+  context.log.info("source-refresh", { scope: request.scope, version, rules: rows.length, written });
+  return { source: sourceId, version_before: version - 1, version_after: version, changes, rules, wroteVersions: written > 0 };
+}
+
+/**
+ * `storeSource`, then for a new version of an own source §13.1 over every rule resting on it, in one
+ * transaction: the single way a source reaches the store, for the route and for the feeder worker.
+ */
+export function storeAndRefresh(db: Db, request: SourceRequest, context: RefreshContext): StoreAndRefreshResult {
+  return db.transaction((): StoreAndRefreshResult => {
+    const stored = storeSource(db, request, { feeder: context.feeder, now: context.now, ...(context.refuseNewVersion === true ? { refuseNewVersion: true } : {}) });
+    if (!stored.ok) return stored;
+    const { newVersion, ...rest } = stored;
+    return { ...rest, refresh: newVersion === null ? null : refreshRules(db, request, stored.stored.version, newVersion, context) };
+  })();
+}

@@ -1,0 +1,9 @@
+{
+  "error": {
+    "json": {
+      "message": "FORBIDDEN",
+      "code": -32603,
+      "data": { "code": "FORBIDDEN", "httpStatus": 403, "path": "meetings.get" }
+    }
+  }
+}

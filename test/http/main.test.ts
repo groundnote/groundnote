@@ -1,0 +1,137 @@
+import { chmodSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { startService, type Running } from "../../src/main.js";
+import { RerankStage } from "../../src/search/rerank/stage-c.js";
+import { validConfig } from "../support/config.js";
+import { OpsStore } from "../../src/db/ops-store.js";
+import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
+import { canaryWord, RULE, seedCanary } from "../support/canary.js";
+import { closeStores, NOW, openStores, tempDir } from "../support/db.js";
+import { CHALLENGE, devEnv } from "./fixture.js";
+
+const running: Running[] = [];
+afterEach(async () => {
+  for (const r of running.splice(0)) await r.close();
+});
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      server.close(() => {
+        resolve(port);
+      });
+    });
+  });
+}
+
+function opsStatus(socketPath: string, token: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ socketPath, path: "/ops/status", headers: { authorization: `Bearer ${token}` } }, (response) => {
+      response.resume();
+      response.once("end", () => {
+        resolve(response.statusCode ?? 0);
+      });
+    });
+    request.once("error", reject);
+    request.end();
+  });
+}
+
+describe("groundnote serve", () => {
+  it("replays the journal when a scope opens: the wiring of afterOpen", async () => {
+    const dir = tempDir("groundnote-main-");
+    const configPath = join(dir, "groundnote.json");
+    writeFileSync(configPath, JSON.stringify(validConfig()));
+    const dataDir = join(dir, "data");
+    mkdirSync(dataDir, { mode: 0o700 });
+    const word = canaryWord();
+    const stores = openStores(dataDir);
+    stores.scopes.create("acme");
+    seedCanary(stores.scopes.open("acme"), word);
+    stores.scopes.recordWrite("acme");
+    stores.ops.journalRedactions([{ id: "acme-t0001", scope: "acme", seq: 1, target: `rule/${RULE}`, category: "erasure-request", decidedBy: "person:1", decidedByIdentity: "a@example.org", redactedAt: NOW.toISOString(), rotateRequested: false }]);
+    closeStores(stores);
+    chmodSync(join(dataDir, "scopes"), 0o700);
+    chmodSync(join(dataDir, "scopes", "acme.sqlite"), 0o600);
+    chmodSync(join(dataDir, "ops.sqlite"), 0o600);
+
+    const env = devEnv();
+    const service = await startService({ ...env, GROUNDNOTE_CONFIG: configPath, GROUNDNOTE_DATA_DIR: dataDir, GROUNDNOTE_PORT: String(await freePort()) });
+    running.push(service);
+    expect(await opsStatus(service.opsSocket, env.GROUNDNOTE_OPS_TOKEN ?? "")).toBe(200);
+    await running.splice(0)[0]?.close();
+
+    const after = openStores(dataDir);
+    expect(after.ops.purgeState("acme-t0001")).toBe("litestream");
+    const db = after.scopes.open("acme");
+    expect(db.prepare("SELECT statement FROM current_version WHERE rule_id = ?").get(RULE)).toEqual({ statement: REDACTED_TEXT });
+    closeStores(after);
+  });
+
+  it("removes the work folders of a killed process before it opens anything, and leaves a restore alone", async () => {
+    const dir = tempDir("groundnote-main-");
+    const configPath = join(dir, "groundnote.json");
+    writeFileSync(configPath, JSON.stringify(validConfig()));
+    const dataDir = join(dir, "data");
+    mkdirSync(dataDir, { mode: 0o700 });
+    const killed = [".backup-a", ".verify-b", ".probe-c"];
+    for (const name of killed) {
+      mkdirSync(join(dataDir, name), { mode: 0o700 });
+      writeFileSync(join(dataDir, name, "copy.sqlite"), "plaintext", { mode: 0o600 });
+    }
+    writeFileSync(join(dataDir, ".acme.restore-1"), "another process", { mode: 0o600 });
+    const service = await startService({ ...devEnv(), GROUNDNOTE_CONFIG: configPath, GROUNDNOTE_DATA_DIR: dataDir, GROUNDNOTE_PORT: String(await freePort()) });
+    running.push(service);
+    const left = readdirSync(dataDir);
+    for (const name of killed) expect(left).not.toContain(name);
+    expect(left).toContain(".acme.restore-1");
+  });
+
+  it("books unbooked reranker usage when it stops", async () => {
+    const flush = vi.spyOn(RerankStage.prototype, "flush");
+    const closeOps = vi.spyOn(OpsStore.prototype, "close");
+    const dir = tempDir("groundnote-main-");
+    const configPath = join(dir, "groundnote.json");
+    writeFileSync(configPath, JSON.stringify(validConfig()));
+    const dataDir = join(dir, "data");
+    mkdirSync(dataDir, { mode: 0o700 });
+    const service = await startService({ ...devEnv(), GROUNDNOTE_CONFIG: configPath, GROUNDNOTE_DATA_DIR: dataDir, GROUNDNOTE_PORT: String(await freePort()) });
+    expect(flush).not.toHaveBeenCalled();
+    await service.close();
+    expect(flush).toHaveBeenCalledOnce();
+    expect(flush.mock.invocationCallOrder[0]).toBeLessThan(closeOps.mock.invocationCallOrder.at(-1) ?? 0);
+    flush.mockRestore();
+    closeOps.mockRestore();
+  });
+
+  it("starts the public listener next to the ops listener", async () => {
+    const dir = tempDir("groundnote-main-");
+    const configPath = join(dir, "groundnote.json");
+    writeFileSync(configPath, JSON.stringify(validConfig()));
+    const port = await freePort();
+    const service = await startService({
+      ...devEnv(),
+      GROUNDNOTE_CONFIG: configPath,
+      GROUNDNOTE_DATA_DIR: join(dir, "data"),
+      GROUNDNOTE_PORT: String(port),
+    });
+    running.push(service);
+    expect(service.publicPort).toBe(port);
+    expect(service.opsSocket).toBe(join(dir, "data", "ops.sock"));
+
+    const health = await fetch(`http://127.0.0.1:${String(port)}/health`);
+    expect(await health.json()).toMatchObject({ ok: true, service: "groundnote", instance: "example" });
+    const mcp = await fetch(`http://127.0.0.1:${String(port)}/mcp`, { method: "POST" });
+    expect(mcp.status).toBe(401);
+    expect(mcp.headers.get("www-authenticate")).toBe(CHALLENGE);
+    const ops = await fetch(`http://127.0.0.1:${String(port)}/ops/scopes`, { method: "POST" });
+    expect(ops.status).toBe(404);
+  });
+});

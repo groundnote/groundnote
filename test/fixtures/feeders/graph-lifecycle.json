@@ -1,0 +1,11 @@
+{
+  "value": [
+    {
+      "subscriptionId": "subscription-inbox",
+      "subscriptionExpirationDateTime": "2026-11-12T12:00:00Z",
+      "clientState": "client-state-value-0123456789012345",
+      "tenantId": "00000000-0000-4000-8000-000000000001",
+      "lifecycleEvent": "missed"
+    }
+  ]
+}

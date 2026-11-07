@@ -1,0 +1,4844 @@
+[
+  {
+    "id": "g001",
+    "lang": "de",
+    "keywords": [
+      "Wärmepumpe",
+      "Pufferspeicher",
+      "Angebot"
+    ],
+    "statement": "Bei Wärmepumpenangeboten wird der Pufferspeicher immer als eigene Position mit Volumen in Litern ausgewiesen, nie im Pauschalpreis versteckt.",
+    "relations": [],
+    "quote": "Den Puffer packen wir nicht mehr in die Pauschale, der Kunde soll sehen, was das Ding kostet.",
+    "status": "confirmed",
+    "valid_from": "2025-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g002",
+    "lang": "de",
+    "keywords": [
+      "Wärmepumpe",
+      "Vorlauftemperatur"
+    ],
+    "statement": "Wärmepumpen werden nur angeboten, wenn die Vorlauftemperatur bei Normaußentemperatur höchstens 55 °C beträgt.",
+    "relations": [],
+    "quote": "Über 55 Grad Vorlauf fassen wir keine Wärmepumpe an, das gibt nur Ärger mit der Stromrechnung.",
+    "status": "superseded",
+    "valid_from": "2024-01-15",
+    "valid_until": "2025-05-31",
+    "superseded_by": "g003"
+  },
+  {
+    "id": "g003",
+    "lang": "de",
+    "keywords": [
+      "Wärmepumpe",
+      "Vorlauftemperatur",
+      "R290",
+      "Hochtemperatur"
+    ],
+    "statement": "Wärmepumpen bieten wir bis 65 °C Vorlauftemperatur an, sofern ein Propan-Gerät (Kältemittel R290) eingesetzt wird; über 65 °C nur nach Heizkörpertausch.",
+    "relations": [],
+    "quote": "Mit den R290-Kisten gehen wir jetzt bis 65 Grad, alles drüber erst, wenn die Heizkörper raus sind.",
+    "status": "confirmed",
+    "valid_from": "2025-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g004",
+    "lang": "de",
+    "keywords": [
+      "Außeneinheit",
+      "Schallschutz",
+      "Grundstücksgrenze",
+      "TA Lärm"
+    ],
+    "statement": "Die Außeneinheit einer Luft-Wasser-Wärmepumpe muss mindestens 3 m Abstand zur Grundstücksgrenze haben; bei Reihen- und Doppelhäusern wird eine Schallberechnung nach TA Lärm beigelegt.",
+    "relations": [],
+    "quote": "Bei Reihenhäusern rechnen wir den Schall jetzt immer vorher, ich will keinen Nachbarschaftsstreit mehr am Telefon haben.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g005",
+    "lang": "de",
+    "keywords": [
+      "Heizlastberechnung",
+      "DIN EN 12831",
+      "Angebot"
+    ],
+    "statement": "Vor jedem Wärmepumpenangebot wird eine raumweise Heizlastberechnung nach DIN EN 12831 erstellt; Schätzungen über den alten Gasverbrauch reichen nicht.",
+    "relations": [],
+    "quote": "Nur über den Gasverbrauch schätzen machen wir nicht mehr, das war zweimal komplett daneben.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g006",
+    "lang": "de",
+    "keywords": [
+      "hydraulischer Abgleich",
+      "Verfahren B",
+      "Protokoll"
+    ],
+    "statement": "Bei jeder Wärmepumpeninstallation wird ein hydraulischer Abgleich nach Verfahren B durchgeführt und das Protokoll dem Kunden übergeben.",
+    "relations": [],
+    "quote": "Abgleich nach Verfahren B, immer, und das Protokoll geht mit in die Übergabemappe, sonst gibt es keine Förderung.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g007",
+    "lang": "de",
+    "keywords": [
+      "Inbetriebnahme",
+      "WP-2207",
+      "Werkskundendienst"
+    ],
+    "statement": "Die Inbetriebnahme des Wärmepumpenmodells WP-2207 macht der Werkskundendienst des Herstellers; der Termin wird mindestens drei Wochen vorher gebucht.",
+    "relations": [],
+    "quote": "Bei der 2207 muss der Werkskundendienst zur Inbetriebnahme kommen, die sind aber drei Wochen ausgebucht, also früh buchen.",
+    "status": "confirmed",
+    "valid_from": "2025-01-10",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g008",
+    "lang": "de",
+    "keywords": [
+      "Außeneinheit",
+      "Fundament",
+      "Kondensat",
+      "Heizband"
+    ],
+    "statement": "Außeneinheiten stehen auf einem mindestens 20 cm hohen Betonsockel oder einer Wandkonsole; der Kondensatablauf wird frostfrei mit Heizband verlegt.",
+    "relations": [],
+    "quote": "Zwanzig Zentimeter Sockel minimum, sonst steht die Kiste im Winter im Schnee und das Kondensat friert zu.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g009",
+    "lang": "de",
+    "keywords": [
+      "Kältemittel",
+      "Split",
+      "Monoblock",
+      "Sachkunde"
+    ],
+    "statement": "Split-Wärmepumpen dürfen nur Mitarbeiter mit Kälteschein Kategorie I anschließen; wir bieten bevorzugt Monoblock-Geräte an.",
+    "relations": [],
+    "quote": "Split nur mit Kälteschein, und davon haben wir genau zwei Leute, also lieber Monoblock verkaufen.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g010",
+    "lang": "de",
+    "keywords": [
+      "Trinkwasserspeicher",
+      "Warmwasser",
+      "Legionellen"
+    ],
+    "statement": "Für einen Vier-Personen-Haushalt wird ein Trinkwasserspeicher mit 300 l angesetzt; die Legionellenschaltung heizt einmal pro Woche auf 60 °C auf.",
+    "relations": [],
+    "quote": "Dreihundert Liter für vier Personen, und die Legionellenschaltung einmal die Woche auf sechzig Grad, das stellen wir immer so ein.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g011",
+    "lang": "de",
+    "keywords": [
+      "Wärmepumpentarif",
+      "Zähler",
+      "Zählerschrank"
+    ],
+    "statement": "Kunden werden auf einen separaten Wärmepumpenstromtarif hingewiesen; dafür ist ein zweiter Zählerplatz nötig, daher den Zählerschrank beim Vor-Ort-Termin fotografieren.",
+    "relations": [],
+    "quote": "Wenn der Kunde den WP-Tarif will, braucht er einen zweiten Zähler, also bitte immer ein Foto vom Zählerschrank machen.",
+    "status": "confirmed",
+    "valid_from": "2024-06-15",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g012",
+    "lang": "de",
+    "keywords": [
+      "Wartungsvertrag",
+      "Wärmepumpe",
+      "Dichtheitsprüfung"
+    ],
+    "statement": "Der Wartungsvertrag für Wärmepumpen kostet 189 € netto pro Jahr; die gesetzliche Dichtheitsprüfung ist ab 5 t CO₂-Äquivalent im Preis enthalten.",
+    "relations": [],
+    "quote": "Hundertneunundachtzig netto im Jahr, Dichtheitsprüfung ist mit drin, das muss im Wartungsvertrag so stehen.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g013",
+    "lang": "de",
+    "keywords": [
+      "Hybridheizung",
+      "Gas",
+      "Kundenwunsch"
+    ],
+    "statement": "Gas-Hybridanlagen (Wärmepumpe plus Gastherme) werden nicht aktiv angeboten, sondern nur auf ausdrücklichen Kundenwunsch.",
+    "relations": [],
+    "quote": "Hybrid bieten wir nicht mehr von uns aus an, nur wenn der Kunde ausdrücklich danach fragt.",
+    "status": "confirmed",
+    "valid_from": "2024-11-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g014",
+    "lang": "de",
+    "keywords": [
+      "Jahresarbeitszahl",
+      "JAZ",
+      "Effizienz"
+    ],
+    "statement": "Im Wärmepumpenangebot steht immer die berechnete Jahresarbeitszahl (JAZ); liegt sie unter 3,0, wird keine Wärmepumpe angeboten.",
+    "relations": [],
+    "quote": "Unter einer JAZ von drei machen wir das nicht, dann heizt der Kunde mit Strom und schimpft auf uns.",
+    "status": "confirmed",
+    "valid_from": "2024-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g015",
+    "lang": "de",
+    "keywords": [
+      "Erdwärme",
+      "Sole-Wasser",
+      "Bohrung",
+      "Wasserbehörde"
+    ],
+    "statement": "Erdwärmebohrungen für Sole-Wasser-Wärmepumpen vergeben wir an die Partnerbohrfirma; die Genehmigung der Unteren Wasserbehörde dauert 8–12 Wochen und wird vor dem Angebot angefragt.",
+    "relations": [
+      {
+        "kind": "partner",
+        "name": "Tiefbohr Keller & Söhne"
+      }
+    ],
+    "quote": "Die Bohrung macht der Keller, aber erst wenn die Wasserbehörde ja gesagt hat, und das dauert gern drei Monate.",
+    "status": "confirmed",
+    "valid_from": "2024-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g016",
+    "lang": "de",
+    "keywords": [
+      "Öltank",
+      "Demontage",
+      "Entsorgung"
+    ],
+    "statement": "Demontage und Entsorgung alter Öltanks inklusive Tankreinigung vergeben wir extern; im Angebot steht dafür eine Pauschale von 650 € netto.",
+    "relations": [],
+    "quote": "Den Öltank rausholen und reinigen machen wir nicht selbst, da kommt die Fremdfirma, sechshundertfünfzig pauschal ins Angebot.",
+    "status": "confirmed",
+    "valid_from": "2024-03-15",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g017",
+    "lang": "de",
+    "keywords": [
+      "Störung",
+      "Notdienst",
+      "Heizstab"
+    ],
+    "statement": "Bei Totalausfall einer Wärmepumpe im Winter kommt der Notdienst innerhalb von 24 Stunden; bis dahin wird der Kunde telefonisch angeleitet, den Heizstab als Notbetrieb einzuschalten.",
+    "relations": [],
+    "quote": "Wenn im Januar die Bude kalt ist, sind wir in 24 Stunden da, und bis dahin erklären wir am Telefon den Heizstab.",
+    "status": "confirmed",
+    "valid_from": "2024-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g018",
+    "lang": "de",
+    "keywords": [
+      "§14a EnWG",
+      "steuerbare Verbrauchseinrichtung",
+      "Netzentgelt"
+    ],
+    "statement": "Wärmepumpen über 4,2 kW werden als steuerbare Verbrauchseinrichtung nach §14a EnWG beim Netzbetreiber angemeldet; dem Kunden wird die Netzentgeltreduzierung nach Modul 1 erklärt.",
+    "relations": [],
+    "quote": "Alles über 4,2 kW melden wir nach 14a an, und dem Kunden sagen wir, dass er dafür weniger Netzentgelt zahlt.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g019",
+    "lang": "de",
+    "keywords": [
+      "Innenaufstellung",
+      "Keller",
+      "Luftkanal"
+    ],
+    "statement": "Bei Innenaufstellung einer Luft-Wasser-Wärmepumpe im Keller werden Luftkanäle durch die Außenwand geführt; das Mindestraumvolumen laut Herstellerangabe wird vor dem Angebot geprüft.",
+    "relations": [],
+    "quote": "Innenaufstellung geht nur, wenn der Kellerraum groß genug ist, das steht in der Herstellerdoku, bitte vorher nachmessen.",
+    "status": "confirmed",
+    "valid_from": "2024-05-20",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g020",
+    "lang": "de",
+    "keywords": [
+      "Heizkörpertausch",
+      "Niedertemperatur",
+      "Angebot"
+    ],
+    "statement": "Ist für eine Wärmepumpe ein Heizkörpertausch nötig, werden Niedertemperaturheizkörper in einem getrennten Angebot angeboten.",
+    "relations": [],
+    "quote": "Den Heizkörpertausch machen wir als eigenes Angebot, sonst sieht die Wärmepumpe so teuer aus.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g021",
+    "lang": "de",
+    "keywords": [
+      "Fußbodenheizung",
+      "Fräsen",
+      "Nachrüstung"
+    ],
+    "statement": "Fußbodenheizung im Bestand rüsten wir im Fräsverfahren nach; Richtpreis 35 €/m² ohne Bodenbelag.",
+    "relations": [],
+    "quote": "Fräsen kostet uns rund fünfunddreißig Euro pro Quadratmeter, Bodenbelag macht der Kunde selbst oder der Fliesenleger.",
+    "status": "confirmed",
+    "valid_from": "2024-09-15",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g022",
+    "lang": "de",
+    "keywords": [
+      "Lieferzeit",
+      "WP-3110",
+      "Montagetermin"
+    ],
+    "statement": "Das Wärmepumpenmodell WP-3110 hat derzeit 6 Wochen Lieferzeit; feste Montagetermine werden erst nach Wareneingang zugesagt.",
+    "relations": [],
+    "quote": "Die 3110 kommt gerade erst nach sechs Wochen, also bitte keinem Kunden einen festen Montagetag versprechen, bevor die Ware im Lager ist.",
+    "status": "confirmed",
+    "valid_from": "2026-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g023",
+    "lang": "de",
+    "keywords": [
+      "Außeneinheit",
+      "Farbe",
+      "RAL 7016",
+      "Aufpreis"
+    ],
+    "statement": "Außeneinheiten werden standardmäßig in Weiß geliefert; Anthrazitgrau RAL 7016 kostet 240 € netto Aufpreis.",
+    "relations": [],
+    "quote": "Weiß ist Standard, wer RAL 7016 will, zahlt zweihundertvierzig drauf, das ist eine Lackierung beim Hersteller.",
+    "status": "confirmed",
+    "valid_from": "2025-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g024",
+    "lang": "de",
+    "keywords": [
+      "Fernwartung",
+      "ART-44821",
+      "Standard"
+    ],
+    "statement": "Vorschlag: Alle Wärmepumpen werden künftig standardmäßig mit dem Fernwartungsmodul ART-44821 ausgeliefert.",
+    "relations": [],
+    "quote": "Ich würde das Fernwartungsmodul einfach immer mitverkaufen, dann sparen wir uns die Hälfte der Anfahrten. Lasst uns das mal diskutieren.",
+    "status": "proposed",
+    "valid_from": "2026-10-15",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g025",
+    "lang": "de",
+    "keywords": [
+      "Garantieverlängerung",
+      "Registrierung",
+      "Hersteller"
+    ],
+    "statement": "Die Herstellergarantie auf Wärmepumpen verlängert sich auf 7 Jahre nur, wenn das Gerät innerhalb von 30 Tagen nach Inbetriebnahme registriert wird; das Büro registriert.",
+    "relations": [],
+    "quote": "Die sieben Jahre Garantie gibt es nur mit Registrierung in dreißig Tagen, das macht ab jetzt das Büro, nicht der Monteur.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g026",
+    "lang": "de",
+    "keywords": [
+      "Kondensatleitung",
+      "Sickerschacht",
+      "Gehweg"
+    ],
+    "statement": "Die Kondensatleitung der Außeneinheit wird in einen Sickerschacht oder den Regenwasserkanal geführt, nie auf Gehweg, Straße oder Einfahrt.",
+    "relations": [],
+    "quote": "Das Kondenswasser einfach auf den Gehweg laufen lassen, das geht im Winter gar nicht, da rutscht einer aus.",
+    "status": "confirmed",
+    "valid_from": "2024-10-20",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g027",
+    "lang": "de",
+    "keywords": [
+      "Heizstab",
+      "Bivalenzpunkt",
+      "Einstellung"
+    ],
+    "statement": "Der Elektroheizstab wird nur als Notbetrieb und unterhalb des Bivalenzpunkts von −10 °C freigegeben; im Normalbetrieb bleibt er gesperrt.",
+    "relations": [],
+    "quote": "Heizstab bleibt gesperrt bis minus zehn Grad, sonst frisst der Strom die ganze Ersparnis auf.",
+    "status": "confirmed",
+    "valid_from": "2024-12-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g028",
+    "lang": "de",
+    "keywords": [
+      "Pufferspeicher",
+      "Größe",
+      "Standard"
+    ],
+    "statement": "Als Pufferspeicher wird bei Wärmepumpen standardmäßig ein 200-l-Speicher eingeplant.",
+    "relations": [],
+    "quote": "Zweihundert Liter Puffer, immer, da kann man nichts falsch machen.",
+    "status": "superseded",
+    "valid_from": "2023-06-01",
+    "valid_until": "2025-02-28",
+    "superseded_by": "g029"
+  },
+  {
+    "id": "g029",
+    "lang": "de",
+    "keywords": [
+      "Pufferspeicher",
+      "Trennspeicher",
+      "Fußbodenheizung"
+    ],
+    "statement": "Bei reiner Fußbodenheizung reicht ein 50-l-Trennspeicher; einen 200-l-Pufferspeicher planen wir nur noch bei Heizkörpern oder mehreren Heizkreisen.",
+    "relations": [],
+    "quote": "Bei Fußbodenheizung brauchen wir die zweihundert Liter nicht, fünfzig Liter Trennpuffer reichen völlig.",
+    "status": "confirmed",
+    "valid_from": "2025-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g030",
+    "lang": "de",
+    "keywords": [
+      "Kältemittel",
+      "R32",
+      "Sortiment"
+    ],
+    "statement": "Wärmepumpen mit Kältemittel R32 werden seit 2026 nicht mehr angeboten; Sortiment nur noch R290.",
+    "relations": [],
+    "quote": "R32-Geräte fliegen raus, wir verkaufen ab Januar nur noch Propan.",
+    "status": "confirmed",
+    "valid_from": "2026-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g031",
+    "lang": "de",
+    "keywords": [
+      "Netzbetreiber",
+      "Anmeldung",
+      "PV-Anlage"
+    ],
+    "statement": "Die Anmeldung einer PV-Anlage beim Netzbetreiber übernimmt das Büro über das Netzbetreiberportal; für die Bearbeitung werden 4–8 Wochen eingeplant.",
+    "relations": [],
+    "quote": "Die Netzanmeldung macht das Büro im Portal, und den Kunden sagen wir vier bis acht Wochen, eher acht.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g032",
+    "lang": "de",
+    "keywords": [
+      "PV-Modul",
+      "ART-55120",
+      "Full Black"
+    ],
+    "statement": "Standardmodul für PV-Anlagen ist ART-55120 (430 Wp, Full Black); andere Module nur bei Lieferengpass nach Rücksprache mit dem Einkauf.",
+    "relations": [],
+    "quote": "Wir nehmen die 55120, 430 Watt, ganz schwarz, die Kunden finden die am schönsten.",
+    "status": "confirmed",
+    "valid_from": "2025-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g033",
+    "lang": "de",
+    "keywords": [
+      "Wechselrichter",
+      "Dimensionierung",
+      "DC/AC"
+    ],
+    "statement": "Wechselrichter werden so ausgelegt, dass das DC/AC-Verhältnis höchstens 1,3 beträgt.",
+    "relations": [],
+    "quote": "Wir überbauen den Wechselrichter bis 1,3, mehr nicht, sonst kappt der zu viel im Sommer.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g034",
+    "lang": "de",
+    "keywords": [
+      "Stromspeicher",
+      "Speichergröße",
+      "Faustregel"
+    ],
+    "statement": "Faustregel für die Speichergröße: 1 kWh nutzbare Speicherkapazität je 1.000 kWh Jahresstromverbrauch, maximal 15 kWh im Einfamilienhaus.",
+    "relations": [],
+    "quote": "Pro tausend Kilowattstunden Verbrauch eine Kilowattstunde Speicher, mehr ist rausgeschmissenes Geld.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g035",
+    "lang": "de",
+    "keywords": [
+      "Gerüst",
+      "Traufhöhe",
+      "Absturzsicherung"
+    ],
+    "statement": "Ab einer Traufhöhe von 3 m wird für PV-Montagen ein Gerüst gestellt; die Gerüstkosten stehen als eigene Position im Angebot.",
+    "relations": [],
+    "quote": "Ab drei Meter Traufe kommt ein Gerüst, keine Diskussion, und das steht extra im Angebot.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g036",
+    "lang": "de",
+    "keywords": [
+      "Einspeisevergütung",
+      "EEG",
+      "Angebot"
+    ],
+    "statement": "Die EEG-Einspeisevergütung wird im Angebot nur als Information zum aktuellen Satz genannt, ohne Garantie für die Zukunft.",
+    "relations": [],
+    "quote": "Wir schreiben die Vergütung rein, aber mit dem Hinweis, dass das der Stand heute ist und keine Zusage.",
+    "status": "confirmed",
+    "valid_from": "2024-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g037",
+    "lang": "de",
+    "keywords": [
+      "PV-Anlage",
+      "Mindestgröße"
+    ],
+    "statement": "PV-Anlagen unter 6 kWp bieten wir nicht an.",
+    "relations": [],
+    "quote": "Unter sechs kWp lohnt sich die Anfahrt nicht, das lassen wir.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-08-31",
+    "superseded_by": "g038"
+  },
+  {
+    "id": "g038",
+    "lang": "de",
+    "keywords": [
+      "PV-Anlage",
+      "Mindestgröße",
+      "Balkonkraftwerk"
+    ],
+    "statement": "Die Mindestgröße für PV-Anlagen beträgt 3 kWp; bei kleineren Wünschen wird auf Balkonkraftwerke verwiesen.",
+    "relations": [],
+    "quote": "Wir gehen runter auf drei kWp, die Nachfrage ist da. Alles kleiner ist ein Balkonkraftwerk, das machen andere.",
+    "status": "confirmed",
+    "valid_from": "2025-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g039",
+    "lang": "de",
+    "keywords": [
+      "Balkonkraftwerk",
+      "Steckersolargerät",
+      "800 W"
+    ],
+    "statement": "Balkonkraftwerke (Steckersolargeräte) installieren wir nicht; Kunden erhalten nur den Hinweis auf die 800-W-Grenze und die Anmeldung im Marktstammdatenregister.",
+    "relations": [],
+    "quote": "Balkonkraftwerke bauen wir nicht, da sagen wir nur, achthundert Watt und selbst im Register eintragen.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g040",
+    "lang": "de",
+    "keywords": [
+      "Anlagenpass",
+      "Dokumentation",
+      "PV-Anlage"
+    ],
+    "statement": "Nach Inbetriebnahme einer PV-Anlage erhält der Kunde innerhalb von 14 Tagen den Anlagenpass mit Stringplan und Messprotokoll.",
+    "relations": [],
+    "quote": "Anlagenpass mit Stringplan, spätestens zwei Wochen nach Inbetriebnahme beim Kunden, das hat letztes Jahr ewig gedauert.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g041",
+    "lang": "de",
+    "keywords": [
+      "Marktstammdatenregister",
+      "Anmeldung",
+      "Frist"
+    ],
+    "statement": "Die Eintragung ins Marktstammdatenregister macht der Kunde selbst innerhalb eines Monats nach Inbetriebnahme; wir schicken ihm eine Schritt-für-Schritt-Anleitung.",
+    "relations": [],
+    "quote": "Das Marktstammdatenregister muss der Kunde selbst machen, wir schicken nur die Anleitung, einen Monat hat er Zeit.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g042",
+    "lang": "de",
+    "keywords": [
+      "Ziegeldach",
+      "Dachhaken",
+      "Biberschwanz",
+      "Aufpreis"
+    ],
+    "statement": "Auf Ziegeldächern werden Dachhaken montiert; bei Biberschwanzdeckung gilt ein Montageaufschlag von 15 %.",
+    "relations": [],
+    "quote": "Biber ist eine Fummelei, da nehmen wir fünfzehn Prozent mehr für die Montage.",
+    "status": "confirmed",
+    "valid_from": "2024-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g043",
+    "lang": "de",
+    "keywords": [
+      "Flachdach",
+      "Aufständerung",
+      "Ost-West",
+      "Statik"
+    ],
+    "statement": "PV auf Flachdächern wird ballastiert in Ost-West-Aufständerung montiert; vorher muss ein Statiker die Dachlast freigeben.",
+    "relations": [],
+    "quote": "Flachdach machen wir nur Ost-West mit Ballast, und ohne Statik fangen wir nicht an.",
+    "status": "confirmed",
+    "valid_from": "2024-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g044",
+    "lang": "de",
+    "keywords": [
+      "Notstrom",
+      "Ersatzstrom",
+      "WR-8800"
+    ],
+    "statement": "Notstrom bzw. Ersatzstrom bieten wir nur mit dem Hybridwechselrichter WR-8800 und einer Umschaltbox an; Aufpreis 1.150 € netto.",
+    "relations": [],
+    "quote": "Notstrom geht nur mit dem 8800er und der Umschaltbox, das kostet elfhundertfünfzig extra.",
+    "status": "confirmed",
+    "valid_from": "2025-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g045",
+    "lang": "de",
+    "keywords": [
+      "Verschattung",
+      "Leistungsoptimierer"
+    ],
+    "statement": "Leistungsoptimierer werden nur bei Teilverschattung einzelner Modulreihen eingesetzt, nicht pauschal.",
+    "relations": [],
+    "quote": "Optimierer nur da, wo wirklich Schatten ist, nicht auf jedes Modul, das bringt nichts.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g046",
+    "lang": "de",
+    "keywords": [
+      "Modulreinigung",
+      "Partner"
+    ],
+    "statement": "Eine Reinigung von PV-Modulen bieten wir nicht an; Anfragen werden an den Reinigungspartner weitergeleitet.",
+    "relations": [],
+    "quote": "Module putzen machen wir nicht, da geben wir die Nummer vom Reinigungspartner raus.",
+    "status": "confirmed",
+    "valid_from": "2024-04-15",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g047",
+    "lang": "de",
+    "keywords": [
+      "Blitzschutz",
+      "Trennungsabstand",
+      "DIN EN 62305"
+    ],
+    "statement": "Ist am Gebäude ein Blitzschutz vorhanden, wird der Trennungsabstand der PV-Anlage nach DIN EN 62305-3 geprüft; Anpassungen macht ein Blitzschutz-Fachbetrieb.",
+    "relations": [],
+    "quote": "Wenn ein Blitzableiter drauf ist, muss der Abstand gerechnet werden, und das Umbauen macht der Blitzschutzmann.",
+    "status": "confirmed",
+    "valid_from": "2024-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g048",
+    "lang": "de",
+    "keywords": [
+      "Nullsteuersatz",
+      "Umsatzsteuer",
+      "PV-Anlage"
+    ],
+    "statement": "PV-Anlagen bis 30 kWp auf Wohngebäuden werden mit 0 % Umsatzsteuer (Nullsteuersatz nach § 12 Abs. 3 UStG) berechnet, inklusive Speicher.",
+    "relations": [],
+    "quote": "Null Prozent Mehrwertsteuer auf die ganze Anlage inklusive Speicher, solange es ein Wohnhaus ist und unter dreißig kWp.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g049",
+    "lang": "de",
+    "keywords": [
+      "DC-Leitung",
+      "Querschnitt",
+      "Leitungslänge"
+    ],
+    "statement": "DC-Leitungen werden ab 20 m Leitungslänge mit 6 mm² statt 4 mm² verlegt.",
+    "relations": [],
+    "quote": "Ab zwanzig Meter nehmen wir sechs Quadrat, sonst ist der Verlust zu hoch.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g050",
+    "lang": "de",
+    "keywords": [
+      "Ertragsprognose",
+      "PVGIS",
+      "kWh/kWp"
+    ],
+    "statement": "Ertragsprognosen werden mit PVGIS erstellt und konservativ mit höchstens 900 kWh/kWp angesetzt.",
+    "relations": [],
+    "quote": "Wir rechnen mit neunhundert pro kWp, lieber zu wenig versprechen.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g051",
+    "lang": "de",
+    "keywords": [
+      "Mieterstrom",
+      "Mehrfamilienhaus"
+    ],
+    "statement": "Vorschlag: Für Mehrfamilienhäuser Mieterstrommodelle mit einem Abrechnungspartner anbieten.",
+    "relations": [],
+    "quote": "Bei den Mehrfamilienhäusern könnten wir doch Mieterstrom anbieten, ich frag mal, welche Abrechner es gibt.",
+    "status": "proposed",
+    "valid_from": "2026-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g052",
+    "lang": "de",
+    "keywords": [
+      "Dachsanierung",
+      "Dachalter",
+      "PV-Anlage"
+    ],
+    "statement": "Ist die Dacheindeckung älter als 30 Jahre, wird vor der PV-Montage eine Dachsanierung angeboten.",
+    "relations": [],
+    "quote": "Auf ein dreißig Jahre altes Dach schrauben wir keine Anlage, die zwanzig Jahre halten soll.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g053",
+    "lang": "de",
+    "keywords": [
+      "Monitoring",
+      "App",
+      "Freischaltung"
+    ],
+    "statement": "Der Kunde erhält Zugang zur Monitoring-App des Wechselrichters; die Freischaltung macht das Büro nach der Inbetriebnahme.",
+    "relations": [],
+    "quote": "Die App-Freischaltung macht das Büro, die Monteure sollen das nicht auf der Baustelle mit dem Kundenhandy fummeln.",
+    "status": "confirmed",
+    "valid_from": "2024-08-15",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g054",
+    "lang": "de",
+    "keywords": [
+      "Feuerwehrschalter",
+      "Brandschutz",
+      "Hinweisschild"
+    ],
+    "statement": "Ein Feuerwehrschalter wird nicht standardmäßig verbaut; am Zählerschrank und am Hausanschluss wird ein PV-Hinweisschild für die Feuerwehr angebracht.",
+    "relations": [],
+    "quote": "Feuerwehrschalter ist keine Pflicht, aber das Schild für die Feuerwehr kommt immer dran.",
+    "status": "confirmed",
+    "valid_from": "2024-11-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g055",
+    "lang": "de",
+    "keywords": [
+      "Kombirabatt",
+      "PV",
+      "Wärmepumpe"
+    ],
+    "statement": "Bei gleichzeitiger Beauftragung von PV-Anlage und Wärmepumpe gewähren wir 3 % Kombirabatt auf die Gesamtsumme.",
+    "relations": [],
+    "quote": "Wer PV und Wärmepumpe zusammen nimmt, kriegt drei Prozent, das ist für uns ja auch nur eine Baustelle.",
+    "status": "confirmed",
+    "valid_from": "2025-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g056",
+    "lang": "de",
+    "keywords": [
+      "Wallbox",
+      "Netzbetreiber",
+      "Anmeldepflicht",
+      "Genehmigung"
+    ],
+    "statement": "Wallboxen bis 11 kW sind beim Netzbetreiber anmeldepflichtig, Wallboxen mit 22 kW genehmigungspflichtig; die Montage erfolgt erst nach Genehmigung.",
+    "relations": [],
+    "quote": "Elf kW melden wir nur an, bei zweiundzwanzig müssen wir auf die Genehmigung warten, vorher wird nichts montiert.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g057",
+    "lang": "de",
+    "keywords": [
+      "Wallbox",
+      "WB-1100",
+      "RFID"
+    ],
+    "statement": "Standardwallbox ist die WB-1100 (11 kW, RFID-Freigabe, festes Ladekabel 7,5 m).",
+    "relations": [],
+    "quote": "Wir nehmen die WB-1100 als Standard, mit RFID-Karte und siebeneinhalb Meter Kabel.",
+    "status": "confirmed",
+    "valid_from": "2025-01-15",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g058",
+    "lang": "de",
+    "keywords": [
+      "Zuleitung",
+      "Leitungsquerschnitt",
+      "Wallbox"
+    ],
+    "statement": "Die Zuleitung zur Wallbox wird bis 25 m Länge in 5×6 mm² verlegt, darüber in 5×10 mm².",
+    "relations": [],
+    "quote": "Bis fünfundzwanzig Meter fünf mal sechs, drüber fünf mal zehn, das ist bei uns so gesetzt.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g059",
+    "lang": "de",
+    "keywords": [
+      "Fehlerstromschutzschalter",
+      "FI Typ A",
+      "DC-Fehlerstrom"
+    ],
+    "statement": "Wallboxen werden über einen eigenen FI Typ A abgesichert, wenn die Wallbox eine integrierte 6-mA-DC-Fehlerstromerkennung hat; sonst ist ein FI Typ B Pflicht.",
+    "relations": [],
+    "quote": "Hat die Box die sechs Milliampere DC-Erkennung drin, reicht Typ A, sonst muss ein Typ B rein, der ist teuer.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g060",
+    "lang": "de",
+    "keywords": [
+      "Tiefgarage",
+      "Eigentümergemeinschaft",
+      "WEG"
+    ],
+    "statement": "Für Wallboxen in Tiefgaragen von Eigentümergemeinschaften wird vor dem Angebot der Beschluss der WEG angefordert.",
+    "relations": [],
+    "quote": "In der Tiefgarage brauchen wir erst den Beschluss der Eigentümer, sonst schreiben wir umsonst ein Angebot.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g061",
+    "lang": "de",
+    "keywords": [
+      "Wallbox",
+      "Förderung",
+      "Kommune"
+    ],
+    "statement": "Für private Wallboxen gibt es derzeit keine bundesweite Förderung; Kunden werden auf kommunale Programme und Stadtwerke hingewiesen.",
+    "relations": [],
+    "quote": "Bundesförderung für Wallboxen gibt es gerade nicht, schaut, ob die Stadtwerke was machen.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g062",
+    "lang": "de",
+    "keywords": [
+      "PV-Überschussladen",
+      "Energiemanager",
+      "EM-300"
+    ],
+    "statement": "PV-Überschussladen wird nur mit dem Energiemanager EM-300 umgesetzt.",
+    "relations": [],
+    "quote": "Überschussladen nur mit dem EM-300, die Bastellösungen über die Wechselrichter-App supporten wir nicht.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g063",
+    "lang": "de",
+    "keywords": [
+      "Wallbox",
+      "Pauschalpreis"
+    ],
+    "statement": "Die Wallbox-Montage kostet pauschal 1.290 € netto inklusive 10 m Zuleitung.",
+    "relations": [],
+    "quote": "Zwölfneunzig pauschal, zehn Meter Kabel sind drin.",
+    "status": "superseded",
+    "valid_from": "2024-01-01",
+    "valid_until": "2025-12-31",
+    "superseded_by": "g064"
+  },
+  {
+    "id": "g064",
+    "lang": "de",
+    "keywords": [
+      "Wallbox",
+      "Pauschalpreis",
+      "Zuleitung"
+    ],
+    "statement": "Die Wallbox-Montage kostet pauschal 1.490 € netto inklusive 15 m Zuleitung; jeder weitere Meter 28 € netto.",
+    "relations": [],
+    "quote": "Wir gehen auf vierzehnneunzig, dafür sind jetzt fünfzehn Meter drin, und jeder Meter mehr achtundzwanzig Euro.",
+    "status": "confirmed",
+    "valid_from": "2026-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g065",
+    "lang": "de",
+    "keywords": [
+      "Firmenwagen",
+      "Laden zu Hause",
+      "MID-Zähler",
+      "Erstattung"
+    ],
+    "statement": "Laden Mitarbeiter ihren E-Firmenwagen zu Hause, wird der Strom über einen MID-Zähler erfasst und mit 0,30 €/kWh erstattet.",
+    "relations": [],
+    "quote": "Wer den Dienstwagen zuhause lädt, kriegt dreißig Cent pro Kilowattstunde, aber nur mit geeichtem Zähler.",
+    "status": "confirmed",
+    "valid_from": "2025-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g066",
+    "lang": "de",
+    "keywords": [
+      "Ladesäule",
+      "Standsäule",
+      "Erdarbeiten"
+    ],
+    "statement": "Bei Ladesäulen im Außenbereich übernimmt der Kunde die Erdarbeiten und das Fundament; wir liefern den Fundamentkorb.",
+    "relations": [],
+    "quote": "Den Graben buddelt der Kunde, wir bringen den Fundamentkorb und schließen an.",
+    "status": "confirmed",
+    "valid_from": "2024-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g067",
+    "lang": "de",
+    "keywords": [
+      "Bidirektionales Laden",
+      "V2H",
+      "Pilot"
+    ],
+    "statement": "Vorschlag: Bidirektionales Laden (V2H) als Pilot bei zwei Bestandskunden testen, bevor wir es anbieten.",
+    "relations": [],
+    "quote": "Bidirektional würde ich gern erst mal bei zwei Stammkunden ausprobieren, bevor wir das groß verkaufen.",
+    "status": "proposed",
+    "valid_from": "2026-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g068",
+    "lang": "de",
+    "keywords": [
+      "Wallbox",
+      "§14a EnWG",
+      "steuerbar"
+    ],
+    "statement": "Wallboxen über 4,2 kW werden als steuerbare Verbrauchseinrichtung nach § 14a EnWG angemeldet; der Netzbetreiber darf die Ladeleistung zeitweise auf 4,2 kW drosseln.",
+    "relations": [],
+    "quote": "Bei der Wallbox gilt dasselbe wie bei der Wärmepumpe, vierzehn a, der Netzbetreiber darf runterregeln.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g069",
+    "lang": "de",
+    "keywords": [
+      "Ladekabel",
+      "Typ 2",
+      "Steckdose"
+    ],
+    "statement": "Wallboxen werden standardmäßig mit fest angeschlagenem Typ-2-Ladekabel geliefert; Varianten mit Typ-2-Steckdose nur auf Wunsch.",
+    "relations": [],
+    "quote": "Kabel fest dran ist Standard, die meisten verlegen das Kabel sonst im Auto und stehen dann ohne da.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g070",
+    "lang": "de",
+    "keywords": [
+      "Ladestation Gewerbe",
+      "Eichrecht",
+      "Abrechnung"
+    ],
+    "statement": "Gewerbliche Ladestationen mit Abrechnung an Dritte werden nur eichrechtskonform und mit Abrechnungs-Backend des Partners angeboten.",
+    "relations": [
+      {
+        "kind": "partner",
+        "name": "Ladenetz Nord"
+      }
+    ],
+    "quote": "Wenn der Gewerbekunde Strom an Fremde verkauft, muss das eichrechtskonform sein, das läuft über das Backend vom Partner.",
+    "status": "confirmed",
+    "valid_from": "2025-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g071",
+    "lang": "de",
+    "keywords": [
+      "bodengleiche Dusche",
+      "Abdichtung",
+      "DIN 18534"
+    ],
+    "statement": "Bodengleiche Duschen werden nur mit Verbundabdichtung nach DIN 18534 und mindestens 2 % Gefälle zum Ablauf ausgeführt.",
+    "relations": [],
+    "quote": "Ebenerdige Dusche nur mit sauberer Abdichtung nach 18534 und zwei Prozent Gefälle, sonst steht das Wasser.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g072",
+    "lang": "de",
+    "keywords": [
+      "Trinkwasser",
+      "Dichtheitsprüfung",
+      "Druckprobe"
+    ],
+    "statement": "Neue Trinkwasserleitungen werden mit Druckluft geprüft: Dichtheitsprüfung mit 150 mbar, danach Belastungsprüfung mit 3 bar; das Protokoll kommt in die Kundenakte.",
+    "relations": [],
+    "quote": "Erst hundertfünfzig Millibar Dichtheit, dann drei bar Belastung, und ohne Protokoll ist die Leitung nicht fertig.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g073",
+    "lang": "de",
+    "keywords": [
+      "Legionellenprüfung",
+      "Probenahmeventil",
+      "Mehrfamilienhaus"
+    ],
+    "statement": "In Mehrfamilienhäusern mit zentraler Warmwasserbereitung werden bei jeder Sanierung Probenahmeventile für die Legionellenprüfung gesetzt.",
+    "relations": [],
+    "quote": "In Mehrfamilienhäusern setzen wir immer gleich die Probenahmeventile, die Verwaltung fragt sonst ein halbes Jahr später danach.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g074",
+    "lang": "de",
+    "keywords": [
+      "Heizung entlüften",
+      "Kundendienst",
+      "Pauschale"
+    ],
+    "statement": "Ein Kundendiensteinsatz zum Entlüften der Heizungsanlage wird pauschal mit 89 € netto berechnet.",
+    "relations": [],
+    "quote": "Entlüften ist eine Pauschale, neunundachtzig, egal ob es zehn Minuten oder eine halbe Stunde dauert.",
+    "status": "confirmed",
+    "valid_from": "2025-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g075",
+    "lang": "de",
+    "keywords": [
+      "Armaturen",
+      "Kundenmaterial",
+      "Gewährleistung"
+    ],
+    "statement": "Vom Kunden selbst gekaufte Armaturen bauen wir ein, übernehmen dafür aber keine Gewährleistung; das steht im Auftrag.",
+    "relations": [],
+    "quote": "Wenn der Kunde seine Internet-Armatur mitbringt, bauen wir die ein, aber Gewährleistung gibt es dann nicht.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g076",
+    "lang": "de",
+    "keywords": [
+      "Rohrmaterial",
+      "Mehrschichtverbundrohr",
+      "Kupfer"
+    ],
+    "statement": "Standardrohrmaterial im Sanitärbereich ist Mehrschichtverbundrohr; Kupferrohr nur auf ausdrücklichen Kundenwunsch mit Aufpreis.",
+    "relations": [],
+    "quote": "Wir verlegen Verbundrohr, Kupfer nur, wenn der Kunde drauf besteht, und dann kostet das extra.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g077",
+    "lang": "de",
+    "keywords": [
+      "Heizungswasser",
+      "VDI 2035",
+      "Füllwasser"
+    ],
+    "statement": "Heizungswasser wird nach VDI 2035 enthärtet bzw. entsalzt; die Füllwasserwerte werden im Anlagenbuch protokolliert.",
+    "relations": [],
+    "quote": "Füllwasser immer nach VDI 2035 aufbereiten und ins Anlagenbuch schreiben, sonst lehnt der Hersteller die Garantie ab.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g078",
+    "lang": "de",
+    "keywords": [
+      "Hebeanlage",
+      "Wartung",
+      "Abwasser"
+    ],
+    "statement": "Abwasserhebeanlagen werden halbjährlich gewartet; der Wartungsvertrag wird beim Einbau direkt mit angeboten.",
+    "relations": [],
+    "quote": "Hebeanlagen zweimal im Jahr warten, und den Vertrag gleich beim Einbau mit anbieten.",
+    "status": "confirmed",
+    "valid_from": "2024-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g079",
+    "lang": "de",
+    "keywords": [
+      "Gastherme",
+      "Wartung",
+      "Schornsteinfeger"
+    ],
+    "statement": "Bei der Wartung einer Gastherme wird der Termin mit dem Schornsteinfeger für die Abgasmessung abgestimmt, wenn der Kunde das wünscht.",
+    "relations": [],
+    "quote": "Wenn der Kunde mag, sprechen wir uns mit dem Schornsteinfeger ab, dann ist das an einem Tag erledigt.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g080",
+    "lang": "de",
+    "keywords": [
+      "Stundensatz",
+      "Monteur",
+      "Sanitär"
+    ],
+    "statement": "Der Stundensatz für Sanitär- und Heizungsmonteure beträgt 68 € netto.",
+    "relations": [],
+    "quote": "Achtundsechzig die Stunde für den Monteur.",
+    "status": "superseded",
+    "valid_from": "2024-01-01",
+    "valid_until": "2025-12-31",
+    "superseded_by": "g081"
+  },
+  {
+    "id": "g081",
+    "lang": "de",
+    "keywords": [
+      "Stundensatz",
+      "Monteur",
+      "Helfer"
+    ],
+    "statement": "Der Stundensatz für Sanitär- und Heizungsmonteure beträgt 74 € netto, für Helfer 56 € netto.",
+    "relations": [],
+    "quote": "Ab Januar vierundsiebzig für den Monteur und sechsundfünfzig für den Helfer, das haben wir lange genug nicht angepasst.",
+    "status": "confirmed",
+    "valid_from": "2026-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g082",
+    "lang": "de",
+    "keywords": [
+      "Wasserschaden",
+      "Notdienst",
+      "Zuschlag"
+    ],
+    "statement": "Der Notdienst bei Wasserschäden ist rund um die Uhr erreichbar; zwischen 20:00 und 6:00 Uhr sowie an Sonn- und Feiertagen gilt ein Zuschlag von 50 %.",
+    "relations": [],
+    "quote": "Wasserschaden nachts ist fünfzig Prozent Zuschlag, das sagen wir dem Kunden direkt am Telefon.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g083",
+    "lang": "de",
+    "keywords": [
+      "Druckminderer",
+      "Wasserdruck",
+      "Einstellung"
+    ],
+    "statement": "Druckminderer in Einfamilienhäusern werden auf 4 bar Hinterdruck eingestellt.",
+    "relations": [],
+    "quote": "Vier bar am Druckminderer, mehr braucht kein Einfamilienhaus.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g084",
+    "lang": "de",
+    "keywords": [
+      "Enthärtungsanlage",
+      "Wartung",
+      "Salz"
+    ],
+    "statement": "Enthärtungsanlagen werden jährlich gewartet; den Salznachschub übernimmt der Kunde selbst.",
+    "relations": [],
+    "quote": "Einmal im Jahr Wartung, das Salz kippt der Kunde selbst nach.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g085",
+    "lang": "de",
+    "keywords": [
+      "barrierefreies Bad",
+      "altersgerecht Umbauen",
+      "Zuschuss"
+    ],
+    "statement": "Bei barrierefreien Badumbauten weisen wir Kunden auf den Zuschuss für altersgerechtes Umbauen hin; der Antrag muss vor Auftragsvergabe gestellt werden.",
+    "relations": [],
+    "quote": "Beim barrierefreien Bad gibt es manchmal Zuschuss, aber nur wenn der Antrag vor dem Auftrag gestellt ist, das sagen wir gleich am Anfang.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g086",
+    "lang": "de",
+    "keywords": [
+      "Zirkulationsleitung",
+      "Zeitsteuerung",
+      "Temperatur"
+    ],
+    "statement": "Zirkulationsleitungen erhalten eine Zeitsteuerung; die Rücklauftemperatur der Zirkulation darf 55 °C nicht unterschreiten.",
+    "relations": [],
+    "quote": "Die Zirkulation darf nicht unter fünfundfünfzig zurückkommen, Zeitschaltuhr ja, aber nicht stundenlang aus.",
+    "status": "confirmed",
+    "valid_from": "2024-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g087",
+    "lang": "de",
+    "keywords": [
+      "Fliesenarbeiten",
+      "Subunternehmer",
+      "Abnahme"
+    ],
+    "statement": "Fliesenarbeiten vergeben wir an Subunternehmer; die Abnahme der Fliesenarbeiten macht immer unser Bauleiter, nicht der Kunde allein.",
+    "relations": [],
+    "quote": "Die Fliesenleger sind Subs, abgenommen wird von unserem Bauleiter, nicht dass der Kunde dann mit dem Sub verhandelt.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g088",
+    "lang": "de",
+    "keywords": [
+      "Heizkörperventil",
+      "Thermostatkopf",
+      "voreinstellbar"
+    ],
+    "statement": "Beim Tausch von Heizkörperventilen werden nur voreinstellbare Thermostatventile verbaut.",
+    "relations": [],
+    "quote": "Nur voreinstellbare Ventile, sonst können wir den Abgleich vergessen.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g089",
+    "lang": "de",
+    "keywords": [
+      "Ausdehnungsgefäß",
+      "Vordruck",
+      "Wartung"
+    ],
+    "statement": "Bei jeder Heizungswartung wird der Vordruck des Ausdehnungsgefäßes geprüft und auf 1,5 bar eingestellt, sofern die Anlage nichts anderes erfordert.",
+    "relations": [],
+    "quote": "Das MAG wird bei jeder Wartung geprüft, Vordruck in der Regel anderthalb bar.",
+    "status": "confirmed",
+    "valid_from": "2024-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g090",
+    "lang": "de",
+    "keywords": [
+      "Vorwandelement",
+      "WC",
+      "ART-30215"
+    ],
+    "statement": "Als WC-Vorwandelement wird standardmäßig ART-30215 (Bauhöhe 112 cm) verbaut.",
+    "relations": [],
+    "quote": "Vorwand nehmen wir die 30215, die ist immer auf Lager.",
+    "status": "confirmed",
+    "valid_from": "2025-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g091",
+    "lang": "de",
+    "keywords": [
+      "Dachrinne",
+      "Titanzink",
+      "Kupfer"
+    ],
+    "statement": "Dachrinnen werden standardmäßig aus Titanzink ausgeführt; Kupfer nur auf Wunsch und mit tagesaktuellem Materialpreis.",
+    "relations": [],
+    "quote": "Titanzink ist Standard, bei Kupfer müssen wir den Tagespreis holen.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g092",
+    "lang": "de",
+    "keywords": [
+      "Aufsparrendämmung",
+      "U-Wert",
+      "GEG"
+    ],
+    "statement": "Bei Neueindeckungen empfehlen wir eine Aufsparrendämmung; der U-Wert muss mindestens 0,24 W/(m²K) nach GEG erreichen.",
+    "relations": [],
+    "quote": "Wenn das Dach eh runter ist, gehört eine Aufsparrendämmung drauf, null komma zwei vier ist Pflicht.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g093",
+    "lang": "de",
+    "keywords": [
+      "Dachziegel",
+      "Farbe",
+      "Muster"
+    ],
+    "statement": "Vor jeder Neueindeckung bekommt der Kunde Musterziegel in der gewünschten Farbe gezeigt; der Standardziegel ist engobiert in Anthrazit.",
+    "relations": [],
+    "quote": "Muster zeigen, immer, sonst ist das Dach am Ende zu schwarz oder zu grau und keiner war es.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g094",
+    "lang": "de",
+    "keywords": [
+      "Sturmschaden",
+      "Notsicherung",
+      "Versicherung"
+    ],
+    "statement": "Nach Sturmschäden wird das Dach innerhalb von 24 Stunden notgesichert (Plane, Ziegel einlegen); abgerechnet wird über die Gebäudeversicherung des Kunden.",
+    "relations": [],
+    "quote": "Bei Sturm erst mal Plane drauf, in 24 Stunden, und die Rechnung geht an die Versicherung.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g095",
+    "lang": "de",
+    "keywords": [
+      "Dachfenster",
+      "Eindeckrahmen",
+      "Einbau"
+    ],
+    "statement": "Dachfenster werden nur mit dem Original-Eindeckrahmen des Herstellers eingebaut.",
+    "relations": [],
+    "quote": "Keine Bastelrahmen, nur der Original-Eindeckrahmen, sonst haben wir den Wasserschaden.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g096",
+    "lang": "de",
+    "keywords": [
+      "Asbest",
+      "Faserzement",
+      "TRGS 519"
+    ],
+    "statement": "Arbeiten an asbesthaltigen Faserzementdächern (z. B. alte Wellplatten) führen wir nicht aus; Kunden werden an einen Fachbetrieb mit Sachkunde nach TRGS 519 verwiesen.",
+    "relations": [],
+    "quote": "Alte Wellplatten mit Asbest fassen wir nicht an, das ist was für die Spezialfirma.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g097",
+    "lang": "de",
+    "keywords": [
+      "Schneefanggitter",
+      "Schneelastzone"
+    ],
+    "statement": "In Schneelastzone 2 und höher werden Schneefanggitter über Gehwegen und Eingängen immer mit angeboten.",
+    "relations": [],
+    "quote": "Ab Zone zwei kommt Schneefang über den Eingang, sonst fällt der Dachlawine jemandem auf den Kopf.",
+    "status": "confirmed",
+    "valid_from": "2024-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g098",
+    "lang": "de",
+    "keywords": [
+      "Absturzsicherung",
+      "Dacharbeiten",
+      "Arbeitsschutz"
+    ],
+    "statement": "Dacharbeiten ab 3 m Absturzhöhe nur mit Seitenschutz, Gerüst oder persönlicher Absturzsicherung.",
+    "relations": [],
+    "quote": "Ab drei Meter geht keiner ohne Sicherung aufs Dach, da gibt es keine Ausnahme.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g099",
+    "lang": "de",
+    "keywords": [
+      "Dachinspektion",
+      "Pauschale",
+      "Bericht"
+    ],
+    "statement": "Eine Dachinspektion mit Fotobericht kostet pauschal 149 € netto.",
+    "relations": [],
+    "quote": "Dachcheck mit Fotos, hundertneunundvierzig pauschal.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g100",
+    "lang": "de",
+    "keywords": [
+      "Flachdach",
+      "Abdichtung",
+      "Bitumen",
+      "Gefälle"
+    ],
+    "statement": "Flachdächer werden zweilagig mit Bitumenbahnen abgedichtet und mit mindestens 2 % Gefälle ausgebildet.",
+    "relations": [],
+    "quote": "Zweilagig Bitumen und Gefälle, sonst steht da eine Pfütze für immer.",
+    "status": "confirmed",
+    "valid_from": "2024-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g101",
+    "lang": "de",
+    "keywords": [
+      "Gründach",
+      "extensiv",
+      "Statik"
+    ],
+    "statement": "Gründächer bieten wir nur als extensive Begrünung an; eine statische Prüfung ist Voraussetzung.",
+    "relations": [],
+    "quote": "Nur extensive Begrünung, intensive mit Bäumen und so machen wir nicht, und vorher die Statik.",
+    "status": "confirmed",
+    "valid_from": "2024-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g102",
+    "lang": "de",
+    "keywords": [
+      "Schornstein",
+      "Kaminverwahrung",
+      "Blei"
+    ],
+    "statement": "Kaminverwahrungen werden mit Walzblei oder bleifreiem Alu-Verwahrband ausgeführt; bei Neueindeckung wird die Verwahrung immer erneuert.",
+    "relations": [],
+    "quote": "Wenn das Dach neu gemacht wird, kommt auch eine neue Kaminverwahrung dran, alte Bleche nehmen wir nicht wieder.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g103",
+    "lang": "de",
+    "keywords": [
+      "Dachrinnenreinigung",
+      "Herbst",
+      "Angebot"
+    ],
+    "statement": "Im September bekommen alle Dachkunden ein Angebot zur Dachrinnenreinigung für den Herbst.",
+    "relations": [],
+    "quote": "Im September schicken wir die Rinnenreinigung raus, da ist das Laub noch nicht drin.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g104",
+    "lang": "de",
+    "keywords": [
+      "Gerüst",
+      "Standzeit",
+      "Miete"
+    ],
+    "statement": "Die Gerüststandzeit von 4 Wochen ist im Gerüstpreis enthalten; danach kostet jede weitere Woche 0,80 € pro m².",
+    "relations": [],
+    "quote": "Vier Wochen sind drin, dann achtzig Cent pro Quadratmeter und Woche.",
+    "status": "superseded",
+    "valid_from": "2024-01-01",
+    "valid_until": "2026-03-31",
+    "superseded_by": "g105"
+  },
+  {
+    "id": "g105",
+    "lang": "de",
+    "keywords": [
+      "Gerüst",
+      "Standzeit",
+      "Miete"
+    ],
+    "statement": "Die Gerüststandzeit von 3 Wochen ist im Gerüstpreis enthalten; jede weitere Woche kostet 1,10 € pro m² Gerüstfläche.",
+    "relations": [],
+    "quote": "Der Gerüstbauer hat erhöht, also nur noch drei Wochen inklusive, danach eins zehn pro Quadratmeter und Woche.",
+    "status": "confirmed",
+    "valid_from": "2026-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g106",
+    "lang": "de",
+    "keywords": [
+      "Zählerschranktausch",
+      "Zählerschrank",
+      "PV",
+      "Wallbox"
+    ],
+    "statement": "Zählerschränke, die vor 1990 gebaut wurden, werden bei PV-Anlage oder Wallbox komplett getauscht; der Zählerschrank-Tausch kostet je nach Größe 2.400–3.800 € netto.",
+    "relations": [],
+    "quote": "Die alten Zählerschränke von vor neunzig können wir nicht erweitern, die fliegen komplett raus, das sind zwei vier bis drei acht.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g107",
+    "lang": "de",
+    "keywords": [
+      "Neubau",
+      "Ausstattungswert",
+      "DIN 18015"
+    ],
+    "statement": "Elektroinstallationen in Neubauten werden mindestens mit Ausstattungswert 2 nach DIN 18015-2 bzw. RAL-RG 678 geplant.",
+    "relations": [],
+    "quote": "Neubau unter Ausstattungswert zwei machen wir nicht, sonst ruft der Kunde nach einem Jahr an, weil Steckdosen fehlen.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g108",
+    "lang": "de",
+    "keywords": [
+      "Fehlerschutz",
+      "RCD",
+      "VDE 0100-410"
+    ],
+    "statement": "Alle Steckdosenstromkreise bis 32 A werden nach VDE 0100-410 mit einem Fehlerstromschutzschalter (RCD) 30 mA geschützt, auch bei Teilsanierungen.",
+    "relations": [],
+    "quote": "Jeder Steckdosenkreis kriegt einen FI, auch wenn wir nur ein Zimmer machen, das ist Norm.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g109",
+    "lang": "de",
+    "keywords": [
+      "E-Check",
+      "DGUV V3",
+      "Prüfprotokoll",
+      "Gewerbe"
+    ],
+    "statement": "Gewerbekunden bieten wir die Prüfung ortsfester Anlagen nach DGUV Vorschrift 3 (VDE 0105-100) alle 4 Jahre an; ortsveränderliche Geräte jährlich.",
+    "relations": [],
+    "quote": "Die DGUV-V3-Prüfung erinnern wir aktiv, ortsfest alle vier Jahre, die Geräte jedes Jahr.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g110",
+    "lang": "de",
+    "keywords": [
+      "Überspannungsschutz",
+      "Zählerschrank",
+      "VDE 0100-443"
+    ],
+    "statement": "Bei jedem neuen Zählerschrank wird ein kombinierter Überspannungsschutz Typ 1+2 nach VDE 0100-443 und VDE 0100-534 eingebaut.",
+    "relations": [],
+    "quote": "Überspannungsschutz Typ eins plus zwei ist bei jedem neuen Zählerschrank drin, das diskutieren wir nicht mehr.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g111",
+    "lang": "de",
+    "keywords": [
+      "Herdanschluss",
+      "Leitungsquerschnitt",
+      "Drehstrom"
+    ],
+    "statement": "Herdanschlüsse werden mit 5×2,5 mm² und Drehstrom ausgeführt.",
+    "relations": [],
+    "quote": "Herd immer fünf mal zwei Komma fünf, auch wenn der Kunde sagt, er kocht nur auf zwei Platten.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g112",
+    "lang": "de",
+    "keywords": [
+      "Smart Home",
+      "KNX",
+      "Funk"
+    ],
+    "statement": "Smart-Home-Installationen bieten wir nur mit KNX oder dem Funksystem unseres Großhändlers an; WLAN-Billiggeräte aus dem Internet installieren wir nicht.",
+    "relations": [],
+    "quote": "KNX oder das Funksystem vom Großhändler, keine WLAN-Steckdosen von irgendwo, da sind wir nur noch am Support machen.",
+    "status": "confirmed",
+    "valid_from": "2025-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g113",
+    "lang": "de",
+    "keywords": [
+      "Aluminiumleitung",
+      "Altbau",
+      "Austausch"
+    ],
+    "statement": "Finden wir in Altbauten Aluminiumleitungen, empfehlen wir schriftlich den Austausch; Erweiterungen an Aluminiumleitungen nehmen wir nicht vor.",
+    "relations": [],
+    "quote": "Wenn wir Alu finden, schreiben wir das auf und erweitern da nichts dran, das ist eine Brandgefahr.",
+    "status": "confirmed",
+    "valid_from": "2024-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g114",
+    "lang": "de",
+    "keywords": [
+      "Inbetriebsetzung",
+      "Installateurverzeichnis",
+      "Netzbetreiber"
+    ],
+    "statement": "Inbetriebsetzungsanträge beim Netzbetreiber stellt nur unser im Installateurverzeichnis eingetragener Elektromeister.",
+    "relations": [],
+    "quote": "Den Antrag unterschreibt nur der eingetragene Meister, keiner sonst, sonst sind wir die Konzession los.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g115",
+    "lang": "de",
+    "keywords": [
+      "Leitungsverlegung",
+      "Installationszone",
+      "DIN 18015-3"
+    ],
+    "statement": "Elektrische Leitungen werden unter Putz nur in den Installationszonen nach DIN 18015-3 verlegt, also waagrecht 30 cm unter der Decke und senkrecht 10–30 cm neben Türen und Ecken.",
+    "relations": [],
+    "quote": "Leitungen nur in den Zonen, damit keiner beim Bilderaufhängen ins Kabel bohrt.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g116",
+    "lang": "de",
+    "keywords": [
+      "Hausanschluss",
+      "Verstärkung",
+      "Netzbetreiber"
+    ],
+    "statement": "Reicht der Hausanschluss für Wärmepumpe oder Wallbox nicht aus, beantragt das Büro die Verstärkung beim Netzbetreiber; die Kosten trägt der Kunde, Vorlauf rund 3 Monate.",
+    "relations": [],
+    "quote": "Wenn der Hausanschluss zu schwach ist, dauert das gern drei Monate beim Netzbetreiber, und zahlen muss das der Kunde.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g117",
+    "lang": "de",
+    "keywords": [
+      "Außenbeleuchtung",
+      "Bewegungsmelder",
+      "Paket"
+    ],
+    "statement": "Vorschlag: Ein Außenbeleuchtungspaket mit Bewegungsmeldern als Festpreisangebot einführen.",
+    "relations": [],
+    "quote": "Wir könnten doch so ein Paket Außenlicht mit Bewegungsmeldern zum Festpreis machen, das fragen viele.",
+    "status": "proposed",
+    "valid_from": "2026-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g118",
+    "lang": "de",
+    "keywords": [
+      "Prüfprotokoll",
+      "Papier",
+      "Ablage"
+    ],
+    "statement": "Elektro-Prüfprotokolle werden auf Papier ausgefüllt, vom Kunden unterschrieben und im Ordner abgelegt.",
+    "relations": [],
+    "quote": "Prüfprotokoll auf Papier, unterschreiben lassen und in den Ordner.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-06-30",
+    "superseded_by": "g119"
+  },
+  {
+    "id": "g119",
+    "lang": "de",
+    "keywords": [
+      "Prüfprotokoll",
+      "digital",
+      "Field-App"
+    ],
+    "statement": "Elektro-Prüfprotokolle werden digital in der Field-App erfasst; der Kunde unterschreibt auf dem Tablet und bekommt das Protokoll als PDF per E-Mail.",
+    "relations": [],
+    "quote": "Keine Zettel mehr, Protokolle nur noch in der App, der Kunde unterschreibt auf dem Tablet.",
+    "status": "confirmed",
+    "valid_from": "2025-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g120",
+    "lang": "de",
+    "keywords": [
+      "Notstromaggregat",
+      "Umschalter",
+      "Einspeisung"
+    ],
+    "statement": "Notstromaggregate dürfen nur über einen netzfreischaltenden Umschalter an die Hausinstallation angeschlossen werden; Stecker-Rückspeisung über Steckdosen ist verboten.",
+    "relations": [],
+    "quote": "Aggregat über Steckdose rückspeisen ist lebensgefährlich, das machen wir nur mit richtigem Umschalter.",
+    "status": "confirmed",
+    "valid_from": "2024-11-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g121",
+    "lang": "de",
+    "keywords": [
+      "Materialbestellung",
+      "Großhandel",
+      "Kommission"
+    ],
+    "statement": "Elektromaterial wird über den Großhandel mit Baustellenkommission bestellt und direkt auf die Baustelle geliefert.",
+    "relations": [],
+    "quote": "Material immer mit Kommission bestellen, dann weiß der Fahrer, wo es hin muss.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g122",
+    "lang": "de",
+    "keywords": [
+      "Leitungsschutzschalter",
+      "B16",
+      "Charakteristik"
+    ],
+    "statement": "Steckdosenkreise werden mit Leitungsschutzschaltern B16 abgesichert; C-Charakteristik nur für Motoren oder Werkstattkreise.",
+    "relations": [],
+    "quote": "B16 für Steckdosen, C nur in der Werkstatt oder für Motoren.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g123",
+    "lang": "de",
+    "keywords": [
+      "Fundamenterder",
+      "Potentialausgleich",
+      "DIN 18014"
+    ],
+    "statement": "Bei Neubauten wird ein Fundamenterder bzw. Ringerder nach DIN 18014 eingeplant und vor dem Betonieren dokumentiert.",
+    "relations": [],
+    "quote": "Den Erder fotografieren wir vorm Betonieren, sonst kann das hinterher keiner mehr nachweisen.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g124",
+    "lang": "de",
+    "keywords": [
+      "Stromausfall",
+      "Notdienst",
+      "Elektro"
+    ],
+    "statement": "Bei Stromausfall im Haus kommt der Elektro-Notdienst innerhalb von 4 Stunden; vorher wird telefonisch geklärt, ob nur eine Sicherung ausgelöst hat.",
+    "relations": [],
+    "quote": "Erst am Telefon fragen, ob der FI rausgeflogen ist, die Hälfte der Notdiensteinsätze erledigt sich so.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g125",
+    "lang": "de",
+    "keywords": [
+      "Rauchwarnmelder",
+      "DIN 14676",
+      "Wartung"
+    ],
+    "statement": "Rauchwarnmelder werden in Schlafräumen, Kinderzimmern und Fluren installiert und nach DIN 14676 jährlich gewartet.",
+    "relations": [],
+    "quote": "Rauchmelder in jedes Schlafzimmer, Kinderzimmer und Flur, und einmal im Jahr prüfen.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g126",
+    "lang": "de",
+    "keywords": [
+      "E-Rechnung",
+      "ZUGFeRD",
+      "Gewerbekunde"
+    ],
+    "statement": "Gewerbekunden erhalten Rechnungen als E-Rechnung im ZUGFeRD-Format; Privatkunden bekommen ein normales PDF per E-Mail.",
+    "relations": [],
+    "quote": "Gewerbe kriegt ZUGFeRD, Privat das PDF, das ist seit der E-Rechnungspflicht so.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g127",
+    "lang": "de",
+    "keywords": [
+      "Zahlungsziel",
+      "Skonto",
+      "Gewerbekunde"
+    ],
+    "statement": "Das Zahlungsziel beträgt 14 Tage netto; 2 % Skonto bei Zahlung innerhalb von 7 Tagen gewähren wir nur Gewerbekunden.",
+    "relations": [],
+    "quote": "Vierzehn Tage netto, Skonto nur für Gewerbe, nicht für Privatleute.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g128",
+    "lang": "de",
+    "keywords": [
+      "Anzahlung",
+      "Abschlag"
+    ],
+    "statement": "Bei Auftragserteilung wird eine Anzahlung von 50 % fällig, der Rest nach Fertigstellung.",
+    "relations": [],
+    "quote": "Fünfzig Prozent bei Auftrag, Rest nach Fertigstellung.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-04-30",
+    "superseded_by": "g129"
+  },
+  {
+    "id": "g129",
+    "lang": "de",
+    "keywords": [
+      "Anzahlung",
+      "Zahlungsplan",
+      "Abnahme"
+    ],
+    "statement": "Zahlungsplan: 30 % Anzahlung bei Auftragserteilung, 60 % bei Materiallieferung, 10 % nach Abnahme.",
+    "relations": [],
+    "quote": "Wir machen dreißig, sechzig, zehn, die fünfzig Prozent vorab haben zu viele Kunden abgeschreckt.",
+    "status": "confirmed",
+    "valid_from": "2025-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g130",
+    "lang": "de",
+    "keywords": [
+      "Mahnung",
+      "Zahlungserinnerung",
+      "Inkasso"
+    ],
+    "statement": "Mahnwesen: Zahlungserinnerung 7 Tage nach Fälligkeit, erste Mahnung 14 Tage später mit 5 € Mahngebühr, danach Übergabe an das Inkassobüro.",
+    "relations": [],
+    "quote": "Erst die freundliche Erinnerung, dann die Mahnung mit fünf Euro, dann geht es ans Inkasso.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g131",
+    "lang": "de",
+    "keywords": [
+      "Bankverbindung",
+      "Betrug",
+      "Kontoänderung"
+    ],
+    "statement": "Unsere Bankverbindung ändert sich nie per E-Mail; jede Rechnung enthält den Hinweis, dass Kontoänderungen nur per Brief mitgeteilt werden.",
+    "relations": [],
+    "quote": "Nach dem Fall mit der gefälschten Rechnung schreiben wir auf jede Rechnung, dass sich unsere Bank nie per Mail ändert.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g132",
+    "lang": "de",
+    "keywords": [
+      "Belege",
+      "Tankquittung",
+      "DATEV"
+    ],
+    "statement": "Tankquittungen und Barbelege werden innerhalb einer Woche in DATEV Unternehmen online hochgeladen.",
+    "relations": [],
+    "quote": "Tankbelege bitte jede Woche hochladen, nicht einmal im Quartal einen Schuhkarton.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g133",
+    "lang": "de",
+    "keywords": [
+      "Reisekosten",
+      "Verpflegungspauschale",
+      "Auswärtstätigkeit"
+    ],
+    "statement": "Bei Auswärtstätigkeit über 8 Stunden zahlen wir die Verpflegungspauschale von 14 €; ab 24 Stunden 28 €.",
+    "relations": [],
+    "quote": "Über acht Stunden auswärts gibt es vierzehn Euro, über Nacht achtundzwanzig.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g134",
+    "lang": "de",
+    "keywords": [
+      "Barzahlung",
+      "Baustelle",
+      "Kasse"
+    ],
+    "statement": "Monteure nehmen auf der Baustelle keine Barzahlungen über 500 € an; größere Beträge nur per Überweisung.",
+    "relations": [],
+    "quote": "Kein Monteur läuft mit tausend Euro bar rum, über fünfhundert nur überweisen.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g135",
+    "lang": "de",
+    "keywords": [
+      "Lieferantenrechnung",
+      "Freigabe",
+      "Zahllauf"
+    ],
+    "statement": "Lieferantenrechnungen werden vom Bauleiter freigegeben, bevor sie bezahlt werden; Zahlläufe sind dienstags und freitags.",
+    "relations": [],
+    "quote": "Ohne Freigabe vom Bauleiter wird keine Lieferantenrechnung bezahlt, Zahllauf ist Dienstag und Freitag.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g136",
+    "lang": "de",
+    "keywords": [
+      "Aufbewahrungsfrist",
+      "Rechnung",
+      "Buchungsbeleg"
+    ],
+    "statement": "Rechnungen und Buchungsbelege werden 8 Jahre aufbewahrt, Handelsbriefe und Angebote 6 Jahre.",
+    "relations": [],
+    "quote": "Seit der Änderung sind Rechnungen acht Jahre, nicht mehr zehn, Angebote weiter sechs.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g137",
+    "lang": "de",
+    "keywords": [
+      "Stornorechnung",
+      "Gutschrift",
+      "Korrektur"
+    ],
+    "statement": "Fehlerhafte Rechnungen werden nie gelöscht, sondern mit einer Stornorechnung korrigiert und neu gestellt.",
+    "relations": [],
+    "quote": "Rechnung löschen gibt es nicht, immer Storno und neu, sonst haben wir Lücken in den Nummern.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g138",
+    "lang": "de",
+    "keywords": [
+      "Finanzierung",
+      "Ratenzahlung",
+      "Partnerbank"
+    ],
+    "statement": "Ratenzahlung bieten wir über unsere Finanzierungspartnerbank an; wir selbst gewähren keine Raten.",
+    "relations": [
+      {
+        "kind": "partner",
+        "name": "Hausbank Finanz AG"
+      }
+    ],
+    "quote": "Raten machen wir nicht selbst, das läuft über die Partnerbank, die prüft auch die Bonität.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g139",
+    "lang": "de",
+    "keywords": [
+      "Abschlagsrechnung",
+      "Projekt",
+      "Baufortschritt"
+    ],
+    "statement": "Bei Projekten über 10.000 € netto werden Abschlagsrechnungen nach Baufortschritt gestellt.",
+    "relations": [],
+    "quote": "Ab zehntausend schreiben wir Abschläge, wir finanzieren nicht drei Monate das Material vor.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g140",
+    "lang": "de",
+    "keywords": [
+      "Freistellungsbescheinigung",
+      "Bauabzugsteuer",
+      "Gewerbekunde"
+    ],
+    "statement": "Gewerbekunden, die Bauleistungen beauftragen, erhalten unaufgefordert unsere aktuelle Freistellungsbescheinigung zur Bauabzugsteuer.",
+    "relations": [],
+    "quote": "Die Freistellungsbescheinigung geht bei jedem Gewerbeauftrag gleich mit raus, sonst ziehen die uns fünfzehn Prozent ab.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g141",
+    "lang": "de",
+    "keywords": [
+      "Reverse Charge",
+      "§13b UStG",
+      "Bauleistung"
+    ],
+    "statement": "Bauleistungen an andere Bauunternehmer werden nach § 13b UStG ohne Umsatzsteuer berechnet (Reverse Charge) mit entsprechendem Hinweis auf der Rechnung.",
+    "relations": [],
+    "quote": "Wenn der Kunde selbst Bauunternehmer ist, dreizehn b, keine Mehrwertsteuer, und der Satz muss auf die Rechnung.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g142",
+    "lang": "de",
+    "keywords": [
+      "Kostenvoranschlag",
+      "Reparatur",
+      "Verrechnung"
+    ],
+    "statement": "Kostenvoranschläge für Reparaturen kosten 85 € netto; der Betrag wird bei Auftragserteilung verrechnet.",
+    "relations": [],
+    "quote": "Kostenvoranschlag fünfundachtzig, wenn er den Auftrag gibt, ziehen wir das wieder ab.",
+    "status": "confirmed",
+    "valid_from": "2024-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g143",
+    "lang": "de",
+    "keywords": [
+      "Eingangspost",
+      "Scannen",
+      "Ablage"
+    ],
+    "statement": "Eingangspost wird am selben Tag gescannt und im DMS dem Vorgang zugeordnet; Originale von Verträgen gehen in den Ordner.",
+    "relations": [],
+    "quote": "Post wird am gleichen Tag gescannt, Verträge im Original zusätzlich abheften.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g144",
+    "lang": "de",
+    "keywords": [
+      "E-Mail-Signatur",
+      "Briefkopf",
+      "einheitlich"
+    ],
+    "statement": "Alle Mitarbeiter verwenden die einheitliche E-Mail-Signatur aus der Vorlage mit Handelsregister und Geschäftsführung; eigene Signaturen sind nicht erlaubt.",
+    "relations": [],
+    "quote": "Bitte keine eigenen Signaturen mit Sprüchen mehr, nur die Vorlage, da ist alles drin, was rein muss.",
+    "status": "confirmed",
+    "valid_from": "2025-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g145",
+    "lang": "de",
+    "keywords": [
+      "Steuerberater",
+      "Buchhaltung",
+      "Übergabe"
+    ],
+    "statement": "Die Buchhaltungsunterlagen werden monatlich bis zum 10. an den Steuerberater übergeben.",
+    "relations": [],
+    "quote": "Bis zum zehnten müssen die Unterlagen beim Steuerbüro sein.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-09-30",
+    "superseded_by": "g146"
+  },
+  {
+    "id": "g146",
+    "lang": "de",
+    "keywords": [
+      "Steuerberater",
+      "Buchhaltung",
+      "Übergabe",
+      "Frist"
+    ],
+    "statement": "Die Buchhaltungsunterlagen werden monatlich bis zum 5. Werktag an den Steuerberater übergeben, damit die Umsatzsteuervoranmeldung rechtzeitig fertig wird.",
+    "relations": [],
+    "quote": "Das Steuerbüro will die Sachen jetzt bis zum fünften Werktag, sonst schaffen die die Voranmeldung nicht.",
+    "status": "confirmed",
+    "valid_from": "2025-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g147",
+    "lang": "de",
+    "keywords": [
+      "Erreichbarkeit",
+      "Büro",
+      "Telefonzeiten"
+    ],
+    "statement": "Das Büro ist telefonisch montags bis freitags von 7:30 bis 16:30 Uhr erreichbar; außerhalb läuft die Ansage mit der Notdienstnummer.",
+    "relations": [],
+    "quote": "Siebenuhrdreißig bis sechzehnuhrdreißig, danach kommt die Ansage mit dem Notdienst.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g148",
+    "lang": "de",
+    "keywords": [
+      "Datenschutz",
+      "DSGVO",
+      "Löschfrist"
+    ],
+    "statement": "Kundendaten von Interessenten ohne Auftrag werden nach 24 Monaten gelöscht; Auskunftsersuchen nach DSGVO beantwortet die Geschäftsführung innerhalb eines Monats.",
+    "relations": [],
+    "quote": "Interessenten, aus denen nichts wird, löschen wir nach zwei Jahren, und Auskunftsanfragen landen bei der Geschäftsführung.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g149",
+    "lang": "de",
+    "keywords": [
+      "Online-Zahlung",
+      "Zahlungslink",
+      "Rechnung"
+    ],
+    "statement": "Vorschlag: Rechnungen an Privatkunden mit einem Zahlungslink für Online-Zahlung versenden.",
+    "relations": [],
+    "quote": "Wie wär's, wenn wir auf die Rechnung einen Zahlungslink packen, dann zahlen die Leute schneller.",
+    "status": "proposed",
+    "valid_from": "2026-09-15",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g150",
+    "lang": "de",
+    "keywords": [
+      "Firmenkreditkarte",
+      "Notkauf",
+      "Beleg"
+    ],
+    "statement": "Die Firmenkreditkarte ist nur für Notkäufe von Material im Baumarkt gedacht; der Beleg wird am selben Tag fotografiert und hochgeladen.",
+    "relations": [],
+    "quote": "Die Firmenkarte ist für den Notfall im Baumarkt, nicht fürs Tanken, und der Beleg kommt sofort in die App.",
+    "status": "confirmed",
+    "valid_from": "2024-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g151",
+    "lang": "de",
+    "keywords": [
+      "Urlaubsantrag",
+      "Hauptsaison",
+      "Monteure"
+    ],
+    "statement": "Urlaubsanträge werden mindestens 4 Wochen vorher gestellt; von Juni bis August dürfen höchstens zwei Monteure gleichzeitig im Urlaub sein.",
+    "relations": [],
+    "quote": "Im Sommer maximal zwei Monteure gleichzeitig weg, und Urlaub bitte vier Wochen vorher eintragen.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g152",
+    "lang": "de",
+    "keywords": [
+      "Krankmeldung",
+      "Disponent",
+      "eAU"
+    ],
+    "statement": "Krankmeldungen erfolgen bis 7:00 Uhr telefonisch beim Disponenten; die eAU wird ab dem ersten Krankheitstag beim Arzt veranlasst.",
+    "relations": [],
+    "quote": "Wer krank ist, ruft bis sieben beim Disponenten an, nicht per WhatsApp, und ab dem ersten Tag zum Arzt.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g153",
+    "lang": "de",
+    "keywords": [
+      "Arbeitszeit",
+      "Fahrzeit",
+      "Arbeitsbeginn"
+    ],
+    "statement": "Arbeitsbeginn ist 7:00 Uhr am Betrieb; die Fahrzeit vom Betrieb zur Baustelle ist Arbeitszeit.",
+    "relations": [],
+    "quote": "Die Uhr läuft ab sieben am Hof, die Fahrt zur Baustelle ist Arbeitszeit.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g154",
+    "lang": "de",
+    "keywords": [
+      "Firmenwagen",
+      "Privatnutzung",
+      "1-Prozent-Regel"
+    ],
+    "statement": "Firmenwagen mit Privatnutzung werden nach der 1-%-Regelung versteuert; ein Fahrtenbuch ist freiwillig.",
+    "relations": [],
+    "quote": "Firmenwagen privat läuft über die Ein-Prozent-Regel, Fahrtenbuch kann, muss aber nicht.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g155",
+    "lang": "de",
+    "keywords": [
+      "Werkzeug",
+      "Verlust",
+      "Akkusystem"
+    ],
+    "statement": "Verlust oder Diebstahl von Werkzeug wird am selben Tag gemeldet; Akkuwerkzeug wird einheitlich im Akkusystem eines Herstellers beschafft.",
+    "relations": [],
+    "quote": "Wenn was wegkommt, gleich melden, und wir kaufen nur noch ein Akkusystem, damit die Akkus überall passen.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g156",
+    "lang": "de",
+    "keywords": [
+      "Überstunden",
+      "Arbeitszeitkonto",
+      "Grenze"
+    ],
+    "statement": "Das Arbeitszeitkonto darf höchstens 80 Plusstunden aufweisen; darüber hinaus wird Freizeitausgleich angeordnet.",
+    "relations": [],
+    "quote": "Mehr als achtzig Überstunden auf dem Konto lassen wir nicht zu, dann wird abgefeiert.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g157",
+    "lang": "de",
+    "keywords": [
+      "Weiterbildung",
+      "Rückzahlungsklausel",
+      "Meisterkurs"
+    ],
+    "statement": "Weiterbildungskosten übernimmt der Betrieb; bei Kündigung innerhalb von 24 Monaten nach Abschluss gilt eine anteilige Rückzahlungsklausel.",
+    "relations": [],
+    "quote": "Den Meisterkurs zahlen wir, aber wer danach in zwei Jahren geht, zahlt anteilig zurück.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g158",
+    "lang": "de",
+    "keywords": [
+      "Arbeitskleidung",
+      "Logo",
+      "Ausgabe"
+    ],
+    "statement": "Arbeitskleidung mit Firmenlogo wird zweimal jährlich (März und September) ausgegeben.",
+    "relations": [],
+    "quote": "Klamotten gibt es im März und im September, wer dazwischen was braucht, meldet sich im Büro.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g159",
+    "lang": "de",
+    "keywords": [
+      "Bereitschaftsdienst",
+      "Pauschale"
+    ],
+    "statement": "Für eine Woche Bereitschaftsdienst gibt es eine Pauschale von 150 € plus Einsatzstunden.",
+    "relations": [],
+    "quote": "Hundertfünfzig die Woche für Bereitschaft, plus die Stunden, wenn was ist.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-12-31",
+    "superseded_by": "g160"
+  },
+  {
+    "id": "g160",
+    "lang": "de",
+    "keywords": [
+      "Bereitschaftsdienst",
+      "Pauschale",
+      "Rufbereitschaft"
+    ],
+    "statement": "Für eine Woche Rufbereitschaft gibt es eine Pauschale von 200 € plus die Einsatzstunden mit 25 % Zuschlag.",
+    "relations": [],
+    "quote": "Wir erhöhen die Bereitschaft auf zweihundert, und Einsätze kriegen fünfundzwanzig Prozent oben drauf.",
+    "status": "confirmed",
+    "valid_from": "2026-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g161",
+    "lang": "de",
+    "keywords": [
+      "Auszubildende",
+      "Berichtsheft",
+      "digital"
+    ],
+    "statement": "Auszubildende führen ihr Berichtsheft wöchentlich digital; der Ausbilder zeichnet jeden Freitag ab.",
+    "relations": [],
+    "quote": "Berichtsheft jede Woche, digital, und freitags wird abgezeichnet, nicht erst vor der Prüfung.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g162",
+    "lang": "de",
+    "keywords": [
+      "Probezeit",
+      "Kündigungsfrist",
+      "Arbeitsvertrag"
+    ],
+    "statement": "Die Probezeit beträgt 6 Monate mit einer Kündigungsfrist von 2 Wochen.",
+    "relations": [],
+    "quote": "Sechs Monate Probezeit, zwei Wochen Frist, wie bei allen.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g163",
+    "lang": "de",
+    "keywords": [
+      "Mitarbeiterempfehlung",
+      "Prämie",
+      "Recruiting"
+    ],
+    "statement": "Für die erfolgreiche Empfehlung eines neuen Monteurs zahlen wir 1.000 € Prämie nach bestandener Probezeit.",
+    "relations": [],
+    "quote": "Wer uns einen Monteur bringt, kriegt tausend Euro, wenn der die Probezeit übersteht.",
+    "status": "confirmed",
+    "valid_from": "2025-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g164",
+    "lang": "de",
+    "keywords": [
+      "Schlüssel",
+      "Schlüsseltresor",
+      "Kundenobjekt"
+    ],
+    "statement": "Schlüssel von Kundenobjekten werden nur im Schlüsseltresor im Büro aufbewahrt und gegen Unterschrift ausgegeben; nie über Nacht im Fahrzeug lassen.",
+    "relations": [],
+    "quote": "Kundenschlüssel nur in den Tresor und mit Unterschrift raus, und niemals über Nacht im Bus liegen lassen.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g165",
+    "lang": "de",
+    "keywords": [
+      "Diensthandy",
+      "Privatnutzung"
+    ],
+    "statement": "Diensthandys dürfen privat genutzt werden; Apps installiert nur die IT.",
+    "relations": [],
+    "quote": "Privat telefonieren mit dem Diensthandy ist okay, aber Apps macht die IT drauf.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g166",
+    "lang": "de",
+    "keywords": [
+      "Unterweisung",
+      "Arbeitsschutz",
+      "jährlich"
+    ],
+    "statement": "Alle Mitarbeiter erhalten jährlich im Januar eine Arbeitsschutzunterweisung inklusive Absturzsicherung und Elektrosicherheit; die Teilnahme wird unterschrieben.",
+    "relations": [],
+    "quote": "Im Januar ist Unterweisung für alle, auch für die, die schon zwanzig Jahre dabei sind.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g167",
+    "lang": "de",
+    "keywords": [
+      "Vier-Tage-Woche",
+      "Pilot",
+      "Winter"
+    ],
+    "statement": "Vorschlag: Im Winter eine Vier-Tage-Woche mit gleicher Wochenstundenzahl als Pilot für das Montageteam testen.",
+    "relations": [],
+    "quote": "Im Winter ist eh weniger los, wir könnten eine Vier-Tage-Woche testen, die Jungs würden das feiern.",
+    "status": "proposed",
+    "valid_from": "2026-10-20",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g168",
+    "lang": "de",
+    "keywords": [
+      "Arbeitsmedizin",
+      "Vorsorge",
+      "Höhenarbeit"
+    ],
+    "statement": "Mitarbeiter, die auf Dächern arbeiten, nehmen alle 3 Jahre an der arbeitsmedizinischen Vorsorge für Arbeiten mit Absturzgefahr teil.",
+    "relations": [],
+    "quote": "Wer aufs Dach geht, muss alle drei Jahre zur Vorsorge, das organisiert das Büro.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g169",
+    "lang": "de",
+    "keywords": [
+      "Kundenkontakt",
+      "Siezen",
+      "Auftreten"
+    ],
+    "statement": "Kunden werden grundsätzlich gesiezt, auch wenn sie das Du anbieten, solange der Auftrag läuft.",
+    "relations": [],
+    "quote": "Wir siezen die Kunden, auch wenn die nett sind, das schafft Abstand, wenn es mal Ärger gibt.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g170",
+    "lang": "de",
+    "keywords": [
+      "Rauchverbot",
+      "Baustelle",
+      "Kundenhaus"
+    ],
+    "statement": "Auf Baustellen in bewohnten Kundenhäusern gilt Rauchverbot im Haus und auf dem Grundstück.",
+    "relations": [],
+    "quote": "Beim Kunden wird nicht geraucht, auch nicht im Garten, das kam schon dreimal als Beschwerde.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g171",
+    "lang": "de",
+    "keywords": [
+      "Angebotsgültigkeit",
+      "Preisgleitklausel",
+      "Material"
+    ],
+    "statement": "Angebote sind 30 Tage gültig; bei Materialpositionen mit starker Preisschwankung (Kupfer, Module) steht eine Preisgleitklausel im Angebot.",
+    "relations": [],
+    "quote": "Dreißig Tage gilt das Angebot, und bei Kupfer schreiben wir die Gleitklausel rein.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g172",
+    "lang": "de",
+    "keywords": [
+      "Angebotserstellung",
+      "Frist",
+      "Vor-Ort-Termin"
+    ],
+    "statement": "Angebote werden spätestens 5 Werktage nach dem Vor-Ort-Termin verschickt.",
+    "relations": [],
+    "quote": "Fünf Werktage nach dem Termin muss das Angebot raus sein, sonst ist der Kunde beim Nächsten.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g173",
+    "lang": "de",
+    "keywords": [
+      "Nachtrag",
+      "Mehrleistung",
+      "schriftlich"
+    ],
+    "statement": "Mehrleistungen werden vor der Ausführung als Nachtragsangebot schriftlich vom Kunden bestätigt.",
+    "relations": [],
+    "quote": "Nachträge erst unterschreiben lassen, dann bauen, nicht umgekehrt, sonst zahlt das keiner.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g174",
+    "lang": "de",
+    "keywords": [
+      "Rabatt",
+      "Freigabe",
+      "Geschäftsführung"
+    ],
+    "statement": "Rabatte über 5 % auf ein Angebot dürfen nur von der Geschäftsführung freigegeben werden.",
+    "relations": [],
+    "quote": "Bis fünf Prozent dürft ihr selbst, alles drüber nur mit meinem Okay.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g175",
+    "lang": "de",
+    "keywords": [
+      "Lohnanteil",
+      "Handwerkerleistung",
+      "§35a EStG"
+    ],
+    "statement": "Bei Privatkunden wird der Lohnanteil im Angebot und auf der Rechnung getrennt ausgewiesen, damit die Steuerermäßigung für Handwerkerleistungen nach § 35a EStG genutzt werden kann.",
+    "relations": [],
+    "quote": "Den Lohnanteil immer extra ausweisen, das können die Kunden von der Steuer absetzen.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g176",
+    "lang": "de",
+    "keywords": [
+      "Angebotsversand",
+      "Post"
+    ],
+    "statement": "Angebote werden ausgedruckt und per Post verschickt.",
+    "relations": [],
+    "quote": "Angebote gehen per Post raus, das wirkt seriöser.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-03-31",
+    "superseded_by": "g177"
+  },
+  {
+    "id": "g177",
+    "lang": "de",
+    "keywords": [
+      "Angebotsversand",
+      "PDF",
+      "Online-Annahme"
+    ],
+    "statement": "Angebote werden als PDF per E-Mail mit Link zur Online-Annahme verschickt; per Post nur auf Kundenwunsch.",
+    "relations": [],
+    "quote": "Keine Briefe mehr, das Angebot geht als PDF mit Annahme-Link raus, die Hälfte nimmt dann direkt online an.",
+    "status": "confirmed",
+    "valid_from": "2025-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g178",
+    "lang": "de",
+    "keywords": [
+      "Vor-Ort-Termin",
+      "Satellitenbild",
+      "Angebot"
+    ],
+    "statement": "Vor einem Wärmepumpenangebot findet immer ein Vor-Ort-Termin statt; für PV-Anlagen unter 10 kWp reicht eine Planung per Satellitenbild und Fotos vom Kunden.",
+    "relations": [],
+    "quote": "Wärmepumpe immer vor Ort, bei kleinen PV-Anlagen reicht das Satellitenbild und ein paar Fotos.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g179",
+    "lang": "de",
+    "keywords": [
+      "Nachfassen",
+      "Angebot",
+      "Telefon"
+    ],
+    "statement": "Sieben Tage nach Angebotsversand wird telefonisch nachgefasst.",
+    "relations": [],
+    "quote": "Nach einer Woche rufen wir an und fragen, ob noch Fragen sind, nicht drei Wochen warten.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g180",
+    "lang": "de",
+    "keywords": [
+      "Pauschalpreis",
+      "Leistungsbeschreibung",
+      "Risiko"
+    ],
+    "statement": "Pauschalpreisangebote werden nur bei klarer, vollständiger Leistungsbeschreibung erstellt; im Zweifel Einheitspreise.",
+    "relations": [],
+    "quote": "Pauschal nur, wenn wir genau wissen, was zu tun ist, sonst nach Aufwand.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g181",
+    "lang": "de",
+    "keywords": [
+      "Alternativposition",
+      "Kennzeichnung",
+      "Angebot"
+    ],
+    "statement": "Alternativpositionen werden im Angebot mit „Alt.“ gekennzeichnet und nicht in die Angebotssumme gerechnet.",
+    "relations": [],
+    "quote": "Alternativen mit Alt. markieren und nicht mitrechnen, sonst denkt der Kunde, das ist alles drin.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g182",
+    "lang": "de",
+    "keywords": [
+      "Rahmenvertrag",
+      "Rabatt",
+      "Wohnungsgenossenschaft"
+    ],
+    "statement": "Für die Wohnbau Sonnenhang eG gilt der Rahmenvertrag mit 8 % Rabatt auf alle Sanitär- und Heizungsleistungen.",
+    "relations": [
+      {
+        "kind": "customer",
+        "name": "Wohnbau Sonnenhang eG"
+      }
+    ],
+    "quote": "Die Sonnenhang kriegt ihre acht Prozent aus dem Rahmenvertrag, das gilt für alles Sanitär und Heizung.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g183",
+    "lang": "de",
+    "keywords": [
+      "Hausverwaltung",
+      "Mieter",
+      "Angebotsempfänger"
+    ],
+    "statement": "Angebote für Objekte der Hausverwaltung Lindenhof gehen immer an die Verwaltung, nie direkt an Mieter.",
+    "relations": [
+      {
+        "kind": "customer",
+        "name": "Hausverwaltung Lindenhof"
+      }
+    ],
+    "quote": "Bei Lindenhof schicken wir nichts an die Mieter, das geht immer über die Verwaltung.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g184",
+    "lang": "de",
+    "keywords": [
+      "Zweitkalkulation",
+      "Großprojekt",
+      "Mehrfamilienhaus"
+    ],
+    "statement": "Angebote über 50.000 € netto werden vor dem Versand von einem zweiten Kalkulator geprüft.",
+    "relations": [],
+    "quote": "Alles über fünfzigtausend rechnet einer nach, wir hatten schon mal eine Null zu wenig.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g185",
+    "lang": "de",
+    "keywords": [
+      "Fotodokumentation",
+      "Angebotsanlage",
+      "Skizze"
+    ],
+    "statement": "Jedem Angebot werden Fotos vom Vor-Ort-Termin und eine Skizze der geplanten Aufstellung beigelegt.",
+    "relations": [],
+    "quote": "Fotos und eine Skizze, wo was hinkommt, dann gibt es hinterher weniger Diskussionen.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g186",
+    "lang": "de",
+    "keywords": [
+      "Kundenmaterial",
+      "Einbaupauschale",
+      "Gewährleistung"
+    ],
+    "statement": "Stellt der Kunde Material selbst, wird eine Einbaupauschale berechnet und die Gewährleistung auf die Montage beschränkt.",
+    "relations": [],
+    "quote": "Wenn der Kunde was selbst kauft, nehmen wir eine Einbaupauschale und haften nur für die Montage.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g187",
+    "lang": "de",
+    "keywords": [
+      "Entsorgung",
+      "Altmaterial",
+      "Angebotsposition"
+    ],
+    "statement": "Die Entsorgung von Altmaterial (Altgeräte, Rohre, Heizkörper) steht immer als eigene Angebotsposition.",
+    "relations": [],
+    "quote": "Entsorgung ist nie inklusive, das kommt als eigene Position.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g188",
+    "lang": "de",
+    "keywords": [
+      "Heizleistung",
+      "Angebot",
+      "Normbedingung"
+    ],
+    "statement": "Im Angebot wird die Heizleistung einer Wärmepumpe immer in kW bei A-7/W35 angegeben, nicht die Nennleistung bei A7/W35.",
+    "relations": [],
+    "quote": "Schreibt die Leistung bei minus sieben Grad rein, nicht die schöne Zahl bei plus sieben, sonst vergleicht der Kunde Äpfel mit Birnen.",
+    "status": "confirmed",
+    "valid_from": "2025-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g189",
+    "lang": "de",
+    "keywords": [
+      "Textbausteine",
+      "KI",
+      "Angebot"
+    ],
+    "statement": "Vorschlag: Angebotstexte künftig mit geprüften KI-Textbausteinen vorschreiben lassen und nur noch anpassen.",
+    "relations": [],
+    "quote": "Man könnte die Beschreibungstexte von der KI vorschreiben lassen und wir korrigieren nur noch.",
+    "status": "proposed",
+    "valid_from": "2026-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g190",
+    "lang": "de",
+    "keywords": [
+      "Anfahrtspauschale",
+      "Entfernung",
+      "Kilometer"
+    ],
+    "statement": "Außerhalb von 50 km um den Betriebshof in der Industriestrasse wird eine Anfahrtspauschale von 0,90 € pro gefahrenem Kilometer berechnet.",
+    "relations": [],
+    "quote": "Über fünfzig Kilometer nehmen wir neunzig Cent pro Kilometer, die Fahrerei kostet ja.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g191",
+    "lang": "de",
+    "keywords": [
+      "Kundentermin",
+      "Uhrzeit",
+      "Samstag"
+    ],
+    "statement": "Kundentermine finden werktags zwischen 8:00 und 17:00 Uhr statt; Samstagstermine nur im Notdienst.",
+    "relations": [],
+    "quote": "Termine acht bis siebzehn Uhr, samstags nur wenn es brennt.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g192",
+    "lang": "de",
+    "keywords": [
+      "Terminbestätigung",
+      "SMS",
+      "Erinnerung"
+    ],
+    "statement": "Kunden erhalten zwei Tage vor dem Termin eine Terminerinnerung per SMS mit dem Zeitfenster.",
+    "relations": [],
+    "quote": "Zwei Tage vorher geht die SMS raus, seitdem stehen wir viel seltener vor verschlossener Tür.",
+    "status": "confirmed",
+    "valid_from": "2024-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g193",
+    "lang": "de",
+    "keywords": [
+      "Terminabsage",
+      "Ausfallpauschale",
+      "24 Stunden"
+    ],
+    "statement": "Sagt der Kunde einen Termin weniger als 24 Stunden vorher ab oder ist nicht anwesend, berechnen wir eine Ausfallpauschale von 75 €.",
+    "relations": [],
+    "quote": "Wer unter vierundzwanzig Stunden absagt, zahlt fünfundsiebzig, das steht auch in den AGB.",
+    "status": "confirmed",
+    "valid_from": "2024-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g194",
+    "lang": "de",
+    "keywords": [
+      "Wartungstermin",
+      "Saison",
+      "Planung"
+    ],
+    "statement": "Wartungstermine für Heizungen und Wärmepumpen werden bevorzugt von April bis Oktober vergeben, damit im Winter Kapazität für Störungen bleibt.",
+    "relations": [],
+    "quote": "Wartungen im Sommer, im Winter brauchen wir die Leute für Störungen.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g195",
+    "lang": "de",
+    "keywords": [
+      "Vor-Ort-Termin",
+      "Dauer",
+      "Wärmepumpe"
+    ],
+    "statement": "Für einen Vor-Ort-Termin zur Wärmepumpenberatung werden 90 Minuten eingeplant.",
+    "relations": [],
+    "quote": "Anderthalb Stunden für die Wärmepumpenberatung, sonst hetzen wir durchs Haus.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g196",
+    "lang": "de",
+    "keywords": [
+      "Disposition",
+      "Kalender",
+      "Planungstool"
+    ],
+    "statement": "Alle Kundentermine werden ausschließlich im Dispositionstool eingetragen, nicht in privaten Kalendern.",
+    "relations": [],
+    "quote": "Termine nur ins Dispo-Tool, nicht in den Handykalender, sonst sieht die keiner.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g197",
+    "lang": "de",
+    "keywords": [
+      "Abwesenheit",
+      "Schlüsselübergabe",
+      "Protokoll"
+    ],
+    "statement": "Ist der Kunde während der Montage nicht zu Hause, wird die Schlüsselübergabe schriftlich protokolliert und das Haus beim Verlassen abgeschlossen fotografiert.",
+    "relations": [],
+    "quote": "Wenn wir den Schlüssel kriegen, Übergabe aufschreiben und beim Gehen ein Foto von der abgeschlossenen Tür.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g198",
+    "lang": "de",
+    "keywords": [
+      "Betriebsferien",
+      "Weihnachten",
+      "Montage"
+    ],
+    "statement": "Montagetermine werden im Dezember nur bis zum 19.12. vergeben; zwischen den Jahren läuft nur der Notdienst.",
+    "relations": [],
+    "quote": "Nach dem neunzehnten Dezember keine Montagen mehr, zwischen den Jahren nur Notdienst.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g199",
+    "lang": "de",
+    "keywords": [
+      "Zeitfenster",
+      "Termin"
+    ],
+    "statement": "Kunden bekommen für Montage- und Servicetermine ein Zeitfenster von 4 Stunden (vormittags oder nachmittags).",
+    "relations": [],
+    "quote": "Vormittags oder nachmittags, genauer geht es nicht.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-10-31",
+    "superseded_by": "g200"
+  },
+  {
+    "id": "g200",
+    "lang": "de",
+    "keywords": [
+      "Zeitfenster",
+      "Termin",
+      "Servicetermin"
+    ],
+    "statement": "Kunden bekommen für Servicetermine ein Zeitfenster von 2 Stunden; verschiebt sich der Termin um mehr als 30 Minuten, ruft der Monteur an.",
+    "relations": [],
+    "quote": "Zwei Stunden Zeitfenster, das schafft die neue Tourenplanung, und wenn wir später kommen, wird angerufen.",
+    "status": "confirmed",
+    "valid_from": "2025-11-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g201",
+    "lang": "de",
+    "keywords": [
+      "Verspätung",
+      "Kunde informieren",
+      "Monteur"
+    ],
+    "statement": "Verspätet sich ein Monteur um mehr als 30 Minuten, informiert er den Kunden selbst telefonisch.",
+    "relations": [],
+    "quote": "Wer mehr als eine halbe Stunde zu spät ist, ruft selbst beim Kunden an, nicht das Büro.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g202",
+    "lang": "de",
+    "keywords": [
+      "Baubesprechung",
+      "Wochenplanung",
+      "Freitag"
+    ],
+    "statement": "Die Baustellenbesprechung für die Folgewoche findet jeden Freitag um 14:00 Uhr im Büro statt.",
+    "relations": [],
+    "quote": "Freitag zwei Uhr ist Baubesprechung, da sind alle Bauleiter da.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g203",
+    "lang": "de",
+    "keywords": [
+      "Abnahme",
+      "Abnahmeprotokoll",
+      "Übergabe"
+    ],
+    "statement": "Jede abgeschlossene Baustelle wird mit dem Kunden förmlich abgenommen; Mängel werden im Abnahmeprotokoll festgehalten.",
+    "relations": [],
+    "quote": "Ohne Abnahmeprotokoll keine Schlussrechnung, das ist die Regel.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g204",
+    "lang": "de",
+    "keywords": [
+      "Terminverschiebung",
+      "Lieferverzug",
+      "Kunde"
+    ],
+    "statement": "Verschiebt sich ein Montagetermin wegen Lieferverzug, wird der Kunde sofort informiert und erhält einen neuen Termin innerhalb von 3 Werktagen.",
+    "relations": [],
+    "quote": "Wenn die Ware nicht kommt, sofort beim Kunden melden und in drei Tagen einen neuen Termin geben.",
+    "status": "confirmed",
+    "valid_from": "2024-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g205",
+    "lang": "de",
+    "keywords": [
+      "Online-Terminbuchung",
+      "Beratung",
+      "Website"
+    ],
+    "statement": "Über die Website können Kunden nur Beratungstermine online buchen; Montage- und Servicetermine vergibt die Disposition.",
+    "relations": [],
+    "quote": "Online buchen geht nur für Beratung, Montagetermine macht die Dispo.",
+    "status": "confirmed",
+    "valid_from": "2025-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g206",
+    "lang": "de",
+    "keywords": [
+      "Förderantrag",
+      "BAFA",
+      "Wärmepumpe"
+    ],
+    "statement": "Förderanträge für Wärmepumpen werden beim BAFA gestellt, und zwar vor Unterschrift des Auftrags.",
+    "relations": [],
+    "quote": "BAFA-Antrag vor der Unterschrift, sonst ist die Förderung weg.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2024-02-26",
+    "superseded_by": "g207"
+  },
+  {
+    "id": "g207",
+    "lang": "de",
+    "keywords": [
+      "Förderantrag",
+      "KfW",
+      "BEG",
+      "Wärmepumpenförderung"
+    ],
+    "statement": "Die Wärmepumpenförderung (BEG EM, Heizungsförderung der KfW) beantragt der Kunde selbst im KfW-Portal; der Auftrag darf vorher nur mit auflösender oder aufschiebender Bedingung unterschrieben werden, gebaut wird erst nach Antragstellung.",
+    "relations": [],
+    "quote": "Antrag macht der Kunde im KfW-Portal, wir unterschreiben vorher nur mit der Förderbedingung im Vertrag, und angefangen wird erst nach dem Antrag.",
+    "status": "confirmed",
+    "valid_from": "2024-02-27",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g208",
+    "lang": "de",
+    "keywords": [
+      "Fördersatz",
+      "Klimageschwindigkeitsbonus",
+      "Einkommensbonus"
+    ],
+    "statement": "Fördersätze der Heizungsförderung: Grundförderung 30 %, Klimageschwindigkeitsbonus 20 %, Einkommensbonus 30 %, Effizienzbonus 5 %; insgesamt höchstens 70 %.",
+    "relations": [],
+    "quote": "Dreißig Grund, zwanzig Speed, dreißig Einkommen, fünf Effizienz, aber gedeckelt bei siebzig.",
+    "status": "confirmed",
+    "valid_from": "2024-02-27",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g209",
+    "lang": "de",
+    "keywords": [
+      "Bestätigung zum Antrag",
+      "BzA",
+      "Fachunternehmer"
+    ],
+    "statement": "Die Bestätigung zum Antrag (BzA) für die Heizungsförderung erstellen wir als Fachunternehmen innerhalb von 3 Werktagen nach Auftragsunterschrift.",
+    "relations": [],
+    "quote": "Die BzA machen wir, drei Tage nach Unterschrift muss die beim Kunden sein.",
+    "status": "confirmed",
+    "valid_from": "2024-02-27",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g210",
+    "lang": "de",
+    "keywords": [
+      "Bestätigung nach Durchführung",
+      "BnD",
+      "Verwendungsnachweis"
+    ],
+    "statement": "Die Bestätigung nach Durchführung (BnD) schicken wir dem Kunden innerhalb von 2 Wochen nach Inbetriebnahme zusammen mit der Schlussrechnung.",
+    "relations": [],
+    "quote": "BnD kommt mit der Schlussrechnung, zwei Wochen nach Inbetriebnahme, sonst wartet der Kunde ewig auf sein Geld.",
+    "status": "confirmed",
+    "valid_from": "2024-02-27",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g211",
+    "lang": "de",
+    "keywords": [
+      "Heizungsoptimierung",
+      "BAFA",
+      "Zuschuss"
+    ],
+    "statement": "Für Heizungsoptimierung (hydraulischer Abgleich, Pumpentausch) weisen wir auf den BAFA-Zuschuss von 15 % hin; der Antrag geht vor Auftragsvergabe.",
+    "relations": [],
+    "quote": "Für den Abgleich alleine gibt es fünfzehn Prozent vom BAFA, aber auch erst Antrag, dann Auftrag.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g212",
+    "lang": "de",
+    "keywords": [
+      "iSFP-Bonus",
+      "Sanierungsfahrplan",
+      "Gebäudehülle"
+    ],
+    "statement": "Liegt ein individueller Sanierungsfahrplan (iSFP) vor, erhöht sich die Förderung für Maßnahmen an der Gebäudehülle um 5 %; das ist bei Dachdämmung im Angebot zu erwähnen.",
+    "relations": [],
+    "quote": "Wenn der Kunde einen Sanierungsfahrplan hat, gibt es fünf Prozent mehr aufs Dach, das schreiben wir ins Angebot.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g213",
+    "lang": "de",
+    "keywords": [
+      "Ergänzungskredit",
+      "KfW 358",
+      "Finanzierung"
+    ],
+    "statement": "Kunden mit Heizungsförderung weisen wir auf den zinsverbilligten Ergänzungskredit der KfW (Programm 358/359) hin.",
+    "relations": [],
+    "quote": "Es gibt zusätzlich den Ergänzungskredit, 358 und 359, das wissen viele nicht.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g214",
+    "lang": "de",
+    "keywords": [
+      "PV-Förderung",
+      "Bund",
+      "regional"
+    ],
+    "statement": "Für PV-Anlagen auf Einfamilienhäusern gibt es keine Bundesförderung; Förderungen gibt es nur regional über Land, Kommune oder Stadtwerke.",
+    "relations": [],
+    "quote": "Für PV gibt es vom Bund nichts außer der Einspeisevergütung, schaut lokal.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g215",
+    "lang": "de",
+    "keywords": [
+      "Förderprogramme",
+      "kommunal",
+      "Übersicht"
+    ],
+    "statement": "Die Übersicht der kommunalen Förderprogramme liegt im Laufwerk unter Vertrieb/Förderung und wird monatlich aktualisiert.",
+    "relations": [],
+    "quote": "Die Liste mit den Programmen von den Gemeinden liegt im Vertriebsordner, das Büro aktualisiert die jeden Monat.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g216",
+    "lang": "de",
+    "keywords": [
+      "Batteriespeicher",
+      "Förderung",
+      "Stadtwerke"
+    ],
+    "statement": "Batteriespeicher werden nur noch regional gefördert; die Förderbedingungen der örtlichen Stadtwerke werden vor dem Angebot geprüft.",
+    "relations": [],
+    "quote": "Speicherförderung gibt es nur noch bei manchen Stadtwerken, bitte vorher nachschauen.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g217",
+    "lang": "de",
+    "keywords": [
+      "Förderhöhe",
+      "Angebot",
+      "Darstellung"
+    ],
+    "statement": "Im Wärmepumpenangebot wird die maximal mögliche Förderung von 70 % als Beispielrechnung ausgewiesen.",
+    "relations": [],
+    "quote": "Wir rechnen im Angebot mit den siebzig Prozent, das zieht.",
+    "status": "superseded",
+    "valid_from": "2024-02-27",
+    "valid_until": "2026-05-31",
+    "superseded_by": "g218"
+  },
+  {
+    "id": "g218",
+    "lang": "de",
+    "keywords": [
+      "Förderhöhe",
+      "Angebot",
+      "Darstellung",
+      "Bonus"
+    ],
+    "statement": "Im Wärmepumpenangebot wird nur die Grundförderung fest eingerechnet; Boni (Klimageschwindigkeit, Einkommen, Effizienz) werden als „möglich, vom Kunden zu prüfen“ aufgeführt.",
+    "relations": [],
+    "quote": "Nach den Beschwerden rechnen wir nur noch die Grundförderung fest, die Boni stehen als möglich drunter.",
+    "status": "confirmed",
+    "valid_from": "2026-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g219",
+    "lang": "de",
+    "keywords": [
+      "förderfähige Kosten",
+      "Höchstbetrag",
+      "Wohneinheit"
+    ],
+    "statement": "Die förderfähigen Kosten für die Heizungsförderung sind auf 30.000 € für die erste Wohneinheit begrenzt; für die 2. bis 6. Wohneinheit je 15.000 €.",
+    "relations": [],
+    "quote": "Dreißigtausend für die erste Wohnung, je fünfzehn für die nächsten, mehr wird nicht gefördert.",
+    "status": "confirmed",
+    "valid_from": "2024-02-27",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g220",
+    "lang": "de",
+    "keywords": [
+      "Effizienzbonus",
+      "R290",
+      "Erdwärme"
+    ],
+    "statement": "Den Effizienzbonus gibt es nur für Wärmepumpen mit natürlichem Kältemittel wie R290 oder mit Erdwärme, Wasser oder Abwasser als Wärmequelle.",
+    "relations": [],
+    "quote": "Effizienzbonus nur mit Propan oder Erdwärme, das ist noch ein Grund, warum wir R290 verkaufen.",
+    "status": "confirmed",
+    "valid_from": "2024-02-27",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g221",
+    "lang": "de",
+    "keywords": [
+      "Antragstellung",
+      "Vollmacht",
+      "Kunde"
+    ],
+    "statement": "Förderanträge stellen wir nicht im Namen des Kunden; wir unterstützen nur mit Unterlagen und der BzA.",
+    "relations": [],
+    "quote": "Wir klicken den Antrag nicht für den Kunden durch, das ist sein Antrag, wir liefern nur die Unterlagen.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g222",
+    "lang": "de",
+    "keywords": [
+      "Energieberater",
+      "Partner",
+      "Empfehlung"
+    ],
+    "statement": "Für Sanierungsfahrpläne und Energieausweise empfehlen wir die Energieberatung Hellweg als Partner.",
+    "relations": [
+      {
+        "kind": "partner",
+        "name": "Energieberatung Hellweg"
+      }
+    ],
+    "quote": "Wenn einer einen Energieberater braucht, geben wir Hellweg raus, die sind schnell.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g223",
+    "lang": "de",
+    "keywords": [
+      "Förderservice",
+      "Pauschale",
+      "Antragshilfe"
+    ],
+    "statement": "Vorschlag: Eine Förderservice-Pauschale von 199 € einführen, mit der wir den Kunden durch den Förderantrag begleiten.",
+    "relations": [],
+    "quote": "Der Förderkram kostet uns so viel Zeit, wir sollten dafür eine Pauschale nehmen, so zweihundert Euro.",
+    "status": "proposed",
+    "valid_from": "2026-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g224",
+    "lang": "de",
+    "keywords": [
+      "Steuerermäßigung",
+      "§35c EStG",
+      "energetische Sanierung"
+    ],
+    "statement": "Alternativ zur Förderung können Kunden die Steuerermäßigung für energetische Sanierung nach § 35c EStG nutzen; beides gleichzeitig für dieselbe Maßnahme ist ausgeschlossen.",
+    "relations": [],
+    "quote": "Entweder Förderung oder Steuer, beides geht nicht für dieselbe Sache, das fragen viele.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g225",
+    "lang": "de",
+    "keywords": [
+      "Förderzusage",
+      "Frist",
+      "Umsetzung"
+    ],
+    "statement": "Nach der Förderzusage hat der Kunde 36 Monate Zeit, die Maßnahme umzusetzen und nachzuweisen.",
+    "relations": [],
+    "quote": "Die Zusage gilt sechsunddreißig Monate, da ist Luft, aber nicht unendlich.",
+    "status": "confirmed",
+    "valid_from": "2024-02-27",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g226",
+    "lang": "en",
+    "keywords": [
+      "quote",
+      "English template",
+      "legally binding"
+    ],
+    "statement": "Quotes for English-speaking customers are prepared with the English quote template; the German version attached to it is the legally binding one.",
+    "relations": [],
+    "quote": "We send them the English template, but the German PDF goes along and that's the one that counts legally.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g227",
+    "lang": "en",
+    "keywords": [
+      "supplier",
+      "lead time",
+      "heat pump components"
+    ],
+    "statement": "Orders with Nordwind Components must be placed by Wednesday noon to make the next week's delivery; their standard lead time for heat pump spare parts is 5 working days.",
+    "relations": [
+      {
+        "kind": "supplier",
+        "name": "Nordwind Components"
+      }
+    ],
+    "quote": "If it's not in Nordwind's system by Wednesday lunchtime, you're not getting it next week, simple as that.",
+    "status": "confirmed",
+    "valid_from": "2025-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g228",
+    "lang": "en",
+    "keywords": [
+      "inverter",
+      "warranty registration",
+      "WR-8800"
+    ],
+    "statement": "Inverters of type WR-8800 must be registered in the manufacturer portal within 30 days of commissioning to get the 10-year warranty; the office handles the registration.",
+    "relations": [],
+    "quote": "Thirty days, otherwise the ten-year warranty on the 8800 is gone, so the office does the registration, not the installers.",
+    "status": "confirmed",
+    "valid_from": "2024-11-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g229",
+    "lang": "en",
+    "keywords": [
+      "battery storage",
+      "indoor installation",
+      "ambient temperature"
+    ],
+    "statement": "Battery storage units are only installed indoors in rooms that stay between 5 °C and 30 °C all year; garages without frost protection are not suitable.",
+    "relations": [],
+    "quote": "No batteries in a cold garage, the room has to stay between five and thirty degrees, otherwise the cells degrade.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g230",
+    "lang": "en",
+    "keywords": [
+      "defrost cycle",
+      "outdoor unit",
+      "steam"
+    ],
+    "statement": "When customers report steam or fog coming from the heat pump outdoor unit in winter, we explain that this is the normal defrost cycle and no call-out is needed.",
+    "relations": [],
+    "quote": "Half the winter calls are people seeing steam from the outdoor unit. That's defrosting, tell them it's normal and save the trip.",
+    "status": "confirmed",
+    "valid_from": "2024-12-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g231",
+    "lang": "en",
+    "keywords": [
+      "load management",
+      "EV charging",
+      "apartment building"
+    ],
+    "statement": "In apartment buildings with more than two EV chargers, dynamic load management is mandatory so the building connection is not overloaded.",
+    "relations": [],
+    "quote": "Three or more chargers in one building and we put in load management, otherwise the main fuse blows the first cold evening.",
+    "status": "confirmed",
+    "valid_from": "2025-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g232",
+    "lang": "en",
+    "keywords": [
+      "invoicing",
+      "currency",
+      "foreign customers"
+    ],
+    "statement": "All invoices are issued in euros, including for customers with foreign bank accounts; we do not accept payments in other currencies.",
+    "relations": [],
+    "quote": "Euro only, even if the customer has a British account, they sort out the conversion themselves.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g233",
+    "lang": "en",
+    "keywords": [
+      "onboarding",
+      "safety briefing",
+      "new hires"
+    ],
+    "statement": "New hires receive their safety briefing on the first working day before they go to any site; no site visit without a signed briefing.",
+    "relations": [],
+    "quote": "Nobody goes out on day one without the safety briefing signed, I don't care how busy we are.",
+    "status": "confirmed",
+    "valid_from": "2025-01-15",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g234",
+    "lang": "en",
+    "keywords": [
+      "subcontractor",
+      "timesheet",
+      "deadline"
+    ],
+    "statement": "Subcontractors must submit their timesheets for the previous week by Monday 10:00; late timesheets are paid in the next payment run.",
+    "relations": [],
+    "quote": "Timesheets by Monday ten o'clock, if it comes later it waits for the next payment run.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g235",
+    "lang": "en",
+    "keywords": [
+      "mileage",
+      "travel expenses",
+      "private car"
+    ],
+    "statement": "Employees using their private car for business trips are reimbursed at 0.30 € per kilometre.",
+    "relations": [],
+    "quote": "Thirty cents per kilometre if you take your own car.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-12-31",
+    "superseded_by": "g236"
+  },
+  {
+    "id": "g236",
+    "lang": "en",
+    "keywords": [
+      "mileage",
+      "travel expenses",
+      "private car"
+    ],
+    "statement": "Employees using their private car for business trips are reimbursed at 0.38 € per kilometre; trips must be logged in the expense app within the same month.",
+    "relations": [],
+    "quote": "We raised the private car rate to thirty-eight cents, but only if the trip is in the expense app that same month.",
+    "status": "confirmed",
+    "valid_from": "2026-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g237",
+    "lang": "en",
+    "keywords": [
+      "data privacy",
+      "customer photos",
+      "messenger"
+    ],
+    "statement": "Photos of customer homes or documents must not be shared in private messenger groups; site photos go only into the field app.",
+    "relations": [],
+    "quote": "No customer photos in WhatsApp groups, full stop. The field app is where site photos belong.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g238",
+    "lang": "en",
+    "keywords": [
+      "password manager",
+      "IT security",
+      "laptop"
+    ],
+    "statement": "All company laptops and phones use the company password manager; passwords must not be stored in browsers or notes.",
+    "relations": [],
+    "quote": "Password manager for everyone, and I don't want to see passwords on sticky notes or saved in Chrome anymore.",
+    "status": "confirmed",
+    "valid_from": "2024-07-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g239",
+    "lang": "en",
+    "keywords": [
+      "smart lock",
+      "door lock",
+      "locksmith"
+    ],
+    "statement": "We do not install smart locks or keypad door locks; customers are referred to our locksmith partner.",
+    "relations": [],
+    "quote": "Door locks aren't our trade. If someone wants a keypad lock, give them the locksmith's number.",
+    "status": "confirmed",
+    "valid_from": "2024-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g240",
+    "lang": "en",
+    "keywords": [
+      "battery bank",
+      "fire protection",
+      "large storage"
+    ],
+    "statement": "Battery banks with more than 20 kWh total capacity require a fire protection review before the quote is sent.",
+    "relations": [],
+    "quote": "Anything above twenty kilowatt hours of battery bank gets a fire protection check first, the insurers are asking about it now.",
+    "status": "confirmed",
+    "valid_from": "2025-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g241",
+    "lang": "en",
+    "keywords": [
+      "service hotline",
+      "opening hours",
+      "emergency line"
+    ],
+    "statement": "The service hotline is staffed Monday to Friday from 8:00 to 17:00; outside these hours callers are forwarded to the emergency line.",
+    "relations": [],
+    "quote": "The hotline is eight to five on weekdays, after that it rolls over to the emergency phone.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g242",
+    "lang": "en",
+    "keywords": [
+      "heating capacity",
+      "datasheet",
+      "rating point"
+    ],
+    "statement": "In English datasheets and quotes, heat pump heating capacity is always stated at A-7/W35, not the nominal rating at A7/W35.",
+    "relations": [],
+    "quote": "Use the minus seven figure for capacity, the plus seven number makes the unit look bigger than it is.",
+    "status": "confirmed",
+    "valid_from": "2025-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g243",
+    "lang": "en",
+    "keywords": [
+      "plant room",
+      "floor drain",
+      "indoor heat pump"
+    ],
+    "statement": "Before installing a heat pump indoors, the plant room must have a floor drain or a condensate pump; otherwise the customer must add one first.",
+    "relations": [],
+    "quote": "No floor drain in the plant room means we add a condensate pump or the customer gets one put in, we're not leaving water on the floor.",
+    "status": "confirmed",
+    "valid_from": "2024-08-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g244",
+    "lang": "en",
+    "keywords": [
+      "ground source",
+      "borehole",
+      "drilling permit"
+    ],
+    "statement": "For ground source heat pumps, drilling only starts after the water authority has issued the permit; the drilling partner submits the application.",
+    "relations": [],
+    "quote": "The drilling crew doesn't move until the permit from the water authority is there, they do the paperwork.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g245",
+    "lang": "en",
+    "keywords": [
+      "scaffolding",
+      "inspection",
+      "tag"
+    ],
+    "statement": "Scaffolding must be inspected by the site lead every morning and carry a green tag; a red tag means nobody climbs it.",
+    "relations": [],
+    "quote": "Green tag, you go up. Red tag or no tag, you stay on the ground.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g246",
+    "lang": "en",
+    "keywords": [
+      "roof work",
+      "weather",
+      "wind speed"
+    ],
+    "statement": "No roof work at wind speeds above 50 km/h, during thunderstorms or on icy surfaces; the site lead decides on the day.",
+    "relations": [],
+    "quote": "Above fifty km/h wind or ice on the roof, everyone stays down, the site lead makes the call.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g247",
+    "lang": "en",
+    "keywords": [
+      "asbestos",
+      "stop work",
+      "suspected material"
+    ],
+    "statement": "If materials suspected to contain asbestos are found during work, work stops immediately and the office arranges a sample analysis.",
+    "relations": [],
+    "quote": "If you think it's asbestos, stop, step back and call the office, we get a sample tested before anyone touches it again.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g248",
+    "lang": "en",
+    "keywords": [
+      "emergency call-out",
+      "heating failure",
+      "response time"
+    ],
+    "statement": "For heating failures when outside temperatures are below 0 °C, the emergency service responds within 4 hours.",
+    "relations": [],
+    "quote": "Below zero and no heating, we're there in four hours, that's what we promise.",
+    "status": "confirmed",
+    "valid_from": "2024-11-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g249",
+    "lang": "en",
+    "keywords": [
+      "meter cabinet",
+      "replacement",
+      "customer explanation"
+    ],
+    "statement": "Customers are told early that older meter cabinets usually have to be replaced for PV or EV chargers, and that this can add several thousand euros.",
+    "relations": [],
+    "quote": "Tell them about the meter cabinet in the first meeting, nobody likes a three thousand euro surprise later.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g250",
+    "lang": "en",
+    "keywords": [
+      "feed-in limit",
+      "smart meter",
+      "60 percent"
+    ],
+    "statement": "New PV systems without a smart meter gateway are limited to feeding 60 % of their peak power into the grid; customers are informed in the quote.",
+    "relations": [],
+    "quote": "Without a smart meter the new systems can only push sixty percent into the grid, put that in the quote so nobody is surprised.",
+    "status": "confirmed",
+    "valid_from": "2025-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g251",
+    "lang": "en",
+    "keywords": [
+      "smart meter gateway",
+      "metering point operator",
+      "installation"
+    ],
+    "statement": "Smart meter gateways are installed by the metering point operator, not by us; we only prepare the meter cabinet space.",
+    "relations": [],
+    "quote": "The gateway itself comes from the metering operator, we just make room for it in the cabinet.",
+    "status": "confirmed",
+    "valid_from": "2025-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g252",
+    "lang": "en",
+    "keywords": [
+      "payment",
+      "bank transfer",
+      "cash"
+    ],
+    "statement": "Customers pay by bank transfer only; installers do not accept cash or card payments on site.",
+    "relations": [],
+    "quote": "Bank transfer, nothing else. The lads don't take cash on site.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g253",
+    "lang": "en",
+    "keywords": [
+      "phishing",
+      "bank details",
+      "verification"
+    ],
+    "statement": "If a supplier emails new bank details, the change must be verified by calling the supplier on a known phone number before any payment.",
+    "relations": [],
+    "quote": "After the fake invoice thing: new bank details by email means you call them on the number we already have, never the one in the email.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g254",
+    "lang": "en",
+    "keywords": [
+      "company van",
+      "damage report",
+      "photos"
+    ],
+    "statement": "Damage to company vans must be reported to the office within 24 hours with photos, even small scratches.",
+    "relations": [],
+    "quote": "Any scratch on the van, photos to the office within a day, otherwise we can't claim it.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g255",
+    "lang": "en",
+    "keywords": [
+      "fuel card",
+      "company vehicle",
+      "receipt"
+    ],
+    "statement": "Fuel cards may only be used for the assigned company vehicle; the mileage is entered at every fill-up.",
+    "relations": [],
+    "quote": "Fuel card only for your own van, and type in the mileage every time you fill up.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g256",
+    "lang": "en",
+    "keywords": [
+      "sick leave",
+      "dispatcher",
+      "notification"
+    ],
+    "statement": "Employees who are sick call the dispatcher by 7:00 a.m.; a text message is not enough.",
+    "relations": [],
+    "quote": "If you're sick, call dispatch before seven. A text doesn't count.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g257",
+    "lang": "en",
+    "keywords": [
+      "customer complaint",
+      "acknowledgement",
+      "ticket"
+    ],
+    "statement": "Customer complaints are acknowledged within one working day and logged as a ticket with a named owner.",
+    "relations": [],
+    "quote": "Every complaint gets an answer the next working day and a ticket with someone's name on it.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g258",
+    "lang": "en",
+    "keywords": [
+      "warranty claim",
+      "photo documentation",
+      "defect"
+    ],
+    "statement": "Warranty claims are only processed with photos of the defect and the serial number of the device.",
+    "relations": [],
+    "quote": "No photo, no serial number, no warranty claim, the manufacturer sends it straight back.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g259",
+    "lang": "en",
+    "keywords": [
+      "noise level",
+      "WP-2207",
+      "sound pressure"
+    ],
+    "statement": "The heat pump model WP-2207 has a sound pressure level of 35 dB(A) at 3 m distance in night mode; this value is used in neighbour discussions.",
+    "relations": [],
+    "quote": "For the 2207 we quote thirty-five dB at three metres in night mode, that usually calms the neighbours down.",
+    "status": "confirmed",
+    "valid_from": "2025-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g260",
+    "lang": "en",
+    "keywords": [
+      "hot water",
+      "legionella",
+      "temperature"
+    ],
+    "statement": "Domestic hot water cylinders are set to at least 60 °C at the outlet once a week to prevent legionella.",
+    "relations": [],
+    "quote": "Once a week the cylinder goes to sixty degrees, that's not optional.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g261",
+    "lang": "en",
+    "keywords": [
+      "underfloor heating",
+      "flow temperature",
+      "screed"
+    ],
+    "statement": "Underfloor heating circuits are designed for a flow temperature of 35 °C; new screed must be heated up using the documented heat-up protocol.",
+    "relations": [],
+    "quote": "Thirty-five degrees flow for underfloor, and new screed only with the heat-up protocol, otherwise it cracks.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g262",
+    "lang": "en",
+    "keywords": [
+      "air conditioning",
+      "split unit",
+      "commercial"
+    ],
+    "statement": "We do not install air conditioning units for private homes; air-to-air heat pumps are offered for commercial customers only.",
+    "relations": [],
+    "quote": "No AC for houses, we only do air-to-air for businesses.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g263",
+    "lang": "en",
+    "keywords": [
+      "EV charger",
+      "22 kW",
+      "grid operator approval"
+    ],
+    "statement": "EV chargers with 22 kW need the grid operator's approval before installation; 11 kW chargers only need to be registered.",
+    "relations": [],
+    "quote": "Twenty-two kilowatt needs approval, eleven just a registration, so don't book the install before the letter's there.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g264",
+    "lang": "en",
+    "keywords": [
+      "snow",
+      "PV modules",
+      "roof safety"
+    ],
+    "statement": "Installers do not remove snow from PV modules, and customers are advised not to climb on the roof to do it themselves.",
+    "relations": [],
+    "quote": "We don't shovel snow off panels, and tell the customers not to do it either, it melts off by itself.",
+    "status": "confirmed",
+    "valid_from": "2024-12-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g265",
+    "lang": "en",
+    "keywords": [
+      "minimum charge",
+      "service call"
+    ],
+    "statement": "The minimum charge for a service call is 150 € net.",
+    "relations": [],
+    "quote": "One fifty minimum for any service call.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-12-31",
+    "superseded_by": "g266"
+  },
+  {
+    "id": "g266",
+    "lang": "en",
+    "keywords": [
+      "minimum charge",
+      "service call",
+      "travel"
+    ],
+    "statement": "The minimum charge for a service call is 190 € net, including travel within 25 km and the first half hour of work.",
+    "relations": [],
+    "quote": "We're going to one ninety minimum, but that includes the drive within twenty-five kilometres and the first half hour.",
+    "status": "confirmed",
+    "valid_from": "2026-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g267",
+    "lang": "en",
+    "keywords": [
+      "team meeting",
+      "stand-up",
+      "Monday"
+    ],
+    "statement": "The weekly team stand-up takes place every Monday at 7:15 in the yard and lasts no longer than 15 minutes.",
+    "relations": [],
+    "quote": "Monday quarter past seven in the yard, fifteen minutes max, then everyone drives out.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g268",
+    "lang": "en",
+    "keywords": [
+      "customer portal",
+      "access",
+      "documents"
+    ],
+    "statement": "Customers get access to the customer portal after signing the contract; quotes, invoices and handover documents are stored there.",
+    "relations": [],
+    "quote": "Once they sign, they get portal access, then they can download everything themselves instead of emailing us.",
+    "status": "confirmed",
+    "valid_from": "2025-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g269",
+    "lang": "en",
+    "keywords": [
+      "referral bonus",
+      "customer",
+      "voucher"
+    ],
+    "statement": "Proposal: introduce a 100 € voucher for customers who refer a new customer who signs a contract.",
+    "relations": [],
+    "quote": "What if we gave customers a hundred euro voucher when someone they refer signs? Let's talk about it next week.",
+    "status": "proposed",
+    "valid_from": "2026-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g270",
+    "lang": "en",
+    "keywords": [
+      "refrigerant leak",
+      "heat pump",
+      "certified technician"
+    ],
+    "statement": "If a refrigerant leak is suspected on a heat pump, the unit is switched off and only a technician with refrigerant certification may open the circuit.",
+    "relations": [],
+    "quote": "Suspected leak, switch it off and wait for one of the certified guys, nobody else opens the circuit.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g271",
+    "lang": "en",
+    "keywords": [
+      "GEG",
+      "65 percent renewable",
+      "new heating"
+    ],
+    "statement": "We explain to customers that new heating systems must run on at least 65 % renewable energy under the Building Energy Act (GEG) once the municipal heat plan applies.",
+    "relations": [],
+    "quote": "Customers are confused about the sixty-five percent rule, explain it simply: new heating has to be mostly renewable once the heat plan is out.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g272",
+    "lang": "en",
+    "keywords": [
+      "oil heating",
+      "replacement",
+      "deadline"
+    ],
+    "statement": "Customers with oil boilers older than 30 years are informed that the boiler may have to be replaced by law and are offered a heat pump consultation.",
+    "relations": [],
+    "quote": "Anyone with a thirty-year-old oil boiler gets the info about the replacement duty and a heat pump consultation offer.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g273",
+    "lang": "en",
+    "keywords": [
+      "datasheets",
+      "English",
+      "request"
+    ],
+    "statement": "English datasheets are sent on request; we do not translate manufacturer documents ourselves.",
+    "relations": [],
+    "quote": "If they want it in English, we send the manufacturer's English datasheet, we don't translate anything ourselves.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g274",
+    "lang": "en",
+    "keywords": [
+      "battery modules",
+      "ST-1000",
+      "stacking"
+    ],
+    "statement": "Battery storage ST-1000 consists of 5 kWh modules; a maximum of 4 modules can be stacked per tower.",
+    "relations": [],
+    "quote": "The ST-1000 is five kilowatt hours per module and you can stack four, more needs a second tower.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g275",
+    "lang": "en",
+    "keywords": [
+      "grid connection request",
+      "office",
+      "documents"
+    ],
+    "statement": "The office submits grid connection requests to the grid operator once the customer has signed and provided the site plan.",
+    "relations": [],
+    "quote": "The office does the grid connection request once we have the signature and the site plan.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g276",
+    "lang": "en",
+    "keywords": [
+      "handover",
+      "checklist",
+      "owner's manual"
+    ],
+    "statement": "Every system is handed over with the handover checklist and the owner's manual; the customer signs the checklist.",
+    "relations": [],
+    "quote": "Handover means the checklist, the manual, and the customer's signature, every time.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g277",
+    "lang": "en",
+    "keywords": [
+      "instantaneous water heater",
+      "21 kW",
+      "approval"
+    ],
+    "statement": "Electric instantaneous water heaters above 12 kW require approval from the grid operator; the common 21 kW and 24 kW units are always registered.",
+    "relations": [],
+    "quote": "The twenty-one kilowatt instantaneous heaters need the grid operator's okay, don't just hang them up.",
+    "status": "confirmed",
+    "valid_from": "2024-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g278",
+    "lang": "en",
+    "keywords": [
+      "pipe insulation",
+      "GEG",
+      "heating pipes"
+    ],
+    "statement": "Heating and hot water pipes in unheated rooms are insulated according to GEG with insulation thickness equal to the pipe diameter.",
+    "relations": [],
+    "quote": "Insulation as thick as the pipe, that's the GEG rule, cellars included.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g279",
+    "lang": "en",
+    "keywords": [
+      "noise complaint",
+      "neighbour",
+      "sound cover"
+    ],
+    "statement": "If neighbours complain about heat pump noise, we first check night mode settings and then offer an acoustic cover at cost price.",
+    "relations": [],
+    "quote": "First check the night mode, then offer the acoustic cover at cost, that solves most neighbour complaints.",
+    "status": "confirmed",
+    "valid_from": "2025-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g280",
+    "lang": "en",
+    "keywords": [
+      "commissioning photos",
+      "cloud folder"
+    ],
+    "statement": "Commissioning photos are uploaded to the shared cloud folder of the project.",
+    "relations": [],
+    "quote": "Photos go into the project folder in the cloud.",
+    "status": "superseded",
+    "valid_from": "2023-01-01",
+    "valid_until": "2025-02-28",
+    "superseded_by": "g281"
+  },
+  {
+    "id": "g281",
+    "lang": "en",
+    "keywords": [
+      "commissioning photos",
+      "field app",
+      "documentation"
+    ],
+    "statement": "Commissioning photos are taken and uploaded directly in the field app; the shared cloud folder is no longer used for photos.",
+    "relations": [],
+    "quote": "Stop using the cloud folder, all commissioning photos go straight into the field app now.",
+    "status": "confirmed",
+    "valid_from": "2025-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g282",
+    "lang": "en",
+    "keywords": [
+      "contract",
+      "English explanation",
+      "binding language"
+    ],
+    "statement": "Contracts are explained to customers who do not speak German in English; the German contract text is the binding version.",
+    "relations": [],
+    "quote": "We walk them through it in English, but what they sign is the German contract.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g283",
+    "lang": "en",
+    "keywords": [
+      "holiday request",
+      "notice",
+      "summer"
+    ],
+    "statement": "Holiday requests must be submitted at least four weeks in advance; in June, July and August at most two installers may be on holiday at the same time.",
+    "relations": [],
+    "quote": "Four weeks' notice for holidays, and in summer no more than two installers off at once.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g284",
+    "lang": "en",
+    "keywords": [
+      "tool theft",
+      "police report",
+      "insurance"
+    ],
+    "statement": "Stolen tools are reported to the police the same day; the police report number is needed for the insurance claim.",
+    "relations": [],
+    "quote": "If tools get nicked, police report same day, without the number the insurance won't pay.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g285",
+    "lang": "en",
+    "keywords": [
+      "weekend work",
+      "surcharge",
+      "overtime"
+    ],
+    "statement": "Weekend work for customers is charged with a 25 % surcharge on Saturdays and 50 % on Sundays and public holidays.",
+    "relations": [],
+    "quote": "Saturday plus twenty-five, Sunday and holidays plus fifty, that goes in every weekend quote.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g286",
+    "lang": "en",
+    "keywords": [
+      "heating system pressure",
+      "bar",
+      "refill"
+    ],
+    "statement": "Customers may refill their heating system themselves if the pressure drops below 1 bar; if it drops more than twice a year, a service visit is scheduled.",
+    "relations": [],
+    "quote": "They can top it up to one and a half bar themselves, but if it keeps dropping we need to look for the leak.",
+    "status": "confirmed",
+    "valid_from": "2024-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g287",
+    "lang": "en",
+    "keywords": [
+      "bathroom renovation",
+      "duration",
+      "planning"
+    ],
+    "statement": "A standard bathroom renovation is planned with three weeks on site; customers are told they will be without a usable bathroom for at least ten days.",
+    "relations": [],
+    "quote": "Three weeks for a bathroom, and be honest with them that they won't have a shower for ten days.",
+    "status": "confirmed",
+    "valid_from": "2024-03-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g288",
+    "lang": "en",
+    "keywords": [
+      "roof inspection",
+      "storm",
+      "insurance"
+    ],
+    "statement": "After a storm, existing customers can request a roof inspection with a photo report that they can submit to their insurer.",
+    "relations": [],
+    "quote": "After storms we offer the inspection with photos, the insurers love a proper report.",
+    "status": "confirmed",
+    "valid_from": "2024-10-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g289",
+    "lang": "en",
+    "keywords": [
+      "gutter guard",
+      "leaves",
+      "maintenance"
+    ],
+    "statement": "Gutter guards are offered for houses with large trees nearby; they reduce but do not replace annual gutter cleaning.",
+    "relations": [],
+    "quote": "Gutter guards help with the leaves but they still need cleaning once a year, don't oversell it.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g290",
+    "lang": "en",
+    "keywords": [
+      "lightning protection",
+      "PV",
+      "separation distance"
+    ],
+    "statement": "When a PV system is installed on a building with lightning protection, the separation distance is calculated and documented.",
+    "relations": [],
+    "quote": "If there's a lightning rod, the separation distance has to be on paper, not just eyeballed.",
+    "status": "confirmed",
+    "valid_from": "2024-11-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g291",
+    "lang": "en",
+    "keywords": [
+      "lock-out",
+      "padlock",
+      "electrical safety"
+    ],
+    "statement": "Before working on electrical circuits, installers isolate the circuit and lock out the breaker with their personal padlock and tag.",
+    "relations": [],
+    "quote": "Your own padlock on the breaker, every time, nobody switches it back on while you're working.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g292",
+    "lang": "en",
+    "keywords": [
+      "KfW portal",
+      "English-speaking customers",
+      "support"
+    ],
+    "statement": "The office may walk English-speaking customers through the KfW subsidy portal on a video call, but the customer submits the application themselves.",
+    "relations": [],
+    "quote": "We can share screens and explain the KfW portal in English, but they have to click submit themselves.",
+    "status": "confirmed",
+    "valid_from": "2024-09-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g293",
+    "lang": "en",
+    "keywords": [
+      "chatbot",
+      "website",
+      "FAQ"
+    ],
+    "statement": "Proposal: add a chatbot to the website that answers frequent questions about heat pumps and subsidies.",
+    "relations": [],
+    "quote": "Could we put a little chatbot on the site for the standard questions? The phone is ringing nonstop with the same five questions.",
+    "status": "proposed",
+    "valid_from": "2026-09-20",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g294",
+    "lang": "en",
+    "keywords": [
+      "apartment owners association",
+      "heat pump",
+      "approval"
+    ],
+    "statement": "For heat pumps in buildings with an owners' association, the association's resolution is required before the quote; the outdoor unit location must be part of it.",
+    "relations": [],
+    "quote": "For flats we need the owners' association to agree first, including where the outdoor unit goes.",
+    "status": "confirmed",
+    "valid_from": "2025-02-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g295",
+    "lang": "en",
+    "keywords": [
+      "CO2 price",
+      "gas",
+      "explanation"
+    ],
+    "statement": "In consultations we explain the rising CO2 price on gas and oil with the current figure from the official table, without forecasting future prices.",
+    "relations": [],
+    "quote": "Show them today's CO2 price from the table, but don't promise what it'll be in five years.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g296",
+    "lang": "en",
+    "keywords": [
+      "thermal imaging",
+      "winter",
+      "service"
+    ],
+    "statement": "Proposal: offer thermal imaging of building envelopes in winter as a paid service for 249 €.",
+    "relations": [],
+    "quote": "We have the camera anyway, we could sell thermal imaging in winter for two-fifty or so.",
+    "status": "proposed",
+    "valid_from": "2026-10-10",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g297",
+    "lang": "en",
+    "keywords": [
+      "energy audit",
+      "referral",
+      "partner"
+    ],
+    "statement": "Customers who need an energy audit or a renovation roadmap are referred to our energy consultant partner.",
+    "relations": [
+      {
+        "kind": "partner",
+        "name": "Energieberatung Hellweg"
+      }
+    ],
+    "quote": "Energy audits we pass on to Hellweg, they do the roadmaps too.",
+    "status": "confirmed",
+    "valid_from": "2024-05-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g298",
+    "lang": "en",
+    "keywords": [
+      "online review",
+      "handover",
+      "customer feedback"
+    ],
+    "statement": "After a successful handover, customers receive an email asking for an online review.",
+    "relations": [],
+    "quote": "After handover we send the review request, the happy customers never think of it on their own.",
+    "status": "confirmed",
+    "valid_from": "2025-04-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g299",
+    "lang": "en",
+    "keywords": [
+      "late payment interest",
+      "B2B",
+      "base rate"
+    ],
+    "statement": "For business customers, late payment interest is charged at 9 percentage points above the base rate.",
+    "relations": [],
+    "quote": "For businesses we charge nine points over the base rate when they pay late, that's the legal rate.",
+    "status": "confirmed",
+    "valid_from": "2024-01-01",
+    "valid_until": null,
+    "superseded_by": null
+  },
+  {
+    "id": "g300",
+    "lang": "en",
+    "keywords": [
+      "dunning",
+      "English-speaking customers",
+      "reminder"
+    ],
+    "statement": "Payment reminders to English-speaking customers follow the same schedule as German ones and use the English reminder template.",
+    "relations": [],
+    "quote": "Same dunning schedule for English customers, just use the English letter.",
+    "status": "confirmed",
+    "valid_from": "2024-06-01",
+    "valid_until": null,
+    "superseded_by": null
+  }
+]

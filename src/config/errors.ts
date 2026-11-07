@@ -1,0 +1,38 @@
+export type StartupRefusal =
+  | "auth-mode-missing"
+  | "auth-mode-unknown"
+  | "secret-missing"
+  | "secret-too-short"
+  | "secrets-equal"
+  | "invalid-env"
+  | "dev-variable-in-access-mode"
+  | "non-loopback-host"
+  | "config-unreadable"
+  | "config-invalid"
+  | "access-missing"
+  | "public-url-not-https"
+  | "team-domain-not-https"
+  | "data-dir-not-writable"
+  | "data-dir-permissions"
+  | "ops-socket-unavailable"
+  | "ops-socket-path-too-long"
+  | "reranker-key-missing"
+  | "key-dir-invalid"
+  | "feeder-secret-missing"
+  | "feeder-secret-too-short"
+  | "feeder-secret-reused";
+
+/**
+ * A reason the service refuses to start. Messages name variables and paths, never their values,
+ * so the error can be printed as is.
+ */
+export class StartupError extends Error {
+  constructor(
+    readonly reason: StartupRefusal,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(`${reason}: ${message}`, options);
+    this.name = "StartupError";
+  }
+}

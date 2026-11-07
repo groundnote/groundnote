@@ -1,0 +1,6 @@
+{
+  "value": [
+    { "displayName": "Anna Beispiel", "email": "Anna@Example.org" },
+    { "displayName": "Bob Beispiel", "email": null }
+  ]
+}

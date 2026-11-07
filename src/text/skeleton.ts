@@ -1,0 +1,157 @@
+/**
+ * The folding every look-alike check reads, shared by the approval policy and the entity names.
+ * Imports nothing of the project. The tables and `SKELETON_STEPS` are part of the ruleset (`r9`):
+ * `rulesetCanonicalJson()` in src/decision/policy/ruleset.ts hashes them, so a change here is a change of the ruleset.
+ */
+
+/**
+ * §5.1 confusables: Cyrillic and Greek letters that look like a Latin letter, mapped to it (the
+ * letter part of the UTS #39 skeleton for these scripts). Digits are not folded, so an IBAN keeps
+ * its digits; a look-alike inside a Latin word is also the doubt `mixed-script`.
+ */
+export const CONFUSABLES: Readonly<Record<string, string>> = {
+  // Cyrillic capitals
+  "\u0405": "S", "\u0406": "I", "\u0408": "J", "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K",
+  "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T", "\u0423": "Y",
+  "\u0425": "X", "\u04ae": "Y", "\u04c0": "I", "\u051a": "Q", "\u051c": "W",
+  // Cyrillic small letters
+  "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
+  "\u0455": "s", "\u0456": "i", "\u0458": "j", "\u04bb": "h", "\u04af": "y", "\u04cf": "l", "\u0501": "d",
+  "\u051b": "q", "\u051d": "w",
+  // Greek capitals
+  "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H", "\u0399": "I", "\u039a": "K",
+  "\u039c": "M", "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+  // Greek small letters
+  "\u03b1": "a", "\u03b3": "y", "\u03b9": "i", "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c5": "u",
+  "\u03c7": "x",
+};
+const CONFUSABLE_CHAR = new RegExp(`[${Object.keys(CONFUSABLES).join("")}]`, "gu");
+
+const isSmall = ([letter]: readonly [string, string]): boolean => letter === letter.toLowerCase();
+const confusablePairs = Object.entries(CONFUSABLES);
+
+/**
+ * The table of names, which are compared lowercase: `CONFUSABLES` with both sides lowercase, so that
+ * `ИВАН` and `Иван` read alike. Where a capital and its small letter disagree the small letter wins
+ * (`ν→v` over `Ν→n`, `υ→u` over `Υ→y`): such a name goes to a person anyway (`hasUnusualCharacter`), so
+ * the side taken only decides which spelling it is a duplicate of. Not part of the ruleset.
+ */
+const LOWER_CONFUSABLES: Readonly<Record<string, string>> = Object.fromEntries(
+  [...confusablePairs.filter((pair) => !isSmall(pair)), ...confusablePairs.filter(isSmall)].map(([letter, latin]) => [letter.toLowerCase(), latin.toLowerCase()]),
+);
+const LOWER_CONFUSABLE_CHAR = new RegExp(`[${Object.keys(LOWER_CONFUSABLES).join("")}]`, "gu");
+const FINAL_SIGMA = /\u03c2/gu;
+
+/** German letters transliterated before the marks are removed, so `ü` stays `ue`, not `u`. */
+export const UMLAUTS: Readonly<Record<string, string>> = {
+  ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss", ẞ: "SS",
+};
+const UMLAUT = new RegExp(`[${Object.keys(UMLAUTS).join("")}]`, "gu");
+export const MARK = /\p{M}+/gu;
+/** Unicode `Default_Ignorable_Code_Point`: invisible, so the skeleton drops them (`Pass\u00adwort` → `Passwort`). */
+export const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}+/gu;
+
+/**
+ * The format characters (bidi controls, zero-width characters, soft hyphen, word joiner, invisible operators,
+ * interlinear annotation, language tags, the BOM) and the rest of the default-ignorable code points, such as
+ * Hangul fillers. They change how a name reads or looks without showing themselves. Variation selectors stay:
+ * they only pick a glyph, as in an emoji. No part of the ruleset; this is what the names of the graph and the
+ * labels of a source refuse. Prose keeps them: a joiner is part of a word there.
+ */
+export const INVISIBLE_FORMAT = /(?![\ufe00-\ufe0f\u{e0100}-\u{e01ef}])[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+/** For `replace` only: a global expression keeps its `lastIndex` between `test` calls. */
+export const INVISIBLE_FORMATS = new RegExp(INVISIBLE_FORMAT.source, "gu");
+
+/** One step of `skeleton()`, named so that the ruleset hashes the order (`SKELETON_STEPS`). */
+export type SkeletonStep = "drop-ignorable" | "nfkc" | "nfd" | "fold-confusables" | "nfc" | "transliterate-umlauts" | "drop-marks";
+
+const SKELETON_STEP: Readonly<Record<SkeletonStep, (text: string) => string>> = {
+  "drop-ignorable": (text) => text.replace(DEFAULT_IGNORABLE, ""),
+  nfkc: (text) => text.normalize("NFKC"),
+  nfd: (text) => text.normalize("NFD"),
+  "fold-confusables": (text) => text.replace(CONFUSABLE_CHAR, (ch) => CONFUSABLES[ch] ?? ch),
+  nfc: (text) => text.normalize("NFC"),
+  "transliterate-umlauts": (text) => text.replace(UMLAUT, (ch) => UMLAUTS[ch] ?? ch),
+  "drop-marks": (text) => text.replace(MARK, ""),
+};
+
+/**
+ * The order of `skeleton()`, part of ruleset `r9`. Decomposed before the table, as `nameSkeleton` does: NFKC leaves a
+ * composed look-alike composed (`Ӑ` U+04D0, Greek `Ά`), so the table would miss its base letter and `ӐKIA…` would pass
+ * the secret scan. Composed again before the umlauts, so `Ӧ` reads as `Ö` and so `Oe`.
+ */
+export const SKELETON_STEPS: readonly SkeletonStep[] = ["drop-ignorable", "nfkc", "nfd", "fold-confusables", "nfc", "transliterate-umlauts", "nfd", "drop-marks"];
+
+/**
+ * The form every scan reads (§5.1): default-ignorable code points removed (soft hyphen, zero-width
+ * characters, joiners, bidi controls …), NFKC, decomposed, the confusables folded to Latin, composed,
+ * German umlauts and `ß` transliterated (`ä→ae`, `Ä→Ae`, `ß→ss`), then decomposed with every mark
+ * removed, so `É` reads as `E`. A letter left outside ASCII has no Latin base: the doubt
+ * `foreign-letter`. Part of ruleset `r9` (`SKELETON_STEPS`).
+ */
+export function skeleton(text: string): string {
+  return SKELETON_STEPS.reduce((shaped, step) => SKELETON_STEP[step](shaped), text);
+}
+
+/**
+ * The skeleton of a name, the key of the graph. Lowered before the table, or a small letter would miss what
+ * only its capital is listed for. Decomposed before the table and composed before the umlauts: `Ӧ` is a Cyrillic
+ * `О` with a mark, so it folds to `o` with that mark, which is `ö` and so `oe`.
+ */
+export function nameSkeleton(text: string): string {
+  return text
+    .replace(DEFAULT_IGNORABLE, "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(FINAL_SIGMA, "\u03c3")
+    .normalize("NFKD")
+    .replace(LOWER_CONFUSABLE_CHAR, (ch) => LOWER_CONFUSABLES[ch] ?? ch)
+    .normalize("NFC")
+    .replace(UMLAUT, (ch) => UMLAUTS[ch] ?? ch)
+    .normalize("NFD")
+    .replace(MARK, "");
+}
+
+/** Scripts with Latin look-alikes; a word with letters of two of them is the doubt `mixed-script`. */
+export const CONFUSABLE_SCRIPTS: readonly RegExp[] = [
+  /\p{Script=Latin}/u,
+  /\p{Script=Greek}/u,
+  /\p{Script=Cyrillic}/u,
+  /\p{Script=Armenian}/u,
+  /\p{Script=Cherokee}/u,
+];
+/** A letter of a look-alike script other than Latin: without one no word can be `mixed-script`. */
+export const LOOKALIKE_SCRIPT_LETTER = /[\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Cherokee}]/u;
+
+const NON_LETTER = /\P{L}+/gu;
+
+/**
+ * Whether a name holds letters of two look-alike scripts, read over the whole name, not word by word:
+ * a name counts as one, so `Асе GmbH` imitates as well as a mixed word does. `Müller` and `Иван` keep
+ * to one script.
+ */
+export function hasMixedScript(text: string): boolean {
+  const letters = text.replace(DEFAULT_IGNORABLE, "").normalize("NFKC").replace(NON_LETTER, "");
+  if (!LOOKALIKE_SCRIPT_LETTER.test(letters)) return false;
+  return CONFUSABLE_SCRIPTS.filter((script) => script.test(letters)).length > 1;
+}
+
+const NON_LATIN_LETTER = /(?!\p{Script=Latin})\p{L}/u;
+const NON_ASCII = /\P{ASCII}/u;
+/**
+ * A mark outside the diacritics of everyday Latin spelling (grave, acute, circumflex, tilde, macron, breve, dot,
+ * diaeresis, ring, caron, cedilla, ogonek), or a second mark on one letter: removing marks would hide what it reads
+ * as. So the double acute of `TŰV` and the overlay of `O̸l` count: they read as `ü` and `ø`, which fold differently.
+ */
+const UNUSUAL_MARK = /(?![\u0300-\u0304\u0306-\u0308\u030a\u030c\u0327\u0328])\p{M}|\p{M}{2}/u;
+
+/**
+ * Whether a name holds anything not known to read as Latin: a letter of another script, or any character the
+ * skeleton leaves outside ASCII (`ø`, `ɑ`, `ᴀ`, the Oriya zero of `B୦sch`, `℮`, `€`). An allow list, since no table
+ * of look-alikes is ever complete. Marks are read before the skeleton drops them: the Telugu `ం` reads as `o`. So
+ * `Газпром`, `Søren` and a dash count, though none imitates: a person looks once.
+ */
+export function hasUnusualCharacter(name: string): boolean {
+  const visible = name.replace(DEFAULT_IGNORABLE, "");
+  return NON_LATIN_LETTER.test(visible.normalize("NFKC")) || UNUSUAL_MARK.test(visible.normalize("NFKD")) || NON_ASCII.test(nameSkeleton(name));
+}

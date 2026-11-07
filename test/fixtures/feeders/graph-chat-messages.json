@@ -1,0 +1,34 @@
+{
+  "value": [
+    {
+      "id": "1762380000000", "chatId": "19:room-one@example.org", "messageType": "message",
+      "createdDateTime": "2026-11-05T22:00:00Z", "lastModifiedDateTime": "2026-11-05T22:00:00Z",
+      "from": { "user": { "id": "user-1", "displayName": "Anna Beispiel" } },
+      "body": { "contentType": "html", "content": "<p>Bei den <b>schwarzen</b> Haken &amp; Co.</p><p>bitte immer erst die Lieferzeit abfragen</p>" },
+      "attachments": [{ "id": "chat-attachment-one", "name": "skizze.png", "contentType": "image/png" }]
+    },
+    {
+      "id": "1762380000999", "chatId": "19:room-one@example.org", "messageType": "systemEventMessage",
+      "createdDateTime": "2026-11-05T21:00:00Z", "lastModifiedDateTime": "2026-11-05T21:00:00Z",
+      "from": null, "body": { "contentType": "html", "content": "" }, "attachments": []
+    },
+    {
+      "id": "1762380060000", "chatId": "19:room-one@example.org", "messageType": "message",
+      "createdDateTime": "2026-11-05T22:01:30Z", "lastModifiedDateTime": "2026-11-05T22:01:30Z",
+      "from": { "user": { "id": "user-2", "displayName": "Bob Beispiel" } },
+      "body": { "contentType": "text", "content": "Mache ich so." }, "attachments": []
+    },
+    {
+      "id": "1762380120000", "chatId": "19:room-one@example.org", "messageType": "message",
+      "createdDateTime": "2026-11-05T22:02:00Z", "lastModifiedDateTime": "2026-11-05T22:05:00Z", "deletedDateTime": "2026-11-05T22:05:00Z",
+      "from": { "user": { "id": "user-2", "displayName": "Bob Beispiel" } },
+      "body": { "contentType": "text", "content": "" }, "attachments": []
+    },
+    {
+      "id": "1762380180000", "chatId": "19:room-one@example.org", "messageType": "message",
+      "createdDateTime": "2026-11-05T22:03:00Z", "lastModifiedDateTime": "2026-11-05T22:03:00Z",
+      "from": { "application": { "id": "app-1", "displayName": "Beispiel-Bot" } },
+      "body": { "contentType": "text", "content": "Automatische Erinnerung." }, "attachments": []
+    }
+  ]
+}

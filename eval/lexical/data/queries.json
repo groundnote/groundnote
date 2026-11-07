@@ -1,0 +1,1894 @@
+[
+  {
+    "id": "q001",
+    "lang": "de",
+    "category": "direct",
+    "text": "Pufferspeicher als eigene Position im Wärmepumpenangebot",
+    "relevant": {
+      "g001": 2,
+      "g029": 1
+    },
+    "note": "Wortgleich mit g001; g029 ist Nachbar zur Puffergröße."
+  },
+  {
+    "id": "q002",
+    "lang": "de",
+    "category": "direct",
+    "text": "Abstand der Außeneinheit zur Grundstücksgrenze",
+    "relevant": {
+      "g004": 2
+    },
+    "note": "Wortgleich mit g004."
+  },
+  {
+    "id": "q003",
+    "lang": "de",
+    "category": "direct",
+    "text": "Heizlastberechnung nach DIN EN 12831 vor dem Angebot",
+    "relevant": {
+      "g005": 2
+    },
+    "note": "Wortgleich mit g005."
+  },
+  {
+    "id": "q004",
+    "lang": "de",
+    "category": "direct",
+    "text": "Anmeldung der PV-Anlage beim Netzbetreiber, wie lange dauert die Bearbeitung?",
+    "relevant": {
+      "g031": 2,
+      "g041": 1,
+      "g275": 1
+    },
+    "note": "g041 ist eine andere Anmeldung (Marktstammdatenregister), g275 englischer Netzanschlussantrag."
+  },
+  {
+    "id": "q005",
+    "lang": "de",
+    "category": "direct",
+    "text": "Notsicherung nach Sturmschaden am Dach",
+    "relevant": {
+      "g094": 2,
+      "g288": 1
+    },
+    "note": "g288 ist Inspektion nach Sturm, nur teilweise."
+  },
+  {
+    "id": "q006",
+    "lang": "de",
+    "category": "direct",
+    "text": "Zahlungsziel und Skonto für Gewerbekunden",
+    "relevant": {
+      "g127": 2
+    },
+    "note": "Wortgleich mit g127."
+  },
+  {
+    "id": "q007",
+    "lang": "de",
+    "category": "direct",
+    "text": "Krankmeldung beim Disponenten bis 7 Uhr",
+    "relevant": {
+      "g152": 2,
+      "g256": 2
+    },
+    "note": "g256 ist die englische Fassung derselben Regel."
+  },
+  {
+    "id": "q008",
+    "lang": "de",
+    "category": "direct",
+    "text": "Rabatt über 5 Prozent nur mit Freigabe der Geschäftsführung?",
+    "relevant": {
+      "g174": 2
+    },
+    "note": "Wortgleich mit g174."
+  },
+  {
+    "id": "q009",
+    "lang": "de",
+    "category": "direct",
+    "text": "Ausfallpauschale bei Terminabsage",
+    "relevant": {
+      "g193": 2
+    },
+    "note": "Wortgleich mit g193."
+  },
+  {
+    "id": "q010",
+    "lang": "de",
+    "category": "direct",
+    "text": "Fehlerstromschutzschalter für die Wallbox: Typ A oder Typ B?",
+    "relevant": {
+      "g059": 2
+    },
+    "note": "Wortgleich mit g059."
+  },
+  {
+    "id": "q011",
+    "lang": "de",
+    "category": "direct",
+    "text": "Schlüssel von Kundenobjekten im Schlüsseltresor aufbewahren",
+    "relevant": {
+      "g164": 2,
+      "g197": 1
+    },
+    "note": "g197 ist Schlüsselübergabe bei Abwesenheit."
+  },
+  {
+    "id": "q012",
+    "lang": "de",
+    "category": "direct",
+    "text": "Rauchwarnmelder jährliche Wartung",
+    "relevant": {
+      "g125": 2
+    },
+    "note": "Wortgleich mit g125."
+  },
+  {
+    "id": "q013",
+    "lang": "de",
+    "category": "direct",
+    "text": "Probezeit und Kündigungsfrist",
+    "relevant": {
+      "g162": 2
+    },
+    "note": "Wortgleich mit g162."
+  },
+  {
+    "id": "q014",
+    "lang": "de",
+    "category": "direct",
+    "text": "Aufbewahrungsfrist für Rechnungen",
+    "relevant": {
+      "g136": 2
+    },
+    "note": "Wortgleich mit g136."
+  },
+  {
+    "id": "q015",
+    "lang": "en",
+    "category": "direct",
+    "text": "battery storage indoor installation ambient temperature",
+    "relevant": {
+      "g229": 2
+    },
+    "note": "Wortgleich mit g229."
+  },
+  {
+    "id": "q016",
+    "lang": "en",
+    "category": "direct",
+    "text": "acoustic cover for a neighbour noise complaint",
+    "relevant": {
+      "g279": 2,
+      "g259": 1,
+      "g004": 1
+    },
+    "note": "g259 liefert Schallwert, g004 Abstand und Schallberechnung."
+  },
+  {
+    "id": "q017",
+    "lang": "de",
+    "category": "direct",
+    "text": "Barzahlung auf der Baustelle annehmen",
+    "relevant": {
+      "g134": 2,
+      "g252": 1
+    },
+    "note": "g252 englisch: keine Barzahlung vor Ort."
+  },
+  {
+    "id": "q018",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Wie werden die Förderanträge gestellt?",
+    "relevant": {
+      "g207": 2,
+      "g221": 2,
+      "g292": 1,
+      "g209": 1
+    },
+    "note": "Plural Förderanträge vs. Förderantrag/Antragstellung."
+  },
+  {
+    "id": "q019",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Wer registriert die Wärmepumpen beim Hersteller?",
+    "relevant": {
+      "g025": 2,
+      "g228": 1
+    },
+    "note": "Verb registriert vs. Registrierung; g228 betrifft Wechselrichter."
+  },
+  {
+    "id": "q020",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Muss man Wallboxen anmelden?",
+    "relevant": {
+      "g056": 2,
+      "g263": 2,
+      "g068": 1
+    },
+    "note": "Plural und Verb vs. Anmeldepflicht; g263 englische Parallelregel."
+  },
+  {
+    "id": "q021",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Abschläge bei großen Projekten",
+    "relevant": {
+      "g139": 2,
+      "g129": 1
+    },
+    "note": "Abschläge vs. Abschlagsrechnungen."
+  },
+  {
+    "id": "q022",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Wann wird abgenommen und wer hält die Mängel fest?",
+    "relevant": {
+      "g203": 2,
+      "g087": 1
+    },
+    "note": "Verb abnehmen vs. Abnahme; g087 Abnahme der Fliesenarbeiten."
+  },
+  {
+    "id": "q023",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Wie oft warten wir Hebeanlagen?",
+    "relevant": {
+      "g078": 2
+    },
+    "note": "Verb warten vs. gewartet/Wartungsvertrag."
+  },
+  {
+    "id": "q024",
+    "lang": "en",
+    "category": "inflection",
+    "text": "installing heat pumps indoors",
+    "relevant": {
+      "g243": 2,
+      "g019": 2
+    },
+    "note": "installing vs. installation; g019 ist die deutsche Regel zur Innenaufstellung."
+  },
+  {
+    "id": "q025",
+    "lang": "en",
+    "category": "inflection",
+    "text": "registering inverters for the warranty",
+    "relevant": {
+      "g228": 2
+    },
+    "note": "registering vs. registered/registration."
+  },
+  {
+    "id": "q026",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Monteure, die sich verspäten",
+    "relevant": {
+      "g201": 2,
+      "g200": 1
+    },
+    "note": "verspäten vs. verspätet."
+  },
+  {
+    "id": "q027",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Entsorgen der alten Heizkörper im Angebot",
+    "relevant": {
+      "g187": 2,
+      "g016": 1
+    },
+    "note": "Entsorgen vs. Entsorgung; g016 Entsorgung Öltank."
+  },
+  {
+    "id": "q028",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Dürfen wir Dachfenster mit fremden Rahmen einbauen?",
+    "relevant": {
+      "g095": 2
+    },
+    "note": "einbauen vs. eingebaut, Rahmen vs. Eindeckrahmen."
+  },
+  {
+    "id": "q029",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Was kosten Kostenvoranschläge für Reparaturen?",
+    "relevant": {
+      "g142": 2
+    },
+    "note": "Plural."
+  },
+  {
+    "id": "q030",
+    "lang": "en",
+    "category": "inflection",
+    "text": "how fast do we acknowledge complaints from customers",
+    "relevant": {
+      "g257": 2
+    },
+    "note": "complaints vs. complaint, acknowledge vs. acknowledged."
+  },
+  {
+    "id": "q031",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Bis wann laden wir die Tankquittungen hoch?",
+    "relevant": {
+      "g132": 2,
+      "g150": 1
+    },
+    "note": "hochladen getrennt; g150 Beleg der Firmenkreditkarte."
+  },
+  {
+    "id": "q032",
+    "lang": "de",
+    "category": "inflection",
+    "text": "Messprotokolle und Stringpläne nach der Inbetriebnahme",
+    "relevant": {
+      "g040": 2
+    },
+    "note": "Plural vs. Singular in g040."
+  },
+  {
+    "id": "q033",
+    "lang": "en",
+    "category": "inflection",
+    "text": "are employees reimbursed for driving their own cars",
+    "relevant": {
+      "g236": 2
+    },
+    "note": "cars vs. car; g235 ist abgelöst."
+  },
+  {
+    "id": "q034",
+    "lang": "de",
+    "category": "inflection",
+    "text": "gedrosselte Ladeleistung durch den Netzbetreiber",
+    "relevant": {
+      "g068": 2,
+      "g018": 1
+    },
+    "note": "gedrosselte vs. drosseln."
+  },
+  {
+    "id": "q035",
+    "lang": "de",
+    "category": "compound",
+    "text": "Antrag auf Förderung der Wärmepumpe",
+    "relevant": {
+      "g207": 2,
+      "g221": 1,
+      "g209": 1,
+      "g292": 1
+    },
+    "note": "getrennt vs. Wärmepumpenförderung/Förderantrag."
+  },
+  {
+    "id": "q036",
+    "lang": "de",
+    "category": "compound",
+    "text": "Tausch des Zählerschranks bei Wallbox",
+    "relevant": {
+      "g106": 2,
+      "g249": 1,
+      "g110": 1
+    },
+    "note": "vs. Zählerschranktausch."
+  },
+  {
+    "id": "q037",
+    "lang": "de",
+    "category": "compound",
+    "text": "Der Schrank für den Zähler ist zu alt für die Photovoltaik",
+    "relevant": {
+      "g106": 2,
+      "g249": 1
+    },
+    "note": "Zählerschrank getrennt, Photovoltaik statt PV."
+  },
+  {
+    "id": "q038",
+    "lang": "de",
+    "category": "compound",
+    "text": "Speicher für Trinkwasser, welche Größe?",
+    "relevant": {
+      "g010": 2,
+      "g260": 1
+    },
+    "note": "vs. Trinkwasserspeicher."
+  },
+  {
+    "id": "q039",
+    "lang": "de",
+    "category": "compound",
+    "text": "Prüfung der Dichtheit bei neuen Leitungen für Trinkwasser",
+    "relevant": {
+      "g072": 2
+    },
+    "note": "vs. Dichtheitsprüfung, Trinkwasserleitungen."
+  },
+  {
+    "id": "q040",
+    "lang": "de",
+    "category": "compound",
+    "text": "Pauschale für die Anfahrt bei weiten Strecken",
+    "relevant": {
+      "g190": 2,
+      "g266": 1
+    },
+    "note": "vs. Anfahrtspauschale."
+  },
+  {
+    "id": "q041",
+    "lang": "de",
+    "category": "compound",
+    "text": "Rechnung in elektronischer Form für Firmenkunden",
+    "relevant": {
+      "g126": 2
+    },
+    "note": "vs. E-Rechnung, Gewerbekunden."
+  },
+  {
+    "id": "q042",
+    "lang": "de",
+    "category": "compound",
+    "text": "Standzeit des Gerüsts, wie viele Wochen sind drin?",
+    "relevant": {
+      "g105": 2,
+      "g035": 1
+    },
+    "note": "vs. Gerüststandzeit, Gerüstpreis."
+  },
+  {
+    "id": "q043",
+    "lang": "de",
+    "category": "compound",
+    "text": "Vergütung für die Einspeisung im Angebot nennen",
+    "relevant": {
+      "g036": 2,
+      "g250": 1
+    },
+    "note": "vs. Einspeisevergütung."
+  },
+  {
+    "id": "q044",
+    "lang": "de",
+    "category": "compound",
+    "text": "Schutz vor Überspannung im neuen Zählerschrank",
+    "relevant": {
+      "g110": 2
+    },
+    "note": "vs. Überspannungsschutz."
+  },
+  {
+    "id": "q045",
+    "lang": "de",
+    "category": "compound",
+    "text": "Heizungs-Wasser enthärten",
+    "relevant": {
+      "g077": 2,
+      "g084": 1
+    },
+    "note": "Bindestrich-Variante von Heizungswasser."
+  },
+  {
+    "id": "q046",
+    "lang": "de",
+    "category": "compound",
+    "text": "Wärme Pumpen Tarif mit zweitem Zähler",
+    "relevant": {
+      "g011": 2
+    },
+    "note": "zerlegtes Kompositum Wärmepumpentarif."
+  },
+  {
+    "id": "q047",
+    "lang": "de",
+    "category": "compound",
+    "text": "Wohin mit der Leitung für das Kondensat der Außeneinheit?",
+    "relevant": {
+      "g026": 2,
+      "g008": 1
+    },
+    "note": "vs. Kondensatleitung."
+  },
+  {
+    "id": "q048",
+    "lang": "de",
+    "category": "compound",
+    "text": "Bonus für einen Plan zur Sanierung bei der Dachdämmung",
+    "relevant": {
+      "g212": 2
+    },
+    "note": "vs. Sanierungsfahrplan, iSFP-Bonus."
+  },
+  {
+    "id": "q049",
+    "lang": "de",
+    "category": "compound",
+    "text": "Arbeitszeit-Konto Obergrenze Überstunden",
+    "relevant": {
+      "g156": 2
+    },
+    "note": "Bindestrich vs. Arbeitszeitkonto."
+  },
+  {
+    "id": "q050",
+    "lang": "de",
+    "category": "compound",
+    "text": "Vorsorge beim Betriebsarzt für Leute, die auf Dächern arbeiten",
+    "relevant": {
+      "g168": 2,
+      "g166": 1
+    },
+    "note": "vs. arbeitsmedizinische Vorsorge, Höhenarbeit."
+  },
+  {
+    "id": "q051",
+    "lang": "de",
+    "category": "compound",
+    "text": "Dienstwagen-Laden zu Hause abrechnen",
+    "relevant": {
+      "g065": 2
+    },
+    "note": "vs. Firmenwagen laden, Erstattung."
+  },
+  {
+    "id": "q052",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Mein Nachbar beschwert sich, dass das Ding draußen nachts brummt.",
+    "relevant": {
+      "g279": 2,
+      "g259": 1,
+      "g004": 1
+    },
+    "note": "Alltagssprache, keine gemeinsamen Inhaltswörter."
+  },
+  {
+    "id": "q053",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Da kommt im Winter weißer Qualm aus dem Gerät im Garten, ist das kaputt?",
+    "relevant": {
+      "g230": 2
+    },
+    "note": "Abtauvorgang, Regel nur englisch."
+  },
+  {
+    "id": "q054",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Ich will mir den Kasten fürs Auto an die Garage hängen, brauch ich da eine Erlaubnis vom Stromversorger?",
+    "relevant": {
+      "g056": 2,
+      "g263": 2,
+      "g068": 1
+    },
+    "note": "Wallbox als Kasten fürs Auto."
+  },
+  {
+    "id": "q055",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Was gibt der Staat dazu, wenn ich die Ölheizung rausschmeiße?",
+    "relevant": {
+      "g208": 2,
+      "g207": 1,
+      "g218": 1,
+      "g224": 1,
+      "g219": 1
+    },
+    "note": "Fördersätze ohne Wort Förderung."
+  },
+  {
+    "id": "q056",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Kann ich das Geld in mehreren Teilen überweisen statt alles auf einmal?",
+    "relevant": {
+      "g138": 2,
+      "g129": 1
+    },
+    "note": "Ratenzahlung umschrieben."
+  },
+  {
+    "id": "q057",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Hab ich noch Licht, wenn das ganze Viertel dunkel ist?",
+    "relevant": {
+      "g044": 2
+    },
+    "note": "Notstrom umschrieben."
+  },
+  {
+    "id": "q058",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Wer putzt eigentlich die Platten auf dem Dach?",
+    "relevant": {
+      "g046": 2,
+      "g264": 1
+    },
+    "note": "Modulreinigung umschrieben."
+  },
+  {
+    "id": "q059",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Muss ich noch irgendwo online was eintragen, nachdem die Dinger auf dem Dach laufen?",
+    "relevant": {
+      "g041": 2,
+      "g039": 1
+    },
+    "note": "Marktstammdatenregister umschrieben."
+  },
+  {
+    "id": "q060",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Wie viel kostet es, wenn ihr bei mir die Luft aus den Rohren lasst?",
+    "relevant": {
+      "g074": 2,
+      "g286": 1
+    },
+    "note": "Entlüften umschrieben."
+  },
+  {
+    "id": "q061",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Ich möchte das Gerät für draußen lieber in dunkelgrau statt weiß.",
+    "relevant": {
+      "g023": 2
+    },
+    "note": "Farbe der Außeneinheit ohne RAL-Code."
+  },
+  {
+    "id": "q062",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Kann ich meinen eigenen Wasserhahn aus dem Internet mitbringen?",
+    "relevant": {
+      "g075": 2,
+      "g186": 2
+    },
+    "note": "Kundenmaterial, Armaturen umschrieben."
+  },
+  {
+    "id": "q063",
+    "lang": "en",
+    "category": "paraphrase",
+    "text": "my neighbour says the box in the garden hums too loud at night",
+    "relevant": {
+      "g279": 2,
+      "g259": 1,
+      "g004": 1
+    },
+    "note": "noise complaint umschrieben."
+  },
+  {
+    "id": "q064",
+    "lang": "en",
+    "category": "paraphrase",
+    "text": "who do I call when the keypad thing on my front door stops working",
+    "relevant": {
+      "g239": 2
+    },
+    "note": "smart lock umschrieben."
+  },
+  {
+    "id": "q065",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Wie viel Akku brauche ich für mein Haus?",
+    "relevant": {
+      "g034": 2,
+      "g274": 1
+    },
+    "note": "Speichergröße umschrieben."
+  },
+  {
+    "id": "q066",
+    "lang": "de",
+    "category": "paraphrase",
+    "text": "Darf man beim Kunden draußen eine Zigarette anzünden?",
+    "relevant": {
+      "g170": 2
+    },
+    "note": "Rauchverbot umschrieben."
+  },
+  {
+    "id": "q067",
+    "lang": "en",
+    "category": "paraphrase",
+    "text": "money back for juicing up the work car at home",
+    "relevant": {
+      "g065": 2
+    },
+    "note": "Firmenwagen-Laden, Regel deutsch."
+  },
+  {
+    "id": "q068",
+    "lang": "de",
+    "category": "typo",
+    "text": "Waermepumpe Pufferspeicher eigene Position",
+    "relevant": {
+      "g001": 2,
+      "g029": 1
+    },
+    "note": "Umlaut als ae."
+  },
+  {
+    "id": "q069",
+    "lang": "de",
+    "category": "typo",
+    "text": "Warmepumpe Vorlauftemperatur maximal",
+    "relevant": {
+      "g003": 2
+    },
+    "note": "fehlender Umlaut."
+  },
+  {
+    "id": "q070",
+    "lang": "de",
+    "category": "typo",
+    "text": "Zählerschranktasuch Kosten",
+    "relevant": {
+      "g106": 2,
+      "g249": 1
+    },
+    "note": "Buchstabendreher."
+  },
+  {
+    "id": "q071",
+    "lang": "de",
+    "category": "typo",
+    "text": "Rauchwarnmleder Wartung",
+    "relevant": {
+      "g125": 2
+    },
+    "note": "Buchstabendreher."
+  },
+  {
+    "id": "q072",
+    "lang": "de",
+    "category": "typo",
+    "text": "Fördrantrag KfW stellt der Kunde selbst?",
+    "relevant": {
+      "g207": 2,
+      "g221": 2
+    },
+    "note": "fehlender Buchstabe."
+  },
+  {
+    "id": "q073",
+    "lang": "de",
+    "category": "typo",
+    "text": "Bodengleiche Duche Gefälle",
+    "relevant": {
+      "g071": 2
+    },
+    "note": "fehlender Buchstabe."
+  },
+  {
+    "id": "q074",
+    "lang": "de",
+    "category": "typo",
+    "text": "Hydraulischer Abgelich Protokoll",
+    "relevant": {
+      "g006": 2,
+      "g211": 1
+    },
+    "note": "Buchstabendreher."
+  },
+  {
+    "id": "q075",
+    "lang": "de",
+    "category": "typo",
+    "text": "Kondenswasser auf die Strasse leiten?",
+    "relevant": {
+      "g026": 2
+    },
+    "note": "Strasse statt Straße, Kondenswasser statt Kondensat."
+  },
+  {
+    "id": "q076",
+    "lang": "de",
+    "category": "typo",
+    "text": "Anzalung bei Auftrag wieviel Prozent",
+    "relevant": {
+      "g129": 2
+    },
+    "note": "fehlender Buchstabe; g128 abgelöst."
+  },
+  {
+    "id": "q077",
+    "lang": "en",
+    "category": "typo",
+    "text": "heat pump defrost cylce steam",
+    "relevant": {
+      "g230": 2
+    },
+    "note": "Buchstabendreher."
+  },
+  {
+    "id": "q078",
+    "lang": "en",
+    "category": "typo",
+    "text": "scafolding inspection tag",
+    "relevant": {
+      "g245": 2
+    },
+    "note": "fehlender Buchstabe."
+  },
+  {
+    "id": "q079",
+    "lang": "de",
+    "category": "typo",
+    "text": "Urlaubsantrag Hauptsaisson Monteure",
+    "relevant": {
+      "g151": 2,
+      "g283": 2
+    },
+    "note": "doppeltes s; g283 englische Fassung."
+  },
+  {
+    "id": "q080",
+    "lang": "de",
+    "category": "typo",
+    "text": "Gerüsstandzeit",
+    "relevant": {
+      "g105": 2
+    },
+    "note": "fehlender Buchstabe; g104 abgelöst."
+  },
+  {
+    "id": "q081",
+    "lang": "de",
+    "category": "typo",
+    "text": "Uberspannungsschutz Zahlerschrank",
+    "relevant": {
+      "g110": 2
+    },
+    "note": "fehlende Umlaute."
+  },
+  {
+    "id": "q082",
+    "lang": "de",
+    "category": "typo",
+    "text": "Wallbox Pauschalpries",
+    "relevant": {
+      "g064": 2
+    },
+    "note": "Buchstabendreher; g063 abgelöst."
+  },
+  {
+    "id": "q083",
+    "lang": "en",
+    "category": "typo",
+    "text": "late paymnet intrest business customers",
+    "relevant": {
+      "g299": 2,
+      "g130": 1
+    },
+    "note": "zwei Tippfehler."
+  },
+  {
+    "id": "q084",
+    "lang": "de",
+    "category": "code",
+    "text": "RAL7016 Außeneinheit",
+    "relevant": {
+      "g023": 2
+    },
+    "note": "Code ohne Leerzeichen."
+  },
+  {
+    "id": "q085",
+    "lang": "de",
+    "category": "code",
+    "text": "DIN18015 Ausstattungswert",
+    "relevant": {
+      "g107": 2,
+      "g115": 1
+    },
+    "note": "Norm ohne Leerzeichen und Teilnummer."
+  },
+  {
+    "id": "q086",
+    "lang": "de",
+    "category": "code",
+    "text": "VDE 0100 410 Steckdosen",
+    "relevant": {
+      "g108": 2
+    },
+    "note": "Norm ohne Bindestrich."
+  },
+  {
+    "id": "q087",
+    "lang": "de",
+    "category": "code",
+    "text": "WP2207 Inbetriebnahme",
+    "relevant": {
+      "g007": 2
+    },
+    "note": "Modellnummer ohne Bindestrich."
+  },
+  {
+    "id": "q088",
+    "lang": "de",
+    "category": "code",
+    "text": "ART 44821",
+    "relevant": {
+      "g024": 2
+    },
+    "note": "Artikelnummer mit Leerzeichen; Regel ist proposed."
+  },
+  {
+    "id": "q089",
+    "lang": "de",
+    "category": "code",
+    "text": "11kW Wallbox Anmeldung",
+    "relevant": {
+      "g056": 2,
+      "g263": 2,
+      "g057": 1,
+      "g068": 1
+    },
+    "note": "Einheit ohne Leerzeichen."
+  },
+  {
+    "id": "q090",
+    "lang": "de",
+    "category": "code",
+    "text": "22 Kilowatt Wallbox Genehmigung",
+    "relevant": {
+      "g056": 2,
+      "g263": 2,
+      "g068": 1
+    },
+    "note": "Einheit ausgeschrieben."
+  },
+  {
+    "id": "q091",
+    "lang": "de",
+    "category": "code",
+    "text": "Speicher ST1000 Module stapeln",
+    "relevant": {
+      "g274": 2
+    },
+    "note": "Modell ohne Bindestrich, Regel englisch."
+  },
+  {
+    "id": "q092",
+    "lang": "de",
+    "category": "code",
+    "text": "R-290 Effizienzbonus",
+    "relevant": {
+      "g220": 2,
+      "g003": 1,
+      "g030": 1
+    },
+    "note": "Kältemittel mit Bindestrich."
+  },
+  {
+    "id": "q093",
+    "lang": "de",
+    "category": "code",
+    "text": "5 x 6 mm2 Zuleitung",
+    "relevant": {
+      "g058": 2
+    },
+    "note": "Querschnitt anders geschrieben."
+  },
+  {
+    "id": "q094",
+    "lang": "de",
+    "category": "code",
+    "text": "§ 14 a EnWG Wärmepumpe",
+    "relevant": {
+      "g018": 2,
+      "g068": 1
+    },
+    "note": "Paragraf mit Leerzeichen."
+  },
+  {
+    "id": "q095",
+    "lang": "de",
+    "category": "code",
+    "text": "DIN EN 62305 PV Blitzschutz",
+    "relevant": {
+      "g047": 2,
+      "g290": 2
+    },
+    "note": "g290 englisch ohne Normnummer."
+  },
+  {
+    "id": "q096",
+    "lang": "de",
+    "category": "code",
+    "text": "Artikel 30215 Vorwandelement",
+    "relevant": {
+      "g090": 2
+    },
+    "note": "Artikelnummer ohne Präfix."
+  },
+  {
+    "id": "q097",
+    "lang": "de",
+    "category": "code",
+    "text": "150mbar Dichtheitsprüfung",
+    "relevant": {
+      "g072": 2
+    },
+    "note": "Einheit ohne Leerzeichen."
+  },
+  {
+    "id": "q098",
+    "lang": "en",
+    "category": "code",
+    "text": "WR8800 warranty",
+    "relevant": {
+      "g228": 2,
+      "g044": 1
+    },
+    "note": "Modell ohne Bindestrich."
+  },
+  {
+    "id": "q099",
+    "lang": "de",
+    "category": "code",
+    "text": "13b UStG Rechnung",
+    "relevant": {
+      "g141": 2
+    },
+    "note": "Paragraf ohne Zeichen."
+  },
+  {
+    "id": "q100",
+    "lang": "de",
+    "category": "code",
+    "text": "TRGS519 Wellplatten",
+    "relevant": {
+      "g096": 2,
+      "g247": 1
+    },
+    "note": "Regelwerk ohne Leerzeichen."
+  },
+  {
+    "id": "q101",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Sehr geehrte Damen und Herren,\n\nvielen Dank für das nette Beratungsgespräch letzte Woche, meine Frau und ich haben uns sehr gut aufgehoben gefühlt. Wir haben das Angebot mit der WP-2207 jetzt in Ruhe durchgelesen und sind eigentlich fast so weit.\n\nEine Sache beschäftigt uns aber noch: Unser Nachbar ist leider sehr geräuschempfindlich und hat schon angekündigt, dass er sich das Gerät \"genau anschauen\" will. Wie laut ist die Anlage denn nachts wirklich? Gibt es da einen Wert, den wir ihm zeigen können?\n\nUnd ganz unabhängig davon: Wir haben hinten im Garten einen kleinen Pool. Könnte man den über die Wärmepumpe mit beheizen, oder ist das eine ganz andere Baustelle?\n\nDas Wetter ist ja gerade traumhaft, wir hoffen, Sie kommen auch mal raus.\n\nMit freundlichen Grüßen\nFamilie Quastenberg\nAm Erlenbruch 7, 99999 Musterhausen",
+    "relevant": {
+      "g259": 2,
+      "g004": 1,
+      "g279": 1
+    },
+    "note": "Zwei Themen: Lautstärke WP-2207 (Regel g259 englisch) und Poolheizung (keine Regel)."
+  },
+  {
+    "id": "q102",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Hallo zusammen,\n\nzunächst einmal ein großes Lob an Ihren Monteur, der war super freundlich und hat alles sauber hinterlassen. Meine Schwiegermutter war ganz begeistert.\n\nJetzt bin ich aber etwas verunsichert: Ich habe heute eine E-Mail bekommen, angeblich von Ihnen, in der steht, dass sich Ihre Kontoverbindung geändert hat und ich die Schlussrechnung bitte auf ein neues Konto überweisen soll. Das kam mir komisch vor, weil die Absenderadresse etwas anders aussah. Ist das echt? Ich will ungern an die Falschen zahlen.\n\nNoch eine Frage am Rande: Wir überlegen, im Gartenhaus Strom legen zu lassen. Machen Sie so etwas auch, und braucht man dafür einen eigenen Zähler?\n\nViele Grüße und ein schönes Wochenende\nB. Tannhäuser\nTel. 0123 456789",
+    "relevant": {
+      "g131": 2,
+      "g253": 1
+    },
+    "note": "Phishing-Mail zur Bankverbindung (g131) plus Gartenhaus-Strom ohne Regel."
+  },
+  {
+    "id": "q103",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Guten Tag Herr Zimmerwald,\n\nich hoffe, Sie hatten einen guten Start in die Woche! Bei uns war am Wochenende Kindergeburtstag, entsprechend müde sind wir heute.\n\nWir würden die Wärmepumpe gern bei Ihnen beauftragen. Mein Schwager meinte allerdings, wir dürfen auf keinen Fall vorher irgendwas unterschreiben, sonst ist die Förderung weg. Stimmt das? Wie läuft das genau mit der KfW, müssen wir den Antrag selbst stellen oder machen Sie das für uns? Und welche Unterlagen brauchen wir von Ihnen dafür?\n\nAußerdem wollte ich fragen, ob Sie bei der Gelegenheit auch die alte Dunstabzugshaube in der Küche ansehen könnten, die macht seit Wochen komische Geräusche.\n\nHerzliche Grüße\nSabine Feldkirch-Ottmann\nLindenallee 12a\n99999 Beispielstadt",
+    "relevant": {
+      "g207": 2,
+      "g221": 1,
+      "g209": 1
+    },
+    "note": "Förderablauf KfW (g207, g221, g209), Dunstabzugshaube ohne Regel."
+  },
+  {
+    "id": "q104",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Sehr geehrtes Team,\n\nwir wohnen in einer Eigentumswohnung mit Tiefgarage und haben uns gerade ein Elektroauto bestellt, Lieferung voraussichtlich im März. Jetzt möchten wir an unserem Stellplatz eine Wallbox installieren lassen.\n\nKönnen Sie uns dafür ein Angebot machen? Was kostet so etwas ungefähr? Unser Stellplatz ist etwa 30 Meter vom Hausanschlussraum entfernt. Die Hausverwaltung sagt, sie hätte grundsätzlich nichts dagegen, eine Eigentümerversammlung gab es dazu aber noch nicht.\n\nIn der Garage haben noch zwei andere Nachbarn Interesse geäußert, falls das eine Rolle spielt.\n\nP.S.: Wissen Sie zufällig, ob man die Garagentore auch elektrisch nachrüsten kann?\n\nBeste Grüße\nM. Brenneisen",
+    "relevant": {
+      "g060": 2,
+      "g064": 1,
+      "g231": 1,
+      "g058": 1
+    },
+    "note": "WEG-Beschluss vor Angebot (g060), Preis (g064), Lastmanagement bei mehreren Ladepunkten (g231); Garagentor ohne Regel."
+  },
+  {
+    "id": "q105",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Hallo liebes Büro-Team,\n\nes tut mir furchtbar leid, aber ich muss den Termin morgen früh absagen. Mein Sohn ist heute Nacht mit Fieber aufgewacht, und ich muss mit ihm zum Kinderarzt. Ich weiß, dass das sehr kurzfristig ist.\n\nFallen dafür jetzt Kosten an? Ich habe irgendwo gelesen, dass manche Firmen da eine Gebühr nehmen. Wenn ja, wie hoch wäre die?\n\nWir können gern nächste Woche einen neuen Termin machen, am liebsten Dienstag oder Mittwoch. Ach, und meine Nachbarin hat gefragt, ob Sie ihr auch mal ein Angebot für eine neue Haustür machen können.\n\nDanke für Ihr Verständnis und liebe Grüße\nJana Wellershoff",
+    "relevant": {
+      "g193": 2
+    },
+    "note": "Kurzfristige Absage (g193); Haustür ohne Regel."
+  },
+  {
+    "id": "q106",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Guten Morgen,\n\nwas für eine Nacht! Gegen 23 Uhr ist bei uns im Keller ein Rohr geplatzt, das Wasser stand schon zwei Zentimeter hoch. Ihr Notdienst war zum Glück schnell da und hat alles abgedichtet, dafür nochmal ganz herzlichen Dank.\n\nJetzt meine Frage: Mit welchen Kosten müssen wir rechnen? Der Kollege meinte, nachts sei das teurer. Wie viel teurer genau? Wir müssen das der Versicherung melden und hätten gern vorab eine Hausnummer.\n\nUnd weil es gerade passt: Durch den Sturm letzte Woche fehlen auf dem Dach zwei Ziegel. Ist das dringend?\n\nViele Grüße aus dem nassen Keller\nFamilie Oberhäuser",
+    "relevant": {
+      "g082": 2,
+      "g094": 1
+    },
+    "note": "Nachtzuschlag Wasserschaden (g082); Sturmschaden am Dach nur am Rande (g094 teilweise)."
+  },
+  {
+    "id": "q107",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Hallo Herr Westerkamp,\n\nwie besprochen hier noch ein paar Infos für die Planung unserer Photovoltaikanlage. Unser Stromverbrauch lag laut letzter Abrechnung bei 5.200 kWh im Jahr, wir sind zu viert, und ab nächstem Jahr kommt vermutlich ein E-Auto dazu.\n\nWie groß sollte der Batteriespeicher sein? Ein Bekannter hat 15 kWh und sagt, mehr ist immer besser. Ist das so?\n\nUnd noch eine Frage zu den Kosten: Fällt auf die ganze Anlage Mehrwertsteuer an, oder gilt das mit den null Prozent auch für den Speicher?\n\nIm Anhang finden Sie die Fotos vom Dach, die Sie haben wollten. Das schöne Wetter am Wochenende haben wir gleich genutzt.\n\nMit sonnigen Grüßen\nDirk und Petra Lammersdorf",
+    "relevant": {
+      "g034": 2,
+      "g048": 2
+    },
+    "note": "Speichergröße (g034) und Nullsteuersatz (g048)."
+  },
+  {
+    "id": "q108",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Sehr geehrte Damen und Herren,\n\nwir haben ein Haus von 1988 gekauft und möchten gern eine PV-Anlage aufs Dach setzen. Das Dach ist noch das Original, also inzwischen ungefähr 37 Jahre alt, sieht aber eigentlich noch ganz ordentlich aus.\n\nKönnen Sie die Module einfach so montieren, oder müssen wir vorher noch etwas am Dach machen lassen? Wenn ja, was würde das kosten?\n\nWir sind gerade noch mitten im Umzug, die Kartons stapeln sich überall, und der Garten ist auch völlig verwildert. Falls Sie jemanden für Gartenarbeiten kennen, freuen wir uns auch über einen Tipp.\n\nVielen Dank im Voraus\nTobias Rennefeld\nKastanienweg 3, 99999 Musterdorf",
+    "relevant": {
+      "g052": 2,
+      "g092": 1
+    },
+    "note": "Dachalter vor PV (g052), Dämmung bei Neueindeckung (g092) teilweise; Garten ohne Regel."
+  },
+  {
+    "id": "q109",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Hallo,\n\nich wohne zur Miete in einer Wohnung, die von der Hausverwaltung Lindenhof verwaltet wird. Unser Bad ist wirklich in einem schlimmen Zustand, die Fliesen sind teilweise gesprungen und die Dusche ist undicht.\n\nKönnten Sie mir direkt ein Angebot für eine Badsanierung schicken? Ich würde das dann der Verwaltung weiterleiten, die reagieren nämlich sehr langsam auf meine Anfragen. Ich könnte mir auch vorstellen, einen Teil selbst zu zahlen, wenn es dafür schneller geht.\n\nAußerdem: Mein Kühlschrank macht seit Tagen merkwürdige Geräusche. Reparieren Sie auch so etwas?\n\nDanke und viele Grüße\nKevin Ahlgrimm",
+    "relevant": {
+      "g183": 2
+    },
+    "note": "Angebote nur an die Verwaltung (g183); Kühlschrank ohne Regel."
+  },
+  {
+    "id": "q110",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Moin,\n\nbei uns liegt seit drei Tagen ordentlich Schnee, und die Anlage auf dem Dach produziert natürlich gar nichts. Mein Mann wollte schon mit dem Besen auf die Leiter steigen und die Module abkehren. Ich habe ihn erstmal davon abgehalten. Kommen Sie so etwas freimachen, oder sollen wir das selbst erledigen?\n\nIm Herbst hatten wir übrigens das Problem, dass die Dachrinne voller Laub war und das Wasser übergelaufen ist. Kann man da etwas machen, damit das nicht jedes Jahr passiert?\n\nUnd die Kinder fragen, ob man auf so einem Dach im Sommer ein Vogelhaus aufhängen darf.\n\nSchöne Grüße aus dem verschneiten Norden\nHeike Brüggemeier",
+    "relevant": {
+      "g264": 2,
+      "g103": 1,
+      "g289": 1
+    },
+    "note": "Schnee auf Modulen (g264 englisch), Laub in der Dachrinne (g103, g289 teilweise); Vogelhaus ohne Regel."
+  },
+  {
+    "id": "q111",
+    "lang": "en",
+    "category": "long_mail",
+    "text": "Hi there,\n\nmy name is Oliver and my wife and I moved to Germany from Canada two years ago. We're really enjoying it here, although the paperwork is quite something!\n\nWe're interested in replacing our old gas boiler with a heat pump and a friend recommended your company. Unfortunately my German is still pretty basic. Would it be possible to get the quote in English? And we've heard there's a government subsidy through something called KfW, but their website is entirely in German. Could someone from your team help us with that application?\n\nAlso, is there any chance you also do kitchen renovations? Our kitchen is from the 90s and could use some love.\n\nThanks a lot and have a great day,\nOliver Pennington-Haas",
+    "relevant": {
+      "g226": 2,
+      "g292": 2,
+      "g282": 1,
+      "g207": 1
+    },
+    "note": "Englisches Angebot (g226), KfW-Portal-Hilfe (g292); Küche ohne Regel."
+  },
+  {
+    "id": "q112",
+    "lang": "en",
+    "category": "long_mail",
+    "text": "Hello,\n\nquick question about the heat pump you installed last autumn. Overall we are very happy, the house is warm and cosy, thank you!\n\nThis morning, though, my daughter came running in saying the machine in the garden was \"on fire\". There was a big cloud of white steam coming out of it for a few minutes. It stopped by itself, but it scared us a bit. Should we be worried?\n\nAnother thing: once a week the hot water gets really hot, almost scalding. Is that a setting you made on purpose?\n\nBy the way, we are planning to build a small shed next spring, nothing to do with you, just mentioning it in case the outdoor unit needs space around it.\n\nBest wishes,\nThe Hartley-Brandt family",
+    "relevant": {
+      "g230": 2,
+      "g260": 2,
+      "g010": 1
+    },
+    "note": "Abtauvorgang (g230), Legionellenschaltung (g260, g010); Gartenhaus nur Erwähnung."
+  },
+  {
+    "id": "q113",
+    "lang": "en",
+    "category": "long_mail",
+    "text": "Dear Sir or Madam,\n\nthank you for the excellent work on our bathroom, it looks fantastic and the team was very polite.\n\nI'd like to settle the final invoice. As I'm still mostly using my UK account, would it be possible to pay in pounds sterling? Alternatively, I could simply give the installer the money in cash when he comes back on Thursday to fit the mirror. Please let me know what works best for you.\n\nOn another note, my neighbour asked whether you do garden landscaping. I told her I'd ask.\n\nKind regards,\nFiona McAllister-Weber\nFlat 2, Example Road",
+    "relevant": {
+      "g252": 2,
+      "g232": 2,
+      "g134": 1
+    },
+    "note": "Zahlung in Fremdwährung (g232), Barzahlung beim Monteur (g252, g134 teilweise); Gartenbau ohne Regel."
+  },
+  {
+    "id": "q114",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Hi zusammen,\n\nich wollte mich mal wegen meines Urlaubs melden. Meine Freundin und ich wollen im Juli zwei Wochen nach Kroatien, ungefähr vom 10. bis 24. Ich weiß, dass im Sommer viel los ist. Geht das klar, und bis wann muss ich das spätestens einreichen? Der Flug ist noch nicht gebucht.\n\nUnd noch was anderes: Meine Arbeitshose ist am Knie komplett durch, beim letzten Einsatz im Kriechkeller hat es sie endgültig erwischt. Wann gibt es wieder neue Klamotten?\n\nÜbrigens, das Grillen am Freitag war echt super, danke an alle, die organisiert haben!\n\nGruß\nMarco aus Team Süd",
+    "relevant": {
+      "g151": 2,
+      "g158": 2,
+      "g283": 1
+    },
+    "note": "Interne Mail: Urlaub im Sommer (g151) und Arbeitskleidung (g158); Grillfest ohne Regel."
+  },
+  {
+    "id": "q115",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Sehr geehrte Damen und Herren,\n\nwir sind eine Hausverwaltungs-GmbH und betreuen rund 40 Objekte in der Region. Im kommenden Jahr möchten wir in mehreren Häusern die Heizungsanlagen modernisieren lassen und überlegen, Sie dafür zu beauftragen.\n\nVorab zwei organisatorische Punkte: Unsere Buchhaltung verarbeitet seit diesem Jahr nur noch elektronische Rechnungen in einem strukturierten Format. Können Sie das liefern? Außerdem benötigen wir für jeden Auftragnehmer eine gültige Freistellungsbescheinigung nach § 48b EStG, sonst müssen wir einbehalten.\n\nFür ein erstes Kennenlernen würden wir gern einen Termin bei uns im Büro vereinbaren. Parkplätze sind im Hof vorhanden.\n\nMit freundlichen Grüßen\ni. A. Carola Weidenbusch\nObjektverwaltung Mustergrund GmbH",
+    "relevant": {
+      "g126": 2,
+      "g140": 2
+    },
+    "note": "E-Rechnung (g126) und Freistellungsbescheinigung (g140)."
+  },
+  {
+    "id": "q116",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Hallo Frau Brinkhoff,\n\nnach Ihrem Besuch habe ich mir die Heizkörper nochmal genauer angesehen. Unser Heizungsbauer hatte damals gesagt, wir fahren im Winter mit etwa 60 Grad Vorlauf, sonst wird das Wohnzimmer nicht richtig warm.\n\nGeht da überhaupt eine Wärmepumpe? Ich habe im Internet gelesen, dass die nur mit Fußbodenheizung funktionieren. Und falls wir doch einzelne Heizkörper tauschen müssen, wäre es gut, wenn Sie mir die Kosten dafür getrennt aufschreiben, damit ich vergleichen kann.\n\nWir fahren übrigens nächste Woche in den Harz, sind also erst ab dem 14. wieder erreichbar.\n\nViele Grüße\nGerhard Möllenkamp",
+    "relevant": {
+      "g003": 2,
+      "g020": 2,
+      "g014": 1
+    },
+    "note": "Vorlauftemperatur (g003, g002 abgelöst), Heizkörpertausch getrennt (g020), JAZ teilweise."
+  },
+  {
+    "id": "q117",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Guten Tag,\n\nwir haben einen schönen Südbalkon und möchten gern ein kleines Solarmodul an das Geländer hängen, zwei Module mit zusammen etwa 800 Watt. Die Sets gibt es ja inzwischen im Baumarkt.\n\nWürden Sie so etwas für uns anbringen und anschließen? Wir trauen uns das selbst nicht zu, mein Mann hat zwei linke Hände. Falls Sie das nicht machen, was müssten wir beachten?\n\nUnd noch eine Frage: Können Sie uns auch eine Steckdose auf dem Balkon setzen? Die fehlt nämlich bisher.\n\nHerzliche Grüße und vielen Dank\nIrmgard Schönleber",
+    "relevant": {
+      "g039": 2,
+      "g038": 1
+    },
+    "note": "Balkonkraftwerk (g039), Mindestgröße PV (g038) teilweise; Balkonsteckdose ohne eigene Regel."
+  },
+  {
+    "id": "q118",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Hallo,\n\ndie Rechnung für die neue Heizung ist angekommen, vielen Dank. Mein Steuerberater fragt jetzt, ob man davon etwas bei der Einkommensteuer geltend machen kann. Er meinte, dafür müsste der Arbeitsanteil irgendwie getrennt draufstehen. Bei Ihrer Rechnung sehe ich nur eine Gesamtsumme pro Position. Könnten Sie das bitte ergänzen?\n\nAußerdem hat er gefragt, ob wir die Förderung UND die Steuer kombinieren können.\n\nUnsere Katze hat übrigens Ihren Monteur sofort ins Herz geschlossen, sie lag den ganzen Tag in seiner Werkzeugkiste.\n\nViele Grüße\nRalf Dittberner",
+    "relevant": {
+      "g175": 2,
+      "g224": 1
+    },
+    "note": "Lohnanteil getrennt (g175), Kombination Steuer/Förderung (g224)."
+  },
+  {
+    "id": "q119",
+    "lang": "en",
+    "category": "long_mail",
+    "text": "Hi,\n\nwe just bought an electric SUV and would like the fastest home charger possible, ideally 22 kW. Can you install that next week? My husband travels a lot and wants to charge quickly.\n\nWe're also thinking about adding a home battery. The only free space is in our garage, which isn't heated and gets pretty cold in January. Is that a problem?\n\nOh, and our garage door opener has been acting up. Not sure if that's something you look at.\n\nCheers,\nSam Okonkwo-Lindner",
+    "relevant": {
+      "g263": 2,
+      "g056": 2,
+      "g229": 2,
+      "g068": 1
+    },
+    "note": "22-kW-Wallbox mit Genehmigung (g263, g056), Batterie in kalter Garage (g229); Garagentor ohne Regel."
+  },
+  {
+    "id": "q120",
+    "lang": "de",
+    "category": "long_mail",
+    "text": "Sehr geehrte Damen und Herren,\n\nauf unserer Garage liegen noch die alten grauen Wellplatten, die der Vorbesitzer in den 70ern draufgemacht hat. Die sind inzwischen ziemlich bemoost und an einer Ecke gebrochen. Könnten Sie die abnehmen und durch ein neues Dach ersetzen?\n\nAußerdem hätten wir gern im Dachgeschoss des Wohnhauses ein zusätzliches Dachfenster, weil das Zimmer sehr dunkel ist. Können Sie uns dafür einen Termin zur Besichtigung geben?\n\nUnser Hund bellt übrigens laut, ist aber harmlos, bitte nicht erschrecken.\n\nMit freundlichen Grüßen\nWerner Kühnapfel",
+    "relevant": {
+      "g096": 2,
+      "g095": 1,
+      "g247": 1
+    },
+    "note": "Asbestverdacht Wellplatten (g096), Dachfenster (g095 teilweise)."
+  },
+  {
+    "id": "q121",
+    "lang": "en",
+    "category": "en",
+    "text": "who installs the smart meter gateway",
+    "relevant": {
+      "g251": 2
+    },
+    "note": "Englische Regel g251."
+  },
+  {
+    "id": "q122",
+    "lang": "en",
+    "category": "en",
+    "text": "maximum number of battery modules per tower",
+    "relevant": {
+      "g274": 2
+    },
+    "note": "Englische Regel g274."
+  },
+  {
+    "id": "q123",
+    "lang": "en",
+    "category": "en",
+    "text": "can customers pay the installer in cash",
+    "relevant": {
+      "g252": 2,
+      "g134": 1
+    },
+    "note": "g134 deutsche Nachbarregel."
+  },
+  {
+    "id": "q124",
+    "lang": "en",
+    "category": "en",
+    "text": "deadline for subcontractor timesheets",
+    "relevant": {
+      "g234": 2
+    },
+    "note": "Englische Regel g234."
+  },
+  {
+    "id": "q125",
+    "lang": "en",
+    "category": "en",
+    "text": "do we install air conditioning in private houses",
+    "relevant": {
+      "g262": 2
+    },
+    "note": "Englische Regel g262."
+  },
+  {
+    "id": "q126",
+    "lang": "en",
+    "category": "en",
+    "text": "roof inspection with photo report after a storm for the insurer",
+    "relevant": {
+      "g288": 2,
+      "g094": 1,
+      "g099": 1
+    },
+    "note": "g094/g099 deutsche Nachbarn."
+  },
+  {
+    "id": "q127",
+    "lang": "en",
+    "category": "en",
+    "text": "supplier sends new bank account details by email",
+    "relevant": {
+      "g253": 2,
+      "g131": 1
+    },
+    "note": "g131 deutsche Nachbarregel."
+  },
+  {
+    "id": "q128",
+    "lang": "en",
+    "category": "en",
+    "text": "minimum price for a service call",
+    "relevant": {
+      "g266": 2
+    },
+    "note": "g265 abgelöst."
+  },
+  {
+    "id": "q129",
+    "lang": "en",
+    "category": "en",
+    "text": "can I use the fuel card for my private car",
+    "relevant": {
+      "g255": 2
+    },
+    "note": "Englische Regel g255."
+  },
+  {
+    "id": "q130",
+    "lang": "en",
+    "category": "en",
+    "text": "how long does a bathroom renovation take",
+    "relevant": {
+      "g287": 2
+    },
+    "note": "Englische Regel g287."
+  },
+  {
+    "id": "q131",
+    "lang": "en",
+    "category": "en",
+    "text": "padlock on the breaker before electrical work",
+    "relevant": {
+      "g291": 2
+    },
+    "note": "Englische Regel g291."
+  },
+  {
+    "id": "q132",
+    "lang": "en",
+    "category": "en",
+    "text": "feed-in limitation for PV without smart meter",
+    "relevant": {
+      "g250": 2,
+      "g251": 1
+    },
+    "note": "Englische Regel g250; g251 Gateway-Einbau teilweise."
+  },
+  {
+    "id": "q133",
+    "lang": "en",
+    "category": "en",
+    "text": "surcharge for work on Sundays",
+    "relevant": {
+      "g285": 2,
+      "g082": 1
+    },
+    "note": "g082 Nachtzuschlag deutsch teilweise."
+  },
+  {
+    "id": "q134",
+    "lang": "en",
+    "category": "en",
+    "text": "do we translate datasheets into English",
+    "relevant": {
+      "g273": 2
+    },
+    "note": "Englische Regel g273."
+  },
+  {
+    "id": "q135",
+    "lang": "en",
+    "category": "en",
+    "text": "order cut-off for Nordwind spare parts",
+    "relevant": {
+      "g227": 2
+    },
+    "note": "Relation supplier."
+  },
+  {
+    "id": "q136",
+    "lang": "en",
+    "category": "en",
+    "text": "heat-up protocol for new screed with underfloor heating",
+    "relevant": {
+      "g261": 2
+    },
+    "note": "Englische Regel g261."
+  },
+  {
+    "id": "q137",
+    "lang": "en",
+    "category": "cross_lingual",
+    "text": "who applies for the heat pump subsidy, us or the customer?",
+    "relevant": {
+      "g207": 2,
+      "g221": 2,
+      "g292": 2,
+      "g209": 1
+    },
+    "note": "Ziel deutsche Regeln g207/g221."
+  },
+  {
+    "id": "q138",
+    "lang": "en",
+    "category": "cross_lingual",
+    "text": "how big should the hot water tank be for a family of four",
+    "relevant": {
+      "g010": 2,
+      "g260": 1
+    },
+    "note": "Ziel deutsche Regel g010."
+  },
+  {
+    "id": "q139",
+    "lang": "en",
+    "category": "cross_lingual",
+    "text": "how much does a meter cabinet replacement cost",
+    "relevant": {
+      "g106": 2,
+      "g249": 1
+    },
+    "note": "Ziel deutsche Regel g106."
+  },
+  {
+    "id": "q140",
+    "lang": "en",
+    "category": "cross_lingual",
+    "text": "who approves discounts above five percent",
+    "relevant": {
+      "g174": 2
+    },
+    "note": "Ziel deutsche Regel g174."
+  },
+  {
+    "id": "q141",
+    "lang": "en",
+    "category": "cross_lingual",
+    "text": "hydraulic balancing protocol for heat pump installations",
+    "relevant": {
+      "g006": 2,
+      "g211": 1
+    },
+    "note": "Ziel deutsche Regel g006."
+  },
+  {
+    "id": "q142",
+    "lang": "de",
+    "category": "cross_lingual",
+    "text": "Wie schnell kommt der Notdienst bei Heizungsausfall und Frost?",
+    "relevant": {
+      "g248": 2,
+      "g017": 2
+    },
+    "note": "Ziel englische Regel g248; g017 deutsche Parallelregel."
+  },
+  {
+    "id": "q143",
+    "lang": "de",
+    "category": "cross_lingual",
+    "text": "Darf ich Passwörter im Browser speichern?",
+    "relevant": {
+      "g238": 2
+    },
+    "note": "Ziel englische Regel g238."
+  },
+  {
+    "id": "q144",
+    "lang": "de",
+    "category": "cross_lingual",
+    "text": "Fotos vom Kundenhaus in die WhatsApp-Gruppe schicken?",
+    "relevant": {
+      "g237": 2
+    },
+    "note": "Ziel englische Regel g237."
+  },
+  {
+    "id": "q145",
+    "lang": "de",
+    "category": "cross_lingual",
+    "text": "Werkzeug gestohlen, muss ich Anzeige bei der Polizei machen?",
+    "relevant": {
+      "g284": 2,
+      "g155": 1
+    },
+    "note": "Ziel englische Regel g284."
+  },
+  {
+    "id": "q146",
+    "lang": "en",
+    "category": "cross_lingual",
+    "text": "cancellation invoice instead of deleting a wrong invoice",
+    "relevant": {
+      "g137": 2
+    },
+    "note": "Ziel deutsche Regel g137."
+  },
+  {
+    "id": "q147",
+    "lang": "de",
+    "category": "cross_lingual",
+    "text": "Welcher Leistungswert gehört in das englische Datenblatt?",
+    "relevant": {
+      "g242": 2,
+      "g188": 2
+    },
+    "note": "Ziel englische Regel g242; g188 deutsche Parallelregel."
+  },
+  {
+    "id": "q148",
+    "lang": "en",
+    "category": "cross_lingual",
+    "text": "flat roof PV with ballast, east-west, structural check",
+    "relevant": {
+      "g043": 2
+    },
+    "note": "Ziel deutsche Regel g043."
+  },
+  {
+    "id": "q149",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Welche Bank finanziert unseren neuen Firmentransporter?",
+    "relevant": {},
+    "note": "Homonym-Falle Bank (g138 Kundenfinanzierung, g131 Bankverbindung)."
+  },
+  {
+    "id": "q150",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Das Schloss an der Lagerhalle klemmt, wer repariert das?",
+    "relevant": {},
+    "note": "Homonym-Falle Schloss/Schlüssel (g164, g239)."
+  },
+  {
+    "id": "q151",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Die Leitung der Buchhaltung geht in Rente, wer übernimmt die Aufgaben?",
+    "relevant": {},
+    "note": "Homonym-Falle Leitung (Kabel/Rohr-Regeln) und Buchhaltung (g145/g146)."
+  },
+  {
+    "id": "q152",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wie wird die Leistung der Mitarbeiter im Jahresgespräch bewertet?",
+    "relevant": {},
+    "note": "Homonym-Falle Leistung (Heizleistung g188)."
+  },
+  {
+    "id": "q153",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wo finde ich die Anlage mit den Gehaltsbändern?",
+    "relevant": {},
+    "note": "Homonym-Falle Anlage (PV-Anlage, Hebeanlage)."
+  },
+  {
+    "id": "q154",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Bieten wir Heizungen für Schwimmbäder an?",
+    "relevant": {},
+    "note": "Kein Thema im Korpus."
+  },
+  {
+    "id": "q155",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wie lange dauert die Lieferung roter Dachziegel?",
+    "relevant": {},
+    "note": "Nachbar g093 (Farbe, Muster), aber keine Lieferzeit."
+  },
+  {
+    "id": "q156",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Gibt es ein Budget pro Mitarbeiter für die Firmenfeier?",
+    "relevant": {},
+    "note": "Kein Thema im Korpus."
+  },
+  {
+    "id": "q157",
+    "lang": "en",
+    "category": "no_answer",
+    "text": "Do we offer solar thermal collectors for hot water?",
+    "relevant": {},
+    "note": "Nachbarn zu PV und Warmwasser, keine Solarthermie-Regel."
+  },
+  {
+    "id": "q158",
+    "lang": "en",
+    "category": "no_answer",
+    "text": "Which bank holidays is the office closed on?",
+    "relevant": {},
+    "note": "Homonym-Falle bank (g253, g240 battery bank)."
+  },
+  {
+    "id": "q159",
+    "lang": "en",
+    "category": "no_answer",
+    "text": "Is there a power nap policy for night shifts?",
+    "relevant": {},
+    "note": "Homonym-Falle power (Notstrom, Leistung)."
+  },
+  {
+    "id": "q160",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wann ist die Weihnachtsfeier dieses Jahr?",
+    "relevant": {},
+    "note": "Nachbar g198 (Dezember, Weihnachten), aber keine Feier-Regel."
+  },
+  {
+    "id": "q161",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Welches Kabel brauche ich für eine Sauna mit 9 kW?",
+    "relevant": {},
+    "note": "Nachbar g111 Herdanschluss, aber keine Sauna-Regel."
+  },
+  {
+    "id": "q162",
+    "lang": "en",
+    "category": "no_answer",
+    "text": "Do we install heat pumps for swimming pools?",
+    "relevant": {},
+    "note": "Kein Thema im Korpus."
+  },
+  {
+    "id": "q163",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wie viele Berufsschultage haben Azubis pro Woche?",
+    "relevant": {},
+    "note": "Nachbar g161 Berichtsheft, aber keine Regel dazu."
+  },
+  {
+    "id": "q164",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Welche Versicherung deckt Glasbruch an PV-Modulen?",
+    "relevant": {},
+    "note": "Nachbarn PV-Modul und Versicherung (g094), keine Regel."
+  },
+  {
+    "id": "q165",
+    "lang": "de",
+    "category": "validity",
+    "text": "Bis zu welcher Vorlauftemperatur bieten wir Wärmepumpen an?",
+    "relevant": {
+      "g003": 2,
+      "g020": 1
+    },
+    "note": "g002 (55 °C) abgelöst durch g003."
+  },
+  {
+    "id": "q166",
+    "lang": "de",
+    "category": "validity",
+    "text": "Welcher Stundensatz gilt für Monteure?",
+    "relevant": {
+      "g081": 2
+    },
+    "note": "g080 abgelöst durch g081."
+  },
+  {
+    "id": "q167",
+    "lang": "de",
+    "category": "validity",
+    "text": "Wie hoch ist die Anzahlung bei Auftrag?",
+    "relevant": {
+      "g129": 2
+    },
+    "note": "g128 abgelöst durch g129."
+  },
+  {
+    "id": "q168",
+    "lang": "de",
+    "category": "validity",
+    "text": "Wie groß muss der Pufferspeicher sein?",
+    "relevant": {
+      "g029": 2,
+      "g001": 1
+    },
+    "note": "g028 abgelöst durch g029."
+  },
+  {
+    "id": "q169",
+    "lang": "de",
+    "category": "validity",
+    "text": "Was kostet die Wallbox-Montage pauschal?",
+    "relevant": {
+      "g064": 2
+    },
+    "note": "g063 abgelöst durch g064."
+  },
+  {
+    "id": "q170",
+    "lang": "de",
+    "category": "validity",
+    "text": "Ab welcher Größe bauen wir PV-Anlagen?",
+    "relevant": {
+      "g038": 2,
+      "g039": 1
+    },
+    "note": "g037 abgelöst durch g038."
+  },
+  {
+    "id": "q171",
+    "lang": "de",
+    "category": "validity",
+    "text": "Wo werden Förderanträge für Wärmepumpen gestellt, BAFA oder KfW?",
+    "relevant": {
+      "g207": 2,
+      "g221": 1,
+      "g292": 1
+    },
+    "note": "g206 abgelöst durch g207."
+  },
+  {
+    "id": "q172",
+    "lang": "de",
+    "category": "validity",
+    "text": "Wie viele Wochen Gerüst sind im Preis enthalten?",
+    "relevant": {
+      "g105": 2
+    },
+    "note": "g104 abgelöst durch g105."
+  },
+  {
+    "id": "q173",
+    "lang": "de",
+    "category": "validity",
+    "text": "Wie breit ist das Zeitfenster für Servicetermine?",
+    "relevant": {
+      "g200": 2,
+      "g192": 1
+    },
+    "note": "g199 abgelöst durch g200."
+  },
+  {
+    "id": "q174",
+    "lang": "en",
+    "category": "validity",
+    "text": "mileage rate for business trips with a private car",
+    "relevant": {
+      "g236": 2
+    },
+    "note": "g235 abgelöst durch g236."
+  },
+  {
+    "id": "q175",
+    "lang": "de",
+    "category": "validity",
+    "text": "Wie hoch ist die Pauschale für Bereitschaftsdienst?",
+    "relevant": {
+      "g160": 2
+    },
+    "note": "g159 abgelöst durch g160."
+  },
+  {
+    "id": "q176",
+    "lang": "de",
+    "category": "validity",
+    "text": "Prüfprotokolle auf Papier oder digital?",
+    "relevant": {
+      "g119": 2
+    },
+    "note": "g118 abgelöst durch g119."
+  },
+  {
+    "id": "q177",
+    "lang": "en",
+    "category": "validity",
+    "text": "where do commissioning photos go",
+    "relevant": {
+      "g281": 2,
+      "g237": 1
+    },
+    "note": "g280 abgelöst durch g281."
+  },
+  {
+    "id": "q178",
+    "lang": "de",
+    "category": "validity",
+    "text": "Bis wann müssen die Buchhaltungsunterlagen beim Steuerberater sein?",
+    "relevant": {
+      "g146": 2
+    },
+    "note": "g145 abgelöst durch g146."
+  },
+  {
+    "id": "q179",
+    "lang": "de",
+    "category": "validity",
+    "text": "Welche Förderung rechnen wir im Wärmepumpenangebot ein?",
+    "relevant": {
+      "g218": 2,
+      "g208": 1
+    },
+    "note": "g217 abgelöst durch g218."
+  },
+  {
+    "id": "q180",
+    "lang": "de",
+    "category": "validity",
+    "text": "Angebote per Post oder per E-Mail verschicken?",
+    "relevant": {
+      "g177": 2
+    },
+    "note": "g176 abgelöst durch g177."
+  }
+]

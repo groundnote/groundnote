@@ -1,0 +1,17 @@
+{
+  "id": "AAMkAGraphMessage-one=",
+  "internetMessageId": "<mail-one@example.org>",
+  "subject": "Lieferzeit schwarze Haken",
+  "from": { "emailAddress": { "name": "Einkauf Beispiel", "address": "einkauf@example.org" } },
+  "sentDateTime": "2026-11-05T09:00:00Z",
+  "receivedDateTime": "2026-11-05T09:00:05Z",
+  "isDraft": false,
+  "hasAttachments": true,
+  "body": { "contentType": "text", "content": "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen, bevor wir bestellen." },
+  "internetMessageHeaders": [
+    { "name": "From", "value": "Einkauf Beispiel <Einkauf@Example.org>" },
+    { "name": "References", "value": "<thread-root@example.org> <thread-next@example.org>" },
+    { "name": "In-Reply-To", "value": "<thread-next@example.org>" },
+    { "name": "Authentication-Results", "value": "mx.example.org; spf=pass smtp.mailfrom=example.org; dkim=pass header.d=example.org; dmarc=pass action=none header.from=example.org" }
+  ]
+}

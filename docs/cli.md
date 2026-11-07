@@ -1,0 +1,590 @@
+# Groundnote CLI (`groundnote`)
+
+**Status: built** (slice 15.3 of [architecture.md](architecture.md), branch `feat/cli`): every
+command of section 2, `doctor` with the stage b/c checks, the stage-b commands `model
+fetch|verify` and `vector-index rebuild|status` (docs/search/stages-b-c.md §10) and the timer
+examples of section 8. This file stays the contract; change it here first, then the code.
+
+The CLI is a **client**. It holds no rights of its own: every command goes either to the public
+HTTP API with the caller's credential (the same channels, rights and scope checks as MCP and HTTP,
+architecture section 5) or to the ops socket with the ops token (section 11). There is **no command
+that confirms, rejects, revokes, reviews, archives, reverts or redacts**, and there never will be
+(invariants 2 and 10); `approvals open` only prints the link to the approval page.
+
+## 1. Conventions
+
+| Topic | Rule |
+|---|---|
+| stdout | Only (a) the `--json` answer, exactly one line; (b) a new service token, once (`grants add --kind service` without `--json`); (c) the bare value of `version`, `config path` and `approvals open`. Nothing else, ever. |
+| stderr | Human output, warnings, and every error as `<code>: <message>`. |
+| Foreign text | Human output of an answer that holds foreign text (quotes, excerpts, statements, titles, senders, entity names and aliases, link reasons) is rendered by `renderResultForModel` (`src/security/model-output.ts`): foreign values stay inside untrusted blocks with a random boundary, as on MCP (invariant 11). Agents that call the CLI should read this output, not `--json`. |
+| `--json` | Every command accepts it. Success: the server's JSON answer verbatim (re-serialized on one line), or the CLI's own documented shape for local commands. Failure: the error body on stdout (`ErrorBody`, or `{error, message}` for a CLI-side error) and `<code>: <message>` on stderr. `--json` output is not framed: it is for programs. |
+| Request bodies | `--body <file>` or `--body -` (stdin) reads a JSON object. Flags fill fields; a flag that sets a field already present in the body is a usage error (`flag-conflicts-with-body`, exit 2), never a silent override. The final body is checked client-side with the server's own Zod schema (section 7); a failure is exit 2 with the `issues` on stderr. |
+| Tokens | Never in argv, never on stdout except a new service token once, never in logs or error messages. Credentials come only from the environment or `cli.json` (section 3). |
+| Redirects | Every HTTP call uses `redirect: "error"`, so a redirect cannot carry a credential to another origin. |
+| Help | `groundnote help`, `--help` or `-h` lists every command with one line and a few examples (stderr, exit 0; no argument at all is the same list with exit 2). `groundnote help <command>` and `<command> --help` show usage, description and examples. `--version` and `-V` are `version`. |
+
+### Exit codes
+
+| Code | Meaning | Examples |
+|---|---|---|
+| 0 | ok | answer printed; `sources add` stored (201) or identical repeat (200) |
+| 1 | error: the call failed | HTTP 4xx/5xx (`not-found`, `unauthorized` with its `remedy`, `scope-not-allowed`, `source-conflict`, `rate-limited`), `api-unreachable`, `unexpected-response`, `ops-unreachable`, `ops-socket-untrusted`, `ops-socket-path-too-long`, `credentials-*`, the ops environment (`secret-missing`, `secret-too-short` for `GROUNDNOTE_OPS_TOKEN`, `invalid-env` for the removed `GROUNDNOTE_OPS_PORT`), `backup-running`, `target-exists`, `deadman-failed` |
+| 2 | usage: the invocation is wrong | `usage` (unknown command or flag, invalid flag value, missing choice such as `--speaker`/`--no-speaker`), `validation-failed` (client-side schema check), `flag-conflicts-with-body`, `body-invalid` (`--body` unreadable, not JSON or not an object), `body-too-large`, `url-invalid` (`config init --url`), `renamed` (`groundnote grant …`) |
+| 3 | a check failed | `backup verify`, `backup probe`, the probe part of `backup nightly`, `restore` checks, `doctor` with any `fail` |
+
+No further codes (decision in [abweichungen.md](abweichungen.md) D98): the stable `error` code on
+stderr, and in `--json` on stdout, already tells `unauthorized` from `api-unreachable`; a timer
+only needs "ok / failed / check failed", and `doctor` names the cause.
+
+## 2. Command overview
+
+| Command | Target | Credential | Right |
+|---|---|---|---|
+| `search` | `POST /v1/search` | api | read |
+| `get` | `GET /v1/rules/:id` | api | read |
+| `bundle` | `GET /v1/rules/:id` (prints `bundle`) | api | read |
+| `provenance` | `GET /v1/provenance/:id` | api | read |
+| `proposals list` | `GET /v1/proposals?scope=` | api | read |
+| `propose` | `POST /v1/proposals` | api | propose |
+| `rule retract` | `POST /v1/rules/:id/retract` | api | propose, only auto-adopted versions |
+| `entity resolve` | `GET /v1/entities/resolve` | api | read |
+| `entity list` | `GET /v1/entities?scope=&page=` | api | read |
+| `entity tree` | `GET /v1/entities/:id/tree` | api | read |
+| `entity path` | `GET /v1/entities/:id/path` | api | read |
+| `entity create` | `POST /v1/entities` | api | propose |
+| `entity move` | `POST /v1/entities/:id/move` | api | propose |
+| `link list` | `GET /v1/links` | api | read |
+| `link propose` | `POST /v1/links` | api | propose |
+| `sources add` | `POST /v1/sources` | api | propose |
+| `sources get` | `GET /v1/sources/:id` (new) | api | propose, own sources only |
+| `sources import` | `POST /v1/sources` per message, parsed locally (feeders.md §16.3) | api | propose |
+| `sources refresh` | `POST /ops/sources/:scope/:id/refresh` | ops token | ops |
+| `feeders status` | `GET /ops/feeders` | ops token | ops |
+| `scopes` | `GET /v1/status` (prints `scopes`) | api | read |
+| `status` | `GET /v1/status` | api | read |
+| `export` | `GET /v1/export/:scope` | approval (person Access JWT) | decide |
+| `approvals open` | none (prints a link) | url only | — |
+| `scope create` | `POST /ops/scopes` | ops token | ops |
+| `grants list` | `GET /ops/grants` (new) | ops token | ops |
+| `grants add` | `POST /ops/grants` | ops token | ops |
+| `grants disable` | `POST /ops/grants/:id/disable` | ops token | ops |
+| `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
+| `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
+| `backup nightly` | run, then probe, then dead-man ping | ops token | ops |
+| `backup reseeded` | `POST /ops/backup/reseeded` | ops token | ops |
+| `backup verify` | `POST /ops/backup/verify` | ops token | ops |
+| `key create` · `key rotate` | writes the identity under `GROUNDNOTE_KEY_DIR`, then `POST /ops/keys` | ops token | ops |
+| `key list` | `GET /ops/keys` | ops token | ops |
+| `key discard` | `POST /ops/keys/discard`, then deletes the identity | ops token | ops |
+| `restore` | local files, no service | file access | — |
+| `doctor` | local files, `GET /ops/status` (new), `GET /health` (no credential), `GET /v1/status` | all available | — |
+| `config show` · `config path` · `config init` | local file | — | — |
+| `serve` · `version` | local | — | — |
+
+"api" means the service bearer `GROUNDNOTE_API_TOKEN` (`gn_…`) or a person's Access JWT for the
+api application (`GROUNDNOTE_API_ACCESS_JWT`); exactly one per invocation (section 3). Rights are
+those of the grant behind the credential; a service grant never has `decide`.
+
+## 3. Configuration and credentials
+
+Precedence: if `GROUNDNOTE_URL` and at least one credential variable are set, the environment is
+the only source; otherwise `cli.json`. The two are never merged.
+
+| Env | `cli.json` key | Used by |
+|---|---|---|
+| `GROUNDNOTE_URL` | `url` | every api and approval command; `https`, `http` only for loopback |
+| `GROUNDNOTE_API_TOKEN` | `token` | api commands as a service |
+| `GROUNDNOTE_API_ACCESS_JWT` | `api_access_jwt` | api commands as a person (Access application with `aud_api`) |
+| `GROUNDNOTE_ACCESS_JWT` | `access_jwt` | `export` only (Access application with `aud_approval`) |
+| `GROUNDNOTE_DATA_DIR`, `GROUNDNOTE_OPS_TOKEN`, `GROUNDNOTE_CONFIG` | — | ops commands, `restore`, `doctor` |
+| `GROUNDNOTE_KEY_DIR` | — | `key …`, `restore`, `doctor` |
+
+`token` and `api_access_jwt` set in the same source → `credentials-ambiguous` (exit 1): the
+service refuses a request with both (section 5.1), and the CLI does not pick one silently. The
+auds are distinct (section 3), so one Access JWT can never serve both api and approval; get each
+with `cloudflared access token -app <url>` for its application.
+
+**File.** `$XDG_CONFIG_HOME/groundnote/cli.json` (absolute `XDG_CONFIG_HOME`, else
+`~/.config/groundnote/cli.json`). Schema, strict:
+
+```ts
+const CliFile = z.object({
+  url: z.url(),
+  token: z.string().regex(/^gn_[A-Za-z0-9_-]{43}$/).optional(),
+  api_access_jwt: Jwt.optional(),          // Jwt = three base64url parts
+  access_jwt: Jwt.optional(),
+}).strict().refine(c => c.token !== undefined || c.api_access_jwt !== undefined || c.access_jwt !== undefined);
+```
+
+The file must be a regular file of the calling user with mode `0600`, else every command that
+needs it refuses with `credentials-file-permissions` (and `doctor` reports `fail`). Owner: the
+user; Groundnote writes it only through `config init`.
+
+### `config path`
+
+`groundnote config path [--json]` — prints the path the CLI reads (stdout, bare). `--json`:
+`{"path": "…", "exists": true}`.
+
+### `config show`
+
+`groundnote config show [--json]` — tells where credentials come from without showing them.
+`--json`: `{"source": "environment" | "file" | "none", "path": "…", "url": "https://…" | null,
+"token": "set" | "not set", "api_access_jwt": "set" | "not set", "access_jwt": "set" | "not set",
+"file_mode_ok": true | false | null}`. Never a token, a prefix of one, or its length.
+
+### `config init`
+
+```
+groundnote config init --url <url> (--token-stdin | --api-access-jwt-stdin | --access-jwt-stdin) [--json]
+```
+
+Creates `cli.json` with exactly one credential. The secret is read **only from stdin**: piped →
+up to EOF, one line, trailing newline removed; a terminal → a prompt on stderr with echo off.
+There is no flag that takes a secret as a value (the process list is readable by other users).
+Checks the url (https, http only for loopback) and the secret's shape, creates the directory
+with mode `0700` if missing, writes the file with `wx` and mode `0600`; an existing file is
+**never overwritten** (`target-exists`, exit 1: delete it first). `--json`: `{"path": "…",
+"credential": "token" | "api_access_jwt" | "access_jwt"}`, never the secret. Access JWTs expire within hours,
+so for `export` prefer the variable: `GROUNDNOTE_ACCESS_JWT=$(cloudflared access token -app
+https://groundnote.example.org) groundnote export acme`.
+
+```sh
+printf '%s\n' "$NEW_TOKEN" | groundnote config init --url https://groundnote.example.org --token-stdin
+```
+
+## 4. Read and write commands (api channel)
+
+Errors and codes are those of the HTTP API (architecture 6.6, graph.md for graph codes). Every
+id is checked client-side with the server's id schema (`RuleId`, `EntityId`, `Endpoint`) before
+a request is sent.
+
+### `search`
+
+```
+groundnote search [<text>] --scope <s>... [--cross-scope] [--term <t>]... [--relation <kind>:<name>]
+                  [--as-of <YYYY-MM-DD>] [--include-proposals] [--limit <1-50>] [--entity <id>]
+                  [--body <file|->] [--json]
+```
+
+Searches rules in one or more scopes and prints the bundles (head with date, source and quote,
+groups, line). `<text>` is `text`; `--term` adds to `terms`. Body: `SearchRequest`
+(`src/search/schemas.ts`). Empty result: the CLI prints `abstained.reason` and which stages ran.
+
+```sh
+groundnote search "Haken in RAL 9005, tiefschwarz" --scope acme
+groundnote search --scope acme --term lieferzeit --relation customer:"Müller GmbH" --json
+```
+
+### `get`, `bundle`, `provenance`
+
+```
+groundnote get <rule-id> [--version <n>] [--json]          → {bundle, versions, decisions}
+groundnote bundle <rule-id> [--version <n>] [--json]       → Bundle (the `bundle` field only)
+groundnote provenance <rule-id> [--version <n>] [--json]   → Provenance
+```
+
+`get` shows a rule with all versions and decisions (`DecisionOut` names the grant, never the
+e-mail); `bundle` shows only what a search would show for it; `provenance` shows source, quote,
+excerpt or meeting window, thread and attachments. A rejected rule is `not-found` (invariant 8).
+
+```sh
+groundnote get acme-0012
+groundnote provenance acme-0012 --version 2 --json
+```
+
+### `proposals list`, `propose`
+
+```
+groundnote proposals list --scope <s> [--json]
+groundnote propose [--body <file|->] [--scope <s>] [--kind rule|note] [--statement <text>]
+                   [--source-kind jamie|mail|manual] [--source-id <id>] [--quote <text>]
+                   [--timestamp-s <n>] [--link <url> | --no-link] [--said-at <instant>] (--speaker <name> | --no-speaker)
+                   [--relation <kind>:<name>]... [--keyword <k>]... [--valid-from <day>]
+                   [--supersedes <rule-id>] [--json]
+```
+
+`propose` stores a `proposed` rule; it counts only after a person confirms it on the approval
+page, whose link the answer carries (`approval_url`). Body: `ProposalRequest`. There are no
+defaults: `said_at`, `valid_from`, `relations` (`[]` when no `--relation`), `keywords` (`[]`) and
+`supersedes` (`null` unless given) are filled exactly as stated. `speaker` is never filled: give
+`--speaker <name>` or `--no-speaker` (`null`) unless the body has it; with `--source-*` flags the
+link of a `manual` source is stated the same way (`--link <url>` or `--no-link`); `jamie` and `mail` take the
+stored source's link and date when `--link` and `--said-at` are left out (architecture §15.4a).
+Otherwise exit 2 (`usage`). `--relation` sets `ref: null`; relations with a `ref` go through `--body`.
+
+```sh
+groundnote propose --scope acme --kind rule --statement "Schwarze Haken: immer erst die Lieferzeit abfragen" \
+  --source-kind jamie --source-id jamie:m-2026-11-04 --timestamp-s 754 --link https://jamie.example/m/1 \
+  --quote "bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen" \
+  --said-at 2026-11-04T09:12:34Z --speaker "J. Doe" --keyword haken --keyword lieferzeit --valid-from 2026-11-04
+groundnote propose --scope acme --kind rule --statement "Lieferzeit vor Zusage prüfen" --source-kind manual \
+  --quote "Lieferzeit vor Zusage prüfen" --no-link --said-at 2026-11-04T09:12:34Z --no-speaker --valid-from 2026-11-04
+groundnote propose --body proposal.json --json
+```
+
+### `rule retract`
+
+```
+groundnote rule retract <rule/id@n> --reason <text> [--json]
+```
+
+Thin client of `POST /v1/rules/:id/retract` (docs/approval-modes.md §8). It ends a version the
+policy adopted automatically with a new `superseded` version; for anything else the service answers
+`not-auto-adopted` (exit 1), and a person revokes the rule on the approval page. Body:
+`{version, reason}` from the ref and `--reason`.
+
+### `entity …`
+
+```
+groundnote entity resolve --scope <s> <name> [--type <t>] [--json]
+groundnote entity list --scope <s> [--page <n>] [--json]
+groundnote entity tree <entity-id> [--depth <1-3>] [--page <n>] [--json]
+groundnote entity path <entity-id> [--json]
+groundnote entity create [--body <file|->] [--scope <s>] [--type <t>] [--name <n>] [--alias <a>]...
+                         (--parent <entity-id> | --top) [--evidence <text>] [--force --reason <text>] [--json]
+groundnote entity move <entity-id> (--parent <entity-id> | --top) --reason <text> [--json]
+```
+
+Same functions and answers as the MCP tools (graph.md §9, §10): every answer carries `path` and
+`next`, every error a `remedy`. `create` and `move` take effect at once as new versions; the
+approval mode adopts them or a person confirms ([structure-adoption.md](structure-adoption.md)), and a
+large move waits as a request (HTTP 202). `--parent` or `--top` is required, so a top-level entity
+is never created by omission. Body: `CreateInput` / `MoveInput` (`src/graph/schemas.ts`).
+Resolve before create (docs/agents.md §1).
+
+```sh
+groundnote entity resolve --scope acme "Sales North"
+groundnote entity create --scope acme --type department --name "Sales North" --parent acme-e0002
+groundnote entity move acme-e0007 --parent acme-e0020 --reason "reorganisation 2026-11"
+```
+
+### `link …`
+
+```
+groundnote link list --scope <s> --ref <endpoint> [--type <t>] [--grouped] [--page <n>] [--json]
+groundnote link propose [--body <file|->] [--scope <s>] [--from <endpoint>] [--to <endpoint>]
+                        [--type concerns|belongs_to|mentions|contradicts|same_as]
+                        [--confidence <0-1>] [--reason <text>] [--evidence <text>] [--json]
+```
+
+`propose` stores a `proposed` link (201, or 200 when it exists). Body: `ProposeLinkInput`.
+
+```sh
+groundnote link propose --scope acme --from "source/mail:<2026-11-04.abc@example.org>" \
+  --to entity/acme-e0011 --type belongs_to --confidence 0.9 --reason "subject and signature name the machine"
+```
+
+### `sources add`, `sources get`
+
+```
+groundnote sources add --body <file|-> [--scope <s>] [--json]
+groundnote sources get <source-id> --scope <s> [--include text,attachments] [--version <n>] [--json]
+```
+
+`add` stores a mail, meeting transcript or chat day (`SourceRequest`, body limit 10 MiB, checked before
+sending on the request as sent: `JSON.stringify` of the body after `--scope` is filled, so a
+pretty-printed file may be larger; over the limit is `body-too-large`, exit 2). `--scope` fills `scope` when the body has none. 201 and an identical repeat (200) both
+exit 0; the answer tells `created`. A changed repeat from the same grant is a new source version (201,
+`version` in the answer), `thread` or `auth` differing is `source-conflict` (exit 1) with one generic
+message (D66, D123). `get` reads back a source **this grant stored** (architecture 6.2a): metadata,
+`fulltext_sha256` and the attachment list; `--include text` adds the mail text or the segments,
+`--include attachments` the attachment texts, `--version <n>` an older version. An id another grant stored answers like
+an unknown one: your own copy if you sent one, else `not-found` (D124).
+
+```sh
+groundnote sources add --scope acme --body mail.json
+groundnote sources get "mail:<2026-11-04.abc@example.org>" --scope acme --json
+```
+
+### `sources import`
+
+```
+groundnote sources import <file> --scope <s> [--json]
+```
+
+Reads `.eml`, `.mbox` or `.json` (exactly the body of Jamie's `meetings.get`) by extension, anything else is exit 2. Parses locally with
+`feeders/mail-parse.ts` and `feeders/jamie-transcript.ts`, then sends one `POST /v1/sources` per message with your credential, waits on
+`Retry-After` and goes on after a failed message. **Nothing from a file counts as authenticated:** no `auth` is ever sent, there is no
+`--trust-auth`, so an import stays external. A message without `Message-ID` is `import-no-message-id`, never an invented id. **An import never makes a new version:** an identical
+repeat is `unchanged`, a differing message under a stored id is `source-conflict` for that message. Answer: `{created,
+unchanged, failed: [{index, code}], replaced: [{index, count}]}`, codes only; exit 1 if any failed. Codes from the importer:
+`import-no-message-id`, `import-unparsable`; a file that cannot be read is `import-unreadable` (exit 1).
+
+### `scopes`, `status`
+
+```
+groundnote scopes [--json]   → the `scopes` array of GET /v1/status
+groundnote status [--json]   → GET /v1/status
+```
+
+The grant's scopes with counts and lock state; `status` adds instance, version, stages and the
+path-free check summary (`checks`, architecture section 6).
+
+### `export`
+
+`groundnote export <scope> [--out <file>] [--json]` (architecture 4.4, D71, D118): the complete scope
+for a **person with `decide`**, as `.tar.gz.age` encrypted to the **scope's current key only**, written
+`wx`, mode `0600`. A person who holds no identity cannot read it; the key holder decrypts: `age -d -i
+<key> f.tar.gz.age | tar xz`. No key → `409 key-missing`, too large → `409 backup-too-large`. `--json`:
+`{scope, file, bytes, sha256}`, the hash of the ciphertext.
+
+### `approvals open`
+
+`groundnote approvals open [--rule <rule-id>] [--json]` — prints `<url>/approval` or
+`<url>/approval/rules/<id>` (stdout, bare; `--json`: `{"url": "…"}`). No request is made and no
+browser is started; the person decides in the browser. This is the only CLI path towards
+approval, by design.
+
+## 5. Ops commands (ops socket)
+
+They read `GROUNDNOTE_DATA_DIR` and `GROUNDNOTE_OPS_TOKEN` and send the token only after
+`checkOpsSocket` has accepted the socket (architecture section 11). They run as the user that owns
+the data directory, on the host or with `docker exec`. A missing or short `GROUNDNOTE_OPS_TOKEN`,
+the removed `GROUNDNOTE_OPS_PORT`, and an `ops.sock` path longer than the platform's `sun_path`
+(104 bytes on macOS, 108 on Linux, null byte included; `ops-socket-path-too-long`, the same
+refusal as at service start) are exit 1 with that code; the token is not sent.
+
+### `scope create`
+
+`groundnote scope create <name> [--json]` → `POST /ops/scopes`. Unchanged.
+
+### `grants list`, `grants add`, `grants disable`
+
+```
+groundnote grants list [--scope <s>] [--all] [--json]
+groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide [--label <l>] [--json]
+groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose [--label <l>] [--json]
+groundnote grants disable <grant-id> [--json]
+```
+
+`grant add|disable` are **renamed** to `grants …` (no alias, D97); `groundnote grant …` exits 2
+with the message `renamed: use groundnote grants …`. `list` shows active grants (`--all` includes
+disabled ones) with id, kind, auth, identity (e-mail or Access common name; a bearer grant shows a
+fingerprint, never a token), scopes, rights, label and dates. `add --kind service` without
+`--access-common-name` prints the new bearer token on stdout once (`--json`: inside `{id, token}`).
+
+```sh
+groundnote grants add --kind service --scope acme --rights propose --label "mail feeder" > feeder.token
+groundnote grants list --scope acme
+groundnote grants disable service:3
+```
+
+### `key create`, `key rotate`, `key list`, `key discard`
+
+```
+groundnote key create (--scope <s> | --instance) [--json]
+groundnote key rotate (--scope <s> | --instance) [--json]
+groundnote key list [--scope <s>] [--instance] [--json]
+groundnote key discard (--scope <s> | --instance) --key <id> --confirm <id> [--json]
+```
+
+They need `GROUNDNOTE_KEY_DIR` ([redaction.md](redaction.md) section 9, [backup.md](backup.md) "Rotate
+and discard"); a missing variable is `key-missing`, exit 1. The CLI writes the identity (`O_EXCL`, `0600`)
+and registers its public recipient over the ops socket; a clear refusal (`4xx` with an error body) removes the
+file again, any other failure keeps it and says to check `key list`, because the registration may have committed. No
+command prints an identity: stdout under `--json` holds ids, recipients and times.
+
+- `create`: `201`. A current key exists → `409 key-exists`; the service cannot read the identity or it
+  does not match → `409 key-unreadable`; unknown scope → `400 scope-unknown`, so run `scope create`
+  first.
+- `rotate`: the new key is current, the previous gets `rotated_at`. No current key → `409 key-missing`.
+- `list`: ids, recipients, times, identity file present.
+- `discard`: needs `--confirm` with the same id; without it, it says what becomes unreadable and changes
+  nothing. `409 key-is-current`, `409 discard-needs-verified-backup` (the new key must have passed a
+  verify or probe after the rotation). The operator destroys the vault copy.
+
+```sh
+groundnote key create --instance
+groundnote key create --scope acme
+groundnote key rotate --scope acme
+groundnote key discard --scope acme --key k0123456789ab --confirm k0123456789ab
+```
+
+### `backup run`, `backup probe`, `backup nightly`, `backup verify`, `backup reseeded`
+
+```
+groundnote backup run [--json]
+groundnote backup probe [--scope <s>] [--json]
+groundnote backup nightly [--json]
+groundnote backup verify [--scope <s>] [--json]
+groundnote backup reseeded --scope <s> [--json]
+```
+
+- `run` → `POST /ops/backup/run`. `copy`: the service writes a consistent copy of `ops.sqlite` and
+  then of every created scope into `backup.directory`, encrypted to the instance key and the scope's
+  current key (`*.sqlite.age`, architecture 11.1). No current key: that item fails with `key-missing`,
+  nothing is written. `litestream`: nothing to
+  copy (Litestream replicates continuously); exit 0 with that message. A failed copy is exit 1.
+- `probe` → `POST /ops/backup/probe`: the daily restore drill (architecture 11.2): restore the
+  newest backup into a throw-away directory through the real restore path, compare it with live,
+  write the nightly Markdown export if `backup.export_directory` is set. A failed check is exit 3.
+- `nightly` = `run`, then `probe`, then a GET to `backup.deadman_url`, **only if both succeeded**.
+  A failed run skips the probe and exits 1; a failed probe exits 3; a failed ping exits 1
+  (`deadman-failed`). In every failure case no ping is sent, so the dead-man switch alerts.
+  `--json`: `{ok, run: RunAnswer, probe: ProbeAnswer | null, deadman: "sent" | "failed" | "not-sent"}`.
+- `verify` → `POST /ops/backup/verify`, unchanged.
+- `reseeded` → `POST /ops/backup/reseeded {scope}`: step 3 of the Litestream reseed
+  ([backup.md](backup.md) "Reseed after a redaction"). The service compacts the file and moves the
+  scope's tombstones from `litestream` to `purged`; `409 litestream-running` while Litestream still
+  reads, `400 scope-unknown`. `--json`: `{scope, purged}`. It records the operator's statement about the
+  bucket, which Groundnote cannot verify.
+
+The nightly export archive is `<scope>-export-<stamp>.tar.gz.age`, encrypted to the scope key like
+`export`. A redaction deletes the scope's archives at once; the next `backup nightly` writes a new one.
+
+### `sources refresh`, `feeders status`
+
+```
+groundnote sources refresh <source-id> --scope <s> [--json]
+groundnote feeders status [--json]
+```
+
+`refresh` asks the provider now and follows up as the watch does ([feeders.md](feeders.md) §13). The answer names the changes and the rules concerned:
+`{source, version_before, version_after, upstream: ok|deleted|unreachable, changes[], rules: [{ref, action}]}`. A source no feeder stored is
+`not-refreshable` (exit 1). `upstream: deleted` is exit 0, since nothing is removed; `unreachable` is exit 1 with `upstream-unreachable`. Human output is framed as foreign
+text (D98), since it can hold speaker names. `feeders status` prints jobs, subscriptions, watches, counters of rejected events, `unrouted` and
+`route_changed` entries and `silent` feeders; per feeder `job_codes` counts jobs by `state` and `code` (codes only, no content).
+
+### `restore`
+
+`groundnote restore --to <path> --scope <s> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]` (architecture section 11, needs no service). It decrypts with the identities of
+`GROUNDNOTE_KEY_DIR` and applies the tombstones of the newest journal: `--journal <path>`, else `<data dir>/ops.sqlite`. Without one that holds everything, it refuses with `journal-not-newer` (exit 3, check
+`journal-newer`), unless `--accept-lost-tombstones` turns that into a warning ([redaction.md](redaction.md)
+§7.2). The report gains `journal: {path, entries, applied}` and `ops_copy_unread`, the code why the newest `ops.sqlite.age` was not compared (`null` when it was). Order with `ops.sqlite`: [backup.md](backup.md) "Restore".
+
+`groundnote restore --ops --to <path> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]` brings `ops.sqlite` back: the same authenticated decryption (a `.mac` that does not prove the copy gives `copy-unauthenticated`), the schema compared with the ops migrations (`schema-expected`), a comparison with the live `ops.sqlite` and `--journal` (`journal-not-newer`, [redaction.md](redaction.md) §7.2), never an overwrite. The report is `{ok, file: "ops.sqlite", from, to, checks, warnings, key_id}`; a failed check exits 3 and writes nothing. For both forms, a missing or unreadable `--journal` and an unreadable live `ops.sqlite` end the command with `journal-unreadable`.
+
+## 6. `groundnote doctor`
+
+```
+groundnote doctor [--json]
+```
+
+Checks the installation and prints one finding per check. It reads files read-only, asks the
+running service over the ops socket (`GET /ops/status`) and the API (`GET /health`, `GET
+/v1/status`). It never writes, never prints a token, and never sends the ops token to an
+untrusted socket. **Exit 0** without `fail`, **3** with any `fail`, **1** only if no report can be
+produced at all (an unexpected internal error), **2** wrong usage. A broken `groundnote.json` is a
+`fail` finding, not exit 1: diagnosing it is doctor's job.
+
+A **host** is where `GROUNDNOTE_CONFIG` or `GROUNDNOTE_DATA_DIR` exists. Without either, the host
+checks are `skip` ("no Groundnote host here") and only the client checks run.
+
+```ts
+const Finding = z.object({
+  id: CheckId,                                       // the ids below, stable API
+  status: z.enum(["ok", "warn", "fail", "skip"]),
+  message: z.string(),                               // may name local paths; never a token
+  remedy: z.string().nullable(),                     // required for warn and fail
+});
+const DoctorReport = z.object({ ok: z.boolean(),     // no fail
+  at: Instant, cli_version: z.string(), checks: z.array(Finding) });
+```
+
+Each check is a **pure function** with typed input in `src/ops/doctor/checks.ts` (no I/O); the
+gatherers (stat, statfs, spawn, HTTP) are separate, injectable modules. System programs (`df`,
+`diskutil`, `fdesetup`, `zfs`) run from fixed absolute paths with only `PATH=/usr/bin:/bin:/usr/sbin:/sbin`
+and `LANG=C` in their environment, never with a token; a missing program makes the check
+undetectable, not a crash. Text from the service enters a message only as an error code matching
+`^[a-z0-9-]{1,64}$` or a version matching `^[0-9A-Za-z.+-]{1,64}$`, else as `unexpected value`. The service reuses the
+same functions for the path-free `checks` of `/v1/status`.
+
+| Id | ok if | warn if | fail if | skip if |
+|---|---|---|---|---|
+| `config-file` | `groundnote.json` parses (strict schema) and is a regular file owned by the user or root, not writable by group or others; `cli.json`, if present, parses, is a regular file of the user with mode `0600` and has no `credentials-ambiguous` | — | anything else (a writable config lets others redirect `backup.directory`; a `cli.json` not `0600` is refused by the CLI itself, so it is `fail`, not `warn`) | no host and no `cli.json` |
+| `data-dir` | no symlink, owner = euid, mode exactly `0700`, and `ops.sock` under the data dir's real path fits the Unix socket path limit (104 bytes on macOS and BSD, 108 on Linux, NUL included) | — | anything else (a too long path is also a named start refusal, `ops-socket-path-too-long`) | no host |
+| `data-files` | every entry: directories exactly `0700`, files exactly `0600`, `ops.sock` a socket `0600`, owner = euid | — | any other mode (a group or other bit, a special bit, a missing owner bit) or foreign owner | no host |
+| `stale-temp` | no `.verify-*`, `.probe-*`, `.backup-*`, `.<file>.restore-*` in the data dir (and `scopes/`) and no `.<file>.tmp-<uuid>` (the temporary name of every copy and export write) in `backup.directory` (and `scopes/`) or `backup.export_directory` (and its `<scope>/` folders) older than 1 h | — | one exists | no host |
+| `disk-space` | free space on the data dir's file system (`statfs`) ≥ 10 % and ≥ 1 GiB | free < 10 % or < 1 GiB | free < 2 %, < 256 MiB, or < twice the largest SQLite file in the data dir (verify and probe need room for a snapshot and a fetched copy) | no host |
+| `at-rest` | Linux: the data dir's block device or a parent in `slaves/` has `dm/uuid` starting `CRYPT-`, or ZFS `encryption` ≠ `off`; macOS: the data dir's volume (mount point from `df -P`) is the boot or data volume and `fdesetup isactive` exits 0, or another volume whose `diskutil info -plist` says `FileVault` or `Encrypted` | undetectable (a container, where no dm-crypt in sight says nothing about the host: `/.dockerenv`, `/run/.containerenv`, `KUBERNETES_SERVICE_HOST` or a container cgroup; another fs) and `at_rest.attested_at` ≤ 365 days old | detected and unencrypted outside a container; undetectable without `at_rest.attested_at` or with an older attestation | no host |
+| `ops-socket` | `checkOpsSocket` accepts `ops.sock` and `GET /ops/status` answers (200, or 401 for a rejected token, reported by `ops-token`) | — | `ops-socket-untrusted`; `ops-unreachable` (service not running); an answer of unknown shape | no host; no valid `GROUNDNOTE_OPS_TOKEN` (not asked, see `ops-token`) |
+| `ops-token` | `GROUNDNOTE_OPS_TOKEN` set, ≥ 32 characters, and `GET /ops/status` is not 401 | — | missing, short, or rejected | no host; socket untrusted (the token is not sent) |
+| `backup-age` | `copy`: for `ops.sqlite` and every created scope, the older of the recorded time (`ops_backup_at`, `backup_state.last_backup_at`) and the mtime of the copy (`ops.sqlite.age`, `scopes/<scope>.sqlite.age`) is younger than `doctor.max_backup_age_hours` (26) | `litestream` (replication lag is not visible) | older, never run, copy missing, or a recorded time that does not parse | no host |
+| `restore-probe` | every created scope: newest probe passed, on a key that is not discarded (`proven_key_id`), and `probed_at` younger than `doctor.max_probe_age_hours` (26) | — | failed, too old, never run, or the proof rests on a discarded key | no host; service unreachable |
+| `api-credentials` | a credential source exists, url https (http only loopback), `GET /health` answers `service: "groundnote"`, `GET /v1/status` with the api credential is 200; an `access_jwt` has an `exp` in the future (decoded, not verified) | `access_jwt` expired or expires within 1 h | url not https; `/health` unreachable; `credentials-ambiguous`; api credential rejected (401/403) | no credentials configured |
+| `version` | CLI version equals the service version (`/ops/status` or `/health`) | they differ (a service version outside `^[0-9A-Za-z.+-]{1,64}$` is shown as `unexpected value`) | — | neither reachable |
+| `stage-b-model` | every file of the configured model under `<model_dir>/<repo>/` has its shipped SHA-256 | — | no files of the model in `model_dir`; a file missing or with another checksum (remedy: `groundnote model fetch --model <id>`) | stage b disabled; no host; `groundnote.json` unreadable |
+| `stage-c-budget` | spent below 80 % of `monthly_cap_usd`, and every grant below 80 % of `monthly_cap_usd_per_grant` | no scope with `reranker: true`; spent ≥ 80 % of either cap | a scope with `reranker: true` without `typesafe` in `providers_allowed` | stage c disabled; service unreachable; `groundnote.json` unreadable |
+| `secure-delete` | every handle the service reports has `secure_delete = 1` and `temp_store = 2`; every FTS5 table of every created scope has the option `secure-delete = 1` | — | anything else, or a locked scope | no host; service unreachable |
+| `redaction-journal` | every created scope: after opening, each journal entry has its tombstone in the file and the other way round | — | an entry on one side only, or a locked scope (`redaction-replay-failed` among others) | no host; service unreachable |
+| `redaction-purge` | no tombstone in state `journaled`, `pending` or `litestream`, and no search-log id of another scope's redaction waiting for over 1 h | `litestream` (remedy: reseed, [redaction.md](redaction.md) 4.5); `journaled` or `pending` younger than 1 h; a search-log id in `redaction_foreign_scrub` older than 1 h ([redaction.md](redaction.md) 4.4); a file in the export folder of a scope with tombstones that is named like an archive (remedy: check it by hand and delete it, [redaction.md](redaction.md) 4.4) | `journaled` or `pending` older than 1 h | no host; service unreachable |
+| `redaction-complete` | every row covered by a tombstone holds its redacted values, and no index row names a redacted target | — | a residue, named by target and table, never by content | no host; service unreachable |
+| `redaction-backup` | `copy`, every created scope: `last_backup_at` ≥ the newest `redaction_log.redacted_at`, or no redaction ([redaction.md](redaction.md) 7.1) | not yet, and the redaction is younger than 15 minutes | not yet, and it is older | no host; `litestream` (reported by `redaction-purge`); service unreachable |
+| `key-dir` | `GROUNDNOTE_KEY_DIR` set, absolute, no symlink, owner = euid, directories `0700` or `0500`, files `0600` or `0400`, and neither inside nor around the data dir, `backup.directory`, `backup.export_directory`; with `GROUNDNOTE_REQUIRE_MOUNTED_DIRS=1` not on the device of `/` | — | anything else | no host |
+| `scope-keys` | every created scope and the instance have a current key, whose identity file exists, parses and yields the registered recipient, and which is younger than `keys.rotation_days` | a rotated key may be discarded (`rotated_at` + `backup.retention_days` passed); a rotation request is open; the identity file of a discarded key still exists | a current key or the identity file of a key not discarded missing, unparsable or mismatched; `GROUNDNOTE_KEY_DIR` not set; a rotation overdue | no host; service unreachable |
+| `backup-encrypted` | `copy`: every `*.sqlite.age` and every `*.tar.gz.age` in `backup.directory` and `backup.export_directory` starts with `age-encryption.org/v1`; `backup.directory` and its folders `0700`, files `0600`; no file starts with `SQLite format 3\0` or the gzip magic or holds `AGE-SECRET-KEY-1` in its first 256 bytes | `litestream` with `backup.bucket_encryption_attested_at` (not verifiable) and a clean `backup.export_directory` | a plaintext copy or archive (also an old `.tar.gz` from before the encryption: the remedy says to delete it once a `.tar.gz.age` exists) or an identity in those directories, also with `litestream`; wrong modes; `litestream` without the attestation; with `GROUNDNOTE_REQUIRE_MOUNTED_DIRS=1` one of the folders on the device of `/` | no host; `groundnote.json` unreadable |
+| `age-cli` | `copy`: `age` or `rage` on `PATH` (looked up, never run) | `copy` with neither: the service uses typage and works without them, decrypting a copy by hand and restoring `ops.sqlite` do not | — | no host; `litestream`; `groundnote.json` unreadable and the service silent |
+
+**Redaction and key checks** ([redaction.md](redaction.md), section 11). Rights and age of the backup and
+the last probe stay in `backup-encrypted`, `backup-age` and `restore-probe`; there is no second report.
+Doctor never opens a SQLite file, so `secure-delete`, `redaction-*` and the registered keys come from
+`GET /ops/status` (optional fields `storage`, `keys`, `scopes[].redaction`, `scopes[].proven_key_id`; an
+older service gives `skip`); identity files and copy headers are read on the host
+(`DoctorSystem.readHead`). A key id, owner or residue target of another shape reads no file and enters
+a message as `unexpected value`. `/v1/status` keeps its subset (D99): a `redaction-*` status there
+would tell a `read` grant that something was erased. An identity never enters a message.
+| `feeders-secrets` | every secret of every configured feeder is set | — | one is missing (presence only, never a value) | no feeders |
+| `feeders-auth` | no job in `auth-failed` | — | a provider refused the key or the token | no feeders, service unreachable |
+| `feeders-subscriptions` | every subscription `active` and valid for 24 h | `failing`, or `expires_at` in less than 24 h | — | no graph feeder, service unreachable |
+| `feeders-unrouted` | none | entries in `unrouted` or `route_changed`, named | — | no feeders, service unreachable |
+| `feeders-failed` | none | jobs in `failed`, `parse-failed`, `ambiguous`, `conflict` or `foreign-copy`, counted | — | no feeders, service unreachable |
+| `feeders-silent` | an event within 48 h | a feeder is `silent` | — | no feeders, service unreachable |
+| `feeders-proxy` | `limits.trusted_proxy` is on | feeders configured and it is off: behind a tunnel all senders share one address budget; with the service reachable directly the warning does not apply | — | no feeders |
+| `approval-participants` | every scope with `internal_participants` keeps `personal-data`, `legal` and `pricing` on `review` | such a scope runs `autonomous` or sets one of them to `auto`: a prepared invitation and a guest under an absent colleague's name are enough for an adopted rule of that class (threat model FE6), scope and classes named | — | no host, no readable config, no scope lists participants |
+
+**Stage checks** (keys of [search/stages-b-c.md](search/stages-b-c.md) §8, snake_case in
+`groundnote.json`): `search.semantic = {enabled, model: "bge-m3" | "qwen3-embedding-0.6b",
+model_dir}` (`model_dir` relative to the data dir, default `models`), `search.reranker = {enabled,
+provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 1000, threshold: 0.3, threshold_proactive: 0.5}`,
+per scope `scopes[].reranker` (default `false`). Spending comes from `ai_usage` in `ops.sqlite`
+through `spentThisMonthUsd(ops, now, zone)` (`src/search/rerank/budget.ts`), which the service
+reports as `usage.reranker_month_usd` in `GET /ops/status`, per grant as `usage.reranker_month_usd_by_grant` (`spentPerGrantThisMonthUsd`, the most first, without usage from before ops migration 0007); doctor never opens `ops.sqlite`
+itself. The model files are hashed on the host (`DoctorSystem.sha256`, read in chunks) against the
+pinned table of `src/search/semantic/models.ts`.
+
+- `checkStageBModel({semantic, files, expected})`: disabled → `skip`; no files of the model in
+  `model_dir` or a file's SHA-256 differs from the pinned checksum → `fail`; else `ok`.
+- `checkStageCBudget({reranker, scopes, spentUsd})`: disabled → `skip`; a scope with
+  `reranker: true` whose `providers_allowed` lacks the provider → `fail`; enabled but no scope with
+  `reranker: true` → `warn`; spent ≥ 80 % of `monthly_cap_usd` → `warn` ("stage c answers
+  `budget` when the cap is reached; stage a still answers"); a grant at ≥ 80 % of `monthly_cap_usd_per_grant` → `warn`, naming it; else `ok`. `spentUsd` and `grantsUsd` come from
+  `GET /ops/status` (the service owns `ops.sqlite`); service unreachable → `skip`.
+
+```sh
+groundnote doctor
+groundnote doctor --json | jq '.checks[] | select(.status == "fail")'
+```
+
+## 7. Client-side validation and imports
+
+The CLI validates with the **server's** schemas, imported from schema-only modules, so the CLI and
+the service cannot drift: `src/domain/schemas.ts`, `src/domain/source-schemas.ts` (new: moved
+`SourceRequest`, `AttachmentIn`, `Segment` out of `domain/sources.ts`),
+`src/domain/proposal-schemas.ts` (new: `ProposalRequest`, `ProposalSource` out of
+`domain/proposals.ts`), `src/search/schemas.ts`, `src/graph/schemas.ts` (with `LINK_TYPES` and
+`PROPOSABLE_TYPES` moved from `graph/links.ts` to the new `graph/link-types.ts`). Entity types are
+checked only for shape client-side; the configured list is checked by the server. Architecture
+test AT6 (architecture section 2) keeps writers and the decision path out of the CLI. Of `src/feeders/**` the CLI reaches only the
+pure parsers `jamie-transcript.ts` and `mail-parse.ts` (feeders.md §19).
+
+## 8. Nightly run and timers
+
+One timer runs `groundnote backup nightly --json` once a day as the data directory's owner, with
+`GROUNDNOTE_DATA_DIR`, `GROUNDNOTE_CONFIG` and `GROUNDNOTE_OPS_TOKEN` set. 03:30 Europe/Berlin
+exists exactly once on both DST change days (02:00–03:00 is skipped in March and repeated in
+October). With the 26 h limits a run may slip by up to two hours without a `doctor` failure.
+
+| File (to be added) | What |
+|---|---|
+| `examples/systemd/groundnote-nightly.service` | `Type=oneshot`, `User=groundnote`, `UMask=0077`, `EnvironmentFile=/etc/groundnote/ops.env` (`root:root`, mode `0600`: systemd reads it as root before switching to `User=`; holds the three variables), `ExecStart=/usr/local/bin/groundnote backup nightly --json`, `After=groundnote.service` (no `Requires=`: a stopped service must fail the run, not start it) |
+| `examples/systemd/groundnote-nightly.timer` | `OnCalendar=*-*-* 03:30:00 Europe/Berlin` (check with `systemd-analyze calendar`; without zone support the host zone applies), `RandomizedDelaySec=15min`, `Persistent=true`, `WantedBy=timers.target` |
+| `examples/launchd/local.groundnote.nightly.plist` | `StartCalendarInterval` Hour 3 Minute 30 (host zone), `ProgramArguments` `/bin/sh -c 'GROUNDNOTE_OPS_TOKEN="$(security find-generic-password -s groundnote-ops -w)" exec /usr/local/bin/groundnote backup nightly --json'` (the token stays in the Keychain, not in the plist), `EnvironmentVariables` for data dir and config, `StandardOutPath`/`StandardErrorPath` under `~/Library/Logs/` |
+
+A container is recognised only by those signs. Under cgroup v2 its cgroup often reads `0::/`, so a runtime without a marker file and outside Kubernetes looks like a host to `at-rest`, and a block device without dm-crypt in sight is reported as unencrypted. There the check fails although the host may encrypt below the volume.
+
+In a container, run the timer on the host: `docker exec groundnote groundnote backup nightly
+--json`. The JSON report on stdout holds paths, counts and hashes, never content or tokens, so the
+journal or log file may keep it.
+
+As root, `doctor` takes the owner of the data directory as the service's user for `data-dir`, `data-files` and the model directory, so it does not report the service's own files as foreign. It cannot tell whether that owner is the right user; run it as the service user to check that too.

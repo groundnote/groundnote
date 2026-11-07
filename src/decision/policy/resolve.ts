@@ -1,0 +1,61 @@
+import type { EffectivePolicy, MandatoryException, Mode, SensitiveClass } from "../../config/approval.js";
+import { Reason } from "../../domain/proposals.js";
+import type { Classification } from "./classify.js";
+
+/**
+ * §5.5: the outward reason of each mandatory exception. `injection` is `review`, so nothing about
+ * the detector leaves the approval channel; `access` is `review` too, so the class stays there
+ * (D91); `secret` is refused before (422) and `large-subtree` is structure only, so neither
+ * reaches a proposal's classification.
+ */
+const EXCEPTION_REASON: Readonly<Record<MandatoryException, Reason | null>> = {
+  payment: "payment",
+  secret: null,
+  contradiction: "contradiction",
+  "external-sensitive": "external-sensitive",
+  injection: "review",
+  "unchecked-quote": "unchecked-quote",
+  uncertain: "uncertain",
+  access: "review",
+  "large-subtree": null,
+};
+
+export interface Resolution {
+  outcome: "auto" | "review";
+  /** Outward, §5.5 order, without duplicates; `[]` for `auto`. */
+  reasons: Reason[];
+  /** Stored `classification.basis` (§2). */
+  basis: string;
+  mode: Mode;
+}
+
+const ordered = (found: ReadonlySet<Reason>): Reason[] => Reason.options.filter((r) => found.has(r));
+
+/**
+ * §2, first match wins: mandatory exception, mode `manual`, a touched sensitive class set to
+ * `review`, the daily limit, else `auto`. The secret (row 1) is refused by intake before.
+ */
+export function resolve(classification: Classification, policy: EffectivePolicy, dailyLimitReached: boolean): Resolution {
+  const { mode } = policy;
+  const sensitive = classification.classes.filter((c): c is SensitiveClass => c !== "payment");
+  const reviewed = sensitive.filter((c) => policy.classes[c] === "review");
+  const byMode = mode === "manual" || reviewed.length > 0;
+
+  const first = classification.exceptions[0];
+  if (first !== undefined) {
+    const reasons = new Set<Reason>();
+    for (const e of classification.exceptions) {
+      const reason = EXCEPTION_REASON[e];
+      if (reason !== null) reasons.add(reason);
+    }
+    if (byMode) reasons.add("mode");
+    if (reasons.size === 0) throw new Error(`exception ${first} has no outward reason`);
+    return { outcome: "review", reasons: ordered(reasons), basis: `exception:${first}`, mode };
+  }
+  if (mode === "manual") return { outcome: "review", reasons: ["mode"], basis: "mode-manual", mode };
+  const firstReviewed = reviewed[0];
+  if (firstReviewed !== undefined) return { outcome: "review", reasons: ["mode"], basis: `class-review:${firstReviewed}`, mode };
+  if (dailyLimitReached) return { outcome: "review", reasons: ["daily-limit"], basis: "daily-limit", mode };
+  if (mode === "autonomous") return { outcome: "auto", reasons: [], basis: "mode-autonomous", mode };
+  return { outcome: "auto", reasons: [], basis: sensitive.length === 0 ? "classified-no-sensitive" : `class-auto:${sensitive.join(",")}`, mode };
+}

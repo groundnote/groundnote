@@ -1,0 +1,12 @@
+Groundnote
+Copyright 2026 Ruben Sylvester
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes snowball-stemmers (https://github.com/mazko/jssnowball), ISC license,
+a JavaScript port of the Snowball stemmers (https://snowballstem.org), BSD 3-Clause license,
+Copyright (c) 2001 Dr Martin Porter and (c) 2002 Richard Boulton.
+
+age-encryption (typage) 0.3.1, https://github.com/FiloSottile/typage, BSD 3-Clause license,
+Copyright Filippo Valsorda, with its dependencies @noble/ciphers, @noble/curves, @noble/hashes,
+@noble/post-quantum and @scure/base (MIT license, Copyright Paul Miller).

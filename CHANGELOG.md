@@ -1,0 +1,205 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and the project adheres to
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Changed
+
+- `search.reranker.monthly_cap_usd_per_grant` (default 1): a grant over it falls back to a+b, others go on. An
+  instance with one grant now spends at most 1 USD a month instead of 5 unless you raise it. `ai_usage` books per
+  grant (ops migration 0007), `GET /ops/status` lists spending per grant, `stage-c-budget` warns at 80 % of either cap.
+- At most 2 reranker calls run at once per grant and 8 per instance, and each reserves its estimated cost until it is
+  booked, so parallel searches overshoot a cap by at most one call (by at most the eight calls in flight if the
+  provider reports more tokens than the estimate). A search over more than two scopes of one grant runs their calls
+  two at a time. A search that finds no free place before its
+  deadline answers with a+b and `stages.c: failed` (`no free reranker place within <ms> ms`).
+- Stage c runs only when every scope of a search allows it. Otherwise nothing goes to TypeSafe and `stages.c` is
+  the new state `skipped`; a client with an exhaustive switch needs it.
+- A Jamie participant's address counts only when the calendar invitation carries it and was not declined. A meeting
+  without a calendar entry therefore has no internal speaker.
+- `/mcp` counts requests per grant (`limits.grant_requests_per_minute`, 600) instead of per session; handshake and
+  list messages have a bucket of their own. `POST /v1/proposals` and `propose_rule` share one bucket per grant, each
+  message of a batch counted; a POST holds at most 100 messages and 10 `propose_rule`.
+- A grant without `read` can test quotes only against sources it stored itself; any other id answers `source-unknown`.
+  Failed quote checks take from a bucket of `limits.requests_per_minute` per grant, and one probe compares at most
+  16 MiB of characters.
+- `limits.source_max_bytes` also counts the characters of text, segments and attachments after NFKC
+  (`422 source-too-large`).
+- A source holds at most 100 open proposals (`422 source-rule-limit`).
+- Classification ruleset `r9`: the skeleton decomposes before the look-alike table, so `ӐKIA…` and Greek `Ά` no longer
+  pass the secret scan; the fold order is part of `RULESET_SHA256`.
+- The redaction preview of an entity offers every entity of its merge group, preselected; `dependents[].kind` can be
+  `entity`. A merge confirmed after the preview makes it `409 preview-outdated`.
+- Classification ruleset `r8`: the sentence end of the secret scan is linear, a link holds at most 2048 characters;
+  no finding changes.
+- Names are compared by a case-closed look-alike skeleton: `Асmе` (Cyrillic) is a duplicate of `Acme`, and an equal
+  skeleton under one parent is refused even with `force` (`Müller`/`Mueller`). A name with a letter outside the Latin
+  script, a character the skeleton keeps outside ASCII or an unusual mark goes to a person in modes A and B.
+- Every update of a top-level entity, aliases included, is a `scope-question`, which a bulk form never preselects.
+- `approval.max_auto_structure_per_grant_per_day` (default 50) bounds adoption per grant in a scope and day, beside
+  the limit per scope.
+- Labels (`title`, `sender`, speaker, participant name, attachment file name) refuse bidi, zero-width and other
+  format characters with `422 source-control-char`; entity names and aliases refuse them with
+  `400 validation-failed`. Feeders and `sources import` remove them from labels and count them in `replaced`.
+
+### Added
+
+- `groundnote doctor` warns (`approval-participants`) when a scope lists `internal_participants` and lets
+  `personal-data`, `legal` or `pricing` be adopted automatically.
+- `doctor` warns (`feeders-proxy`) when feeders are configured and `limits.trusted_proxy` is off.
+- Reranker usage that could not be written is written once more when the service stops.
+- Scope migration 0010: `source_reading` keeps the normalized forms of a source's current version for the quote
+  check. It is derived, deleted with the source and not exported.
+
+## [0.1.0] - Unreleased
+
+The first release. Groundnote is early: the API may still change.
+
+### Breaking
+
+- `at_rest: {"kind": "volume"}` is required in `groundnote.json`; without it the service does not start
+  and `sqlcipher` is refused. Put the data directory on an encrypted volume first.
+- `backup.retention_days` is required: approval pages name it as the erasure deadline.
+- Copies are encrypted (`*.sqlite.age`, `ops.sqlite.age`); a plaintext copy is refused on fetch
+  (`copy-not-encrypted`). The next `groundnote backup run` writes the `.age` copy and names the
+  plaintext one, which you delete by hand. An operator's own `sqlite3 .backup` no longer counts as a
+  copy.
+- Exports and nightly archives are `*.tar.gz.age`, encrypted to the scope key only, and answer
+  `application/octet-stream`; a person who holds no identity cannot read one. Old plaintext `.tar.gz`
+  fail `groundnote doctor` (`backup-encrypted`) until you delete them.
+- Without `GROUNDNOTE_KEY_DIR` and keys (`groundnote key create`), backup runs, probes, verifies and
+  exports fail with `key-missing` and no dead-man ping is sent. Reads keep working.
+- The container image sets `GROUNDNOTE_REQUIRE_MOUNTED_DIRS=1`: `/backups` and `/keys` need volumes, or
+  the start and the backup run are refused.
+- `groundnote restore` applies the newest journal and refuses without one (`journal-not-newer`);
+  `--accept-lost-tombstones` restores with a warning.
+- Read answers gain a `Redacted` shape (`{ref, redacted: {at, category}}`), writes to a redacted target
+  answer `409 redacted`, and redacted columns hold a marker instead of their text.
+- A new right `redact`, for persons only: no existing grant holds it, and nobody can erase until a person
+  gets it (`groundnote grants add`).
+- A copy needs its `.mac` next to it as proof that a holder of the key wrote it. A copy without one is refused
+  on restore, probe and verify (`copy-unauthenticated`). Move the `.mac` along with its copy, and run `groundnote backup run` once after the
+  upgrade so every copy has one.
+- A copy whose schema differs from what the migrations of its version produce is refused (`schema-unexpected`)
+  before anything of it runs.
+- A copy that is not the one `groundnote backup run` recorded fails the check `copy-current` with
+  `copy-replaced`. Replacing a copy by hand therefore fails the next probe until the next `backup run`.
+- `groundnote backup run` now fails with `key-missing` and leaves the copy in place when the identity of the current
+  key cannot be read or does not fit its recipient.
+
+### Added
+
+- Redaction ("Endgültig löschen", `docs/redaction.md`): content goes, the row and a tombstone with a
+  category stay. Only a person with the separate right `redact` can do it, on the approval page, with a
+  preview and the target typed again; no MCP tool, no ops route, no CLI command. A redaction purges every
+  derived index, compacts the file, deletes the scope's archives and starts a backup at once.
+- Per-scope age keys: `groundnote key create|rotate|list|discard`, and discarding a rotated key makes
+  older backup states unreadable (crypto-shredding). `GROUNDNOTE_KEY_DIR`, `keys.rotation_days`.
+- `groundnote backup reseeded` records the reseed of a Litestream replica after a redaction;
+  `backup.bucket_encryption_attested_at` states the bucket's encryption.
+- `groundnote doctor` checks `secure-delete`, `redaction-journal`, `redaction-purge`,
+  `redaction-complete`, `redaction-backup`, `key-dir`, `scope-keys`, `backup-encrypted` and `age-cli`, and is
+  stricter on `data-files` (exact modes) and `restore-probe` (no proof on a discarded key).
+  `GET /v1/status` stays the subset of `backup-age` and `restore-probe`.
+- `secure_delete` and `temp_store = MEMORY` on every connection, the FTS5 option `secure-delete` on every
+  table.
+- `search.reranker.threshold_proactive` (0.5) next to `threshold`, whose default falls to 0.3, and the
+  request field `purpose: "message"`, which `prepare_reply` and `file_incoming_mail` ask for: a lookup
+  favours hits, a search for an incoming message favours few false alarms. Real data: `docs/providers.md`.
+- Structure adoption: modes A and B adopt entities and links unless a mandatory exception applies
+  (duplicate, top-level change, large subtree, unsure link and others), marked `auto_adopted_at` and
+  bounded by `approval.max_auto_structure_per_day`; a person takes an adoption back from
+  `/approval/auto`. A large move answers `approval_required` and waits as a request. Mode C gets bulk
+  confirm per source. See `docs/structure-adoption.md`.
+- Feeders ([docs/feeders.md](docs/feeders.md)): Jamie meetings through a signed webhook, Microsoft Graph mail
+  and optional Teams chats through subscriptions, scope routing by tag or mailbox, `GET /ops/feeders`,
+  `groundnote feeders status`, `sources refresh` and `sources import` (`.eml`, `.mbox`, Jamie JSON).
+- Source kind `chat` (one source per chat and day, per-message time) and source versions: a provider's
+  correction is a new version; a rule whose quote is gone returns to review. New `limits` keys for
+  event routes and source sizes.
+- Approval modes A (`autonomous`), B (`classified`, project default in the example config) and C
+  (`manual`, used without an `approval` block), set per scope in `groundnote.json`. Only code
+  decides; mandatory exceptions always go to a person, secrets in a proposal answer
+  `422 secret-detected`. See `docs/approval-modes.md`.
+- Classification ruleset (now `r7`; payment, personal data, legal, pricing, access, contradiction,
+  injection, sender check) with a classification record per proposal.
+- Source `auth` block for mails (`from`, `authentication_results`), used to tell internal from
+  external senders.
+- MCP tool `rule_retract`, `POST /v1/rules/:id/retract` and CLI `groundnote rule retract` to retract
+  an auto-adopted rule; a person-confirmed rule answers `409 not-auto-adopted`.
+- Approval pages `/approval/exceptions` and `/approval/auto`; every answer marks auto-adopted rules.
+- Per-scope SQLite storage with append-only rules, versions, decisions and sources.
+- Source storage (`POST /v1/sources`) for mails, meeting transcripts and manual entries, with
+  attachments and verbatim quote verification; an identical repeat answers `200`, every conflict
+  one generic `409 source-conflict`.
+- Rule proposals and a separate approval channel (server-rendered UI, CSRF protection, injection
+  signals next to statement, quote and source).
+- Search stage a as a lexical module: spelling, stemming, German compound parts, typo correction,
+  synonyms, key terms for long texts, validity weighting and score fusion. Every head carries
+  `coverage` and `matched_terms`; `search.min_coverage` is an optional threshold. Results are
+  bundles with source, date, entities with path, contradicting and related rules, and a
+  "still valid?" hint; the per-stage report stays.
+- Knowledge graph per scope: entities in one tree with history, links with origin, the `entity`
+  search filter, "Structure changes" on the approval page (confirm, revert, archive), routes under
+  `/v1/entities`, `/v1/links` and `/v1/reviews`.
+- MCP server at `/mcp` (Streamable HTTP) with 15 tools (`scopes`, `search_rules`, `read_rule`,
+  `provenance`, `propose_rule`, `open_proposals`, `entity_resolve`, `entity_create`, `entity_move`,
+  `entity_update`, `entity_tree`, `entity_path`, `link_propose`, `link_list`, `rule_retract`), server
+  instructions and five prompts; foreign text in results is framed in untrusted blocks.
+- `GET /v1/export/:scope` and `groundnote export`: a complete Markdown archive with a manifest
+  (persons with `decide` only); `groundnote backup verify` and `groundnote restore --to`.
+- In-process rate limits, `__Host-` session cookie, ASCII-only identities, https-only team domain,
+  data directory and SQLite files refused when group- or world-accessible.
+- Authentication via Cloudflare Access JWTs (separate audiences per channel) and a dev-token mode.
+- `groundnote` CLI as a thin client of the API with the caller's own credential (`search`, `get`,
+  `bundle`, `provenance`, `proposals list`, `propose`, `rule retract`, `entity …`, `link …`,
+  `sources add|get`, `scopes`, `status`, `export`, `approvals open`), the ops commands
+  (`scope create`, `grants list|add|disable`, `backup run|probe|nightly|verify`), `restore`,
+  `doctor` and `config show|path|init`; no command confirms, rejects or reviews. See `docs/cli.md`.
+- `GET /v1/sources/:id` for a feeder to read back its own sources.
+- Search stage b: a local ONNX embedding model (`bge-m3` or `qwen3-embedding-0.6b`), vectors per
+  scope, fused with stage a; `groundnote model fetch|verify` and `groundnote vector-index
+  rebuild|status`. Stage c: the TypeSafe JEV reranker with a monthly cap (`ai_usage`), only for
+  scopes that allow it. Both off by default; `GET /v1/status` reports their state and `doctor`
+  checks the model files and the spending. See `docs/search/stages-b-c.md`.
+- MCP `search_rules` answers compactly by default (`detail: "full"` for the whole answer), within
+  30 000 characters.
+- Ops listener on a private Unix socket (`ops.sock`, mode `0600`; no TCP port), `GET /v1/status`,
+  search feedback bound to the grant, provenance and rule read routes, RFC 9728 metadata.
+- Scope locks: a scope file with fewer versions than remembered answers `503 scope-locked`.
+- Deviations from the German contract are listed in `docs/abweichungen.md`.
+- Backup runs and restore probes through the ops socket, and `groundnote backup nightly` (copy,
+  restore probe with the nightly Markdown export, dead-man ping) for one OS timer a day, with
+  systemd and launchd examples. The service never schedules; Litestream supervision is not
+  implemented yet.
+- Logo, icons and social preview in `assets/brand/` with a short brand guide in `docs/brand/`; README
+  rewritten with diagrams and a recorded demo search; configuration reference moved to
+  `docs/configuration.md`.
+- Project website `groundnote.dev` in `site/` with the documentation under `/docs`.
+- `GOVERNANCE.md`, `MAINTAINERS.md`, `ROADMAP.md`, `CODEOWNERS`, `docs/releasing.md`, a label set,
+  and `server.json` for the MCP Registry.
+- CI checks for the DCO sign-off and CodeQL; the release workflow creates the GitHub Release with
+  notes from this file.
+
+### Changed
+
+- Vulnerabilities can be reported to `security@groundnote.dev`, Code of Conduct reports go to
+  `conduct@groundnote.dev`.
+
+### Fixed
+
+- A purge that stays open for days no longer rewrites the scope file every minute: the retry stops before
+  its `VACUUM` while a reader holds the checkpoint, and repeats none for tombstones already compacted.
+- `groundnote doctor` `redaction-purge` names an export folder that is missing or not mounted.
+- Approval form failed with `csrf-failed` in real browsers; approval pages now send
+  `Referrer-Policy: same-origin`.
+
+### Removed
+
+- `GROUNDNOTE_OPS_PORT`: setting it refuses the start.
+
+[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/groundnote/groundnote/releases/tag/v0.1.0

@@ -1,0 +1,44 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: Do not report security problems here; use the private advisory link. Groundnote holds meeting and mail content, so please use invented examples, not real ones.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Value of `version` from `GET /health`.
+    validations:
+      required: true
+  - type: dropdown
+    id: auth
+    attributes:
+      label: Auth mode
+      options: [cloudflare-access, dev-token]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: stages
+    attributes:
+      label: Search stages
+      description: For search problems, the `stages` block of the response, for example `a ran, b off, c off`.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Remove secrets, tokens and personal data first.
+      render: text

@@ -1,0 +1,13 @@
+{
+  "result": {
+    "data": {
+      "json": {
+        "meetings": [
+          { "id": "7000000000000000001", "title": "Abstimmung Schwarze Haken", "startTime": "2026-11-05T09:00:00.000Z", "endTime": "2026-11-05T09:30:00.000Z", "calendarEventId": null, "userId": "user-1", "isShared": false },
+          { "id": "7000000000000000002", "title": "Andere Runde", "startTime": "2026-11-05T09:00:00.000Z", "endTime": "2026-11-05T09:20:00.000Z", "calendarEventId": null, "userId": "user-2", "isShared": false }
+        ],
+        "nextCursor": null
+      }
+    }
+  }
+}

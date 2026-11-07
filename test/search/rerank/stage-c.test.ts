@@ -1,0 +1,466 @@
+import { performance } from "node:perf_hooks";
+import { describe, expect, it } from "vitest";
+import type { RerankerConfig } from "../../../src/config/file.js";
+import { jsonLogger } from "../../../src/log.js";
+import { recordUsage } from "../../../src/search/rerank/budget.js";
+import { estimatedInputTokens, jevClient } from "../../../src/search/rerank/jev-client.js";
+import { RERANK_CALLS_PER_GRANT, RERANK_CALLS_PER_INSTANCE, RERANK_CANDIDATES, RerankStage, type RerankScope } from "../../../src/search/rerank/stage-c.js";
+import type { SearchRunSettings, SearchStages } from "../../../src/search/search.js";
+import { NOW, type Stores } from "../../support/db.js";
+import { addRule, run, searchScopes, SETTINGS } from "../support.js";
+import { API_KEY, answerWith, FakeJev, type Reply } from "./fake-jev.js";
+
+const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
+const SCOPES: RerankScope[] = [
+  { name: "acme", reranker: true, providers_allowed: ["typesafe"] },
+  { name: "beta", reranker: true, providers_allowed: ["local"] },
+];
+
+/** Scores by statement: the stock rule is relevant, the spring rule borderline, the delivery rule not. */
+const SCORES: Record<string, number> = {
+  "Black hooks are out of stock until May.": 0.9123,
+  "Hooks for the hall are ordered in spring.": 0.6,
+  "Ask for the delivery time before ordering black hooks.": 0.2,
+};
+const SCORED = answerWith((rule) => SCORES[rule] ?? 0);
+
+interface World {
+  stores: Stores;
+  ids: string[];
+  lines: string[];
+}
+
+function world(): World {
+  const { stores, acme } = searchScopes();
+  const ids = [
+    addRule(acme, { status: "confirmed" }),
+    addRule(acme, { status: "confirmed", statement: "Black hooks are out of stock until May.", keywords: ["haken"] }),
+    addRule(acme, { status: "confirmed", statement: "Hooks for the hall are ordered in spring.", keywords: ["haken"] }),
+  ];
+  return { stores, ids, lines: [] };
+}
+
+function stagesWith(w: World, jev: FakeJev | null, reranker: RerankerConfig = ON, scopes: RerankScope[] = SCOPES): SearchStages {
+  const client = jev === null ? null : jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+  const log = jsonLogger((line) => w.lines.push(line));
+  return { b: null, c: new RerankStage({ reranker, scopes, client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log }) };
+}
+
+const BODY = { scopes: ["acme"], text: "hooks", include_proposals: true, limit: 50 };
+const stable = (r: Awaited<ReturnType<typeof run>>) => ({ query: r.query, bundles: r.bundles, abstained: r.abstained, a: r.stages.a.state, b: r.stages.b });
+
+function usageRows(stores: Stores): Record<string, unknown>[] {
+  return stores.ops.db.prepare("SELECT scope, calls, unmetered_calls, input_tokens, cost_nusd FROM ai_usage").all() as Record<string, unknown>[];
+}
+
+describe("stage c in search() (stages-b-c.md §7–§9)", () => {
+  it("keeps heads at or above the threshold, ordered by score, with rank.reranker", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED]);
+    const r = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev));
+    expect(r.stages.c).toMatchObject({ state: "ran", reason: null });
+    expect(r.bundles.map((b) => b.head.rank.reranker)).toEqual([0.912, 0.6]);
+    expect(r.bundles.map((b) => b.head.ref.split("@")[0])).toEqual([`rule/${String(w.ids[1])}`, `rule/${String(w.ids[2])}`]);
+    expect(usageRows(w.stores)).toEqual([{ scope: "acme", calls: 1, unmetered_calls: 0, input_tokens: 1200, cost_nusd: 1200 * 42 }]);
+  });
+
+  it("holds a search for a message to threshold_proactive, a lookup to threshold", async () => {
+    const w = world();
+    const both: RerankerConfig = { ...ON, threshold: 0.3, threshold_proactive: 0.5 };
+    const jev = new FakeJev([answerWith(() => 0.4), answerWith(() => 0.4)]);
+    const stages = stagesWith(w, jev, both);
+    const lookup = await run(w.stores, BODY, NOW, SETTINGS, stages);
+    const message = await run(w.stores, { ...BODY, purpose: "message" }, NOW, SETTINGS, stages);
+    expect(lookup.bundles).not.toEqual([]);
+    expect(message.bundles).toEqual([]);
+    expect(message.abstained).toMatchObject({ reason: "below-reranker-threshold" });
+  });
+
+  it("sends positions and statements only: no rule ids and no scope names", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED]);
+    await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev));
+    const body = jev.calls[0]?.body ?? "";
+    expect(Object.keys((JSON.parse(body) as { questions: object }).questions).sort()).toEqual(["0", "1", "2"]);
+    for (const id of w.ids) expect(body).not.toContain(id);
+    expect(body).not.toContain("acme");
+    expect(JSON.parse(body)).toMatchObject({ model: "jev-1.14.0", state: { request: "hooks" } });
+  });
+
+  it("uses the terms as the request when there is no text", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED]);
+    await run(w.stores, { scopes: ["acme"], terms: ["hooks", "stock"], include_proposals: true }, NOW, SETTINGS, stagesWith(w, jev));
+    expect(JSON.parse(jev.calls[0]?.body ?? "")).toMatchObject({ state: { request: "hooks stock" } });
+  });
+
+  it("an empty result after c abstains with below-reranker-threshold", async () => {
+    const w = world();
+    const r = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, new FakeJev([answerWith(() => 0.1)])));
+    expect(r.bundles).toEqual([]);
+    expect(r.stages.c.state).toBe("ran");
+    expect(r.abstained).toMatchObject({ reason: "below-reranker-threshold" });
+  });
+
+  it("where c ran, its threshold replaces min_coverage (§14.3)", async () => {
+    const w = world();
+    const strict: SearchRunSettings = { ...SETTINGS, minCoverage: 1 };
+    const body = { ...BODY, text: "hooks parking" };
+    const lexical = await run(w.stores, body, NOW, strict);
+    expect(lexical.abstained).toMatchObject({ reason: "below-min-coverage" });
+    const reranked = await run(w.stores, body, NOW, strict, stagesWith(w, new FakeJev([SCORED])));
+    expect(reranked.bundles).toHaveLength(2);
+  });
+
+  it("sends at most the first 50 heads; heads past them drop", async () => {
+    const { stores, acme } = searchScopes();
+    for (let i = 0; i < RERANK_CANDIDATES + 5; i += 1) addRule(acme, { status: "confirmed", statement: `Hooks rule number ${String(i)}.`, keywords: ["haken"] });
+    const w: World = { stores, ids: [], lines: [] };
+    const jev = new FakeJev([answerWith(() => 0.7)]);
+    const r = await run(stores, BODY, NOW, SETTINGS, stagesWith(w, jev));
+    expect(Object.keys((JSON.parse(jev.calls[0]?.body ?? "") as { questions: object }).questions)).toHaveLength(RERANK_CANDIDATES);
+    expect(r.bundles).toHaveLength(RERANK_CANDIDATES);
+  });
+
+  const failures: [string, Reply[], string, number][] = [
+    ["timeout", [{ kind: "hang" }], "timeout after 100 ms", 1],
+    ["500", [{ kind: "text", status: 500, body: "boom" }], "provider answered 500", 1],
+    ["429 twice", [{ kind: "text", status: 429, body: "", headers: { "Retry-After": "0" } }, { kind: "text", status: 429, body: "" }], "provider answered 429", 2],
+    ["network", [{ kind: "throw", error: new TypeError(`connect failed, key ${API_KEY}`) }], "network error", 1],
+    ["invalid JSON", [{ kind: "text", status: 200, body: "not json" }], "invalid answer", 1],
+    ["missing answer", [{ kind: "json", body: { answers: {}, usage: { input_tokens: 10, output_tokens: 0 } } }], "invalid answer", 1],
+  ];
+  for (const [name, script, reason, calls] of failures) {
+    it(`${name}: the result equals a+b exactly, c failed with its reason, the key appears nowhere`, async () => {
+      const w = world();
+      const plain = await run(w.stores, BODY);
+      const r = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, new FakeJev(script), script[0]?.kind === "hang" ? { ...ON, timeout_ms: 100 } : ON));
+      expect(stable(r)).toEqual(stable(plain));
+      expect(r.stages.c).toMatchObject({ state: "failed", reason });
+      expect(r.bundles.every((b) => b.head.rank.reranker === null)).toBe(true);
+      expect(usageRows(w.stores)).toMatchObject([{ scope: "acme", calls }]);
+      const logged = w.stores.scopes.open("acme").prepare("SELECT stages FROM search_log").all();
+      expect(JSON.stringify([r, w.lines, w.stores.logs, logged])).not.toContain(API_KEY);
+    });
+  }
+
+  it("books an unmetered call at the estimate of its request body", async () => {
+    const w = world();
+    const jev = new FakeJev([{ kind: "text", status: 500, body: "" }]);
+    await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev));
+    const estimate = estimatedInputTokens(jev.calls[0]?.body ?? "");
+    expect(estimate).toBeGreaterThan(0);
+    expect(usageRows(w.stores)).toEqual([{ scope: "acme", calls: 1, unmetered_calls: 1, input_tokens: estimate, cost_nusd: estimate * 42 }]);
+  });
+
+  it("the cap is hard: timeouts alone reach it, then no further call", async () => {
+    const w = world();
+    const jev = new FakeJev([{ kind: "hang" }]);
+    const cap = { ...ON, timeout_ms: 50, monthly_cap_usd: 0.000001 };
+    const first = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev, cap));
+    expect(first.stages.c).toMatchObject({ state: "failed", reason: "timeout after 50 ms" });
+    const second = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev, cap));
+    expect(second.stages.c.state).toBe("budget");
+    expect(jev.calls).toHaveLength(1);
+  });
+
+  it("a failed usage write after a successful call keeps the reranked result and logs no text", async () => {
+    const w = world();
+    w.stores.ops.db.exec("CREATE TRIGGER usage_busy BEFORE INSERT ON ai_usage BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    const r = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, new FakeJev([SCORED])));
+    expect(r.stages.c).toMatchObject({ state: "ran", reason: null });
+    expect(r.bundles.map((b) => b.head.rank.reranker)).toEqual([0.912, 0.6]);
+    const errors = w.lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === "reranker-usage-error");
+    expect(errors).toEqual([expect.objectContaining({ level: "error", scope: "acme", name: "SqliteError" })]);
+    expect(w.lines.join("")).not.toContain("hooks");
+  });
+
+  it("usage whose write failed counts against the cap: the next search stops at budget without a call", async () => {
+    const w = world();
+    w.stores.ops.db.exec("CREATE TRIGGER usage_busy BEFORE INSERT ON ai_usage BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    const jev = new FakeJev([SCORED, SCORED]);
+    const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd: 0.000001 });
+    const first = await run(w.stores, BODY, NOW, SETTINGS, stages);
+    expect(first.stages.c.state).toBe("ran");
+    expect(usageRows(w.stores)).toEqual([]);
+    const second = await run(w.stores, BODY, NOW, SETTINGS, stages);
+    expect(second.stages.c.state).toBe("budget");
+    expect(jev.calls).toHaveLength(1);
+    expect(w.lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === "reranker-usage-error")).toHaveLength(2);
+  });
+
+  it("usage whose write failed is booked with the next write, once", async () => {
+    const w = world();
+    w.stores.ops.db.exec("CREATE TRIGGER usage_busy BEFORE INSERT ON ai_usage BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    const jev = new FakeJev([SCORED, SCORED, SCORED]);
+    const stages = stagesWith(w, jev);
+    await run(w.stores, BODY, NOW, SETTINGS, stages);
+    await run(w.stores, BODY, NOW, SETTINGS, stages);
+    expect(usageRows(w.stores)).toEqual([]);
+    w.stores.ops.db.exec("DROP TRIGGER usage_busy");
+    await run(w.stores, BODY, NOW, SETTINGS, stages);
+    const [row] = usageRows(w.stores);
+    expect(usageRows(w.stores)).toHaveLength(1);
+    expect(row).toMatchObject({ scope: "acme", calls: 3, unmetered_calls: 0 });
+    const once = new FakeJev([SCORED]);
+    const fresh = world();
+    await run(fresh.stores, BODY, NOW, SETTINGS, stagesWith(fresh, once));
+    const [single] = usageRows(fresh.stores);
+    expect(row?.input_tokens).toBe(3 * Number(single?.input_tokens));
+    expect(row?.cost_nusd).toBe(3 * Number(single?.cost_nusd));
+  });
+
+  it("proposals never go to the reranker: they follow the reranked heads in a+b order, rank.reranker null", async () => {
+    const w = world();
+    const proposal = addRule(w.stores.scopes.open("acme"), { status: "proposed", statement: "Hooks get a red coat of paint.", keywords: ["haken"] });
+    const jev = new FakeJev([SCORED]);
+    const r = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev));
+    expect(jev.calls[0]?.body).not.toContain("red coat");
+    expect(Object.keys((JSON.parse(jev.calls[0]?.body ?? "") as { questions: object }).questions)).toHaveLength(3);
+    expect(r.bundles.map((b) => [b.head.ref.split("@")[0], b.head.rank.reranker])).toEqual([
+      [`rule/${String(w.ids[1])}`, 0.912],
+      [`rule/${String(w.ids[2])}`, 0.6],
+      [`rule/${proposal}`, null],
+    ]);
+    const hidden = await run(w.stores, { ...BODY, include_proposals: false }, NOW, SETTINGS, stagesWith(w, new FakeJev([SCORED])));
+    expect(hidden.bundles.map((b) => b.head.ref.split("@")[0])).not.toContain(`rule/${proposal}`);
+  });
+
+  it("cap reached: state budget, no call, result equals a+b", async () => {
+    const w = world();
+    recordUsage(w.stores.ops, { now: NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    const jev = new FakeJev([SCORED]);
+    const plain = await run(w.stores, BODY);
+    const r = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev, { ...ON, monthly_cap_usd: 0.04 }));
+    expect(jev.calls).toHaveLength(0);
+    expect(r.stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0.04 USD reached (2026-11, Europe/Berlin)" });
+    expect(stable(r)).toEqual(stable(plain));
+  });
+
+  it("the grant cap stops only that grant, with a+b; another grant still reranks", async () => {
+    const w = world();
+    const stages = stagesWith(w, new FakeJev([SCORED]), { ...ON, monthly_cap_usd_per_grant: 0.04 });
+    recordUsage(w.stores.ops, { now: NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    const plain = await run(w.stores, BODY);
+    const capped = await run(w.stores, BODY, NOW, SETTINGS, stages);
+    expect(capped.stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0.04 USD per grant reached (2026-11, Europe/Berlin)" });
+    expect(stable(capped)).toEqual(stable(plain));
+    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", channel: "api" } });
+    expect(other.stages.c.state).toBe("ran");
+  });
+
+  it("books under the grant that searched, one row per grant", async () => {
+    const w = world();
+    const stages = stagesWith(w, new FakeJev([SCORED, SCORED]));
+    await run(w.stores, BODY, NOW, SETTINGS, stages);
+    await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", channel: "api" } });
+    expect(w.stores.ops.db.prepare("SELECT grant_id, calls FROM ai_usage ORDER BY grant_id").all()).toEqual([{ grant_id: "service:1", calls: 1 }, { grant_id: "service:2", calls: 1 }]);
+  });
+
+  it("the instance cap still counts every grant", async () => {
+    const w = world();
+    recordUsage(w.stores.ops, { now: NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:2", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    const r = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, new FakeJev([SCORED]), { ...ON, monthly_cap_usd: 0.04 }));
+    expect(r.stages.c.state).toBe("budget");
+  });
+
+  it("unbooked usage counts against the grant that caused it, and not against another", async () => {
+    const w = world();
+    w.stores.ops.db.exec("CREATE TRIGGER usage_busy BEFORE INSERT ON ai_usage BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    const jev = new FakeJev([SCORED, SCORED]);
+    const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd_per_grant: 0.000001 });
+    await run(w.stores, BODY, NOW, SETTINGS, stages);
+    const same = await run(w.stores, BODY, NOW, SETTINGS, stages);
+    expect(same.stages.c.state).toBe("budget");
+    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", channel: "api" } });
+    expect(other.stages.c.state).toBe("ran");
+    expect(jev.calls).toHaveLength(2);
+  });
+
+  it("flush writes what is unbooked at shutdown, once", async () => {
+    const w = world();
+    w.stores.ops.db.exec("CREATE TRIGGER usage_busy BEFORE INSERT ON ai_usage BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    const stage = new RerankStage({ reranker: ON, scopes: SCOPES, client: jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: new FakeJev([SCORED]).fetch, now: () => performance.now() }), ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger((line) => w.lines.push(line)) });
+    await run(w.stores, BODY, NOW, SETTINGS, { b: null, c: stage });
+    expect(usageRows(w.stores)).toEqual([]);
+    w.stores.ops.db.exec("DROP TRIGGER usage_busy");
+    stage.flush();
+    stage.flush();
+    expect(usageRows(w.stores)).toMatchObject([{ scope: "acme", calls: 1 }]);
+  });
+
+  it("flush with a write that still fails logs the rows it loses and throws nothing", async () => {
+    const w = world();
+    w.stores.ops.db.exec("CREATE TRIGGER usage_busy BEFORE INSERT ON ai_usage BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    const stage = new RerankStage({ reranker: ON, scopes: SCOPES, client: jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: new FakeJev([SCORED]).fetch, now: () => performance.now() }), ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger((line) => w.lines.push(line)) });
+    await run(w.stores, BODY, NOW, SETTINGS, { b: null, c: stage });
+    expect(() => {
+      stage.flush();
+    }).not.toThrow();
+    const lost = w.lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === "reranker-usage-lost");
+    expect(lost).toEqual([expect.objectContaining({ level: "error", unbooked_rows: 1 })]);
+  });
+
+  it("off globally, off for the scope, not allowed: no call and the reasons of §9", async () => {
+    const w = world();
+    const jev = new FakeJev([]);
+    const global = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev, { enabled: false }));
+    expect(global.stages.c).toEqual({ state: "off", duration_ms: null, reason: "disabled in config" });
+    const scopeOff = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev, ON, [{ name: "acme", reranker: false, providers_allowed: ["typesafe"] }]));
+    expect(scopeOff.stages.c).toEqual({ state: "off", duration_ms: null, reason: "disabled for this scope" });
+    const beta = await run(w.stores, { ...BODY, scopes: ["beta"] }, NOW, SETTINGS, stagesWith(w, jev));
+    expect(beta.stages.c).toEqual({ state: "not-allowed", duration_ms: null, reason: "provider typesafe not allowed for this scope" });
+    expect(jev.calls).toHaveLength(0);
+  });
+
+  it("a scope that forbids the reranker stops c for the whole search: no call, the allowed scope is skipped", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED]);
+    const plain = await run(w.stores, { ...BODY, scopes: ["acme", "beta"], cross_scope: true });
+    const r = await run(w.stores, { ...BODY, scopes: ["acme", "beta"], cross_scope: true }, NOW, SETTINGS, stagesWith(w, jev));
+    expect(jev.calls).toHaveLength(0);
+    expect(r.stages.c).toMatchObject({ state: "skipped", duration_ms: null, reason: "acme: another scope of this search does not allow the reranker; beta: provider typesafe not allowed for this scope" });
+    expect(stable(r)).toEqual(stable(plain));
+    const own = (scope: string) => {
+      const row = w.stores.scopes.open(scope).prepare("SELECT stages FROM search_log WHERE outcome = 200 ORDER BY rowid DESC LIMIT 1").get() as { stages: string };
+      return (JSON.parse(row.stages) as { c: { state: string } }).c.state;
+    };
+    expect([own("acme"), own("beta")]).toEqual(["skipped", "not-allowed"]);
+  });
+
+  it("the blocking scope may come first, and reranker: false blocks like a missing provider", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED]);
+    const scopes = [{ name: "beta", reranker: false, providers_allowed: ["typesafe"] }, { name: "acme", reranker: true, providers_allowed: ["typesafe"] }];
+    const r = await run(w.stores, { ...BODY, scopes: ["beta", "acme"], cross_scope: true }, NOW, SETTINGS, stagesWith(w, jev, ON, scopes));
+    expect(jev.calls).toHaveLength(0);
+    expect(r.stages.c.state).toBe("skipped");
+  });
+
+  it("no scope may run c: the first scope's state, not skipped", async () => {
+    const w = world();
+    const scopes = [{ name: "acme", reranker: false, providers_allowed: ["typesafe"] }, { name: "beta", reranker: true, providers_allowed: ["local"] }];
+    const r = await run(w.stores, { ...BODY, scopes: ["acme", "beta"], cross_scope: true }, NOW, SETTINGS, stagesWith(w, new FakeJev([]), ON, scopes));
+    expect(r.stages.c.state).toBe("off");
+  });
+
+  it("every scope allows c: it runs in each, and each scope books its own call", async () => {
+    const w = world();
+    addRule(w.stores.scopes.open("beta"), { scope: "beta", status: "confirmed", statement: "Black hooks are out of stock until May.", keywords: ["haken"] });
+    const scopes = [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }, { name: "beta", reranker: true, providers_allowed: ["typesafe"] }];
+    const jev = new FakeJev([SCORED, SCORED]);
+    const r = await run(w.stores, { ...BODY, scopes: ["acme", "beta"], cross_scope: true }, NOW, SETTINGS, stagesWith(w, jev, ON, scopes));
+    expect(r.stages.c.state).toBe("ran");
+    expect(jev.calls).toHaveLength(2);
+    expect(usageRows(w.stores).map((row) => row.scope).sort()).toEqual(["acme", "beta"]);
+  });
+
+  it("no head reaches c: ran with nothing to rerank, no call", async () => {
+    const w = world();
+    const jev = new FakeJev([]);
+    const r = await run(w.stores, { ...BODY, text: "zebra" }, NOW, SETTINGS, stagesWith(w, jev));
+    expect(r.stages.c).toMatchObject({ state: "ran", reason: "nothing to rerank" });
+    expect(r.abstained).toMatchObject({ reason: "no-candidate" });
+    expect(jev.calls).toHaveLength(0);
+  });
+});
+
+describe("stage c readiness for GET /v1/status", () => {
+  it("is off when disabled, without a client or without a scope that may run it; budget once the cap is reached", () => {
+    const w = world();
+    const c = (jev: FakeJev | null, reranker: RerankerConfig = ON) => stagesWith(w, jev, reranker).c;
+    expect(c(new FakeJev([SCORED]))?.readiness(["acme"], "service:1")).toBe("on");
+    expect(c(new FakeJev([SCORED]))?.readiness(["beta"], "service:1")).toBe("off");
+    expect(c(null)?.readiness(["acme"], "service:1")).toBe("off");
+    expect(c(new FakeJev([SCORED]), { enabled: false })?.readiness(["acme"], "service:1")).toBe("off");
+    recordUsage(w.stores.ops, { now: NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    expect(c(new FakeJev([SCORED]), { ...ON, monthly_cap_usd: 0.04 })?.readiness(["acme"], "service:1")).toBe("budget");
+    expect(c(new FakeJev([SCORED]))?.readiness(["acme"], "service:1")).toBe("on");
+  });
+
+  it("stays on for a grant with an allowed and a forbidden scope: a search of the allowed one alone runs", () => {
+    const w = world();
+    expect(stagesWith(w, new FakeJev([SCORED])).c?.readiness(["acme", "beta"], "service:1")).toBe("on");
+  });
+
+  it("budget for the grant over its own cap, on for another", () => {
+    const w = world();
+    recordUsage(w.stores.ops, { now: NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    const c = stagesWith(w, new FakeJev([SCORED]), { ...ON, monthly_cap_usd_per_grant: 0.04 }).c;
+    expect(c?.readiness(["acme"], "service:1")).toBe("budget");
+    expect(c?.readiness(["acme"], "service:2")).toBe("on");
+  });
+});
+
+describe("stage c under parallel searches (D267)", () => {
+  /** Answers after `delayMs` and reports what the body would be estimated at, counting calls in flight per grant tag. */
+  function slowJev(delayMs: number) {
+    const seen = { running: 0, most: 0, calls: 0 };
+    const fetch = async (_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response> => {
+      seen.calls += 1;
+      seen.running += 1;
+      seen.most = Math.max(seen.most, seen.running);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      seen.running -= 1;
+      const body = typeof init?.body === "string" ? init.body : "";
+      const reply = answerWith((rule) => SCORES[rule] ?? 0, { input_tokens: estimatedInputTokens(body), output_tokens: 1 })(body);
+      return new Response(JSON.stringify((reply as { body: unknown }).body), { status: 200 });
+    };
+    return { seen, fetch };
+  }
+
+  function stageWith(w: World, fetch: typeof globalThis.fetch, reranker: RerankerConfig): SearchStages {
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch, now: () => performance.now() });
+    return { b: null, c: new RerankStage({ reranker, scopes: SCOPES, client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger((line) => w.lines.push(line)) }) };
+  }
+
+  const spentNusd = (w: World): number => (w.stores.ops.db.prepare("SELECT coalesce(sum(cost_nusd), 0) AS n FROM ai_usage").get() as { n: number }).n;
+
+  it("100 searches at once of one grant stay under the cap plus one call, two calls at a time", async () => {
+    const w = world();
+    const probe = slowJev(0);
+    await run(w.stores, BODY, NOW, SETTINGS, stageWith(w, probe.fetch, ON));
+    const oneCall = spentNusd(w);
+    expect(oneCall).toBeGreaterThan(0);
+    const fresh = world();
+    const jev = slowJev(5);
+    const capUsd = (2.5 * oneCall) / 1e9;
+    const stages = stageWith(fresh, jev.fetch, { ...ON, monthly_cap_usd: capUsd, monthly_cap_usd_per_grant: capUsd });
+    const results = await Promise.all(Array.from({ length: 100 }, () => run(fresh.stores, BODY, NOW, SETTINGS, stages)));
+    expect(spentNusd(fresh)).toBeLessThanOrEqual(capUsd * 1e9 + oneCall);
+    // two calls in flight reserve two requests each, more than the cap, so the rest stop at budget
+    expect(jev.seen.calls).toBe(2);
+    expect(jev.seen.most).toBeLessThanOrEqual(RERANK_CALLS_PER_GRANT);
+    expect(results.filter((r) => r.stages.c.state === "ran")).toHaveLength(2);
+    expect(results.filter((r) => r.stages.c.state === "budget")).toHaveLength(98);
+  });
+
+  it("100 searches at once over 25 grants run at most eight calls at a time and stay under the instance cap plus one call", async () => {
+    const w = world();
+    const jev = slowJev(5);
+    const capUsd = 0.001;
+    const stages = stageWith(w, jev.fetch, { ...ON, monthly_cap_usd: capUsd, monthly_cap_usd_per_grant: capUsd });
+    const results = await Promise.all(Array.from({ length: 100 }, (_, i) => run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: `service:${String(i % 25)}`, channel: "api" } })));
+    const oneCall = Math.max(...(w.stores.ops.db.prepare("SELECT cost_nusd / calls AS n FROM ai_usage").all() as { n: number }[]).map((row) => row.n));
+    expect(jev.seen.most).toBeLessThanOrEqual(RERANK_CALLS_PER_INSTANCE);
+    expect(jev.seen.most).toBeGreaterThan(RERANK_CALLS_PER_GRANT);
+    expect(spentNusd(w)).toBeLessThanOrEqual(capUsd * 1e9 + oneCall);
+    expect(results.every((r) => ["ran", "budget"].includes(r.stages.c.state))).toBe(true);
+  });
+
+  it("a search that finds no free place before its deadline fails with a+b and no call", async () => {
+    const w = world();
+    // the two calls hold their places, past their deadline, until the test lets them fail
+    const held: ((error: Error) => void)[] = [];
+    const fetch = (): Promise<Response> => new Promise((_resolve, reject) => held.push(reject));
+    const stages = stageWith(w, fetch, { ...ON, timeout_ms: 50 });
+    const holders = [run(w.stores, BODY, NOW, SETTINGS, stages), run(w.stores, BODY, NOW, SETTINGS, stages)];
+    const waiter = await run(w.stores, BODY, NOW, SETTINGS, stages);
+    expect(waiter.stages.c).toMatchObject({ state: "failed", reason: "no free reranker place within 50 ms" });
+    expect(held).toHaveLength(2);
+    for (const fail of held) fail(new Error("released by the test"));
+    // released at their deadline: whether the deadline or the release ends them first is timing, either fails
+    expect((await Promise.all(holders)).map((r) => r.stages.c.state)).toEqual(["failed", "failed"]);
+    expect(w.lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === "reranker-busy")).toEqual([expect.objectContaining({ level: "warn", scope: "acme" })]);
+  });
+});

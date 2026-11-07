@@ -1,0 +1,227 @@
+import { z } from "zod";
+import { ScopeName } from "../config/file.js";
+import { RuleRef } from "../domain/schemas.js";
+
+/** Answer schemas of the ops socket (architecture section 11); the CLI and `doctor` parse with these. */
+
+const Instant = z.iso.datetime();
+
+export const BackupRunOut = z.object({
+  seq: z.number().int(),
+  kind: z.enum(["run", "probe"]),
+  started_at: Instant,
+  finished_at: Instant,
+  ok: z.boolean(),
+});
+export type BackupRunOut = z.infer<typeof BackupRunOut>;
+
+/** One scope's tombstones as the service sees them: refs and counts, never content (docs/redaction.md section 11). */
+export const RedactionFacts = z.object({
+  tombstones: z.number().int(),
+  journal_only: z.array(z.string()),
+  file_only: z.array(z.string()),
+  states: z.record(z.enum(["journaled", "pending", "litestream", "purged"]), z.number().int()),
+  oldest_open_at: Instant.nullable(),
+  oldest_foreign_scrub_at: Instant.nullable(),
+  /** Files in the scope's export folder with the prefix of an archive and another ending: a purge leaves them. */
+  export_strays: z.number().int(),
+  residue: z.array(z.object({ target: z.string(), where: z.string() })),
+  fts_secure_delete_missing: z.array(z.string()),
+});
+export type RedactionFacts = z.infer<typeof RedactionFacts>;
+
+export const OpsStatus = z.object({
+  service: z.literal("groundnote"),
+  instance: ScopeName,
+  version: z.string(),
+  started_at: Instant,
+  now: Instant,
+  data_dir: z.string(),
+  backup: z.object({
+    kind: z.enum(["copy", "litestream"]),
+    directory: z.string().nullable(),
+    export_directory: z.string().nullable(),
+    running: z.enum(["run", "probe", "verify", "redact"]).nullable(),
+    ops_backup_at: Instant.nullable(),
+    last_run: BackupRunOut.nullable(),
+    last_probe: BackupRunOut.nullable(),
+  }),
+  scopes: z.array(
+    z.object({
+      scope: ScopeName,
+      created: z.boolean(),
+      locked: z.boolean(),
+      lock_reason: z.string().nullable(),
+      version_count: z.number().int().nullable(),
+      last_backup_at: Instant.nullable(),
+      verified_at: Instant.nullable(),
+      verify_ok: z.boolean().nullable(),
+      probed_at: Instant.nullable(),
+      probe_ok: z.boolean().nullable(),
+      exported_at: Instant.nullable(),
+      export_sha256: z.string().nullable(),
+      /** Newest tombstone of the scope in the journal (docs/redaction.md 7.1); absent from a service before redaction. */
+      newest_redaction_at: Instant.nullable().optional(),
+      /** The key the newest passed verify or probe decrypted with (`restore-probe`); absent from a service before R5. */
+      proven_key_id: z.string().nullable().optional(),
+      /** Only for a created, unlocked scope, computed after its open, so the replay has run (docs/redaction.md section 11). */
+      redaction: RedactionFacts.optional(),
+    }),
+  ),
+  /** Stage c spending this calendar month in the instance zone (`spentThisMonthUsd`); absent from a service before stage c. */
+  usage: z.object({ reranker_month_usd: z.number(), reranker_month_usd_by_grant: z.array(z.object({ grant_id: z.string(), usd: z.number() })) }).optional(),
+  /** Live pragmas of the service's handles; absent from a service before R6. */
+  storage: z.object({ handles: z.array(z.object({ file: z.string(), secure_delete: z.number().int(), temp_store: z.number().int() })) }).optional(),
+  /** Public facts of every registered key, never an identity; absent from a service before R6. */
+  keys: z
+    .array(
+      z.object({
+        scope: z.string(),
+        key_id: z.string(),
+        recipient: z.string(),
+        created_at: Instant,
+        rotated_at: Instant.nullable(),
+        discarded_at: Instant.nullable(),
+        rotation_requested: z.boolean(),
+      }),
+    )
+    .optional(),
+});
+export type OpsStatus = z.infer<typeof OpsStatus>;
+
+export const GrantOut = z.object({
+  id: z.string(),
+  kind: z.enum(["person", "service"]),
+  auth: z.enum(["email", "access-service", "bearer"]),
+  identity: z.string().nullable(),
+  fingerprint: z.string().nullable(),
+  scopes: z.array(ScopeName),
+  rights: z.array(z.enum(["read", "propose", "decide", "redact"])),
+  label: z.string().nullable(),
+  active: z.boolean(),
+  created_at: Instant,
+  disabled_at: Instant.nullable(),
+});
+export type GrantOut = z.infer<typeof GrantOut>;
+
+export const GrantList = z.object({ grants: z.array(GrantOut) });
+export type GrantList = z.infer<typeof GrantList>;
+
+
+/** `POST /ops/backup/reseeded`: how many tombstones left the state `litestream`. */
+export const ReseededOut = z.object({ scope: ScopeName, purged: z.number().int() });
+export type ReseededOut = z.infer<typeof ReseededOut>;
+
+/** `GET /ops/keys`: ids, recipients, times and whether the identity file exists; never an identity. */
+export const KeyOut = z.object({
+  scope: z.string(),
+  key_id: z.string(),
+  recipient: z.string(),
+  current: z.boolean(),
+  created_at: Instant,
+  rotated_at: Instant.nullable(),
+  discarded_at: Instant.nullable(),
+  identity_present: z.boolean(),
+});
+export type KeyOut = z.infer<typeof KeyOut>;
+
+export const KeyList = z.object({ keys: z.array(KeyOut) });
+export type KeyList = z.infer<typeof KeyList>;
+
+export const KeyRegistered = z.object({ scope: z.string(), key_id: z.string(), recipient: z.string(), rotated: z.string().nullable() });
+export type KeyRegistered = z.infer<typeof KeyRegistered>;
+
+export const KeyDiscarded = z.object({ scope: z.string(), key_id: z.string(), rotated_at: Instant, discarded_at: Instant });
+export type KeyDiscarded = z.infer<typeof KeyDiscarded>;
+
+/** Stable ids of `groundnote doctor` (cli.md §6); `/v1/status` reports a subset (D99). */
+export const CHECK_IDS = [
+  "config-file",
+  "data-dir",
+  "data-files",
+  "stale-temp",
+  "disk-space",
+  "at-rest",
+  "ops-socket",
+  "ops-token",
+  "backup-age",
+  "restore-probe",
+  "api-credentials",
+  "version",
+  "stage-b-model",
+  "stage-c-budget",
+  "secure-delete",
+  "redaction-journal",
+  "redaction-purge",
+  "redaction-complete",
+  "redaction-backup",
+  "key-dir",
+  "scope-keys",
+  "backup-encrypted",
+  "age-cli",
+  "feeders-secrets",
+  "feeders-auth",
+  "feeders-subscriptions",
+  "feeders-unrouted",
+  "feeders-failed",
+  "feeders-silent",
+  "feeders-proxy",
+  "approval-participants",
+] as const;
+export const CheckId = z.enum(CHECK_IDS);
+export type CheckId = z.infer<typeof CheckId>;
+
+export const FindingStatus = z.enum(["ok", "warn", "fail", "skip"]);
+export type FindingStatus = z.infer<typeof FindingStatus>;
+
+/** One doctor finding; `message` may name local paths, never a token; `remedy` is set for warn and fail. */
+export const Finding = z.object({ id: CheckId, status: FindingStatus, message: z.string(), remedy: z.string().nullable() });
+export type Finding = z.infer<typeof Finding>;
+
+export const DoctorReport = z.object({ ok: z.boolean(), at: Instant, cli_version: z.string(), checks: z.array(Finding) });
+export type DoctorReport = z.infer<typeof DoctorReport>;
+
+/** `POST /ops/sources/:scope/:id/refresh` (docs/feeders.md §16.1). */
+export const RefreshAnswer = z
+  .object({
+    source: z.string(),
+    version_before: z.number().int(),
+    version_after: z.number().int(),
+    upstream: z.enum(["ok", "deleted", "unreachable"]),
+    changes: z.array(z.enum(["speakers", "participants", "text", "metadata", "attachments"])),
+    rules: z.array(
+      z
+        .object({
+          ref: RuleRef,
+          action: z.enum(["none", "terminal", "speaker-updated", "moved-to-review", "reclassified", "adopted", "quote-lost", "speaker-suspect"]),
+          links: z.array(z.object({ entity: z.string(), action: z.enum(["closed", "opened", "unresolved"]) }).strict()).optional(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type RefreshAnswer = z.infer<typeof RefreshAnswer>;
+
+/** `GET /ops/feeders` (docs/feeders.md §16.1). */
+export const FeedersStatus = z.object({
+  feeders: z.array(
+    z.object({
+      id: z.string(),
+      kind: z.enum(["jamie", "graph"]),
+      scopes: z.array(ScopeName),
+      last_event_at: Instant.nullable(),
+      silent: z.boolean(),
+      jobs: z.record(z.string(), z.number().int()),
+      job_codes: z.array(z.object({ state: z.string(), code: z.string(), count: z.number().int() })),
+      counters: z.record(z.string(), z.number().int()),
+      counters_since: Instant,
+      subscriptions: z.array(
+        z.object({ mailbox: z.string(), folder: z.string(), expires_at: Instant, renew_at: Instant, state: z.enum(["active", "failing"]), code: z.string().nullable() }),
+      ),
+      watches: z.object({ due: z.number().int(), finished: z.number().int(), deleted: z.number().int() }),
+      unrouted: z.array(z.object({ external_id: z.string().nullable(), reason: z.enum(["no-route", "ambiguous-tags"]), scopes: z.array(ScopeName), since: Instant })),
+      route_changed: z.array(z.object({ source_id: z.string(), scope: ScopeName })),
+    }),
+  ),
+});
+export type FeedersStatus = z.infer<typeof FeedersStatus>;
