@@ -19,7 +19,9 @@ holds the image and the release page until a maintainer approves the run.
 
 ## Steps
 
-1. Make sure `main` is green.
+1. Make sure GitHub Actions is enabled on the repository. It is disabled until the first release
+   (see [github-setup.md](github-setup.md#checklist)); without it no workflow runs, and a pushed tag
+   publishes nothing. Then make sure `main` is green.
 2. In a pull request:
    - set the version in `package.json`, and in `server.json` in the field `version` and in the tag
      of `packages[0].identifier`;
@@ -62,6 +64,43 @@ holds the image and the release page until a maintainer approves the run.
    The name `dev.groundnote/groundnote` is proved through a DNS TXT record on `groundnote.dev`
    (`v=MCPv1; k=ed25519; p=…`). The private key stays with the maintainer. The image carries the
    same name in its `io.modelcontextprotocol.server.name` label, which the registry checks.
+
+## Signing and provenance
+
+- **Tags** are annotated and signed (`git tag -s`). The maintainer's signing key (GPG or SSH) is
+  added to their GitHub account, so the tag shows as _Verified_. Commits are not required to be
+  signed; the DCO sign-off (`git commit -s`) is.
+- **Images** carry a BuildKit SBOM and a `mode=max` provenance attestation, both attached to the
+  image index in GHCR. Anyone can read them with `docker buildx imagetools inspect`.
+- **Release tags are immutable.** The `release-tags` ruleset
+  ([`.github/rulesets/release-tags.json`](../.github/rulesets/release-tags.json)) blocks deleting,
+  moving or force-pushing a `v*` tag once the repository is public.
+
+## Workflows and required checks
+
+The workflows are in [`.github/workflows/`](../.github/workflows/):
+
+| Workflow        | Runs on                              | Purpose                                                                                                    |
+| --------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `ci.yml`        | pull request, push to `main`         | lint, typecheck, tests on the supported Node versions, Docker build, site build; the job `ci` sums them up |
+| `dco.yml`       | pull request                         | every commit has a `Signed-off-by` line for its author                                                     |
+| `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
+| `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
+| `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
+| `release.yml`   | `v*` tag                             | version check, image with SBOM and provenance, GitHub Release                                              |
+
+All actions are pinned to a commit SHA and updated by Dependabot. Code scanning (CodeQL and the
+Scorecard upload) needs a public repository on the free plan, so these two only become useful
+after the repository is public.
+
+The `main` ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) starts without
+required status checks, so that it does not block pull requests while the checks have never run.
+After the first green run on `main`, add these required checks to the ruleset (rule type
+`required_status_checks`, strict policy off):
+
+- `ci` (from `ci.yml`; it fails when any CI job fails)
+- `dco`
+- `analyze` (CodeQL)
 
 ## If something goes wrong
 
