@@ -10,6 +10,8 @@ export const ExtractionStatus = z
     states: z.partialRecord(z.enum(JOB_STATES), z.number().int().min(0)),
     overdue: z.number().int().min(0),
     over_volume: z.number().int().min(0),
+    /** Failed jobs of the current profile by error code. */
+    failed: z.record(z.string().max(200), z.number().int().min(0)),
     spent_usd_month: z.number().min(0),
     cap_usd_month: z.number().min(0),
   })

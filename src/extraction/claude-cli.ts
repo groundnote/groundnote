@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import type { ExtractionModel, RenderedPrompt, Usage } from "../contracts/extraction.js";
+import type { ExtractionModel, ModelLimits, RenderedPrompt, Usage } from "../contracts/extraction.js";
+import { unwrapAnswer, wrappedSchema } from "./prompt.js";
 
 /**
  * The model of the subscription runner (decision 2 of 2026-11-06): `claude -p` with every built-in
@@ -17,6 +18,8 @@ export const CLAUDE_ARGS = ["-p", "--output-format", "json", "--safe-mode", "--t
 
 const Answer = z.object({
   result: z.string(),
+  /** Set with `--json-schema`: the answer the CLI checked against the schema. */
+  structured_output: z.unknown().optional(),
   is_error: z.boolean().optional(),
   usage: z
     .object({
@@ -28,13 +31,16 @@ const Answer = z.object({
     .prefault({}),
 });
 
-/** Reads the JSON the CLI prints; usage counts cached input too, since it is input the model read. */
+/**
+ * Reads the JSON the CLI prints; usage counts cached input too, since it is input the model read. With
+ * `--json-schema` the structured answer is the text, else the plain result.
+ */
 export function parseCliAnswer(stdout: string): { text: string; usage: Usage } {
   const answer = Answer.parse(JSON.parse(stdout));
   if (answer.is_error === true) throw new Error("the model answered with an error");
   const u = answer.usage;
   return {
-    text: answer.result,
+    text: answer.structured_output === undefined ? answer.result : JSON.stringify(unwrapAnswer(answer.structured_output)),
     usage: { input_tokens: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, output_tokens: u.output_tokens, cost_usd: null },
   };
 }
@@ -57,9 +63,17 @@ export interface ClaudeCliDeps {
 export function claudeCliModel(deps: ClaudeCliDeps): ExtractionModel {
   const run = deps.spawnFn ?? spawn;
   return {
-    complete(prompt: RenderedPrompt): Promise<{ text: string; usage: Usage }> {
+    complete(prompt: RenderedPrompt, limits: ModelLimits): Promise<{ text: string; usage: Usage }> {
       const cwd = mkdtempSync(join(tmpdir(), "groundnote-runner-"));
-      const args = [...CLAUDE_ARGS, "--system-prompt", prompt.system, ...(deps.model === null ? [] : ["--model", deps.model])];
+      // The schema is server text, never source text, so it may stand in the argument list.
+      const args = [
+        ...CLAUDE_ARGS,
+        "--system-prompt",
+        prompt.system,
+        "--json-schema",
+        JSON.stringify(wrappedSchema(limits.schema)),
+        ...(deps.model === null ? [] : ["--model", deps.model]),
+      ];
       return new Promise<{ text: string; usage: Usage }>((resolve, reject) => {
         const child = run(deps.command, args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "ignore"], timeout: deps.timeoutMs });
         let out = "";

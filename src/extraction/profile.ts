@@ -2,14 +2,14 @@ import type { Config } from "../config/file.js";
 import { profileHash, type ExtractionProfile } from "../contracts/extraction.js";
 
 /** Version of the rendered prompt; a change here is a change of `profile_hash` and a new job per version. */
-export const PROMPT_VERSION = "p1";
+export const PROMPT_VERSION = "p2";
 
 /**
  * What of the config the extractor reads, and the version of the classification ruleset that is part of
  * `profile_hash`. The ruleset lives in `src/decision/policy/**`, which only the proposal surfaces may
  * import (AT2c), so the composition root passes `RULESET` in (D317).
  */
-export type ExtractionSettings = Pick<Config, "memory" | "scopes" | "zone" | "connectors"> & { ruleset: string };
+export type ExtractionSettings = Pick<Config, "memory" | "scopes" | "zone" | "connectors" | "graph"> & { ruleset: string };
 
 export function profileOf(settings: ExtractionSettings): ExtractionProfile | null {
   const extraction = settings.memory.extraction;

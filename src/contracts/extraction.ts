@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { Day, Instant, ScopeName } from "../domain/schemas.js";
+import { DEFAULT_ENTITY_TYPES, EntityType } from "../graph/config.js";
 import { NewEntity } from "./identity.js";
 import { DETAIL_ENTITY_FIELDS, EntityRef, EntryKind, EntryRef, ExtractedEntry, NewEntityHandle, TraitKey } from "./kinds.js";
 
@@ -16,6 +17,8 @@ export const MAX_ENTRIES_HARD = 200;
 export const MAX_CANDIDATES = 20;
 /** Waits of a transient failure, in seconds; after the last one the job is `failed`. */
 export const RETRY_DELAYS_S = [60, 600, 3600, 21_600, 86_400] as const;
+/** The error code of a job that a failure inside `deliver` ended, before `:` and the error's class. */
+export const DELIVER_FAILED = "deliver-failed";
 /** An invalid output gets this many more attempts, carrying the remedy of the check. */
 export const INVALID_OUTPUT_RETRIES = 1;
 /** A source version without a result after this long turns `doctor` red. */
@@ -129,6 +132,8 @@ export const ContextPack = z
       .strict()
       .nullable(),
     trait_keys: z.array(TraitKey).max(500),
+    /** The entity types of `graph.entity_types`: a new entity of another type cannot be created. A case written before them gets the defaults. */
+    entity_types: z.array(EntityType).min(1).max(100).default([...DEFAULT_ENTITY_TYPES]),
     kinds: z.array(EntryKind).min(1),
     /** The day that "by Friday" is counted from. */
     today: Day,
@@ -294,9 +299,19 @@ export type ResultResponse = z.infer<typeof ResultResponse>;
 export const EXTRACTION_ERRORS = ["job-not-found", "lease-expired", "lease-mismatch", "windows-incomplete"] as const;
 export type ExtractionError = (typeof EXTRACTION_ERRORS)[number];
 
+/**
+ * What one call may spend and must answer. `schema` is the JSON Schema of `ExtractionResult` from the
+ * claim (`output_schema`): the prompt names a schema, so a model that never receives it guesses the shape.
+ */
+export interface ModelLimits {
+  maxTokens: number;
+  schema: Record<string, unknown>;
+  signal?: AbortSignal;
+}
+
 /** A model behind a runner: no tools by construction, the interface has none to pass. */
 export interface ExtractionModel {
-  complete(prompt: RenderedPrompt, limits: { maxTokens: number; signal?: AbortSignal }): Promise<{ text: string; usage: Usage }>;
+  complete(prompt: RenderedPrompt, limits: ModelLimits): Promise<{ text: string; usage: Usage }>;
 }
 
 /** Both runners do exactly this; the server checks their results alike. */

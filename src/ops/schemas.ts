@@ -170,6 +170,7 @@ export const CHECK_IDS = [
   "approval-participants",
   "memory-runners",
   "extraction-overdue",
+  "extraction-failed",
   "quality",
   "notion-verification",
 ] as const;

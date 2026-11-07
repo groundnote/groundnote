@@ -62,6 +62,24 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
   nothing for the windows that already ran; the lease runs out and the job is retried.
 - The subscription runner calls `claude -p` with `--safe-mode`, `--tools ""`, `--strict-mcp-config` and
   `--setting-sources ""`, checked on 2026-11-07 against the CLI's help and one call.
+- Both runners hand the job's output schema to the model, wrapped as `{answer: <schema>}` without
+  `$schema`: `claude -p --json-schema` turns the schema into a tool's `input_schema`, which refuses the
+  2020-12 dialect and a union (`oneOf`, `anyOf`, `allOf`) at the root, and returns the answer in
+  `structured_output`. The API runner sends the same wrapper as `output_config.format` (`json_schema`),
+  with the keywords structured outputs do not take removed (lengths, bounds, `maxItems`, `minItems` above
+  1) and `oneOf` as `anyOf`; the service's check still applies every bound. The CLI form was checked on
+  2026-11-07 with one call; the API form was not called, so the API's limits on schema complexity are
+  unverified.
+- The pack names the scope's entity types (`graph.entity_types`) and the check refuses any other type
+  of a new entity with them as remedy (`entity-type-unknown`); before, `organization` for `organisation`
+  failed the delivery with a 500.
+- An unexpected error inside a delivery counts as an attempt at once (`retry_wait` per `RETRY_DELAYS_S`)
+  and after the last one ends the job as `failed(deliver-failed:<error class>)`; the route still answers
+  500. The log line `extraction-deliver-failed` and the code carry the class (`TypeError`), never the
+  message. `extraction status` lists the failed jobs of the current profile by code, and `doctor` warns
+  on `extraction-failed` while one ended this way; after the fix `extraction backfill` queues those
+  jobs again. The backfill of the first claim after a start does not, so a restart never reruns a
+  cause nobody fixed.
 - The quote support judge sees the first 4000 characters of the window package 1 builds; a quote beyond
   them is judged `unsupported`, which holds the proposal and never adopts it.
 
@@ -83,8 +101,8 @@ the pack's versioned ref when a model drops the version.
 | D313 | "Every source", attachments included. | Segments of a meeting or chat, else the paragraphs of the text; attachment text is not in the pack. | Attachment text never goes to JEV and package 4 reads PDFs; extracting them without quote support would send them to a person anyway. |
 | D314 | The pack holds participants with their resolved entities; `conflict` goes to a person (§2, §4). | The default sighting reader vouches only for a meeting's participant list; every mail address is a claimed one and links no one by itself. The reader is injectable. An entry whose new entity `ensure` answers `conflict` or `pending` is not proposed: it is `held` in `extraction_entry` and logged as `extraction-identity-held`, and a job with only such entries ends as `rejected_output` without a second attempt. | Reading `Authentication-Results` per address is package 2's knowledge; guessing it here could link a forged sender. No port hands an unproposed entry to a person, so the held entries wait for one (gap for the coordinator). |
 | D315 | Above `MAX_ENTRIES_PER_SOURCE` the exception `volume` (§2). | The extractor proposes up to `MAX_ENTRIES_HARD`, sets `over_volume` on the job and logs `extraction-volume`; intake counts per source and applies `volume`. | Coordinator's decision of 2026-11-07: a field set by the sender would be a question of trust. |
-| D316 | Transient failures follow `RETRY_DELAYS_S` (§2). | A transient failure is a lease that ran out; there is no failure route. Both runners leave the lease to expire. | No route beyond the two of the contract, and an aborted runner looks the same as a failed call. |
-| D317 | A changed profile means a new job per version; the profile holds the ruleset of the classification. | Open jobs of a replaced profile end as `failed(profile-replaced)`. The first claim of a scope under a profile, and `extraction backfill`, create the missing jobs and requeue that profile's own `profile-replaced` jobs (A, B, A). A Notion source (`source.kind`) of a scope whose ingest connector has `extract: false` is skipped, at the backfill and again at every claim, under the switch as it stands then. The ruleset version is a setting (`ExtractionSettings.ruleset`) the composition root passes in. | A job of an old profile cannot be rendered with its old prompt; `src/decision/policy/**`, which holds `RULESET`, may be imported only by the proposal surfaces (AT2c). |
+| D316 | Transient failures follow `RETRY_DELAYS_S` (§2). | A transient failure is a lease that ran out, or an error inside the delivery (counted at once); there is no failure route. Both runners leave the lease to expire. | No route beyond the two of the contract, and an aborted runner looks the same as a failed call. |
+| D317 | A changed profile means a new job per version; the profile holds the ruleset of the classification. | Open jobs of a replaced profile end as `failed(profile-replaced)`. The first claim of a scope under a profile, and `extraction backfill`, create the missing jobs and requeue that profile's own `profile-replaced` jobs (A, B, A); `extraction backfill` alone also requeues its `deliver-failed:*` jobs. A Notion source (`source.kind`) of a scope whose ingest connector has `extract: false` is skipped, at the backfill and again at every claim, under the switch as it stands then. The ruleset version is a setting (`ExtractionSettings.ruleset`) the composition root passes in. | A job of an old profile cannot be rendered with its old prompt; `src/decision/policy/**`, which holds `RULESET`, may be imported only by the proposal surfaces (AT2c). |
 | D318 | `EXTRACTION_ERRORS` as error codes. | The result route answers `{error, message}` with 404, 409 or 422 directly, outside `ApiError`. | `ErrorCode` in `src/http/errors.ts` belongs to another package. |
 | D319 | `QuoteSupportPort` judges the quote. | Scores from `SUPPORTED_FROM` 0.7 are `supported`, from `PARTIAL_FROM` 0.4 `partial`, below `unsupported`; a non-finite score, a failure or an exception is `not-judged/failed`. The call goes through `SupportAsk` to the JEV client's `ask`. | AT6 keeps `api.typesafe.ai` in the JEV client; the thresholds are a first setting until package 8 measures them. |
 | D320 | `src/ops/cli-extraction.ts`, `examples/runner/**`. | The CLI takes the two route names from the integration; the runner program is `src/extraction/external-main.ts`, and `examples/runner` holds the start script, a launchd job and the README. | The CLI route table is the only place that names a path (AT6); the runner is typed and tested in `src`, and ESLint reaches no plain script under `examples`. |
