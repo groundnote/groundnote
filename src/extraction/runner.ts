@@ -47,7 +47,7 @@ async function runWindows(
   const outputs: string[] = [];
   for (const prompt of prompts) {
     const left = maxTokens - usage.input_tokens - usage.output_tokens;
-    // The rest goes out empty: the server books what ran and ends the job as failed(token-limit).
+    // The rest goes out empty: the server books what ran and ends the job as failed(token-limit:<limit>).
     if (left <= 0) {
       outputs.push("");
       continue;

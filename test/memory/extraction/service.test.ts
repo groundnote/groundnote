@@ -138,8 +138,8 @@ describe("deliver", () => {
   it("ends a job above max_tokens_per_job as failed(token-limit)", async () => {
     const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 1000 } }));
     const job = await claimOne(w);
-    expect(await deliver(w, job, result())).toEqual({ ok: true, response: { outcome: { state: "failed", error: "token-limit" }, retry: null } });
-    expect(extractionStatus(w.db, "acme", w.settings, w.now.at)).toMatchObject({ failed: { "token-limit": 1 }, max_tokens_per_job: 1000 });
+    expect(await deliver(w, job, result())).toEqual({ ok: true, response: { outcome: { state: "failed", error: "token-limit:1000" }, retry: null } });
+    expect(extractionStatus(w.db, "acme", w.settings, w.now.at)).toMatchObject({ failed: { "token-limit:1000": 1 }, max_tokens_per_job: 1000 });
   });
 
   it("flags more than MAX_ENTRIES_PER_SOURCE entries and still proposes them for intake to count", async () => {
@@ -257,6 +257,14 @@ describe("acceptance §2", () => {
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: "jamie:m3", version: 1, extract: true });
     expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
     expect(w.db.prepare("SELECT state FROM extraction_job WHERE source_id = 'jamie:m3'").get()).toEqual({ state: "budget" });
+  });
+
+  it("books cost null for a lease delivered after extraction was switched off for a model without a price", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    Object.assign(w.settings.memory.extraction, { enabled: false, model: "beispiel-modell-1" });
+    await expect(deliver(w, job, result(), { input_tokens: 1000, output_tokens: 200, cost_usd: null })).resolves.toMatchObject({ ok: true });
+    expect(w.db.prepare("SELECT cost_usd FROM extraction_usage").get()).toEqual({ cost_usd: null });
   });
 
   it("books a configured price over the list price, and a reported cost as reported", async () => {

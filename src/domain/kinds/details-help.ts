@@ -12,7 +12,7 @@ type DetailedKind = Exclude<EntryKind, "rule" | "note">;
 const ENTITY = "an entity ref like entity/acme-e0001";
 
 /** The fields of each kind's proposed details and the value each takes. */
-const FIELDS: Readonly<Record<DetailedKind, Readonly<Record<string, string>>>> = {
+export const DETAILS_FIELDS: Readonly<Record<DetailedKind, Readonly<Record<string, string>>>> = {
   fact: {
     subject: ENTITY,
     key: "a trait key like headcount, or null (set together with value)",
@@ -75,7 +75,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 /** The refusal of `value` as details of `kind`, from the first issue of its parse. */
 export function detailsRefusal(kind: EntryKind, value: unknown, issue: z.core.$ZodIssue | undefined): string {
   if (kind === "rule" || kind === "note") return `details of a ${kind} must be null`;
-  const fields = FIELDS[kind];
+  const fields = DETAILS_FIELDS[kind];
   const head = `details of a ${kind}:`;
   const example = `Example: ${JSON.stringify(DETAILS_EXAMPLES[kind])}`;
   const names = Object.keys(fields).join(", ");

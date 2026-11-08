@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ENTRY_KINDS, PROPOSED_DETAILS } from "../../../src/contracts/kinds.js";
-import { DETAILS_EXAMPLES, parseProposedDetails } from "../../../src/domain/kinds/details.js";
+import { DETAILS_EXAMPLES, DETAILS_FIELDS, parseProposedDetails } from "../../../src/domain/kinds/details.js";
 
 /** Finding Q18 of practice test 3 (docs/practice-findings.md): a refusal of `details` names the field and shows an example. */
 
@@ -13,6 +13,10 @@ const message = (kind: (typeof ENTRY_KINDS)[number], details: unknown): string =
 describe("Q18: a refusal of details lets the agent correct itself", () => {
   it.each(ENTRY_KINDS)("the example of a %s is valid", (kind) => {
     expect(PROPOSED_DETAILS[kind].safeParse(DETAILS_EXAMPLES[kind]).success).toBe(true);
+  });
+
+  it.each(Object.keys(DETAILS_FIELDS) as (keyof typeof DETAILS_FIELDS)[])("the help of a %s names exactly the fields of its schema", (kind) => {
+    expect(Object.keys(DETAILS_FIELDS[kind]).sort()).toEqual(Object.keys(PROPOSED_DETAILS[kind].shape).sort());
   });
 
   it.each([

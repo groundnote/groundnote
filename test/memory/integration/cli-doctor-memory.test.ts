@@ -34,7 +34,7 @@ async function run(argv: string[], body: unknown): Promise<Result> {
   return result;
 }
 
-const STATUS = { scope: "acme", enabled: true, profile_hash: "a".repeat(64), states: { queued: 1 }, overdue: 2, over_volume: 0, failed: { "deliver-failed:TypeError": 1, "token-limit": 2 }, spent_usd_month: 0, cap_usd_month: 20, max_tokens_per_job: 400_000 };
+const STATUS = { scope: "acme", enabled: true, profile_hash: "a".repeat(64), states: { queued: 1 }, overdue: 2, over_volume: 0, failed: { "deliver-failed:TypeError": 1, "token-limit:400000": 2, "token-limit:100000": 13 }, spent_usd_month: 0, cap_usd_month: 20, max_tokens_per_job: 400_000 };
 const FP = "b".repeat(64);
 const TOKEN = "secret_verification_token_value";
 
@@ -94,7 +94,7 @@ describe("doctor lines of the memory phase", () => {
 
   it("skips every line without an answer of the ops socket, and is ok when all is quiet", () => {
     expect(checkMemory(facts({ asked: false })).every((x) => x.status === "skip")).toBe(true);
-    const quiet = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "lease-expired": 1, "profile-replaced": 3 } }] })));
+    const quiet = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "lease-expired": 1, "profile-replaced": 3, "token-limit:100000": 13, "token-limit": 1 } }] })));
     expect(quiet["extraction-overdue"]?.status).toBe("ok");
     expect(quiet["extraction-failed"]?.status).toBe("ok");
     expect(quiet["extraction-token-limit"]?.status).toBe("ok");

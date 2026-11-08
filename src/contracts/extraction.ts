@@ -19,6 +19,8 @@ export const MAX_CANDIDATES = 20;
 export const RETRY_DELAYS_S = [60, 600, 3600, 21_600, 86_400] as const;
 /** The error code of a job that a failure inside `deliver` ended, before `:` and the error's class. */
 export const DELIVER_FAILED = "deliver-failed";
+/** The error code of a job that reached `max_tokens_per_job`, before `:` and the limit then in force. */
+export const TOKEN_LIMIT = "token-limit";
 /** An invalid output gets this many more attempts, carrying the remedy of the check. */
 export const INVALID_OUTPUT_RETRIES = 1;
 /** A source version without a result after this long turns `doctor` red. */
@@ -263,7 +265,7 @@ export type ClaimedJob = z.infer<typeof ClaimedJob>;
 export const ClaimResponse = z.object({ jobs: z.array(ClaimedJob).max(10) }).strict();
 export type ClaimResponse = z.infer<typeof ClaimResponse>;
 
-/** Cost is null on a subscription: it then adds nothing to the monthly cap, the token limit still holds. */
+/** Cost is null on a subscription: the server then books the configured or the list price against the monthly cap (Q15). */
 export const Usage = z
   .object({
     input_tokens: z.number().int().min(0),

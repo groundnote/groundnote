@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DELIVER_FAILED } from "../../contracts/extraction.js";
+import { DELIVER_FAILED, TOKEN_LIMIT } from "../../contracts/extraction.js";
 import { ExtractionStatus } from "../../extraction/ops-schemas.js";
 import { qualityFinding } from "../../quality/status.js";
 import type { EvalStatusAnswer } from "../cli-eval.js";
@@ -63,15 +63,27 @@ function checkFailed(statuses: readonly ExtractionStatus[] | null): Finding {
   return ok("extraction-failed", "no job ended by a fault of the service");
 }
 
-/** Jobs that ran into `max_tokens_per_job` (practice test 3, Q14): their versions stay without entries. */
+/** The limit in a `token-limit:<limit>` code; undefined for any other code. */
+function tokenLimitOf(code: string): number | undefined {
+  const match = new RegExp(`^${TOKEN_LIMIT}:(\\d{1,9})$`, "u").exec(code);
+  return match === null ? undefined : Number(match[1]);
+}
+
+/**
+ * Jobs that ran into `max_tokens_per_job` (practice test 3, Q14), counted only while the limit in force is
+ * no higher than the one they ran into: such a source would end there again. Once the operator raises the
+ * limit the line turns ok, although those jobs stay failed.
+ */
 function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding {
   if (statuses === null) return skip("extraction-token-limit", NOT_ANSWERED);
   const ended = statuses.flatMap((s) => {
-    const n = s.failed["token-limit"] ?? 0;
+    const n = Object.entries(s.failed)
+      .filter(([code]) => (tokenLimitOf(code) ?? 0) >= s.max_tokens_per_job)
+      .reduce((sum, [, count]) => sum + count, 0);
     return n > 0 ? [`${s.scope}: ${String(n)} job(s) ended at max_tokens_per_job ${String(s.max_tokens_per_job)}`] : [];
   });
   if (ended.length > 0) {
-    return warn("extraction-token-limit", ended.join("; "), "raise memory.extraction.max_tokens_per_job above the largest source's need; the jobs ended so far stay failed");
+    return warn("extraction-token-limit", ended.join("; "), "raise memory.extraction.max_tokens_per_job above the largest source's need; the jobs ended so far stay failed, the line turns ok");
   }
   return ok("extraction-token-limit", "no job ended at the token limit");
 }

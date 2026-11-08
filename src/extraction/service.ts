@@ -1,5 +1,6 @@
 import {
   DELIVER_FAILED,
+  TOKEN_LIMIT,
   INVALID_OUTPUT_RETRIES,
   MAX_ENTRIES_HARD,
   MAX_ENTRIES_PER_SOURCE,
@@ -230,7 +231,9 @@ export class ExtractionService {
     recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings.zone, now);
     const version = this.readable(db, row);
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });
-    if (tokensUsed(db, jobId) >= this.deps.settings.memory.extraction.max_tokens_per_job) return this.ended(d, { state: "failed", error: "token-limit" });
+    const limit = this.deps.settings.memory.extraction.max_tokens_per_job;
+    // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
+    if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
     const profile = profileOf(this.deps.settings);
     const segments = segmentsOf(version);
     const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), request.windows.find((w) => w.index === frame.window_index)?.output));
@@ -263,14 +266,14 @@ export class ExtractionService {
   }
 
   /**
-   * A cost of null (the subscription runner) is booked at the list price, so the monthly cap holds for
-   * every runner (Q15); the config refuses an enabled extraction whose model has no price.
+   * A cost of null (the subscription runner) is booked at the configured or the list price, so the monthly
+   * cap holds for every runner (Q15). The config refuses an enabled extraction without a price; a lease
+   * delivered after an operator switched extraction off may still find none, and then books null.
    */
   private costed(usage: Usage): Usage {
     if (usage.cost_usd !== null) return usage;
     const price = priceOf(this.deps.settings.memory.extraction);
-    if (price === undefined) throw new Error("extraction has no price: the config check let it through");
-    return { ...usage, cost_usd: listCostUsd(usage, price) };
+    return price === undefined ? usage : { ...usage, cost_usd: listCostUsd(usage, price) };
   }
 
   private frameOf(scope: string, frame: ClaimFrame, segments: readonly NumberedSegment[], kinds: WindowFrame["kinds"]): WindowFrame {

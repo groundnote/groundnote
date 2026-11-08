@@ -3,7 +3,7 @@ import { DETAIL_ENTITY_FIELDS, DETAIL_TEXT_FIELDS, DETAILS, PROPOSED_DETAILS, ty
 import type { Db } from "../../db/connection.js";
 import { detailsRefusal } from "./details-help.js";
 
-export { DETAILS_EXAMPLES } from "./details-help.js";
+export { DETAILS_EXAMPLES, DETAILS_FIELDS } from "./details-help.js";
 
 /**
  * `details` of a kind (docs/memory.md §3): parsed in the proposed shape, stored with the owner fields

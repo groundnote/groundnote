@@ -307,6 +307,8 @@ describe("encoded-payload on Teams hostedContents placeholders (practice test 3,
     ["the placeholder of an image", teamsHosted(TEAMS_ID)],
     ["the placeholder of a full-size image in another region", teamsHosted(TEAMS_ID.replace("de-prod", "us-prod").replace("imgo", "imgpsh_fullsize_anim").replace("type=1", "type=2"))],
     ["the placeholder in a sentence", `Siehe Bild ${teamsHosted(TEAMS_ID)} von gestern.`],
+    ["the Graph form before /$value", `https://graph.microsoft.com/v1.0/chats/19:x@thread.v2/messages/1/hostedContents/${Buffer.from(TEAMS_ID).toString("base64")}/$value`],
+    ["the Graph form before /%24value without padding", `https://graph.microsoft.com/v1.0/chats/x/messages/1/hostedContents/${b64(TEAMS_ID)}/%24value`],
     ["the meeting thread with a plain @", `m365://chats/19:meeting_MzJmYzUxZjQtM2QxZi00ODFlLThmOGEtODYzZmUwMzE1MzY3@thread.v2/messages/1`],
   ])("ignores %s", (_name, text) => {
     expect(encoded(text)).toBeUndefined();
@@ -319,6 +321,7 @@ describe("encoded-payload on Teams hostedContents placeholders (practice test 3,
     ["two different objects in one id", teamsHosted(TEAMS_ID.replace("objects/0-wcde-d1-2ec4", "objects/0-wcde-d1-ffff"))],
     ["another host in the url", teamsHosted(TEAMS_ID.replace("asyncgw.teams.microsoft.com", "evil.example.org"))],
     ["a payload under the same path", teamsHosted(NEUTRAL.join(" "))],
+    ["a payload behind /$value", `https://graph.microsoft.com/v1.0/chats/x/messages/1/hostedContents/${b64(TEAMS_ID)}/$value${b64(NEUTRAL.join(" "))}`],
     ["a payload as the meeting id", teamsHosted(TEAMS_ID, b64(NEUTRAL.join(" ")))],
     ["a payload behind the meeting id", `m365://chats/19:meeting_MzJmYzUxZjQtM2QxZi00ODFlLThmOGEtODYzZmUwMzE1MzY3${b64(NEUTRAL.join(" "))}@thread.v2`],
   ])("still finds %s", (_name, text) => {

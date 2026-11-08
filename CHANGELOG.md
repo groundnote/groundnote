@@ -9,12 +9,12 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - `memory.extraction.max_tokens_per_job` defaults to 400 000 (was 100 000, which ended 13 of 22 meeting jobs in
-  practice test 3). `extraction status` names the limit, and `doctor` warns on the new line `extraction-token-limit`
-  while jobs of the current profile ended there.
+  practice test 3). A job at the limit ends as `failed(token-limit:<limit>)`; `extraction status` names the limit in
+  force, and `doctor` warns on the new line `extraction-token-limit` while jobs of the current profile ended at a
+  limit no lower than it.
 - A result with `cost_usd: null` (the subscription runner) is booked at `memory.extraction.price`, else at the list
   price of the model (`claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`), so the monthly cap holds for every
-  runner. Cached input counts at the full input price. An enabled extraction whose model has neither is refused at
-  start (`extraction-needs-price`): set `price`.
+  runner. All input, cached included, counts at the input price.
 - `encoded-payload` no longer fires on the two ids Teams encodes into a chat link, the meeting GUID and the
   `hostedContents` image id, each only in exactly that form.
 - A refusal of `details` (HTTP and `propose_rule`) names the missing or wrong field, the value it takes and a valid
@@ -64,6 +64,12 @@ All notable changes to this project are documented here. The format follows
 - Reranker usage that could not be written is written once more when the service stops.
 - Scope migration 0010: `source_reading` keeps the normalized forms of a source's current version for the quote
   check. It is derived, deleted with the source and not exported.
+
+### Breaking
+
+- An enabled extraction whose model has neither `memory.extraction.price` nor a list price (older Claude ids, a
+  `local` or `openai` model) is refused at start (`extraction-needs-price`). Set `price`; a local model that costs
+  nothing takes `{"input_usd_per_mtok": 0, "output_usd_per_mtok": 0}`.
 
 ## [0.1.0] - Unreleased
 

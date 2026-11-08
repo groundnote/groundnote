@@ -23,8 +23,8 @@ export function priceOf(extraction: { model?: string | undefined; price?: TokenP
 }
 
 /**
- * The list cost of a usage. Cached input counts at the full input price: the runner reports it inside
- * `input_tokens`, and for a hard cap booking too much is the safe side, as with stage c's estimate.
+ * The list cost of a usage, all input at the input price: the subscription runner reports cache reads and
+ * writes inside `input_tokens`, so reads are booked too high and writes too low (docs/memory/extraction.md).
  */
 export function listCostUsd(usage: { input_tokens: number; output_tokens: number }, price: TokenPrice): number {
   return (usage.input_tokens * price.input_usd_per_mtok + usage.output_tokens * price.output_usd_per_mtok) / 1_000_000;
