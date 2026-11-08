@@ -322,12 +322,13 @@ describe("§13.1 step 3a: adopted", () => {
     expect(r.checks(id).at(-1)).toEqual({ rule_version: 2, source_version: 2, outcome: "quote-found" });
   });
 
-  it("metadata alone runs step 3: a title that is sensitive for an external sender demotes", () => {
+  it("metadata alone runs step 3: a sensitive meeting title is read again, and alone no longer demotes (r12)", () => {
     const r = refresher(approval("autonomous"));
     const id = r.propose();
     expect(r.status(id)).toBe("confirmed");
-    expect(actions(r, jamieSource(meeting("Bob Gast"), [ANNA, BOB], "Rabatt auf Preise und Vertragskündigung"))).toEqual([{ ref: `rule/${id}@3`, action: "moved-to-review" }]);
-    expect(r.checks(id).at(-1)).toEqual({ rule_version: 3, source_version: 2, outcome: "quote-found" });
+    expect(actions(r, jamieSource(meeting("Bob Gast"), [ANNA, BOB], "Rabatt auf Preise und Vertragskündigung"))).toEqual([{ ref: `rule/${id}@2`, action: "none" }]);
+    expect(r.status(id)).toBe("confirmed");
+    expect(r.checks(id).at(-1)).toEqual({ rule_version: 2, source_version: 2, outcome: "quote-found" });
   });
 
   it("participants alone run step 3: a listed speaker dropped from the list demotes", () => {
@@ -377,7 +378,7 @@ describe("§13.1 step 3b: an open proposal", () => {
     ]);
     expect(r.versions(id).slice(-2)).toMatchObject([
       { version: 2, status: "proposed", reason: "source-refresh:speaker", speaker: ANNA.name },
-      { version: 3, status: "confirmed", changed_by: "policy@r11" },
+      { version: 3, status: "confirmed", changed_by: "policy@r12" },
     ]);
     expect(lastClassification(r, id)).toMatchObject({ version: 2, outcome: "auto", sender_basis: "sender-jamie-internal" });
     expect(r.db.prepare("SELECT version, new_version, origin, mode FROM decision WHERE rule_id = ?").all(id)).toEqual([{ version: 2, new_version: 3, origin: "auto", mode: "autonomous" }]);

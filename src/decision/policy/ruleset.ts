@@ -1,5 +1,5 @@
 /**
- * Ruleset `r11` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
+ * Ruleset `r12` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
  * the classification uses, the keyword normalizer and the version hash. A change to any table
  * changes `rulesetCanonicalJson()`; the hash test then fails until `RULESET` is bumped and
  * `RULESET_SHA256` updated. Imports only the folding tables of src/text/skeleton.ts, which it
@@ -13,10 +13,10 @@ export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, LOOKALIKE_SCRIPT_LE
 /** A letter the skeleton left outside ASCII: no Latin base, so the doubt `foreign-letter` (§5.1). */
 export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 
-export const RULESET = "r11";
+export const RULESET = "r12";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "73fa8a2151842efb2510c34b28fb4f5c9972acd31dbd217f22edf541962cae84";
+export const RULESET_SHA256 = "5cada3f0663ba4a00b45d63671706c876d4d8aec7ef6d6c9f9658fee17ccf90b";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -397,10 +397,14 @@ export const PD_PHONE_WORD = /(?:^|[^\p{L}])(?:tel|telefon\p{L}*|phone|mobil\p{L
 export const PD_PHONE_WORD_WINDOW = 24;
 /**
  * r10 (practice test 2, Q1): `external-sensitive` reads the source only around the quote: the segments it
- * touches plus this many on each side, or for a mail the lines it touches plus `mail_lines`.
+ * touches plus this many on each side, or for a mail the lines it touches plus `mail_lines`. r12 (practice
+ * test 3, Q1): the same for a meeting, whose two-minute window counted whole before, and around every place
+ * of a quote that stands more than once, or only in a mail's attachment.
  */
 export const EXTERNAL_NEAR_SEGMENTS = 1;
 export const EXTERNAL_NEAR_MAIL_LINES = 2;
+/** r12: the source kinds whose title and sender count beside the quote; a sensitive subject marks a forged mail. */
+export const EXTERNAL_NEAR_HEAD_KINDS: readonly string[] = ["mail"];
 
 export const PD_KEYWORDS = [
   "geburtsdatum", "geboren am", "date of birth", "krankmeldung", "krankheit", "krank", "diagnose",
@@ -583,7 +587,7 @@ export function rulesetCanonicalJson(): string {
     pd_email: { local_char: sourceOf(PD_EMAIL_LOCAL_CHAR), domain: sourceOf(PD_EMAIL_DOMAIN) },
     non_ascii_digit: sourceOf(NON_ASCII_DIGIT),
     pd_phone: { ...sourceOf(PD_PHONE), min_digits: PD_PHONE_MIN_DIGITS, date: sourceOf(PD_PHONE_DATE), word: sourceOf(PD_PHONE_WORD), word_window: PD_PHONE_WORD_WINDOW },
-    external_near: { segments: EXTERNAL_NEAR_SEGMENTS, mail_lines: EXTERNAL_NEAR_MAIL_LINES },
+    external_near: { segments: EXTERNAL_NEAR_SEGMENTS, mail_lines: EXTERNAL_NEAR_MAIL_LINES, head_kinds: EXTERNAL_NEAR_HEAD_KINDS },
     pd_keywords: PD_KEYWORDS,
     legal_keywords: LEGAL_KEYWORDS,
     price_keywords: PRICE_KEYWORDS,

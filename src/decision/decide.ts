@@ -54,6 +54,7 @@ export type DecisionErrorCode =
   | "not-found"
   | "version-outdated"
   | "already-decided"
+  | "proposed-again"
   | "redacted"
   | "predecessor-not-confirmed"
   | "reference-unknown";
@@ -326,6 +327,13 @@ export function decide(db: Db, ruleId: string, request: DecisionRequest, context
   })();
 }
 
+/** The proposal that took the key of this expired one over (D393); the decision goes to that one. */
+function replacedBy(db: Db, ruleId: string): { id: string; version: number } | undefined {
+  return db
+    .prepare("SELECT x.by_rule_id AS id, c.version FROM proposal_replaced x JOIN current_version c ON c.rule_id = x.by_rule_id WHERE x.rule_id = ?")
+    .get(ruleId) as { id: string; version: number } | undefined;
+}
+
 function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: DecideContext): DecideResult {
   return db.transaction((): DecideResult => {
     const row = current(db, ruleId);
@@ -333,6 +341,8 @@ function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: D
     if (tombstoneOf(db, ruleRef(ruleId)) !== undefined) return { ok: false, error: { status: 409, code: "redacted" } };
     if (row.status === "rejected" || row.status === "superseded") return conflict("already-decided", row);
     if (request.version !== row.version) return conflict("version-outdated", row);
+    const successor = replacedBy(db, ruleId);
+    if (successor !== undefined) return { ok: false, error: { status: 409, code: "proposed-again", current: ruleRef(successor.id, successor.version) } };
     switch (request.decision) {
       case "confirm":
         if (row.status === "confirmed") return conflict("already-decided", row);

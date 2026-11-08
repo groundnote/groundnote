@@ -13,8 +13,9 @@ const OpenProposalsInput = z.object({ scope: ScopeName }).strict();
 
 export const OPEN_PROPOSALS_DESCRIPTION =
   "List the proposals of a scope that wait for a decision. Only a person decides, on the page behind " +
-  "each approval_url; name that link when asked to confirm. A long queue lists its most recently created proposals; " +
-  "`total` counts all, and `truncated.omitted` the older ones left out: find one of those with " +
+  "each approval_url; name that link when asked to confirm. The queue comes in order of value: commitments with a " +
+  "due date first, then contradictions, rules, facts and questions, notes. A long queue lists its most valuable proposals; " +
+  "`total` counts all, and `truncated.omitted` the ones left out: find one of those with " +
   "`search_rules` and `include_proposals: true`.";
 
 interface OpenProposalsAnswer extends Record<string, unknown> {
@@ -25,14 +26,14 @@ interface OpenProposalsAnswer extends Record<string, unknown> {
 }
 
 /**
- * The answer within `MCP_ANSWER_MAX_CHARS` (practice test P2): the most recently created proposals that fit, in
- * queue order, so an agent finds what it just filed; the older ones are counted, not sent.
+ * The answer within `MCP_ANSWER_MAX_CHARS` (practice test P2): the head of the queue in its order by value (D395)
+ * that fits, so an agent sees what a person should decide first; the rest is counted, not sent.
  */
 function fittedProposals(scope: string, all: readonly ProposalSummary[], size: (value: OpenProposalsAnswer) => number, maxChars: number = MCP_ANSWER_MAX_CHARS): OpenProposalsAnswer | null {
   const render = (keep: number): OpenProposalsAnswer => ({
     scope,
     total: all.length,
-    proposals: all.slice(all.length - keep),
+    proposals: all.slice(0, keep),
     truncated: keep === all.length ? null : { omitted: all.length - keep },
   });
   const fitted = largestFitting(0, all.length, render, (value) => size(value) <= maxChars);

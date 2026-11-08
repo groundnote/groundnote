@@ -11,7 +11,7 @@ import { checkOpsSocket } from "../cli-ops-client.js";
 import { FeedersStatus, NotionVerification, OpsStatus, type Finding } from "../schemas.js";
 import type { z } from "zod";
 import { detectAtRest } from "./at-rest.js";
-import { checkInternalParticipants } from "./approval-checks.js";
+import { checkInternalParticipants, checkProposalExpiry } from "./approval-checks.js";
 import { checkFeeders } from "./feeder-checks.js";
 import {
   checkAtRest,
@@ -463,6 +463,7 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
     ...(await redactionFindings(io, host, dataDir, config, ops.status)),
     ...checkFeeders({ configured, missingSecrets, trustedProxy: config?.limits.trusted_proxy ?? false, status: feederStatus, now: io.now }),
     host ? checkInternalParticipants(config) : skip("approval-participants", NO_HOST),
+    host ? checkProposalExpiry(ops.status) : skip("approval-expiry", NO_HOST),
     ...checkMemory(await memoryFacts(io, ops.status, feederStatus)),
   ];
 }

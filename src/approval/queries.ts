@@ -7,6 +7,7 @@ import { parseRuleRef, ruleRef } from "../domain/ids.js";
 import { WINDOW_S } from "../domain/provenance.js";
 import { chatContext } from "../domain/quote-check.js";
 import { RULE_NOT_REDACTED } from "../domain/redacted.js";
+import { VALUE_ORDER } from "../domain/value-order.js";
 import type { Relation } from "../domain/schemas.js";
 import { duplicateHeads } from "../search/duplicates.js";
 import { classificationOf, sourceChecksOf, type ClassificationView, type SourceCheckView } from "./policy-queries.js";
@@ -106,12 +107,14 @@ export interface RulePage {
   /** docs/feeders.md §16.2: the `rule_source_check` history, oldest first. */
   sourceChecks: SourceCheckView[];
   decisions: DecisionView[];
-  /** The oldest other open proposal of the scope, for "Next open proposal". */
+  /** The first other open proposal of the scope in the order by value (D395), for "Next open proposal". */
   nextProposal: string | null;
   /** Who filed version 1: the reason written then (`proposed via <channel>`) and the grant id. */
   proposedBy: { reason: string; grant: string };
   /** docs/approval-modes.md §10: every column of its classification; `null` before migration 0004. */
   classification: ClassificationView | null;
+  /** When the current version expired untouched (D393), `null` while it is open or decided. */
+  expiredAt: string | null;
 }
 
 function view(row: VersionRow): VersionView {
@@ -223,11 +226,25 @@ function firstVersion(db: Db, id: string): { reason: string; grant: string } {
 function nextProposal(db: Db, id: string): string | null {
   const next = db
     .prepare(
-      `SELECT r.id FROM rule r JOIN current_version c ON c.rule_id = r.id
-       WHERE c.status = 'proposed' AND r.id <> ? AND ${RULE_NOT_REDACTED} ORDER BY r.seq LIMIT 1`,
+      `SELECT r.id FROM rule r JOIN open_proposal c ON c.rule_id = r.id
+       WHERE r.id <> ? AND ${RULE_NOT_REDACTED} ORDER BY ${VALUE_ORDER} LIMIT 1`,
     )
     .get(id) as { id: string } | undefined;
   return next?.id ?? null;
+}
+
+/**
+ * The newest decision on `id` if it confirmed or rejected the rule, for the notice after "Confirm, next" and
+ * "Reject, next" (D394); `null` for an unknown, redacted or undecided rule, so the notice rests on stored state.
+ */
+export function decidedKind(db: Db, id: string): "confirm" | "reject" | null {
+  const row = db
+    .prepare(
+      `SELECT d.kind FROM decision d JOIN rule r ON r.id = d.rule_id
+       WHERE d.rule_id = ? AND ${RULE_NOT_REDACTED} ORDER BY d.id DESC LIMIT 1`,
+    )
+    .get(id) as { kind: string } | undefined;
+  return row?.kind === "confirm" || row?.kind === "reject" ? row.kind : null;
 }
 
 /** Everything `GET /approval/rules/:id` shows; `undefined` for an unknown rule. */
@@ -276,6 +293,7 @@ export function rulePage(db: Db, scope: string, id: string, settings: SearchSett
       };
     }),
     nextProposal: nextProposal(db, id),
+    expiredAt: (db.prepare("SELECT expired_at FROM expired_proposal WHERE rule_id = ? AND version = ?").pluck().get(id, row.version) as string | undefined) ?? null,
     proposedBy: firstVersion(db, id),
     versions: versions.map((v) => ({ version: v.version, status: v.status, statement: v.statement, reason: v.reason, changedAt: v.changed_at })),
     sourceChecks: sourceChecksOf(db, id),
@@ -306,12 +324,12 @@ export interface OpenProposal {
   proposedBy: { reason: string; grant: string };
 }
 
-/** Open proposals of one scope, oldest first. */
+/** Open proposals of one scope, in the order by value (D395). */
 export function openProposals(db: Db): OpenProposal[] {
   const rows = db
     .prepare(
-      `SELECT ${VERSION_COLUMNS}, c.reason, c.changed_by FROM rule r JOIN current_version c ON c.rule_id = r.id
-       WHERE c.status = 'proposed' AND ${RULE_NOT_REDACTED} ORDER BY r.seq`,
+      `SELECT ${VERSION_COLUMNS}, c.reason, c.changed_by FROM rule r JOIN open_proposal c ON c.rule_id = r.id
+       WHERE ${RULE_NOT_REDACTED} ORDER BY ${VALUE_ORDER}`,
     )
     .all() as (VersionRow & { reason: string; changed_by: string })[];
   return rows.map((row) => ({

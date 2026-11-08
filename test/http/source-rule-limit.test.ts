@@ -73,6 +73,19 @@ describe("the limit of open proposals per source", () => {
     expect(stored).toEqual({ n: MAX_OPEN_PROPOSALS_PER_SOURCE });
   });
 
+  it("counts expired proposals too, so expiry does not lift the limit (threat model)", async () => {
+    const f = await app();
+    store(f, MAIL, "service:0");
+    const db = f.stores.scopes.open("acme");
+    const expire = db.prepare("INSERT INTO proposal_expiry (rule_id, version, expired_at, ttl_days) VALUES (?, 1, ?, 14)");
+    for (const id of fill(f, MAX_OPEN_PROPOSALS_PER_SOURCE)) expire.run(id, NOW.toISOString());
+    expect(db.prepare("SELECT count(*) FROM open_proposal").pluck().get()).toBe(0);
+    const { token } = serviceBearer(f);
+    const refused = await postProposal(f, token, mailBody());
+    expect(refused.status).toBe(422);
+    expect(await body(refused)).toMatchObject({ error: "source-rule-limit" });
+  });
+
   it("answers the same for a right and a wrong quote", async () => {
     const f = await app();
     store(f, MAIL, "service:0");

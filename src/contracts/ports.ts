@@ -190,6 +190,8 @@ export interface EntryFilter {
   from?: string;
   to?: string;
   includeProposed: boolean;
+  /** With `includeProposed`: only proposals still in the queues (`open_proposal`), not the expired ones (D393). */
+  openProposalsOnly?: boolean;
   limit: number;
 }
 

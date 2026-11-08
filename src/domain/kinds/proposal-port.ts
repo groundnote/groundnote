@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { quoteSupportEffect } from "../../contracts/extraction.js";
 import type { EntryKind, EntryRef } from "../../contracts/kinds.js";
 import type { EntryProposal, ProposalPort, ProposalResult, QualityGatePort, QuoteSupportPort, SupportWindow } from "../../contracts/ports.js";
@@ -9,7 +8,7 @@ import { fileScreened, insertClassification, intake, resolveWithLimit, screenPro
 import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../../config/approval.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
-import { normalizeQuote } from "../quote-check.js";
+import { quoteKey } from "../quote-check.js";
 import { proposedOf } from "./details.js";
 import { readStoredReading } from "./reading.js";
 import { supportWindow, type WindowQuery } from "./support-window.js";
@@ -41,10 +40,6 @@ type SourceKind = (typeof SOURCE_KINDS)[number];
 function sourceKindOf(id: string): SourceKind | null {
   const prefix = id.slice(0, id.indexOf(":"));
   return (SOURCE_KINDS as readonly string[]).includes(prefix) ? (prefix as SourceKind) : null;
-}
-
-function quoteKey(quote: string): string {
-  return createHash("sha256").update(normalizeQuote(quote), "utf8").digest("hex");
 }
 
 function inputOf(proposal: EntryProposal): ProposalInput | null {
@@ -158,6 +153,11 @@ export function intakeForSurface(db: Db, input: ProposalInput, context: IntakeCo
   return result;
 }
 
+/** The current version of `ruleId` is an expired proposal (`expired_proposal`, migration 0030). */
+function isExpired(db: Db, ruleId: string): boolean {
+  return db.prepare("SELECT 1 FROM expired_proposal WHERE rule_id = ?").get(ruleId) !== undefined;
+}
+
 export class KindsProposalPort implements ProposalPort {
   constructor(private readonly deps: KindsProposalDeps) {}
 
@@ -179,14 +179,23 @@ export class KindsProposalPort implements ProposalPort {
       const screened = screenProposal(db, input, context);
       if (!screened.ok) return refusedOf(screened);
       const known = db.prepare("SELECT rule_id FROM proposal_key WHERE source_id = ? AND quote_sha256 = ? AND kind = ?").pluck().get(...key) as string | undefined;
-      if (known !== undefined) {
+      // An expired proposal (D393) no longer answers for its quote: the new one takes the key over.
+      if (known !== undefined && !isExpired(db, known)) {
         const version = db.prepare("SELECT max(version) FROM rule_version WHERE rule_id = ?").pluck().get(known) as number;
         return { outcome: "duplicate", ref: ruleRef(known, version) };
       }
-      const result = fileScreened(db, screened.request, context);
+      // Taking over the key of an expired proposal is the one filing the source limit lets past (D393).
+      const result = fileScreened(db, screened.request, known === undefined ? context : { ...context, takesOverExpired: known });
       if (!result.ok) return refusedOf(result);
       const ruleId = result.created.ref.replace(/^rule\//, "").replace(/@\d+$/, "");
-      db.prepare("INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?)").run(...key, ruleId);
+      db.prepare(
+        "INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?) ON CONFLICT (source_id, quote_sha256, kind) DO UPDATE SET rule_id = excluded.rule_id",
+      ).run(...key, ruleId);
+      // The expired one is replaced, not only outranked: it counts, refreshes and decides no more (D393).
+      if (known !== undefined) {
+        const version = db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(known) as number;
+        db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, replaced_at) VALUES (?, ?, ?, ?)").run(known, version, ruleId, context.now.toISOString());
+      }
       if (hold) {
         const canRead = proposal.origin.by === "extraction" || proposal.origin.can_read;
         db.prepare("INSERT INTO proposal_wait (rule_id, can_read, since) VALUES (?, ?, ?)").run(ruleId, canRead ? 1 : 0, context.now.toISOString());

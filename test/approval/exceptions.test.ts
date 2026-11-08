@@ -68,6 +68,9 @@ const logged = (db: Db, operation: string) =>
   db.prepare("SELECT outcome FROM search_log WHERE operation = ?").all(operation) as { outcome: number }[];
 
 /** A neutral proposal on its own topic, so that it neither overlaps nor duplicates the others. */
+/** The link of a held rule on the exceptions page, which carries its group (D394). */
+const heldHref = (id: string, exception: string): string => `/approval/rules/${id}?group=${encodeURIComponent(`exception:${exception}`)}"`;
+
 const neutral = (statement: string, topic: string): Record<string, unknown> => ({
   statement,
   keywords: [topic],
@@ -77,7 +80,7 @@ const neutral = (statement: string, topic: string): Record<string, unknown> => (
 const MANUAL = { kind: "manual", quote: "Paletten zählen wir jeden Montag.", link: null };
 
 describe("GET /approval/exceptions", () => {
-  it("lists mandatory exceptions in the order payment, external-sensitive, injection, contradiction, unchecked-quote", async () => {
+  it("groups mandatory exceptions by their stored first exception, the groups in the order payment, external-sensitive, injection, contradiction, unchecked-quote", async () => {
     const s = await setup();
     const adopted = await s.propose();
     expect(adopted.adoption).toBe("auto");
@@ -87,6 +90,8 @@ describe("GET /approval/exceptions", () => {
       ["contradiction", { statement: "Ask for the delivery time and the colour before ordering black hooks.", supersedes: adopted.id }],
       ["external-sensitive", neutral("Questions about hooks go to jane.doe@example.com from now on.", "kontakt")],
       ["payment", neutral("Zahlbar auf DE89 3704 0044 0532 0130 00 ab Mai.", "zahlung")],
+      // contradiction and external-sensitive: its stored basis is exception:contradiction, so it stands in that group (D392).
+      ["both", { statement: "Ask jane.doe@example.com for the delivery time before ordering black hooks.", supersedes: adopted.id }],
     ] as const;
     const ids = new Map<string, string>();
     for (const [name, overrides] of filed) {
@@ -96,11 +101,19 @@ describe("GET /approval/exceptions", () => {
     }
     const page = await s.page("/approval/exceptions?scope=acme");
     const mandatory = page.slice(page.indexOf('id="mandatory"'), page.indexOf('id="secrets"'));
-    const positions = ["payment", "external-sensitive", "injection", "contradiction", "unchecked-quote"].map((name) =>
-      mandatory.indexOf(`/approval/rules/${ids.get(name) ?? ""}"`),
-    );
+    const order = ["payment", "external-sensitive", "injection", "contradiction", "unchecked-quote"];
+    const positions = order.map((name) => mandatory.indexOf(`<div class="group" id="exception-${name}">`));
     expect(positions.every((p) => p >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    const groupOf = (name: string): string => {
+      const at = order.indexOf(name);
+      return mandatory.slice(positions[at], at + 1 < positions.length ? positions[at + 1] : undefined);
+    };
+    for (const name of order) expect(groupOf(name), name).toContain(heldHref(ids.get(name) ?? "", name));
+    const both = `/approval/rules/${ids.get("both") ?? ""}?`;
+    expect(groupOf("contradiction")).toContain(both);
+    expect(groupOf("external-sensitive")).not.toContain(both);
+    expect(mandatory).toMatch(/<h3 id="exception-payment-title">Payment details <span class="meta">1<\/span><\/h3>/);
     // Injection: signal ids and fields, never the matched text beyond the escaped statement itself.
     expect(mandatory).toContain("<code>override-instructions</code> in <code>statement</code>");
     // Contradiction: the replaced rule side by side with the proposal.
@@ -111,6 +124,104 @@ describe("GET /approval/exceptions", () => {
     expect(mandatory).toMatch(/<dt>Sender<\/dt><dd>external \(<code>[a-z-]+<\/code>\)<\/dd>/);
     expect(mandatory).toContain("personal-data");
     expect(logged(s.db, "list_exceptions")).toEqual([{ outcome: 200 }]);
+  });
+
+  it("groups the mandatory exceptions by their first exception with one reject form each, without commitments that have a due date", async () => {
+    const s = await setup();
+    const manual = (quote: string) => ({ kind: "manual", quote, link: null });
+    const agent = s.f.person("agent@example.org", ["acme"], ["read", "propose"]);
+    const graph = GraphConfig.parse({ entity_types: [...DEFAULT_ENTITY_TYPES] });
+    const deps: GraphWriteDeps = { db: s.db, scope: "acme", allowedScopes: new Set(["acme"]), graph, zone: "Europe/Berlin", publicUrl: PUBLIC_URL, now: NOW, actor: { grantId: agent.id, channel: "mcp", canRead: true } };
+    const debtor = `entity/${createEntity(deps, { type: "department", name: "Einkauf", parent_id: null }).entity.id}`;
+    const a = await s.propose({ ...neutral("Pallets are counted every Monday morning.", "paletten"), source: MANUAL });
+    const b = await s.propose({ ...neutral("Crates are stacked four high at most.", "kisten"), source: manual("Kisten stapeln wir höchstens vier hoch.") });
+    const due = await s.propose({
+      ...neutral("Bernd sends the price list by Friday.", "preisliste"),
+      source: manual("Bernd schickt die Preisliste bis Freitag."),
+      kind: "commitment",
+      details: { debtor, creditor: null, due: "2026-11-20", due_basis: "stated" },
+    });
+    const open = await s.propose({
+      ...neutral("Bernd sends the price list some time.", "preisliste-offen"),
+      source: manual("Bernd schickt irgendwann die Preisliste."),
+      kind: "commitment",
+      details: { debtor, creditor: null, due: "none", due_basis: "stated" },
+    });
+    const pay = await s.propose(neutral("Zahlbar auf DE89 3704 0044 0532 0130 00 ab Mai.", "zahlung"));
+    for (const p of [a, b, due, open, pay]) expect(p.adoption).toBe("review");
+    const page = await s.page("/approval/exceptions?scope=acme");
+    const mandatory = page.slice(page.indexOf('id="mandatory"'), page.indexOf('id="secrets"'));
+    const group = mandatory.slice(mandatory.indexOf('<div class="group" id="exception-unchecked-quote">'));
+    for (const p of [a, b, due, open]) expect(group).toContain(heldHref(p.id, "unchecked-quote"));
+    const form = group.slice(group.indexOf('<form class="bulk"'), group.indexOf("</form>"));
+    expect(form).toContain('<form class="bulk" method="post" action="/v1/rules/bulk-decision">');
+    expect(form).toContain('<input type="hidden" name="decision" value="reject">');
+    expect(form).toContain('<input type="hidden" name="hold" value="exception:unchecked-quote">');
+    expect(form).toContain(`<input type="hidden" name="csrf" value="${s.csrf}">`);
+    for (const p of [a, b, open]) expect(form).toContain(`<input type="hidden" name="rule" value="${p.id}@1">`);
+    expect(form).not.toContain(due.id);
+    expect(form).toMatch(/<textarea id="reason-unchecked-quote" name="reason" maxlength="200" required><\/textarea>/);
+    expect(form).toContain("Reject 3, 1 commitment with a due date stays</button>");
+    const payment = mandatory.slice(mandatory.indexOf('<div class="group" id="exception-payment">'), mandatory.indexOf('<div class="group" id="exception-unchecked-quote">'));
+    expect(payment).toContain(`<input type="hidden" name="rule" value="${pay.id}@1">`);
+    expect(payment).toContain("Reject this one</button>");
+    expect(payment).toContain("can be a real new bank account");
+  });
+
+  it("the exceptions page links each held rule with its group, so confirm, next is reachable", async () => {
+    const s = await setup({ mode: "manual" });
+    const held = await s.propose({ ...neutral("Pallets are counted every Monday morning.", "paletten"), source: { kind: "manual", quote: "Paletten zählen wir jeden Montag.", link: null } });
+    const other = await s.propose(neutral("Store black hooks in the dry hall only.", "lager"));
+    const page = await s.page("/approval/exceptions?scope=acme");
+    const mandatory = page.slice(page.indexOf('id="mandatory"'), page.indexOf('id="secrets"'));
+    const href = `/approval/rules/${held.id}?group=exception%3Aunchecked-quote`;
+    expect(mandatory).toContain(`<a href="${href}">`);
+    expect(page.slice(page.indexOf('id="others"'))).toContain(`<a href="/approval/rules/${other.id}">`);
+    const rule = await s.page(href);
+    expect(rule).toContain('<button type="submit" name="next" value="exception:unchecked-quote">Confirm, next</button>');
+    expect(rule).toContain('<button class="danger" type="submit" name="next" value="exception:unchecked-quote">Reject, next</button>');
+  });
+
+  it("orders within a group: commitments with a due date (soonest first), contradictions, rules, notes", async () => {
+    const s = await setup();
+    const adopted = await s.propose();
+    expect(adopted.adoption).toBe("auto");
+    const agent = s.f.person("agent@example.org", ["acme"], ["read", "propose"]);
+    const graph = GraphConfig.parse({ entity_types: [...DEFAULT_ENTITY_TYPES] });
+    const deps: GraphWriteDeps = { db: s.db, scope: "acme", allowedScopes: new Set(["acme"]), graph, zone: "Europe/Berlin", publicUrl: PUBLIC_URL, now: NOW, actor: { grantId: agent.id, channel: "mcp", canRead: true } };
+    const debtor = `entity/${createEntity(deps, { type: "department", name: "Buchhaltung", parent_id: null }).entity.id}`;
+    const commitment = (due: string) => ({ kind: "commitment", details: { debtor, creditor: null, due, due_basis: "stated" } });
+    // Filed in reverse of the expected order, so the order of filing (r.seq) cannot pass the test by itself.
+    const filed = [
+      ["note", { ...neutral("Zahlungen an DE89 3704 0044 0532 0130 00 laufen über die Hausbank.", "hausbank"), kind: "note" }],
+      ["rule", neutral("Zahlbar auf DE12 5001 0517 0648 4898 90 nur nach Freigabe.", "freigabe")],
+      ["contradiction", { statement: "Zahlbar auf DE44 5001 0517 5407 3249 31, vorher die Lieferzeit der Haken erfragen.", supersedes: adopted.id }],
+      ["due-later", { ...neutral("Einkauf überweist bis Dezember auf DE02 1203 0000 0000 2020 51.", "dezember"), ...commitment("2026-12-15") }],
+      ["due-soon", { ...neutral("Einkauf überweist bis Mitte November auf DE02 1001 0010 0006 8201 01.", "november"), ...commitment("2026-11-16") }],
+    ] as const;
+    const ids = new Map<string, string>();
+    for (const [name, overrides] of filed) {
+      const created = await s.propose(overrides);
+      expect(created.adoption, name).toBe("review");
+      ids.set(name, created.id);
+    }
+    const page = await s.page("/approval/exceptions?scope=acme");
+    const mandatory = page.slice(page.indexOf('id="mandatory"'), page.indexOf('id="secrets"'));
+    const payment = mandatory.slice(mandatory.indexOf('<div class="group" id="exception-payment">'));
+    const expected = ["due-soon", "due-later", "contradiction", "rule", "note"];
+    const positions = expected.map((name) => payment.indexOf(`<a href="${heldHref(ids.get(name) ?? "", "payment")}`));
+    expect(positions.every((p) => p >= 0), positions.join()).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    // A contradiction is `supersedes` or the exception (D395): without the exception it keeps its place.
+    s.db.exec("DROP TRIGGER classification_no_update");
+    s.db
+      .prepare("UPDATE classification SET exceptions = (SELECT json_group_array(value) FROM json_each(exceptions) WHERE value <> 'contradiction') WHERE rule_id = ?")
+      .run(ids.get("contradiction"));
+    const again = await s.page("/approval/exceptions?scope=acme");
+    const regrouped = again.slice(again.indexOf('<div class="group" id="exception-payment">'));
+    const moved = expected.map((name) => regrouped.indexOf(`<a href="${heldHref(ids.get(name) ?? "", "payment")}`));
+    expect(moved.every((p) => p >= 0), moved.join()).toBe(true);
+    expect([...moved].sort((a, b) => a - b)).toEqual(moved);
   });
 
   it("lists the other open proposals with their reasons, and shows the banner once the daily limit is reached", async () => {
@@ -220,7 +331,7 @@ describe("GET /approval/auto", () => {
     expect(order.every((p) => p >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(page).toContain('data-state="auto"');
-    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r11</code>");
+    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r12</code>");
     expect(page).toContain(`<form method="post" action="/v1/rules/${first.id}/decision"><input type="hidden" name="decision" value="revoke"><input type="hidden" name="version" value="2"><input type="hidden" name="csrf" value="${s.csrf}">`);
     expect(page).toContain(`name="valid_until" value="2026-11-05"`);
     expect(page).toContain("since <time datetime=\"2026-10-29\">");
@@ -332,10 +443,10 @@ describe("mode, counts and classification on the existing pages", () => {
     const adopted = await s.propose();
     const page = await s.page(`/approval/rules/${adopted.id}`);
     const classification = page.slice(page.indexOf('id="classification"'), page.indexOf('id="history"'));
-    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r11</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
+    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r12</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
       expect(classification).toContain(fact);
     }
-    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r11<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
+    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r12<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
   });
 
   it("shows a service token's retract in the rule's audit: a new superseded version and a decision by that grant (§16 decision 6)", async () => {

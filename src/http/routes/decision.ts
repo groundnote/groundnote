@@ -1,8 +1,10 @@
 import type { Context } from "hono";
 import { csrfPasses } from "../../auth/csrf.js";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
-import { BULK_DECISION_PATH, BulkDecisionRequest, bulkConfirm, type BulkDecisionError } from "../../decision/bulk.js";
+import type { MandatoryException } from "../../config/approval.js";
+import { BULK_DECISION_PATH, bulkDecide, parseBulk, rejectableException, type BulkDecisionError } from "../../decision/bulk.js";
 import { decide, parseDecision, referencedRuleIds } from "../../decision/decide.js";
+import { groupQueue, nextOfGroup } from "../../decision/group-queue.js";
 import { RULE_ID, ruleRef, scopeOfRuleId } from "../../domain/ids.js";
 import { unknownRelationKind } from "../../domain/relation-kinds.js";
 import { NO_SUPERSEDES } from "../../domain/schemas.js";
@@ -11,6 +13,8 @@ import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { ApiError, readForm, readJson, type ErrorExtra } from "../errors.js";
 
 const CSRF_FIELD = "csrf";
+/** "Confirm, next" and "Reject, next" (D394): the exception group to go on in, a form field only. */
+const NEXT_FIELD = "next";
 const CHANGE_PREFIX = "change.";
 const LIST_FIELDS: ReadonlySet<string> = new Set(["keywords"]);
 
@@ -18,6 +22,10 @@ interface DecisionBody {
   body: unknown;
   csrf: string | undefined;
   form: boolean;
+}
+
+interface RuleDecisionBody extends DecisionBody {
+  next: MandatoryException | null;
 }
 
 type FormValue = string | File | (string | File)[];
@@ -33,16 +41,21 @@ function formText(name: string, value: FormValue): string[] {
 /**
  * Form fields → the JSON shape of `DecisionRequest`: `version` as a number, `change.<field>` nested,
  * `change.keywords` comma-separated (section 10) in one or more values, empty values left out
- * (HTML forms send them).
+ * (HTML forms send them). `csrf` and `next` (D394) are taken out like this; `next` is never part of the request.
  */
-export function formToDecision(fields: Readonly<Record<string, FormValue>>): { body: Record<string, unknown>; csrf: string | undefined } {
+export function formToDecision(fields: Readonly<Record<string, FormValue>>): { body: Record<string, unknown>; csrf: string | undefined; next?: string } {
   const body: Record<string, unknown> = {};
   const change: Record<string, unknown> = {};
   let csrf: string | undefined;
+  let next: string | undefined;
   for (const [name, value] of Object.entries(fields)) {
     const texts = formText(name, value);
     if (name === CSRF_FIELD) {
       csrf = texts.length === 1 ? texts[0] : undefined;
+      continue;
+    }
+    if (name === NEXT_FIELD) {
+      next = texts.length === 1 ? texts[0] : undefined;
       continue;
     }
     const field = name.startsWith(CHANGE_PREFIX) ? name.slice(CHANGE_PREFIX.length) : name;
@@ -61,20 +74,25 @@ export function formToDecision(fields: Readonly<Record<string, FormValue>>): { b
     target[field] = field === "version" && typeof single === "string" && /^\d+$/.test(single) ? Number(single) : single;
   }
   if (Object.keys(change).length > 0) body.change = change;
-  return { body, csrf };
+  return next === undefined ? { body, csrf } : { body, csrf, next };
 }
 
-async function readDecisionBody(c: Context<AppEnv>): Promise<DecisionBody> {
+/** A `next` that is not a group of the exceptions page is ignored: the form then lands on the decided rule as before. */
+async function readDecisionBody(c: Context<AppEnv>): Promise<RuleDecisionBody> {
   const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
-  if (type === "application/json") return { body: await readJson(c), csrf: c.req.header(CSRF_FIELD), form: false };
+  if (type === "application/json") return { body: await readJson(c), csrf: c.req.header(CSRF_FIELD), form: false, next: null };
   if (type === "application/x-www-form-urlencoded" || type === "multipart/form-data") {
-    const { body, csrf } = formToDecision(await readForm(c, { all: true }));
-    return { body, csrf: csrf ?? c.req.header(CSRF_FIELD), form: true };
+    const { body, csrf, next } = formToDecision(await readForm(c, { all: true }));
+    return { body, csrf: csrf ?? c.req.header(CSRF_FIELD), form: true, next: next === undefined ? null : rejectableException(next) };
   }
   throw new ApiError(400, "validation-failed", { message: "body must be JSON or a form" });
 }
 
-/** Form fields of the bulk form (`scope`, `hold`, `rule` once per rule, `csrf`) → the JSON shape of `BulkDecisionRequest`. */
+/**
+ * Form fields of the bulk forms (`decision` and `reason` on a reject form, `scope`, `hold`, `rule` once
+ * per rule, `csrf`) → the JSON shape of `BulkDecisionRequest`. A field sent more than once stays a list,
+ * so the schema refuses it.
+ */
 async function readBulkBody(c: Context<AppEnv>): Promise<DecisionBody> {
   const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
   if (type === "application/json") return { body: await readJson(c), csrf: c.req.header(CSRF_FIELD), form: false };
@@ -84,8 +102,17 @@ async function readBulkBody(c: Context<AppEnv>): Promise<DecisionBody> {
     const texts = name in fields ? formText(name, fields[name] as FormValue) : [];
     return texts.length === 1 ? texts[0] : undefined;
   };
+  const optional = (name: string): Record<string, string | string[]> => {
+    if (!(name in fields)) return {};
+    const texts = formText(name, fields[name] as FormValue);
+    return { [name]: texts.length === 1 ? (texts[0] ?? "") : texts };
+  };
   const rules = "rule" in fields ? formText("rule", fields.rule) : [];
-  return { body: { scope: one("scope"), hold: one("hold"), rules }, csrf: one(CSRF_FIELD) ?? c.req.header(CSRF_FIELD), form: true };
+  return {
+    body: { ...optional("decision"), scope: one("scope"), hold: one("hold"), ...optional("reason"), rules },
+    csrf: one(CSRF_FIELD) ?? c.req.header(CSRF_FIELD),
+    form: true,
+  };
 }
 
 function apiError(error: BulkDecisionError): ApiError {
@@ -114,15 +141,15 @@ export function registerDecision(app: App, deps: RouteDeps): void {
       deps.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "csrf-failed" });
       throw new ApiError(403, "csrf-failed");
     }
-    const parsed = BulkDecisionRequest.safeParse(body);
-    if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: parsed.error.issues });
-    const request = parsed.data;
+    const parsed = parseBulk(body);
+    if (!parsed.ok) throw apiError(parsed.error);
+    const request = parsed.request;
     const access = checkAccess(caller, { operation: "decide", scopes: [request.scope], crossScope: false }, deps);
     const db = access.dbs.get(request.scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const at = deps.now();
     const result = db.transaction(() => {
-      const outcome = bulkConfirm(db, request, {
+      const outcome = bulkDecide(db, request, {
         grantId: caller.grant.id,
         identity: caller.credential.identity,
         now: at,
@@ -135,8 +162,9 @@ export function registerDecision(app: App, deps: RouteDeps): void {
     })();
     if (!result.ok) throw apiError(result.error);
     deps.scopes.recordWrite(request.scope);
-    if (form) return c.redirect(`/approval/exceptions?scope=${encodeURIComponent(request.scope)}`, 303);
-    return c.json({ refs: result.refs, status: "confirmed" }, 200);
+    const anchor = request.decision === "reject" ? `#exception-${request.hold.slice("exception:".length)}` : "";
+    if (form) return c.redirect(`/approval/exceptions?scope=${encodeURIComponent(request.scope)}${anchor}`, 303);
+    return c.json({ refs: result.refs, status: result.status }, 200);
   });
 
   app.post("/v1/rules/:id/decision", async (c) => {
@@ -145,7 +173,7 @@ export function registerDecision(app: App, deps: RouteDeps): void {
     const scope = RULE_ID.test(id) ? scopeOfRuleId(id) : null;
     if (scope === null) throw new ApiError(400, "validation-failed", { message: "invalid rule id" });
 
-    const { body, csrf, form } = await readDecisionBody(c);
+    const { body, csrf, form, next } = await readDecisionBody(c);
     const csrfOk = csrfPasses({
       origin: c.req.header("origin"),
       secFetchSite: c.req.header("sec-fetch-site"),
@@ -170,8 +198,10 @@ export function registerDecision(app: App, deps: RouteDeps): void {
     const db = access.dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
 
+    const group = next !== null && (request.decision === "confirm" || request.decision === "reject") ? next : null;
     const at = deps.now();
     const result = db.transaction(() => {
+      const before = group === null ? [] : groupQueue(db, group);
       const outcome = decide(db, id, request, {
         grantId: caller.grant.id,
         identity: caller.credential.identity,
@@ -187,11 +217,17 @@ export function registerDecision(app: App, deps: RouteDeps): void {
         refs: outcome.ok ? outcome.decided.refs : [outcome.error.current ?? ruleRef(id)],
         at,
       });
-      return outcome;
+      return { outcome, following: outcome.ok && group !== null ? nextOfGroup(db, group, before, id) : null };
     })();
-    if (!result.ok) throw apiError(result.error);
-    if (result.decided.wroteVersions) deps.scopes.recordWrite(scope);
+    if (!result.outcome.ok) throw apiError(result.outcome.error);
+    const decided = result.outcome.decided;
+    if (decided.wroteVersions) deps.scopes.recordWrite(scope);
+    if (form && group !== null) {
+      // The server computes the target from stored state; the form never names a URL (no open redirect).
+      if (result.following === null) return c.redirect(`/approval/exceptions?scope=${encodeURIComponent(scope)}#exception-${group}`, 303);
+      return c.redirect(`/approval/rules/${result.following}?group=${encodeURIComponent(`exception:${group}`)}&decided=${id}`, 303);
+    }
     if (form) return c.redirect(`/approval/rules/${id}?done=${request.decision}`, 303);
-    return c.json({ ref: result.decided.ref, status: result.decided.status }, 200);
+    return c.json({ ref: decided.ref, status: decided.status }, 200);
   });
 }

@@ -357,8 +357,14 @@ function refreshRule(run: Refresh, row: RuleRow): RefreshedRule[] {
   return entries.length === 0 ? [{ ref: ruleRef(row.rule_id, last.version), action: "none" }] : entries;
 }
 
+/** A replaced proposal (D393) is passed over like a decided one: a new version would open it beside its successor. */
 function isTerminal(db: Db, row: RuleRow): boolean {
-  return row.status === "rejected" || row.status === "superseded" || hasTombstone(db, `rule/${row.rule_id}`);
+  return (
+    row.status === "rejected" ||
+    row.status === "superseded" ||
+    hasTombstone(db, `rule/${row.rule_id}`) ||
+    db.prepare("SELECT 1 FROM proposal_replaced WHERE rule_id = ?").get(row.rule_id) !== undefined
+  );
 }
 
 function refreshRules(db: Db, request: SourceRequest, version: number, changes: SourceChange[], context: RefreshContext): SourceRefresh {
