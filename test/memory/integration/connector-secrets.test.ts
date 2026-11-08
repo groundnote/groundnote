@@ -59,6 +59,40 @@ describe("one Notion token per connector at start (D391)", () => {
   it("starts with two different tokens", () => {
     expect(() => { checkConnectorSecrets(notion, { [ONE]: "ntn_one", [TWO]: "ntn_two" }); }).not.toThrow();
   });
+
+  it("finds the shared value past a connector in between, naming the first and the third variable", () => {
+    const THREE = "GROUNDNOTE_CONNECTOR_NOTION_THREE";
+    const three = parseConfig({
+      ...validConfig(),
+      connectors: [
+        { id: "notion-one", kind: "ingest", system: "notion", scope: "acme", roots: ["page:0123456789abcdef"], token_env: ONE },
+        { id: "notion-two", kind: "ingest", system: "notion", scope: "acme", roots: ["page:fedcba9876543210"], token_env: TWO },
+        { id: "notion-three", kind: "ingest", system: "notion", scope: "beta", roots: ["page:00112233445566778899"], token_env: THREE },
+      ],
+    });
+    let message = "";
+    try {
+      checkConnectorSecrets(three, { [ONE]: "ntn_same", [TWO]: "ntn_other", [THREE]: "ntn_same" });
+    } catch (error) {
+      expect(error).toMatchObject({ reason: "connector-token-shared" });
+      message = (error as Error).message;
+    }
+    expect(message).toContain(ONE);
+    expect(message).toContain(THREE);
+    expect(message).not.toContain(TWO);
+  });
+
+  it("leaves ClickUp handoff tokens out: the same value as a Notion token or as each other starts", () => {
+    const CLICKUP_ACME = "GROUNDNOTE_CONNECTOR_CLICKUP_ACME";
+    const CLICKUP_BETA = "GROUNDNOTE_CONNECTOR_CLICKUP_BETA";
+    const handoff = (id: string, scope: string, list: string, token: string) => ({ id, kind: "handoff", system: "clickup", scope, list, space: "77", list_name: "Tasks", key_field: "cf-key", token_env: token, status_feedback: false });
+    const notionOne = { id: "notion-one", kind: "ingest", system: "notion", scope: "acme", roots: ["page:0123456789abcdef"], token_env: ONE };
+    const before = parseConfig({ ...validConfig(), connectors: [handoff("handoff-acme", "acme", "901", CLICKUP_ACME), notionOne] });
+    const after = parseConfig({ ...validConfig(), connectors: [notionOne, handoff("handoff-acme", "acme", "901", CLICKUP_ACME), handoff("handoff-beta", "beta", "902", CLICKUP_BETA)] });
+    const token = "same-token-value";
+    expect(() => { checkConnectorSecrets(before, { [CLICKUP_ACME]: token, [ONE]: token }); }).not.toThrow();
+    expect(() => { checkConnectorSecrets(after, { [ONE]: token, [CLICKUP_ACME]: token, [CLICKUP_BETA]: token }); }).not.toThrow();
+  });
 });
 
 describe("the key of the internal extraction runner at start (review M2)", () => {

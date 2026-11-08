@@ -219,6 +219,41 @@
           "status_feedback": false
         }
       ]
+    },
+    {
+      "name": "handoffs-of-two-scopes-share-a-clickup-webhook-secret",
+      "value": [
+        {
+          "id": "handoff-acme",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "acme",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben acme",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP",
+          "status_map": {
+            "complete": "done"
+          },
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_HOOK"
+        },
+        {
+          "id": "handoff-beta",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "beta",
+          "list": "list-2",
+          "space": "space-1",
+          "list_name": "Aufgaben beta",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP",
+          "status_map": {
+            "complete": "done"
+          },
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_HOOK"
+        }
+      ]
     }
   ],
   "invalid": [
@@ -786,6 +821,173 @@
             "page:fedcba9876543210"
           ],
           "token_env": "GROUNDNOTE_CONNECTOR_NOTION_BETA",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_NOTION_ACME"
+        }
+      ]
+    },
+    {
+      "name": "token-same-as-an-earlier-webhook-secret",
+      "issue": "connector-token-shared",
+      "value": [
+        {
+          "id": "notion-acme",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "page:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_ACME",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_NOTION_SHARED"
+        },
+        {
+          "id": "notion-beta",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "beta",
+          "roots": [
+            "page:fedcba9876543210"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_SHARED"
+        }
+      ]
+    },
+    {
+      "name": "webhook-secret-same-as-its-own-token",
+      "issue": "connector-webhook-secret-shared",
+      "value": [
+        {
+          "id": "notion-acme",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "page:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_ACME",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_NOTION_ACME"
+        }
+      ]
+    },
+    {
+      "name": "handoff-token-before-notion-token",
+      "issue": "connector-token-shared",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "beta",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben beta",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_SHARED",
+          "status_feedback": false
+        },
+        {
+          "id": "notion-acme",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "page:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_SHARED"
+        }
+      ]
+    },
+    {
+      "name": "handoff-webhook-secret-before-notion-webhook-secret",
+      "issue": "connector-webhook-secret-shared",
+      "value": [
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "beta",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben beta",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP",
+          "status_map": {
+            "complete": "done"
+          },
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_HOOK"
+        },
+        {
+          "id": "notion-acme",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "page:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_ACME",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_HOOK"
+        }
+      ]
+    },
+    {
+      "name": "notion-webhook-secret-before-handoff-webhook-secret",
+      "issue": "connector-webhook-secret-shared",
+      "value": [
+        {
+          "id": "notion-acme",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "page:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_ACME",
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_HOOK"
+        },
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "beta",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben beta",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP",
+          "status_map": {
+            "complete": "done"
+          },
+          "webhook_secret_env": "GROUNDNOTE_CONNECTOR_HOOK"
+        }
+      ]
+    },
+    {
+      "name": "handoff-webhook-secret-same-as-notion-token",
+      "issue": "connector-webhook-secret-shared",
+      "value": [
+        {
+          "id": "notion-acme",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "page:0123456789abcdef"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_ACME"
+        },
+        {
+          "id": "clickup-handoff",
+          "kind": "handoff",
+          "system": "clickup",
+          "scope": "beta",
+          "list": "list-1",
+          "space": "space-1",
+          "list_name": "Aufgaben beta",
+          "key_field": "field-key",
+          "token_env": "GROUNDNOTE_CONNECTOR_CLICKUP",
+          "status_map": {
+            "complete": "done"
+          },
           "webhook_secret_env": "GROUNDNOTE_CONNECTOR_NOTION_ACME"
         }
       ]
