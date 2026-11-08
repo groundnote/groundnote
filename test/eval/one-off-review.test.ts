@@ -3,19 +3,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  LABELS,
+  LabelFile,
   acceptSuggestion,
   afterLabel,
+  currentPromptId,
   finalLabels,
   groupOf,
   needsNote,
   newcombe,
+  openInPassOne,
   orderOf,
+  requeueUnclear,
   shownSuggestion,
   startReview,
   summarize,
+  updateSuggestions,
   wilson,
   type Label,
-  type LabelFile,
   type Suggestion,
 } from "../../eval/one-off/labels.js";
 import {
@@ -259,5 +264,188 @@ describe("suggestions", () => {
     expect(readSuggestionFile(out)).toEqual(file);
     expect(statSync(join(out, "suggestions.json")).mode & 0o777).toBe(0o600);
     expect(() => { writeSuggestionFile(out, { ...file, suggestions: { a: { label: "einmalig-relevant", reason: "x", input_tokens: 1, output_tokens: 1, ms: 1 } } }); }).toThrow(/target/u);
+  });
+});
+
+/** A review begun before key 7: `startReview` of that time wrote no `requeued`. */
+function beforeKey7(): { file: LabelFile; review: NonNullable<LabelFile["review"]>; one: NonNullable<LabelFile["passes"]["1"]>; suggested: Record<string, Suggestion> } {
+  const { file, suggested } = begun();
+  startReview(file, { model: "m", prompt_id: "p", suggested, hits, now });
+  const review = file.review;
+  const one = file.passes["1"];
+  if (review === undefined || one === undefined) throw new Error("no review");
+  delete review.requeued;
+  return { file, review, one, suggested };
+}
+
+describe("key 7, quelle-nicht-kopieren", () => {
+  it("is the seventh label and a file from before it still parses", () => {
+    expect(LABELS).toHaveLength(7);
+    expect(LABELS.indexOf("quelle-nicht-kopieren")).toBe(6);
+    const { file, one } = beforeKey7();
+    one.labels["acme-0200"] = { ...given("unklar"), note: "alt" };
+    one.labels["acme-0201"] = given("einmalig-relevant");
+    const parsed = LabelFile.parse(JSON.parse(JSON.stringify(file)));
+    expect(parsed.review?.requeued).toBeUndefined();
+    expect(parsed.review?.updates).toBeUndefined();
+    expect(parsed.passes["1"]?.labels["acme-0201"]).toEqual(given("einmalig-relevant"));
+    expect(() => LabelFile.parse({ ...file, passes: { "1": { order: [], labels: { x: { label: "lasting", at, ms: 1 } } } } })).toThrow();
+  });
+});
+
+describe("requeueing the unklar of a review begun before key 7", () => {
+  it("takes them back, moves them to the end and keeps each ref's group", () => {
+    const { file, review, one } = beforeKey7();
+    const reviewed = refs.filter((ref) => groupOf(review, ref) === "reviewed");
+    const redone = Object.keys(review.earlier)[0] ?? "";
+    const [b1 = "", b2 = ""] = review.blind;
+    const unclear = [reviewed[3] ?? "", b1, redone];
+    for (const ref of unclear) one.labels[ref] = { ...given("unklar"), note: "weiß nicht" };
+    one.labels[reviewed[0] ?? ""] = given("dauerhaft");
+    one.labels[b2] = given("quelle-nicht-kopieren");
+    one.completed_at = at;
+    const oldOrder = [...one.order];
+    const oldLabels = structuredClone(one.labels);
+    const groups = unclear.map((ref) => groupOf(review, ref));
+    expect(requeueUnclear(file)).toBe(3);
+    const after = file.passes["1"];
+    const moved = new Set(unclear);
+    expect(after?.order).toEqual([...oldOrder.filter((ref) => !moved.has(ref)), ...oldOrder.filter((ref) => moved.has(ref))]);
+    expect(Object.keys(after?.labels ?? {}).sort()).toEqual(Object.keys(oldLabels).filter((ref) => !moved.has(ref)).sort());
+    expect(after?.labels[b2]).toEqual(given("quelle-nicht-kopieren"));
+    expect(after?.completed_at).toBeUndefined();
+    expect(unclear.map((ref) => groupOf(review, ref))).toEqual(groups);
+    expect(groups).toEqual(["reviewed", "blind", "redone"]);
+    expect(review.requeued).toEqual(Object.fromEntries(unclear.map((ref) => [ref, oldLabels[ref]])));
+    expect(openInPassOne(file)).toEqual(expect.arrayContaining(unclear));
+    const orderOnce = [...(after?.order ?? [])];
+    expect(requeueUnclear(file)).toBe(0);
+    expect(file.passes["1"]?.order).toEqual(orderOnce);
+    expect(Object.keys(review.requeued ?? {})).toHaveLength(3);
+  });
+
+  it("keeps a completed pass 1 without unklar complete and only marks it done", () => {
+    const { file, review, one } = beforeKey7();
+    one.completed_at = at;
+    const oldOrder = [...one.order];
+    expect(requeueUnclear(file)).toBe(0);
+    expect(file.passes["1"]?.completed_at).toBe(at);
+    expect(file.passes["1"]?.order).toEqual(oldOrder);
+    expect(review.requeued).toEqual({});
+  });
+
+  it("leaves a pass 1 closed by pass 2 alone and never requeues in a review begun after key 7", () => {
+    const closed = beforeKey7();
+    const ref = closed.review.blind[0] ?? "";
+    closed.one.labels[ref] = given("unklar");
+    closed.file.passes["2"] = { order: [], labels: {} };
+    expect(requeueUnclear(closed.file)).toBe(0);
+    expect(closed.file.passes["1"]?.labels[ref]).toEqual(given("unklar"));
+    expect(closed.review.requeued).toBeUndefined();
+
+    const { file, suggested } = begun();
+    startReview(file, { model: "m", prompt_id: "p", suggested, hits, now });
+    expect(file.review?.requeued).toEqual({});
+    const reviewed = refs.find((r) => file.review !== undefined && groupOf(file.review, r) === "reviewed") ?? "";
+    const one = file.passes["1"];
+    if (one === undefined) throw new Error("no pass 1");
+    one.labels[reviewed] = given("unklar");
+    const order = [...one.order];
+    expect(requeueUnclear(file)).toBe(0);
+    expect(file.passes["1"]?.labels[reviewed]).toEqual(given("unklar"));
+    expect(file.passes["1"]?.order).toEqual(order);
+  });
+});
+
+describe("updating the suggestions after a changed prompt", () => {
+  it("replaces them for the open refs only, blind ones included, and records the update", () => {
+    const { file, suggested } = begun();
+    startReview(file, { model: "m", prompt_id: "p", suggested, hits, now });
+    const review = file.review;
+    const one = file.passes["1"];
+    if (review === undefined || one === undefined) throw new Error("no review");
+    const reviewed = refs.filter((ref) => groupOf(review, ref) === "reviewed");
+    const [labelledBlind = "", openBlind = ""] = review.blind;
+    one.labels[reviewed[0] ?? ""] = given("dauerhaft");
+    one.labels[labelledBlind] = given("dauerhaft");
+    const blind = [...review.blind];
+    const open = openInPassOne(file);
+    expect(currentPromptId(review)).toBe("p");
+    // A suggestion for every ref: the labelled ones must still keep theirs.
+    const fresh = Object.fromEntries(refs.map((ref) => [ref, suggest("quelle-nicht-kopieren")]));
+    const later = new Date("2026-11-10T08:00:00.000Z");
+    expect(updateSuggestions(file, { model: "m", prompt_id: "p2", suggested: fresh, now: later })).toBe(open.length);
+    expect(review.suggested[reviewed[1] ?? ""]).toEqual(suggest("quelle-nicht-kopieren"));
+    expect(review.suggested[openBlind]).toEqual(suggest("quelle-nicht-kopieren"));
+    expect(review.suggested[reviewed[0] ?? ""]).toEqual(suggest("dauerhaft"));
+    expect(review.suggested[labelledBlind]).toEqual(suggest("dauerhaft"));
+    expect(review.suggested[review.kept[0] ?? ""]).toEqual(suggest("dauerhaft"));
+    expect(review.blind).toEqual(blind);
+    expect(review.updates).toEqual([{ at: later.toISOString(), model: "m", prompt_id: "p2", refs: open }]);
+    expect(currentPromptId(review)).toBe("p2");
+    expect(LabelFile.parse(JSON.parse(JSON.stringify(file))).review?.updates).toHaveLength(1);
+  });
+
+  it("refuses a missing suggestion for an open ref, a missing review and pass 2", () => {
+    const { file, suggested } = begun();
+    expect(() => updateSuggestions(file, { model: "m", prompt_id: "p2", suggested, now })).toThrow(/review not started/u);
+    startReview(file, { model: "m", prompt_id: "p", suggested, hits, now });
+    const open = openInPassOne(file);
+    const partial = Object.fromEntries(open.slice(1).map((ref) => [ref, suggest("dauerhaft")]));
+    expect(() => updateSuggestions(file, { model: "m", prompt_id: "p2", suggested: partial, now })).toThrow(/1 open refs without a suggestion/u);
+    expect(file.review?.updates).toBeUndefined();
+    file.passes["2"] = { order: [], labels: {} };
+    expect(() => updateSuggestions(file, { model: "m", prompt_id: "p2", suggested, now })).toThrow(/pass 2/u);
+  });
+});
+
+describe("review summary with key 7", () => {
+  it("counts quelle-nicht-kopieren, the requeued and the updated prompt, with counts only", () => {
+    const { file, review, one } = beforeKey7();
+    const reviewed = refs.filter((ref) => groupOf(review, ref) === "reviewed");
+    one.labels[reviewed[0] ?? ""] = { ...given("unklar"), note: "geheimer Grund" };
+    one.labels[reviewed[1] ?? ""] = { ...given("unklar"), note: "geheimer Grund" };
+    expect(requeueUnclear(file)).toBe(2);
+    const open = openInPassOne(file);
+    updateSuggestions(file, { model: "m", prompt_id: "p2", suggested: Object.fromEntries(open.map((ref) => [ref, suggest("quelle-nicht-kopieren")])), now });
+    const labels = file.passes["1"]?.labels ?? {};
+    labels[reviewed[0] ?? ""] = given("dauerhaft");
+    reviewed.slice(2, 12).forEach((ref) => { labels[ref] = given("quelle-nicht-kopieren"); });
+    const blindLabel = (i: number): Label => (i < 40 ? "dauerhaft" : "quelle-nicht-kopieren");
+    review.blind.forEach((ref, i) => { labels[ref] = given(blindLabel(i)); });
+    file.passes["2"] = { order: orderOf(file, 2), labels: Object.fromEntries(review.blind.map((ref, i) => [ref, given(blindLabel(i))])) };
+    const summary = summarize(file);
+    const r = summary.review;
+    expect(Object.keys(r?.confusion ?? {})).toEqual([...LABELS]);
+    for (const row of Object.values(r?.confusion ?? {})) expect(Object.keys(row)).toEqual([...LABELS]);
+    expect(r?.confusion["quelle-nicht-kopieren"]).toEqual({ ...Object.fromEntries(LABELS.map((l) => [l, 0])), dauerhaft: 40, "quelle-nicht-kopieren": 10 });
+    expect(r?.confusion.dauerhaft["quelle-nicht-kopieren"]).toBe(0);
+    expect(r?.class_share["quelle-nicht-kopieren"].reviewed).toMatchObject({ k: 10, n: 11 });
+    expect(r?.class_share["quelle-nicht-kopieren"].blind).toEqual({ k: 10, n: 50, rate: 0.2, wilson: wilson(10, 50) });
+    // 18 kept, 1 requeued labelled again, 10 reviewed and 50 blind.
+    expect(summary.pass1_shares?.["quelle-nicht-kopieren"]).toEqual({ k: 20, n: 79, rate: 0.253, wilson: wilson(20, 79) });
+    expect(summary.pass1_shares?.dauerhaft).toEqual({ k: 59, n: 79, rate: 0.747, wilson: wilson(59, 79) });
+    expect(Object.keys(summary.pass1_shares ?? {})).toEqual([...LABELS]);
+    expect(r?.requeued).toEqual({ of: 2, labelled: 1 });
+    expect(r?.updated_prompt).toBe(61);
+    expect(r?.redone).toEqual({ of: 7, labelled: 0 });
+    expect(JSON.stringify(summary)).not.toMatch(/acme-|eine Zeile|geheimer Grund|weiß nicht/u);
+  });
+
+  it("has no pass 1 shares before the first label", () => {
+    const file: LabelFile = { version: 2, seed: "gq-fixture", created_at: at, frame: { hits: 12, non_hits: 108 }, sample: refs, passes: {} };
+    expect(summarize(file).pass1_shares).toBeNull();
+  });
+});
+
+describe("the prompt with key 7", () => {
+  it("names quelle-nicht-kopieren with its boundary and takes it as an answer without target", () => {
+    expect(SYSTEM_PROMPT).toContain("quelle-nicht-kopieren");
+    expect(SYSTEM_PROMPT).toMatch(/Notion/u);
+    expect(SYSTEM_PROMPT).toMatch(/den Code/u);
+    expect(SYSTEM_PROMPT).toContain("in der Quelle noch fehlt");
+    expect(ANSWER_SCHEMA).toMatchObject({ properties: { label: { enum: [...LABELS] } } });
+    expect(parseAnswer(JSON.stringify({ label: "quelle-nicht-kopieren", target: "none", reason: "steht in der Doku" }))).toEqual({ label: "quelle-nicht-kopieren", reason: "steht in der Doku" });
+    expect(() => parseAnswer(JSON.stringify({ label: "quelle-nicht-kopieren", target: "note", reason: "x" }))).toThrow(/target/u);
   });
 });

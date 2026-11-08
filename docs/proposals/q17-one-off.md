@@ -69,12 +69,13 @@ Gaps:
 
 ## Labels
 
-Replaces `lasting | one-off`. One label per proposal (keys 1 to 6 in the tool), decided in this order:
-`falsch-extrahiert`, `entscheidung-verlauf`, then the four below the line.
+Replaces `lasting | one-off`. One label per proposal (keys 1 to 7 in the tool), decided in this order:
+`falsch-extrahiert`, `quelle-nicht-kopieren`, `entscheidung-verlauf`, then the four below the line.
 
 | Label | Rule | Examples (invented) |
 |---|---|---|
 | `falsch-extrahiert` (6) | The statement renders the quote wrongly: actor, date, negation, scope or subject differ. A plain paraphrase is no error. Nothing else is judged | Quote "Anna fragt beim Lieferanten nach", statement "Anna bestellt beim Lieferanten" |
+| `quelle-nicht-kopieren` (7) | The statement repeats what a maintained source already holds: a Notion page, the code, a field description, a kick-off document with references. Groundnote keeps no copy as an entry of its own, at most a pointer to the source. Not this label when the conversation decides something the source still lacks, or departs from it: that is labelled by the rows below | "Im Feld Lieferstatus steht immer das Datum der Zusage", read out of the field description in Notion |
 | `entscheidung-verlauf` (5) | It records what was decided, when and why; its value is the history, since the current state stands in the system anyway | "Wir nehmen Lieferant X, weil Y zu spät liefert" |
 | `dauerhaft` | Read with speaker and context, it applies to more than one occasion: habit, standing condition, recurring date, a bounded period in which it applies repeatedly | "Jour fixe ist montags um 9"; "Bis Jahresende gilt der Aktionspreis von 49 €" |
 | `einmalig-relevant` | One occasion, and someone would act on it or look it up later: an owed act, something that holds for a period, an agreed or done thing with a consequence. Also records `target: commitment \| note \| event` | "Anna schickt dem Lieferanten bis Freitag das Angebot" (`commitment`); "Diese Woche bitte keine Anrufe nach 16 Uhr" (`note`) |
@@ -86,12 +87,27 @@ look. Doubt between `dauerhaft` and either one-off class: `unklar`. Doubt betwee
 `einmalig-relevant` (an agreed thing with a consequence, `event`): `entscheidung-verlauf` when the reason or the
 choice among options is the content, `einmalig-relevant` when what follows from it is.
 
-The two classes added for the review mode in the measurement:
+`quelle-nicht-kopieren` against its neighbours:
+
+- against `einmalig-ohne-wert` (3): that one has no value; this one may have value, but the source holds it
+  already. A copy would be a second truth that goes stale beside the source.
+- against `entscheidung-verlauf` (5): a decision the source already documents is `quelle-nicht-kopieren`; one
+  taken in the conversation and missing there, or a departure from it, is `entscheidung-verlauf`.
+- against `falsch-extrahiert` (6): checked first; a statement that renders the quote wrongly is
+  `falsch-extrahiert` whatever its source.
+- Only when the context shows the source: read out of it, its content explained, or someone says it stands
+  there. A statement that merely sounds like documentation is not `quelle-nicht-kopieren`, since a loss costs
+  more than a pointer.
+
+The three classes added in the measurement:
 
 | Label | Detection | Loss rate | Misroute | Right kind |
 |---|---|---|---|---|
 | `entscheidung-verlauf` | counts as one-off (positive) | counts: kept as a lasting rule it is lost | – | target kind open (`resolution` or `event`); excluded until decided |
 | `falsch-extrahiert` | excluded, as `unklar` | excluded | excluded | excluded; reported as the extractor's own error rate (weighted) |
+| `quelle-nicht-kopieren` (from 2026-11-08) | excluded | excluded: not storing it is the intended outcome | excluded | none (at most a pointer); reported as its share, and its share per group of the review mode, since a wrong one would lose a case |
+
+Labels given before key 7 stay valid; only the `unklar` ones are shown again (section "Source, not a copy").
 
 ## Edge cases
 
@@ -214,7 +230,7 @@ suggestion per case and the person checks it; a blind control group measures wha
 labels.
 
 - **Suggestion.** `pnpm eval:one-off-suggest` (`eval/one-off/suggest.ts`) sorts every case of the sample, the
-  blind ones too, into the six labels with a target and one line why. Model `claude-sonnet-5-5` through the
+  blind ones too, into the labels of the scheme with a target and one line why. Model `claude-sonnet-5-5` through the
   subscription runner (`claude -p`, `src/extraction/claude-cli.ts`, the way of the practice tests), prompt
   `SYSTEM_PROMPT` in `eval/one-off/suggestions.ts`; the answers go to `~/.groundnote-praxis/labels/q17/suggestions.json`.
   It sees what the person sees (statement, quote, speaker, date, source, the same context window), never a
@@ -243,12 +259,44 @@ labels.
     against blind, each with a Wilson interval, and the difference (anchor effect) with Newcombe's interval;
   - share of `einmalig-relevant` and `entscheidung-verlauf` in each group, since anchoring would lose them first;
   - per class, over the blind group's final labels, how often the suggestion puts the case elsewhere
-    (`suggestion_miss`: the loss if the suggestion were taken unseen), and a 6 × 6 table suggestion × person;
+    (`suggestion_miss`: the loss if the suggestion were taken unseen), and a 7 × 7 table suggestion × person;
+  - the share of `quelle-nicht-kopieren` in each group, next to the loss classes (`class_share`): an anchor
+    towards it would lose cases;
+  - per label, its share among the pass 1 labels so far with a Wilson interval (`pass1_shares`);
   - κ and raw agreement of pass 1 and 2 over the 50.
 - **Reading it.** At 50 against about 190 only a large anchor shows: the interval of the difference is about
   ± 12 points wide. An interval above 0 means labels moved towards the suggestion; then the reviewed labels do
   not enter the S2 gate alone, and a blind pass over a random part of them follows. `suggestion_miss` with about
   10 cases per class is descriptive, not a gate.
+
+## Source, not a copy (from 2026-11-08)
+
+Four of the first 31 labels of pass 1 were `unklar` with the same note: the statement comes from Notion (or the
+code), so why store it again; that would copy a source of truth. The rule: when a statement stems from a
+maintained source (Notion page, code, field description, kick-off document with references), Groundnote keeps
+no copy as an entry of its own, at most a pointer to it. Stored is only what the source lacks: a decision taken
+in the conversation that is not there yet, or a departure from it. In the measurement this is label 7
+`quelle-nicht-kopieren` (section "Labels").
+
+- **Requeued.** The `unklar` labels of pass 1 given before key 7 (four) are taken back once and shown again at
+  the end of pass 1, after the 7 earlier ones, with their earlier label and note (`review.requeued`). Each keeps
+  its group (three reviewed, one blind), so the comparison groups stay as drawn. Every other label stays.
+- **New suggestions.** The prompt names the rule and its bounds against 3, 5 and 6. Suggestions are made again
+  only for the refs still open in pass 1 (the requeued ones included), same model and runner as before; the
+  file of the earlier prompt is set aside as `suggestions.<prompt_id>.json`, and the label file records the
+  update (`review.updates`: time, model, prompt, refs). A labelled ref keeps the suggestion it was labelled with.
+  The 9 reviewed or blind labels given under the earlier prompt (13 minus the four requeued) stay in the comparison; `status` counts the
+  labels given under the new one (`updated_prompt`).
+- **Control group unchanged.** The 50 blind refs and their draw stay; their open refs get the new prompt's
+  suggestion as comparison value, as the reviewed ones do.
+- **Cost (measured 2026-11-08).** Prompt `d021ea7b56b5`: 236 calls (263 minus 31 labelled plus the 4 requeued),
+  0 failures, 307 s with 4 in parallel, 1.00M input and 87k output tokens: $2.87 at list price (upper bound, as
+  above). Of the 236 suggestions, 49 are `quelle-nicht-kopieren`.
+- **In the product only after Notion is searched.** Whether the rule may act in the product (an extractor or
+  judge that drops or points instead of copying) depends on the proposal `docs/proposals/notion-retrieval.md`
+  (in progress, branch `docs/notion-retrieval`): only once the search finds Notion itself. Until then a statement
+  left out because "Notion has it" would be found nowhere through Groundnote, which is a loss. The measurement
+  uses the label now; the product waits.
 
 ## Sample and labelling
 
@@ -257,7 +305,7 @@ labels.
 - **Blind.** No detector output shown; hits and non-hits shuffled together.
 - **Passes.** Since the review mode: pass 1 over all 263 with suggestions and the blind control group, pass 2
   and 3 over the 50 blind only (section above); κ is reported over the 50. Planned before it: two passes by the same person at least one day apart; reconciled; a third look decides each
-  disagreement, a different target kind within `einmalig-relevant` included. Cohen's κ over the six labels is
+  disagreement, a different target kind within `einmalig-relevant` included. Cohen's κ over the seven labels is
   reported, target agreement within `einmalig-relevant` too. A pass is closed once the next one has started.
 - **Weighting.** The non-hits are a sample, the hits a census. Every estimate over the whole 402 weighs a
   non-hit case 389/250 ≈ 1.556 and a hit 1, e.g. recall = (TP_hit + 1.556 · TP_non) / (P_hit + 1.556 · P_non).

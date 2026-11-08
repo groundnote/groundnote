@@ -106,7 +106,7 @@ describe("agreement", () => {
     expect(summary.passes["1"]).toEqual({ labelled: 3, of: 3, completed: true, median_s: 6, over_10_s: 1 });
     expect(summary.agreement).toMatchObject({ compared: 3, agree: 2, wilson: [0.208, 0.939] });
     expect(summary.review).toBeNull();
-    expect(summary.final).toEqual({ dauerhaft: 1, "einmalig-relevant": 1, "einmalig-ohne-wert": 0, unklar: 1, "entscheidung-verlauf": 0, "falsch-extrahiert": 0, open: 0 });
+    expect(summary.final).toEqual({ dauerhaft: 1, "einmalig-relevant": 1, "einmalig-ohne-wert": 0, unklar: 1, "entscheidung-verlauf": 0, "falsch-extrahiert": 0, "quelle-nicht-kopieren": 0, open: 0 });
     expect(summary.targets).toEqual({ commitment: 1, note: 0, event: 0 });
     expect(JSON.stringify(summary)).not.toMatch(/"a"|"b"|"c"/u);
   });
