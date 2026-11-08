@@ -95,6 +95,47 @@ export type HandoffConnectorConfig = Extract<ConnectorConfig, { kind: "handoff" 
 export const ConnectorsConfig = z.array(ConnectorConfig).max(100);
 export type ConnectorsConfig = z.infer<typeof ConnectorsConfig>;
 
+/** A root by the id it names: Notion takes an id with or without dashes and in either case. */
+function rootKey(root: string): string {
+  return root === "workspace" ? root : root.slice(root.indexOf(":") + 1).replaceAll("-", "").toLowerCase();
+}
+
+/**
+ * Scope binding (D401): a token and a root belong to one ingest connector, so one internal connection
+ * serves one scope and the boundary lies in this config, not in Notion's share dialog. Nested roots
+ * cannot be seen here and stay with D323 at run time.
+ */
+function checkBinding(connectors: ConnectorsConfig, ctx: z.RefinementCtx): void {
+  /** Variable name → whether an ingest connector named it; ClickUp handoffs of several scopes may share theirs. */
+  const named = new Map<string, boolean>();
+  const roots = new Set<string>();
+  connectors.forEach((connector, i) => {
+    const path = ["connectors", i];
+    const ingest = connector.kind === "ingest";
+    const claim = (name: string | undefined, field: string, message: string): void => {
+      if (name === undefined) return;
+      const earlier = named.get(name);
+      if (earlier !== undefined && (earlier || ingest)) ctx.addIssue({ code: "custom", path: [...path, field], message });
+      named.set(name, (earlier ?? false) || ingest);
+    };
+    if ("token_env" in connector) claim(connector.token_env, "token_env", "connector-token-shared");
+    if ("webhook_secret_env" in connector) claim(connector.webhook_secret_env, "webhook_secret_env", "connector-webhook-secret-shared");
+    if (connector.kind !== "ingest") return;
+    if (connector.roots.includes("workspace") && connector.roots.length > 1) {
+      ctx.addIssue({ code: "custom", path: [...path, "roots"], message: "connector-workspace-not-alone" });
+    }
+    const own = new Set<string>();
+    for (const root of connector.roots) {
+      const key = rootKey(root);
+      if (own.has(key)) ctx.addIssue({ code: "custom", path: [...path, "roots"], message: "connector-root-duplicate" });
+      // `workspace` names what one token was shared with, not a place: the token checks bind it.
+      else if (key !== "workspace" && roots.has(key)) ctx.addIssue({ code: "custom", path: [...path, "roots"], message: "connector-root-shared" });
+      own.add(key);
+    }
+    own.forEach((key) => roots.add(key));
+  });
+}
+
 /** The rules that need the configured scope list; runs as `superRefine` on the whole config. */
 export function checkConnectors(
   connectors: ConnectorsConfig,
@@ -105,6 +146,7 @@ export function checkConnectors(
   const ids = new Set<string>();
   const handoffScopes = new Set<string>();
   const links = new Set<string>();
+  checkBinding(connectors, ctx);
   connectors.forEach((connector, i) => {
     const path = ["connectors", i];
     if (ids.has(connector.id)) ctx.addIssue({ code: "custom", path: [...path, "id"], message: "connector-id-duplicate" });
