@@ -8,7 +8,7 @@ import { fail, ok, skip, warn } from "./checks.js";
 
 /**
  * The checks of `groundnote doctor` for the memory phase, from the ops socket: the memory runners, overdue
- * extraction jobs, the quality gate and a waiting Notion verification. Ids, counts and codes only; a
+ * extraction jobs, jobs ended by a fault or at the token limit, the quality gate and a waiting Notion verification. Ids, counts and codes only; a
  * verification token is never printed here (`groundnote notion verification` shows it).
  */
 
@@ -16,7 +16,7 @@ const NOT_ANSWERED = "the service did not answer over the ops socket";
 /** The run is nightly: one missed night warns. */
 export const QUALITY_MAX_HOURS = 26;
 
-export const MEMORY_CHECKS = ["memory-runners", "extraction-overdue", "extraction-failed", "quality", "notion-verification"] as const;
+export const MEMORY_CHECKS = ["memory-runners", "extraction-overdue", "extraction-failed", "extraction-token-limit", "quality", "notion-verification"] as const;
 
 export interface MemoryFacts {
   /** False without a host or without an answer of the ops status route. */
@@ -63,6 +63,19 @@ function checkFailed(statuses: readonly ExtractionStatus[] | null): Finding {
   return ok("extraction-failed", "no job ended by a fault of the service");
 }
 
+/** Jobs that ran into `max_tokens_per_job` (practice test 3, Q14): their versions stay without entries. */
+function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding {
+  if (statuses === null) return skip("extraction-token-limit", NOT_ANSWERED);
+  const ended = statuses.flatMap((s) => {
+    const n = s.failed["token-limit"] ?? 0;
+    return n > 0 ? [`${s.scope}: ${String(n)} job(s) ended at max_tokens_per_job ${String(s.max_tokens_per_job)}`] : [];
+  });
+  if (ended.length > 0) {
+    return warn("extraction-token-limit", ended.join("; "), "raise memory.extraction.max_tokens_per_job above the largest source's need; the jobs ended so far stay failed");
+  }
+  return ok("extraction-token-limit", "no job ended at the token limit");
+}
+
 function checkQuality(answer: EvalStatusAnswer | null, now: Date): Finding {
   if (answer === null) return skip("quality", NOT_ANSWERED);
   const finding = qualityFinding({
@@ -85,5 +98,5 @@ function checkVerification(answer: NotionVerification | null): Finding {
 
 export function checkMemory(facts: MemoryFacts): Finding[] {
   if (!facts.asked) return MEMORY_CHECKS.map((id) => skip(id, NOT_ANSWERED));
-  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
+  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
 }

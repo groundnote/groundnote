@@ -171,6 +171,7 @@ export const CHECK_IDS = [
   "memory-runners",
   "extraction-overdue",
   "extraction-failed",
+  "extraction-token-limit",
   "quality",
   "notion-verification",
 ] as const;

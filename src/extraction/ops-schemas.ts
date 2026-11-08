@@ -14,6 +14,8 @@ export const ExtractionStatus = z
     failed: z.record(z.string().max(200), z.number().int().min(0)),
     spent_usd_month: z.number().min(0),
     cap_usd_month: z.number().min(0),
+    /** The limit a `token-limit` failure ran into. */
+    max_tokens_per_job: z.number().int().min(1),
   })
   .strict();
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
