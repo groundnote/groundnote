@@ -100,6 +100,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Breaking
 
+- A Notion token (`token_env`), webhook secret or root belongs to one connector (D401). A config that names one in two
+  connectors, in any scope, or `workspace` beside other roots is refused at start (`connector-token-shared`,
+  `connector-webhook-secret-shared`, `connector-root-shared`, `connector-root-duplicate`, `connector-workspace-not-alone`),
+  as are two variables holding the same token value. Migration: create one internal connection per scope in your own
+  Notion workspace, give each connector its own `token_env`, and share with each connection only its scope's roots.
 - An enabled extraction whose model has neither `memory.extraction.price` nor a list price (older Claude ids, a
   `local` or `openai` model) is refused at start (`extraction-needs-price`). Set `price`; a local model that costs
   nothing takes `{"input_usd_per_mtok": 0, "output_usd_per_mtok": 0}`.

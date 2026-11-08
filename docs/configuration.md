@@ -154,6 +154,18 @@ speaker matched to one of them counts as internal.
 `Mail.Read` (Application) reads every mailbox of the tenant: limit the app in Exchange to the configured mailboxes (the setup script
 does it with RBAC for Applications, [m365.md](m365.md) §2).
 
+## Connectors
+
+`connectors` binds Notion, ClickUp and HubSpot to scopes ([memory.md](memory.md) §7). Secrets are named, never written: a
+`token_env` or `webhook_secret_env` must start with `GROUNDNOTE_CONNECTOR_`.
+
+For Notion, create one internal connection per scope in your own workspace (Notion's Developer Terms cover integrations made
+for use by third parties; Groundnote ships none) and share with it only the pages and data sources of that scope. A Notion
+token, webhook secret or root belongs to one connector: naming one twice (`connector-token-shared`,
+`connector-webhook-secret-shared`, `connector-root-shared`, `connector-root-duplicate`), `workspace` beside other roots
+(`connector-workspace-not-alone`) or the same token value under two variables (`connector-token-shared` at start) refuses the
+start. ClickUp handoffs of several scopes may share one token.
+
 ## Backup
 
 Each scope is one SQLite file in WAL mode. **The service never schedules a backup.**
