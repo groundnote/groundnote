@@ -64,6 +64,14 @@ function questionOf(entry: RenderableEntry): ReturnType<typeof DETAILS.question.
   return parsed.success ? parsed.data : null;
 }
 
+/** The entities that hold a role in an open commitment or question. */
+function roleRefs(entry: RenderableEntry): EntityRef[] {
+  const c = commitmentOf(entry);
+  const q = c === null ? questionOf(entry) : null;
+  const roles = c !== null ? [c.debtor, c.creditor] : q !== null ? [q.asked_by, q.asked_of] : [];
+  return roles.filter((role): role is EntityRef => role !== null);
+}
+
 /**
  * Knowledge page, timeline and open items (docs/memory.md §5, §9), built on read from the ports of
  * packages 1 and 2 and from the graph of the scope file. Nothing here is a truth: every line is an
@@ -225,6 +233,15 @@ export class KnowledgeService implements KnowledgeReadPort {
     });
   }
 
+  /** Whether one of the given role refs stands for `person` now, each ref resolved once through the identity port. */
+  private async holderOf(scope: string, person: EntityRef, refs: readonly EntityRef[]): Promise<(...roles: (string | null)[]) => boolean> {
+    const distinct = [...new Set(refs)];
+    const current = await Promise.all(distinct.map(async (ref) => [ref, (await this.deps.identity.currentOf(scope, ref)).entity] as const));
+    const holders = new Set(current.filter(([, now]) => now === person).map(([ref]) => ref));
+    holders.add(person);
+    return (...roles) => roles.some((role) => role !== null && holders.has(role));
+  }
+
   async open(query: OpenQuery): Promise<OpenItems> {
     const { scope } = query;
     const limit = query.limit ?? OPEN_DEFAULT_LIMIT;
@@ -238,17 +255,19 @@ export class KnowledgeService implements KnowledgeReadPort {
     const today = todayIn(this.deps.config.zone, this.deps.now());
     const scanned = (list: readonly unknown[]): boolean => list.length >= SECTION_SCAN;
     const commitmentList = await this.list({ ...base, kinds: ["commitment"], states: ["open"], includeProposed: false, ...(pending ? { handoffPending: true } : {}) });
+    const questionList = pending ? [] : await this.list({ ...base, kinds: ["question"], states: ["open"], includeProposed: false });
+    // A role held by an entity merged into `person` is the person's (docs/memory.md §4); stored refs stay as written.
+    const holds = person === undefined ? () => true : await this.holderOf(scope, person, [...commitmentList, ...questionList].flatMap(roleRefs));
     const commitments = commitmentList
       .flatMap((e) => {
         const d = commitmentOf(e);
-        if (d === null || (person !== undefined && d.debtor !== person && d.creditor !== person)) return [];
+        if (d === null || !holds(d.debtor, d.creditor)) return [];
         return [{ line: e.line, debtor: d.debtor, creditor: d.creditor, due: d.due, due_basis: d.due_basis, overdue: d.due !== "none" && d.due < today, handed_off: d.handoff }];
       })
       .sort((a, b) => (a.due === "none" ? "9999" : a.due).localeCompare(b.due === "none" ? "9999" : b.due));
-    const questionList = pending ? [] : await this.list({ ...base, kinds: ["question"], states: ["open"], includeProposed: false });
     const questions = questionList.flatMap((e) => {
       const d = questionOf(e);
-      if (d === null || (person !== undefined && d.asked_by !== person && d.asked_of !== person)) return [];
+      if (d === null || !holds(d.asked_by, d.asked_of)) return [];
       return [{ line: e.line, asked_by: d.asked_by, asked_of: d.asked_of }];
     });
     const confirmed = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: false });

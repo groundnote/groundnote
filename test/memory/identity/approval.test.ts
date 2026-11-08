@@ -99,6 +99,48 @@ describe("the approval page Same entity", () => {
     expect(status(reader, B)).toBe("active");
   });
 
+  it("proposes name twins as one cluster with their evidence and merges the ticked across types only on request (D381–D383)", async () => {
+    const s = await setup();
+    seedAt(s.db, "entity/acme-e0003", "Spot Energy", "partner");
+    seedAt(s.db, "entity/acme-e0004", "spot energy", "organisation");
+    seedAt(s.db, "entity/acme-e0005", "Spot Energy", "partner");
+    const page = await (await s.get("/approval/identity?scope=acme")).text();
+    expect(page).toContain("Proposed merges");
+    expect(page).toContain(`name="member" value="acme-e0005" checked`);
+    expect(page).toContain(`name="across_types" value="yes"`);
+    const fields = (extra: [string, string][]): [string, string][] => [["csrf", s.csrf], ["into", "acme-e0003"], ["member", "acme-e0004"], ["member", "acme-e0005"], ["reason", "one company"], ...extra];
+    const refused = await s.form("/approval/identity/cluster", fields([]));
+    expect(refused.headers.get("location")).toBe("/approval/identity?scope=acme&error=type-mismatch");
+    expect(status(s, "acme-e0004")).toBe("active");
+    const merged = await s.form("/approval/identity/cluster", fields([["across_types", "yes"]]));
+    expect(merged.headers.get("location")).toBe("/approval/identity?scope=acme&done=merge&n=2");
+    expect([status(s, "acme-e0004"), status(s, "acme-e0005"), status(s, "acme-e0003")]).toEqual(["archived", "archived", "active"]);
+    expect(await (await s.get("/approval/identity?scope=acme")).text()).toContain("No proposed merges in acme.");
+  });
+
+  it("a person's not-one takes the cluster off the page; across scopes, without CSRF or without decide nothing is written", async () => {
+    const s = await setup();
+    seedAt(s.db, "entity/acme-e0003", "Lager Nord", "object");
+    seedAt(s.db, "entity/acme-e0004", "Lager Nord", "object");
+    const pair: [string, string][] = [["into", "acme-e0003"], ["member", "acme-e0004"]];
+    expect((await s.form("/approval/identity/dismiss", pair)).status).toBe(403);
+    expect((await s.form("/approval/identity/dismiss", [["csrf", s.csrf], ...pair], { origin: "https://evil.example" })).status).toBe(403);
+    expect((await s.form("/approval/identity/cluster", [["csrf", s.csrf], ["into", "acme-e0003"], ["member", "beta-e0001"], ["reason", "x"]])).status).toBe(400);
+    expect((await s.form("/approval/identity/dismiss", [["csrf", s.csrf], ["into", "acme-e0003"], ["member", "beta-e0001"]])).status).toBe(400);
+    const reader = await setup(["read", "propose"]);
+    seedAt(reader.db, "entity/acme-e0003", "Lager Nord", "object");
+    seedAt(reader.db, "entity/acme-e0004", "Lager Nord", "object");
+    expect((await reader.form("/approval/identity/dismiss", [["csrf", reader.csrf], ...pair])).status).toBe(403);
+    expect(s.db.prepare("SELECT count(*) FROM entity_merge_dismissal").pluck().get()).toBe(0);
+    expect(reader.db.prepare("SELECT count(*) FROM entity_merge_dismissal").pluck().get()).toBe(0);
+
+    const done = await s.form("/approval/identity/dismiss", [["csrf", s.csrf], ...pair, ["reason", ""]]);
+    expect(done.headers.get("location")).toBe("/approval/identity?scope=acme&done=dismiss");
+    const page = await (await s.get("/approval/identity?scope=acme&done=dismiss")).text();
+    expect(page).toContain("not offered as one again");
+    expect(page).toContain("No proposed merges in acme.");
+  });
+
   it("a service bearer cannot reach it: the approval channel is for persons, and a service never holds decide", async () => {
     const s = await setup();
     const service = serviceBearer(s.f, ["acme"], ["read", "propose"]);

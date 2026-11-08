@@ -16,6 +16,7 @@ const SYSTEM = [
   "- statement: one plain sentence in the language of the source that the quote carries; never more than the quote says.",
   "- supersedes, corroborates, answers, motivated_by, fulfils: only refs listed under CANDIDATES or PREVIOUS ENTRIES, else leave them empty.",
   "- entity fields: an entity of a participant listed under PARTICIPANTS, or a handle new:<n> declared in new_entities. A new entity carries no identifier; set `participant` when it is one of the listed participants.",
+  "- A subject field (fact.subject, resolution.subjects, trait.person) names who or what the statement is about; a role field (debtor, creditor, asked_by, asked_of, decided_by) names who holds that role. Take a participant only when the statement is about them or they hold the role, never the speaker only because they said it. A system, product, company, project or topic that is no participant: declare it in new_entities.",
   "- fact and trait `key`: only from TRAIT KEYS; without a fitting key set key and value to null.",
   "- new_entities `type`: only one of ENTITY TYPES, spelled as listed.",
   "- resolution: rationale_state is `stated` only with a verbatim rationale_quote; never invent a reason.",

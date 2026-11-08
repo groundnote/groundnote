@@ -1,4 +1,5 @@
 import type { Db } from "../../src/db/connection.js";
+import type { EntryKind } from "../../src/contracts/kinds.js";
 import { reindexRule } from "../../src/db/fts.js";
 import { jsonLogger, type Logger } from "../../src/log.js";
 import { resolveOptions } from "../../src/search/lexical/options.js";
@@ -43,7 +44,9 @@ export interface RuleSpec {
   quote?: string;
   sourceId?: string;
   timestampS?: number | null;
-  kind?: "rule" | "note";
+  kind?: EntryKind;
+  /** Stored `details` of the kind (docs/memory.md §3); none for rule and note. */
+  details?: object;
   validFrom?: string;
   saidAt?: string;
   supersedes?: string;
@@ -75,6 +78,7 @@ export function addRule(db: Db, spec: RuleSpec): string {
     ...(spec.quote === undefined ? {} : { quote: spec.quote }),
     ...(spec.sourceId === undefined ? {} : { source_id: spec.sourceId }),
     ...(spec.timestampS === undefined ? {} : { timestamp_s: spec.timestampS }),
+    ...(spec.details === undefined ? {} : { details: JSON.stringify(spec.details) }),
   };
   insert(db, "rule_version", version(base));
   if (spec.status !== "proposed") {

@@ -179,21 +179,24 @@ function placeError(db: Db, context: StructureContext, entity: EntityRow, parent
   return null;
 }
 
-/** The checks for a new place, literal duplicate included: a reverted or requested move (docs/structure-adoption.md §5). */
-export function checkNewPlace(db: Db, context: StructureContext, entity: EntityRow, parentId: string | null): StructureError | null {
+/**
+ * The checks for a new place, literal duplicate included: a reverted or requested move (docs/structure-adoption.md §5).
+ * An entity `alongside` accepts may keep the same name there, because it stood beside this one before.
+ */
+export function checkNewPlace(db: Db, context: StructureContext, entity: EntityRow, parentId: string | null, alongside: (id: string) => boolean = () => false): StructureError | null {
   const place = placeError(db, context, entity, parentId);
   if (place !== null) return place;
-  const twin = literalDuplicate(db, entity, { ...stateOf(entity), parent_id: parentId });
+  const twin = literalDuplicate(db, entity, { ...stateOf(entity), parent_id: parentId }, alongside);
   return twin === null ? null : structureError("duplicate-candidate", { current: entityRef(twin) });
 }
 
-/** Same parent, type and `uniqueKey` among live current versions, the entity itself excluded. */
-function literalDuplicate(db: Db, entity: EntityRow, state: State): string | null {
+/** Same parent, type and `uniqueKey` among live current versions, the entity itself and those `alongside` accepts excluded. */
+function literalDuplicate(db: Db, entity: EntityRow, state: State, alongside: (id: string) => boolean = () => false): string | null {
   const rows = db
     .prepare("SELECT id, name FROM entity_current WHERE parent_id IS ? AND type = ? AND status <> 'archived' AND id <> ?")
     .all(state.parent_id, state.type, entity.id) as { id: string; name: string }[];
   const wanted = uniqueKey(state.name);
-  return rows.find((row) => uniqueKey(row.name) === wanted)?.id ?? null;
+  return rows.find((row) => uniqueKey(row.name) === wanted && !alongside(row.id))?.id ?? null;
 }
 
 /** D65: back to the state before the first pending version; a pending create is archived. */

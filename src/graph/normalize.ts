@@ -7,12 +7,22 @@ const LEGAL_FORMS: ReadonlySet<string> = new Set([
 ]);
 
 export function normalize(text: string): string {
+  return split(text).name;
+}
+
+/** The trailing legal forms `normalize` drops, in order (`acme gmbh co kg` → `gmbh co kg`); empty when none. */
+export function legalFormOf(text: string): string {
+  return split(text).legalForm;
+}
+
+function split(text: string): { name: string; legalForm: string } {
   const folded = nameSkeleton(text)
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
   const tokens = folded === "" ? [] : folded.split(" ");
-  while (tokens.length > 1 && LEGAL_FORMS.has(tokens[tokens.length - 1] ?? "")) tokens.pop();
-  return tokens.join(" ");
+  const dropped: string[] = [];
+  while (tokens.length > 1 && LEGAL_FORMS.has(tokens[tokens.length - 1] ?? "")) dropped.unshift(tokens.pop() ?? "");
+  return { name: tokens.join(" "), legalForm: dropped.join(" ") };
 }
 
 /**
