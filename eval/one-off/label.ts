@@ -1,8 +1,10 @@
 /**
  * Q17 label tool (docs/proposals/q17-one-off.md, measurement): one person labels the rule and note
- * proposals of a practice run blind to every detector output, by keyboard, in two passes a day apart
- * and a third look at the disagreements; `einmalig-relevant` also asks where it belongs. Mac only, local only: it reads the scope files read-only and
- * writes its labels outside the repository after every key.
+ * proposals of a practice run blind to every detector output, by keyboard; `einmalig-relevant` also asks where
+ * it belongs. Pass 1 is the review mode: a suggestion of `pnpm eval:one-off-suggest` per case, Enter takes it,
+ * a digit changes it; a fixed blind control group of 50 is mixed in without one. Pass 2 labels the blind group
+ * again a day later, pass 3 decides its disagreements. Mac only, local only: it reads the scope files
+ * read-only and writes its labels outside the repository after every key.
  *
  *   pnpm eval:one-off-label            next open pass (1, then 2, then 3)
  *   pnpm eval:one-off-label status     counts, agreement and kappa, no content
@@ -15,12 +17,18 @@ import { parseArgs } from "node:util";
 import {
   PASSES,
   PASS_KEY,
+  acceptSuggestion,
+  afterLabel,
   blockedReason,
   drawSample,
+  keepVersion1,
+  needsNote,
   orderOf,
   readLabelFile,
   refAt,
   resumeAt,
+  shownSuggestion,
+  startReview,
   summarize,
   writeLabelFile,
   type Label,
@@ -30,11 +38,19 @@ import {
   type Target,
 } from "./labels.js";
 import { readFrame, readProposal, shownContext, type ProposalView } from "./proposals.js";
+import { readSuggestionFile } from "./suggestions.js";
 
 const PRAXIS = join(homedir(), ".groundnote-praxis");
 const REPO = resolve(import.meta.dirname, "../..");
 const CONTEXT_CHARS = 1800;
-const KEYS: Readonly<Record<string, Label>> = { "1": "dauerhaft", "2": "einmalig-relevant", "3": "einmalig-ohne-wert", "4": "unklar" };
+const KEYS: Readonly<Record<string, Label>> = {
+  "1": "dauerhaft",
+  "2": "einmalig-relevant",
+  "3": "einmalig-ohne-wert",
+  "4": "unklar",
+  "5": "entscheidung-verlauf",
+  "6": "falsch-extrahiert",
+};
 const TARGET_KEYS: Readonly<Record<string, Target>> = { c: "commitment", o: "note", e: "event" };
 const ZONE = "Europe/Berlin";
 
@@ -70,7 +86,7 @@ function start(out: string): LabelFile {
   const size = Number(values.size);
   if (!Number.isInteger(size) || size < 1) fail("--size muss eine ganze Zahl über 0 sein.");
   const file: LabelFile = {
-    version: 1,
+    version: 2,
     seed: values.seed,
     created_at: new Date().toISOString(),
     frame: { hits: frame.hits.length, non_hits: frame.nonHits.length },
@@ -79,6 +95,21 @@ function start(out: string): LabelFile {
   };
   writeLabelFile(out, file);
   return file;
+}
+
+/** Pass 1 runs as the review mode: it freezes the complete suggestions into the label file once. */
+function ensureReview(out: string, file: LabelFile): void {
+  if (file.review !== undefined) return;
+  const suggestions = readSuggestionFile(out);
+  if (suggestions === null) fail("Keine Vorschläge: erst `pnpm eval:one-off-suggest` laufen lassen.");
+  if (suggestions.seed !== file.seed) fail("Die Vorschläge gehören zu einer anderen Stichprobe.");
+  const missing = file.sample.filter((ref) => suggestions.suggestions[ref] === undefined).length;
+  if (missing > 0) fail(`${String(missing)} Fälle ohne Vorschlag: \`pnpm eval:one-off-suggest\` erneut starten.`);
+  const suggested = Object.fromEntries(file.sample.map((ref) => {
+    const { label, target, reason } = suggestions.suggestions[ref] ?? fail("Vorschlag fehlt.");
+    return [ref, { label, ...(target === undefined ? {} : { target }), reason }];
+  }));
+  startReview(file, { model: suggestions.model, prompt_id: suggestions.prompt_id, suggested, hits: new Set(readFrame(values.scopes).hits), now: new Date() });
 }
 
 function nextPass(file: LabelFile): Pass | null {
@@ -130,9 +161,15 @@ function render(file: LabelFile, pass: Pass, state: PassState, at: number, note:
     const two = file.passes["2"]?.labels[ref];
     out.push(`${dim("Durchgang 1")} ${one?.label ?? "–"}${one?.target === undefined ? "" : ` → ${one.target}`}${one?.note === undefined ? "" : ` (${one.note})`}   ${dim("Durchgang 2")} ${two?.label ?? "–"}${two?.target === undefined ? "" : ` → ${two.target}`}${two?.note === undefined ? "" : ` (${two.note})`}`);
   }
+  if (pass === 1) {
+    const suggestion = shownSuggestion(file, pass, ref);
+    out.push(suggestion === null ? `${bold("VORSCHLAG")} ${dim("keiner, bitte selbst einordnen")}` : `${bold("VORSCHLAG")} ${suggestion.label}${suggestion.target === undefined ? "" : ` → ${suggestion.target}`}   ${dim(suggestion.reason)}`);
+    const earlier = file.review?.earlier[ref];
+    if (earlier !== undefined) out.push(`${dim("früher")} ${earlier.label}${earlier.note === undefined ? "" : ` · ${earlier.note}`}`);
+  }
   if (given !== undefined) out.push(`${dim("bisher")} ${given.label}${given.target === undefined ? "" : ` → ${given.target}`}${given.note === undefined ? "" : ` · ${given.note}`}`);
   if (note !== undefined) out.push(`${dim("Notiz")} ${note}`);
-  out.push(dim("1 dauerhaft · 2 einmalig-relevant · 3 einmalig-ohne-wert · 4 unklar · ← / b zurück · n Notiz · q Ende"));
+  out.push(dim(`${shownSuggestion(file, pass, ref) === null ? "" : "Enter passt · "}1 dauerhaft · 2 einmalig-relevant · 3 einmalig-ohne-wert · 4 unklar · 5 entscheidung-verlauf · 6 falsch-extrahiert · ← / b zurück · n Notiz · q Ende`));
   process.stdout.write(`${out.join("\n")}\n`);
 }
 
@@ -150,12 +187,20 @@ function nextKey(): Promise<string> {
   return new Promise((resolveKey) => process.stdin.once("data", (data: Buffer) => { resolveKey(data.toString("utf8")); }));
 }
 
+/** After a label: closes the pass when it is full, saves, and returns the next position, or -1 at the end. */
+function advance(out: string, file: LabelFile, state: PassState, at: number): number {
+  const next = afterLabel(state, at, new Date());
+  writeLabelFile(out, file);
+  return next;
+}
+
 async function label(out: string, file: LabelFile): Promise<void> {
   const requested = values.pass === undefined ? nextPass(file) : (Number(values.pass) as Pass);
   if (requested === null) { process.stdout.write("Alle Durchgänge abgeschlossen.\n"); return; }
   if (!PASSES.includes(requested)) fail("--pass ist 1, 2 oder 3.");
   const blocked = blockedReason(file, requested, new Date());
   if (blocked !== null) fail(blocked);
+  if (requested === 1) ensureReview(out, file);
   const state = passState(file, requested);
   if (state.order.length === 0) {
     state.completed_at = new Date().toISOString();
@@ -185,6 +230,20 @@ async function label(out: string, file: LabelFile): Promise<void> {
       shown += Date.now() - typing;
       const given = state.labels[ref];
       if (given !== undefined && note !== undefined) { state.labels[ref] = { ...given, note }; writeLabelFile(out, file); }
+    } else if (key === "\r" || key === "\n") {
+      const suggestion = shownSuggestion(file, requested, ref);
+      if (suggestion === null) continue;
+      if (needsNote(suggestion.label, note, state.labels[ref])) {
+        // An `unklar` taken over still needs its one line why.
+        const typing = Date.now();
+        note = await askNote(undefined);
+        shown += Date.now() - typing;
+        if (note === undefined) { render(file, requested, state, at, note); continue; }
+      }
+      state.labels[ref] = acceptSuggestion(suggestion, state.labels[ref], note, new Date(), Date.now() - shown);
+      at = advance(out, file, state, at);
+      note = undefined;
+      if (at === -1) break;
     } else {
       const chosen = KEYS[key];
       if (chosen === undefined) continue;
@@ -194,7 +253,7 @@ async function label(out: string, file: LabelFile): Promise<void> {
         target = TARGET_KEYS[await nextKey()];
         if (target === undefined) { render(file, requested, state, at, note); continue; }
       }
-      if (chosen === "unklar" && note === undefined && state.labels[ref]?.note === undefined) {
+      if (needsNote(chosen, note, state.labels[ref])) {
         // The scheme asks one line why a case is unclear.
         const typing = Date.now();
         note = await askNote(undefined);
@@ -205,12 +264,9 @@ async function label(out: string, file: LabelFile): Promise<void> {
       const kept = note ?? before?.note;
       // A correction keeps the time of the first decision: the speed target is about that one.
       state.labels[ref] = { label: chosen, ...(target === undefined ? {} : { target }), ...(kept === undefined ? {} : { note: kept }), at: new Date().toISOString(), ms: before?.ms ?? Date.now() - shown };
-      if (resumeAt(state) === state.order.length) state.completed_at ??= new Date().toISOString();
-      writeLabelFile(out, file);
+      at = advance(out, file, state, at);
       note = undefined;
-      if (state.completed_at !== undefined && at === state.order.length - 1) break;
-      at = Math.min(at + 1, state.order.length - 1);
-      if (state.labels[refAt(state, at)] !== undefined && state.completed_at === undefined) at = resumeAt(state);
+      if (at === -1) break;
     }
     // The clock runs per proposal: a note or a cancelled choice does not restart it, a new proposal does.
     if (refAt(state, at) !== shownRef) {
@@ -230,6 +286,7 @@ if (command === "status") {
   const file = readLabelFile(out);
   process.stdout.write(file === null ? "Noch keine Labels.\n" : `${JSON.stringify(summarize(file), null, 1)}\n`);
 } else if (command === "label") {
+  keepVersion1(out);
   await label(out, start(out));
 } else {
   fail(`Unbekannter Befehl: ${command}`);

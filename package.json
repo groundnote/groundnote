@@ -30,7 +30,8 @@
     "eval:lexical": "NODE_OPTIONS=--expose-gc tsx eval/lexical/run.ts",
     "eval:structure": "tsx eval/structure/run.ts",
     "eval:semantic": "NODE_OPTIONS=--expose-gc tsx eval/semantic/run.ts",
-    "eval:one-off-label": "tsx eval/one-off/label.ts"
+    "eval:one-off-label": "tsx eval/one-off/label.ts",
+    "eval:one-off-suggest": "tsx eval/one-off/suggest.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.6",

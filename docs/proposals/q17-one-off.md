@@ -69,17 +69,29 @@ Gaps:
 
 ## Labels
 
-Replaces `lasting | one-off`. One label per proposal, decided in this order:
+Replaces `lasting | one-off`. One label per proposal (keys 1 to 6 in the tool), decided in this order:
+`falsch-extrahiert`, `entscheidung-verlauf`, then the four below the line.
 
 | Label | Rule | Examples (invented) |
 |---|---|---|
+| `falsch-extrahiert` (6) | The statement renders the quote wrongly: actor, date, negation, scope or subject differ. A plain paraphrase is no error. Nothing else is judged | Quote "Anna fragt beim Lieferanten nach", statement "Anna bestellt beim Lieferanten" |
+| `entscheidung-verlauf` (5) | It records what was decided, when and why; its value is the history, since the current state stands in the system anyway | "Wir nehmen Lieferant X, weil Y zu spät liefert" |
 | `dauerhaft` | Read with speaker and context, it applies to more than one occasion: habit, standing condition, recurring date, a bounded period in which it applies repeatedly | "Jour fixe ist montags um 9"; "Bis Jahresende gilt der Aktionspreis von 49 €" |
 | `einmalig-relevant` | One occasion, and someone would act on it or look it up later: an owed act, something that holds for a period, an agreed or done thing with a consequence. Also records `target: commitment \| note \| event` | "Anna schickt dem Lieferanten bis Freitag das Angebot" (`commitment`); "Diese Woche bitte keine Anrufe nach 16 Uhr" (`note`) |
 | `einmalig-ohne-wert` | One occasion, nothing to act on or look up: logistics of the meeting itself, small talk, an act already over without consequence | "Ich schick dir gleich den Link zum Call"; "Wir machen kurz fünf Minuten Pause" |
 | `unklar` | Quote and context do not decide; the label carries one line why | "Das machen wir dann so" without the preceding turn |
 
 Doubt between `einmalig-relevant` and `einmalig-ohne-wert`: `einmalig-relevant`, because a loss costs more than a
-look. Doubt between `dauerhaft` and either one-off class: `unklar`.
+look. Doubt between `dauerhaft` and either one-off class: `unklar`. Doubt between `entscheidung-verlauf` and
+`einmalig-relevant` (an agreed thing with a consequence, `event`): `entscheidung-verlauf` when the reason or the
+choice among options is the content, `einmalig-relevant` when what follows from it is.
+
+The two classes added for the review mode in the measurement:
+
+| Label | Detection | Loss rate | Misroute | Right kind |
+|---|---|---|---|---|
+| `entscheidung-verlauf` | counts as one-off (positive) | counts: kept as a lasting rule it is lost | – | target kind open (`resolution` or `event`); excluded until decided |
+| `falsch-extrahiert` | excluded, as `unklar` | excluded | excluded | excluded; reported as the extractor's own error rate (weighted) |
 
 ## Edge cases
 
@@ -195,19 +207,63 @@ is not found (a commitment with `expires_on` after that day, a note expiring bef
 the hand check (Wilson 12–41 %), roughly 30 to 100 among the 250 non-hits, both one-off classes together; the
 relevant share is unknown until S1.
 
+## Review mode (S1, from 2026-11-08)
+
+Labelling 263 cases by hand from nothing took 16.6 s median per case in the first 25. Pass 1 therefore shows a
+suggestion per case and the person checks it; a blind control group measures what the suggestion does to the
+labels.
+
+- **Suggestion.** `pnpm eval:one-off-suggest` (`eval/one-off/suggest.ts`) sorts every case of the sample, the
+  blind ones too, into the six labels with a target and one line why. Model `claude-sonnet-5-5` through the
+  subscription runner (`claude -p`, `src/extraction/claude-cli.ts`, the way of the practice tests), prompt
+  `SYSTEM_PROMPT` in `eval/one-off/suggestions.ts`; the answers go to `~/.groundnote-praxis/labels/q17/suggestions.json`.
+  It sees what the person sees (statement, quote, speaker, date, source, the same context window), never a
+  detector output or a label of the person.
+- **Cost (measured 2026-11-08).** 263 calls, 0 failures, 341 s with 4 in parallel, 909k input and 91k output
+  tokens: $2.73 at list price (all input booked at the input price, so an upper bound). Over the subscription no
+  price is billed per call. A first run with an earlier prompt cost the same ($2.78) and is kept aside.
+- **Why this model.** It is neither the later Q17 judge nor the extractor. The judge of S2 is JEV with the
+  question "Does this hold beyond one occasion?"; a person who checks that judge's own suggestions would
+  measure the judge against itself, and S2 would grade on labels it shaped. The extractor (Opus,
+  `claude-opus-5-5` in practice test 3) wrote the proposals and would grade its own output. Sonnet with the
+  label scheme as its prompt shares neither model nor prompt with either.
+- **Control group.** At the start of the review mode, 50 refs are drawn with seeds `<seed>/blind-hits` and `<seed>/blind` from the refs
+  not yet labelled, hits and non-hits in proportion (the hit status is read for the draw and not kept). They are
+  shown in the same layout with "kein Vorschlag" in place of the suggestion, mixed at random into pass 1.
+  The suggestions are frozen into the label file at that moment.
+- **Keys.** Enter takes the suggestion, a digit replaces it (`2` asks the target), `n` adds a note, `4` and an
+  `unklar` taken with Enter ask one line why.
+- **Earlier labels.** The 25 labels given before the review mode stay; the 7 `unklar` among them are shown again,
+  at the end of pass 1, with their earlier label and note. These 25 are in neither comparison group: they were
+  not assigned at random and the 7 are the hard cases. The version 1 file is kept once as `labels.v1.json`.
+- **Pass 2** labels only the 50 blind refs again, blind, at least 24 h after pass 1 is complete; pass 3 decides
+  their disagreements. The other refs have one pass, given with a suggestion in view.
+- **Evaluation** (`status`, counts only):
+  - agreement of pass 1 with the suggestion (same label, and the same target with `einmalig-relevant`), reviewed
+    against blind, each with a Wilson interval, and the difference (anchor effect) with Newcombe's interval;
+  - share of `einmalig-relevant` and `entscheidung-verlauf` in each group, since anchoring would lose them first;
+  - per class, over the blind group's final labels, how often the suggestion puts the case elsewhere
+    (`suggestion_miss`: the loss if the suggestion were taken unseen), and a 6 × 6 table suggestion × person;
+  - κ and raw agreement of pass 1 and 2 over the 50.
+- **Reading it.** At 50 against about 190 only a large anchor shows: the interval of the difference is about
+  ± 12 points wide. An interval above 0 means labels moved towards the suggestion; then the reviewed labels do
+  not enter the S2 gate alone, and a blind pass over a random part of them follows. `suggestion_miss` with about
+  10 cases per class is descriptive, not a gate.
+
 ## Sample and labelling
 
 - **Population.** The 402 `rule` and `note` proposals of practice test 3: 13 hits, 389 non-hits.
 - **Sample.** All 13 hits and 250 non-hits drawn from the 389 with a fixed seed, kept with the labels.
 - **Blind.** No detector output shown; hits and non-hits shuffled together.
-- **Passes.** Two passes by the same person at least one day apart; reconciled; a third look decides each
-  disagreement, a different target kind within `einmalig-relevant` included. Cohen's κ over the four labels is
+- **Passes.** Since the review mode: pass 1 over all 263 with suggestions and the blind control group, pass 2
+  and 3 over the 50 blind only (section above); κ is reported over the 50. Planned before it: two passes by the same person at least one day apart; reconciled; a third look decides each
+  disagreement, a different target kind within `einmalig-relevant` included. Cohen's κ over the six labels is
   reported, target agreement within `einmalig-relevant` too. A pass is closed once the next one has started.
 - **Weighting.** The non-hits are a sample, the hits a census. Every estimate over the whole 402 weighs a
   non-hit case 389/250 ≈ 1.556 and a hit 1, e.g. recall = (TP_hit + 1.556 · TP_non) / (P_hit + 1.556 · P_non).
   An unweighted recall over the 263 overstates the hit stratum. Intervals use the effective n
   ((Σw)² / Σw²), with 0 losses too.
-- **Tool.** `pnpm eval:one-off-label` (`eval/one-off/label.ts`). Labels stay in `~/.groundnote-praxis/labels/q17/`,
+- **Tool.** `pnpm eval:one-off-suggest`, then `pnpm eval:one-off-label` (`eval/one-off/label.ts`). Labels stay in `~/.groundnote-praxis/labels/q17/`,
   never in the repository. After reconciling they become the eval suite `one-off.json` (proposal ref → label,
   target kind) in the format of `eval/quality`, in the operator's eval directory, so the nightly run reports it
   without case data in the repository.

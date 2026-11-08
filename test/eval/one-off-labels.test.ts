@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import {
   disagreements,
   drawSample,
   finalLabels,
+  keepVersion1,
   orderOf,
   readLabelFile,
   resumeAt,
@@ -24,7 +25,7 @@ const at = "2026-11-08T10:00:00.000Z";
 const given = (label: Label, ms = 4000) => ({ label, at, ms, ...(label === "einmalig-relevant" ? { target: "commitment" as const } : {}) });
 
 function file(sample: string[]): LabelFile {
-  return { version: 1, seed: "gq-fixture", created_at: at, frame: { hits: 1, non_hits: sample.length - 1 }, sample, passes: {} };
+  return { version: 2, seed: "gq-fixture", created_at: at, frame: { hits: 1, non_hits: sample.length - 1 }, sample, passes: {} };
 }
 
 describe("sample and order", () => {
@@ -103,8 +104,9 @@ describe("agreement", () => {
     expect(Object.fromEntries(finalLabels(f))).toEqual({ a: "dauerhaft", b: "einmalig-relevant", c: "unklar" });
     const summary = summarize(f);
     expect(summary.passes["1"]).toEqual({ labelled: 3, of: 3, completed: true, median_s: 6, over_10_s: 1 });
-    expect(summary.agreement).toMatchObject({ compared: 3, agree: 2 });
-    expect(summary.final).toEqual({ dauerhaft: 1, "einmalig-relevant": 1, "einmalig-ohne-wert": 0, unklar: 1, open: 0 });
+    expect(summary.agreement).toMatchObject({ compared: 3, agree: 2, wilson: [0.208, 0.939] });
+    expect(summary.review).toBeNull();
+    expect(summary.final).toEqual({ dauerhaft: 1, "einmalig-relevant": 1, "einmalig-ohne-wert": 0, unklar: 1, "entscheidung-verlauf": 0, "falsch-extrahiert": 0, open: 0 });
     expect(summary.targets).toEqual({ commitment: 1, note: 0, event: 0 });
     expect(JSON.stringify(summary)).not.toMatch(/"a"|"b"|"c"/u);
   });
@@ -125,11 +127,26 @@ describe("label file", () => {
     expect(readLabelFile(out)).toEqual(f);
     expect(statSync(out).mode & 0o777).toBe(0o700);
     expect(statSync(join(out, "labels.json")).mode & 0o777).toBe(0o600);
-    expect(JSON.parse(readFileSync(join(out, "labels.json"), "utf8"))).toMatchObject({ version: 1 });
-    expect(() => { writeLabelFile(out, { ...f, version: 2 } as unknown as LabelFile); }).toThrow();
+    expect(JSON.parse(readFileSync(join(out, "labels.json"), "utf8"))).toMatchObject({ version: 2 });
+    expect(() => { writeLabelFile(out, { ...f, version: 3 } as unknown as LabelFile); }).toThrow();
     const noTarget = { ...f, passes: { "1": { order: ["a"], labels: { a: { label: "einmalig-relevant" as const, at, ms: 1 } } } } };
     expect(() => { writeLabelFile(out, noTarget); }).toThrow(/target/u);
     expect(readLabelFile(join(dir, "missing"))).toBeNull();
+  });
+
+  it("reads version 1 as version 2 in memory and keeps one copy of it before the first write", () => {
+    dir = mkdtempSync(join(tmpdir(), "gn-q17-"));
+    const out = join(dir, "labels");
+    const v1 = { ...file(["a"]), version: 1, passes: { "1": { order: ["a"], labels: { a: given("unklar") } } } };
+    mkdirSync(out, { mode: 0o700 });
+    writeFileSync(join(out, "labels.json"), JSON.stringify(v1), { mode: 0o600 });
+    expect(readLabelFile(out)).toMatchObject({ version: 2, passes: { "1": { labels: { a: { label: "unklar" } } } } });
+    expect(JSON.parse(readFileSync(join(out, "labels.json"), "utf8"))).toMatchObject({ version: 1 });
+    keepVersion1(out);
+    expect(JSON.parse(readFileSync(join(out, "labels.v1.json"), "utf8"))).toEqual(v1);
+    writeLabelFile(out, file(["b"]));
+    keepVersion1(out);
+    expect(JSON.parse(readFileSync(join(out, "labels.v1.json"), "utf8"))).toEqual(v1);
   });
 });
 
