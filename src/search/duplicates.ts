@@ -35,6 +35,11 @@ function maxOrNull(a: number | null, b: number | null): number | null {
   return Math.max(a, b);
 }
 
+/** An expired proposal (D393) left the queues: it is no repeat a new proposal of the same quote would contradict. */
+function expired(db: Db, row: VersionRow): boolean {
+  return row.status === "proposed" && db.prepare("SELECT 1 FROM expired_proposal WHERE rule_id = ? AND version = ?").get(row.rule_id, row.version) !== undefined;
+}
+
 /**
  * Stage a over the scope with `text = statement` and `terms = keywords`, proposals included:
  * the heads visible today, in stage-a order, at most `limit` distinct rules, none of `exclude`,
@@ -59,7 +64,7 @@ export function duplicateCandidates(
   const heads = new Map<string, DuplicateCandidate>();
   for (const hit of stage.hits) {
     const head = resolveHead(db, hit.row, visibility);
-    if (head === null || excluded.has(head.rule_id)) continue;
+    if (head === null || excluded.has(head.rule_id) || expired(db, head)) continue;
     const seen = heads.get(head.rule_id);
     if (seen !== undefined) {
       seen.coverage = maxOrNull(seen.coverage, hit.coverage);

@@ -3,7 +3,7 @@ import { ApprovalConfig } from "../../../src/config/approval.js";
 import type { Db } from "../../../src/db/connection.js";
 import { classifyFacts, readSourceFacts, textPatterns } from "../../../src/decision/policy/classify.js";
 import { ProposalRequest } from "../../../src/domain/proposal-schemas.js";
-import { ensureReadings, locatedSpans } from "../../../src/domain/quote-check.js";
+import { ensureReadings, linePieces, MAX_PROBE_CHARS, storedPlaces } from "../../../src/domain/quote-check.js";
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { mailRequest } from "../../domain/sources-fixtures.js";
@@ -142,14 +142,16 @@ describe("Q1: external-sensitive reads the quote and a small window, not the who
     expect(readSourceFacts(db, request()).near?.some((t) => t.field === "near")).toBe(true);
   });
 
-  it("takes a search for the second place that spends the budget as a second place", () => {
+  it("takes a search for further places that spends the budget as incomplete", () => {
     const db = kindsScope(opened);
     const misses = Array.from({ length: 400 }, () => "Bei den schwarzen Haken bitte immer erst").join(" ");
-    storeMail(db, [QUOTE, misses].join("\n"));
+    const text = [QUOTE, misses].join("\n");
+    storeMail(db, text);
     ensureReadings(db, MAIL);
-    const bytes = db.prepare("SELECT octet_length(value) FROM source_reading WHERE source_id = ? AND form = 'lines'").pluck().get(MAIL) as number;
-    expect(locatedSpans(db, MAIL, 1)(QUOTE)).toEqual({ first: 1, last: 1, again: false });
-    expect(locatedSpans(db, MAIL, 1, bytes)(QUOTE)).toEqual({ first: 1, last: 1, again: true });
+    const bytes = db.prepare("SELECT octet_length(value) FROM source_reading WHERE source_id = ? AND form = 'plain'").pluck().get(MAIL) as number;
+    const places = storedPlaces(db, MAIL, 1, () => linePieces(text));
+    expect(places(QUOTE, { left: MAX_PROBE_CHARS })).toEqual({ places: [{ first: 1, last: 1 }], complete: true });
+    expect(places(QUOTE, { left: bytes })).toEqual({ places: [{ first: 1, last: 1 }], complete: false });
   });
 
   it("still raises injection for a phrase anywhere in the source", () => {

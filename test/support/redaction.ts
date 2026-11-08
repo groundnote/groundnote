@@ -57,6 +57,10 @@ function seedRules(db: Db): void {
   insert(db, "rule_version", version({ rule_id: "acme-0004", source_id: "jamie:m2", version: 2, status: "rejected", reason: "wrong", changed_by: "person:1" }));
   insert(db, "decision", { rule_id: "acme-0004", version: 1, kind: "reject", origin: "grant", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: "wrong", new_version: 2 });
   insert(db, "classification", { rule_id: "acme-0002", version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: "[]", patterns: "[]", detector: "[]", sender: "none", sender_basis: "none", model: null, outcome: "review", reasons: '["manual"]', basis: "manual", classified_at: AT });
+  insert(db, "proposal_expiry", { seq: 1, rule_id: "acme-0002", version: 1, expired_at: AT, ttl_days: 14 });
+  insert(db, "proposal_restore", { expiry_seq: 1, restored_by: "person:1", restored_by_identity: "anna@example.org", restored_at: AT });
+  insert(db, "proposal_expiry", { seq: 2, rule_id: "acme-0003", version: 1, expired_at: AT, ttl_days: 14 });
+  insert(db, "proposal_replaced", { rule_id: "acme-0003", version: 1, by_rule_id: "acme-0002", replaced_at: AT });
   insert(db, "secret_finding", { source_id: MAIL, ruleset: "r1", patterns: "[]", grant_id: "service:1", channel: "api", found_at: AT });
 }
 

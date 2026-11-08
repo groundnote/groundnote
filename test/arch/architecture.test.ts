@@ -121,6 +121,20 @@ describe("architecture", () => {
     expect(reached.filter(inDir("src/keys"))).toEqual([]);
   });
 
+  it("AT1, D393: the expiry is reached from the tick in src/main.ts, never from src/mcp/**; the approval page only restores", () => {
+    const expire = "src/decision/policy/expire.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(expire);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(expire)).sort()).toEqual(["src/approval/expired.ts", "src/main.ts"]);
+    expect(filesContaining(/\bexpireProposals\(/).filter((file) => file !== expire)).toEqual(["src/main.ts"]);
+    for (const table of ["proposal_expiry", "proposal_restore"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual([expire]);
+      expect(filesContaining(changerOf(table)).filter((file) => !isMigration(file)), table).toEqual([expire]);
+    }
+    // The replacement is written by the filing that takes the key over, in its transaction, and by nothing else.
+    expect(filesContaining(writerOf("proposal_replaced")).filter((file) => !isMigration(file))).toEqual(["src/domain/kinds/proposal-port.ts"]);
+    expect(filesContaining(changerOf("proposal_replaced")).filter((file) => !isMigration(file))).toEqual(["src/domain/kinds/proposal-port.ts"]);
+  });
+
   it("AT2e: files of src/redaction/** are imported only as docs/redaction.md §6 says", () => {
     const allowed: Record<string, (file: string) => boolean> = {
       "src/redaction/targets.ts": isRedaction,
@@ -209,6 +223,8 @@ describe("architecture", () => {
       "src/domain/kinds/support-window.ts",
       // Package 7: the composition root builds the proposal port with its intake context and the ruleset.
       "src/memory/runtime.ts",
+      // D393: the composition root runs the expiry tick, the only caller of expireProposals.
+      "src/main.ts",
     ]);
     const importers = files.filter((file) => !isPolicy(file) && (graph.get(file) ?? []).some(isPolicy));
     // Structure's classifier reuses the pure secret scan only (AT1c).

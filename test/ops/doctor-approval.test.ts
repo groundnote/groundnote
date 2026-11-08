@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
-import { checkInternalParticipants } from "../../src/ops/doctor/approval-checks.js";
+import { checkInternalParticipants, checkProposalExpiry } from "../../src/ops/doctor/approval-checks.js";
+import type { OpsStatus } from "../../src/ops/schemas.js";
 
 const ADDRESS = "chef@example.org";
 const approval = (input: unknown): ApprovalConfig => ApprovalConfig.parse(input);
@@ -51,5 +52,25 @@ describe("doctor: approval-participants (threat model FE6)", () => {
     expect(checkInternalParticipants({ approval: approval({ mode: "autonomous", scopes: { acme: { mode: "autonomous" } } }) }).status).toBe("skip");
     expect(checkInternalParticipants({ approval: undefined }).status).toBe("skip");
     expect(checkInternalParticipants(undefined).status).toBe("skip");
+  });
+});
+
+describe("doctor: approval-expiry (D393)", () => {
+  const status = (scopes: { scope: string; proposals_expiring?: number | null }[]) => ({ scopes }) as unknown as OpsStatus;
+
+  it("warns with how many proposals expire at the next tick, per scope", () => {
+    const found = checkProposalExpiry(status([{ scope: "acme", proposals_expiring: 12 }, { scope: "beta", proposals_expiring: 0 }]));
+    expect(found).toMatchObject({ id: "approval-expiry", status: "warn" });
+    expect(found.message).toContain("12 proposals expire at the next tick (acme 12, beta 0)");
+    expect(found.remedy).toContain("proposal_ttl_days: null");
+  });
+
+  it("is ok when nothing expires at the next tick", () => {
+    expect(checkProposalExpiry(status([{ scope: "acme", proposals_expiring: 0 }]))).toMatchObject({ id: "approval-expiry", status: "ok" });
+  });
+
+  it("skips without expiry and without an answer of the service", () => {
+    expect(checkProposalExpiry(status([{ scope: "acme", proposals_expiring: null }, { scope: "beta" }])).status).toBe("skip");
+    expect(checkProposalExpiry(undefined).status).toBe("skip");
   });
 });

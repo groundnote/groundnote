@@ -47,7 +47,16 @@ describe("approval config", () => {
       authserv_ids: [],
       model_classifier: false,
       digest: null,
+      proposal_ttl_days: 14,
     });
+  });
+
+  it("takes proposal_ttl_days from 1 to 365 or null for never, and refuses the rest (D393)", () => {
+    expect(parseConfig(withApproval({ mode: "manual", proposal_ttl_days: 1 })).approval?.proposal_ttl_days).toBe(1);
+    expect(parseConfig(withApproval({ mode: "manual", proposal_ttl_days: 365 })).approval?.proposal_ttl_days).toBe(365);
+    expect(parseConfig(withApproval({ mode: "manual", proposal_ttl_days: null })).approval?.proposal_ttl_days).toBeNull();
+    for (const bad of [0, 366, 1.5, "14"]) expect(() => parseConfig(withApproval({ mode: "manual", proposal_ttl_days: bad })), String(bad)).toThrow(StartupError);
+    expect(parseConfig(validConfig()).approval).toBeUndefined();
   });
 
   it("requires mode inside the block and accepts each of the three modes", () => {

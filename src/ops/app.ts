@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { Db } from "../db/connection.js";
 import { chmodSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
 import { connect } from "node:net";
 import { resolve } from "node:path";
@@ -68,6 +69,8 @@ export interface OpsDeps {
   log: Logger;
   /** `groundnote backup verify`: the named scopes, already known to exist. */
   verify: (scopes: readonly string[]) => Promise<VerifyReport>;
+  /** Proposals the next expiry tick would expire in an open scope (D393), `null` when nothing expires. */
+  expiring?: (db: Db) => number | null;
   /** Configured scope names, in config order. */
   configured: readonly string[];
   /** `POST /ops/backup/run` (11.1); may throw `BackupRefused`. */
@@ -248,6 +251,7 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         newest_redaction_at: deps.ops.newestRedactionAt(scope),
         proven_key_id: deps.ops.provenKey(scope)?.keyId ?? null,
         redaction: redactionOf(scope, created, reason),
+        ...(deps.expiring === undefined || !created || reason !== null ? {} : { proposals_expiring: deps.expiring(deps.scopes.open(scope)) }),
       };
     });
     return {

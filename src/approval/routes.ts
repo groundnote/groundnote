@@ -11,7 +11,7 @@ import { SESSION_LIFETIME_S, signSession } from "../auth/session.js";
 import { ruleRef, scopeOfRuleId, sourceRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { searchSettings } from "../domain/rules.js";
-import { BULK_DECISION_PATH } from "../decision/bulk.js";
+import { BULK_DECISION_PATH, rejectableException } from "../decision/bulk.js";
 import { todayIn } from "../domain/time.js";
 import { Day, RuleId, ScopeName } from "../domain/schemas.js";
 import { scopeOfEntityId } from "../graph/ids.js";
@@ -23,11 +23,11 @@ import { ApiError, readForm, toErrorResponse, validationFailed, rateLimited } fr
 import { clientAddress, RateLimiter } from "../http/rate-limit.js";
 import { autoData, autoStructure, defaultSince, exceptionsData, scopeCounts } from "./policy-queries.js";
 import { autoPage, classificationSection, exceptionsPage, scopePolicy, standsAuto } from "./policy-views.js";
-import { openProposals, pageRefs, rejectedProposals, rulePage } from "./queries.js";
+import { decidedKind, openProposals, pageRefs, rejectedProposals, rulePage } from "./queries.js";
 import { REDACTION_ERROR_TEXT, redactEntryLink, redactedRulePage, redactLink } from "./redaction-views.js";
 import { STYLESHEET } from "./style.js";
 import { concernsSection, structureHref, structurePage, structureSection } from "./structure-views.js";
-import { errorPage, loginPage, proposalsPage, rejectedPage, rulePageView, type Done, type Html, type Viewer } from "./views.js";
+import { errorPage, loginPage, proposalsPage, rejectedPage, rulePageView, type Done, type Html, type RuleGroup, type Viewer } from "./views.js";
 
 /** Section 5.3: no script, no foreign origin, no framing. */
 export const PAGE_CSP =
@@ -175,8 +175,24 @@ const StructureQuery = z
   .strict();
 /** `?done=<decision>` after a form decision; the notice itself is rendered from stored state. */
 const RuleQuery = z
-  .object({ done: z.enum(["confirm", "reject", "revoke", "review"]).optional(), linked: z.enum(["confirm", "reject"]).optional() })
+  .object({
+    done: z.enum(["confirm", "reject", "revoke", "review"]).optional(),
+    linked: z.enum(["confirm", "reject"]).optional(),
+    /** "Confirm, next" and "Reject, next" (D394): a group of the exceptions page, and the rule decided just before. */
+    group: z
+      .string()
+      .transform((g, ctx) => rejectableException(g) ?? (ctx.addIssue({ code: "custom", message: "not an exception group" }), z.NEVER))
+      .optional(),
+    decided: RuleId.optional(),
+  })
   .strict();
+
+/** The group the rule page goes on in (D394); the rule named in `decided` gets its notice only if stored state confirms it. */
+function ruleGroup(db: Db, query: z.infer<typeof RuleQuery>): RuleGroup | null {
+  if (query.group === undefined) return null;
+  const kind = query.decided === undefined ? null : decidedKind(db, query.decided);
+  return { exception: query.group, decided: query.decided === undefined || kind === null ? null : { id: query.decided, kind } };
+}
 
 function registerSession(app: App, deps: RouteDeps): void {
   /** Section 5.3: the login and logout routes exist only in dev-token mode. */
@@ -350,12 +366,14 @@ function registerPages(app: App, deps: RouteDeps): void {
       return send(c, redactedRulePage(viewer(caller, deps), id.data, tombstone));
     }
     const page = rulePage(db, scope, id.data, searchSettings(deps.config), at);
+    const group = page === undefined ? null : ruleGroup(db, query.data);
+    const decidedId = group?.decided?.id;
     logAccess([db], {
       caller,
       operation: "read_rule",
       outcome: page === undefined ? 404 : 200,
       crossScope: false,
-      refs: page === undefined ? [] : pageRefs(page),
+      refs: page === undefined ? [] : [...pageRefs(page), ...(decidedId === undefined ? [] : [ruleRef(decidedId)])],
       at,
     });
     if (page === undefined) throw new ApiError(404, "not-found");
@@ -365,7 +383,7 @@ function registerPages(app: App, deps: RouteDeps): void {
     const shown = viewer(caller, deps);
     const concerns = concernsSection(shown, id.data, pendingConcerns(db, id.data), query.data.linked ?? null);
     const links = html`${redactLink(shown, scope, ruleRef(id.data))}${page.source.kind === "manual" ? "" : redactLink(shown, scope, sourceRef(page.current.sourceId))}`;
-    return send(c, rulePageView(shown, page, done, concerns, classificationSection(page.classification, shown.zone), links));
+    return send(c, rulePageView(shown, page, done, concerns, classificationSection(page.classification, shown.zone), links, group));
   });
 }
 

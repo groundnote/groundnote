@@ -64,10 +64,11 @@ export class KindsEntryReadPort implements EntryReadPort {
     const db = this.deps.open(filter.scope);
     const redacted = redactedIds(db, "rule");
     const statuses = filter.includeProposed ? "('confirmed','proposed')" : "('confirmed')";
+    const open = filter.openProposalsOnly === true ? " AND (v.status <> 'proposed' OR EXISTS (SELECT 1 FROM open_proposal o WHERE o.rule_id = v.rule_id AND o.version = v.version))" : "";
     const rows = db
       .prepare(
         `SELECT ${VERSION_COLUMNS} FROM rule r JOIN current_version v ON v.rule_id = r.id JOIN current_source s ON s.id = v.source_id
-          WHERE v.status IN ${statuses} ORDER BY v.said_at, r.seq`,
+          WHERE v.status IN ${statuses}${open} ORDER BY v.said_at, r.seq`,
       )
       .all() as VersionRow[];
     const below = filter.entity === undefined ? null : this.descendants(db, filter.entity);

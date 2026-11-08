@@ -9,6 +9,7 @@ import { ruleId, ruleRef, scopeOfRuleId, sourceRef } from "./ids.js";
 import { DuplicateReport, reportDuplicates } from "./duplicates.js";
 import { holdsNul } from "./nul.js";
 import { nextSeq, RULE_NOT_REDACTED, tombstoneOf } from "./redacted.js";
+import { VALUE_ORDER } from "./value-order.js";
 import { checkQuote, diagnoseStoredQuote, QUOTE_REMEDY, type QuoteDiagnosis } from "./quote-check.js";
 import type { ProposalInput, ProposalRequest } from "./proposal-schemas.js";
 import { EntryKind, Instant, RuleId, RuleRef } from "./schemas.js";
@@ -98,6 +99,8 @@ export interface ProposeContext {
   search: SearchSettings;
   /** Who wrote the reading fields; a model, agent or extractor, unless a person proposes. */
   readingOrigin?: ReadingOrigin;
+  /** The expired proposal of the same quote whose `proposal_key` this one takes over (D393). */
+  takesOverExpired?: string;
 }
 
 /** `<public_url>/approval/rules/<id>`. */
@@ -193,22 +196,44 @@ export function quoteRefusal(db: Db, source: ProposalRequest["source"], rights: 
   return { ok: false, refusal: "quote-not-found", diagnosis, remedy: QUOTE_REMEDY[diagnosis.cause] };
 }
 
-/** Stops at one over the limit, so the count costs no more on a source that is far over it. */
+/**
+ * Stops at one over the limit, so the count costs no more on a source that is far over it. Counts every current
+ * `proposed` version, the expired ones too: expiry must not lift the bound on what one source can file
+ * (docs/security/threat-model.md), and a new version of the source still walks all of them. A person finds the
+ * expired ones on `/approval/expired`; `takesOverExpired` is the only filing let past, and it replaces the expired
+ * one in the same transaction (`proposal_replaced`), which then counts no more and is no more walked, so the sum
+ * stays at the limit.
+ */
 function openProposalsAt(db: Db, source: string): number {
   return db
     .prepare(
       `SELECT count(*) FROM (SELECT 1 FROM rule r JOIN current_version c ON c.rule_id = r.id
-        WHERE c.source_id = ? AND c.status = 'proposed' AND ${RULE_NOT_REDACTED} LIMIT ?)`,
+        WHERE c.source_id = ? AND c.status = 'proposed' AND ${RULE_NOT_REDACTED}
+          AND NOT EXISTS (SELECT 1 FROM proposal_replaced x WHERE x.rule_id = r.id) LIMIT ?)`,
     )
     .pluck()
     .get(source, MAX_OPEN_PROPOSALS_PER_SOURCE + 1) as number;
+}
+
+/**
+ * The one exception to the limit (D393): a new proposal of a quote whose proposal of that source expired takes its
+ * key over. The key then names the new one, which is open, and the expired one is replaced (`proposal_replaced`), so
+ * per quote and kind the source carries one counted proposal; a second filing of the quote is a `duplicate` until
+ * the new one expires too.
+ */
+function takesOverExpired(db: Db, ruleId: string | undefined, source: string): boolean {
+  if (ruleId === undefined) return false;
+  return (
+    db.prepare("SELECT 1 FROM expired_proposal x JOIN current_version c ON c.rule_id = x.rule_id AND c.version = x.version WHERE x.rule_id = ? AND c.source_id = ?").get(ruleId, source) !==
+    undefined
+  );
 }
 
 const SOURCE_RULE_LIMIT: Refused = {
   ok: false,
   refusal: "source-rule-limit",
   message: `This source already carries ${String(MAX_OPEN_PROPOSALS_PER_SOURCE)} open proposals.`,
-  remedy: "Have a person confirm or reject the open proposals of this source, then file this one again.",
+  remedy: "Have a person confirm or reject the open proposals of this source (expired ones count too, see /approval/expired), then file this one again.",
 };
 
 /**
@@ -232,7 +257,9 @@ export function propose(db: Db, request: ProposalRequest, context: ProposeContex
     const details = storedDetails(request.kind, checked.details);
     const reading = storedReading(request.reading ?? null, context.readingOrigin ?? "extractor");
     // A manual source has no quote to probe and no new version that would walk its rules.
-    if (source.kind !== "manual" && openProposalsAt(db, source.id) >= MAX_OPEN_PROPOSALS_PER_SOURCE) return SOURCE_RULE_LIMIT;
+    if (source.kind !== "manual" && !takesOverExpired(db, context.takesOverExpired, source.id) && openProposalsAt(db, source.id) >= MAX_OPEN_PROPOSALS_PER_SOURCE) {
+      return SOURCE_RULE_LIMIT;
+    }
     const seq = nextSeq(db, "rule");
     const id = ruleId(request.scope, seq);
     const at = context.now.toISOString();
@@ -291,14 +318,14 @@ interface ProposalRow {
   reasons: string | null;
 }
 
-/** Open proposals of a scope (current status `proposed`), oldest first. */
+/** Open proposals of a scope (current status `proposed`, not expired), in the order by value (D395). */
 export function listProposals(db: Db, publicUrl: string): ProposalSummary[] {
   const rows = db
     .prepare(
       `SELECT c.rule_id, c.version, c.kind, c.statement, c.said_at, c.source_id, c.supersedes, r.created_at, k.reasons
-       FROM rule r JOIN current_version c ON c.rule_id = r.id
+       FROM rule r JOIN open_proposal c ON c.rule_id = r.id
        LEFT JOIN classification k ON k.rule_id = c.rule_id AND k.version = 1
-       WHERE c.status = 'proposed' AND ${RULE_NOT_REDACTED} ORDER BY r.seq`,
+       WHERE ${RULE_NOT_REDACTED} ORDER BY ${VALUE_ORDER}`,
     )
     .all() as ProposalRow[];
   return rows.map((row) => ({

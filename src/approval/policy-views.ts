@@ -6,6 +6,7 @@ import type {
   AutoData,
   AutoState,
   ClassificationView,
+  ExceptionGroup,
   ExceptionProposal,
   ExceptionsData,
   SourceEventView,
@@ -15,7 +16,7 @@ import type {
   ScopeCounts,
   SecretFindingView,
 } from "./policy-queries.js";
-import { BULK_DECISION_PATH, BULK_MAX_RULES, isBulkHold } from "../decision/bulk.js";
+import { BULK_DECISION_PATH, BULK_MAX_RULES, BULK_REASON_MAX, isBulkHold, rejectableException } from "../decision/bulk.js";
 import { sourceRef } from "../domain/ids.js";
 import { redactLink } from "./redaction-views.js";
 import type { OpenMoveRequest } from "../structure/pending.js";
@@ -126,11 +127,17 @@ function contradiction(p: ExceptionProposal): Html {
   return html`${matched.map(([label, rule]) => html`<div class="compare">${side("Proposal", p)}${side(label, rule)}</div>`)}`;
 }
 
-function exceptionItem(p: ExceptionProposal, zone: string): Html {
+/** The rule page opened from a group carries it, so "Confirm, next" and "Reject, next" stay in the group (D394). */
+function groupRuleHref(id: string, exception: MandatoryException | null): string {
+  const group = exception === null ? null : `exception:${exception}`;
+  return group === null || rejectableException(group) === null ? ruleHref(id) : `${ruleHref(id)}?group=${encodeURIComponent(group)}`;
+}
+
+function exceptionItem(p: ExceptionProposal, exception: MandatoryException | null, zone: string): Html {
   const c = p.classification;
   if (c === null) return html``;
   const injection = c.exceptions.includes("injection") && c.detector.length > 0 ? html`<ul>${c.detector.map(signal)}</ul>` : "";
-  return html`<li data-exceptions="${c.exceptions.join(" ")}"><a href="${ruleHref(p.id)}">${p.statement}</a>
+  return html`<li data-exceptions="${c.exceptions.join(" ")}"><a href="${groupRuleHref(p.id, exception)}">${p.statement}</a>
 <p>${c.exceptions.map((e) => html`<span class="pill-caution">${EXCEPTION_LABEL[e]}</span> `)}</p>
 ${injection}
 ${c.exceptions.includes("contradiction") ? contradiction(p) : ""}
@@ -243,12 +250,52 @@ ${shown.map((p) => html`<input type="hidden" name="rule" value="${p.id}@${String
   })}`;
 }
 
+const hasDueDate = (p: ExceptionProposal): boolean => p.kind === "commitment" && p.due !== null && p.due !== "none";
+
+function rejectText(shown: number, eligible: number, kept: number): string {
+  if (kept > 0) return `Reject ${String(shown)}, ${kept === 1 ? "1 commitment with a due date stays" : `${String(kept)} commitments with a due date stay`}`;
+  if (shown < eligible) return `Reject ${String(shown)}`;
+  return shown === 1 ? "Reject this one" : `Reject all ${String(shown)}`;
+}
+
+/**
+ * The reject form of one group (P3, D392): every proposal held by this first exception, except
+ * commitments with a due date, which stay for their own decision. Rejecting never adopts (invariant 12).
+ */
+function rejectForm(scope: string, exception: MandatoryException, held: readonly ExceptionProposal[], viewer: Viewer): Html {
+  const kept = held.filter(hasDueDate).length;
+  const eligible = held.filter((p) => !hasDueDate(p) && p.classification?.outcome === "review");
+  if (eligible.length === 0) return kept === 0 ? html`` : html`<p class="meta">Commitments with a due date are decided one by one.</p>`;
+  const shown = eligible.slice(0, BULK_MAX_RULES);
+  const id = `reason-${exception}`;
+  const first = shown.length < eligible.length ? ` This rejects the first ${String(shown.length)}.` : "";
+  const warning = exception === "payment" ? html`<p class="alert">Payment details can be a real new bank account. Look at each before rejecting them together.</p>` : "";
+  return html`<form class="bulk" method="post" action="${BULK_DECISION_PATH}"><input type="hidden" name="decision" value="reject"><input type="hidden" name="scope" value="${scope}"><input type="hidden" name="hold" value="exception:${exception}"><input type="hidden" name="csrf" value="${viewer.csrf}">
+${shown.map((p) => html`<input type="hidden" name="rule" value="${p.id}@${String(p.version)}">`)}
+${warning}<label for="${id}">Why reject them? <span class="hint">Required. Shown next to similar proposals later.</span></label><textarea id="${id}" name="reason" maxlength="${String(BULK_REASON_MAX)}" required></textarea>
+<p class="meta" id="${id}-what">Rejecting adopts nothing; each gets its own rejection with this reason.${first}</p>
+<button type="submit" aria-describedby="${id}-what">${rejectText(shown.length, eligible.length, kept)}</button></form>`;
+}
+
+function exceptionGroup(scope: string, group: ExceptionGroup, viewer: Viewer): Html {
+  const id = group.exception === null ? "exception-other" : `exception-${group.exception}`;
+  const title = group.exception === null ? "Held after a source change" : EXCEPTION_LABEL[group.exception];
+  return html`<div class="group" id="${id}"><h3 id="${id}-title">${title} <span class="meta">${String(group.proposals.length)}</span></h3>
+<ul class="list">${group.proposals.map((p) => exceptionItem(p, group.exception, viewer.zone))}</ul>${group.exception === null ? "" : rejectForm(scope, group.exception, group.proposals, viewer)}</div>`;
+}
+
+function mandatorySection(scope: string, groups: readonly ExceptionGroup[], viewer: Viewer): Html {
+  return html`<section aria-labelledby="mandatory"><h2 id="mandatory">Mandatory exceptions</h2>${
+    groups.length === 0 ? html`<p class="empty">No open proposal has a mandatory exception.</p>` : groups.map((g) => exceptionGroup(scope, g, viewer))
+  }</section>`;
+}
+
 export function exceptionsPage(viewer: Viewer, scope: string, data: ExceptionsData, today: readonly AutoAdoption[]): Html {
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Exceptions in ${scope}` }])}
 ${limitBanner(data, viewer)}
 <div class="claim"><h1>Exceptions in ${scope}</h1>
 <p class="meta">Approval mode ${MODE_LABEL[data.mode]}. These need a person in every mode. <a href="${autoHref(scope)}">Auto-adopted rules</a></p></div>
-${section("mandatory", "Mandatory exceptions", data.mandatory.map((p) => exceptionItem(p, viewer.zone)), "No open proposal has a mandatory exception.")}
+${mandatorySection(scope, data.mandatory, viewer)}
 ${section("secrets", "Secret findings", data.secrets.map((s) => secretItem(scope, s, viewer)), "No proposal carried credentials.")}
 ${section("large-subtree", `Moves of more than ${String(data.subtreeMaxNodes)} entities`, [...data.moveRequests.map((r) => moveRequestItem(scope, r, viewer)), ...data.largeMoves.map((m) => largeMoveItem(scope, m, viewer))], "No pending move of a large subtree.")}
 ${section("source-events", "Source events", data.sourceEvents.map((e) => sourceEventItem(e, viewer.zone)), "Nothing happened to a source at its provider.")}

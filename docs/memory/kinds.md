@@ -59,7 +59,9 @@ classification. Two of its findings lie in this package, each with a test that w
   in the stored reading forms, so no proposal normalizes the whole source again; the same search looks for a
   second place from the end of the first, in the same form and on the same budget, so a copy with other
   punctuation or in another NFKC form counts too, and a budget spent on looking counts as a second place. The injection scan and the doubts still read
-  the whole source.
+  the whole source. Ruleset r12 (practice test 3, D391) narrows this: a meeting reads the segments around the
+  quote too, a quote that stands more than once or only in an attachment reads the windows of its places, and
+  title and sender count only for a mail.
 - **Q2, `pd-phone`** reads a run as a date when every digit of it lies in a valid date or time (`12.10.2026`,
   `2026-10-14`, `01.10.2026 14:30`); any other run of eight digits counts with a phone word just before it
   (`Tel.`, `Handynummer`, `Fax`, `Hotline` …) or from a prefix on (`+`, a `0` after no digit). So

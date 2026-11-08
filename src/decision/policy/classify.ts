@@ -11,7 +11,26 @@ import {
 import type { Db } from "../../db/connection.js";
 import type { ProposalInput, ProposalRequest } from "../../domain/proposal-schemas.js";
 import { MAX_POSSIBLE_DUPLICATES } from "../../domain/duplicates.js";
-import { allSegments, ensureReadings, jamieWindows, locatedSpans, quoteSpan, windowSegments, type JamieWindow, type SpokenSegment, type WindowSegment } from "../../domain/quote-check.js";
+import {
+  allSegments,
+  ensureReadings,
+  jamieWindows,
+  linePieces,
+  MAX_PROBE_CHARS,
+  quoteSpan,
+  segmentPieces,
+  spanSearch,
+  storedPlaces,
+  textPlaces,
+  windowPlaces,
+  windowSegments,
+  type JamieWindow,
+  type QuotePlaces,
+  type Span,
+  type SpokenSegment,
+  type WindowSegment,
+  type WorkBudget,
+} from "../../domain/quote-check.js";
 import { boundCombining } from "../../security/combining.js";
 import { Relation } from "../../domain/schemas.js";
 import { todayIn } from "../../domain/time.js";
@@ -42,6 +61,7 @@ import {
   PD_PHONE_MIN_DIGITS,
   PD_PHONE_WORD,
   PD_PHONE_WORD_WINDOW,
+  EXTERNAL_NEAR_HEAD_KINDS,
   EXTERNAL_NEAR_MAIL_LINES,
   EXTERNAL_NEAR_SEGMENTS,
   PRICE_KEYWORDS,
@@ -91,7 +111,10 @@ export interface Classification {
   classes: TouchedClass[];
   /** In `MANDATORY_EXCEPTIONS` order. */
   exceptions: MandatoryException[];
-  /** Text pattern ids as `<id>@P` / `<id>@S`, then the bare contradiction and doubt ids. */
+  /**
+   * Text pattern ids as `<id>@P` / `<id>@S`, then as `<id>@N` those of the window around the quote that decide
+   * `external-sensitive` (r12; none where the source counted whole), then the bare contradiction and doubt ids.
+   */
   patterns: string[];
   /** `<signal-id>@<field>` of the injection detector. */
   detector: string[];
@@ -113,8 +136,9 @@ export interface SourceFacts {
   texts: ScanText[];
   hasUnreadableAttachment: boolean;
   /**
-   * The source around the quote (r10, `EXTERNAL_NEAR_*`), which alone decides `external-sensitive`; the injection
-   * scan and the doubts still read `texts`. Absent where the quote was not located: then all of `texts` counts.
+   * The source around every place of the quote (r12, `EXTERNAL_NEAR_*`), which alone decides `external-sensitive`;
+   * the injection scan and the doubts still read `texts`. Absent where the quote was located nowhere, or the search
+   * did not complete: then all of `texts` counts.
    */
   near?: ScanText[];
 }
@@ -384,7 +408,8 @@ export function classifyFacts(
 
   const pPatterns = ordered(p.patterns);
   const sPatterns = ordered(s.patterns);
-  const nearPatterns = source.near === undefined ? sPatterns : ordered(scan(source.near, config.amount_threshold_eur, external).patterns);
+  const windowPatterns = source.near === undefined ? [] : ordered(scan(source.near, config.amount_threshold_eur, external).patterns);
+  const nearPatterns = source.near === undefined ? sPatterns : windowPatterns;
   const touched = new Set(pPatterns.map(classOf));
   const classes = (["payment", ...SENSITIVE_CLASSES] as const).filter((c) => touched.has(c));
   const sensitiveInP = classes.some((c) => c !== "payment");
@@ -414,7 +439,14 @@ export function classifyFacts(
     ruleset: RULESET,
     classes,
     exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)),
-    patterns: [...pPatterns.map((id) => `${id}@P`), ...sPatterns.map((id) => `${id}@S`), ...contra, ...doubts, ...(oneOff === null ? [] : [`one-off:${oneOff}@P`])],
+    patterns: [
+      ...pPatterns.map((id) => `${id}@P`),
+      ...sPatterns.map((id) => `${id}@S`),
+      ...windowPatterns.map((id) => `${id}@N`),
+      ...contra,
+      ...doubts,
+      ...(oneOff === null ? [] : [`one-off:${oneOff}@P`]),
+    ],
     detector,
     sender: sender.sender,
     senderBasis: sender.basis,
@@ -466,8 +498,10 @@ function senderFactsOf(db: Db, row: SourceRow, id: string, speakers: readonly (s
 export class SourceReads {
   private held: { row: SourceRow; texts: ScanText[]; attachments: ScanText[]; unreadable: boolean } | undefined;
   private day: { segments: LabelledSegment[]; text: ScanText } | undefined;
+  private attachmentSets: { lines: WindowSegment[]; places: ReturnType<typeof textPlaces> }[] | undefined;
 
-  private spans: ReturnType<typeof locatedSpans> | undefined;
+  private spans: ReturnType<typeof spanSearch> | undefined;
+  private located: ReturnType<typeof storedPlaces> | undefined;
   private readonly windowTexts = new WeakMap<JamieWindow<SpokenSegment>, ScanText>();
 
   /** `windows` finds the windows in segments the caller already holds. */
@@ -500,13 +534,29 @@ export class SourceReads {
     return this.day;
   }
 
-  /** The quote located in the stored forms, so a right quote does not normalize the day; `again` if it stands twice. */
-  chatSpan(quote: string): ReturnType<ReturnType<typeof locatedSpans>> {
+  /** The first place of the quote in the stored `lines` forms, so a right quote does not normalize the day. */
+  chatSpan(quote: string): Span | null {
     if (this.spans === undefined) {
       ensureReadings(this.db, this.id);
-      this.spans = locatedSpans(this.db, this.id, this.stored().row.version);
+      this.spans = spanSearch(this.db, this.id, this.stored().row.version);
     }
     return this.spans(quote);
+  }
+
+  /** Every place of the quote in the text of a mail, a chat day or a page as `checkQuote` reads it (r12). */
+  places(quote: string, budget: WorkBudget): QuotePlaces {
+    if (this.located === undefined) {
+      ensureReadings(this.db, this.id);
+      const { row } = this.stored();
+      this.located = storedPlaces(this.db, this.id, row.version, () => (row.kind === "mail" ? linePieces(row.excerpt ?? "") : segmentPieces(this.chatDay().segments)));
+    }
+    return this.located(quote, budget);
+  }
+
+  /** The readable attachments as lines and as a search for the places of a quote, each made once for all the rules. */
+  attachmentTexts(): { lines: WindowSegment[]; places: ReturnType<typeof textPlaces> }[] {
+    this.attachmentSets ??= this.stored().attachments.map((a) => ({ lines: linesOf(a.text), places: textPlaces(a.text) }));
+    return this.attachmentSets;
   }
 
   jamieWindow(timestampS: number): { window: JamieWindow<SpokenSegment> | null; text: ScanText } {
@@ -530,9 +580,8 @@ export function readSourceFacts(db: Db, request: ProposalRequest, given?: Source
   if (source.kind === "notion" || source.kind === "chat") {
     const day = reads.chatDay();
     spoken.push(day.text);
+    near = nearOf(day.segments, reads.places(source.quote, { left: MAX_PROBE_CHARS }), EXTERNAL_NEAR_SEGMENTS);
     const span = reads.chatSpan(source.quote);
-    // A quote that stands twice has no one place around it, so its source counts whole.
-    if (span !== null && !span.again) near = [nearText(day.segments, span, EXTERNAL_NEAR_SEGMENTS)];
     // A page's blocks carry no speaker, and no author makes a page internal (docs/memory.md §8).
     if (source.kind === "chat" && span !== null) speakers = day.segments.filter((s) => s.n >= span.first && s.n <= span.last).map((s) => s.speaker);
   } else if (source.kind === "mail") {
@@ -540,8 +589,8 @@ export function readSourceFacts(db: Db, request: ProposalRequest, given?: Source
   } else {
     const { window, text } = reads.jamieWindow(source.timestamp_s);
     spoken.push(text);
-    // The window is the two minutes around the quote already, if the quote stands in it; else the source counts whole.
-    if (window !== null && touchedLabels(window.core, source.quote).length > 0) near = [text];
+    // Measured in segments as a chat (r12), in core and wide window as the check reads them: a quote that runs out of the core still has its place.
+    if (window !== null) near = nearOf(window.wide, windowPlaces(window, source.quote), EXTERNAL_NEAR_SEGMENTS);
     // The window first: the same words can stand further away, and only a quote that runs out of it touches a neighbour.
     const inWindow = touchedLabels(window?.core ?? [], source.quote);
     speakers = inWindow.length > 0 ? inWindow : touchedLabels(window?.wide ?? [], source.quote);
@@ -551,27 +600,57 @@ export function readSourceFacts(db: Db, request: ProposalRequest, given?: Source
     sender: senderFactsOf(db, row, source.id, speakers),
     texts: [...texts, ...spoken, ...attachments],
     hasUnreadableAttachment: unreadable,
-    // Title and sender head every quote, and a sensitive subject is the usual mark of a forged mail.
-    ...(near === undefined ? {} : { near: [...texts.filter((t) => t.field === "title" || t.field === "sender"), ...near] }),
+    ...(near === undefined ? {} : { near: [...nearHead(row.kind, texts), ...near] }),
   };
 }
 
-/** The segments a quote touches plus `around` on each side, as one text. */
-function nearText(segments: readonly WindowSegment[], span: { first: number; last: number }, around: number): ScanText {
-  const shown = segments.filter((s) => s.n >= span.first - around && s.n <= span.last + around);
+/** Title and sender of a mail, which head its quote: a sensitive subject is the usual mark of a forged mail (r12). */
+function nearHead(kind: SourceRow["kind"], texts: readonly ScanText[]): ScanText[] {
+  return EXTERNAL_NEAR_HEAD_KINDS.includes(kind) ? texts.filter((t) => t.field === "title" || t.field === "sender") : [];
+}
+
+const linesOf = (text: string): WindowSegment[] => text.split(/\r?\n/u).map((line, i) => ({ n: i + 1, start_s: 0, text: line }));
+
+/**
+ * The segments every place touches plus `around` on each side, as one text; `segments` in `n` order. Places
+ * come in order of their first segment and may overlap; one that ends before a segment ends before every later
+ * one too, so one pass over both suffices however often the quote stands.
+ */
+function nearText(segments: readonly WindowSegment[], places: readonly Span[], around: number): ScanText {
+  const shown: WindowSegment[] = [];
+  let at = 0;
+  for (const segment of segments) {
+    while (at < places.length && (places[at]?.last ?? 0) + around < segment.n) at++;
+    const place = places[at];
+    if (place !== undefined && place.first - around <= segment.n) shown.push(segment);
+  }
   return { field: "near", text: allSegments(shown) };
 }
 
+/** The window around the places, or undefined where the quote stands nowhere or the search ran out of budget. */
+function nearOf(segments: readonly WindowSegment[], found: QuotePlaces, around: number): ScanText[] | undefined {
+  return found.complete && found.places.length > 0 ? [nearText(segments, found.places, around)] : undefined;
+}
+
 /**
- * A mail's lines around the quote, located in the stored `lines` form as for a chat day, so the mail is not
- * normalized again; undefined where the quote is not in the stored text (an attachment) or stands twice.
+ * A mail's lines around every place of the quote, in its text as `checkQuote` reads it and in every readable
+ * attachment, on one budget: the window never sees less than the check accepts. Undefined where the quote stands
+ * nowhere, or a search did not complete.
  */
 function mailNear(excerpt: string | null, quote: string, reads: SourceReads): ScanText[] | undefined {
-  if (excerpt === null) return undefined;
-  const span = reads.chatSpan(quote);
-  if (span === null || span.again) return undefined;
-  const lines: WindowSegment[] = excerpt.split(/\r?\n/u).map((text, i) => ({ n: i + 1, start_s: 0, text }));
-  return [nearText(lines, span, EXTERNAL_NEAR_MAIL_LINES)];
+  const budget: WorkBudget = { left: MAX_PROBE_CHARS };
+  const near: ScanText[] = [];
+  if (excerpt !== null) {
+    const found = reads.places(quote, budget);
+    if (!found.complete) return undefined;
+    near.push(...(nearOf(linesOf(excerpt), found, EXTERNAL_NEAR_MAIL_LINES) ?? []));
+  }
+  for (const attachment of reads.attachmentTexts()) {
+    const found = attachment.places(quote, budget);
+    if (!found.complete) return undefined;
+    near.push(...(nearOf(attachment.lines, found, EXTERNAL_NEAR_MAIL_LINES) ?? []));
+  }
+  return near.length > 0 ? near : undefined;
 }
 
 interface OpenRuleRow {

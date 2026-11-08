@@ -58,6 +58,8 @@ function seedProposals(f: AppFixture, count: number): void {
   }
 }
 
+const commitment = (due: string) => ({ debtor: "entity/acme-e0001", creditor: null, due, due_basis: "stated", state: "open", handoff: null });
+
 interface OpenAnswer {
   proposals: { ref: string }[];
   total: number;
@@ -65,10 +67,13 @@ interface OpenAnswer {
 }
 
 describe("open_proposals within the answer budget (practice test P2)", () => {
-  it("keeps a backlog of 300 proposals within the cap, the newest ones, and says how many it left out", async () => {
+  it("keeps a backlog of 300 proposals within the cap, the most valuable ones first, and says how many it left out", async () => {
     const { f, mcp } = await client();
-    seedProposals(f, 300);
-    const all = listProposals(f.stores.scopes.open("acme"), PUBLIC_URL);
+    seedProposals(f, 299);
+    const db = f.stores.scopes.open("acme");
+    // Filed last, so only the order by value (D395) brings it into the answer.
+    const due = addRule(db, { status: "proposed", kind: "commitment", details: commitment("2026-11-20"), sourceId: "jamie:m1", statement: "Purchasing sends the price list by 20 November." });
+    const all = listProposals(db, PUBLIC_URL);
     expect(JSON.stringify(all).length).toBeGreaterThan(MCP_ANSWER_MAX_CHARS);
 
     const result = await openProposals(mcp);
@@ -78,9 +83,34 @@ describe("open_proposals within the answer budget (practice test P2)", () => {
     expect(answer.total).toBe(300);
     expect(answer.proposals.length).toBeGreaterThan(0);
     expect(answer.truncated?.omitted).toBe(300 - answer.proposals.length);
-    expect(answer.proposals.map((p) => p.ref)).toEqual(all.slice(300 - answer.proposals.length).map((p) => p.ref));
-    const oneMore = { ...answer, proposals: all.slice(299 - answer.proposals.length), truncated: { omitted: 299 - answer.proposals.length } };
+    expect(answer.proposals[0]?.ref).toBe(`rule/${due}@1`);
+    expect(answer.proposals.map((p) => p.ref)).toEqual(all.slice(0, answer.proposals.length).map((p) => p.ref));
+    const oneMore = { ...answer, proposals: all.slice(0, answer.proposals.length + 1), truncated: { omitted: 299 - answer.proposals.length } };
     expect(resultChars(oneMore)).toBeGreaterThan(MCP_ANSWER_MAX_CHARS);
+  });
+
+  it("open_proposals answers in the same order: commitments with a due date (soonest first), contradictions, rules, commitments without one, notes", async () => {
+    const { f, mcp } = await client();
+    const db = f.stores.scopes.open("acme");
+    insert(db, "source", jamieSource({ title: "Weekly purchasing meeting", link: "https://jamie.example/m1" }));
+    const add = (spec: Omit<Parameters<typeof addRule>[1], "status" | "sourceId">): string => addRule(db, { ...spec, status: "proposed", sourceId: "jamie:m1" });
+    const note = add({ kind: "note", statement: "The purchasing team meets on Tuesdays." });
+    const open = add({ kind: "commitment", details: commitment("none"), statement: "Purchasing sends the price list some time." });
+    const rule = add({ statement: "Ask for the delivery time before ordering black hooks." });
+    const contradiction = add({ statement: "Black hooks are ordered without asking for the delivery time." });
+    insert(db, "classification", {
+      rule_id: contradiction, version: 1, ruleset: "r12", mode: "classified", classes: "[]", exceptions: JSON.stringify(["contradiction"]), patterns: "[]",
+      detector: "[]", sender: "internal", sender_basis: "grant", outcome: "review", reasons: JSON.stringify(["contradiction"]), basis: "exception:contradiction",
+      classified_at: "2026-11-05T12:00:00Z",
+    });
+    const later = add({ kind: "commitment", details: commitment("2026-12-15"), statement: "Purchasing pays the hook invoice by mid December." });
+    const soon = add({ kind: "commitment", details: commitment("2026-11-16"), statement: "Purchasing sends the price list by 16 November." });
+
+    const answer = (await openProposals(mcp)).structuredContent as unknown as OpenAnswer;
+
+    expect(answer.proposals.map((p) => p.ref)).toEqual([soon, later, contradiction, rule, open, note].map((id) => `rule/${id}@1`));
+    expect(answer.total).toBe(6);
+    expect(answer.truncated).toBeNull();
   });
 
   it("lists a short queue whole, with its total and no truncation", async () => {
