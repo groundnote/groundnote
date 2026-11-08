@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `memory.extraction.max_tokens_per_job` defaults to 400 000 (was 100 000, which ended 13 of 22 meeting jobs in
+  practice test 3). `extraction status` names the limit, and `doctor` warns on the new line `extraction-token-limit`
+  while jobs of the current profile ended there.
+- A result with `cost_usd: null` (the subscription runner) is booked at `memory.extraction.price`, else at the list
+  price of the model (`claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`), so the monthly cap holds for every
+  runner. Cached input counts at the full input price. An enabled extraction whose model has neither is refused at
+  start (`extraction-needs-price`): set `price`.
+- `encoded-payload` no longer fires on the two ids Teams encodes into a chat link, the meeting GUID and the
+  `hostedContents` image id, each only in exactly that form.
+- A refusal of `details` (HTTP and `propose_rule`) names the missing or wrong field, the value it takes and a valid
+  example of the kind; details sent as JSON text are named as such.
 - `search.reranker.monthly_cap_usd_per_grant` (default 1): a grant over it falls back to a+b, others go on. An
   instance with one grant now spends at most 1 USD a month instead of 5 unless you raise it. `ai_usage` books per
   grant (ops migration 0007), `GET /ops/status` lists spending per grant, `stage-c-budget` warns at 80 % of either cap.

@@ -56,6 +56,13 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
 
 - A leaked `extract` grant can report any `usage.cost_usd` for the jobs it holds and so send its scopes
   into `budget`: availability only, nothing is adopted or read beyond what the grant claims anyway.
+- `max_tokens_per_job` (default 400 000) counts cached input in full, so a long meeting reaches it sooner than its
+  text suggests: one window took about 22 000 tokens, the largest meeting of practice test 3 235 000. A job ended
+  at the limit stays `failed(token-limit)`; `extraction backfill` does not queue it again, since the tokens it spent
+  would count against the next run too. Raising the limit helps versions stored afterwards.
+- The list prices in `src/config/memory/prices.ts` are those of 2026-10-06 and do not follow a price change by
+  themselves; `memory.extraction.price` overrides them. Booking cached input at the full price overstates the cost,
+  which for a hard cap is the safe side.
 - `claim_seconds` (default 900) must cover every window of a job: a long meeting on a slow runner needs a
   larger setting, since a lease is not extended before the delivery.
 - A model call that fails in the middle of a job is not delivered, so the internal API runner books

@@ -75,7 +75,11 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
 - **Provider.** `memory.extraction.provider` must be in `providers_allowed`, else the job ends as `skipped(provider-not-allowed)`.
 - **Cost.** A monthly cap per scope (`extraction_usd_month`, default in `memory.budgets`, per scope in
   `memory.scopes.<s>.budgets`) and `max_tokens_per_job`. At the cap a job waits in `budget` and is released later, never
-  dropped. `cost_usd: null` on a subscription adds nothing to the cap; the token limit still holds.
+  dropped. `cost_usd: null` on a subscription is booked at `memory.extraction.price`, else at the model's list price
+  (`src/config/memory/prices.ts`), cached input at the full input price; an enabled extraction whose model has neither
+  is refused (`extraction-needs-price`, practice test 3, Q15). `max_tokens_per_job` (default 400 000) counts input,
+  cached input included, and output of every call of a job; a job at it ends as `failed(token-limit)`, which
+  `extraction status` and the `doctor` line `extraction-token-limit` show (Q14).
 - **Retry.** Transient failures follow `RETRY_DELAYS_S`, then `failed`. An invalid output gets `INVALID_OUTPUT_RETRIES`
   further attempt with the remedy of the check (P5), then `rejected_output`.
 - **Completeness.** Every stored source version has exactly one result per profile (`RESULT_STATES`). A source version without
