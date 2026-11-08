@@ -241,7 +241,7 @@ describe("E2E black hooks (cloudflare-access)", () => {
       expect(structured(result)).toEqual({ error: "not-found" });
     }
     const open = structured(await callTool(w.mcp, "open_proposals", { scope: "acme" }));
-    expect(open).toEqual({ scope: "acme", proposals: [] });
+    expect(open).toEqual({ scope: "acme", total: 0, proposals: [], truncated: null });
 
     const apiJwt = await w.stack.sign(ANNA, AUD.api);
     for (const path of ["/v1/rules/acme-0002", "/v1/rules/acme-0002?version=1", "/v1/provenance/acme-0002", "/v1/provenance/acme-0002?version=1"]) {
