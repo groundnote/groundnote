@@ -9,10 +9,11 @@ import {
   type ExtractionOutcome,
   type ResultRequest,
   type ResultResponse,
+  type Usage,
 } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
-import { extractionBudgetUsd, traitKeysOf } from "../config/memory/index.js";
+import { extractionBudgetUsd, listCostUsd, priceOf, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
@@ -226,7 +227,7 @@ export class ExtractionService {
   private async delivered(d: Delivery, scope: string, frames: readonly ClaimFrame[], request: ResultRequest): Promise<DeliverAnswer> {
     const { db, row, now } = d;
     const jobId = row.id;
-    recordJobUsage(db, jobId, request.usage, this.deps.settings.zone, now);
+    recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings.zone, now);
     const version = this.readable(db, row);
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });
     if (tokensUsed(db, jobId) >= this.deps.settings.memory.extraction.max_tokens_per_job) return this.ended(d, { state: "failed", error: "token-limit" });
@@ -259,6 +260,17 @@ export class ExtractionService {
     // Who someone is cannot be fixed by the model: a second attempt would change nothing.
     if (proposed.every((p) => p.outcome === "held")) return this.ended(d, { state: "rejected_output", issues: refusals });
     return this.refuse(d, refusals);
+  }
+
+  /**
+   * A cost of null (the subscription runner) is booked at the list price, so the monthly cap holds for
+   * every runner (Q15); the config refuses an enabled extraction whose model has no price.
+   */
+  private costed(usage: Usage): Usage {
+    if (usage.cost_usd !== null) return usage;
+    const price = priceOf(this.deps.settings.memory.extraction);
+    if (price === undefined) throw new Error("extraction has no price: the config check let it through");
+    return { ...usage, cost_usd: listCostUsd(usage, price) };
   }
 
   private frameOf(scope: string, frame: ClaimFrame, segments: readonly NumberedSegment[], kinds: WindowFrame["kinds"]): WindowFrame {

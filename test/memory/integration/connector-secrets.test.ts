@@ -42,7 +42,7 @@ describe("the key of the internal extraction runner at start (review M2)", () =>
 
   it("starts with the key set, and asks nothing of the subscription runner", () => {
     expect(() => { checkExtractionSecret(internal, { [KEY]: "k".repeat(40) }); }).not.toThrow();
-    const external = parseConfig({ ...validConfig(), memory: { extraction: { enabled: true, runner: "external", model: "claude-test" } } });
+    const external = parseConfig({ ...validConfig(), memory: { extraction: { enabled: true, runner: "external", model: "claude-test", price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } } } });
     expect(() => { checkExtractionSecret(external, {}); }).not.toThrow();
   });
 });
