@@ -1,0 +1,236 @@
+/**
+ * Q17 label tool (docs/proposals/q17-one-off.md, measurement): one person labels the rule and note
+ * proposals of a practice run blind to every detector output, by keyboard, in two passes a day apart
+ * and a third look at the disagreements; `einmalig-relevant` also asks where it belongs. Mac only, local only: it reads the scope files read-only and
+ * writes its labels outside the repository after every key.
+ *
+ *   pnpm eval:one-off-label            next open pass (1, then 2, then 3)
+ *   pnpm eval:one-off-label status     counts, agreement and kappa, no content
+ *   options: --pass 1|2|3  --scopes <dir>  --out <dir>  --seed <text>  --size <n>
+ */
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
+import {
+  PASSES,
+  PASS_KEY,
+  blockedReason,
+  drawSample,
+  orderOf,
+  readLabelFile,
+  refAt,
+  resumeAt,
+  summarize,
+  writeLabelFile,
+  type Label,
+  type LabelFile,
+  type Pass,
+  type PassState,
+  type Target,
+} from "./labels.js";
+import { readFrame, readProposal, shownContext, type ProposalView } from "./proposals.js";
+
+const PRAXIS = join(homedir(), ".groundnote-praxis");
+const REPO = resolve(import.meta.dirname, "../..");
+const CONTEXT_CHARS = 1800;
+const KEYS: Readonly<Record<string, Label>> = { "1": "dauerhaft", "2": "einmalig-relevant", "3": "einmalig-ohne-wert", "4": "unklar" };
+const TARGET_KEYS: Readonly<Record<string, Target>> = { c: "commitment", o: "note", e: "event" };
+const ZONE = "Europe/Berlin";
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    pass: { type: "string" },
+    scopes: { type: "string", default: join(PRAXIS, "r3", "data", "scopes") },
+    out: { type: "string", default: join(PRAXIS, "labels", "q17") },
+    seed: { type: "string", default: "q17-praxis-3" },
+    size: { type: "string", default: "250" },
+  },
+});
+
+function fail(message: string): never {
+  process.stderr.write(`${message}\n`);
+  process.exit(1);
+}
+
+/** Labels are case data: they never land in the repository, whatever `--out` says. */
+function outsideRepo(dir: string): string {
+  const path = resolve(dir);
+  const rel = relative(REPO, path);
+  const outside = rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+  if (!outside) fail("--out liegt im Repository; Labels gehören nach ~/.groundnote-praxis.");
+  return path;
+}
+
+function start(out: string): LabelFile {
+  const existing = readLabelFile(out);
+  if (existing !== null) return existing;
+  const frame = readFrame(values.scopes);
+  const size = Number(values.size);
+  if (!Number.isInteger(size) || size < 1) fail("--size muss eine ganze Zahl über 0 sein.");
+  const file: LabelFile = {
+    version: 1,
+    seed: values.seed,
+    created_at: new Date().toISOString(),
+    frame: { hits: frame.hits.length, non_hits: frame.nonHits.length },
+    sample: drawSample(frame.hits, frame.nonHits, size, values.seed),
+    passes: {},
+  };
+  writeLabelFile(out, file);
+  return file;
+}
+
+function nextPass(file: LabelFile): Pass | null {
+  return PASSES.find((p) => file.passes[PASS_KEY[p]]?.completed_at === undefined) ?? null;
+}
+
+function passState(file: LabelFile, pass: Pass): PassState {
+  const existing = file.passes[PASS_KEY[pass]];
+  if (existing !== undefined) return existing;
+  const state: PassState = { order: orderOf(file, pass), labels: {} };
+  file.passes[PASS_KEY[pass]] = state;
+  return state;
+}
+
+const dim = (t: string): string => `\x1b[2m${t}\x1b[0m`;
+const bold = (t: string): string => `\x1b[1m${t}\x1b[0m`;
+const mark = (t: string): string => `\x1b[7m${t}\x1b[0m`;
+
+function when(iso: string): string {
+  return new Intl.DateTimeFormat("de-DE", { timeZone: ZONE, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+}
+
+function indent(text: string): string {
+  return text.replace(/^/gmu, "  ");
+}
+
+/** The context around the quote, the quote's span marked. */
+function contextBlock(view: ProposalView): string {
+  if (view.context.length === 0) return dim("  (Zitat im gespeicherten Text nicht gefunden)");
+  const lines = shownContext(view.context, view.quote, CONTEXT_CHARS).map((l) => {
+    const text = `${l.before}${l.quoted === "" ? "" : mark(l.quoted)}${l.after}`;
+    return l.speaker === null ? text : `${bold(l.speaker)}: ${text}`;
+  });
+  return indent(lines.join("\n"));
+}
+
+function render(file: LabelFile, pass: Pass, state: PassState, at: number, note: string | undefined): void {
+  const ref = refAt(state, at);
+  const view = readProposal(values.scopes, ref);
+  const given = state.labels[ref];
+  const done = Object.keys(state.labels).length;
+  const out: string[] = ["\x1b[2J\x1b[H"];
+  out.push(dim(`Durchgang ${String(pass)} · ${String(at + 1)}/${String(state.order.length)} · ${String(done)} gelabelt`));
+  out.push(`${dim("Art")} ${view.kind}   ${dim("Quelle")} ${view.source.kind}${view.source.title === null ? "" : ` · ${view.source.title}`}`);
+  out.push(`${dim("Datum")} ${when(view.saidAt)}   ${dim("Sprecher")} ${view.speaker ?? "–"}${view.source.sender === null ? "" : `   ${dim("Absender")} ${view.source.sender}`}`);
+  out.push("", bold("AUSSAGE"), indent(view.statement), "", bold("ZITAT"), indent(view.quote), "", bold("UMFELD"), contextBlock(view), "");
+  if (pass === 3) {
+    const one = file.passes["1"]?.labels[ref];
+    const two = file.passes["2"]?.labels[ref];
+    out.push(`${dim("Durchgang 1")} ${one?.label ?? "–"}${one?.target === undefined ? "" : ` → ${one.target}`}${one?.note === undefined ? "" : ` (${one.note})`}   ${dim("Durchgang 2")} ${two?.label ?? "–"}${two?.target === undefined ? "" : ` → ${two.target}`}${two?.note === undefined ? "" : ` (${two.note})`}`);
+  }
+  if (given !== undefined) out.push(`${dim("bisher")} ${given.label}${given.target === undefined ? "" : ` → ${given.target}`}${given.note === undefined ? "" : ` · ${given.note}`}`);
+  if (note !== undefined) out.push(`${dim("Notiz")} ${note}`);
+  out.push(dim("1 dauerhaft · 2 einmalig-relevant · 3 einmalig-ohne-wert · 4 unklar · ← / b zurück · n Notiz · q Ende"));
+  process.stdout.write(`${out.join("\n")}\n`);
+}
+
+async function askNote(current: string | undefined): Promise<string | undefined> {
+  process.stdin.setRawMode(false);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = (await rl.question(`Notiz${current === undefined ? "" : ` [${current}]`}: `)).trim().slice(0, 500);
+  rl.close();
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  return answer === "" ? current : answer;
+}
+
+function nextKey(): Promise<string> {
+  return new Promise((resolveKey) => process.stdin.once("data", (data: Buffer) => { resolveKey(data.toString("utf8")); }));
+}
+
+async function label(out: string, file: LabelFile): Promise<void> {
+  const requested = values.pass === undefined ? nextPass(file) : (Number(values.pass) as Pass);
+  if (requested === null) { process.stdout.write("Alle Durchgänge abgeschlossen.\n"); return; }
+  if (!PASSES.includes(requested)) fail("--pass ist 1, 2 oder 3.");
+  const blocked = blockedReason(file, requested, new Date());
+  if (blocked !== null) fail(blocked);
+  const state = passState(file, requested);
+  if (state.order.length === 0) {
+    state.completed_at = new Date().toISOString();
+    writeLabelFile(out, file);
+    process.stdout.write(`Durchgang ${String(requested)}: nichts zu tun.\n`);
+    return;
+  }
+  writeLabelFile(out, file);
+  if (!process.stdin.isTTY) fail("Das Werkzeug braucht ein Terminal.");
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  let at = Math.min(resumeAt(state), state.order.length - 1);
+  let note: string | undefined;
+  let shown = Date.now();
+  let shownRef = refAt(state, at);
+  render(file, requested, state, at, note);
+  for (;;) {
+    const key = await nextKey();
+    const ref = refAt(state, at);
+    if (key === "q" || key === "\x03") break;
+    if (key === "b" || key === "\x1b[D" || key === "\x7f") {
+      if (at > 0) at--;
+      note = undefined;
+    } else if (key === "n") {
+      const typing = Date.now();
+      note = await askNote(note ?? state.labels[ref]?.note);
+      shown += Date.now() - typing;
+      const given = state.labels[ref];
+      if (given !== undefined && note !== undefined) { state.labels[ref] = { ...given, note }; writeLabelFile(out, file); }
+    } else {
+      const chosen = KEYS[key];
+      if (chosen === undefined) continue;
+      let target: Target | undefined;
+      if (chosen === "einmalig-relevant") {
+        process.stdout.write(`${bold("Ablage?")} c Zusage (commitment) · o Notiz mit Ablauf (note) · e Ereignis (event) · andere Taste bricht ab\n`);
+        target = TARGET_KEYS[await nextKey()];
+        if (target === undefined) { render(file, requested, state, at, note); continue; }
+      }
+      if (chosen === "unklar" && note === undefined && state.labels[ref]?.note === undefined) {
+        // The scheme asks one line why a case is unclear.
+        const typing = Date.now();
+        note = await askNote(undefined);
+        shown += Date.now() - typing;
+        if (note === undefined) { render(file, requested, state, at, note); continue; }
+      }
+      const before = state.labels[ref];
+      const kept = note ?? before?.note;
+      // A correction keeps the time of the first decision: the speed target is about that one.
+      state.labels[ref] = { label: chosen, ...(target === undefined ? {} : { target }), ...(kept === undefined ? {} : { note: kept }), at: new Date().toISOString(), ms: before?.ms ?? Date.now() - shown };
+      if (resumeAt(state) === state.order.length) state.completed_at ??= new Date().toISOString();
+      writeLabelFile(out, file);
+      note = undefined;
+      if (state.completed_at !== undefined && at === state.order.length - 1) break;
+      at = Math.min(at + 1, state.order.length - 1);
+      if (state.labels[refAt(state, at)] !== undefined && state.completed_at === undefined) at = resumeAt(state);
+    }
+    // The clock runs per proposal: a note or a cancelled choice does not restart it, a new proposal does.
+    if (refAt(state, at) !== shownRef) {
+      shown = Date.now();
+      shownRef = refAt(state, at);
+    }
+    render(file, requested, state, at, note);
+  }
+  process.stdin.setRawMode(false);
+  process.stdin.pause();
+  process.stdout.write(`\n${JSON.stringify(summarize(file), null, 1)}\n`);
+}
+
+const out = outsideRepo(values.out);
+const command = positionals[0] ?? "label";
+if (command === "status") {
+  const file = readLabelFile(out);
+  process.stdout.write(file === null ? "Noch keine Labels.\n" : `${JSON.stringify(summarize(file), null, 1)}\n`);
+} else if (command === "label") {
+  await label(out, start(out));
+} else {
+  fail(`Unbekannter Befehl: ${command}`);
+}
