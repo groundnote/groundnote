@@ -59,7 +59,7 @@ describe("VectorIndexer (stages-b-c.md §5.3)", () => {
     const embedder = new FakeEmbedder();
     const ix = indexer(stores, embedder);
     await vi.waitFor(() => {
-      expect(ix.status("acme")).toEqual({ total: 10, embedded: 10, otherModel: 0, running: false, lastError: null });
+      expect(ix.status("acme")).toEqual({ total: 10, embedded: 10, otherModel: 0, passages: { total: 0, embedded: 0 }, running: false, lastError: null });
     });
     expect(embedder.calls.map((c) => [c.kind, c.texts.length])).toEqual([["document", 8], ["document", 2]]);
     await ix.stop();

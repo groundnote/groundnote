@@ -18,7 +18,7 @@ function fakeIndex(available: boolean): VectorIndexOps & { rebuilt: string[] } {
         rebuilt.push(scope);
         return { queued: 3 };
       },
-      status: () => ({ total: 3, embedded: 2, otherModel: 1, running: true, lastError: null }),
+      status: () => ({ total: 3, embedded: 2, otherModel: 1, passages: { total: 0, embedded: 0 }, running: true, lastError: null }),
       stop: () => Promise.resolve(),
     },
   };
@@ -52,7 +52,7 @@ describe("ops routes of the vector index (stages-b-c.md §10)", () => {
     const get = (fixture: typeof f, token = fixture.token) => fixture.app.request("/ops/vector-index", { headers: { authorization: `Bearer ${token}` } });
     const res = await get(f);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([{ scope: "acme", model: "bge-m3", total: 3, embedded: 2, other_model: 1, running: true, last_error: null }]);
+    expect(await res.json()).toEqual([{ scope: "acme", model: "bge-m3", total: 3, embedded: 2, other_model: 1, passages: { total: 0, embedded: 0 }, running: true, last_error: null }]);
     expect(await (await get(opsFixture())).json()).toEqual([]);
     expect((await get(f, "wrong")).status).toBe(401);
   });

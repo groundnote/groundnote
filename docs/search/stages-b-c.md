@@ -211,6 +211,18 @@ waiting, the result is discarded.
 `kind name`. **No quote, speaker or source link**: the quote is source text (often personal data),
 JEV was measured on rule texts, and a source redaction then never touches vectors.
 
+**Passages (D403) turn this premise around for Notion pages.** The current version of a Notion source a
+connector fetched (`kind = 'notion'`, `feeder` `connector:…`; a copy from a foreign file gets none) is
+cut into passages (one heading section each, split near 900 characters; `src/search/passages/build.ts`),
+written to `passage` and `lex_passage_*` by `src/db/passages.ts` in the transaction that stored the
+version, and embedded by the
+same indexer after the rules (`vec_passage`, text = page title and heading path in front, then the
+passage). A vector of an unchanged passage text is carried over to the new row. A source redaction now
+removes vectors too: `DERIVED_PURGES` entry `passage-index` deletes the passages, their lexical rows and
+vectors. The passage tables have their own vocabulary and document count, so passages never move the IDF
+of the rule search. A file stored before D403, or with an older cut, is cut again when the index is
+first asked for; the indexer asks for it before each pass (`IndexerDeps.prepare`).
+
 Indexing cannot run in the write transaction (async). Proposal: **background catch-up**.
 
 1. `ScopeStore` gets an optional `onWrite(scope)` listener; `recordWrite` calls it after the commit

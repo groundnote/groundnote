@@ -37,6 +37,7 @@ const CLI_FORBIDDEN_NAME = /confirm|reject|revoke|review|decide|approve|archive|
 /** AT6: what the CLI reaches only through `src/backup/restore.ts → src/redaction/replay.ts`. Keep the list by hand: it is the check. */
 const REPLAY_EXTRA: readonly string[] = [
   "src/db/fts.ts",
+  "src/db/passages.ts",
   "src/domain/archive-name.ts",
   "src/graph/fts.ts",
   "src/graph/merge.ts",
@@ -59,6 +60,8 @@ const REPLAY_EXTRA: readonly string[] = [
   "src/search/lexical/synonyms.ts",
   "src/search/lexical/text.ts",
   "src/search/lexical/vocabulary.ts",
+  "src/search/passages/build.ts",
+  "src/search/semantic/passage-store.ts",
   "src/search/semantic/text.ts",
   "src/search/semantic/vector-store.ts",
 ];
@@ -518,6 +521,7 @@ describe("architecture", () => {
         classifyMay(target) ||
         target === "src/log.ts" ||
         target === "src/db/fts.ts" ||
+        target === "src/db/passages.ts" ||
         target === "src/graph/links.ts" ||
         [policy("classify"), policy("resolve"), policy("adopt"), policy("intake"), policy("secrets")].includes(target),
     };

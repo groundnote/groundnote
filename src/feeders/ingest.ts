@@ -115,7 +115,7 @@ export function storeRequest(deps: IngestDeps, feeder: string, db: Db, request: 
     deps.log.info("source-foreign-copy", { feeder, scope: request.scope });
     return { kind: "foreign-copy" };
   }
-  if (result.refresh?.wroteVersions === true) deps.scopes.recordWrite(request.scope);
+  if (result.refresh?.wroteVersions === true || result.passages) deps.scopes.recordWrite(request.scope);
   return { kind: "stored", stored: result.stored, refresh: result.refresh, sha: requestSha(request) };
 }
 

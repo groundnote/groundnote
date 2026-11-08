@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { allowedEdits, bigrams } from "./fuzzy.js";
+import type { LexicalTableSet } from "./schema.js";
 
 /** Terms looked at for the document count of a prefix (the counts are a weight, not a filter). */
 const PREFIX_SCAN_MAX = 256;
@@ -14,10 +15,10 @@ export class Vocabulary {
   /** Word terms sorted, for prefix lookups. */
   private readonly sorted: string[];
 
-  constructor(db: Database.Database) {
-    this.docs = countDocs(db);
-    this.wordMap = load(db, "lex_word_vocab");
-    this.stemMap = load(db, "lex_stem_vocab");
+  constructor(db: Database.Database, tables: LexicalTableSet) {
+    this.docs = countDocs(db, tables);
+    this.wordMap = load(db, tables.wordVocab);
+    this.stemMap = load(db, tables.stemVocab);
     this.byBigram = new Map();
     for (const term of this.wordMap.keys()) this.addBigrams(term);
     this.sorted = [...this.wordMap.keys()].sort();
@@ -76,9 +77,9 @@ export class Vocabulary {
    * Re-reads the document counts of the given terms from SQLite (after writes of this connection).
    * Reading instead of counting keeps the cache equal to the database, also after a rollback.
    */
-  refresh(db: Database.Database, wordTerms: Iterable<string>, stemTerms: Iterable<string>): void {
-    this.docs = countDocs(db);
-    const wordStmt = db.prepare("SELECT doc FROM lex_word_vocab WHERE term = ?").pluck();
+  refresh(db: Database.Database, tables: LexicalTableSet, wordTerms: Iterable<string>, stemTerms: Iterable<string>): void {
+    this.docs = countDocs(db, tables);
+    const wordStmt = db.prepare(`SELECT doc FROM ${tables.wordVocab} WHERE term = ?`).pluck();
     for (const term of wordTerms) {
       const df = wordStmt.get(term) as number | undefined;
       const had = this.wordMap.has(term);
@@ -94,7 +95,7 @@ export class Vocabulary {
         this.addBigrams(term);
       }
     }
-    const stemStmt = db.prepare("SELECT doc FROM lex_stem_vocab WHERE term = ?").pluck();
+    const stemStmt = db.prepare(`SELECT doc FROM ${tables.stemVocab} WHERE term = ?`).pluck();
     for (const term of stemTerms) {
       const df = stemStmt.get(term) as number | undefined;
       if (df === undefined) this.stemMap.delete(term);
@@ -139,8 +140,8 @@ export class Vocabulary {
   }
 }
 
-function countDocs(db: Database.Database): number {
-  return (db.prepare("SELECT count(*) AS n FROM lex_doc").get() as { n: number }).n;
+function countDocs(db: Database.Database, tables: LexicalTableSet): number {
+  return (db.prepare(`SELECT count(*) AS n FROM ${tables.doc}`).get() as { n: number }).n;
 }
 
 function lowerBound(list: readonly string[], term: string): number {

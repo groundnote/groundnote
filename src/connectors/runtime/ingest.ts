@@ -151,7 +151,7 @@ export function ingestRuntime(config: IngestConnectorConfig, connector: IngestCo
     if (result.foreignCopy) counters.count("foreign-copy");
     else if (result.stored.created) counters.count(result.stored.version === 1 ? "stored" : "new-version");
     else counters.count("unchanged");
-    if (result.refresh?.wroteVersions === true) deps.scopes.recordWrite(config.scope);
+    if (result.refresh?.wroteVersions === true || result.passages) deps.scopes.recordWrite(config.scope);
     noteState(db, ref, result.stored.id, "present", { contentSha: doc.fulltext_sha256, editedAt: doc.edited_at });
     return null;
   }

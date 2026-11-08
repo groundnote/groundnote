@@ -110,10 +110,10 @@ describe("which journal a restore uses (docs/redaction.md 7.2)", () => {
     const w = await world();
     const { report, to } = await restore(w);
     expect(report.ok).toBe(true);
-    expect(report.journal).toEqual({ path: join(w.stores.dataDir, "ops.sqlite"), entries: 6, applied: 6 });
+    expect(report.journal).toEqual({ path: join(w.stores.dataDir, "ops.sqlite"), entries: 7, applied: 7 });
     expect(report.checks.map((c) => c.check)).toEqual(expect.arrayContaining(["journal-newer", "tombstones-replayed", "tombstones-applied"]));
-    expect(report.checks.find((c) => c.check === "tombstones-replayed")?.detail).toBe("6 replayed");
-    expect(tombstones(to)).toBe(6);
+    expect(report.checks.find((c) => c.check === "tombstones-replayed")?.detail).toBe("7 replayed");
+    expect(tombstones(to)).toBe(7);
     expect(filesHolding(join(to, ".."), w.word)).toEqual([]);
     closeStores(w.stores);
   });
@@ -133,7 +133,7 @@ describe("which journal a restore uses (docs/redaction.md 7.2)", () => {
     expectNothingLinked(report, to);
     const check = report.checks.at(-1);
     expect(check).toMatchObject({ check: "journal-newer", ok: false });
-    expect(check?.detail).toBe("journal-not-newer: lacks 6 tombstones of the copy and 0 entries of the newest ops copy");
+    expect(check?.detail).toBe("journal-not-newer: lacks 7 tombstones of the copy and 0 entries of the newest ops copy");
     expect(JSON.stringify(report)).not.toContain("rule/");
     closeStores(w.stores);
   });
@@ -142,7 +142,7 @@ describe("which journal a restore uses (docs/redaction.md 7.2)", () => {
     const w = await world({ opsCopy: true });
     const { report, to } = await restore(w, { journal: w.olderJournal });
     expectNothingLinked(report, to);
-    expect(report.checks.at(-1)?.detail).toBe("journal-not-newer: lacks 0 tombstones of the copy and 6 entries of the newest ops copy");
+    expect(report.checks.at(-1)?.detail).toBe("journal-not-newer: lacks 0 tombstones of the copy and 7 entries of the newest ops copy");
     closeStores(w.stores);
   });
 
@@ -158,8 +158,8 @@ describe("which journal a restore uses (docs/redaction.md 7.2)", () => {
     const w = await world();
     const { report, to } = await restore(w, { dataDir: emptyDataDir(), journal: w.newerJournal });
     expect(report.ok).toBe(true);
-    expect(report.journal).toEqual({ path: w.newerJournal, entries: 6, applied: 6 });
-    expect(tombstones(to)).toBe(6);
+    expect(report.journal).toEqual({ path: w.newerJournal, entries: 7, applied: 7 });
+    expect(tombstones(to)).toBe(7);
     expect(filesHolding(join(to, ".."), w.word)).toEqual([]);
     expect(report.warnings).toContain("no backup_state for this scope in ops.sqlite: restore ops.sqlite first; counts were not checked");
     closeStores(w.stores);
@@ -242,7 +242,7 @@ describe("groundnote restore flags (docs/redaction.md 7.2)", () => {
     const journal = "my-ops.sqlite";
     copyFileSync(w.newerJournal, join(c.io.cwd, journal));
     expect(await runCommand(["restore", "--scope", "acme", "--to", "out.sqlite", "--journal", journal, "--json"], c.io, () => noOps)).toBe(0);
-    expect((JSON.parse(c.out.join("")) as RestoreReport).journal).toEqual({ path: journal, entries: 6, applied: 6 });
+    expect((JSON.parse(c.out.join("")) as RestoreReport).journal).toEqual({ path: journal, entries: 7, applied: 7 });
     closeStores(w.stores);
   });
 
@@ -281,7 +281,7 @@ describe("verify and probe always use the live journal (docs/redaction.md sectio
     const { w, live, deps } = await foreignCopy();
     const report = await verifyBackups(deps, ["acme"]);
     const checks = report.scopes[0]?.sources[1]?.checks ?? [];
-    expect(checks.find((c) => c.check === "tombstones-subset")).toEqual({ check: "tombstones-subset", ok: false, detail: "6 tombstones are not in the journal" });
+    expect(checks.find((c) => c.check === "tombstones-subset")).toEqual({ check: "tombstones-subset", ok: false, detail: "7 tombstones are not in the journal" });
     expect(checks.map((c) => c.check)).not.toContain("tombstones-replayed");
     expect(report.ok).toBe(false);
     closeStores(live);

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { effectivePolicy, type ApprovalConfig, type MandatoryException } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
 import { reindexRule } from "../../db/fts.js";
+import { reindexPassages } from "../../db/passages.js";
 import { adoptionOf } from "../../domain/adoption.js";
 import { ruleRef } from "../../domain/ids.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
@@ -62,7 +63,11 @@ export interface SourceRefresh {
 }
 
 export type StoreAndRefreshResult =
-  | (Omit<Extract<StoreSourceResult, { ok: true }>, "newVersion"> & { refresh: SourceRefresh | null })
+  | (Omit<Extract<StoreSourceResult, { ok: true }>, "newVersion"> & {
+      refresh: SourceRefresh | null;
+      /** The passage index of the source changed (D403): the caller wakes the vector indexer. */
+      passages: boolean;
+    })
   | Extract<StoreSourceResult, { ok: false }>;
 
 type CheckOutcome = "quote-found" | "quote-lost" | "speaker-updated" | "speaker-suspect";
@@ -407,7 +412,9 @@ export function storeAndRefresh(db: Db, request: SourceRequest, context: Refresh
   return db.transaction((): StoreAndRefreshResult => {
     const stored = storeSource(db, request, { feeder: context.feeder, now: context.now, ...(context.refuseNewVersion === true ? { refuseNewVersion: true } : {}) });
     if (!stored.ok) return stored;
-    const { newVersion, ...rest } = stored;
+    const { newVersion, ...base } = stored;
+    const created = stored.stored.created && !stored.foreignCopy;
+    const rest = { ...base, passages: created && reindexPassages(db, stored.stored.id, context.search.lexical) };
     if (newVersion === null) return { ...rest, refresh: null };
     // Only heading paths moved (D402): every quote reads as before, so no rule is checked again.
     if (newVersion.every((change) => change === "headings")) {
