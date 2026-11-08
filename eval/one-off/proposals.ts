@@ -89,6 +89,20 @@ interface Row {
   excerpt: string | null;
 }
 
+/** C0 and C1 controls but line break and tab, DEL included: stored text never steers the terminal. */
+function isControl(code: number): boolean {
+  return (code <= 0x1f && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f);
+}
+
+/** Source text as plain characters, before the tool adds its own styling. */
+export function printable(text: string): string {
+  let out = "";
+  for (const char of text) if (!isControl(char.codePointAt(0) ?? 0)) out += char;
+  return out;
+}
+
+const printableOrNull = (text: string | null): string | null => (text === null ? null : printable(text));
+
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
@@ -124,9 +138,12 @@ function segmentsOf(db: Db, row: Row): SpokenSegment[] {
 }
 
 function contextOf(db: Db, row: Row): ContextLine[] {
-  if (row.source_kind === "mail") return mailWindow(row.excerpt ?? "", row.quote);
-  if (row.source_kind === "manual") return [];
-  return chatContext(segmentsOf(db, row), row.quote).map((s) => ({ speaker: s.speaker, text: s.text }));
+  const lines = row.source_kind === "mail"
+    ? mailWindow(row.excerpt ?? "", row.quote)
+    : row.source_kind === "manual"
+      ? []
+      : chatContext(segmentsOf(db, row), row.quote).map((s) => ({ speaker: s.speaker, text: s.text }));
+  return lines.map((l) => ({ speaker: printableOrNull(l.speaker), text: printable(l.text) }));
 }
 
 export function readProposal(scopesDir: string, ref: string): ProposalView {
@@ -144,11 +161,11 @@ export function readProposal(scopesDir: string, ref: string): ProposalView {
     return {
       ref,
       kind: row.kind,
-      statement: row.statement,
-      quote: row.quote,
-      speaker: row.speaker,
+      statement: printable(row.statement),
+      quote: printable(row.quote),
+      speaker: printableOrNull(row.speaker),
       saidAt: row.said_at,
-      source: { kind: row.source_kind, title: row.title, sender: row.sender },
+      source: { kind: row.source_kind, title: printableOrNull(row.title), sender: printableOrNull(row.sender) },
       context: contextOf(db, row),
     };
   } finally {

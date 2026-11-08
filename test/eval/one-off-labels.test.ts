@@ -18,7 +18,7 @@ import {
   type Label,
   type LabelFile,
 } from "../../eval/one-off/labels.js";
-import { LINE_CHARS, locate, mailWindow, shownContext } from "../../eval/one-off/proposals.js";
+import { LINE_CHARS, locate, mailWindow, printable, shownContext } from "../../eval/one-off/proposals.js";
 
 const at = "2026-11-08T10:00:00.000Z";
 const given = (label: Label, ms = 4000) => ({ label, at, ms, ...(label === "einmalig-relevant" ? { target: "commitment" as const } : {}) });
@@ -134,6 +134,10 @@ describe("label file", () => {
 });
 
 describe("quote window", () => {
+  it("strips terminal controls from stored text but keeps line breaks and tabs", () => {
+    expect(printable("a\u001b]0;x\u0007b\u001b[2Jc\u009bd\n\te\u007f")).toBe("a]0;xb[2Jcd\n\te");
+  });
+
   it("finds a quote across punctuation, case and line breaks", () => {
     expect(locate("Hallo,\nwir  SCHICKEN das Angebot morgen raus.", "wir schicken das Angebot morgen")).toBe(7);
     expect(locate("nichts davon", "wir schicken das Angebot")).toBe(-1);

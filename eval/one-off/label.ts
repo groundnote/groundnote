@@ -29,7 +29,7 @@ import {
   type PassState,
   type Target,
 } from "./labels.js";
-import { readFrame, readProposal, shownContext, type ProposalView } from "./proposals.js";
+import { printable, readFrame, readProposal, shownContext, type ProposalView } from "./proposals.js";
 
 const PRAXIS = join(homedir(), ".groundnote-praxis");
 const REPO = resolve(import.meta.dirname, "../..");
@@ -143,7 +143,7 @@ async function askNote(current: string | undefined): Promise<string | undefined>
   rl.close();
   process.stdin.setRawMode(true);
   process.stdin.resume();
-  return answer === "" ? current : answer;
+  return answer === "" ? current : printable(answer);
 }
 
 function nextKey(): Promise<string> {
