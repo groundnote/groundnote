@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Db } from "../db/connection.js";
 import { boundCombining } from "../security/combining.js";
 import { charCount } from "../search/terms.js";
@@ -18,6 +19,11 @@ const LINE_END_HYPHEN = /(?<=\p{L})[-­‐‑][ \t]*\r?\n[ \t]*(?=\p{L})/gu;
 const ELLIPSIS = /…|\.{3,}/u;
 
 /** NFKC → lowercase → punctuation and quote characters to spaces → collapse whitespace → trim. */
+/** The duplicate key of a quote (`proposal_key.quote_sha256`): SHA-256 of the normalized quote. */
+export function quoteKey(quote: string): string {
+  return createHash("sha256").update(normalizeQuote(quote), "utf8").digest("hex");
+}
+
 export function normalizeQuote(text: string): string {
   return boundCombining(text)
     .normalize("NFKC")
@@ -170,25 +176,40 @@ function joined(lines: readonly { n: number; text: string }[]): JoinedReading {
   return { joined: texts.join(" "), parts, decoded: { codes: null } };
 }
 
-/** Where a quote stands; `again` when it stands a second time, or when the budget ran out looking. */
-export interface LocatedSpan {
+/** First and last segment `n` a quote touches at one place. */
+export interface Span {
   first: number;
   last: number;
-  again: boolean;
 }
 
-function spanIn(reading: JoinedReading, wanted: readonly string[], budget: WorkBudget, lookAgain: boolean): LocatedSpan | null {
+/**
+ * Every place a quote stands, in text order by its first segment; none when it was not found.
+ * `complete` is false when the search did not get through: there may be places it missed.
+ */
+export interface QuotePlaces {
+  places: Span[];
+  complete: boolean;
+}
+
+/** The `n` of the part a character of the reading belongs to, found by halving, so a place costs no pass over the parts. */
+function partAt(reading: JoinedReading, at: number): number {
+  let low = 0;
+  let high = reading.parts.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const part = reading.parts[middle];
+    if (part === undefined) break;
+    if (at < part.start) high = middle - 1;
+    else if (at >= part.end) low = middle + 1;
+    else return part.n;
+  }
+  throw new Error("a quote cannot start or end on a separator");
+}
+
+function firstPlace(reading: JoinedReading, wanted: readonly string[], budget: WorkBudget): Span | null {
   for (const w of wanted) {
-    const pattern = searchPattern(w);
-    const end = endOfMatch(reading.joined, pattern, budget, reading.decoded);
-    if (end < 0) continue;
-    const at = end - w.length;
-    const last = end - 1;
-    const first = reading.parts.find((p) => at >= p.start && at < p.end);
-    const final = reading.parts.find((p) => last >= p.start && last < p.end);
-    if (first === undefined || final === undefined) throw new Error("a quote cannot start or end on a separator");
-    const again = lookAgain && (endOfMatch(reading.joined, pattern, budget, reading.decoded, end) >= 0 || budget.left <= 0);
-    return { first: first.n, last: final.n, again };
+    const end = endOfMatch(reading.joined, searchPattern(w), budget, reading.decoded);
+    if (end >= 0) return { first: partAt(reading, end - w.length), last: partAt(reading, end - 1) };
   }
   return null;
 }
@@ -199,12 +220,12 @@ function spanIn(reading: JoinedReading, wanted: readonly string[], budget: WorkB
  * so the two can differ where a quote crosses a segment end. A quote that occurs twice counts at its
  * first occurrence.
  */
-export function quoteSpan(segments: readonly WindowSegment[], quote: string): { first: number; last: number } | null {
+export function quoteSpan(segments: readonly WindowSegment[], quote: string): Span | null {
   const wanted = wantedReadings(quote);
   const budget: WorkBudget = { left: MAX_PROBE_CHARS };
   for (const form of SEGMENT_READINGS.keys()) {
-    const span = spanIn(joinedReading(segments, form), wanted, budget, false);
-    if (span !== null) return { first: span.first, last: span.last };
+    const found = firstPlace(joinedReading(segments, form), wanted, budget);
+    if (found !== null) return found;
   }
   return null;
 }
@@ -213,19 +234,7 @@ export function quoteSpan(segments: readonly WindowSegment[], quote: string): { 
  * `quoteSpan` over the stored `lines` forms of a chat version, so a right quote does not normalize the
  * whole day. A form over the budget ends the search like a spent budget.
  */
-export function spanSearch(db: Db, sourceId: string, version: number): (quote: string) => { first: number; last: number } | null {
-  const locate = locatedSpans(db, sourceId, version);
-  return (quote) => {
-    const span = locate(quote);
-    return span === null ? null : { first: span.first, last: span.last };
-  };
-}
-
-/**
- * `spanSearch` that also tells whether the quote stands a second time in the form it was found in, on the
- * same budget and without reading anything more: a quote with two places has no one window around it.
- */
-export function locatedSpans(db: Db, sourceId: string, version: number, probeChars = MAX_PROBE_CHARS): (quote: string) => LocatedSpan | null {
+export function spanSearch(db: Db, sourceId: string, version: number): (quote: string) => Span | null {
   const sizes = db
     .prepare("SELECT form, octet_length(value) AS bytes FROM source_reading WHERE source_id = ? AND version = ? AND form IN ('lines', 'lines_joined') ORDER BY form")
     .all(sourceId, version) as { form: string; bytes: number }[];
@@ -233,21 +242,203 @@ export function locatedSpans(db: Db, sourceId: string, version: number, probeCha
   const load = (form: string): JoinedReading => {
     const known = loaded.get(form);
     if (known !== undefined) return known;
-    const value = db.prepare("SELECT value FROM source_reading WHERE source_id = ? AND version = ? AND form = ?").pluck().get(sourceId, version, form) as string;
-    const reading = joined(value.split("\n").map((text, i) => ({ n: i + 1, text })));
+    const reading = linesReading(storedValue(db, sourceId, version, form));
     loaded.set(form, reading);
     return reading;
   };
   return (quote) => {
     const wanted = wantedReadings(quote);
-    const budget: WorkBudget = { left: probeChars };
+    const budget: WorkBudget = { left: MAX_PROBE_CHARS };
     for (const { form, bytes } of sizes) {
       if (bytes > budget.left) return null;
-      const span = spanIn(load(form), wanted, budget, true);
-      if (span !== null) return span;
+      const found = firstPlace(load(form), wanted, budget);
+      if (found !== null) return found;
     }
     return null;
   };
+}
+
+const storedValue = (db: Db, sourceId: string, version: number, form: string): string =>
+  db.prepare("SELECT value FROM source_reading WHERE source_id = ? AND version = ? AND form = ?").pluck().get(sourceId, version, form) as string;
+
+/** A stored `lines` form as one reading: line `i` is the part `n = i + 1`. */
+const linesReading = (value: string): JoinedReading => joined(value.split("\n").map((text, i) => ({ n: i + 1, text })));
+
+/** A piece of a text with its separator, so the pieces concatenate to the text; `n` names its line or segment. */
+export interface Piece {
+  n: number;
+  text: string;
+}
+
+/** A text cut after each line end, numbered as a split at the line ends numbers its lines. */
+export function linePieces(text: string): Piece[] {
+  const pieces: Piece[] = [];
+  let from = 0;
+  for (const end of text.matchAll(/\r?\n/gu)) {
+    const to = end.index + end[0].length;
+    pieces.push({ n: pieces.length + 1, text: text.slice(from, to) });
+    from = to;
+  }
+  pieces.push({ n: pieces.length + 1, text: text.slice(from) });
+  return pieces;
+}
+
+/** Segments in the order given, each with the space `joinTexts` puts after it. */
+export function segmentPieces(segments: readonly WindowSegment[]): Piece[] {
+  return segments.map((s, i) => ({ n: s.n, text: i < segments.length - 1 ? `${s.text} ` : s.text }));
+}
+
+/** `texts` with what `pattern` matches in their concatenation removed, each cut back at its own bounds. */
+function withoutMatches(texts: readonly string[], pattern: RegExp): string[] {
+  const whole = texts.join("");
+  const cuts = [...whole.matchAll(pattern)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  if (cuts.length === 0) return [...texts];
+  const kept: string[] = [];
+  let start = 0;
+  let next = 0;
+  for (const text of texts) {
+    const end = start + text.length;
+    let from = start;
+    let piece = "";
+    for (let cut = cuts[next]; cut !== undefined && cut.start < end; cut = cuts[next]) {
+      if (cut.start > from) piece += whole.slice(from, cut.start);
+      from = Math.max(from, Math.min(cut.end, end));
+      if (cut.end > end) break;
+      next++;
+    }
+    kept.push(piece + whole.slice(from, end));
+    start = end;
+  }
+  return kept;
+}
+
+const SPACING_START = /^[\s\p{P}"'`´‹›«»„“”‚‘’]/u;
+const SPACING_END = /[\s\p{P}"'`´‹›«»„“”‚‘’]$/u;
+
+/**
+ * Form `form` of `readings` of the text the pieces make up, with where each piece stands in it, or null where the
+ * pieces read one by one do not add up to `expected`: a place found in them would then not be one the check sees.
+ * Markers and hyphens are cut over the whole text, as `readings` cuts them, so a hyphen at a line end joins the
+ * word across two pieces; the pieces are normalized one by one and joined by a space, or by none where a cut
+ * joined two letters.
+ */
+function placedReading(pieces: readonly Piece[], form: number, expected: string): JoinedReading | null {
+  const unmarked = withoutMatches(pieces.map((p) => p.text), MAIL_MARKER);
+  const texts = form === 0 ? unmarked : withoutMatches(unmarked, LINE_END_HYPHEN);
+  const parts: JoinedReading["parts"] = [];
+  let reading = "";
+  let endsWord = false;
+  pieces.forEach((piece, i) => {
+    const text = texts[i] ?? "";
+    const normalized = normalizeQuote(text);
+    if (normalized !== "") {
+      if (reading !== "" && !(endsWord && !SPACING_START.test(text))) reading += " ";
+      parts.push({ n: piece.n, start: reading.length, end: reading.length + normalized.length });
+      reading += normalized;
+    }
+    if (text !== "") endsWord = !SPACING_END.test(text);
+  });
+  return reading === expected ? { joined: reading, parts, decoded: { codes: null } } : null;
+}
+
+function once<T>(make: () => T): () => T {
+  let held: { value: T } | undefined;
+  return () => (held ??= { value: make() }).value;
+}
+
+/** A form of a text as a check searches it, and where each piece stands in it, made only once a quote is found there. */
+interface SearchedForm {
+  size: number;
+  read: () => { text: string; decoded: DecodedText };
+  placed: () => JoinedReading | null;
+}
+
+/**
+ * Every place of the quote in every form, for every reading of the quote, overlapping ones included, on one
+ * budget. Incomplete where a form is over what is left of the budget, the budget runs out, or a form the quote
+ * stands in does not add up from its pieces.
+ */
+function placesIn(forms: readonly SearchedForm[], quote: string, budget: WorkBudget): QuotePlaces {
+  const wanted = wantedReadings(quote);
+  const places: Span[] = [];
+  const done = (complete: boolean): QuotePlaces => ({ places: places.sort((a, b) => a.first - b.first || a.last - b.last), complete });
+  for (const form of forms) {
+    if (form.size > budget.left) return done(false);
+    const { text, decoded } = form.read();
+    for (const w of wanted) {
+      const pattern = searchPattern(w);
+      let end = endOfMatch(text, pattern, budget, decoded);
+      if (end < 0) continue;
+      const reading = form.placed();
+      if (reading === null) return done(false);
+      while (end >= 0) {
+        places.push({ first: partAt(reading, end - w.length), last: partAt(reading, end - 1) });
+        end = endOfMatch(text, pattern, budget, decoded, end - w.length + 1);
+      }
+    }
+  }
+  return done(budget.left > 0);
+}
+
+/**
+ * Every place the quote stands in the stored forms `checkQuote` searches, so the window around the places never
+ * sees less than the check accepts (r12). Where a place stands comes from the stored `lines` forms, which do not
+ * normalize the text again, or, where they do not add up to the form, from `pieces`, the text of the version cut
+ * at its lines or segments.
+ */
+export function storedPlaces(db: Db, sourceId: string, version: number, pieces: () => readonly Piece[]): (quote: string, budget: WorkBudget) => QuotePlaces {
+  const sizes = new Map(
+    (db.prepare("SELECT form, octet_length(value) AS bytes FROM source_reading WHERE source_id = ? AND version = ?").all(sourceId, version) as { form: string; bytes: number }[]).map(
+      (row) => [row.form, row.bytes],
+    ),
+  );
+  const forms = ["plain", "joined"].flatMap((name, form): SearchedForm[] => {
+    const size = sizes.get(name);
+    if (size === undefined) return [];
+    const read = once(() => ({ text: storedValue(db, sourceId, version, name), decoded: { codes: null } }));
+    const lines = form === 1 && sizes.has("lines_joined") ? "lines_joined" : "lines";
+    const placed = once(() => {
+      const expected = read().text;
+      const fromLines = linesReading(storedValue(db, sourceId, version, lines));
+      return fromLines.joined === expected ? fromLines : placedReading(pieces(), form, expected);
+    });
+    return [{ size, read, placed }];
+  });
+  return (quote, budget) => placesIn(forms, quote, budget);
+}
+
+/** `storedPlaces` for a text held in memory and read as a mail, such as an attachment; its forms are made at the first quote. */
+export function textPlaces(text: string): (quote: string, budget: WorkBudget) => QuotePlaces {
+  const pieces = once(() => linePieces(text));
+  const forms = once(() =>
+    readings(text).map((reading, form): SearchedForm => {
+      const decoded: DecodedText = { codes: null };
+      return { size: reading.length, read: () => ({ text: reading, decoded }), placed: once(() => placedReading(pieces(), form, reading)) };
+    }),
+  );
+  return (quote, budget) => placesIn(forms(), quote, budget);
+}
+
+const heldWindowForms = new WeakMap<readonly WindowSegment[], SearchedForm[]>();
+
+/** The forms `quoteInWindow` holds for the segments, with the same decoded text. */
+function windowForms(segments: readonly WindowSegment[]): SearchedForm[] {
+  const known = heldWindowForms.get(segments);
+  if (known !== undefined) return known;
+  const { texts, decoded } = readingsOf(segments);
+  const pieces = once(() => segmentPieces(segments));
+  const forms = texts.map((text, form): SearchedForm => ({
+    size: text.length,
+    read: () => ({ text, decoded: decoded[form] ?? { codes: null } }),
+    placed: once(() => placedReading(pieces(), form, text)),
+  }));
+  heldWindowForms.set(segments, forms);
+  return forms;
+}
+
+/** Every place of a meeting quote in the texts `quoteInWindow` accepts it in, the core and the wide window (r12). */
+export function windowPlaces(window: JamieWindow<WindowSegment>, quote: string): QuotePlaces {
+  return placesIn([...windowForms(window.core), ...windowForms(window.wide)], quote, { left: MAX_PROBE_CHARS });
 }
 
 /** Segments shown on each side of a quoted chat span (docs/feeders.md §7). */

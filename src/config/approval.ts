@@ -94,6 +94,8 @@ export const ApprovalConfig = z
     authserv_ids: z.array(Domain).max(10).default([]),
     model_classifier: z.literal(false).default(false),
     digest: z.null().default(null),
+    /** Days an untouched proposal stays in the queues before it expires (§7, D393); `null`: never. */
+    proposal_ttl_days: z.number().int().min(1).max(365).nullable().default(14),
   })
   .strict();
 export type ApprovalConfig = z.infer<typeof ApprovalConfig>;

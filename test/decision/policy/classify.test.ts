@@ -7,6 +7,7 @@ import { reindexRule } from "../../../src/db/fts.js";
 import { ProposalRequest } from "../../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../../src/domain/rules.js";
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
+import { checkQuote } from "../../../src/domain/quote-check.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { amountsIn, amountValue } from "../../../src/decision/policy/amount.js";
 import {
@@ -31,7 +32,7 @@ import {
   SCAN_MAX_CHARS,
 } from "../../../src/decision/policy/ruleset.js";
 import { findSecrets } from "../../../src/decision/policy/secrets.js";
-import { mailRequest } from "../../domain/sources-fixtures.js";
+import { jamieRequest, mailRequest } from "../../domain/sources-fixtures.js";
 import { closeStores, insert, NOW, openStores, seededScope, tempDir, version, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";
 import { cpuClock } from "../../support/work-counters.js";
@@ -68,9 +69,9 @@ const EXTERNAL: SourceFacts = { ...INTERNAL, sender: { kind: "mail", feeder: "se
 const facts = (statement: string, source: SourceFacts = INTERNAL) => classifyFacts(proposal({ statement }), source, [], APPROVAL);
 const patternsOf = (statement: string): string[] => facts(statement).patterns;
 
-describe("ruleset r11", () => {
+describe("ruleset r12", () => {
   it("RULESET_SHA256 is the hash of the canonical tables (bump the ruleset on any change)", () => {
-    expect(RULESET).toBe("r11");
+    expect(RULESET).toBe("r12");
     expect(createHash("sha256").update(rulesetCanonicalJson(), "utf8").digest("hex")).toBe(RULESET_SHA256);
   });
 
@@ -739,6 +740,202 @@ describe("mandatory exceptions", () => {
   });
 });
 
+describe("r12: external-sensitive on the quoted window (practice test 3, Q1)", () => {
+  const opened: Stores[] = [];
+  afterEach(() => {
+    for (const s of opened.splice(0)) closeStores(s);
+  });
+
+  const EXTERNAL_CONTEXT: ClassifyContext = { ruleId: "acme-0002", now: NOW, search: SETTINGS, approval: { ...APPROVAL, internal_senders: [] } };
+  const SICK = "Die Krankmeldung von Bernd liegt im Büro.";
+  const FILLER = ["Thema Lager.", "Noch etwas zum Einkauf.", "Die Paletten stehen hinten.", "Der Stapler ist frei."];
+
+  function scope(): Db {
+    const stores = openStores(tempDir());
+    opened.push(stores);
+    stores.scopes.create("acme");
+    return stores.scopes.open("acme");
+  }
+
+  function stored(db: Db, request: Record<string, unknown>): void {
+    expect(storeSource(db, SourceRequest.parse(request), { feeder: "service:1", now: NOW }).ok).toBe(true);
+  }
+
+  const meeting = (db: Db, id: string, texts: readonly string[], title = "Weekly"): void => {
+    const base = jamieRequest();
+    const segments = texts.map((text, i) => ({ start_s: i * 20, speaker: i % 2 === 0 ? "Anna" : "Bob", text }));
+    stored(db, { ...base, source: { ...(base.source as object), id, title }, segments });
+  };
+  const chat = (db: Db, id: string, texts: readonly string[], title = "Chat"): void => {
+    const segments = texts.map((text) => ({ start_s: 0, speaker: "Anna", text }));
+    stored(db, { scope: "acme", source: { kind: "chat", id, title, occurred_at: "2026-03-12T09:00:00Z", sender: null, link: null }, segments, attachments: [] });
+  };
+  const mail = (db: Db, id: string, text: string, overrides: Record<string, unknown> = {}): void => {
+    const base = mailRequest();
+    stored(db, { ...base, source: { ...(base.source as object), id, thread: id, sender: "buchhaltung@vendor.example", ...overrides }, text, attachments: [] });
+  };
+
+  const ofMeeting = (db: Db, id: string, at: number) =>
+    classify(db, proposal({ source: { kind: "jamie", id, quote: QUOTE, timestamp_s: at, link: null }, said_at: undefined }), EXTERNAL_CONTEXT);
+  const ofChat = (db: Db, id: string) => classify(db, proposal({ source: { kind: "chat", id, quote: QUOTE, link: null } }), EXTERNAL_CONTEXT);
+  const ofMail = (db: Db, id: string) => classify(db, proposal({ source: { kind: "mail", id, quote: QUOTE, link: null } }), EXTERNAL_CONTEXT);
+
+  it("r12: judges external-sensitive in a meeting on the segments the quote touches plus one, not on the whole two-minute window", () => {
+    const db = scope();
+    // Six segments 20 s apart: all within the two minutes of the quote at 100 s, the sick note three segments before it.
+    meeting(db, "jamie:far", ["Guten Morgen.", SICK, ...FILLER.slice(0, 3), QUOTE]);
+    const far = ofMeeting(db, "jamie:far", 100);
+    expect(far.sender).toBe("external");
+    expect(far.exceptions).not.toContain("external-sensitive");
+    expect(far.patterns).toContain("pd-kw@S");
+
+    meeting(db, "jamie:near", ["Guten Morgen.", ...FILLER.slice(0, 3), SICK, QUOTE]);
+    const near = ofMeeting(db, "jamie:near", 100);
+    expect(near.exceptions).toContain("external-sensitive");
+    expect(near.patterns).toEqual(expect.arrayContaining(["pd-kw@S", "pd-kw@N"]));
+  });
+
+  it("r12: judges a quote outside the core of the meeting window on the segments it touches in the wide window", () => {
+    const db = scope();
+    // The quote at 0 s, its timestamp at 140 s: the core is 20–260 s, the quote stands in the neighbour before it.
+    meeting(db, "jamie:edge", [QUOTE, ...FILLER, "Guten Morgen.", SICK, "Danke."]);
+    expect(ofMeeting(db, "jamie:edge", 140).exceptions).not.toContain("external-sensitive");
+  });
+
+  it("r12: a quote that stands twice reads the windows of both places, not the whole source", () => {
+    const db = scope();
+    chat(db, "chat:19:far@thread.v2:d1", [QUOTE, ...FILLER.slice(0, 2), SICK, ...FILLER.slice(2), QUOTE]);
+    expect(ofChat(db, "chat:19:far@thread.v2:d1").exceptions).not.toContain("external-sensitive");
+
+    chat(db, "chat:19:near@thread.v2:d1", [QUOTE, ...FILLER, QUOTE, SICK]);
+    const near = ofChat(db, "chat:19:near@thread.v2:d1");
+    expect(near.exceptions).toContain("external-sensitive");
+    expect(near.patterns).toContain("pd-kw@N");
+
+    mail(db, "mail:<twice@vendor.example>", [QUOTE, ...FILLER, QUOTE, ...FILLER, SICK].join("\n"));
+    expect(ofMail(db, "mail:<twice@vendor.example>").exceptions).not.toContain("external-sensitive");
+  });
+
+  it("r12: a quote that stands only in an attachment reads the lines of the attachment around it", () => {
+    const db = scope();
+    const attached = (id: string, lines: readonly string[]): void => {
+      const base = mailRequest();
+      const attachment = { filename: "notiz.txt", media_type: "text/plain", size: 100, external: null, text: lines.join("\n"), text_origin: "text-layer" };
+      stored(db, { ...base, source: { ...(base.source as object), id, thread: id, sender: "buchhaltung@vendor.example" }, text: `Hallo,\nanbei die Notiz.\n${SICK}`, attachments: [attachment] });
+    };
+    attached("mail:<far@vendor.example>", [SICK, ...FILLER, QUOTE, "Gruß"]);
+    expect(ofMail(db, "mail:<far@vendor.example>").exceptions).not.toContain("external-sensitive");
+
+    attached("mail:<near@vendor.example>", [...FILLER, SICK, QUOTE, "Gruß"]);
+    const near = ofMail(db, "mail:<near@vendor.example>");
+    expect(near.exceptions).toContain("external-sensitive");
+    expect(near.patterns).toContain("pd-kw@N");
+  });
+
+  describe("the window never sees less than the quote check accepts", () => {
+    const BROKEN = ["Bei den schwarzen Haken bitte immer erst die Liefer-", "zeit abfragen."];
+    const withAttachment = (db: Db, id: string, text: string, lines: readonly string[]): void => {
+      const base = mailRequest();
+      const attachment = { filename: "notiz.txt", media_type: "text/plain", size: 100, external: null, text: lines.join("\n"), text_origin: "text-layer" };
+      stored(db, { ...base, source: { ...(base.source as object), id, thread: id, sender: "buchhaltung@vendor.example" }, text, attachments: [attachment] });
+    };
+
+    it("r12: a mail quote broken by a hyphen at a line end reads its lines, not a harmless copy in an attachment", () => {
+      const db = scope();
+      withAttachment(db, "mail:<hyphen@vendor.example>", ["Hallo,", SICK, ...BROKEN, "Gruß"].join("\n"), [...FILLER, QUOTE, "Gruß"]);
+      expect(checkQuote(db, { kind: "mail", id: "mail:<hyphen@vendor.example>", quote: QUOTE })).toBe("found");
+      const result = ofMail(db, "mail:<hyphen@vendor.example>");
+      expect(result.exceptions).toContain("external-sensitive");
+      expect(result.patterns).toContain("pd-kw@N");
+    });
+
+    it("r12: a place only the joined reading holds counts beside a place the plain reading holds", () => {
+      const db = scope();
+      mail(db, "mail:<forms@vendor.example>", ["Hallo,", SICK, ...BROKEN, ...FILLER, ...FILLER, QUOTE, "Gruß"].join("\n"));
+      const result = ofMail(db, "mail:<forms@vendor.example>");
+      expect(result.exceptions).toContain("external-sensitive");
+      expect(result.patterns).toContain("pd-kw@N");
+    });
+
+    it("r12: a quote in the text and in an attachment reads the windows of both", () => {
+      const db = scope();
+      withAttachment(db, "mail:<both@vendor.example>", ["Hallo,", ...FILLER, QUOTE, "Gruß"].join("\n"), [...FILLER, SICK, QUOTE, "Gruß"]);
+      const result = ofMail(db, "mail:<both@vendor.example>");
+      expect(result.exceptions).toContain("external-sensitive");
+      expect(result.patterns).toContain("pd-kw@N");
+    });
+
+    it("r12: a quote the whole meeting window or chat day holds over a segment start is located there, not only at a copy elsewhere", () => {
+      const db = scope();
+      const marked = "Bei den schwarzen Haken > erst die Lieferzeit abfragen.";
+      const across = ["Bei den schwarzen Haken", "> erst die Lieferzeit abfragen."];
+      meeting(db, "jamie:across", [SICK, ...across, ...FILLER.slice(0, 3), marked]);
+      const meetingProposal = proposal({ source: { kind: "jamie", id: "jamie:across", quote: marked, timestamp_s: 60, link: null }, said_at: undefined });
+      const fromMeeting = classify(db, meetingProposal, EXTERNAL_CONTEXT);
+      expect(fromMeeting.sender).toBe("external");
+      expect(fromMeeting.exceptions).toContain("external-sensitive");
+      expect(fromMeeting.patterns).toContain("pd-kw@N");
+
+      chat(db, "chat:19:across@thread.v2:d1", [SICK, ...across, ...FILLER, marked]);
+      expect(checkQuote(db, { kind: "chat", id: "chat:19:across@thread.v2:d1", quote: marked })).toBe("found");
+      const fromChat = classify(db, proposal({ source: { kind: "chat", id: "chat:19:across@thread.v2:d1", quote: marked, link: null } }), EXTERNAL_CONTEXT);
+      expect(fromChat.exceptions).toContain("external-sensitive");
+      expect(fromChat.patterns).toContain("pd-kw@N");
+    });
+
+    it("r12: reads the whole mail where the check holds the quote in a form its lines do not add up to", () => {
+      const db = scope();
+      const quote = "Bei den schwarzen Haken bitte immer erst die 가나 abfragen.";
+      // Two jamo joined over a hyphen compose to one syllable in the text as a whole, not line by line; a plain copy stands far off.
+      const text = ["Hallo,", SICK, "Bei den schwarzen Haken bitte immer erst die ᄀ-", "ᅡ나 abfragen.", ...FILLER, ...FILLER, quote, "Gruß"].join("\n");
+      mail(db, "mail:<jamo@vendor.example>", text);
+      expect(checkQuote(db, { kind: "mail", id: "mail:<jamo@vendor.example>", quote })).toBe("found");
+      const result = classify(db, proposal({ source: { kind: "mail", id: "mail:<jamo@vendor.example>", quote, link: null } }), EXTERNAL_CONTEXT);
+      expect(result.exceptions).toContain("external-sensitive");
+      expect(result.patterns.some((p) => p.endsWith("@N"))).toBe(false);
+    });
+  });
+
+  it("r12: a sensitive meeting or chat title alone raises no external-sensitive; a sensitive mail subject still does", () => {
+    const db = scope();
+    meeting(db, "jamie:title", ["Guten Morgen.", QUOTE, "Danke."], "Gehalt und Lohn");
+    const fromMeeting = ofMeeting(db, "jamie:title", 20);
+    expect(fromMeeting.exceptions).not.toContain("external-sensitive");
+    expect(fromMeeting.patterns).toContain("pd-kw@S");
+
+    chat(db, "chat:19:title@thread.v2:d1", ["Guten Morgen.", QUOTE, "Danke."], "Krankmeldung Team");
+    expect(ofChat(db, "chat:19:title@thread.v2:d1").exceptions).not.toContain("external-sensitive");
+
+    mail(db, "mail:<subject@vendor.example>", QUOTE, { title: "Gehalt März" });
+    const fromMail = ofMail(db, "mail:<subject@vendor.example>");
+    expect(fromMail.exceptions).toContain("external-sensitive");
+    expect(fromMail.patterns).toEqual(expect.arrayContaining(["pd-kw@S", "pd-kw@N"]));
+  });
+
+  it("raises external-sensitive for an IBAN two lines beside the quote in an external mail", () => {
+    const db = scope();
+    mail(db, "mail:<iban@vendor.example>", [QUOTE, "Vielen Dank.", "Ab sofort gilt die IBAN DE89 3704 0044 0532 0130 00", ...FILLER].join("\n"));
+    const result = ofMail(db, "mail:<iban@vendor.example>");
+    expect(result.exceptions).toContain("external-sensitive");
+    expect(result.patterns).toEqual(expect.arrayContaining(["pay-iban@S", "pay-iban@N"]));
+  });
+
+  it("stores the patterns that decided external-sensitive as `<id>@N`", () => {
+    const db = scope();
+    mail(db, "mail:<decided@vendor.example>", [QUOTE, SICK, ...FILLER, "Rabatt nur nach Rücksprache."].join("\n"));
+    const decided = ofMail(db, "mail:<decided@vendor.example>");
+    expect(decided.exceptions).toContain("external-sensitive");
+    expect(decided.patterns.filter((p) => p.endsWith("@N"))).toEqual(["pd-kw@N"]);
+    expect(decided.patterns).toEqual(expect.arrayContaining(["pd-kw@S", "price-kw@S"]));
+
+    // Nowhere located: the whole source decides, and no window pattern is stored.
+    mail(db, "mail:<nowhere@vendor.example>", ["Hallo,", SICK].join("\n"));
+    const whole = classify(db, proposal({ source: { kind: "mail", id: "mail:<nowhere@vendor.example>", quote: "Dieser Satz steht nirgends in der Mail.", link: null } }), EXTERNAL_CONTEXT);
+    expect(whole.exceptions).toContain("external-sensitive");
+    expect(whole.patterns.some((p) => p.endsWith("@N"))).toBe(false);
+  });
+});
+
 describe("classify over the scope", () => {
   const opened: Stores[] = [];
   afterEach(() => {
@@ -831,7 +1028,7 @@ describe("classify over the scope", () => {
   it("turns any error inside classify into classifier-error (uncertain)", () => {
     const broken = { prepare: () => { throw new TypeError("boom"); } } as unknown as Db;
     expect(classify(broken, proposal(), context())).toEqual({
-      ruleset: "r11",
+      ruleset: "r12",
       classes: [],
       exceptions: ["uncertain"],
       patterns: ["classifier-error"],

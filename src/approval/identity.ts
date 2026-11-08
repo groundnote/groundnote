@@ -210,7 +210,7 @@ interface Body {
 }
 
 /** JSON `{pairs?: string[], from?: string, reason: string}` or a form repeating `pair`; nothing else. */
-async function readBody(c: Context<AppEnv>, allowed: readonly string[]): Promise<Body> {
+export async function readBody(c: Context<AppEnv>, allowed: readonly string[]): Promise<Body> {
   const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
   const fields: Record<string, string[]> = {};
   if (type === "application/json") {
@@ -239,7 +239,7 @@ async function readBody(c: Context<AppEnv>, allowed: readonly string[]): Promise
   return { fields, csrf: token ?? c.req.header("csrf"), form: true };
 }
 
-function requireCsrf(c: Context<AppEnv>, caller: Caller, token: string | undefined, deps: RouteDeps): void {
+export function requireCsrf(c: Context<AppEnv>, caller: Caller, token: string | undefined, deps: RouteDeps): void {
   const ok = csrfPasses({
     origin: c.req.header("origin"),
     secFetchSite: c.req.header("sec-fetch-site"),

@@ -6,7 +6,10 @@ import { lexicalOptions } from "./config/lexical.js";
 import { loadStartup, modelDirPermissionProblem, onRootDevice } from "./config/startup.js";
 import type { RawEnv } from "./config/env.js";
 import { OpsStore, readDiscardedKeyIds } from "./db/ops-store.js";
-import { ScopeStore } from "./db/scope-store.js";
+import { ScopeLockedError, ScopeNotCreatedError, ScopeStore } from "./db/scope-store.js";
+import type { Db } from "./db/connection.js";
+import type { ApprovalConfig } from "./config/approval.js";
+import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { FeederCounters } from "./feeders/ops-tables.js";
 import { feederWorker, type FeederWorker } from "./feeders/worker.js";
 import { createApp } from "./http/app.js";
@@ -47,6 +50,7 @@ export interface Running {
 
 /** A compaction a reader held back is tried again at this interval (docs/redaction.md 4.4). */
 const PURGE_RETRY_MS = 60_000;
+const EXPIRY_TICK_MS = 3_600_000;
 
 const PackageJson = z.object({ version: z.string().min(1) });
 
@@ -124,6 +128,44 @@ function startFeederTimer(worker: FeederWorker, log: Logger): () => Promise<void
 /** The memory passes and the runners of package `sources` (docs/memory.md §12): settle, judge, ingest. */
 const MEMORY_TICK_MS = 60_000;
 
+/**
+ * The expiry of untouched proposals (docs/approval-modes.md §7.2, D393): every hour, the first tick one hour after
+ * start, one transaction per scope. Not at start, so the number `doctor` names on `approval-expiry` after an update
+ * is what the first tick lets expire, with an hour to read it. The only caller of `expireProposals`. A scope not
+ * created or locked waits for the next tick; a scope that fails is logged and the others still run, so the process
+ * lives on.
+ */
+export function startExpiryTimer(scopes: ScopeStore, configured: readonly string[], approval: ApprovalConfig | undefined, now: () => Date, log: Logger): NodeJS.Timeout {
+  const tick = (): void => {
+    for (const scope of configured) {
+      try {
+        const db = openForExpiry(scopes, scope);
+        if (db === null) continue;
+        const count = expireProposals(db, approval, now());
+        if (count > 0) {
+          scopes.recordWrite(scope);
+          log.info("proposals-expired", { scope, count });
+        }
+      } catch (error) {
+        log.error("expiry-tick-failed", { scope, name: error instanceof Error ? error.name : typeof error });
+      }
+    }
+  };
+  const timer = setInterval(tick, EXPIRY_TICK_MS);
+  timer.unref();
+  return timer;
+}
+
+function openForExpiry(scopes: ScopeStore, scope: string): Db | null {
+  if (!scopes.exists(scope)) return null;
+  try {
+    return scopes.open(scope);
+  } catch (error) {
+    if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return null;
+    throw error;
+  }
+}
+
 /** One timer for the memory runtime; a pass never overlaps the previous one. */
 function startMemoryTimer(memory: MemoryRuntime, log: Logger): () => Promise<void> {
   let running: Promise<void> = Promise.resolve();
@@ -196,6 +238,7 @@ export async function startService(raw: RawEnv): Promise<Running> {
   let opsListener;
   try {
     const opsApp = createOpsApp({
+      expiring: (db) => dueToExpire(db, config.approval, now()),
       token: env.opsToken,
       lock,
       ops,
@@ -255,6 +298,7 @@ export async function startService(raw: RawEnv): Promise<Running> {
     retryPendingPurges(replay, lock, (scope) => scopes.open(scope));
   }, PURGE_RETRY_MS);
   purgeRetry.unref();
+  const expiry = startExpiryTimer(scopes, configured, config.approval, now, log);
   const stopFeeders = startFeederTimer(feeders, log);
   const stopMemory = startMemoryTimer(memory, log);
   return {
@@ -262,6 +306,7 @@ export async function startService(raw: RawEnv): Promise<Running> {
     opsSocket: opsListener.path,
     close: async () => {
       clearInterval(purgeRetry);
+      clearInterval(expiry);
       await publicListener.close();
       await stopFeeders();
       await stopMemory();

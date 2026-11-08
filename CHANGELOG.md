@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `approval.proposal_ttl_days` (default 14, `null`: never): proposals nobody touched for that many days expire from
+  every queue; nothing is adopted and no decision is written. Commitments with a due date, contradictions, waiting
+  and redacted proposals never expire. `/approval/expired` lists them (commitments without a due date apart) and puts
+  one back into the queue; search with `include_proposals` still finds them. **Existing instances with an `approval`
+  block let their backlog older than 14 days expire at the first tick, one hour after the start of the updated
+  version**; until then `doctor` warns on the line `approval-expiry` with the number that tick lets expire. Set
+  `proposal_ttl_days: null` to keep the old behaviour. A source still holds at most 100 proposals, expired ones
+  counted; only a new proposal of an expired one's quote gets past and replaces the expired one, which then counts no
+  more, is passed over by a source refresh, links its successor on `/approval/expired` and can neither be restored nor
+  decided (`409 proposed-again`). MCP `open_items` no longer lists expired proposals.
+
 ### Changed
 
 - `memory.extraction.max_tokens_per_job` defaults to 400 000 (was 100 000, which ended 13 of 22 meeting jobs in
@@ -19,8 +32,12 @@ All notable changes to this project are documented here. The format follows
   `hostedContents` image id, each only in exactly that form.
 - A refusal of `details` (HTTP and `propose_rule`) names the missing or wrong field, the value it takes and a valid
   example of the kind; details sent as JSON text are named as such.
-- MCP `open_proposals` stays within 30 000 characters: it lists the most recently created proposals that fit, with
-  `total` and `truncated.omitted` for the older ones (`GET /v1/proposals` is unchanged).
+- MCP `open_proposals` stays within 30 000 characters: it lists the head of the queue that fits, with `total` and
+  `truncated.omitted` for the rest (`GET /v1/proposals` keeps the whole list).
+- Open proposals come in order of value wherever a person or an agent reads the queue (exceptions page inside each
+  group, "Other open proposals", `/approval`, `GET /v1/proposals`, `open_proposals`): commitments with a due date
+  (soonest first), contradictions, rules and resolutions, facts, questions and commitments without a due date, then
+  notes, traits and events; oldest first inside each.
 - `search.reranker.monthly_cap_usd_per_grant` (default 1): a grant over it falls back to a+b, others go on. An
   instance with one grant now spends at most 1 USD a month instead of 5 unless you raise it. `ai_usage` books per
   grant (ops migration 0007), `GET /ops/status` lists spending per grant, `stage-c-budget` warns at 80 % of either cap.
@@ -44,6 +61,17 @@ All notable changes to this project are documented here. The format follows
 - A source holds at most 100 open proposals (`422 source-rule-limit`).
 - Classification ruleset `r9`: the skeleton decomposes before the look-alike table, so `ӐKIA…` and Greek `Ά` no longer
   pass the secret scan; the fold order is part of `RULESET_SHA256`.
+- Classification ruleset `r12`: `external-sensitive` reads the sensitive patterns of the window around the quote for
+  every source kind, a meeting included (the segments the quote touches plus one on each side; for a mail its lines
+  plus two, in the text and every readable attachment). A quote that stands more than once reads the windows of all
+  its places; title and sender count only for a mail; the whole source counts only where the quote stands nowhere or
+  the search ran out of budget. The approval channel stores the deciding patterns as `<id>@N` beside `@S`. Stored r11
+  classifications stay valid.
+- `POST /v1/rules/bulk-decision` also rejects: `decision: "reject"` with `hold: "exception:<e>"` (the stored basis,
+  any mandatory exception except `secret` and `large-subtree`) and a required `reason` rejects the whole group, each
+  rule with its own decision. A commitment with a due date answers `409 commitment-due` (new code), a basis other
+  than `hold` `409 hold-mismatch`; any refusal rolls the call back. Without `decision` the body confirms as before.
+  The exceptions page groups the mandatory exceptions by their stored basis, with one reject form per group.
 - The redaction preview of an entity offers every entity of its merge group, preselected; `dependents[].kind` can be
   `entity`. A merge confirmed after the preview makes it `409 preview-outdated`.
 - Classification ruleset `r8`: the sentence end of the secret scan is linear, a link holds at most 2048 characters;
@@ -60,6 +88,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The rule page opened from a group of the exceptions page (`?group=exception:<e>`) has "Confirm, next" and
+  "Reject, next": after the decision it opens the next open proposal of that group in the same scope, in the order by
+  value, and after the last one the group on the exceptions page. "Next open proposal" follows the order by value.
 - `groundnote doctor` warns (`approval-participants`) when a scope lists `internal_participants` and lets
   `personal-data`, `legal` or `pricing` be adopted automatically.
 - `doctor` warns (`feeders-proxy`) when feeders are configured and `limits.trusted_proxy` is off.

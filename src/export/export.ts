@@ -13,7 +13,7 @@ import { tarGz } from "./tar.js";
  */
 export const EXPORTED_TABLES: readonly string[] = [
   "meta", "rule", "source", "source_segment", "source_attachment", "rule_version", "decision",
-  "entity", "entity_version", "link", "review", "classification", "source_auth", "secret_finding", "structure_classification", "structure_adoption", "move_request", "move_request_member", "entity_identifier", "entity_merge", "entity_split", "entity_merge_dismissal",
+  "entity", "entity_version", "link", "review", "classification", "source_auth", "secret_finding", "structure_classification", "structure_adoption", "move_request", "move_request_member", "entity_identifier", "entity_merge", "entity_split", "entity_merge_dismissal", "proposal_expiry", "proposal_restore", "proposal_replaced",
   "source_version", "source_version_segment", "source_version_attachment", "source_participant", "source_event",
   "rule_source_check", "source_lane", "redaction", "redaction_seal",
 ];

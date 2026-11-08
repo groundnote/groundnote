@@ -260,7 +260,7 @@ confirms, and you cannot change the mode. Check `possible_duplicates` before pro
 | `not-auto-adopted` | `rule_retract` on a rule a person confirmed or reviewed, or one still proposed (409) | do not retry; only a person can revoke it on the approval page |
 | `scope-not-allowed`, `channel-not-allowed` | the grant lacks the scope or right | tell the person; do not retry |
 | `source-unknown` | no such source, or, without `read`, a source you did not store yourself | do not guess ids; tell the person |
-| `source-rule-limit` | this source already carries 100 open proposals (422); nothing stored | ask a person to confirm or reject them, then file again |
+| `source-rule-limit` | this source already carries 100 open proposals (422), expired ones counted; nothing stored | ask a person to confirm or reject them (expired ones are on `/approval/expired`), then file again |
 | `rate-limited` | too many calls from this grant, all its sessions together; a POST holds at most 100 messages and 10 `propose_rule`, and 60 quotes a minute may fail; connecting and listing tools has a far larger limit | wait for `retry_after_s`, split a large batch, then repeat the call once; do not retry in a loop. In a batch `propose_rule` runs after the other tools, so read its result before you rely on it |
 | `scope-locked` | the scope file failed its checks | tell the operator; nothing can be read or written |
 

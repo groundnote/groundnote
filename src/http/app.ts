@@ -18,6 +18,7 @@ import type { Logger } from "../log.js";
 import type { SearchStages } from "../search/search.js";
 import type { MemoryRuntime } from "../memory/runtime.js";
 import { registerIdentityPages } from "../approval/identity.js";
+import { registerExpiredPages, RESTORE_PATH } from "../approval/expired.js";
 import { registerKnowledge } from "../approval/knowledge/routes.js";
 import { CLICKUP_EVENT_PATH, registerClickupEvents } from "./routes/events-clickup.js";
 import { googleKeySet, registerGmailEvents } from "./routes/events-gmail.js";
@@ -147,7 +148,7 @@ function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   const limiterOf = (caller: Caller, path: string): RateLimiter | undefined => {
     if (path === "/mcp") return undefined;
     if (caller.channel !== "approval") return requests;
-    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path)) return decisions;
+    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path)) return decisions;
     return EXPORT_PATH.test(path) ? exports : undefined;
   };
   return async (c, next) => {
@@ -219,6 +220,7 @@ export function createApp(deps: AppDeps): App {
   registerApproval(app, routeDeps);
   registerRedactionPages(app, routeDeps);
   registerIdentityPages(app, routeDeps);
+  registerExpiredPages(app, routeDeps);
   registerKnowledge(app, { ...routeDeps, knowledge: memory.knowledge, quality: memory.gate, renderers: memory.renderers });
 
   app.notFound((c) =>

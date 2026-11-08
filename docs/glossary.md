@@ -10,6 +10,7 @@ Pure renames are listed only here. Changes in substance are in
 
 | German | English | Notes |
 |---|---|---|
+| abgelaufen (Vorschlag) | `expired` (`proposal_expiry`, `open_proposal`, `expired_proposal`) | A proposal nobody touched for `approval.proposal_ttl_days`: out of every queue, still `proposed`, restorable (D393) |
 | Wissensdienst | Groundnote | service name `groundnote`, MCP server `groundnote` |
 | Bereich | scope | name `^[a-z][a-z0-9-]{1,39}$` |
 | bereichsübergreifend | `cross_scope` | |

@@ -1,3 +1,4 @@
+import type { MandatoryException } from "../config/approval.js";
 import { NO_SUPERSEDES } from "../domain/schemas.js";
 import { html } from "hono/html";
 import { quoteSpan } from "../domain/quote-check.js";
@@ -28,6 +29,12 @@ export interface Viewer {
 }
 
 export type Done = Exclude<DecisionView["kind"], "retract">;
+
+/** The exception group the rule page was opened from (D394), and the rule decided just before with "Confirm, next" or "Reject, next". */
+export interface RuleGroup {
+  exception: MandatoryException;
+  decided: { id: string; kind: "confirm" | "reject" } | null;
+}
 
 const STATUS_LABEL: Readonly<Record<VersionView["status"], string>> = {
   proposed: "Waiting for a decision",
@@ -116,6 +123,11 @@ export function layout(title: string, viewer: Viewer | null, body: Html): Html {
 </html>`;
 }
 
+/** The page "Expired" of a scope (D393). */
+export function expiredHref(scope: string): string {
+  return `/approval/expired?scope=${encodeURIComponent(scope)}`;
+}
+
 export function crumbs(items: readonly { href: string | null; text: string }[]): Html {
   return html`<nav class="crumbs" aria-label="You are here"><ol>${items.map((item) =>
     item.href === null ? html`<li aria-current="page">${item.text}</li>` : html`<li><a href="${item.href}">${item.text}</a></li>`,
@@ -157,11 +169,11 @@ function manualWarning(proposedBy: { reason: string; grant: string }, speaker: s
 
 export function proposalsPage(viewer: Viewer, scopes: readonly ScopeProposals[]): Html {
   const total = scopes.reduce((sum, s) => sum + s.proposals.length, 0);
-  const intro = total === 0 ? "Nothing is waiting for you." : `${String(total)} ${total === 1 ? "proposal is" : "proposals are"} waiting for you, oldest first.`;
+  const intro = total === 0 ? "Nothing is waiting for you." : `${String(total)} ${total === 1 ? "proposal is" : "proposals are"} waiting for you, by value: commitments with a due date first, then contradictions; oldest first within each kind.`;
   const body = html`<div class="claim intro"><h1>Open proposals</h1><p class="meta">${intro}</p></div>
 ${scopes.map(
   (s) => html`<section class="scope" aria-labelledby="scope-${s.scope}">
-<div class="scope-head"><h2 id="scope-${s.scope}">${s.scope}</h2><nav class="scope-links" aria-label="More in ${s.scope}"><a href="${knowledgeHome(s.scope)}">Knowledge in ${s.scope}</a><a href="${identityHref(s.scope)}">People and names in ${s.scope}</a><a href="/approval/rejected?scope=${encodeURIComponent(s.scope)}">Rejected proposals in ${s.scope}</a></nav></div>
+<div class="scope-head"><h2 id="scope-${s.scope}">${s.scope}</h2><nav class="scope-links" aria-label="More in ${s.scope}"><a href="${knowledgeHome(s.scope)}">Knowledge in ${s.scope}</a><a href="${identityHref(s.scope)}">People and names in ${s.scope}</a><a href="/approval/rejected?scope=${encodeURIComponent(s.scope)}">Rejected proposals in ${s.scope}</a><a href="${expiredHref(s.scope)}">Expired proposals in ${s.scope}</a></nav></div>
 ${s.policy}
 ${
   s.locked
@@ -519,7 +531,13 @@ export function hidden(decision: string, version: Pick<VersionView, "version">, 
   return html`<input type="hidden" name="decision" value="${decision}"><input type="hidden" name="version" value="${version.version}"><input type="hidden" name="csrf" value="${viewer.csrf}">`;
 }
 
-function decideForms(page: RulePage, viewer: Viewer): Html {
+/** "Confirm, next" or "Reject, next": a second submit button of the same form; the server computes where it lands. */
+function nextButton(group: RuleGroup | null, text: string, danger: boolean): Html {
+  if (group === null) return html``;
+  return html` <button${danger ? html` class="danger"` : ""} type="submit" name="next" value="exception:${group.exception}">${text}</button>`;
+}
+
+function decideForms(page: RulePage, viewer: Viewer, group: RuleGroup | null): Html {
   const v = page.current;
   const action = `/v1/rules/${encodeURIComponent(v.id)}/decision`;
   const keywords = v.keywords.join(", ");
@@ -542,10 +560,10 @@ ${v.kind === "rule" || v.kind === "note" ? html`<label for="c-kind">Kind <span c
 </details>
 ${takesEffect(v.validFrom, viewer.today)}
 ${noReplace ? html`<input type="hidden" name="change.supersedes" value="${NO_SUPERSEDES}">` : ""}
-<button type="submit">${confirmText}</button></form>`}
+<button type="submit">${confirmText}</button>${nextButton(group, "Confirm, next", false)}</form>`}
 <form method="post" action="${action}">${hidden("reject", v, viewer)}
 <label for="r-reason">Why reject it? <span class="hint">Required. Shown next to similar proposals later.</span></label><textarea id="r-reason" name="reason" maxlength="1000" required></textarea>
-<button class="danger" type="submit">Reject proposal</button></form>
+<button class="danger" type="submit">Reject proposal</button>${nextButton(group, "Reject, next", true)}</form>
 </aside>`;
   }
   if (v.status === "confirmed") {
@@ -638,12 +656,30 @@ function doneNotice(page: RulePage, done: Done | null): Html {
   return html`<div class="done" role="status"><p><strong>${lines[done]}</strong></p><p>${next}</p></div>`;
 }
 
-export function rulePageView(viewer: Viewer, page: RulePage, done: Done | null = null, concerns: Html = html``, classification: Html = html``, redaction: Html = html``): Html {
+/** After "Confirm, next" or "Reject, next" (D394): which rule was just decided, and the way back to its group. */
+function groupNotice(page: RulePage, group: RuleGroup | null): Html {
+  const decided = group?.decided ?? null;
+  if (group === null || decided === null) return html``;
+  const back = `/approval/exceptions?scope=${encodeURIComponent(page.scope)}#exception-${group.exception}`;
+  return html`<div class="done" role="status"><p><strong>${decided.kind === "confirm" ? "Confirmed" : "Rejected"} ${decided.id}.</strong> <a href="${back}">Back to the exceptions</a></p></div>`;
+}
+
+export function rulePageView(
+  viewer: Viewer,
+  page: RulePage,
+  done: Done | null = null,
+  concerns: Html = html``,
+  classification: Html = html``,
+  redaction: Html = html``,
+  group: RuleGroup | null = null,
+): Html {
   const v = page.current;
   const listHref = v.status === "rejected" ? `/approval/rejected?scope=${encodeURIComponent(page.scope)}` : "/approval";
   const listText = v.status === "rejected" ? `Rejected in ${page.scope}` : "Open proposals";
   const body = html`${crumbs([{ href: listHref, text: listText }, { href: null, text: `${v.id}, version ${String(v.version)}` }])}
 ${doneNotice(page, done)}
+${groupNotice(page, group)}
+${page.expiredAt === null ? "" : html`<div class="notice" role="status"><p><strong>Expired ${when(page.expiredAt, viewer.zone)}.</strong> Nobody decided it in time; it left the queues. You can still decide it here, or <a href="${expiredHref(page.scope)}">put it back into the queue</a>.</p></div>`}
 <div class="claim">${status(v.status)}<h1>${v.statement}</h1>
 ${injectionNotice("statement", [v.statement])}
 <p class="meta">${basis(v, page.source, viewer.zone)}</p>
@@ -658,7 +694,7 @@ ${injectionNotice("quote", [v.quote, v.speaker ?? ""])}
 ${excerpt(page.source, v, viewer.zone)}
 ${injectionNotice("source", [page.source.title ?? "", page.source.sender ?? "", ...page.source.excerpt.flatMap((e) => [e.speaker ?? "", e.text])])}</section>
 </div>
-${decideForms(page, viewer)}
+${decideForms(page, viewer, group)}
 <div class="read more">
 ${concerns}
 <section aria-labelledby="details"><h2 id="details">Details</h2>${facts(v, page.proposedBy.grant)}</section>
@@ -716,7 +752,10 @@ const ERROR_TEXT: Readonly<Record<string, { title: string; text: string }>> = {
   "source-immutable": { title: "The source cannot change", text: "The quote and its source stay as they were proposed." },
   "version-outdated": { title: "Already decided", text: "This rule changed while the form was open, by you or someone else. Nothing was changed now." },
   "mandatory-exception": { title: "One of them needs its own look", text: "A rule in this group has a mandatory exception, so it cannot be confirmed with the others. Nothing was confirmed. Decide that rule on its own page, then confirm the rest." },
-  "hold-mismatch": { title: "The group changed", text: "A rule in this group no longer waits for this reason. Nothing was confirmed. Open the exceptions page again and confirm the group." },
+  "hold-mismatch": { title: "The group changed", text: "A rule in this group no longer waits for this reason. Nothing was decided. Open the exceptions page again and decide the group." },
+  "commitment-due": { title: "A commitment with a due date is among them", text: "A commitment with a due date is never rejected with others. Nothing was rejected. Decide that commitment on its own page, then reject the rest." },
+  "not-expired": { title: "Not expired", text: "This proposal is not expired, or it changed since the page was open. Nothing was changed now." },
+  "proposed-again": { title: "Proposed again", text: "The same quote was proposed again after this one expired, so it stays expired. Decide the new proposal instead. Nothing was changed now." },
   "already-decided": { title: "Already decided", text: "This proposal was already decided, by you or someone else. Nothing was changed now." },
   "predecessor-not-confirmed": { title: "The other rule is not in force", text: "The rule this proposal replaces is not confirmed, so there is nothing to replace yet. Reload the page: it shows what to do." },
   "reference-unknown": { title: "Unknown rule", text: "The rule this proposal replaces does not exist in this scope." },
@@ -746,7 +785,7 @@ export function errorPage(error: ErrorView): Html {
 ${error.issues.length === 0 ? "" : html`<ul>${error.issues.map((i) => html`<li>${i.path === "" ? "" : html`<strong>${i.path}</strong>: `}${i.message}</li>`)}</ul>`}
 ${error.message === undefined ? "" : html`<p class="code">${error.message}</p>`}
 ${signIn}
-${current === undefined ? "" : html`<p><a href="${ruleHref(current)}">${error.code === "mandatory-exception" ? "Open that rule" : "View the current state"}</a></p>`}
+${current === undefined ? "" : html`<p><a href="${ruleHref(current)}">${error.code === "mandatory-exception" || error.code === "commitment-due" ? "Open that rule" : error.code === "proposed-again" ? "Open the new proposal" : "View the current state"}</a></p>`}
 ${structure?.[1] === undefined || structure[2] === undefined ? "" : html`<p><a href="/approval/structure?scope=${encodeURIComponent(structure[2])}#${encodeURIComponent(structure[1])}">View the current state</a></p>`}
 <p><a href="${error.back.href}">${error.back.text}</a></p>
 <p class="code">Error ${error.status}: ${error.code}</p></div>`;

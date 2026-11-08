@@ -271,7 +271,7 @@ export class KnowledgeService implements KnowledgeReadPort {
       return [{ line: e.line, asked_by: d.asked_by, asked_of: d.asked_of }];
     });
     const confirmed = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: false });
-    const all = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: true });
+    const all = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: true, openProposalsOnly: true });
     const proposed = all.filter((e) => e.line.origin === "proposed");
     const out = {
       commitments: paged(commitments, limit, scanned(commitmentList)),

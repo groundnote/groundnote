@@ -676,7 +676,7 @@ Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SH
 | POST | `/v1/sources` | api | propose | `SourceRequest` → 201 `{created: true, id, version}` / 200 `{created: false, id, version}` (feeders.md §6.1) |
 | GET | `/v1/sources/:id?scope=&include=&version=` | api | propose | own sources, or the caller's own lane of another grant's id (6.2a) → 200 `SourceOut`; otherwise the same 404 |
 | POST | `/v1/proposals` | api | propose | `ProposalRequest` → 201 `ProposalCreated` |
-| GET | `/v1/proposals?scope=` | api | read | → `{scope, proposals: ProposalSummary[]}` oldest first |
+| GET | `/v1/proposals?scope=` | api | read | → `{scope, proposals: ProposalSummary[]}` in the order by value (D395) |
 | POST | `/v1/rules/:id/retract` | api | propose | `{version, reason}` → 200 `{ref, status: "superseded", valid_until}`; only auto-adopted rules (approval-modes.md §8) |
 | POST | `/v1/rules/:id/decision` | approval | decide | `DecisionRequest` (JSON or form) → 200 `{ref, status}` / form: 303 to `/approval/rules/:id` |
 | POST | `/v1/rules/bulk-decision` | approval | decide | `BulkDecisionRequest` (JSON or form) → 200 `{refs, status}` / form: 303 to `/approval/exceptions`; all or none (approval-modes.md §10) |
@@ -1171,7 +1171,7 @@ names are foreign text. The CLI prints through the same renderer.
 | `read_rule` | read | `{ref: RuleRef}` | as `GET /v1/rules/:id` |
 | `provenance` | read | `{ref: RuleRef}` | `Provenance` |
 | `propose_rule` | propose | `ProposalRequest` | `ProposalCreated` |
-| `open_proposals` | read | `{scope}` | `{scope, total, proposals: ProposalSummary[], truncated: {omitted} \| null}`: the most recently created proposals within `MCP_ANSWER_MAX_CHARS` (30,000), `total` counts all (practice test P2, D373); `GET /v1/proposals` keeps the whole list |
+| `open_proposals` | read | `{scope}` | `{scope, total, proposals: ProposalSummary[], truncated: {omitted} \| null}`: the head of the queue in the order by value within `MCP_ANSWER_MAX_CHARS` (30,000), `total` counts all (practice test P2, D373, D395); `GET /v1/proposals` keeps the whole list |
 | `entity_resolve`, `entity_tree`, `entity_path` | read | graph.md §9.2 | guidance envelope (`path`, `next`) plus candidates, nodes or versions |
 | `entity_create`, `entity_move`, `entity_update` | propose | graph.md §9.2 | guidance envelope plus the entity; takes effect at once as `unconfirmed` |
 | `link_propose` | propose | graph.md §9.2 | guidance envelope plus the `proposed` link |
@@ -1200,7 +1200,7 @@ Guide and example dialogues: [agents.md](agents.md).
 
 | Route | Shows |
 |---|---|
-| `GET /approval` | open proposals of every grant scope, oldest first |
+| `GET /approval` | open proposals of every grant scope in the order by value (`VALUE_ORDER`, D395): commitments with a due date (soonest first), contradictions, rules and resolutions, facts, questions and commitments without a due date, then notes, traits and events; oldest first inside each |
 | `GET /approval/rules/:id` | current version (also rejected, read-only), quote with link (jamie: minute), possible duplicates (stage a, proposals included), previously rejected similar proposals (`rejected_fts`, top 5, with reason, person, date), the rule to supersede side by side, all versions and decisions, forms: confirm (statement, kind, keywords, valid_from, reason), reject (reason), revoke (reason, valid_until), review (keywords) — each with `version` and `csrf` |
 | `GET /approval/rejected?scope=` | rejected proposals newest first: statement, quote, reason, who, when |
 | `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` | the exceptions page and the list of auto-adopted rules (approval-modes.md §10) |

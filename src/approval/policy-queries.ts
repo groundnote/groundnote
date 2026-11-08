@@ -4,6 +4,7 @@ import { ApprovalConfig, effectivePolicy, MANDATORY_EXCEPTIONS, type MandatoryEx
 import type { Db } from "../db/connection.js";
 import { contradictingRules } from "../decision/policy/classify.js";
 import { RULE_NOT_REDACTED } from "../domain/redacted.js";
+import { VALUE_ORDER } from "../domain/value-order.js";
 import { dayBoundsInZone, startOfDayInZone, todayIn } from "../domain/time.js";
 import { relationsOf } from "../search/filter.js";
 import { currentVersion, VERSION_COLUMNS, type VersionRow } from "../search/rows.js";
@@ -22,7 +23,7 @@ const DEFAULTS = ApprovalConfig.parse({ mode: "manual" });
 const Strings = z.array(z.string());
 const Exceptions = z.array(z.enum(MANDATORY_EXCEPTIONS));
 
-/** §10 (1): the order of the mandatory exceptions on the page; a proposal sorts by its first. */
+/** §10 (1): the order of the groups of mandatory exceptions on the page; a proposal stands in the group of its stored basis (D392). */
 export const EXCEPTION_ORDER: readonly MandatoryException[] = [
   "payment",
   "external-sensitive",
@@ -144,6 +145,15 @@ export interface ExceptionProposal {
   classification: ClassificationView | null;
   /** Only for `contradiction`: the rules it meets, read now (the classification stores ids of patterns, not of rules). */
   contradicts: { supersedes: RuleBrief | null; overlap: RuleBrief[]; duplicate: RuleBrief[] } | null;
+  /** A commitment's `details.due` (a Day or `none`); `null` for every other kind. */
+  due: string | null;
+}
+
+/** §10 (1): the open proposals held by one first mandatory exception, the stored basis `exception:<e>`. */
+export interface ExceptionGroup {
+  /** `null`: held by a mandatory exception under another basis (`source-refresh:person-required`), decided one by one. */
+  exception: MandatoryException | null;
+  proposals: ExceptionProposal[];
 }
 
 export interface SecretFindingView {
@@ -183,7 +193,7 @@ export type SourceEventView =
 export interface ExceptionsData {
   mode: Mode;
   subtreeMaxNodes: number;
-  mandatory: ExceptionProposal[];
+  mandatory: ExceptionGroup[];
   secrets: SecretFindingView[];
   moveRequests: OpenMoveRequest[];
   largeMoves: LargeMove[];
@@ -220,18 +230,39 @@ function contradicts(db: Db, row: VersionRow, settings: SearchSettings, now: Dat
   };
 }
 
-const rank = (p: ExceptionProposal): number => {
-  const ranks = (p.classification?.exceptions ?? []).map((e) => EXCEPTION_ORDER.indexOf(e)).filter((r) => r >= 0);
-  return ranks.length === 0 ? EXCEPTION_ORDER.length : Math.min(...ranks);
-};
+const DueDetails = z.object({ due: z.string() });
 
-/** Open proposals of the scope with their classification, oldest first. */
+function dueOf(row: VersionRow): string | null {
+  if (row.kind !== "commitment" || row.details === null) return null;
+  return DueDetails.parse(JSON.parse(row.details)).due;
+}
+
+/** The exception of the stored basis `exception:<e>`, so the server can check the group without classifying again. */
+function groupOf(p: ExceptionProposal): MandatoryException | null {
+  const basis = p.classification?.basis;
+  return EXCEPTION_ORDER.find((e) => basis === `exception:${e}`) ?? null;
+}
+
+/** Groups in `EXCEPTION_ORDER`, the group without a basis of its own last; inside a group the order by value it was given (D395). */
+function groupMandatory(proposals: readonly ExceptionProposal[]): ExceptionGroup[] {
+  const groups = new Map<MandatoryException | null, ExceptionProposal[]>();
+  for (const p of proposals) {
+    const exception = groupOf(p);
+    groups.set(exception, [...(groups.get(exception) ?? []), p]);
+  }
+  return [...EXCEPTION_ORDER, null].flatMap((exception) => {
+    const held = groups.get(exception);
+    return held === undefined ? [] : [{ exception, proposals: held }];
+  });
+}
+
+/** Open proposals of the scope with their classification, in the order by value (D395). */
 function openClassified(db: Db): { row: VersionRow; classification: ClassificationView | null }[] {
   const rows = db
     .prepare(
-      `SELECT ${VERSION_COLUMNS}, k.id AS c_id FROM rule r JOIN current_version c ON c.rule_id = r.id
+      `SELECT ${VERSION_COLUMNS}, k.id AS c_id FROM rule r JOIN open_proposal c ON c.rule_id = r.id
          LEFT JOIN classification k ON k.rule_id = c.rule_id AND k.version = c.version
-       WHERE c.status = 'proposed' AND ${RULE_NOT_REDACTED} ORDER BY r.seq`,
+       WHERE ${RULE_NOT_REDACTED} ORDER BY ${VALUE_ORDER}`,
     )
     .all() as OpenRow[];
   const byId = db.prepare(`SELECT ${CLASSIFICATION_COLUMNS} FROM classification WHERE id = ?`);
@@ -365,12 +396,9 @@ export function exceptionsData(db: Db, scope: string, config: PolicyConfig, sett
     createdAt: row.created_at,
     classification,
     contradicts: classification?.exceptions.includes("contradiction") === true ? contradicts(db, row, settings, now) : null,
+    due: dueOf(row),
   }));
-  const mandatory = proposals
-    .filter((p) => (p.classification?.exceptions.length ?? 0) > 0)
-    .map((p, seq) => ({ p, seq, rank: rank(p) }))
-    .sort((a, b) => a.rank - b.rank || a.seq - b.seq)
-    .map(({ p }) => p);
+  const mandatory = groupMandatory(proposals.filter((p) => (p.classification?.exceptions.length ?? 0) > 0));
   return {
     mode,
     subtreeMaxNodes: approval.subtree_max_nodes,

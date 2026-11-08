@@ -246,7 +246,8 @@ function packEntries(scopes: ScopeStore, config: Config, now: () => Date): PackE
       const rows = db
         .prepare(
           `SELECT c.rule_id, c.version, c.kind, c.statement, c.said_at FROM current_version c
-            WHERE c.source_id = ? AND c.status IN ('proposed','confirmed')
+            WHERE c.source_id = ?
+              AND (c.status = 'confirmed' OR EXISTS (SELECT 1 FROM open_proposal o WHERE o.rule_id = c.rule_id AND o.version = c.version))
               AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'rule/' || c.rule_id)
             ORDER BY c.said_at, c.rule_id`,
         )

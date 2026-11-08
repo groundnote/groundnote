@@ -227,7 +227,9 @@ describe("approval pages", () => {
     expect(page).toContain(`Confirm and replace ${old}`);
     expect(page).not.toContain("Might already exist");
     expect(page.indexOf(`id="compare"`)).toBeLessThan(page.indexOf(`id="said"`));
-    expect(await (await s.get("/approval")).text()).toContain(`<span class="pill-caution">Replaces ${old}</span>`);
+    const queue = await (await s.get("/approval")).text();
+    expect(queue).toContain(`<span class="pill-caution">Replaces ${old}</span>`);
+    expect(queue).toContain("waiting for you, by value: commitments with a due date first, then contradictions; oldest first within each kind.");
     expect((await decide(s, next, { decision: "confirm" })).status).toBe(303);
     const done = await (await s.get(`/approval/rules/${next}?done=confirm`)).text();
     expect(done).toContain(`${old} ends on <time datetime="2026-03-12">`);

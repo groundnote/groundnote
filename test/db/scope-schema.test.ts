@@ -373,3 +373,62 @@ describe("reindexRule", () => {
     }).toThrow(/no version/);
   });
 });
+
+describe("migration 0030: expiry of untouched proposals (D393)", () => {
+  const proposed = (db: Db): void => {
+    insert(db, "rule", ruleRow(2));
+    insert(db, "rule_version", version({ rule_id: "acme-0002", status: "proposed" }));
+  };
+  const expiry = (db: Db, ruleId = "acme-0002", v = 1) =>
+    db.prepare("INSERT INTO proposal_expiry (rule_id, version, expired_at, ttl_days) VALUES (?, ?, '2026-11-20T00:00:00.000Z', 14)").run(ruleId, v);
+  const restore = (db: Db, seq: number | bigint) =>
+    db.prepare("INSERT INTO proposal_restore (expiry_seq, restored_by, restored_by_identity, restored_at) VALUES (?, 'person:1', 'anna@example.org', '2026-11-21T00:00:00.000Z')").run(seq);
+  const open = (db: Db): unknown[] => db.prepare("SELECT rule_id FROM open_proposal ORDER BY rule_id").pluck().all();
+
+  it("an expiry row takes the proposal out of open_proposal, a restore row brings it back; both stay append-only", () => {
+    const db = setup();
+    proposed(db);
+    expect(open(db)).toContain("acme-0002");
+    const { lastInsertRowid } = expiry(db);
+    expect(open(db)).not.toContain("acme-0002");
+    expect(db.prepare("SELECT rule_id FROM expired_proposal").pluck().all()).toEqual(["acme-0002"]);
+    expect(() => expiry(db)).toThrow(/proposal-not-open/);
+    restore(db, lastInsertRowid);
+    expect(open(db)).toContain("acme-0002");
+    expect(() => restore(db, lastInsertRowid)).toThrow();
+    expect(() => db.prepare("UPDATE proposal_expiry SET ttl_days = 3").run()).toThrow(/append-only/);
+    expect(() => db.prepare("UPDATE proposal_restore SET restored_at = restored_at").run()).toThrow(/append-only/);
+    expect(() => db.prepare("DELETE FROM proposal_restore").run()).toThrow(/append-only/);
+    expect(() => db.prepare("DELETE FROM proposal_expiry").run()).toThrow(/append-only/);
+  });
+
+  it("refuses an expiry of a confirmed rule, of an older version and a restore of nothing expired", () => {
+    const db = setup();
+    insert(db, "rule_version", confirmed(2));
+    expect(() => expiry(db, "acme-0001", 2)).toThrow(/proposal-not-open/);
+    proposed(db);
+    expect(() => expiry(db, "acme-0002", 2)).toThrow(/proposal-not-open/);
+    expect(() => restore(db, 99)).toThrow(/proposal-not-expired/);
+  });
+
+  it("a replacement needs an expired proposal, holds once per rule, keeps it out of open_proposal and refuses its restore; append-only", () => {
+    const db = setup();
+    proposed(db);
+    insert(db, "rule", ruleRow(3));
+    insert(db, "rule_version", version({ rule_id: "acme-0003", status: "proposed" }));
+    const replace = (ruleId = "acme-0002", by = "acme-0003") =>
+      db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, replaced_at) VALUES (?, 1, ?, '2026-11-22T00:00:00.000Z')").run(ruleId, by);
+    expect(() => replace()).toThrow(/proposal-not-expired/);
+    const { lastInsertRowid } = expiry(db);
+    expect(() => replace("acme-0002", "acme-0002")).toThrow(/CHECK/);
+    replace();
+    expect(() => replace()).toThrow(/UNIQUE/);
+    expect(open(db)).toContain("acme-0003");
+    expect(open(db)).not.toContain("acme-0002");
+    expect(db.prepare("SELECT rule_id FROM expired_proposal").pluck().all()).toEqual(["acme-0002"]);
+    expect(() => restore(db, lastInsertRowid)).toThrow(/proposal-replaced/);
+    expect(() => db.prepare("UPDATE proposal_replaced SET replaced_at = replaced_at").run()).toThrow(/append-only/);
+    expect(() => db.prepare("DELETE FROM proposal_replaced").run()).toThrow(/append-only/);
+  });
+});
+

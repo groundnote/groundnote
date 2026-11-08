@@ -66,6 +66,8 @@ export const OpsStatus = z.object({
       proven_key_id: z.string().nullable().optional(),
       /** Only for a created, unlocked scope, computed after its open, so the replay has run (docs/redaction.md section 11). */
       redaction: RedactionFacts.optional(),
+      /** Proposals the next expiry tick would expire (D393), `null` when nothing expires; absent from a service before P3 or for a locked scope. */
+      proposals_expiring: z.number().int().min(0).nullable().optional(),
     }),
   ),
   /** Stage c spending this calendar month in the instance zone (`spentThisMonthUsd`); absent from a service before stage c. */
@@ -168,6 +170,7 @@ export const CHECK_IDS = [
   "feeders-proxy",
   "feeders-delegated",
   "approval-participants",
+  "approval-expiry",
   "memory-runners",
   "extraction-overdue",
   "extraction-failed",
