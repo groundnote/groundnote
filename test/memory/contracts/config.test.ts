@@ -175,7 +175,19 @@ describe("ExtractionConfig", () => {
   it("needs a model once enabled, with any runner", () => {
     expect(ExtractionConfig.safeParse({}).success).toBe(true);
     expect(ExtractionConfig.safeParse({ enabled: true }).success).toBe(false);
-    expect(ExtractionConfig.safeParse({ enabled: true, model: "beispiel-modell-1" }).success).toBe(true);
+    expect(ExtractionConfig.safeParse({ enabled: true, model: "claude-sonnet-5-5" }).success).toBe(true);
+  });
+
+  it("allows 400 000 tokens per job by default (practice test 3, Q14)", () => {
+    expect(ExtractionConfig.parse({}).max_tokens_per_job).toBe(400_000);
+  });
+
+  it("needs a price once enabled when the model has no list price, so the cap holds for the subscription runner too (Q15)", () => {
+    const price = { input_usd_per_mtok: 3, output_usd_per_mtok: 15 };
+    expect(ExtractionConfig.safeParse({ enabled: true, model: "beispiel-modell-1" }).error?.issues.map((i) => i.message)).toEqual(["extraction-needs-price"]);
+    expect(ExtractionConfig.safeParse({ enabled: true, model: "beispiel-modell-1", price }).success).toBe(true);
+    expect(ExtractionConfig.safeParse({ enabled: true, model: "claude-opus-5-5" }).success).toBe(true);
+    expect(ExtractionConfig.safeParse({ model: "beispiel-modell-1" }).success).toBe(true);
   });
 
   it("the internal runner needs a key and a price as well, only when enabled", () => {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DELIVER_FAILED } from "../../contracts/extraction.js";
+import { DELIVER_FAILED, TOKEN_LIMIT } from "../../contracts/extraction.js";
 import { ExtractionStatus } from "../../extraction/ops-schemas.js";
 import { qualityFinding } from "../../quality/status.js";
 import type { EvalStatusAnswer } from "../cli-eval.js";
@@ -8,7 +8,7 @@ import { fail, ok, skip, warn } from "./checks.js";
 
 /**
  * The checks of `groundnote doctor` for the memory phase, from the ops socket: the memory runners, overdue
- * extraction jobs, the quality gate and a waiting Notion verification. Ids, counts and codes only; a
+ * extraction jobs, jobs ended by a fault or at the token limit, the quality gate and a waiting Notion verification. Ids, counts and codes only; a
  * verification token is never printed here (`groundnote notion verification` shows it).
  */
 
@@ -16,7 +16,7 @@ const NOT_ANSWERED = "the service did not answer over the ops socket";
 /** The run is nightly: one missed night warns. */
 export const QUALITY_MAX_HOURS = 26;
 
-export const MEMORY_CHECKS = ["memory-runners", "extraction-overdue", "extraction-failed", "quality", "notion-verification"] as const;
+export const MEMORY_CHECKS = ["memory-runners", "extraction-overdue", "extraction-failed", "extraction-token-limit", "quality", "notion-verification"] as const;
 
 export interface MemoryFacts {
   /** False without a host or without an answer of the ops status route. */
@@ -63,6 +63,31 @@ function checkFailed(statuses: readonly ExtractionStatus[] | null): Finding {
   return ok("extraction-failed", "no job ended by a fault of the service");
 }
 
+/** The limit in a `token-limit:<limit>` code; undefined for any other code. */
+function tokenLimitOf(code: string): number | undefined {
+  const match = new RegExp(`^${TOKEN_LIMIT}:(\\d{1,9})$`, "u").exec(code);
+  return match === null ? undefined : Number(match[1]);
+}
+
+/**
+ * Jobs that ran into `max_tokens_per_job` (practice test 3, Q14), counted only while the limit in force is
+ * no higher than the one they ran into: such a source would end there again. Once the operator raises the
+ * limit the line turns ok, although those jobs stay failed.
+ */
+function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding {
+  if (statuses === null) return skip("extraction-token-limit", NOT_ANSWERED);
+  const ended = statuses.flatMap((s) => {
+    const n = Object.entries(s.failed)
+      .filter(([code]) => (tokenLimitOf(code) ?? 0) >= s.max_tokens_per_job)
+      .reduce((sum, [, count]) => sum + count, 0);
+    return n > 0 ? [`${s.scope}: ${String(n)} job(s) ended at max_tokens_per_job ${String(s.max_tokens_per_job)}`] : [];
+  });
+  if (ended.length > 0) {
+    return warn("extraction-token-limit", ended.join("; "), "raise memory.extraction.max_tokens_per_job above the largest source's need; the jobs ended so far stay failed, the line turns ok");
+  }
+  return ok("extraction-token-limit", "no job ended at the token limit");
+}
+
 function checkQuality(answer: EvalStatusAnswer | null, now: Date): Finding {
   if (answer === null) return skip("quality", NOT_ANSWERED);
   const finding = qualityFinding({
@@ -85,5 +110,5 @@ function checkVerification(answer: NotionVerification | null): Finding {
 
 export function checkMemory(facts: MemoryFacts): Finding[] {
   if (!facts.asked) return MEMORY_CHECKS.map((id) => skip(id, NOT_ANSWERED));
-  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
+  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
 }

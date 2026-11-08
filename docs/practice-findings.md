@@ -255,11 +255,11 @@ commitments and questions. In a sample of 100 confirmed entries, 8 were wrong (8
 |---|---|---|---|
 | Q12 | high | The quote support judge saw the bare segment text: no speaker, no sender, no context. Mode A adopted 2.5 %. | Fixed in #14: a header and the marked context, capped and fully scanned. |
 | Q13 | high | Entities are duplicated heavily: one person 28 times in one scope, a company 12 times, a partner 7 times under different types. Statements land on the speaker's page rather than the topic's. | Merge suggestions on same name and type, then measure `page_recall` again. |
-| Q14 | medium | `token-limit` (default 100k) ended 13 of 22 meeting jobs; cache reads count in full, one window needs ≈ 22k and the largest meeting 235k. Failed jobs still spend tokens. | Raise the default to 400–500k; stop counting cache reads against it at full weight. |
-| Q15 | medium | The budget cap does not hold for the subscription runner, which reports `cost_usd: null`. | Estimate list cost from usage for the cap, as stage c does. |
-| Q16 | medium | `encoded-payload` fires on Teams `hostedContents` placeholders (12 of 12 sampled). | Exempt that URL shape. |
+| Q14 | medium | `token-limit` (default 100k) ended 13 of 22 meeting jobs; cache reads count in full, one window needs ≈ 22k and the largest meeting 235k. Failed jobs still spend tokens. | Raise the default to 400–500k; stop counting cache reads against it at full weight. Default raised to 400k, `doctor` line `extraction-token-limit` (fix/practice-3-limits); cache reads still count in full. |
+| Q15 | medium | The budget cap does not hold for the subscription runner, which reports `cost_usd: null`. | Estimate list cost from usage for the cap, as stage c does. Done in fix/practice-3-limits. |
+| Q16 | medium | `encoded-payload` fires on Teams `hostedContents` placeholders (12 of 12 sampled). | Exempt that URL shape. Done in fix/practice-3-limits, with the meeting GUID of the same link. |
 | Q17 | medium | `one-off` has a precision of ≈ 54 % and a recall of ≈ 7 %. | Rework the check rather than tune a threshold. |
-| Q18 | low | 199 MCP validation refusals on `propose_rule` details (commitment `due` 42, fact `key` 18, debtor 15, subject 12, details as text 11). P12 still holds: 36 refusals on a bare source id. | Name the missing field and its kind in the remedy; accept a bare source id in `link_propose`. |
+| Q18 | low | 199 MCP validation refusals on `propose_rule` details (commitment `due` 42, fact `key` 18, debtor 15, subject 12, details as text 11). P12 still holds: 36 refusals on a bare source id. | Name the missing field and its kind in the remedy; accept a bare source id in `link_propose`. The first done in fix/practice-3-limits; P12 open. |
 
 ### Q7 resolved: no cosine floor
 

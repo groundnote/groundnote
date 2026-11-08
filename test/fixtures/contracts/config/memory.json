@@ -22,7 +22,7 @@
       "value": {
         "extraction": {
           "enabled": true,
-          "model": "beispiel-modell-1"
+          "model": "claude-sonnet-5-5"
         }
       }
     },

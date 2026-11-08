@@ -18,6 +18,7 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
     failed: h.failed,
     spent_usd_month: h.spent_usd_month,
     cap_usd_month: extractionBudgetUsd(settings.memory, scope),
+    max_tokens_per_job: settings.memory.extraction.max_tokens_per_job,
   };
 }
 

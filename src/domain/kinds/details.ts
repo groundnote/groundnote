@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { DETAIL_ENTITY_FIELDS, DETAIL_TEXT_FIELDS, DETAILS, PROPOSED_DETAILS, type EntryKind } from "../../contracts/kinds.js";
 import type { Db } from "../../db/connection.js";
+import { detailsRefusal } from "./details-help.js";
+
+export { DETAILS_EXAMPLES, DETAILS_FIELDS } from "./details-help.js";
 
 /**
  * `details` of a kind (docs/memory.md §3): parsed in the proposed shape, stored with the owner fields
@@ -13,8 +16,7 @@ export type DetailsCheck = { ok: true; details: unknown } | { ok: false; message
 export function parseProposedDetails(kind: EntryKind, value: unknown): DetailsCheck {
   const parsed = PROPOSED_DETAILS[kind].safeParse(value ?? null);
   if (parsed.success) return { ok: true, details: parsed.data };
-  const issue = parsed.error.issues[0];
-  return { ok: false, message: `details of a ${kind}: ${issue === undefined ? "invalid" : `${issue.path.join(".") || "details"} ${issue.message}`}` };
+  return { ok: false, message: detailsRefusal(kind, value ?? null, parsed.error.issues[0]) };
 }
 
 /** The writer starts a commitment and a question as `open`; nothing else adds a field. */

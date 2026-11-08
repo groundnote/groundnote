@@ -2,11 +2,13 @@ import { z } from "zod";
 import { checkConnectors, type ConnectorsConfig } from "./connectors.js";
 import { IdentityConfig } from "./identity.js";
 import { ENTRY_KINDS, KindsConfig } from "./kinds.js";
+import { priceOf } from "./prices.js";
 
 export { ConnectorConfig, ConnectorsConfig, HANDOFF_FIELDS, checkConnectors } from "./connectors.js";
 export type { HandoffConnectorConfig, IngestConnectorConfig, LinkConnectorConfig } from "./connectors.js";
 export { FREEMAIL_DOMAINS, IdentityConfig, ROLE_LOCAL_PARTS, isFreemailDomain, isRoleAddress } from "./identity.js";
 export { ENTRY_KINDS, KindsConfig, recheckDaysOf } from "./kinds.js";
+export { listCostUsd, priceOf } from "./prices.js";
 export type { EntryKindName } from "./kinds.js";
 
 const DEFAULT_EXTRACTION_USD_MONTH = 10;
@@ -27,18 +29,26 @@ export const ExtractionConfig = z
     model: z.string().min(1).max(100).optional(),
     /** Its own prefix for the same reason as `connectors`: no secret of the service reaches a provider. */
     api_key_env: z.string().regex(/^GROUNDNOTE_EXTRACTION_[A-Z0-9_]{1,64}$/).optional(),
-    /** USD per million tokens of the internal runner: an API call always counts against the monthly cap (§2). */
+    /**
+     * USD per million tokens. The internal runner needs it for every API call; for the subscription runner,
+     * which reports no cost, the server books usage at this price, else at the model's list price (Q15).
+     */
     price: z.object({ input_usd_per_mtok: z.number().min(0).max(1000), output_usd_per_mtok: z.number().min(0).max(1000) }).strict().optional(),
     kinds: z
       .array(z.enum(ENTRY_KINDS))
       .min(1)
       .refine((kinds) => new Set(kinds).size === kinds.length, { message: "kinds must be unique" })
       .default([...ENTRY_KINDS]),
-    max_tokens_per_job: z.number().int().min(1000).max(2_000_000).default(100_000),
+    /** Input, cached input included, and output of every model call of one job (practice test 3, Q14: 100 000 ended 13 of 22 meetings). */
+    max_tokens_per_job: z.number().int().min(1000).max(2_000_000).default(400_000),
     claim_seconds: z.number().int().min(60).max(3600).default(900),
   })
   .strict()
   .refine((e) => !e.enabled || e.model !== undefined, { message: "extraction-needs-model", path: ["model"] })
+  .refine((e) => !e.enabled || e.model === undefined || priceOf(e) !== undefined, {
+    message: "extraction-needs-price",
+    path: ["price"],
+  })
   .refine((e) => !e.enabled || e.runner === "external" || e.api_key_env !== undefined, {
     message: "extraction-internal-needs-key",
     path: ["api_key_env"],

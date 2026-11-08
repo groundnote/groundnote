@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ClaimedJob, MAX_ENTRIES_PER_SOURCE, RETRY_DELAYS_S } from "../../../src/contracts/extraction.js";
+import { ClaimedJob, MAX_ENTRIES_PER_SOURCE, RETRY_DELAYS_S, type Usage } from "../../../src/contracts/extraction.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
-import { extractionBackfill } from "../../../src/extraction/ops.js";
+import { extractionBackfill, extractionStatus } from "../../../src/extraction/ops.js";
 import { backfill, health, sweep } from "../../../src/extraction/jobs.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { insert } from "../../support/db.js";
@@ -28,7 +28,7 @@ async function claimOne(w: World): Promise<ClaimedJob> {
   return ClaimedJob.parse(job);
 }
 
-function deliver(w: World, job: ClaimedJob, output: unknown, usage = USAGE) {
+function deliver(w: World, job: ClaimedJob, output: unknown, usage: Usage = USAGE) {
   return w.service.deliver(job.job, { lease: job.lease, windows: [{ index: 1, output }], usage });
 }
 
@@ -138,7 +138,8 @@ describe("deliver", () => {
   it("ends a job above max_tokens_per_job as failed(token-limit)", async () => {
     const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 1000 } }));
     const job = await claimOne(w);
-    expect(await deliver(w, job, result())).toEqual({ ok: true, response: { outcome: { state: "failed", error: "token-limit" }, retry: null } });
+    expect(await deliver(w, job, result())).toEqual({ ok: true, response: { outcome: { state: "failed", error: "token-limit:1000" }, retry: null } });
+    expect(extractionStatus(w.db, "acme", w.settings, w.now.at)).toMatchObject({ failed: { "token-limit:1000": 1 }, max_tokens_per_job: 1000 });
   });
 
   it("flags more than MAX_ENTRIES_PER_SOURCE entries and still proposes them for intake to count", async () => {
@@ -244,10 +245,35 @@ describe("acceptance §2", () => {
     await claimOne(w);
   });
 
-  it("a subscription result with cost null adds nothing to the cap", async () => {
+  it("books the list cost of a subscription result with cost null, so the cap holds for that runner too (Q15)", async () => {
     const w = setup(settingsWith({ budgets: { extraction_usd_month: 0.01 } }));
-    await deliver(w, await claimOne(w), result());
-    expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).spent_usd_month).toBe(0);
+    await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: null });
+    // claude-sonnet-5-5 at its list price: 1000 × 2 + 200 × 10 USD per million tokens.
+    expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).spent_usd_month).toBeCloseTo(0.004, 10);
+    seedMeeting(w.db, "jamie:m2");
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: "jamie:m2", version: 1, extract: true });
+    await deliver(w, await claimOne(w), result(), { input_tokens: 2000, output_tokens: 400, cost_usd: null });
+    seedMeeting(w.db, "jamie:m3");
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: "jamie:m3", version: 1, extract: true });
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(w.db.prepare("SELECT state FROM extraction_job WHERE source_id = 'jamie:m3'").get()).toEqual({ state: "budget" });
+  });
+
+  it("books cost null for a lease delivered after extraction was switched off for a model without a price", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    Object.assign(w.settings.memory.extraction, { enabled: false, model: "beispiel-modell-1" });
+    await expect(deliver(w, job, result(), { input_tokens: 1000, output_tokens: 200, cost_usd: null })).resolves.toMatchObject({ ok: true });
+    expect(w.db.prepare("SELECT cost_usd FROM extraction_usage").get()).toEqual({ cost_usd: null });
+  });
+
+  it("books a configured price over the list price, and a reported cost as reported", async () => {
+    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, price: { input_usd_per_mtok: 1, output_usd_per_mtok: 1 } } }));
+    await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: null });
+    expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).spent_usd_month).toBeCloseTo(0.0012, 10);
+    const v = setup();
+    await deliver(v, await claimOne(v), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: 0.5 });
+    expect(health(v.db, currentProfileHash(v.settings), "Europe/Berlin", v.now.at).spent_usd_month).toBe(0.5);
   });
 
   it("a scope whose providers_allowed lacks the provider ends its versions as skipped(provider-not-allowed)", async () => {

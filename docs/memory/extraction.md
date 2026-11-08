@@ -55,7 +55,20 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
 ## Known limits
 
 - A leaked `extract` grant can report any `usage.cost_usd` for the jobs it holds and so send its scopes
-  into `budget`: availability only, nothing is adopted or read beyond what the grant claims anyway.
+  into `budget`: availability only, nothing is adopted or read beyond what the grant claims anyway. The other way,
+  a runner that reports a cost of 0 or no tokens passes both the monthly cap and `max_tokens_per_job`: the cap
+  bounds what an honest runner spends, it does not police the runner, whose model calls it pays itself.
+- `max_tokens_per_job` (default 400 000) counts cached input in full, so a long meeting reaches it sooner than its
+  text suggests: one window took about 22 000 tokens, the largest meeting of practice test 3 235 000. A job ended
+  at the limit stays `failed(token-limit:<limit>)`; `extraction backfill` does not queue it again, since the tokens
+  it spent would count against the next run too. Raising the limit helps versions stored afterwards, and the
+  `doctor` line turns ok once the limit in force is above every limit a job of the profile ran into.
+- The list prices in `src/config/memory/prices.ts` are those of 2026-10-06 and do not follow a price change by
+  themselves; `memory.extraction.price` overrides them. The subscription runner reports cache reads and writes
+  inside `input_tokens`, both booked at the input price: reads (about 0.1×) are booked too high, writes (1.25×, 2×
+  for an hour) too low. In practice test 3 reads dominated; a job of one window that mostly writes the cache is
+  booked below its list cost.
+- A delivery after an operator switched extraction off, for a model without a price, is booked with cost null.
 - `claim_seconds` (default 900) must cover every window of a job: a long meeting on a slow runner needs a
   larger setting, since a lease is not extended before the delivery.
 - A model call that fails in the middle of a job is not delivered, so the internal API runner books

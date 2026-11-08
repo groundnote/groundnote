@@ -18,7 +18,7 @@ afterEach(async () => {
   for (const s of stacks.splice(0)) await s.close();
 });
 
-const EXTRACTION = { enabled: true, runner: "external", provider: "local", model: "claude-test" };
+const EXTRACTION = { enabled: true, runner: "external", provider: "local", model: "claude-test", price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } };
 
 async function stack(options: Parameters<typeof startStack>[1] = {}): Promise<Stack> {
   const s = await startStack("dev-token", { ...options, config: { memory: { extraction: EXTRACTION }, ...options.config } });
@@ -102,7 +102,7 @@ describe("the Notion verification token on the ops socket (security review)", ()
 });
 
 describe("the model of the internal runner and of the nightly probe (D355)", () => {
-  const config = (extraction: Record<string, unknown>) => parseConfig({ ...validConfig(), memory: { extraction: { enabled: true, model: "claude-test", ...extraction } } });
+  const config = (extraction: Record<string, unknown>) => parseConfig({ ...validConfig(), memory: { extraction: { enabled: true, model: "claude-sonnet-5-5", ...extraction } } });
   const PRICE = { input_usd_per_mtok: 3, output_usd_per_mtok: 15 };
   const deps = { secret: (name: string) => (name === "GROUNDNOTE_EXTRACTION_KEY" ? "k".repeat(40) : undefined), fetch: () => Promise.reject(new Error("no call in this test")) };
 
@@ -127,7 +127,7 @@ describe("the model of the internal runner and of the nightly probe (D355)", () 
   it("a changed search setting is a new fingerprint", () => {
     const settings = (c: ReturnType<typeof config>) => ({ memory: c.memory, scopes: c.scopes, zone: c.zone, connectors: c.connectors, graph: c.graph, ruleset: RULESET });
     const a = config({ runner: "external" });
-    const b = parseConfig({ ...validConfig(), search: { ...(validConfig().search as object), min_coverage: 0.9 }, memory: { extraction: { enabled: true, model: "claude-test" } } });
+    const b = parseConfig({ ...validConfig(), search: { ...(validConfig().search as object), min_coverage: 0.9 }, memory: { extraction: { enabled: true, model: "claude-sonnet-5-5" } } });
     expect(qualityFingerprint(settings(a), a)).not.toBe(qualityFingerprint(settings(b), b));
   });
 });

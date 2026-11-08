@@ -238,6 +238,18 @@ describe("MCP server", () => {
     const result = await call(client, "search_rules", { scopes: ["acme"] });
     expect(result.isError).toBe(true);
   });
+
+  it("names a missing field of details and shows an example, so the agent can correct itself (Q18)", async () => {
+    const f = await access();
+    storeSources(f);
+    const client = await connect(f, await person(f));
+    const result = await call(client, "propose_rule", proposalBody({ kind: "commitment", details: { debtor: "entity/acme-e0001", creditor: null, due_basis: "stated" } }));
+    expect(result.isError).toBe(true);
+    const [content] = result.content;
+    const text = content?.type === "text" ? content.text : "";
+    expect(text).toContain('due is missing; due is "YYYY-MM-DD" or "none"');
+    expect(text).toContain('Example: {"debtor":"entity/acme-e0001"');
+  });
 });
 
 describe("MCP endpoint", () => {
