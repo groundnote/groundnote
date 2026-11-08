@@ -1171,7 +1171,7 @@ names are foreign text. The CLI prints through the same renderer.
 | `read_rule` | read | `{ref: RuleRef}` | as `GET /v1/rules/:id` |
 | `provenance` | read | `{ref: RuleRef}` | `Provenance` |
 | `propose_rule` | propose | `ProposalRequest` | `ProposalCreated` |
-| `open_proposals` | read | `{scope}` | `{scope, proposals: ProposalSummary[]}` |
+| `open_proposals` | read | `{scope}` | `{scope, total, proposals: ProposalSummary[], truncated: {omitted} \| null}`: the most recently created proposals within `MCP_ANSWER_MAX_CHARS` (30,000), `total` counts all (practice test P2, D373); `GET /v1/proposals` keeps the whole list |
 | `entity_resolve`, `entity_tree`, `entity_path` | read | graph.md §9.2 | guidance envelope (`path`, `next`) plus candidates, nodes or versions |
 | `entity_create`, `entity_move`, `entity_update` | propose | graph.md §9.2 | guidance envelope plus the entity; takes effect at once as `unconfirmed` |
 | `link_propose` | propose | graph.md §9.2 | guidance envelope plus the `proposed` link |
