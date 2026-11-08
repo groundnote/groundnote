@@ -109,12 +109,20 @@ function sameWords(a: readonly Segment[], b: readonly Segment[]): boolean {
   );
 }
 
+const samePath = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+
 /** The `changes` of docs/feeders.md §6.1, in their fixed order; empty when the two are identical. */
 export function changesBetween(before: SourceIdentity, after: SourceIdentity): SourceChange[] {
   const changes: SourceChange[] = [];
   const textDiffers = before.fulltext_sha256 !== after.fulltext_sha256;
   const onlyLabels = textDiffers && sameWords(before.segments, after.segments);
-  if (onlyLabels) changes.push("speakers");
+  if (onlyLabels) {
+    // Same words: what differs is a speaker or a heading path (D402), and each is named only when it differs.
+    const speakers = before.segments.some((x, i) => after.segments[i]?.speaker !== x.speaker);
+    const headings = before.segments.some((x, i) => !samePath(x.heading_path, after.segments[i]?.heading_path));
+    if (speakers || !headings) changes.push("speakers");
+    if (headings) changes.push("headings");
+  }
   if (!sameParticipants(before.participants, after.participants)) changes.push("participants");
   if (textDiffers && !onlyLabels) changes.push("text");
   if (before.title !== after.title || before.occurred_at !== after.occurred_at || before.sender !== after.sender || before.link !== after.link) {
@@ -141,7 +149,13 @@ export function latestSourceVersion(db: Db, id: string): number | undefined {
 
 const HEAD_COLUMNS = "title, occurred_at, sender, link, excerpt, fulltext_sha256, fetched_at";
 const ATTACHMENT_COLUMNS = "n, filename, media_type, size, external, text, text_origin";
-const SEGMENT_COLUMNS = "n, start_s, speaker, text";
+const SEGMENT_COLUMNS = "n, start_s, speaker, text, heading_path";
+
+/** A stored segment as read: `heading_path` is a JSON array or NULL, and NULL leaves the key out. */
+function segmentOf(row: { n: number; start_s: number; speaker: string | null; text: string; heading_path: string | null }): VersionSegment {
+  const { heading_path, ...rest } = row;
+  return heading_path === null ? rest : { ...rest, heading_path: JSON.parse(heading_path) as string[] };
+}
 
 type HeadRow = Pick<SourceVersion, "title" | "occurred_at" | "sender" | "link" | "excerpt" | "fulltext_sha256" | "fetched_at">;
 
@@ -159,10 +173,10 @@ export function readSourceVersion(db: Db, id: string, n: number): SourceVersion 
   ) as (HeadRow & { changes: string | null }) | undefined;
   if (head === undefined) return undefined;
   const segments = (
-    later
+    (later
       ? db.prepare(`SELECT ${SEGMENT_COLUMNS} FROM source_version_segment WHERE source_id = ? AND version = ? ORDER BY n`).all(id, n)
-      : db.prepare(`SELECT ${SEGMENT_COLUMNS} FROM source_segment WHERE source_id = ? ORDER BY n`).all(id)
-  ) as VersionSegment[];
+      : db.prepare(`SELECT ${SEGMENT_COLUMNS} FROM source_segment WHERE source_id = ? ORDER BY n`).all(id)) as Parameters<typeof segmentOf>[0][]
+  ).map(segmentOf);
   const attachments = (
     later
       ? db.prepare(`SELECT ${ATTACHMENT_COLUMNS} FROM source_version_attachment WHERE source_id = ? AND version = ? ORDER BY n`).all(id, n)
@@ -295,7 +309,7 @@ function sourceOut(db: Db, v: SourceVersion, latest: number, input: { scope: str
   };
   if (input.include.text && v.kind === "mail" && v.excerpt !== null) source.text = v.excerpt;
   if (input.include.text && hasSegments(v.kind)) {
-    source.segments = v.segments.map(({ start_s, speaker, text }) => ({ start_s, speaker, text }));
+    source.segments = v.segments.map(({ start_s, speaker, text, heading_path }) => (heading_path === undefined ? { start_s, speaker, text } : { start_s, speaker, text, heading_path }));
     source.participants = v.participants;
   }
   return source;

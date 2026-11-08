@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseConfig, type Config } from "../../../src/config/file.js";
 import type { IngestConnectorConfig } from "../../../src/config/memory/connectors.js";
-import { ingestRuntime, documentRequest } from "../../../src/connectors/runtime/ingest.js";
-import { addPending } from "../../../src/connectors/runtime/state.js";
+import { DOCUMENT_FORMAT, ingestRuntime, documentRequest } from "../../../src/connectors/runtime/ingest.js";
+import { addPending, cursorOf, dropCursor, setCursorOf } from "../../../src/connectors/runtime/state.js";
 import type { ForeignDocument, GoneDocument, IngestConnector } from "../../../src/contracts/connector.js";
 import { FakeIngestConnector, FakeSourceVersionListener } from "../../../src/contracts/fakes/index.js";
 import type { Db } from "../../../src/db/connection.js";
@@ -303,5 +303,147 @@ describe("documentRequest", () => {
   it("keeps a page without text as its title, so an empty page is still a source with a version", () => {
     const built = documentRequest(doc({ segments: [] }), "acme", config.limits);
     expect(built.ok && built.request.segments).toEqual([{ start_s: 0, speaker: null, text: "Lieferanten" }]);
+  });
+});
+
+describe("the heading path of a page (D402)", () => {
+  const owner = "connector:acme-notion";
+  const segments = (version: number) =>
+    scope.prepare(version === 1 ? "SELECT text, heading_path FROM source_segment WHERE source_id = ? ORDER BY n" : "SELECT text, heading_path FROM source_version_segment WHERE source_id = ? AND version = ? ORDER BY n").all(...(version === 1 ? [SOURCE] : [SOURCE, version]));
+
+  it("is stored with each segment, and NULL where no heading stands above it", async () => {
+    const fake = new FakeIngestConnector("notion");
+    fake.put({ ...page(["Lieferanten", "Lieferzeit vorher abfragen."]), headings: [[], ["Lieferanten"]] });
+    await runtime(fake).tick();
+    expect(segments(1)).toEqual([{ text: "Lieferanten", heading_path: null }, { text: "Lieferzeit vorher abfragen.", heading_path: '["Lieferanten"]' }]);
+  });
+
+  it("a form read before reads every page once: one with headings gets a version `headings` and no job, one without none", async () => {
+    const fake = new FakeIngestConnector("notion");
+    fake.put(page(["Lieferanten", "Lieferzeit vorher abfragen."]));
+    fake.put(page(["Ohne Überschrift."], "2026-11-02T09:00:00.000Z", OTHER));
+    const run = runtime(fake);
+    await run.tick();
+    expect(cursorOf(ops, owner, "format")).toBe(DOCUMENT_FORMAT);
+    // As an instance before D402 left it: no form noted, and the page's headings never kept.
+    dropCursor(ops, owner, "format");
+    fake.restate({ ...page(["Lieferanten", "Lieferzeit vorher abfragen."]), headings: [[], ["Lieferanten"]] });
+    now = new Date(now.getTime() + 5 * 60_000);
+    const jobs = listener.jobs.length;
+    await run.tick();
+    expect(latest()).toBe(2);
+    expect(scope.prepare("SELECT changes FROM source_version WHERE source_id = ?").get(SOURCE)).toEqual({ changes: '["headings"]' });
+    expect(segments(2)).toEqual([{ text: "Lieferanten", heading_path: null }, { text: "Lieferzeit vorher abfragen.", heading_path: '["Lieferanten"]' }]);
+    expect(scope.prepare("SELECT count(*) AS n FROM source_version WHERE source_id = ?").get(`notion:${OTHER}`)).toEqual({ n: 0 });
+    expect(listener.jobs.length).toBe(jobs);
+    expect(cursorOf(ops, owner, "format")).toBe(DOCUMENT_FORMAT);
+    expect(cursorOf(ops, owner, "reread")).toBeNull();
+    now = new Date(now.getTime() + 5 * 60_000);
+    await run.tick();
+    expect(latest()).toBe(2);
+  });
+
+  it("a re-read that stops part way resumes where it stopped and starts over nowhere", async () => {
+    const fake = new FakeIngestConnector("notion");
+    fake.put(page(["Lieferzeit vorher abfragen."]));
+    const run = runtime(fake);
+    await run.tick();
+    dropCursor(ops, owner, "format");
+    setCursorOf(ops, owner, "reread", now.toISOString(), now);
+    setCursorOf(ops, owner, "changes", "1", now);
+    now = new Date(now.getTime() + 5 * 60_000);
+    await run.tick();
+    expect(cursorOf(ops, owner, "format")).toBe(DOCUMENT_FORMAT);
+    expect(latest()).toBe(1);
+  });
+});
+
+describe("heading paths at the edges (D402)", () => {
+  const owner = "connector:acme-notion";
+  const doc = (segments: ForeignDocument["segments"]): ForeignDocument => ({
+    id: SOURCE,
+    title: "Lieferanten",
+    edited_at: "2026-11-02T08:00:00.000Z",
+    link: "https://www.notion.so/x",
+    authors: [],
+    segments,
+    attachments: [],
+    fulltext_sha256: "0".repeat(64),
+  });
+
+  it("cleans a heading of invisible and control characters, drops one that is nothing else, and still takes the page", () => {
+    const built = documentRequest(
+      doc([
+        { n: 1, anchor: "b1", heading_path: ["​", "\u0007"], text: "Ohne Überschrift." },
+        { n: 2, anchor: "b2", heading_path: ["Ein​kauf", "Liefer\u0007zeit"], text: "Lieferzeit vorher abfragen." },
+      ]),
+      "acme",
+      config.limits,
+    );
+    expect(built.ok && built.request.segments).toEqual([
+      { start_s: 0, speaker: null, text: "Ohne Überschrift." },
+      { start_s: 0, speaker: null, text: "Lieferzeit vorher abfragen.", heading_path: ["Einkauf", "Liefer zeit"] },
+    ]);
+  });
+
+  it("counts the heading path against the size of the source", () => {
+    const text = "Lieferzeit vorher abfragen.";
+    const limits = { segment_max_bytes: 10_000, source_max_bytes: Buffer.byteLength(text, "utf8") + 50 };
+    const withPath = (heading: string) => documentRequest(doc([{ n: 1, anchor: "b1", heading_path: [heading], text }]), "acme", limits);
+    expect(withPath("H".repeat(50)).ok).toBe(true);
+    expect(withPath("H".repeat(51))).toEqual({ ok: false, code: "source-too-large" });
+  });
+
+  it("a webhook during the re-read reads its page once: the pass after it does not read it again", async () => {
+    const fake = new FakeIngestConnector("notion");
+    fake.put(page(["Lieferanten", "Lieferzeit vorher abfragen."]));
+    fake.put(page(["Ohne Überschrift."], "2026-11-02T09:00:00.000Z", OTHER));
+    const fetched: string[] = [];
+    const counting: IngestConnector = { kind: "ingest", changes: (cursor) => fake.changes(cursor), fetch: (ref) => (fetched.push(ref), fake.fetch(ref)) };
+    const run = runtime(counting);
+    await run.tick();
+    dropCursor(ops, owner, "format");
+    fake.restate({ ...page(["Lieferanten", "Lieferzeit vorher abfragen."]), headings: [[], ["Lieferanten"]] });
+    now = new Date(now.getTime() + 5 * 60_000);
+    addPending(ops, owner, [PAGE], now);
+    fetched.length = 0;
+    await run.tick();
+    expect(fetched.toSorted()).toEqual([PAGE, OTHER].toSorted());
+    expect(latest()).toBe(2);
+    expect(cursorOf(ops, owner, "format")).toBe(DOCUMENT_FORMAT);
+  });
+});
+
+describe("a re-read and a failing Notion (D402)", () => {
+  const owner = "connector:acme-notion";
+
+  it("a re-read that fails does not try again before the poll, and finishes once it is due", async () => {
+    const fake = new FakeIngestConnector("notion");
+    fake.put(page(["Lieferzeit vorher abfragen."]));
+    let down = false;
+    let fetched = 0;
+    const switching: IngestConnector = {
+      kind: "ingest",
+      changes: (cursor) => fake.changes(cursor),
+      fetch: (ref) => ((fetched += 1), down ? Promise.reject(Object.assign(new Error("x"), { code: "unreachable" })) : fake.fetch(ref)),
+    };
+    const run = runtime(switching);
+    await run.tick();
+    dropCursor(ops, owner, "format");
+    fake.restate({ ...page(["Lieferzeit vorher abfragen."]), headings: [["Lieferanten"]] });
+    down = true;
+    fetched = 0;
+    now = new Date(now.getTime() + 5 * 60_000);
+    await run.tick();
+    expect([fetched, run.status().failing]).toEqual([1, "unreachable"]);
+    down = false;
+    for (let minute = 0; minute < 3; minute += 1) {
+      now = new Date(now.getTime() + 5 * 60_000);
+      await run.tick();
+    }
+    expect([fetched, latest(), cursorOf(ops, owner, "format")]).toEqual([1, 1, null]);
+    now = new Date(now.getTime() + 60 * 60_000);
+    await run.tick();
+    expect([fetched, latest(), cursorOf(ops, owner, "format"), run.status().failing]).toEqual([2, 2, DOCUMENT_FORMAT, null]);
   });
 });

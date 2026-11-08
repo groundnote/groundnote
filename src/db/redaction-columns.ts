@@ -15,7 +15,7 @@ export type RedactionRule = "NULLIFY" | "MARK" | "EMPTY_ARRAY" | "EMPTY" | "ADDR
 export type TokenClass = "name" | "text" | "none";
 
 /** How the preview page names a removed value (docs/redaction.md 5.2). */
-export type ContentField = "statement" | "quote" | "speaker" | "keyword" | "relation" | "title" | "sender" | "link" | "excerpt" | "segment" | "attachment" | "name" | "alias" | "from" | "to" | "type" | "reason" | "evidence";
+export type ContentField = "statement" | "quote" | "speaker" | "keyword" | "relation" | "title" | "sender" | "link" | "excerpt" | "segment" | "heading" | "attachment" | "name" | "alias" | "from" | "to" | "type" | "reason" | "evidence";
 
 export interface RedactionColumn {
   name: string;
@@ -27,6 +27,8 @@ export interface RedactionColumn {
   show?: ContentField;
   /** The value is a JSON array of objects, and this key holds the text; a JSON array of strings needs none. */
   jsonKey?: "name";
+  /** A JSON array of strings that a rule other than `EMPTY_ARRAY` removes (`heading_path`, nulled). */
+  jsonArray?: true;
   /** The column can hold `NULL`, so `MARK` and `EMPTY` must keep it. The test compares with `notnull`. */
   nullable?: true;
   /** A frame column only `otherUpdate` of the table may change; a redaction leaves it alone. */
@@ -109,6 +111,7 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
       ...frame("source_id", "n", "start_s"),
       { name: "speaker", removedBy: { source: "NULLIFY" }, token: "name", show: "speaker" },
       { name: "text", removedBy: { source: "MARK" }, token: "text", show: "segment" },
+      { name: "heading_path", removedBy: { source: "NULLIFY" }, token: "name", show: "heading", jsonArray: true },
     ],
   },
   {
@@ -281,6 +284,7 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
       ...frame("source_id", "version", "n", "start_s"),
       { name: "speaker", removedBy: { source: "NULLIFY" }, token: "name", show: "speaker" },
       { name: "text", removedBy: { source: "MARK" }, token: "text", show: "segment" },
+      { name: "heading_path", removedBy: { source: "NULLIFY" }, token: "name", show: "heading", jsonArray: true },
     ],
   },
   {

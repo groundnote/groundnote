@@ -52,6 +52,8 @@ export const Segment = z
     start_s: z.number().int().nonnegative(),
     speaker: SourceLabel().min(1).max(200).nullable(),
     text: SourceText().min(1).max(10_000),
+    /** The headings above the segment, outermost first (D402); Notion only, absent where none stands above it. */
+    heading_path: z.array(SourceLabel().min(1).max(500)).min(1).max(10).optional(),
   })
   .strict();
 
@@ -152,6 +154,9 @@ export const SourceRequest = z
     }
     if (request.text !== undefined) ctx.addIssue({ code: "custom", path: ["text"], message: `${request.source.kind} has no text` });
     request.segments?.forEach((segment, i) => {
+      if (segment.heading_path !== undefined && request.source.kind !== "notion") {
+        ctx.addIssue({ code: "custom", path: ["segments", i, "heading_path"], message: `${request.source.kind} has no headings` });
+      }
       const previous = request.segments?.[i - 1];
       if (previous !== undefined && segment.start_s < previous.start_s) {
         ctx.addIssue({ code: "custom", path: ["segments", i, "start_s"], message: "start_s must not decrease" });
@@ -191,7 +196,7 @@ export type SourceCheck =
   | { ok: false; code: "source-invalid"; error: z.ZodError };
 
 /** The keys of `SourceRequest` that hold a `SourceLabel`. `name` exists in `participants[]` only; the strict schema refuses it anywhere else. */
-const LABEL_KEYS: ReadonlySet<string> = new Set(["title", "sender", "speaker", "name", "filename"]);
+const LABEL_KEYS: ReadonlySet<string> = new Set(["title", "sender", "speaker", "name", "filename", "heading_path"]);
 
 function scrubControls(value: unknown, count: (replaced: number) => void, key?: string): unknown {
   if (typeof value === "string") {
@@ -205,7 +210,8 @@ function scrubControls(value: unknown, count: (replaced: number) => void, key?: 
       return "";
     });
   }
-  if (Array.isArray(value)) return value.map((item) => scrubControls(item, count));
+  // A key names the strings of its array too (`heading_path`); an array of objects passes it on to nobody.
+  if (Array.isArray(value)) return value.map((item) => scrubControls(item, count, typeof item === "string" ? key : undefined));
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, scrubControls(item, count, field)]));
 }
@@ -243,6 +249,10 @@ function utf8Bytes(value: unknown): number {
   return typeof value === "string" ? Buffer.byteLength(value, "utf8") : 0;
 }
 
+function headingBytes(value: unknown): number {
+  return Array.isArray(value) ? value.reduce<number>((total, heading) => total + utf8Bytes(heading), 0) : 0;
+}
+
 function entries(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null) : [];
 }
@@ -255,7 +265,7 @@ function exceedsLimits(body: unknown, limits: SourceLimits): boolean {
   for (const segment of entries(segments)) {
     const bytes = utf8Bytes(segment.text);
     if (bytes > limits.segment_max_bytes) return true;
-    total += bytes;
+    total += bytes + headingBytes(segment.heading_path);
   }
   for (const attachment of entries(attachments)) total += utf8Bytes(attachment.text);
   return total > limits.source_max_bytes;
@@ -265,7 +275,8 @@ function exceedsLimits(body: unknown, limits: SourceLimits): boolean {
 function exceedsNormalizedLimit(body: unknown, limits: SourceLimits): boolean {
   if (typeof body !== "object" || body === null || !Number.isFinite(limits.source_max_bytes)) return false;
   const { text, segments, attachments } = body as Record<string, unknown>;
-  const stored = [text, ...entries(segments).map((segment) => segment.text), ...entries(attachments).map((attachment) => attachment.text)];
+  const headings = entries(segments).flatMap((segment) => (Array.isArray(segment.heading_path) ? (segment.heading_path as unknown[]) : []));
+  const stored = [text, ...entries(segments).map((segment) => segment.text), ...headings, ...entries(attachments).map((attachment) => attachment.text)];
   return stored.reduce<number>((total, value) => total + (typeof value === "string" ? boundCombining(value).normalize("NFKC").length : 0), 0) > limits.source_max_bytes;
 }
 
@@ -289,7 +300,7 @@ export const SourceStored = z.object({ created: z.boolean(), id: z.string(), ver
 export type SourceStored = z.infer<typeof SourceStored>;
 
 /** What a later version changed, in this fixed order (docs/feeders.md §6.1). */
-export const SOURCE_CHANGES = ["speakers", "participants", "text", "metadata", "attachments"] as const;
+export const SOURCE_CHANGES = ["speakers", "headings", "participants", "text", "metadata", "attachments"] as const;
 export type SourceChange = (typeof SOURCE_CHANGES)[number];
 
 /**

@@ -24,6 +24,15 @@ const CHANGES_PER_TICK = 200;
 const NO_TITLE = "(no title)";
 const CURSOR = "changes";
 const LAST_POLL = "last-poll";
+/**
+ * The form a document is stored in. A connector whose items were read in another form reads every document
+ * once more (D402): the reconciliation starts over, and an item read before `reread` began counts as unread.
+ * Each read stores through `storeSource` as usual, so a document that only gains its form becomes a new
+ * version of its own feeder, and one that does not differs in nothing and stores nothing.
+ */
+export const DOCUMENT_FORMAT = "notion-doc/2";
+const FORMAT = "format";
+const REREAD = "reread";
 
 export type DocumentRefusal = "source-invalid" | "source-control-char" | "source-too-large";
 
@@ -35,7 +44,11 @@ export function documentRequest(doc: ForeignDocument, scope: string, limits: { s
     return [{ name: author.name, address: address.success ? address.data : null }];
   });
   const unique = [...new Map(participants.map((p) => [`${p.name}\u0000${p.address ?? ""}`, p])).values()];
-  const segments = doc.segments.flatMap((segment) => splitLongBlock(segment.text).map((text) => ({ start_s: 0, speaker: null, text })));
+  const segments = doc.segments.flatMap((segment) => {
+    // A blank heading names nothing; a segment with none above it keeps no path (D402).
+    const path = segment.heading_path.filter((heading) => !isBlankLabel(heading));
+    return splitLongBlock(segment.text).map((text) => (path.length === 0 ? { start_s: 0, speaker: null, text } : { start_s: 0, speaker: null, text, heading_path: path }));
+  });
   const checked = checkProducedRequest(
     {
       scope,
@@ -87,6 +100,8 @@ export function ingestRuntime(config: IngestConnectorConfig, connector: IngestCo
   let lastSuccess: string | null = null;
   let failing: string | null = null;
   let running: Promise<void> | null = null;
+  /** The last reconciliation of this process failed: a re-read then waits for the poll like any pass. */
+  let reconcileFailed = false;
 
   function fail(code: string): void {
     counters.count("failed");
@@ -174,6 +189,8 @@ export function ingestRuntime(config: IngestConnectorConfig, connector: IngestCo
   function alreadyRead(ref: string, editedAt: string): boolean {
     const known = itemOf(deps.ops, owner, ref);
     if (known?.state !== "present" || known.edited_at === null || known.edited_at === undefined || known.seen_at === undefined) return false;
+    const reread = cursorOf(deps.ops, owner, REREAD);
+    if (reread !== null && Date.parse(known.seen_at) < Date.parse(reread)) return false;
     const stored = Date.parse(known.edited_at);
     return Date.parse(editedAt) <= stored && Date.parse(known.seen_at) >= stored + SETTLED_MS;
   }
@@ -211,6 +228,26 @@ export function ingestRuntime(config: IngestConnectorConfig, connector: IngestCo
     return false;
   }
 
+  /** Starts the one re-read of every document when the stored form is not the current one; true while it runs. */
+  function rereading(): boolean {
+    if (cursorOf(deps.ops, owner, FORMAT) === DOCUMENT_FORMAT) return false;
+    if (cursorOf(deps.ops, owner, REREAD) !== null) return true;
+    deps.ops.transaction(() => {
+      dropCursor(deps.ops, owner, CURSOR);
+      setCursorOf(deps.ops, owner, REREAD, deps.now().toISOString(), deps.now());
+    })();
+    return true;
+  }
+
+  /** After a pass that reached the end of `changes()`: every document is in the current form. */
+  function rereadDone(): void {
+    if (cursorOf(deps.ops, owner, REREAD) === null) return;
+    deps.ops.transaction(() => {
+      setCursorOf(deps.ops, owner, FORMAT, DOCUMENT_FORMAT, deps.now());
+      dropCursor(deps.ops, owner, REREAD);
+    })();
+  }
+
   /** The code of the failure that ended the pass, or null. */
   async function reconcile(db: Db): Promise<string | null> {
     const changes = connector.changes(cursorOf(deps.ops, owner, CURSOR))[Symbol.asyncIterator]();
@@ -222,7 +259,10 @@ export function ingestRuntime(config: IngestConnectorConfig, connector: IngestCo
         failure = step.code;
         break;
       }
-      if (step.done === true) break;
+      if (step.done === true) {
+        rereadDone();
+        break;
+      }
       const change = step.value;
       if (!alreadyRead(change.ref, change.edited_at)) {
         const failed = await ingest(db, change.ref);
@@ -253,7 +293,12 @@ export function ingestRuntime(config: IngestConnectorConfig, connector: IngestCo
       return;
     }
     const reconcileNow = await drainPending(db);
-    const failure = reconcileNow || pollDue() ? await reconcile(db) : null;
+    // A re-read goes on every tick until it is through, but after a failure it waits for the poll like any pass.
+    const due = (rereading() && !reconcileFailed) || reconcileNow || pollDue();
+    // A tick that asked Notion nothing leaves the state of the last pass as it was.
+    if (!due) return;
+    const failure = await reconcile(db);
+    reconcileFailed = failure !== null;
     if (failure !== null) {
       fail(failure);
       return;

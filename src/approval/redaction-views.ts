@@ -44,6 +44,7 @@ const FIELD_LABEL: Readonly<Record<ContentField, string>> = {
   link: "Link",
   excerpt: "Text",
   segment: "Abschnitt",
+  heading: "Überschriften",
   attachment: "Anhang",
   name: "Name",
   alias: "Auch genannt",

@@ -173,7 +173,7 @@ export function seedColumnWords(db: Db): { words: Map<string, ColumnWord>; contr
     sender: put("source.sender/source", source),
     link: `https://jamie.example.org/${put("source.link/source", source)}`,
   }));
-  insert(db, "source_segment", { source_id: COLUMN_SOURCE, n: 1, start_s: 0, speaker: put("source_segment.speaker/source", source), text: put("source_segment.text/source", source) });
+  insert(db, "source_segment", { source_id: COLUMN_SOURCE, n: 1, start_s: 0, speaker: put("source_segment.speaker/source", source), text: put("source_segment.text/source", source), heading_path: JSON.stringify([`Kapitel ${put("source_segment.heading_path/source", source)}`]) });
   insert(db, "source_attachment", {
     source_id: COLUMN_SOURCE, n: 1, filename: `${put("source_attachment.filename/source", source)}.pdf`, media_type: "application/pdf", size: 10,
     external: `paperless:${put("source_attachment.external/source", source)}`, text: put("source_attachment.text/source", source), text_origin: "ocr",
@@ -183,7 +183,7 @@ export function seedColumnWords(db: Db): { words: Map<string, ColumnWord>; contr
     ...later, source_id: COLUMN_SOURCE, version: 2, title: put("source_version.title/source", source), sender: put("source_version.sender/source", source),
     link: `https://jamie.example.org/${put("source_version.link/source", source)}`, excerpt: null, fulltext_sha256: "c".repeat(64),
   });
-  insert(db, "source_version_segment", { source_id: COLUMN_SOURCE, version: 2, n: 1, start_s: 0, speaker: put("source_version_segment.speaker/source", source), text: put("source_version_segment.text/source", source) });
+  insert(db, "source_version_segment", { source_id: COLUMN_SOURCE, version: 2, n: 1, start_s: 0, speaker: put("source_version_segment.speaker/source", source), text: put("source_version_segment.text/source", source), heading_path: JSON.stringify([`Kapitel ${put("source_version_segment.heading_path/source", source)}`]) });
   insert(db, "source_version_attachment", {
     source_id: COLUMN_SOURCE, version: 2, n: 1, filename: `${put("source_version_attachment.filename/source", source)}.pdf`, media_type: "application/pdf", size: 10,
     external: `paperless:${put("source_version_attachment.external/source", source)}`, text: put("source_version_attachment.text/source", source), text_origin: "ocr",
