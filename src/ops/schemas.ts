@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
 import { RuleRef } from "../domain/schemas.js";
+import { SOURCE_CHANGES } from "../domain/source-schemas.js";
 
 /** Answer schemas of the ops socket (architecture section 11); the CLI and `doctor` parse with these. */
 
@@ -216,7 +217,7 @@ export const RefreshAnswer = z
     version_before: z.number().int(),
     version_after: z.number().int(),
     upstream: z.enum(["ok", "deleted", "unreachable"]),
-    changes: z.array(z.enum(["speakers", "participants", "text", "metadata", "attachments"])),
+    changes: z.array(z.enum(SOURCE_CHANGES)),
     rules: z.array(
       z
         .object({

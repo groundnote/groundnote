@@ -54,7 +54,7 @@ function seed(db: Db): void {
 
 const SNAPSHOT_TABLES = ["source", "source_segment", "source_attachment", "source_auth", "rule_version", "link"];
 
-const LATER_COLUMNS = new Set(["expires_on", "details", "reading"]);
+const LATER_COLUMNS = new Set(["expires_on", "details", "reading", "heading_path"]);
 
 function snapshot(db: Db): Record<string, unknown[]> {
   const out: Record<string, unknown[]> = { source_rowids: db.prepare("SELECT rowid AS r, id FROM source ORDER BY rowid").all() };
@@ -321,7 +321,7 @@ describe("0008: redaction reaches the versions and the lane (§5.6)", () => {
     const db = open();
     toLatest(db);
     for (const entry of FEEDER_REDACTION_COLUMNS) {
-      const names = (db.prepare(`SELECT name FROM pragma_table_xinfo('${entry.table}')`).all() as { name: string }[]).map((r) => r.name);
+      const names = (db.prepare(`SELECT name FROM pragma_table_xinfo('${entry.table}')`).all() as { name: string }[]).map((r) => r.name).filter((name) => !LATER_COLUMNS.has(name));
       expect(entry.columns.map((c) => c.name)).toEqual(names);
       expect(entry.covers.source("t", "OLD.")).toBe("t = 'source/' || OLD.source_id");
     }

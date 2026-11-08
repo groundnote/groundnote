@@ -408,6 +408,12 @@ export function storeAndRefresh(db: Db, request: SourceRequest, context: Refresh
     const stored = storeSource(db, request, { feeder: context.feeder, now: context.now, ...(context.refuseNewVersion === true ? { refuseNewVersion: true } : {}) });
     if (!stored.ok) return stored;
     const { newVersion, ...rest } = stored;
-    return { ...rest, refresh: newVersion === null ? null : refreshRules(db, request, stored.stored.version, newVersion, context) };
+    if (newVersion === null) return { ...rest, refresh: null };
+    // Only heading paths moved (D402): every quote reads as before, so no rule is checked again.
+    if (newVersion.every((change) => change === "headings")) {
+      const version = stored.stored.version;
+      return { ...rest, refresh: { source: stored.stored.id, version_before: version - 1, version_after: version, changes: newVersion, rules: [], wroteVersions: false } };
+    }
+    return { ...rest, refresh: refreshRules(db, request, stored.stored.version, newVersion, context) };
   })();
 }

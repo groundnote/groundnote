@@ -83,6 +83,8 @@ export type StoreOutcome =
 export function notifyStored(listener: SourceVersionListener | undefined, db: Db, event: { scope: string; result: StoreAndRefreshResult; extract: boolean }): void {
   const { result } = event;
   if (listener === undefined || !result.ok || result.foreignCopy || !result.stored.created) return;
+  // A version that only gained heading paths says nothing new (D402): the text it would extract from is the one before.
+  if (result.refresh?.changes.every((change) => change === "headings") === true) return;
   listener.stored(db, { scope: event.scope, source_id: result.stored.id, version: result.stored.version, extract: event.extract });
 }
 

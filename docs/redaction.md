@@ -51,7 +51,7 @@ Those were scratch runs; the tests of section 13 now hold this (`test/db/redacti
 | Target | Rows covered | Content removed (→ redacted value) | Stays |
 |---|---|---|---|
 | `source/<id>` | `source` row | `title`, `sender`, `link`, `excerpt`, `fulltext_sha256` | `id`, `kind`, `occurred_at`, `thread`, `fetched_at`, `feeder` |
-| | `source_segment` of the source | `text`, `speaker` | `source_id`, `n`, `start_s` |
+| | `source_segment` of the source | `text`, `speaker`, `heading_path` (scope 0031, D402) | `source_id`, `n`, `start_s` |
 | | `source_attachment` of the source | `filename`, `external`, `text` | `source_id`, `n`, `media_type`, `size`, `text_origin` |
 | | `source_auth` of the source | `from_address`, `authentication_results` | `source_id` |
 | | every `rule_version` with this `source_id` | `quote`, `speaker`, `source_link` | everything else, also the statement |
@@ -435,7 +435,7 @@ existing CHECKs:
 
 | Rule | Value | Columns |
 |---|---|---|
-| `NULLIFY` | `NULL` | `source.sender`, `source.link`, `source_segment.speaker`, `source_attachment.external`, `rule_version.speaker`, `rule_version.source_link`, `entity_version.evidence`, `link.evidence` |
+| `NULLIFY` | `NULL` | `source.sender`, `source.link`, `source_segment.speaker`, `source_segment.heading_path`, `source_version_segment.heading_path`, `source_attachment.external`, `rule_version.speaker`, `rule_version.source_link`, `entity_version.evidence`, `link.evidence` |
 | `MARK` | `NULL` stays `NULL`, anything else → `REDACTED_TEXT` | `source.title`, `source.excerpt`, `source_segment.text`, `source_attachment.filename`, `source_attachment.text`, `rule_version.statement`, `rule_version.quote`, `rule_version.reason`, `decision.reason`, `entity_version.name`, `entity_version.reason`, `link.reason`, `review.reason`, `move_request.reason`, `move_request.decision_reason` |
 | `EMPTY_ARRAY` | `'[]'` | `rule_version.relations`, `rule_version.keywords`, `entity_version.aliases` |
 | `EMPTY` | `NULL` stays `NULL`, anything else → `''` | `source.fulltext_sha256` |
@@ -649,6 +649,7 @@ filled file, and the guards of a new table stop direct updates and inserts.
 | `0007` structure adoption (working tree of `feat/structure-adoption`, applies on top of this 0006, measured) | `structure_classification`, `structure_adoption`: ids and enums only, group 2. `move_request`: `reason`, `decision_reason` are content | `move_request` with `covers.entity` on `entity_id`, both columns `MARK`, `otherUpdate` = today's `move_request_decide_once` condition; `move_request_update_guard` replaces that trigger; `move_request_not_redacted`; new `redaction_apply` literal |
 | `0008` feeders | Content tables `source_version`, `source_version_segment`, `source_version_attachment`, `source_participant`, `source_lane`, all under `covers.source` (their columns are defined by that migration); rebuild of `source` for the kind `chat` | One registry entry per table; `<t>_redaction_only`, `<t>_no_delete`, `<t>_not_redacted` after the backfill; new `redaction_apply` literal; `source_redaction_only` again if `source` gets a new column |
 | `0009` agent UX | `rule_version.expires_on`: frame | The column in the registry; `DROP TRIGGER rule_version_redaction_only` and the new literal. `ALTER TABLE … ADD COLUMN` does not reach the guard's text (measured) |
+| `0031` heading path (D402) | `heading_path` on `source_segment` and `source_version_segment`, content | `NULLIFY` in both registry entries (token `name`, preview „Überschriften“, `jsonArray`); both `<t>_redaction_only` and `redaction_apply` read from `sqlite_master` and extended by `replaceOnce`; `current_source_segment` with the column |
 
 **The rebuild of `source` needs more than re-creating the triggers on `source`** (measured on this
 0006): `ALTER TABLE source_new RENAME TO source` fails with `error in trigger link_endpoints: no such

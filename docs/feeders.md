@@ -537,11 +537,12 @@ const SourceStored = z.object({ created: z.boolean(), id: z.string(), version: z
 `occurred_at`, `sender`, `link`, the full-text hash, the attachments by position and the participants after
 sorting. "Other feeder" includes a `feeder:*` source against a grant and the reverse.
 
-`changes` is computed, in the fixed order `speakers`, `participants`, `text`, `metadata`, `attachments`:
+`changes` is computed, in the fixed order `speakers`, `headings`, `participants`, `text`, `metadata`, `attachments`:
 
 | Entry | When |
 |---|---|
-| `speakers` | same number of segments, each with the same `start_s` and `text`, and a label differs |
+| `speakers` | same number of segments, each with the same `start_s` and `text`, and a speaker differs |
+| `headings` | same number of segments, each with the same `start_s` and `text`, and a heading path differs (Notion only, D402) |
 | `text` | segments differ otherwise, or the mail text differs |
 | `participants` | the sorted lists differ |
 | `metadata` | `title`, `occurred_at`, `sender` or `link` differs |
@@ -1066,7 +1067,7 @@ and `quote_state: "found" | "lost"` (`lost` iff that row's outcome is `quote-los
 const RefreshAnswer = z.object({
   source: z.string(), version_before: z.number().int(), version_after: z.number().int(),
   upstream: z.enum(["ok", "deleted", "unreachable"]),
-  changes: z.array(z.enum(["speakers", "participants", "text", "metadata", "attachments"])),
+  changes: z.array(z.enum(["speakers", "headings", "participants", "text", "metadata", "attachments"])),
   rules: z.array(z.object({ ref: RuleRef,                     // one entry per written version, or per rule without a write
     action: z.enum(["none", "terminal", "speaker-updated", "moved-to-review", "reclassified", "adopted", "quote-lost", "speaker-suspect"]),
     links: z.array(z.object({ entity: z.string(), action: z.enum(["closed", "opened", "unresolved"]) })).optional() }).strict()),

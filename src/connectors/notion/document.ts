@@ -97,13 +97,15 @@ export class HeadingPath {
     return this.stack.map((h) => h.text);
   }
 
-  /** Takes a heading and returns the path above it. */
+  /**
+   * Takes a heading and returns the path that includes it, so a heading opens its own section (D402)
+   * instead of closing the one before.
+   */
   enter(level: number, text: string): string[] {
     while (this.stack.length > 0 && (this.stack.at(-1)?.level ?? 0) >= level) this.stack.pop();
-    const above = this.current();
     const trimmed = text.trim();
     if (trimmed !== "") this.stack.push({ level, text: trimmed.slice(0, MAX_HEADING) });
-    return above;
+    return this.current();
   }
 }
 
@@ -228,9 +230,12 @@ export function propertySegments(page: NotionPage): SegmentDraft[] {
   return out;
 }
 
-/** Over the texts only, as a JSON array: unambiguous, and an unchanged page gives the same value. */
-export function fulltextSha256(segments: readonly { text: string }[]): string {
+/**
+ * Over the texts and, where one is set, the heading path (D402), as a JSON array: unambiguous, and an
+ * unchanged page gives the same value. A page without headings keeps the value it had before paths counted.
+ */
+export function fulltextSha256(segments: readonly { text: string; heading_path?: readonly string[] }[]): string {
   return createHash("sha256")
-    .update(JSON.stringify(segments.map((s) => s.text)), "utf8")
+    .update(JSON.stringify(segments.map((s) => (s.heading_path === undefined || s.heading_path.length === 0 ? s.text : [s.text, s.heading_path]))), "utf8")
     .digest("hex");
 }
