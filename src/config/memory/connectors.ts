@@ -101,7 +101,7 @@ function rootKey(root: string): string {
 }
 
 /**
- * Scope binding (D391): a token and a root belong to one ingest connector, so one internal connection
+ * Scope binding (D401): a token and a root belong to one ingest connector, so one internal connection
  * serves one scope and the boundary lies in this config, not in Notion's share dialog. Nested roots
  * cannot be seen here and stay with D323 at run time.
  */
@@ -128,7 +128,8 @@ function checkBinding(connectors: ConnectorsConfig, ctx: z.RefinementCtx): void 
     for (const root of connector.roots) {
       const key = rootKey(root);
       if (own.has(key)) ctx.addIssue({ code: "custom", path: [...path, "roots"], message: "connector-root-duplicate" });
-      else if (roots.has(key)) ctx.addIssue({ code: "custom", path: [...path, "roots"], message: "connector-root-shared" });
+      // `workspace` names what one token was shared with, not a place: the token checks bind it.
+      else if (key !== "workspace" && roots.has(key)) ctx.addIssue({ code: "custom", path: [...path, "roots"], message: "connector-root-shared" });
       own.add(key);
     }
     own.forEach((key) => roots.add(key));

@@ -212,14 +212,17 @@ service itself can reach a foreign system; the API runner's key has its own pref
 **Ingest (Notion).**
 - Every page and every data source row under the roots becomes a source `notion:<page-id>` with versions (F4 in
   `docs/feeders.md`). Segments are blocks; a row adds one segment per property. All one connector reads lands in its one scope.
-- **Scope binding (D391).** Groundnote ships no Notion integration. Each operator creates, in their own workspace, one
+- **Scope binding (D401).** Groundnote ships no Notion integration. Each operator creates, in their own workspace, one
   internal connection per scope and shares with it only that scope's roots. A token (`token_env`), a webhook secret and a root
   belong to exactly one connector: the config check refuses a token or webhook secret named twice where a Notion connector is
   involved (`connector-token-shared`, `connector-webhook-secret-shared`), a root named by two connectors in any spelling
   (`connector-root-shared`) or twice in one (`connector-root-duplicate`), and `workspace` beside other roots
   (`connector-workspace-not-alone`); the start refuses two variables holding the same token value. So `workspace` takes
   everything that one connection was shared with, and no other connector reads with it. Nested roots (a page under a shared
-  page of another connector) cannot be seen in the config and stay with D323 at run time.
+  page of another connector) cannot be seen in the config and stay with D323 at run time. Two connectors may each name
+  `workspace`, each with its own connection.
+- The `mcp` hint of a Notion connector tells an agent where to read live; the agent reads with its own Notion login, which
+  is bound to a person and sees every teamspace that person sees, not to the scope's connection.
 - A new version exists only when `fulltext_sha256` changed. `source-refresh` then checks the quotes of the source's entries
   (F7, F8): a quote that is gone sends the entry back to `proposed`.
 - `changes()` over `last_edited_time` per root is the truth; webhooks only speed it up, because Notion delivers at most once,

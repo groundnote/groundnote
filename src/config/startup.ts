@@ -232,7 +232,7 @@ export function startupWarnings(config: Config): StartupWarning[] {
  */
 export function checkConnectorSecrets(config: Pick<Config, "connectors">, raw: RawEnv): void {
   const value = (name: string): string => raw[name] ?? "";
-  /** Token value → the variable of the ingest connector holding it (D391); the value itself is never named. */
+  /** Token value → the variable of the ingest connector holding it (D401); the value itself is never named. */
   const ingestTokens = new Map<string, string>();
   for (const connector of config.connectors) {
     if ("token_env" in connector && value(connector.token_env) === "") {

@@ -31,7 +31,7 @@ describe("connector secrets at start (instead of a silent 404 at the event route
   });
 });
 
-describe("one Notion token per connector at start (D391)", () => {
+describe("one Notion token per connector at start (D401)", () => {
   const ONE = "GROUNDNOTE_CONNECTOR_NOTION_ONE";
   const TWO = "GROUNDNOTE_CONNECTOR_NOTION_TWO";
   const notion = parseConfig({

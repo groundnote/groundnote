@@ -69,7 +69,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Breaking
 
-- A Notion token (`token_env`), webhook secret or root belongs to one connector (D391). A config that names one in two
+- A Notion token (`token_env`), webhook secret or root belongs to one connector (D401). A config that names one in two
   connectors, in any scope, or `workspace` beside other roots is refused at start (`connector-token-shared`,
   `connector-webhook-secret-shared`, `connector-root-shared`, `connector-root-duplicate`, `connector-workspace-not-alone`),
   as are two variables holding the same token value. Migration: create one internal connection per scope in your own

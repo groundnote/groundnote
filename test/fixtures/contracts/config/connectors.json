@@ -254,6 +254,31 @@
           "webhook_secret_env": "GROUNDNOTE_CONNECTOR_CLICKUP_HOOK"
         }
       ]
+    },
+    {
+      "name": "workspace-in-two-scopes-with-own-tokens",
+      "value": [
+        {
+          "id": "notion-acme",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "acme",
+          "roots": [
+            "workspace"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_ACME"
+        },
+        {
+          "id": "notion-beta",
+          "kind": "ingest",
+          "system": "notion",
+          "scope": "beta",
+          "roots": [
+            "workspace"
+          ],
+          "token_env": "GROUNDNOTE_CONNECTOR_NOTION_BETA"
+        }
+      ]
     }
   ],
   "invalid": [
