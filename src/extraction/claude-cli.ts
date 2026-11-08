@@ -10,7 +10,7 @@ import { unwrapAnswer, wrappedSchema } from "./prompt.js";
  * The model of the subscription runner (decision 2 of 2026-11-06): `claude -p` with every built-in
  * tool, every MCP server, every settings file and every CLAUDE.md switched off, in an empty temporary directory. The
  * prompt goes in on stdin, so no source text lands in a process list or on disk. A subscription has no
- * price per call: `cost_usd` is null and counts nothing against the cap; the token limit holds.
+ * price per call: `cost_usd` is null, and the server books the list cost of the usage against the cap.
  */
 
 /** `--safe-mode` keeps CLAUDE.md, auto-memory, skills, plugins and hooks of the runner's account out, and the login works. */

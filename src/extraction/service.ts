@@ -1,5 +1,6 @@
 import {
   DELIVER_FAILED,
+  TOKEN_LIMIT,
   INVALID_OUTPUT_RETRIES,
   MAX_ENTRIES_HARD,
   MAX_ENTRIES_PER_SOURCE,
@@ -9,10 +10,11 @@ import {
   type ExtractionOutcome,
   type ResultRequest,
   type ResultResponse,
+  type Usage,
 } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
-import { extractionBudgetUsd, traitKeysOf } from "../config/memory/index.js";
+import { extractionBudgetUsd, listCostUsd, priceOf, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
@@ -226,10 +228,12 @@ export class ExtractionService {
   private async delivered(d: Delivery, scope: string, frames: readonly ClaimFrame[], request: ResultRequest): Promise<DeliverAnswer> {
     const { db, row, now } = d;
     const jobId = row.id;
-    recordJobUsage(db, jobId, request.usage, this.deps.settings.zone, now);
+    recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings.zone, now);
     const version = this.readable(db, row);
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });
-    if (tokensUsed(db, jobId) >= this.deps.settings.memory.extraction.max_tokens_per_job) return this.ended(d, { state: "failed", error: "token-limit" });
+    const limit = this.deps.settings.memory.extraction.max_tokens_per_job;
+    // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
+    if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
     const profile = profileOf(this.deps.settings);
     const segments = segmentsOf(version);
     const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), request.windows.find((w) => w.index === frame.window_index)?.output));
@@ -259,6 +263,17 @@ export class ExtractionService {
     // Who someone is cannot be fixed by the model: a second attempt would change nothing.
     if (proposed.every((p) => p.outcome === "held")) return this.ended(d, { state: "rejected_output", issues: refusals });
     return this.refuse(d, refusals);
+  }
+
+  /**
+   * A cost of null (the subscription runner) is booked at the configured or the list price, so the monthly
+   * cap holds for every runner (Q15). The config refuses an enabled extraction without a price; a lease
+   * delivered after an operator switched extraction off may still find none, and then books null.
+   */
+  private costed(usage: Usage): Usage {
+    if (usage.cost_usd !== null) return usage;
+    const price = priceOf(this.deps.settings.memory.extraction);
+    return price === undefined ? usage : { ...usage, cost_usd: listCostUsd(usage, price) };
   }
 
   private frameOf(scope: string, frame: ClaimFrame, segments: readonly NumberedSegment[], kinds: WindowFrame["kinds"]): WindowFrame {

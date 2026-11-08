@@ -89,7 +89,7 @@ async function stack(): Promise<Stack> {
       scopes: [{ name: "acme", providers_allowed: ["local", "typesafe", "anthropic"], reranker: true }],
       search: { ...(base.search as object), reranker: { enabled: true } },
       approval: { mode: "manual", scopes: { acme: { mode: "autonomous", internal_participants: ["anna.beispiel@example.org"] } } },
-      memory: { extraction: { enabled: true, runner: "external", provider: "anthropic", model: "claude-test" }, scopes: { acme: { jev_uses: ["support"] } } },
+      memory: { extraction: { enabled: true, runner: "external", provider: "anthropic", model: "claude-test", price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } }, scopes: { acme: { jev_uses: ["support"] } } },
       limits: { requests_per_minute: 1000, decisions_per_minute: 100 },
     },
   });
