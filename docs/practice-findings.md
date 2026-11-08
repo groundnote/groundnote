@@ -276,3 +276,13 @@ commitments and questions. In a sample of 100 confirmed entries, 8 were wrong (8
 - `open_recall` ≥ 0.45, measured on commitments and questions only.
 - `page_recall` ≥ 0.20, but only after the entity duplicates are merged. Until then report it without
   gating on it.
+
+## Status of P1–P3 after phase 2 (2026-11-08)
+
+| # | Status | Evidence |
+|---|---|---|
+| P1 | fixed | `src/http/mcp-limit.ts`: handshake and list methods draw on their own bucket of twice the grant budget; every 429 carries `Retry-After`, `retry_after_s` and `remedy` (`src/http/errors.ts`; D131, D241, D242); budget per grant in [configuration.md](configuration.md). `test/http/mcp-limit.test.ts`, "connects 13 parallel clients on one grant". Practice test 2: 0 `rate-limited` in 76 sessions |
+| P2 | fixed | `search_rules` compact and `detail: "full"` within 30,000 characters (Q4, `test/mcp/search-compact.test.ts`); `entity_knowledge`, `open`, `timeline` within `MCP_ANSWER_MAX_CHARS`. Last gap closed here: `open_proposals` sent the whole queue (503,318 characters for 300 proposals); it now sends the most recently created that fit, with `total` and `truncated` (D373, `test/mcp/open-proposals.test.ts`) |
+| P3 | open (rules) | Structure fixed. Rules: the bulk decision never takes a proposal with a mandatory exception; in mode A without classes set to `review` it covers only the daily-limit overflow, so at most a small part of the 758 held in practice test 3. Proposal and measurement plan: [proposals/p3-approval-load.md](proposals/p3-approval-load.md) |
+
+Q17 (`one-off`): design with a measurement plan in [proposals/q17-one-off.md](proposals/q17-one-off.md), not built.

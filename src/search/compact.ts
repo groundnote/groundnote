@@ -136,7 +136,7 @@ interface Fitted<T> {
  * The largest `x` in `[lo, hi]` whose answer fits, by binary search over a size that grows with
  * `x`; `lo` with `fits: false` when none does. About log2(hi − lo) + 1 renders, never one per step.
  */
-function largestFitting<T>(lo: number, hi: number, render: (x: number) => T, fits: (value: T) => boolean): Fitted<T> {
+export function largestFitting<T>(lo: number, hi: number, render: (x: number) => T, fits: (value: T) => boolean): Fitted<T> {
   let best: Fitted<T> | null = null;
   let worst: Fitted<T> | null = null;
   let low = lo;

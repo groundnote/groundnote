@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- MCP `open_proposals` stays within 30 000 characters: it lists the most recently created proposals that fit, with
+  `total` and `truncated.omitted` for the older ones (`GET /v1/proposals` is unchanged).
 - `search.reranker.monthly_cap_usd_per_grant` (default 1): a grant over it falls back to a+b, others go on. An
   instance with one grant now spends at most 1 USD a month instead of 5 unless you raise it. `ai_usage` books per
   grant (ops migration 0007), `GET /ops/status` lists spending per grant, `stage-c-budget` warns at 80 % of either cap.
