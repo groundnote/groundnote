@@ -6,6 +6,7 @@ import type { Db } from "../../db/connection.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
 import { redactedIds, redactedRead, tombstoneOf } from "../redacted.js";
 import type { Redacted } from "../schemas.js";
+import { currentResolver } from "../../identity/current.js";
 import { detailEntities } from "./details.js";
 import { readStoredReading } from "./reading.js";
 import { CONFIRMED_LINK, POINTS_AT, recheckDue, recheckFacts } from "./recheck.js";
@@ -70,13 +71,14 @@ export class KindsEntryReadPort implements EntryReadPort {
       )
       .all() as VersionRow[];
     const below = filter.entity === undefined ? null : this.descendants(db, filter.entity);
+    const current = currentResolver(db);
     const out: RenderableEntry[] = [];
     for (const row of rows) {
       if (out.length >= filter.limit) break;
       if (redacted.has(row.rule_id) || !this.matches(db, filter, row)) continue;
       let via: string[] | null = null;
       if (below !== null && filter.entity !== undefined) {
-        const hit = this.entityHit(db, row, below);
+        const hit = this.entityHit(db, row, below, current);
         if (hit === undefined) continue;
         via = hit === filter.entity ? null : this.pathBelow(db, filter.entity, hit);
       }
@@ -130,8 +132,11 @@ export class KindsEntryReadPort implements EntryReadPort {
     return new Map(rows.map((row) => [`entity/${row.descendant_id}`, row.depth]));
   }
 
-  /** The nearest entity below the filter that the entry names in `details` or hangs on through a confirmed link. */
-  private entityHit(db: Db, row: VersionRow, below: ReadonlyMap<string, number>): string | undefined {
+  /**
+   * The nearest entity below the filter that the entry names in `details` or hangs on through a confirmed link,
+   * each name read as what it stands for now: a merge leaves `details` as written (docs/memory.md §4).
+   */
+  private entityHit(db: Db, row: VersionRow, below: ReadonlyMap<string, number>, current: (ref: string) => string): string | undefined {
     const linked = db
       .prepare(
         `SELECT l.to_ref AS ref FROM link l WHERE l.to_ref GLOB 'entity/*' AND ${ENTRY_END("from_ref")} AND ${CONFIRMED_LINK}
@@ -139,7 +144,7 @@ export class KindsEntryReadPort implements EntryReadPort {
       )
       .pluck()
       .all(row.rule_id, row.rule_id, row.rule_id, row.rule_id) as string[];
-    const named = [...detailEntities(row.kind, parsedDetails(row)), ...linked];
+    const named = [...detailEntities(row.kind, parsedDetails(row)), ...linked].map(current);
     let best: string | undefined;
     for (const ref of named) {
       const depth = below.get(ref);

@@ -10,29 +10,36 @@ import { pathNames } from "../graph/read.js";
 import { callerOf, type App, type AppEnv, type RouteDeps } from "../http/app.js";
 import { ApiError, readForm, readJson } from "../http/errors.js";
 import { pendingStructure, type PendingEntity } from "../structure/pending.js";
-import { mergeBatch, splitEntity, type MergeError, type MergeErrorCode, type MergeRequest, type MergeResult } from "../structure/merge.js";
+import type { IdentityConfig } from "../config/memory/identity.js";
+import { mergeCandidates, type MergeCluster, type MergeSignal } from "../identity/candidates.js";
+import { dismissCluster, mergeBatch, splitEntity, type MergeError, type MergeErrorCode, type MergeRequest, type MergeResult } from "../structure/merge.js";
 import type { StructureContext } from "../structure/review.js";
 import { send, viewer } from "./routes.js";
-import { crumbs, IDENTITY_PAGE, identityHref, injectionNotice, layout, when, type Html, type Viewer } from "./views.js";
+import { crumbs, IDENTITY_PAGE, identityHref, injectionNotice, layout, ruleHref, when, type Html, type Viewer } from "./views.js";
 
 /*
- * "Same entity" (docs/memory.md §4, D301): merge candidates, a batch merge, open merges with their split,
- * and the history. Merging is a person's decision only: every path here lies under `/approval/`, the
+ * "Same entity" (docs/memory.md §4, D301, docs/memory/entity-merge.md D381–D383): proposed merges as clusters
+ * with their evidence, weaker pair hints, a batch merge, "not one", open merges with their split, and the history. Merging is a person's decision only: every path here lies under `/approval/`, the
  * approval channel (persons, `decide`), and each write needs the CSRF token and the same origin. Names and
  * reasons come from assistants or other persons and are escaped by `hono/html`.
  */
 
 const MERGE_PATH = "/approval/identity/merge";
 const SPLIT_PATH = "/approval/identity/split";
+const CLUSTER_PATH = "/approval/identity/cluster";
+const DISMISS_PATH = "/approval/identity/dismiss";
+/** An entity id of a scope. */
+const ENTITY_ID = /^[a-z][a-z0-9-]*-e\d+$/;
 /** `from>into`, both entity ids of one scope. */
 const PAIR = /^([a-z][a-z0-9-]*-e\d+)>([a-z][a-z0-9-]*-e\d+)$/;
 const MAX_BATCH = 50;
 
-type Done = "merge" | "split";
+type Done = "merge" | "split" | "dismiss";
 
 const DONE_TEXT: Readonly<Record<Done, string>> = {
   merge: "Merged. The given-up entities are archived; their names and ids still lead to the one that stays.",
   split: "Split. Both entities stand on their own again; what came later is listed for you below.",
+  dismiss: "Noted. These are not offered as one again.",
 };
 
 const ERROR_TEXT: Readonly<Record<MergeErrorCode, string>> = {
@@ -47,11 +54,12 @@ const ERROR_TEXT: Readonly<Record<MergeErrorCode, string>> = {
   "duplicate-candidate": "An entity of the same type and name now lives at the old place.",
   "reason-missing": "A reason is missing.",
   "link-conflict": "Both hold the same link with a different decision; decide that link first.",
+  "dismissal-size": "Tick at least one entity besides the chosen one, at most 50.",
 };
 
 const Query = z.object({
   scope: ScopeName,
-  done: z.enum(["merge", "split"]).optional(),
+  done: z.enum(["merge", "split", "dismiss"]).optional(),
   n: z.coerce.number().int().min(1).max(MAX_BATCH).optional(),
   error: z.enum(Object.keys(ERROR_TEXT) as [MergeErrorCode, ...MergeErrorCode[]]).optional(),
 });
@@ -76,15 +84,19 @@ interface PastSplit {
 }
 
 export interface IdentityData {
+  clusters: MergeCluster[];
   candidates: { entity: PendingEntity; into: PendingEntity["candidates"] }[];
   open: (OpenMerge & { from: string[]; into: string[] })[];
   splits: (PastSplit & { from: string[]; into: string[]; undecidedCount: number })[];
 }
 
-function readData(db: Db): IdentityData {
+function readData(db: Db, identity: IdentityConfig): IdentityData {
+  const clusters = mergeCandidates(db, identity);
+  const clustered = new Set(clusters.flatMap((c) => c.members.map((m) => m.id)));
+  // Weaker hints (typo, initials, similar) stay pairs; an entity a cluster already offers is not listed twice.
   const candidates = pendingStructure(db)
-    .filter((i): i is PendingEntity => i.kind === "entity")
-    .map((entity) => ({ entity, into: entity.candidates.filter((c) => c.type === entity.type && c.status !== "archived") }))
+    .filter((i): i is PendingEntity => i.kind === "entity" && !clustered.has(i.id))
+    .map((entity) => ({ entity, into: entity.candidates.filter((c) => c.type === entity.type && c.status !== "archived" && !clustered.has(c.id)) }))
     .filter((c) => c.into.length > 0);
   const open = (
     db
@@ -105,7 +117,7 @@ function readData(db: Db): IdentityData {
     const undecided = JSON.parse(s.undecided) as { identifiers: string[]; links: string[] };
     return { ...s, from: pathNames(db, s.from_id), into: pathNames(db, s.into_id), undecidedCount: undecided.identifiers.length + undecided.links.length };
   });
-  return { candidates, open, splits };
+  return { clusters, candidates, open, splits };
 }
 
 function path(names: readonly string[]): Html {
@@ -114,6 +126,35 @@ function path(names: readonly string[]): Html {
 
 function csrf(viewer: Viewer): Html {
   return html`<input type="hidden" name="csrf" value="${viewer.csrf}">`;
+}
+
+const SIGNAL_TEXT: Readonly<Record<MergeSignal, string>> = {
+  identifier: "shares a web domain",
+  alias: "an alias matches",
+  name: "same name",
+};
+
+function clusterItem(c: MergeCluster, index: number, viewer: Viewer): Html {
+  const members = c.members.slice(0, MAX_BATCH + 1);
+  const target = members[0]?.id ?? "";
+  const tick = c.dismissed.length === 0 && c.legalForms.length <= 1;
+  const head = members[0];
+  return html`<article class="change" id="cluster-${String(index)}"><h3>${head === undefined ? "" : path(head.path)} <span class="meta">(${String(c.members.length)} entries, ${c.types.join(", ")})</span></h3>
+${c.dismissed.length === 0 ? "" : html`<p class="meta"><span class="pill-caution">You said ${String(c.dismissed.length)} ${c.dismissed.length === 1 ? "pair" : "pairs"} of these are not one</span></p>`}
+${c.legalForms.length <= 1 ? "" : html`<p class="meta"><span class="pill-caution">Names with different legal forms (${c.legalForms.join(", ")}) may be different companies</span></p>`}
+${c.members.length > members.length ? html`<p class="meta">Showing ${String(members.length)} of ${String(c.members.length)}; merge these first, the rest follow.</p>` : ""}
+${injectionNotice("these names", members.map((m) => m.name))}
+<form method="post" action="${CLUSTER_PATH}">${csrf(viewer)}
+<ul class="choices">
+${members.map(
+  (m) => html`<li><label><input type="radio" name="into" value="${m.id}"${m.id === target ? html` checked` : ""}> Keep</label>
+<label><input type="checkbox" name="member" value="${m.id}"${tick && m.id !== target && m.children === 0 ? html` checked` : ""}> Merge</label>
+${path(m.path)} <span class="meta">(${m.type}, ${m.status === "active" ? "confirmed" : "not confirmed"}, ${SIGNAL_TEXT[m.signal]}, ${String(m.statements)} ${m.statements === 1 ? "statement" : "statements"}${m.children === 0 ? "" : `, ${String(m.children)} children`})</span>${m.examples.map((ref) => html` <a href="${ruleHref(ref.slice("rule/".length).split("@")[0] ?? "")}">${ref.slice("rule/".length)}</a>`)}</li>`,
+)}</ul>
+${c.types.length > 1 ? html`<p><label><input type="checkbox" name="across_types" value="yes"> They are one although their types differ; the kept one keeps its type</label></p>` : ""}
+<label>Why are they one? <input type="text" name="reason" required maxlength="1000"></label>
+<button type="submit">Merge the ticked into the kept one</button>
+<button type="submit" formaction="${DISMISS_PATH}" formnovalidate>The ticked and the kept one are not one</button></form></article>`;
 }
 
 function candidateItem(c: IdentityData["candidates"][number], viewer: Viewer): Html {
@@ -147,6 +188,9 @@ export function identityPage(viewer: Viewer, scope: string, data: IdentityData, 
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Same entity in ${scope}` }])}
 ${done}${error}
 <div class="claim intro"><h1>Same entity in ${scope}</h1><p class="meta">Only you decide that two entities are one. A merge moves identifiers and links to the one that stays; a split undoes it.</p></div>
+<section aria-labelledby="clusters-h"><h2 id="clusters-h">Proposed merges</h2>
+<p class="meta">Found by the same name under the same parent, a matching alias or a shared web domain. Nothing merges until you choose.</p>
+${data.clusters.length === 0 ? html`<p class="empty">No proposed merges in ${scope}.</p>` : html`<div class="changes">${data.clusters.map((c, i) => clusterItem(c, i, viewer))}</div>`}</section>
 <section aria-labelledby="candidates-h"><h2 id="candidates-h">Might be the same</h2>
 ${
   data.candidates.length === 0
@@ -272,6 +316,24 @@ function parsePairs(raw: readonly string[]): { scope: string; requests: Omit<Mer
   return { scope, requests };
 }
 
+/** `into` once and the ticked `member`s: every one an entity of one scope, the kept one left out of the members. */
+function parseCluster(fields: Record<string, string[]>): { scope: string; into: string; members: string[] } {
+  const into = one(fields, "into");
+  const members = (fields.member ?? []).filter((m) => m !== into);
+  if (members.length === 0 || members.length > MAX_BATCH) throw new ApiError(400, "validation-failed", { message: `tick 1 to ${String(MAX_BATCH)} entities besides the kept one` });
+  if (![into, ...members].every((id) => ENTITY_ID.test(id))) throw new ApiError(400, "validation-failed", { message: "invalid entity id" });
+  const scopes = new Set([into, ...members].map(scopeOfEntityId));
+  const [scope] = scopes;
+  if (scopes.size !== 1 || scope === undefined || scope === null) throw new ApiError(400, "validation-failed", { message: "a merge stays in one scope" });
+  return { scope, into, members };
+}
+
+function acrossTypes(fields: Record<string, string[]>): boolean {
+  const list = fields.across_types ?? [];
+  if (list.length > 1 || (list.length === 1 && list[0] !== "yes")) throw new ApiError(400, "validation-failed", { message: "across_types is yes or left out" });
+  return list.length === 1;
+}
+
 export function registerIdentityPages(app: App, deps: RouteDeps): void {
   app.get(IDENTITY_PAGE, (c) => {
     const caller = callerOf(c);
@@ -281,7 +343,7 @@ export function registerIdentityPages(app: App, deps: RouteDeps): void {
     const access = checkAccess(caller, { operation: "list_structure", scopes: [scope], crossScope: false }, deps);
     const db = access.dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
-    const data = readData(db);
+    const data = readData(db, deps.config.memory.identity);
     logAccess([db], { caller, operation: "list_structure", outcome: 200, crossScope: false, refs: [], at: deps.now() });
     return send(c, identityPage(viewer(caller, deps), scope, data, query.data));
   });
@@ -305,6 +367,40 @@ export function registerIdentityPages(app: App, deps: RouteDeps): void {
     if (!result.ok) return refuse(c, scope, result.error, form);
     if (form) return c.redirect(`${identityHref(scope)}&done=merge&n=${String(result.value.merged.length)}`, 303);
     return c.json({ merges: result.value.merged.map((m) => ({ id: m.merge, record: m.record })) }, 200);
+  });
+
+  app.post(CLUSTER_PATH, async (c) => {
+    const caller = callerOf(c);
+    const { fields, csrf: token, form } = await readBody(c, ["into", "member", "reason", "across_types"]);
+    requireCsrf(c, caller, token, deps);
+    const { scope, into, members } = parseCluster(fields);
+    const reason = reasonOf(fields);
+    const across = acrossTypes(fields);
+    const result = decide(
+      caller,
+      scope,
+      deps,
+      (db, ctx) => {
+        const merged = mergeBatch(db, members.map((from) => ({ from, into, reason, acrossTypes: across })), ctx);
+        return merged.ok ? { ok: true, value: { merged: merged.value, refs: merged.value.flatMap((m) => m.refs) } } : merged;
+      },
+      entityRef(into),
+    );
+    if (!result.ok) return refuse(c, scope, result.error, form);
+    if (form) return c.redirect(`${identityHref(scope)}&done=merge&n=${String(result.value.merged.length)}`, 303);
+    return c.json({ merges: result.value.merged.map((m) => ({ id: m.merge, record: m.record })) }, 200);
+  });
+
+  app.post(DISMISS_PATH, async (c) => {
+    const caller = callerOf(c);
+    // The cluster form sends `reason` and `across_types` along; "not one" needs neither.
+    const { fields, csrf: token, form } = await readBody(c, ["into", "member", "reason", "across_types"]);
+    requireCsrf(c, caller, token, deps);
+    const { scope, into, members } = parseCluster(fields);
+    const result = decide(caller, scope, deps, (db, ctx) => dismissCluster(db, [into, ...members], ctx), entityRef(into));
+    if (!result.ok) return refuse(c, scope, result.error, form);
+    if (form) return c.redirect(`${identityHref(scope)}&done=dismiss`, 303);
+    return c.json({ id: result.value.id }, 200);
   });
 
   app.post(SPLIT_PATH, async (c) => {

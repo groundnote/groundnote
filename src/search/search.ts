@@ -3,6 +3,9 @@ import { performance } from "node:perf_hooks";
 import type { Config } from "../config/file.js";
 import type { Db } from "../db/connection.js";
 import { ruleRef } from "../domain/ids.js";
+import { detailEntities } from "../domain/kinds/details.js";
+import { entityRef } from "../graph/ids.js";
+import { currentResolver } from "../identity/current.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { todayIn } from "../domain/time.js";
 import { buildBundle, type HeadHit } from "./bundle.js";
@@ -170,13 +173,20 @@ function maxOrNull(a: number | null, b: number | null): number | null {
  */
 function scopeCandidates(db: Db, hits: readonly PoolHit[], request: SearchRequest, visibility: Visibility, view: GraphView): ScopeCandidates {
   const best = new Map<string, Merged>();
-  const wanted = request.entity === undefined ? null : selfAndAncestors(db, [request.entity]);
+  // Entities read as what they stand for now, the asked one included: a merge leaves `details` as written (docs/memory.md §4).
+  const current = currentResolver(db);
+  const idOf = (ref: string): string => current(ref).slice("entity/".length);
+  const wanted = request.entity === undefined ? null : selfAndAncestors(db, [idOf(entityRef(request.entity))]);
+  const named = (head: VersionRow): string[] => [
+    ...linkedEntities(db, head.rule_id, view).map((e) => e.id),
+    ...detailEntities(head.kind, head.details === null ? null : JSON.parse(head.details)).map(idOf),
+  ];
   for (const { hit, lexical, cosine, rrf: fused } of hits) {
     const head = resolveHead(db, hit.row, visibility);
     if (head === null) continue;
     if (request.kinds !== undefined && !request.kinds.includes(head.kind)) continue;
     if (request.relation !== undefined && !hasRelation(head, request.relation)) continue;
-    if (wanted !== null && !linkedEntities(db, head.rule_id, view).some((e) => wanted.has(e.id))) continue;
+    if (wanted !== null && !named(head).some((id) => wanted.has(id))) continue;
     const seen = best.get(head.rule_id);
     if (seen === undefined) {
       best.set(head.rule_id, {

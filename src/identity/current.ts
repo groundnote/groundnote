@@ -42,7 +42,10 @@ export function toMergeRecord(row: MergeRow): MergeRecord {
  * confirmed before this phase (architecture §15.4a). `merge` is the record of the last merge step.
  */
 export function currentEntity(db: Db, id: string): { id: string; merge: MergeRecord | null } {
-  const legacy = mergesOf(db);
+  return follow(db, id, mergesOf(db));
+}
+
+function follow(db: Db, id: string, legacy: ReadonlyMap<string, string>): { id: string; merge: MergeRecord | null } {
   const seen = new Set([id]);
   let current = id;
   let merge: MergeRecord | null = null;
@@ -55,4 +58,23 @@ export function currentEntity(db: Db, id: string): { id: string; merge: MergeRec
     current = next;
   }
   return { id: current, merge };
+}
+
+/**
+ * `entity/<id>` → the ref of what it stands for now, for many refs in one read: the legacy `same_as` map is
+ * loaded once and each answer remembered. Stored refs stay as written (append-only); a split ends the
+ * mapping by itself, because `openMergeOf` counts only merges no split reversed.
+ */
+export function currentResolver(db: Db): (ref: string) => string {
+  const legacy = mergesOf(db);
+  const known = new Map<string, string>();
+  return (ref) => {
+    if (!ref.startsWith("entity/")) return ref;
+    let current = known.get(ref);
+    if (current === undefined) {
+      current = `entity/${follow(db, ref.slice("entity/".length), legacy).id}`;
+      known.set(ref, current);
+    }
+    return current;
+  };
 }

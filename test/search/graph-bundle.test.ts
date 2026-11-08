@@ -6,6 +6,10 @@ import { annotateForeign } from "../../src/security/model-output.js";
 import { closeStores, type Stores } from "../support/db.js";
 import { seedEntity } from "../graph/support.js";
 import { addRule, run, searchScopes, SETTINGS } from "./support.js";
+import { ApprovalConfig } from "../../src/config/approval.js";
+import { jsonLogger } from "../../src/log.js";
+import { mergeEntities } from "../../src/structure/merge.js";
+import type { StructureContext } from "../../src/structure/review.js";
 
 let ctx: { stores: Stores; acme: Db; beta: Db };
 
@@ -176,6 +180,23 @@ describe("bundles with graph links (G6)", () => {
     expect(res.bundles.map((b) => b.head.ref)).toEqual([`rule/${atCustomer}@2`]);
     expect(SearchRequest.safeParse({ scopes: ["acme", "beta"], text: "Haken", entity: object }).success).toBe(false);
     expect(SearchRequest.safeParse({ scopes: ["beta"], text: "Haken", entity: object }).success).toBe(false);
+  });
+
+  it("entity filter finds an entry naming the entity in details, also after that entity was merged (docs/memory.md §4)", async () => {
+    ctx = searchScopes();
+    const { acme, stores } = ctx;
+    const keep = seedEntity(acme, { name: "Haken AG", type: "partner", status: "active" });
+    const twin = seedEntity(acme, { name: "Haken AG", type: "partner", status: "active" });
+    const own = addRule(acme, { status: "confirmed", kind: "fact", details: { subject: `entity/${keep}`, key: null, value: null } });
+    const onTwin = addRule(acme, { status: "confirmed", kind: "fact", details: { subject: `entity/${twin}`, key: null, value: null } });
+    addRule(acme, { status: "confirmed" });
+    const found = async (entity: string) => (await run(stores, { ...BODY, entity })).bundles.map((b) => b.head.ref).sort();
+    expect(await found(keep)).toEqual([`rule/${own}@2`]);
+
+    const context: StructureContext = { scope: "acme", grantId: "person:7", identity: "reviewer@example.org", now: new Date("2026-11-08T12:00:00Z"), zone: "Europe/Berlin", maxDepth: 16, approval: ApprovalConfig.parse({ mode: "autonomous" }), log: jsonLogger(() => undefined) };
+    expect(mergeEntities(acme, { from: twin, into: keep, reason: "one partner" }, context).ok).toBe(true);
+    expect(await found(keep)).toEqual([`rule/${own}@2`, `rule/${onTwin}@2`]);
+    expect(await found(twin)).toEqual([`rule/${own}@2`, `rule/${onTwin}@2`]);
   });
 
   it("classifies the new server fields (entity refs, origin, proposed) as server text for the model", () => {

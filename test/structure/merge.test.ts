@@ -6,7 +6,7 @@ import { resolveEntity } from "../../src/graph/resolve.js";
 import { activeOf, insertIdentifier } from "../../src/identity/store.js";
 import { seedEntity } from "../graph/support.js";
 import { tombstone } from "../support/redaction.js";
-import { mergeBatch, mergeEntities, mergeHistory, splitEntity } from "../../src/structure/merge.js";
+import { dismissCluster, mergeBatch, mergeEntities, mergeHistory, splitEntity } from "../../src/structure/merge.js";
 import { insert, NOW } from "../support/db.js";
 import { closeIdentityFixtures, holdIdentifier, identityWorld, seedAt, type IdentityWorld } from "../memory/identity/support.js";
 
@@ -128,6 +128,51 @@ describe("merge (docs/memory.md §4)", () => {
     seedAt(s.db, "entity/acme-e0004", "Acme", "organisation");
     const done = mergeEntities(s.db, { from, into, reason: "test" }, s.person);
     expect(done).toMatchObject({ ok: false, error: { code } });
+  });
+
+  it("merges across types only on a person's explicit choice; the target keeps its type and a split restores the other (D383)", () => {
+    const s = setup();
+    const partner = seedEntity(s.db, { name: "Spot Energy", type: "partner", status: "active" });
+    const org = seedEntity(s.db, { name: "Spot Energy", type: "organisation", status: "active" });
+    expect(mergeEntities(s.db, { from: org, into: partner, reason: "one company" }, s.person)).toMatchObject({ ok: false, error: { code: "type-mismatch" } });
+    expect(mergeEntities(s.db, { from: ANNA, into: partner, reason: "never", acrossTypes: true }, s.person)).toMatchObject({ ok: false, error: { code: "type-mismatch" } });
+    expect(mergeEntities(s.db, { from: org, into: partner, reason: "one company", acrossTypes: true }, s.person).ok).toBe(true);
+    const typeOf = (id: string) => s.db.prepare("SELECT type, status FROM entity_current WHERE id = ?").get(id);
+    expect([typeOf(partner), typeOf(org)]).toEqual([{ type: "partner", status: "active" }, { type: "organisation", status: "archived" }]);
+    expect(splitEntity(s.db, { from: org, reason: "two companies" }, s.person).ok).toBe(true);
+    expect(typeOf(org)).toEqual({ type: "organisation", status: "active" });
+  });
+
+  it("splits every merge of a cluster of name twins, each back beside the others it stood with (D386)", () => {
+    const s = setup();
+    const [a, b, c] = [1, 2, 3].map(() => seedEntity(s.db, { name: "Lager", type: "object", status: "active" })) as [string, string, string];
+    expect(mergeBatch(s.db, [b, c].map((from) => ({ from, into: a, reason: "one store" })), s.person).ok).toBe(true);
+    const later = { ...s.person, now: new Date(NOW.getTime() + 60_000) };
+    expect(splitEntity(s.db, { from: b, reason: "two stores" }, later)).toMatchObject({ ok: true });
+    expect(splitEntity(s.db, { from: c, reason: "three stores" }, later)).toMatchObject({ ok: true });
+    const d = seedEntity(s.db, { name: "Lager", type: "object", status: "active" });
+    expect(mergeEntities(s.db, { from: d, into: a, reason: "one store" }, later).ok).toBe(true);
+    // a twin made after that merge did not stand beside it
+    const e = "acme-e0099";
+    insert(s.db, "entity", { seq: 99, id: e, scope: "acme", created_at: new Date(NOW.getTime() + 90_000).toISOString(), created_by: "agent" });
+    insert(s.db, "entity_version", { id: e, version: 1, type: "object", name: "Lager", aliases: "[]", parent_id: null, status: "unconfirmed", valid_from: "2026-11-01", valid_to: null, evidence: null, change: "create", channel: "mcp", changed_by: "person:1", changed_at: new Date(NOW.getTime() + 90_000).toISOString(), reason: "later twin" });
+    expect(splitEntity(s.db, { from: d, reason: "four stores" }, { ...s.person, now: new Date(NOW.getTime() + 120_000) })).toMatchObject({ ok: false, error: { code: "duplicate-candidate", current: `entity/${e}` } });
+  });
+
+  it("a person's not-one names 2 to 51 different entities of the file and is never changed", () => {
+    const s = setup();
+    expect(dismissCluster(s.db, [ANNA], s.person)).toMatchObject({ ok: false, error: { code: "dismissal-size" } });
+    expect(dismissCluster(s.db, [ANNA, ANNA], s.person)).toMatchObject({ ok: false, error: { code: "dismissal-size" } });
+    expect(dismissCluster(s.db, [ANNA, "acme-e0099"], s.person)).toMatchObject({ ok: false, error: { code: "not-found" } });
+    tombstone(s.db, `entity/${BERND}`);
+    expect(dismissCluster(s.db, [ANNA, BERND], s.person)).toMatchObject({ ok: false, error: { code: "redacted" } });
+    const done = dismissCluster(s.db, [ANNA_B, ANNA], s.person);
+    expect(done).toMatchObject({ ok: true, value: { id: "acme-d0001" } });
+    expect(s.db.prepare("SELECT members, decided_by FROM entity_merge_dismissal").get()).toEqual({ members: JSON.stringify([ANNA, ANNA_B]), decided_by: "person:7" });
+    expect(() => s.db.prepare("UPDATE entity_merge_dismissal SET members = '[]'").run()).toThrow(/append-only/);
+    expect(() => s.db.prepare("DELETE FROM entity_merge_dismissal").run()).toThrow(/append-only/);
+    expect(() => s.db.prepare(`INSERT INTO entity_merge_dismissal (seq, id, members, decided_by, decided_by_identity, decided_at) VALUES (2, 'acme-d0002', '["${ANNA}","beta-e0001"]', 'person:7', 'a@example.org', '2026-11-08T10:00:00Z')`).run()).toThrow(/dismissal-member-unknown/);
+    expect(() => s.db.prepare(`INSERT INTO entity_merge_dismissal (seq, id, members, decided_by, decided_by_identity, decided_at) VALUES (2, 'beta-d0002', '["${ANNA}","${BERND}"]', 'person:7', 'a@example.org', '2026-11-08T10:00:00Z')`).run()).toThrow(/dismissal-id-not-in-scope/);
   });
 
   it("refuses an entity with live children until they are gone, then a merged one", () => {

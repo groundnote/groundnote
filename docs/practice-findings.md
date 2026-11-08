@@ -271,6 +271,17 @@ commitments and questions. In a sample of 100 confirmed entries, 8 were wrong (8
 - Option: in `purpose: "message"`, drop semantic-only heads that stage c did not judge. On this data that
   would have dropped 4 irrelevant heads and 1 relevant one; n = 13 is thin.
 
+### Q13 resolved: merge proposals ([entity-merge.md](memory/entity-merge.md))
+
+- On a copy of the upper-bound data, `mergeCandidates` proposed 42 clusters in the three scopes (one person 28 times,
+  one 25 times, a company 7 times under two types). Merging every cluster as a person would (178 merges, none refused)
+  raised `page` with the same judgements from 13 full to 24 full and 3 partial of 96.
+- `page_recall` (full plus half the partial) went from 13.5 % to 26.6 %, weighted (× 0.92) from 12.5 % to 24.4 %: the
+  whole "including same-name duplicates" bound, so ≥ 0.20 holds. It relies on reading `details` through open merges,
+  which the target's page did not do before (§4).
+- Fact subjects now name the topic (D385); the share of facts with the speaker as subject (about 9 of 190) is measured
+  again after the next extraction run.
+
 ### Proposed targets (the operator decides)
 
 - `open_recall` ≥ 0.45, measured on commitments and questions only.

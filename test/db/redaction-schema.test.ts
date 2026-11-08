@@ -68,6 +68,7 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   proposal_key: ["source_id", "quote_sha256", "kind", "rule_id"],
   identity_ensure: ["source_id", "type", "name_key", "entity_id", "created_at"],
   relation_hold: ["link_id", "held_at", "clock_from", "settled_at", "outcome"],
+  entity_merge_dismissal: ["id", "members", "decided_by", "decided_by_identity", "decided_at"],
   knowledge_page: ["entity", "input_hash", "built_at", "body"],
   knowledge_page_ref: ["entity", "rule"],
   outbound_log: ["key", "connector", "system", "entry", "state", "external_ref", "updated_at"],

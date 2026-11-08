@@ -107,7 +107,7 @@ function seedStructure(db: Db): void {
   insert(db, "structure_release", { seq: 1, parent_id: "acme-e0001" });
 }
 
-/** Scope migration 0014 (package identity): one open and one ended identifier, a merge with its split, an ensure, an open and a settled hold. */
+/** Scope migration 0014 (package identity): one open and one ended identifier, a merge with its split, an ensure, an open and a settled hold; 0029: a dismissal. */
 function seedIdentity(db: Db): void {
   const identifier = { kind: "email", system: null, role_address: 0, origin: "deterministic", evidence: "source/jamie:m1", display_as_of: AT, valid_from: AT, created_by: "code" };
   insert(db, "entity_identifier", { ...identifier, seq: 1, id: "acme-i0001", entity_id: "acme-e0001", value: "anna@example.org", display_name: "Anna", valid_until: null, ended_by: null });
@@ -122,6 +122,8 @@ function seedIdentity(db: Db): void {
   insert(db, "identity_ensure", { source_id: "jamie:m1", type: "person", name_key: "anna", entity_id: "acme-e0001", created_at: AT });
   insert(db, "relation_hold", { link_id: "acme-l0002", held_at: AT, clock_from: AT, settled_at: null, outcome: null });
   insert(db, "relation_hold", { link_id: "acme-l0001", held_at: AT, clock_from: AT, settled_at: AT, outcome: "person" });
+  // scope migration 0029 (entity-merge, D381): a person's "not one"
+  insert(db, "entity_merge_dismissal", { ...decided, seq: 1, id: "acme-d0001", members: JSON.stringify(["acme-e0001", given]) });
 }
 
 function seedFeeders(db: Db): void {

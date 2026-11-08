@@ -197,6 +197,18 @@ describe("open items (docs/memory.md §9)", () => {
     expect(bernds.questions.items.map((q) => q.line.ref)).toEqual(["rule/acme-0004@1"]);
   });
 
+  it("counts a role held by a merged entity for the person it was merged into (docs/memory.md §4)", async () => {
+    const w = world();
+    w.entries.add(SCOPE, entry(line(1, "commitment", "2026-03-01T09:00:00Z"), commitment(w.anna, null, "none")), { state: "open" });
+    w.entries.add(SCOPE, entry(line(2, "question", "2026-03-01T09:00:00Z"), { asked_by: null, asked_of: `entity/${w.anna}`, state: "open", answered_by: null }), { state: "open" });
+    const before = OpenItems.parse(await w.service.open({ scope: SCOPE, person: w.bernd }));
+    expect([before.commitments.total, before.questions.total]).toEqual([0, 0]);
+    w.identity.merge({ from: `entity/${w.anna}`, into: `entity/${w.bernd}`, by: "person:1", at: "2026-11-01T10:00:00Z", reason: "same person", moved: { identifiers: [], links: [] } });
+    const after = OpenItems.parse(await w.service.open({ scope: SCOPE, person: w.bernd }));
+    expect(after.commitments.items.map((c) => c.line.ref)).toEqual(["rule/acme-0001@1"]);
+    expect(after.questions.items.map((q) => q.line.ref)).toEqual(["rule/acme-0002@1"]);
+  });
+
   it("gives a foreign task writer only confirmed, open commitments not handed off", async () => {
     const w = world();
     w.entries.add(SCOPE, entry(line(1, "commitment", "2026-03-01T09:00:00Z"), commitment(w.bernd, null, "none")), { state: "open" });

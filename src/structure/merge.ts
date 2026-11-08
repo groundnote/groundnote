@@ -19,7 +19,7 @@ import { checkNewPlace, insertApprovalVersion, stateOf, type StructureContext } 
  * backwards. Both are append-only and run in one transaction.
  */
 
-export type MergeErrorCode = "not-found" | "same-entity" | "type-mismatch" | "archived" | "redacted" | "has-children" | "not-merged" | "version-outdated" | "duplicate-candidate" | "reason-missing" | "link-conflict";
+export type MergeErrorCode = "not-found" | "same-entity" | "type-mismatch" | "archived" | "redacted" | "has-children" | "not-merged" | "version-outdated" | "duplicate-candidate" | "reason-missing" | "link-conflict" | "dismissal-size";
 
 export interface MergeError {
   status: 400 | 404 | 409;
@@ -31,7 +31,7 @@ export interface MergeError {
 const MERGE_ERRORS: Readonly<Record<MergeErrorCode, { status: MergeError["status"]; remedy: string }>> = {
   "not-found": { status: 404, remedy: "Reload the page; the entity or merge is not in this scope." },
   "same-entity": { status: 400, remedy: "Pick two different entities." },
-  "type-mismatch": { status: 409, remedy: "Only entities of one type can be one. Change the type of one first, or link them instead." },
+  "type-mismatch": { status: 409, remedy: "Entities of two types are one only when you choose to merge across types; a person and a non-person never. Choose it, or link them instead." },
   archived: { status: 409, remedy: "One of the two is archived or already merged. Merge into what stands for it now." },
   redacted: { status: 409, remedy: "One of the two was deleted for good; nothing can change it any more." },
   "has-children": { status: 409, remedy: "Move the children of the entity you give up first, then merge." },
@@ -40,6 +40,7 @@ const MERGE_ERRORS: Readonly<Record<MergeErrorCode, { status: MergeError["status
   "duplicate-candidate": { status: 409, remedy: "An entity of the same type and name now lives at the old place (see current). Rename or move one of them first." },
   "reason-missing": { status: 400, remedy: "Give a reason in one sentence." },
   "link-conflict": { status: 409, remedy: "Both hold the same link (see current) with a different decision. Decide that link first, then merge." },
+  "dismissal-size": { status: 400, remedy: "Name 2 to 51 different entities of one scope." },
 };
 
 export type MergeResult<T> = { ok: true; value: T } | { ok: false; error: MergeError };
@@ -53,6 +54,8 @@ export interface MergeRequest {
   from: string;
   into: string;
   reason: string;
+  /** A person chose to merge two types (D383): the target keeps its type; a person never merges with a non-person. */
+  acrossTypes?: boolean;
 }
 
 export interface Merged {
@@ -179,7 +182,8 @@ function checkPair(db: Db, request: MergeRequest): MergeResult<{ from: EntityRow
     if (tombstoneOf(db, entityRef(row.id)) !== undefined) return failure("redacted", entityRef(row.id));
     if (row.status === "archived") return failure("archived", entityRef(row.id));
   }
-  if (from.type !== into.type) return failure("type-mismatch");
+  const acrossAllowed = request.acrossTypes === true && (from.type === "person") === (into.type === "person");
+  if (from.type !== into.type && !acrossAllowed) return failure("type-mismatch");
   if (blockingDescendantCount(db, from.id) > 0) return failure("has-children", entityRef(from.id, from.version));
   const conflict = conflictingTwin(db, from.id, into.id);
   if (conflict !== undefined) return failure("link-conflict", linkRef(conflict));
@@ -356,7 +360,10 @@ export function splitEntity(db: Db, request: { from: string; reason: string }, c
     if (from.version !== at.from_version) return failure("version-outdated", entityRef(from.id, from.version));
     const before = db.prepare("SELECT * FROM entity_version WHERE id = ? AND version = ?").get(from.id, at.from_version - 1) as EntityRow | undefined;
     if (before === undefined) return failure("not-found");
-    const place = checkNewPlace(db, context, { ...from, name: before.name, type: before.type }, before.parent_id);
+    // A twin that existed when the merge was decided stood beside it then (D302, D386): the split restores that.
+    const existedAt = db.prepare("SELECT created_at <= ? FROM entity WHERE id = ?").pluck();
+    const stoodBeside = (id: string): boolean => existedAt.get(merge.decided_at, id) === 1;
+    const place = checkNewPlace(db, context, { ...from, name: before.name, type: before.type }, before.parent_id, stoodBeside);
     if (place !== null) return failure(place.code === "duplicate-candidate" ? "duplicate-candidate" : "archived", place.current);
 
     const record = toMergeRecord(merge);
@@ -379,6 +386,34 @@ export function splitEntity(db: Db, request: { from: string; reason: string }, c
     });
     const split = SplitRecord.parse({ merge: { from: record.from, into: record.into, at: record.at }, by: context.grantId, at: context.now.toISOString(), reason, moved_back: movedBack, undecided });
     return { ok: true, value: { split: id, record: split, refs: [entityRef(from.id, revived), record.into, ...written] } };
+  })();
+}
+
+const MAX_DISMISSED = 51;
+
+/**
+ * A person's "these are not one" (D381): the members are never offered as one again. Live or archived
+ * entities of this file; a redacted one is refused, as for a merge.
+ */
+export function dismissCluster(db: Db, members: readonly string[], context: StructureContext): MergeResult<{ id: string; refs: string[] }> {
+  return db.transaction((): MergeResult<{ id: string; refs: string[] }> => {
+    const ids = [...new Set(members)];
+    if (ids.length !== members.length || ids.length < 2 || ids.length > MAX_DISMISSED) return failure("dismissal-size");
+    for (const id of ids) {
+      if (loadEntity(db, id) === undefined) return failure("not-found");
+      if (tombstoneOf(db, entityRef(id)) !== undefined) return failure("redacted", entityRef(id));
+    }
+    const { seq } = db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM entity_merge_dismissal").get() as { seq: number };
+    const id = `${context.scope}-d${String(seq).padStart(4, "0")}`;
+    db.prepare("INSERT INTO entity_merge_dismissal (seq, id, members, decided_by, decided_by_identity, decided_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+      seq,
+      id,
+      JSON.stringify([...ids].sort()),
+      context.grantId,
+      context.identity,
+      context.now.toISOString(),
+    );
+    return { ok: true, value: { id, refs: ids.map((member) => entityRef(member)) } };
   })();
 }
 
