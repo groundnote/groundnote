@@ -7,8 +7,11 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFil
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
-/** Keys 1 to 6 in this order; `entscheidung-verlauf` and `falsch-extrahiert` came with the review mode (v2). */
-export const LABELS = ["dauerhaft", "einmalig-relevant", "einmalig-ohne-wert", "unklar", "entscheidung-verlauf", "falsch-extrahiert"] as const;
+/**
+ * Keys 1 to 7 in this order; `entscheidung-verlauf` and `falsch-extrahiert` came with the review mode (v2),
+ * `quelle-nicht-kopieren` on 2026-11-08: a statement a maintained source already holds is not copied.
+ */
+export const LABELS = ["dauerhaft", "einmalig-relevant", "einmalig-ohne-wert", "unklar", "entscheidung-verlauf", "falsch-extrahiert", "quelle-nicht-kopieren"] as const;
 export type Label = (typeof LABELS)[number];
 /** Where an `einmalig-relevant` arrangement belongs instead of a lasting rule. */
 export const TARGETS = ["commitment", "note", "event"] as const;
@@ -54,10 +57,21 @@ export type Suggestion = z.infer<typeof Suggestion>;
 /** Size of the blind control group of the review mode. */
 export const BLIND_SIZE = 50;
 
+/** A later prompt's suggestions, frozen in for the refs still open in pass 1 at that moment. */
+const SuggestionUpdate = z.strictObject({
+  at: z.iso.datetime(),
+  model: z.string().min(1),
+  prompt_id: z.string().min(1),
+  refs: z.array(z.string()),
+});
+export type SuggestionUpdate = z.infer<typeof SuggestionUpdate>;
+
 /**
  * The review mode (v2): pass 1 shows a suggestion for every ref but the blind control group. Refs labelled
  * before the review stay (`kept`) except `unklar`, which moves to `earlier` and is shown again; both stay out
- * of the anchor comparison, since they were not assigned at random.
+ * of the anchor comparison, since they were not assigned at random. `requeued` holds the `unklar` labels given
+ * in the review before key 7 existed: shown again at the end, each ref keeping its group. Its absence marks a
+ * file from before key 7.
  */
 const Review = z.strictObject({
   started_at: z.iso.datetime(),
@@ -67,6 +81,8 @@ const Review = z.strictObject({
   kept: z.array(z.string()),
   earlier: z.record(z.string(), Given),
   suggested: z.record(z.string(), Suggestion),
+  requeued: z.record(z.string(), Given).optional(),
+  updates: z.array(SuggestionUpdate).optional(),
 });
 export type Review = z.infer<typeof Review>;
 
@@ -193,7 +209,60 @@ export function startReview(
   const labels = Object.fromEntries(Object.entries(one.labels).filter(([ref]) => earlier[ref] === undefined));
   const order = [...one.order.filter((ref) => earlier[ref] === undefined), ...one.order.filter((ref) => earlier[ref] !== undefined)];
   file.passes["1"] = { order, labels };
-  file.review = { started_at: input.now.toISOString(), model: input.model, prompt_id: input.prompt_id, blind, kept, earlier, suggested: input.suggested };
+  file.review = { started_at: input.now.toISOString(), model: input.model, prompt_id: input.prompt_id, blind, kept, earlier, suggested: input.suggested, requeued: {} };
+}
+
+/**
+ * Once, on a review begun before key 7: the `unklar` labels of pass 1 are taken back and their refs move to the
+ * end of the order, to be seen again with the earlier label in view; each ref keeps its group. Returns the
+ * number of refs moved. A pass 1 closed by pass 2 is left alone.
+ */
+export function requeueUnclear(file: LabelFile): number {
+  const review = file.review;
+  const one = file.passes["1"];
+  if (review === undefined || one === undefined || review.requeued !== undefined || file.passes["2"] !== undefined) return 0;
+  const requeued = Object.fromEntries(Object.entries(one.labels).filter(([, g]) => g.label === "unklar"));
+  const moved = (ref: string) => requeued[ref] !== undefined;
+  file.passes["1"] = {
+    order: [...one.order.filter((ref) => !moved(ref)), ...one.order.filter(moved)],
+    labels: Object.fromEntries(Object.entries(one.labels).filter(([ref]) => !moved(ref))),
+    ...(Object.keys(requeued).length > 0 || one.completed_at === undefined ? {} : { completed_at: one.completed_at }),
+  };
+  review.requeued = requeued;
+  return Object.keys(requeued).length;
+}
+
+/** The prompt of the suggestions pass 1 shows for its open refs. */
+export function currentPromptId(review: Review): string {
+  return review.updates?.at(-1)?.prompt_id ?? review.prompt_id;
+}
+
+/** The refs of pass 1 without a label, in sample order. */
+export function openInPassOne(file: LabelFile): string[] {
+  const labels = file.passes["1"]?.labels ?? {};
+  return file.sample.filter((ref) => labels[ref] === undefined);
+}
+
+/**
+ * Freezes a later prompt's suggestions in for every ref still open in pass 1, the blind ones included (their
+ * comparison value); a labelled ref keeps the suggestion it was labelled with. Group, blind draw and order stay.
+ */
+export function updateSuggestions(
+  file: LabelFile,
+  input: { model: string; prompt_id: string; suggested: Record<string, Suggestion>; now: Date },
+): number {
+  const review = file.review;
+  if (review === undefined) throw new Error("review not started");
+  if (file.passes["2"] !== undefined) throw new Error("pass 2 has begun");
+  const open = openInPassOne(file);
+  const missing = open.filter((ref) => input.suggested[ref] === undefined);
+  if (missing.length > 0) throw new Error(`${String(missing.length)} open refs without a suggestion`);
+  for (const ref of open) {
+    const suggestion = input.suggested[ref];
+    if (suggestion !== undefined) review.suggested[ref] = suggestion;
+  }
+  review.updates = [...(review.updates ?? []), { at: input.now.toISOString(), model: input.model, prompt_id: input.prompt_id, refs: open }];
+  return open.length;
 }
 
 /** `unklar` carries one line why, whether typed or taken from a suggestion; a note given before counts. */
@@ -331,6 +400,8 @@ function share(k: number, n: number): Share {
 
 /** The two one-off classes whose loss counts: kept as a lasting rule they are lost (q17-one-off.md, Metrics). */
 export const LOSS_LABELS = ["einmalig-relevant", "entscheidung-verlauf"] as const satisfies readonly Label[];
+/** Classes whose share per group is compared: the loss classes, and `quelle-nicht-kopieren`, which stores nothing. */
+export const SHARE_LABELS = [...LOSS_LABELS, "quelle-nicht-kopieren"] as const satisfies readonly Label[];
 
 export interface ReviewSummary {
   /** Pass 1, per group: the person's label equals the suggestion (label, and target with `einmalig-relevant`). */
@@ -339,8 +410,11 @@ export interface ReviewSummary {
   anchor: { difference: number | null; newcombe: [number, number] | null };
   /** Of the reviewed labels, taken with Enter. */
   accepted: number;
-  /** Per loss class, how often it is labelled in each group (pass 1). Fewer when reviewed hints at loss by anchoring. */
-  class_share: Record<(typeof LOSS_LABELS)[number], { reviewed: Share; blind: Share }>;
+  /**
+   * Per loss class and for `quelle-nicht-kopieren`, how often it is labelled in each group (pass 1). Fewer loss
+   * labels, or more `quelle-nicht-kopieren`, when reviewed hints at loss by anchoring.
+   */
+  class_share: Record<(typeof SHARE_LABELS)[number], { reviewed: Share; blind: Share }>;
   /**
    * Per loss class, over the blind group's final labels: cases the suggestion puts elsewhere, so that accepting
    * it would lose them. Descriptive at n = 50, not a gate.
@@ -351,6 +425,10 @@ export interface ReviewSummary {
   /** Refs labelled before the review: kept, and `unklar` shown again. Both stay out of the comparison. */
   kept: number;
   redone: { of: number; labelled: number };
+  /** `unklar` of the review shown again after key 7 came; they stay in their group. */
+  requeued: { of: number; labelled: number };
+  /** Of the pass 1 labels, how many were given with the suggestion of a later prompt in view (or blind under it). */
+  updated_prompt: number;
 }
 
 function sameAs(given: Given, suggestion: Suggestion): boolean {
@@ -377,15 +455,19 @@ function reviewSummary(file: LabelFile, review: Review, finals: Map<string, Labe
   }
   const classShare = {} as ReviewSummary["class_share"];
   const miss = {} as ReviewSummary["suggestion_miss"];
-  for (const label of LOSS_LABELS) {
+  for (const label of SHARE_LABELS) {
     classShare[label] = {
       reviewed: share(reviewed.filter((r) => r.given.label === label).length, reviewed.length),
       blind: share(blind.filter((r) => r.given.label === label).length, blind.length),
     };
+  }
+  for (const label of LOSS_LABELS) {
     const truth = review.blind.filter((ref) => finals.get(ref) === label);
     miss[label] = share(truth.filter((ref) => review.suggested[ref]?.label !== label).length, truth.length);
   }
   const redone = Object.keys(review.earlier);
+  const requeued = Object.keys(review.requeued ?? {});
+  const updated = new Set((review.updates ?? []).flatMap((u) => u.refs));
   return {
     agreement: { reviewed: a, blind: b },
     anchor: { difference: a.rate === null || b.rate === null ? null : round3(a.rate - b.rate), newcombe: newcombe(a.k, a.n, b.k, b.n) },
@@ -395,6 +477,8 @@ function reviewSummary(file: LabelFile, review: Review, finals: Map<string, Labe
     confusion,
     kept: review.kept.length,
     redone: { of: redone.length, labelled: redone.filter((ref) => one[ref] !== undefined).length },
+    requeued: { of: requeued.length, labelled: requeued.filter((ref) => one[ref] !== undefined).length },
+    updated_prompt: Object.keys(one).filter((ref) => updated.has(ref)).length,
   };
 }
 
@@ -406,6 +490,8 @@ export interface Summary {
   /** Over the refs both passes label `einmalig-relevant`: how often they name the same target. */
   target_agreement: { compared: number; agree: number } | null;
   final: Record<Label, number> & { open: number };
+  /** Share of each label among the pass 1 labels given so far, with a Wilson interval. */
+  pass1_shares: Record<Label, Share> | null;
   /** Targets of the final `einmalig-relevant` labels, from the pass that decided them. */
   targets: Record<Target, number>;
   review: ReviewSummary | null;
@@ -460,14 +546,16 @@ export function summarize(file: LabelFile): Summary {
     if (target !== undefined) targets[target]++;
   }
   const review = file.review === undefined ? null : reviewSummary(file, file.review, finals);
-  return { sample: file.sample.length, passes, agreement, target_agreement, final, targets, review };
+  const firsts = Object.values(one);
+  const pass1_shares = firsts.length === 0 ? null : (Object.fromEntries(LABELS.map((l) => [l, share(firsts.filter((g) => g.label === l).length, firsts.length)])) as Record<Label, Share>);
+  return { sample: file.sample.length, passes, agreement, target_agreement, final, pass1_shares, targets, review };
 }
 
 export function labelPath(dir: string): string {
   return join(dir, "labels.json");
 }
 
-/** Version 1 is version 2 without a review and with four of the six labels: it reads as such, in memory only. */
+/** Version 1 is version 2 without a review and with four of the seven labels: it reads as such, in memory only. */
 function migrated(raw: unknown): unknown {
   if (raw !== null && typeof raw === "object" && (raw as { version?: unknown }).version === 1) return { ...raw, version: 2 };
   return raw;

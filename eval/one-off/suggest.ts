@@ -1,17 +1,20 @@
 /**
  * Q17 suggestions (docs/proposals/q17-one-off.md, "Review mode"): sorts every case of the label sample into
  * the scheme with the subscription runner (`claude -p`, the way of the practice tests) and writes the answers
- * next to the labels, outside the repository. Resumes: a case with a suggestion is not asked again.
+ * next to the labels, outside the repository. Resumes: a case with a suggestion is not asked again. Once the
+ * review mode has begun, only the cases still open in pass 1 are asked (the `unklar` ones to be shown again
+ * included); a changed prompt sets the earlier file aside as `suggestions.<prompt_id>.json`.
  *
  *   pnpm eval:one-off-suggest            all cases without a suggestion
  *   options: --scopes <dir>  --out <dir>  --model <id>  --parallel <n>  --limit <n>  --command <path>
  */
+import { existsSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { LIST_PRICES, listCostUsd } from "../../src/config/memory/prices.js";
 import { claudeCliModel } from "../../src/extraction/claude-cli.js";
-import { readLabelFile } from "./labels.js";
+import { openInPassOne, readLabelFile, requeueUnclear } from "./labels.js";
 import { readProposal } from "./proposals.js";
 import {
   ANSWER_SCHEMA,
@@ -20,6 +23,7 @@ import {
   SYSTEM_PROMPT,
   parseAnswer,
   readSuggestionFile,
+  suggestionPath,
   userPrompt,
   writeSuggestionFile,
   type SuggestionFile,
@@ -53,12 +57,29 @@ const parallel = Number(values.parallel);
 if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8) fail("--parallel ist 1 bis 8.");
 
 const labels = readLabelFile(out) ?? fail("Keine Labeldatei: erst `pnpm eval:one-off-label` starten.");
-const existing = readSuggestionFile(out);
-if (existing !== null && (existing.model !== values.model || existing.prompt_id !== PROMPT_ID || existing.seed !== labels.seed)) {
-  fail(`Vorschläge stammen von ${existing.model}/${existing.prompt_id}; ein anderes Modell oder ein geänderter Prompt braucht ein neues --out.`);
+const frozenModel = labels.review === undefined ? undefined : (labels.review.updates?.at(-1)?.model ?? labels.review.model);
+if (frozenModel !== undefined && frozenModel !== values.model) fail(`Eingefroren sind Vorschläge von ${frozenModel}; neue müssen vom selben Modell kommen.`);
+let existing = readSuggestionFile(out);
+if (existing !== null && existing.seed !== labels.seed) fail("Die Vorschläge gehören zu einer anderen Stichprobe; sie braucht ein neues --out.");
+if (existing !== null && existing.model !== values.model) fail(`Vorschläge stammen von ${existing.model}; ein anderes Modell braucht ein neues --out.`);
+if (existing !== null && existing.prompt_id !== PROMPT_ID) {
+  // The frozen copy in the label file stays; the file of the earlier prompt is kept beside, never overwritten.
+  const aside = join(out, `suggestions.${existing.prompt_id}.json`);
+  if (existsSync(aside)) fail(`${aside} gibt es schon; bitte von Hand prüfen.`);
+  renameSync(suggestionPath(out), aside);
+  process.stdout.write(`Vorschläge des Prompts ${existing.prompt_id} beiseitegelegt: ${aside}\n`);
+  existing = null;
 }
 const file: SuggestionFile = existing ?? { version: 1, model: values.model, prompt_id: PROMPT_ID, seed: labels.seed, suggestions: {}, runs: [] };
-const open = labels.sample.filter((ref) => file.suggestions[ref] === undefined);
+/** The cases the label tool will need: the whole sample before the review, afterwards those open in pass 1. */
+function wanted(): string[] {
+  if (labels.review === undefined) return labels.sample;
+  const copy = structuredClone(labels);
+  requeueUnclear(copy);
+  return openInPassOne(copy);
+}
+const target = wanted();
+const open = target.filter((ref) => file.suggestions[ref] === undefined);
 const limit = values.limit === undefined ? open.length : Number(values.limit);
 if (!Number.isInteger(limit) || limit < 1) fail("--limit ist eine ganze Zahl über 0.");
 const todo = open.slice(0, limit);
@@ -94,7 +115,7 @@ async function worker(): Promise<void> {
     const ref = todo[next++];
     if (ref === undefined) return;
     await ask(ref);
-    process.stdout.write(`\r${String(Object.keys(file.suggestions).length)}/${String(labels.sample.length)} · Fehlversuche ${String(run.failures)}`);
+    process.stdout.write(`\r${String(target.filter((r) => file.suggestions[r] !== undefined).length)}/${String(target.length)} · Fehlversuche ${String(run.failures)}`);
   }
 }
 
@@ -108,6 +129,6 @@ file.runs.push({
   wall_s: Math.round((finished.getTime() - started.getTime()) / 100) / 10,
 });
 writeSuggestionFile(out, file);
-const missing = labels.sample.filter((ref) => file.suggestions[ref] === undefined).length;
-process.stdout.write(`\n${JSON.stringify({ model: file.model, prompt_id: file.prompt_id, suggested: labels.sample.length - missing, missing, run: file.runs.at(-1) }, null, 1)}\n`);
+const missing = target.filter((ref) => file.suggestions[ref] === undefined).length;
+process.stdout.write(`\n${JSON.stringify({ model: file.model, prompt_id: file.prompt_id, wanted: target.length, suggested: target.length - missing, missing, run: file.runs.at(-1) }, null, 1)}\n`);
 if (missing > 0 && values.limit === undefined) process.exitCode = 1;

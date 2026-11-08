@@ -19,10 +19,15 @@ Defaults: scopes `~/.groundnote-praxis/r3/data/scopes`, labels and suggestions i
 
 Pass 1 is the review mode. Its first start needs a suggestion for every case; it freezes them into the label
 file, draws a blind control group of 50 (shown with "kein Vorschlag", mixed in) and keeps a copy of a version 1
-file as `labels.v1.json`. Labels given before stay; `unklar` ones come again at the end with the earlier label.
+file as `labels.v1.json`. Labels given before stay; `unklar` ones come again at the end with the earlier label. Key 7 came later
+(2026-11-08): on the next start the `unklar` labels of pass 1 come again once at the end, each in its group; a
+changed prompt needs `pnpm eval:one-off-suggest` first, which asks only the cases still open in pass 1 and sets
+the earlier file aside as `suggestions.<prompt_id>.json`; the label tool then freezes the new suggestions for
+those cases. Labelled cases keep theirs.
 Pass 2 labels the 50 blind cases again, a full day after pass 1; pass 3 takes their disagreements. A pass closes
 once the next has started.
 
 Keys: Enter takes the suggestion (pass 1), `1` dauerhaft, `2` einmalig-relevant (then `c` commitment, `o` note,
 `e` event), `3` einmalig-ohne-wert, `4` unklar (asks one line why), `5` entscheidung-verlauf, `6` falsch-extrahiert,
+`7` quelle-nicht-kopieren (a maintained source such as Notion or the code holds it already),
 `←`/`b` back, `n` note, `q` quit. A pass resumes where it stopped. Nothing of the detector is shown.

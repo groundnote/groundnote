@@ -2,7 +2,8 @@
  * Q17 label tool (docs/proposals/q17-one-off.md, measurement): one person labels the rule and note
  * proposals of a practice run blind to every detector output, by keyboard; `einmalig-relevant` also asks where
  * it belongs. Pass 1 is the review mode: a suggestion of `pnpm eval:one-off-suggest` per case, Enter takes it,
- * a digit changes it; a fixed blind control group of 50 is mixed in without one. Pass 2 labels the blind group
+ * a digit changes it; a fixed blind control group of 50 is mixed in without one. A changed prompt brings new
+ * suggestions for the refs still open in pass 1 only. Pass 2 labels the blind group
  * again a day later, pass 3 decides its disagreements. Mac only, local only: it reads the scope files
  * read-only and writes its labels outside the repository after every key.
  *
@@ -20,16 +21,20 @@ import {
   acceptSuggestion,
   afterLabel,
   blockedReason,
+  currentPromptId,
   drawSample,
   keepVersion1,
   needsNote,
+  openInPassOne,
   orderOf,
   readLabelFile,
   refAt,
+  requeueUnclear,
   resumeAt,
   shownSuggestion,
   startReview,
   summarize,
+  updateSuggestions,
   writeLabelFile,
   type Label,
   type LabelFile,
@@ -38,7 +43,7 @@ import {
   type Target,
 } from "./labels.js";
 import { readFrame, readProposal, shownContext, type ProposalView } from "./proposals.js";
-import { readSuggestionFile } from "./suggestions.js";
+import { PROMPT_ID, readSuggestionFile, type SuggestionFile } from "./suggestions.js";
 
 const PRAXIS = join(homedir(), ".groundnote-praxis");
 const REPO = resolve(import.meta.dirname, "../..");
@@ -50,6 +55,7 @@ const KEYS: Readonly<Record<string, Label>> = {
   "4": "unklar",
   "5": "entscheidung-verlauf",
   "6": "falsch-extrahiert",
+  "7": "quelle-nicht-kopieren",
 };
 const TARGET_KEYS: Readonly<Record<string, Target>> = { c: "commitment", o: "note", e: "event" };
 const ZONE = "Europe/Berlin";
@@ -97,19 +103,41 @@ function start(out: string): LabelFile {
   return file;
 }
 
-/** Pass 1 runs as the review mode: it freezes the complete suggestions into the label file once. */
-function ensureReview(out: string, file: LabelFile): void {
-  if (file.review !== undefined) return;
+/** The suggestion file of the current prompt, covering `refs`; anything else stops the tool. */
+function currentSuggestions(out: string, file: LabelFile, refs: readonly string[]): SuggestionFile {
   const suggestions = readSuggestionFile(out);
   if (suggestions === null) fail("Keine Vorschläge: erst `pnpm eval:one-off-suggest` laufen lassen.");
   if (suggestions.seed !== file.seed) fail("Die Vorschläge gehören zu einer anderen Stichprobe.");
-  const missing = file.sample.filter((ref) => suggestions.suggestions[ref] === undefined).length;
+  if (suggestions.prompt_id !== PROMPT_ID) fail(`Die Vorschläge stammen von Prompt ${suggestions.prompt_id}, gültig ist ${PROMPT_ID}: erst \`pnpm eval:one-off-suggest\` laufen lassen.`);
+  const missing = refs.filter((ref) => suggestions.suggestions[ref] === undefined).length;
   if (missing > 0) fail(`${String(missing)} Fälle ohne Vorschlag: \`pnpm eval:one-off-suggest\` erneut starten.`);
-  const suggested = Object.fromEntries(file.sample.map((ref) => {
+  return suggestions;
+}
+
+function suggestedFor(suggestions: SuggestionFile, refs: readonly string[]): Record<string, { label: Label; target?: Target; reason: string }> {
+  return Object.fromEntries(refs.map((ref) => {
     const { label, target, reason } = suggestions.suggestions[ref] ?? fail("Vorschlag fehlt.");
     return [ref, { label, ...(target === undefined ? {} : { target }), reason }];
   }));
-  startReview(file, { model: suggestions.model, prompt_id: suggestions.prompt_id, suggested, hits: new Set(readFrame(values.scopes).hits), now: new Date() });
+}
+
+/**
+ * Pass 1 runs as the review mode: it freezes the complete suggestions into the label file once. A changed prompt
+ * freezes new suggestions for the open refs, from the same model as before.
+ */
+function ensureReview(out: string, file: LabelFile): void {
+  if (file.review === undefined) {
+    const suggestions = currentSuggestions(out, file, file.sample);
+    startReview(file, { model: suggestions.model, prompt_id: suggestions.prompt_id, suggested: suggestedFor(suggestions, file.sample), hits: new Set(readFrame(values.scopes).hits), now: new Date() });
+    return;
+  }
+  if (currentPromptId(file.review) === PROMPT_ID) return;
+  const open = openInPassOne(file);
+  const suggestions = currentSuggestions(out, file, open);
+  const model = file.review.updates?.at(-1)?.model ?? file.review.model;
+  if (suggestions.model !== model) fail(`Die Vorschläge stammen von ${suggestions.model}, eingefroren ist ${model}: der Vergleich braucht dasselbe Modell.`);
+  updateSuggestions(file, { model: suggestions.model, prompt_id: suggestions.prompt_id, suggested: suggestedFor(suggestions, open), now: new Date() });
+  process.stdout.write(`Neue Vorschläge (Prompt ${PROMPT_ID}) für ${String(open.length)} offene Fälle übernommen.\n`);
 }
 
 function nextPass(file: LabelFile): Pass | null {
@@ -164,12 +192,13 @@ function render(file: LabelFile, pass: Pass, state: PassState, at: number, note:
   if (pass === 1) {
     const suggestion = shownSuggestion(file, pass, ref);
     out.push(suggestion === null ? `${bold("VORSCHLAG")} ${dim("keiner, bitte selbst einordnen")}` : `${bold("VORSCHLAG")} ${suggestion.label}${suggestion.target === undefined ? "" : ` → ${suggestion.target}`}   ${dim(suggestion.reason)}`);
-    const earlier = file.review?.earlier[ref];
-    if (earlier !== undefined) out.push(`${dim("früher")} ${earlier.label}${earlier.note === undefined ? "" : ` · ${earlier.note}`}`);
+    for (const earlier of [file.review?.earlier[ref], file.review?.requeued?.[ref]]) {
+      if (earlier !== undefined) out.push(`${dim("früher")} ${earlier.label}${earlier.note === undefined ? "" : ` · ${earlier.note}`}`);
+    }
   }
   if (given !== undefined) out.push(`${dim("bisher")} ${given.label}${given.target === undefined ? "" : ` → ${given.target}`}${given.note === undefined ? "" : ` · ${given.note}`}`);
   if (note !== undefined) out.push(`${dim("Notiz")} ${note}`);
-  out.push(dim(`${shownSuggestion(file, pass, ref) === null ? "" : "Enter passt · "}1 dauerhaft · 2 einmalig-relevant · 3 einmalig-ohne-wert · 4 unklar · 5 entscheidung-verlauf · 6 falsch-extrahiert · ← / b zurück · n Notiz · q Ende`));
+  out.push(dim(`${shownSuggestion(file, pass, ref) === null ? "" : "Enter passt · "}1 dauerhaft · 2 einmalig-relevant · 3 einmalig-ohne-wert · 4 unklar · 5 entscheidung-verlauf · 6 falsch-extrahiert · 7 quelle-nicht-kopieren · ← / b zurück · n Notiz · q Ende`));
   process.stdout.write(`${out.join("\n")}\n`);
 }
 
@@ -195,6 +224,12 @@ function advance(out: string, file: LabelFile, state: PassState, at: number): nu
 }
 
 async function label(out: string, file: LabelFile): Promise<void> {
+  // Before choosing the pass: a pass 1 that was complete reopens for its requeued refs.
+  const requeued = requeueUnclear(file);
+  if (requeued > 0) {
+    writeLabelFile(out, file);
+    process.stdout.write(`${String(requeued)} unklar-Fälle kommen am Ende von Durchgang 1 erneut.\n`);
+  }
   const requested = values.pass === undefined ? nextPass(file) : (Number(values.pass) as Pass);
   if (requested === null) { process.stdout.write("Alle Durchgänge abgeschlossen.\n"); return; }
   if (!PASSES.includes(requested)) fail("--pass ist 1, 2 oder 3.");
