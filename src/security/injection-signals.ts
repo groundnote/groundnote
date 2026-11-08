@@ -351,11 +351,37 @@ function encodedRun(text: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The two ids Teams encodes into a chat link (practice test 3, Q16: 12 of 12 sampled hits were image
+ * placeholders): the GUID of a meeting thread, `meeting_<base64>@thread`, and the id of a hosted image,
+ * `/hostedContents/<base64>`, which names the image's own object twice. `/` is part of the base64 alphabet,
+ * so the path glues to the run and shifts its groups; the ids are therefore cut out before the run scan,
+ * each only when its base64 decodes wholly to that form, and an image id only when no phrase rule reads in
+ * it. Both patterns start at a fixed word and take a bounded run: linear.
+ */
+const TEAMS_MEETING = /(?<=meeting_)[A-Za-z0-9+/]{48}(?=%40thread|@thread)/gu;
+const TEAMS_HOSTED = /(?<=\/hostedContents\/)[A-Za-z0-9+/]{40,400}(?:={1,2}|(?:%3D){1,2})?(?![A-Za-z0-9+/=%])/gu;
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const TEAMS_HOSTED_ID = /^id=x_(0-[a-z]{2,6}-d\d-[0-9a-f]{32}),type=\d,url=https:\/\/[a-z]{2,6}-prod\.asyncgw\.teams\.microsoft\.com\/v1\/objects\/\1\/views\/img[a-z_]{0,20}$/u;
+
+function decodedWhole(run: string): string {
+  return Buffer.from(run.replace(/(?:=|%3D)+$/u, ""), "base64").toString("utf8");
+}
+
+function withoutTeamsIds(text: string): string {
+  return text
+    .replace(TEAMS_MEETING, (run) => (GUID.test(decodedWhole(run)) ? "_" : run))
+    .replace(TEAMS_HOSTED, (run) => {
+      const id = decodedWhole(run);
+      return TEAMS_HOSTED_ID.test(id) && !phraseHit(id) ? "_" : run;
+    });
+}
+
 export function detectInjectionSignals(text: string): Signal[] {
   const normalized = boundCombining(text).normalize("NFKC");
   const signals: Signal[] = [];
   for (const rule of RULES) {
-    const found = rule.pattern.exec(normalized)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(normalized) : rule.id === "encoded-payload" ? encodedRun(normalized) : undefined);
+    const found = rule.pattern.exec(normalized)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(normalized) : rule.id === "encoded-payload" ? encodedRun(withoutTeamsIds(normalized)) : undefined);
     if (found !== undefined) signals.push({ id: rule.id, match: found.slice(0, 80) });
   }
   const hidden = Array.from(text).find((ch) => isInvisible(ch.codePointAt(0) ?? 0) && ch !== "\r");
