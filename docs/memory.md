@@ -211,8 +211,15 @@ service itself can reach a foreign system; the API runner's key has its own pref
 
 **Ingest (Notion).**
 - Every page and every data source row under the roots becomes a source `notion:<page-id>` with versions (F4 in
-  `docs/feeders.md`). Segments are blocks; a row adds one segment per property. The roots may cover a whole workspace, and all
-  one connector reads lands in its one scope.
+  `docs/feeders.md`). Segments are blocks; a row adds one segment per property. All one connector reads lands in its one scope.
+- **Scope binding (D391).** Groundnote ships no Notion integration. Each operator creates, in their own workspace, one
+  internal connection per scope and shares with it only that scope's roots. A token (`token_env`), a webhook secret and a root
+  belong to exactly one connector: the config check refuses a token or webhook secret named twice where a Notion connector is
+  involved (`connector-token-shared`, `connector-webhook-secret-shared`), a root named by two connectors in any spelling
+  (`connector-root-shared`) or twice in one (`connector-root-duplicate`), and `workspace` beside other roots
+  (`connector-workspace-not-alone`); the start refuses two variables holding the same token value. So `workspace` takes
+  everything that one connection was shared with, and no other connector reads with it. Nested roots (a page under a shared
+  page of another connector) cannot be seen in the config and stay with D323 at run time.
 - A new version exists only when `fulltext_sha256` changed. `source-refresh` then checks the quotes of the source's entries
   (F7, F8): a quote that is gone sends the entry back to `proposed`.
 - `changes()` over `last_edited_time` per root is the truth; webhooks only speed it up, because Notion delivers at most once,
@@ -242,8 +249,9 @@ over that system's MCP with its own rights, never the server. A scope has at mos
   a lost webhook is caught by the reconciliation; an architecture test finds no database access in `src/connectors/**` and no
   writing HTTP call for `ingest` and `link`; a handoff whose answer was lost creates no second task on retry; a scope with a
   Notion connector and one without run in the same instance.
-- **Price.** Every Notion version costs an extractor run, reconciliation uses up requests (180 a minute, 600 on Business and
-  Enterprise, data source queries about 3 a second), a webhook needs a public path with its own check (`X-Notion-Signature`,
+- **Price.** Every Notion version costs an extractor run, reconciliation uses up requests (180 a minute per connection, 600 on
+  Business and Enterprise, data source queries about 3 a second, plus a limit "shared across all of the workspace's
+  connections"), a webhook needs a public path with its own check (`X-Notion-Signature`,
   HMAC-SHA256 over the body), and an agent without access to the foreign system sees only what was said.
 
 ## 8. New feeders: Gmail, Proton, Notion, ClickUp
@@ -337,7 +345,7 @@ Below a target, in code and with no switch to turn it off:
 
 | System | Right, as few as possible | Limit |
 |---|---|---|
-| Notion | internal connection, "read content" only; user data with address only for identity matching | only the shared roots |
+| Notion | one internal connection per scope, created by the operator in their own workspace, "read content" only; user data with address only for identity matching | only the shared roots |
 | ClickUp | token with a list lock: check name, space and list before every write | a personal token sees the whole workspace |
 | Gmail | `gmail.readonly` | one feeder per mailbox |
 | Proton | Bridge local only, `EXAMINE` and `BODY.PEEK` | one machine |

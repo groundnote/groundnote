@@ -23,6 +23,7 @@ export type StartupRefusal =
   | "feeder-secret-invalid"
   | "feeder-secret-ambiguous"
   | "connector-secret-missing"
+  | "connector-token-shared"
   | "connector-secret-too-short"
   | "extraction-secret-missing"
   | "feeder-secret-reused";

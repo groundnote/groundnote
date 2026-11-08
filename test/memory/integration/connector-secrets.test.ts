@@ -31,6 +31,36 @@ describe("connector secrets at start (instead of a silent 404 at the event route
   });
 });
 
+describe("one Notion token per connector at start (D391)", () => {
+  const ONE = "GROUNDNOTE_CONNECTOR_NOTION_ONE";
+  const TWO = "GROUNDNOTE_CONNECTOR_NOTION_TWO";
+  const notion = parseConfig({
+    ...validConfig(),
+    connectors: [
+      { id: "notion-one", kind: "ingest", system: "notion", scope: "acme", roots: ["page:0123456789abcdef"], token_env: ONE },
+      { id: "notion-two", kind: "ingest", system: "notion", scope: "acme", roots: ["page:fedcba9876543210"], token_env: TWO },
+    ],
+  });
+
+  it("refuses the same token value under two variables, naming both variables and never the value", () => {
+    const token = "ntn_same-token-value";
+    let message = "";
+    try {
+      checkConnectorSecrets(notion, { [ONE]: token, [TWO]: token });
+    } catch (error) {
+      expect(error).toMatchObject({ reason: "connector-token-shared" });
+      message = (error as Error).message;
+    }
+    expect(message).toContain(ONE);
+    expect(message).toContain(TWO);
+    expect(message).not.toContain(token);
+  });
+
+  it("starts with two different tokens", () => {
+    expect(() => { checkConnectorSecrets(notion, { [ONE]: "ntn_one", [TWO]: "ntn_two" }); }).not.toThrow();
+  });
+});
+
 describe("the key of the internal extraction runner at start (review M2)", () => {
   const KEY = "GROUNDNOTE_EXTRACTION_KEY";
   const internal = parseConfig({ ...validConfig(), memory: { extraction: { enabled: true, runner: "internal", model: "claude-test", api_key_env: KEY, price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } } } });

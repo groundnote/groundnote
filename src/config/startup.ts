@@ -232,9 +232,16 @@ export function startupWarnings(config: Config): StartupWarning[] {
  */
 export function checkConnectorSecrets(config: Pick<Config, "connectors">, raw: RawEnv): void {
   const value = (name: string): string => raw[name] ?? "";
+  /** Token value → the variable of the ingest connector holding it (D391); the value itself is never named. */
+  const ingestTokens = new Map<string, string>();
   for (const connector of config.connectors) {
     if ("token_env" in connector && value(connector.token_env) === "") {
       throw new StartupError("connector-secret-missing", `${connector.token_env} is required by connector ${connector.id}`);
+    }
+    if (connector.kind === "ingest") {
+      const holder = ingestTokens.get(value(connector.token_env));
+      if (holder !== undefined) throw new StartupError("connector-token-shared", `${holder} and ${connector.token_env} hold the same token`);
+      ingestTokens.set(value(connector.token_env), connector.token_env);
     }
     if (connector.kind !== "handoff" || connector.webhook_secret_env === undefined) continue;
     const secret = value(connector.webhook_secret_env);

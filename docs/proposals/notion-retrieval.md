@@ -260,6 +260,13 @@ passages stay out of stage c.
 
 ## 9. Open decisions
 
+Decided on 2026-11-08 (route C is being built in the order of section 8): O1 stop extraction from Notion now; O2 one
+internal connection per scope, roots per operator config (D391); O3 the Developer Terms cover integrations "for use by third
+parties", so every operator creates their own internal connection in their own workspace; O4 quote an unchecked passage,
+marked unchecked with `edited_at` and link; O5 the server may read Notion while answering, with the scope's token; O6 passages
+may go to JEV like any source of the scope; O7 the breaking changes are accepted before the release, with a migration note in
+the CHANGELOG.
+
 - **O1** Stop extraction from Notion now, or after step 3 as ordered? Stopping now loses nothing in a default
   search (Notion entries are all proposals and hidden there); it loses the 6 hits found with
   `include_proposals`, and pages added as roots later get no entries until step 3. Keeping it keeps the
