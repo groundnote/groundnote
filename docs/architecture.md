@@ -350,6 +350,7 @@ CREATE TABLE source_segment (              -- jamie transcript segments as recei
   source_id TEXT NOT NULL REFERENCES source(id), n INTEGER NOT NULL CHECK (n >= 1),
   start_s INTEGER NOT NULL CHECK (start_s >= 0), speaker TEXT,
   text TEXT NOT NULL CHECK (length(text) > 0),
+  -- scope 0031 (D402): heading_path TEXT, a JSON array of 1 to 10 texts, Notion only, else NULL
   PRIMARY KEY (source_id, n)) WITHOUT ROWID;
 
 CREATE TABLE source_attachment (
@@ -596,7 +597,7 @@ is **never read back** by the service.
 | `INDEX.md` | Section "Rules" (id, kind, status, statement cut at 80 characters, last change) and its own section "Rejected" |
 | `<id>.md` | Frontmatter of the current version as JSON-valued YAML (UTC instants): `id, version, kind, status, valid_from, valid_until, supersedes, superseded_by, said_at, speaker, relations, keywords, source {kind, id, timestamp, link}, confirmed_by, confirmed_at, last_reviewed, changed_by, changed_at`; body `## Statement`, `## Quote` (foreign text as block quotes, so it cannot open a heading), `## History` (every version with status, reason and grant; every decision with grant and email), times in `config.zone` with zone abbreviation (`2026-03-14 17:02 CET`) |
 | `history.jsonl` | Every row of every **allowlisted** table (`EXPORTED_TABLES`: `meta`, `rule`, `source`, `source_segment`, `source_attachment`, `rule_version`, `decision`, `entity`, `entity_version`, `link`, `review`, and the tombstones `redaction`, `redaction_seal`; redacted values appear as stored), one `{"table", "row"}` per line, tables in creation order, rows by rowid (`WITHOUT ROWID`: by primary key). Deliberately left out (`NOT_EXPORTED_TABLES`): `search_log`, `feedback`, and the derived `entity_closure`, `lex_meta`, `lex_doc`; FTS tables are never listed. A test fails when a migration adds a table that is in neither list |
-| `manifest.json` | `format: "groundnote-export/1"`, scope, `exported_at`, zone, `schema_version`, row count per exported table, `{name, bytes, sha256}` per file |
+| `manifest.json` | `format: "groundnote-export/2"` (`/2` since segments carry `heading_path`, D402), scope, `exported_at`, zone, `schema_version`, row count per exported table, `{name, bytes, sha256}` per file |
 
 The export contains rejected rules and the e-mail of every deciding person: it is the complete
 artifact of the scope. It is therefore served only on the **approval channel to persons with
@@ -719,7 +720,8 @@ const AttachmentIn = z.object({
 }).strict().refine(a => (a.text === null) === (a.text_origin === null));   // stored as 'none' when null
 
 const Segment = z.object({ start_s: z.number().int().nonnegative(),
-  speaker: z.string().min(1).max(200).nullable(), text: z.string().min(1).max(10_000) }).strict();
+  speaker: z.string().min(1).max(200).nullable(), text: z.string().min(1).max(10_000),
+  heading_path: z.array(z.string().min(1).max(500)).min(1).max(10).optional() }).strict();   // Notion only (D402)
 
 const SourceRequest = z.object({
   scope: ScopeName,

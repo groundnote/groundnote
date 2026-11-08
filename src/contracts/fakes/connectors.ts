@@ -7,6 +7,8 @@ export interface FakePage {
   title: string;
   edited_at: string;
   text: readonly string[];
+  /** The heading path of each text, by position; absent or empty for none. */
+  headings?: readonly (readonly string[])[];
 }
 
 const SIGNATURE_HEADER = "x-fake-signature";
@@ -25,6 +27,11 @@ export class FakeIngestConnector implements IngestConnector {
     this.log.push({ ref: page.ref, edited_at: page.edited_at, next_cursor: String(this.log.length + 1) });
   }
 
+  /** Changes what a page holds without a change in `changes`: what a reader of an older form did not keep. */
+  restate(page: FakePage): void {
+    this.pages.set(page.ref, page);
+  }
+
   remove(ref: string, edited_at: string): void {
     this.pages.delete(ref);
     this.log.push({ ref, edited_at, next_cursor: String(this.log.length + 1) });
@@ -38,14 +45,15 @@ export class FakeIngestConnector implements IngestConnector {
   fetch(ref: string): Promise<ForeignDocument | GoneDocument> {
     const page = this.pages.get(ref);
     if (page === undefined) return Promise.resolve({ gone: true });
-    const fulltext = page.text.join("\n");
+    const headings = page.text.map((_, i) => [...(page.headings?.[i] ?? [])]);
+    const fulltext = headings.some((h) => h.length > 0) ? `${page.text.join("\n")}\n${JSON.stringify(headings)}` : page.text.join("\n");
     return Promise.resolve({
       id: `${this.system}:${ref}`,
       title: page.title,
       edited_at: page.edited_at,
       link: `https://example.org/${this.system}/${ref}`,
       authors: [],
-      segments: page.text.map((text, i) => ({ n: i + 1, anchor: `block-${String(i + 1)}`, heading_path: [], text })),
+      segments: page.text.map((text, i) => ({ n: i + 1, anchor: `block-${String(i + 1)}`, heading_path: headings[i] ?? [], text })),
       attachments: [],
       fulltext_sha256: createHash("sha256").update(fulltext).digest("hex"),
     });

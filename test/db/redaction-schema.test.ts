@@ -208,14 +208,14 @@ describe("P6 classification of the scope file", () => {
       }
     }
     expect(Object.fromEntries(rules)).toEqual({
-      "source.sender": "NULLIFY", "source.link": "NULLIFY", "source_segment.speaker": "NULLIFY", "source_attachment.external": "NULLIFY",
+      "source.sender": "NULLIFY", "source.link": "NULLIFY", "source_segment.speaker": "NULLIFY", "source_segment.heading_path": "NULLIFY", "source_attachment.external": "NULLIFY",
       "rule_version.speaker": "NULLIFY", "rule_version.source_link": "NULLIFY", "rule_version.details": "NULLIFY", "rule_version.reading": "NULLIFY", "entity_version.evidence": "NULLIFY", "link.evidence": "NULLIFY",
       "source.title": "MARK", "source.excerpt": "MARK", "source_segment.text": "MARK", "source_attachment.filename": "MARK", "source_attachment.text": "MARK",
       "rule_version.statement": "MARK", "rule_version.quote": "MARK", "rule_version.reason": "MARK", "decision.reason": "MARK",
       "entity_identifier.value": "NULLIFY", "entity_identifier.evidence": "NULLIFY", "entity_identifier.display_name": "NULLIFY",
       "entity_merge.reason": "MARK", "entity_split.reason": "MARK",
       "entity_version.name": "MARK", "entity_version.reason": "MARK", "link.reason": "MARK", "review.reason": "MARK", "move_request.reason": "MARK", "move_request.decision_reason": "MARK",
-      "source_version.sender": "NULLIFY", "source_version.link": "NULLIFY", "source_version_segment.speaker": "NULLIFY", "source_version_attachment.external": "NULLIFY", "source_participant.address": "NULLIFY",
+      "source_version.sender": "NULLIFY", "source_version.link": "NULLIFY", "source_version_segment.speaker": "NULLIFY", "source_version_segment.heading_path": "NULLIFY", "source_version_attachment.external": "NULLIFY", "source_participant.address": "NULLIFY",
       "source_version.title": "MARK", "source_version.excerpt": "MARK", "source_version_segment.text": "MARK", "source_version_attachment.filename": "MARK", "source_version_attachment.text": "MARK", "source_participant.name": "MARK", "source_lane.request_json": "MARK",
       "source_version.fulltext_sha256": "EMPTY", "source_lane.fulltext_sha256": "EMPTY",
       "rule_version.relations": "EMPTY_ARRAY", "rule_version.keywords": "EMPTY_ARRAY", "entity_version.aliases": "EMPTY_ARRAY",

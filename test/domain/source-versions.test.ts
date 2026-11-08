@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { tombstone } from "../support/redaction.js";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/connection.js";
-import { readOwnSource, readSourceVersion } from "../../src/domain/source-read.js";
+import { changesBetween, readOwnSource, readSourceVersion, type SourceIdentity } from "../../src/domain/source-read.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
 import { storeSource } from "../../src/domain/sources.js";
 import { buildExport } from "../../src/export/export.js";
@@ -269,5 +270,81 @@ describe("a lone surrogate in a request", () => {
     ok(storeSource(db, request, A));
     expect(ok(storeSource(db, request, A)).stored).toEqual({ created: false, id: MAIL, version: 1 });
     expect(db.prepare("SELECT title FROM source").get()).toEqual({ title: "Titel � Ende" });
+  });
+});
+
+describe("the heading path of a Notion segment (D402)", () => {
+  const NOTION = "notion:0f1e2d3c-4b5a-4968-8776-655443322110";
+  const notion = (paths: (string[] | undefined)[]): SourceRequest =>
+    SourceRequest.parse({
+      scope: "acme",
+      source: { kind: "notion", id: NOTION, title: "Lieferanten", occurred_at: "2026-11-02T08:00:00.000Z", sender: null, link: null },
+      segments: ["Lieferanten", "Lieferzeit vorher abfragen."].map((text, i) => ({ start_s: 0, speaker: null, text, ...(paths[i] === undefined ? {} : { heading_path: paths[i] }) })),
+      attachments: [],
+    });
+
+  it("keeps the hash of a source without headings: the key is left out, not written as null", () => {
+    ok(storeSource(db, jamie(), A));
+    const stored = db.prepare("SELECT fulltext_sha256 FROM source WHERE id = ?").get(JAMIE) as { fulltext_sha256: string };
+    const segments = jamie().segments ?? [];
+    const before = createHash("sha256").update(JSON.stringify(segments.map((s) => ({ start_s: s.start_s, speaker: s.speaker, text: s.text }))), "utf8").digest("hex");
+    expect(stored.fulltext_sha256).toBe(before);
+  });
+
+  it("a path that alone moves makes a version `headings`; renaming the heading's own text is `text` too", () => {
+    ok(storeSource(db, notion([undefined, ["Lieferanten"]]), A));
+    expect(ok(storeSource(db, notion([undefined, ["Lieferanten"]]), A)).stored.created).toBe(false);
+    expect(ok(storeSource(db, notion([undefined, ["Einkauf"]]), A)).newVersion).toEqual(["headings"]);
+    const read = readOwnSource(db, { scope: "acme", id: NOTION, feeder: A.feeder, include: INCLUDE, version: null });
+    expect(read.kind === "found" ? read.source.segments : null).toEqual([
+      { start_s: 0, speaker: null, text: "Lieferanten" },
+      { start_s: 0, speaker: null, text: "Lieferzeit vorher abfragen.", heading_path: ["Einkauf"] },
+    ]);
+  });
+
+  it("is refused on every kind but notion, and as an empty or too long list", () => {
+    expect(SourceRequest.safeParse(jamieRequest({ segments: [{ start_s: 0, speaker: null, text: "x", heading_path: ["H"] }] })).success).toBe(false);
+    expect(() => notion([[], undefined])).toThrow();
+    expect(() => notion([Array.from({ length: 11 }, (_, i) => `H${String(i)}`), undefined])).toThrow();
+  });
+
+  it("the table refuses what the schema would: an empty text, a number, an empty array", () => {
+    ok(storeSource(db, notion([undefined, ["Lieferanten"]]), A));
+    for (const bad of ['[""]', "[1]", "[]", '"Lieferanten"']) {
+      expect(() => db.prepare("INSERT INTO source_segment (source_id, n, start_s, speaker, text, heading_path) VALUES (?, 3, 0, NULL, 'x', ?)").run(NOTION, bad), bad).toThrow();
+    }
+  });
+
+  it("a tombstone clears it, and an update without one is refused", () => {
+    ok(storeSource(db, notion([undefined, ["Geheimprojekt"]]), A));
+    expect(() => db.prepare("UPDATE source_segment SET heading_path = NULL WHERE source_id = ?").run(NOTION)).toThrow("append-only");
+    tombstone(db, `source/${NOTION}`);
+    expect(db.prepare("SELECT heading_path FROM source_segment WHERE source_id = ?").all(NOTION)).toEqual([{ heading_path: null }, { heading_path: null }]);
+  });
+
+  it("the export names format 2 and carries the column", () => {
+    ok(storeSource(db, notion([undefined, ["Lieferanten"]]), A));
+    const out = buildExport(db, { zone: "UTC", now: NOW });
+    const files = out.files.map((file) => file.content.toString()).join("\n");
+    expect(files).toContain("groundnote-export/2");
+    expect(files).toContain('"heading_path":"[\\"Lieferanten\\"]"');
+  });
+});
+
+describe("changesBetween with speakers and heading paths (D402)", () => {
+  const identity = (segments: SourceIdentity["segments"], sha: string): SourceIdentity => ({ title: "Lieferanten", occurred_at: "2026-11-02T08:00:00.000Z", sender: null, link: null, fulltext_sha256: sha, segments, attachments: [], participants: [] });
+  const before = identity([{ start_s: 0, speaker: "Anna", text: "Lieferzeit vorher abfragen.", heading_path: ["Einkauf"] }], "a".repeat(64));
+
+  it("names both when a speaker and a path differ over the same words, in the fixed order", () => {
+    expect(changesBetween(before, identity([{ start_s: 0, speaker: "Ben", text: "Lieferzeit vorher abfragen.", heading_path: ["Lieferanten"] }], "b".repeat(64)))).toEqual(["speakers", "headings"]);
+  });
+
+  it("names only `headings` when the path alone differs, also when it is dropped, and only `speakers` for the speaker alone", () => {
+    expect(changesBetween(before, identity([{ start_s: 0, speaker: "Anna", text: "Lieferzeit vorher abfragen." }], "b".repeat(64)))).toEqual(["headings"]);
+    expect(changesBetween(before, identity([{ start_s: 0, speaker: "Ben", text: "Lieferzeit vorher abfragen.", heading_path: ["Einkauf"] }], "b".repeat(64)))).toEqual(["speakers"]);
+  });
+
+  it("names `text` and no label once the words differ, even with a new path", () => {
+    expect(changesBetween(before, identity([{ start_s: 0, speaker: "Anna", text: "Lieferzeit immer abfragen.", heading_path: ["Lieferanten"] }], "b".repeat(64)))).toEqual(["text"]);
   });
 });

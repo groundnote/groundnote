@@ -35,9 +35,18 @@ function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-/** Canonical JSON of the segments: fixed key order, array order as received. */
+/**
+ * Canonical JSON of the segments: fixed key order, array order as received. A heading path is a key only
+ * where it is set (D402), so the hash of every source without headings stays what it was.
+ */
 export function canonicalSegments(segments: readonly Segment[]): string {
-  return JSON.stringify(segments.map((s) => ({ start_s: s.start_s, speaker: s.speaker, text: s.text })));
+  return JSON.stringify(
+    segments.map((s) => (s.heading_path === undefined ? { start_s: s.start_s, speaker: s.speaker, text: s.text } : { start_s: s.start_s, speaker: s.speaker, text: s.text, heading_path: s.heading_path })),
+  );
+}
+
+function headingColumn(segment: Segment): string | null {
+  return segment.heading_path === undefined ? null : JSON.stringify(segment.heading_path);
 }
 
 function fulltextSha256(request: SourceRequest): string {
@@ -80,10 +89,10 @@ function insertSource(db: Db, request: SourceRequest, feeder: string, now: Date)
     feeder,
   );
   const insertSegment = db.prepare(
-    "INSERT INTO source_segment (source_id, n, start_s, speaker, text) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO source_segment (source_id, n, start_s, speaker, text, heading_path) VALUES (?, ?, ?, ?, ?, ?)",
   );
   (request.segments ?? []).forEach((s, i) => {
-    insertSegment.run(source.id, i + 1, s.start_s, s.speaker, s.text);
+    insertSegment.run(source.id, i + 1, s.start_s, s.speaker, s.text, headingColumn(s));
   });
   storeReadings(db, source.id, 1, storedTextOf(request));
 }
@@ -115,10 +124,10 @@ function insertVersion(db: Db, request: SourceRequest, version: number, changes:
     feeder,
   );
   const insertSegment = db.prepare(
-    "INSERT INTO source_version_segment (source_id, version, n, start_s, speaker, text) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO source_version_segment (source_id, version, n, start_s, speaker, text, heading_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
   );
   (request.segments ?? []).forEach((s, i) => {
-    insertSegment.run(source.id, version, i + 1, s.start_s, s.speaker, s.text);
+    insertSegment.run(source.id, version, i + 1, s.start_s, s.speaker, s.text, headingColumn(s));
   });
   const insertAttachment = db.prepare(
     `INSERT INTO source_version_attachment (source_id, version, n, filename, media_type, size, external, text, text_origin)

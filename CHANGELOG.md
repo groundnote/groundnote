@@ -100,6 +100,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Breaking
 
+- Notion segments keep their heading path (D402): scope migration 0031 adds `heading_path` to `source_segment` and
+  `source_version_segment`, the export format becomes `groundnote-export/2`, and `changes` of a source version knows
+  `headings`. Migration: nothing to do; after the update every Notion connector reads each page once more, and a page
+  with headings gets one new version with `changes: ["headings"]`, which starts no extraction and no refresh. A
+  reader of exports or of `changes` that checks for known values must accept the new ones.
 - A Notion token (`token_env`), webhook secret or root belongs to one connector (D401). A config that names one in two
   connectors, in any scope, or `workspace` beside other roots is refused at start (`connector-token-shared`,
   `connector-webhook-secret-shared`, `connector-root-shared`, `connector-root-duplicate`, `connector-workspace-not-alone`),

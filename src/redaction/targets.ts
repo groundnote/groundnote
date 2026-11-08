@@ -78,7 +78,7 @@ export function removedTexts(db: Db, target: ParsedTarget, { table, column }: Re
   const sql = `SELECT ${column.name} FROM ${table.table} WHERE ${covers("@t", "")}${limit === undefined ? "" : ` LIMIT ${String(limit)}`}`;
   const cells = db.prepare(sql).pluck().all({ t: `${target.kind}/${target.id}` }) as (string | null)[];
   const texts = cells.filter((cell): cell is string => cell !== null);
-  if (column.removedBy?.[target.kind] !== "EMPTY_ARRAY") return texts;
+  if (column.removedBy?.[target.kind] !== "EMPTY_ARRAY" && column.jsonArray !== true) return texts;
   const { jsonKey } = column;
   return texts.flatMap((cell) => {
     const items = JSON.parse(cell) as unknown[];

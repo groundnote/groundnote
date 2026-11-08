@@ -188,14 +188,14 @@ describe("notionConnector.fetch", () => {
       ],
     });
     expect(doc.segments.map((s) => [s.n, s.anchor.slice(-2), s.heading_path, s.text])).toEqual([
-      [1, "01", [], "Protokoll"],
+      [1, "01", ["Protokoll"], "Protokoll"],
       [2, "02", ["Protokoll"], "Acme bestellt die Haken nur noch über den Einkauf."],
-      [3, "03", ["Protokoll"], "Preise"],
+      [3, "03", ["Protokoll", "Preise"], "Preise"],
       [4, "04", ["Protokoll", "Preise"], "Haken: 3 Euro"],
       [5, "06", ["Protokoll", "Preise"], "[x] Preisliste prüfen"],
       [6, "08", ["Protokoll", "Preise"], "Details"],
       [7, "09", ["Protokoll", "Preise"], "Lieferung freitags."],
-      [8, "10", [], "Anhang"],
+      [8, "10", ["Anhang"], "Anhang"],
       [9, "12", ["Anhang"], "Ende."],
     ]);
     expect(JSON.stringify(doc)).not.toContain("files.example.org");
