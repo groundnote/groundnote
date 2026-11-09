@@ -20,10 +20,10 @@ export const EXPORTED_TABLES: readonly string[] = [
 
 /**
  * Tables deliberately left out: access logs, derived tables (`lex_*`, closure, vectors, knowledge pages, proposal and
- * identity keys), work lists (structure_release, proposal_wait, relation_hold, the extraction queue), the outbound log of
+ * identity keys), work lists (structure_release, proposal_wait, relation_hold, the extraction queue and its rehash marker), the outbound log of
  * handoffs and the runner's ledger of this file; FTS is never listed. The backup keeps them; an export is the knowledge.
  */
-export const NOT_EXPORTED_TABLES: readonly string[] = ["search_log", "feedback", "entity_closure", "structure_release", "lex_meta", "lex_doc", "vec_rule", "passage", "lex_passage_meta", "lex_passage_doc", "vec_passage", "source_reading", "schema_applied", "proposal_wait", "proposal_key", "identity_ensure", "relation_hold", "knowledge_page", "knowledge_page_ref", "outbound_log", "extraction_job", "extraction_claim", "extraction_usage", "extraction_entry"];
+export const NOT_EXPORTED_TABLES: readonly string[] = ["search_log", "feedback", "entity_closure", "structure_release", "lex_meta", "lex_doc", "vec_rule", "passage", "lex_passage_meta", "lex_passage_doc", "vec_passage", "source_reading", "schema_applied", "proposal_wait", "proposal_key", "identity_ensure", "relation_hold", "knowledge_page", "knowledge_page_ref", "outbound_log", "extraction_job", "extraction_claim", "extraction_usage", "extraction_entry", "extraction_rehash"];
 
 export const EXPORT_FORMAT = "groundnote-export/3";
 
