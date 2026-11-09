@@ -12,6 +12,12 @@ All notable changes to this project are documented here. The format follows
   `extraction_batch`, as the state of the coming Message Batches lane for backfill and re-extraction (D415). Nothing
   writes `batch` yet and the single claim behaves as before; `extraction status` may name the state `batched`.
   **Migration:** scope migration 0037 rebuilds `extraction_job` and puts every stored job on the `live` lane.
+- The links of a proposal (`corroborates`, `answers`, `motivated_by`, `fulfils` of `EntryProposal`) are filed with it
+  (D416): with `confidence` null, reason and evidence the quote (cut to 1,000 characters at a space with `…`), released
+  to the relation judge once the rule is adopted. A refused link falls away alone and is logged (`proposal-links`, numbers
+  only) and counted in `ProposalResult.links_dropped` and the job's `outcome.links_dropped`. A replaced or expired
+  proposal ends its links; a redaction of the rule always takes the links holding its quote (`required` in the preview).
+  The approval pages show a link without confidence as "follows the proposal" instead of 0 %. No migration.
 - **Breaking:** the ruleset of the classification is no longer part of the extraction profile (D411). A new ruleset
   creates no extraction job; the first claim of a scope after the start and `extraction backfill` queue again only the
   jobs of the current profile whose output the secret scan of another or an unknown ruleset rejected. `extraction_job`
