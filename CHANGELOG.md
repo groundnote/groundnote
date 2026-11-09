@@ -16,7 +16,8 @@ All notable changes to this project are documented here. The format follows
   (D416): with `confidence` null, reason and evidence the quote (cut to 1,000 characters at a space with `…`), released
   to the relation judge once the rule is adopted. A refused link falls away alone and is logged (`proposal-links`, numbers
   only) and counted in `ProposalResult.links_dropped` and the job's `outcome.links_dropped`. A replaced or expired
-  proposal ends its links; a redaction of the rule always takes the links holding its quote (`required` in the preview).
+  proposal ends its links; a redaction of the rule or of a source it quotes always takes the links holding its quote (`required` in the preview,
+  never cut by the dependents limit).
   The approval pages show a link without confidence as "follows the proposal" instead of 0 %. **Migration:** scope
   migration 0038 rebuilds `link` with the new column `follows_proposal` (0 or 1, stored links get 0) and the CHECKs that
   bind it to `confidence` null; the export carries the new column (additive). 0038 needs 0037 (D415) first.

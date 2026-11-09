@@ -13,7 +13,7 @@ import { derivedRowsOf } from "./derived.js";
 import { PREVIEW_LIFETIME_S, signPreview, verifyPreview, type PreviewPayload, type VerifiedPreview } from "./preview.js";
 import { archiveCount, clearForeignLog, describeTarget, failureCode, finishPurge, purgeInTransaction, removeWorkLeftovers, type FinishedPurge, scrubbedLogRows, type PurgeTarget } from "./purge.js";
 import type { FollowUpBackup, OldBackups, RedactionPreview } from "./schemas.js";
-import { belongsToScope, contentOf, coveredRows, dependentsOf, parseTarget, stampOf, targetExists, type ContentLine, type ParsedTarget } from "./targets.js";
+import { belongsToScope, contentOf, coveredRows, dependentsOf, parseTarget, requiredLinks, stampOf, targetExists, type ContentLine, type ParsedTarget } from "./targets.js";
 
 export type { ContentLine, ContentField } from "./targets.js";
 
@@ -188,7 +188,7 @@ function stampOfRef(db: Db, ref: string): ReturnType<typeof stampOf> {
 export function requiredMissing(db: Db, primary: string, targets: readonly string[]): string[] {
   const parsed = parseTarget(primary);
   if (parsed === undefined) return [];
-  return dependentsOf(db, parsed).dependents.filter((d) => d.required && !targets.includes(d.ref)).map((d) => d.ref);
+  return requiredLinks(db, parsed).filter((link) => !targets.includes(link));
 }
 
 export function checkPreview(secret: string, token: string, identity: string, now: Date): VerifiedPreview {
