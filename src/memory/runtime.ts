@@ -9,6 +9,7 @@ import { paperlessClient, withPaperlessText } from "../attachments/paperless.js"
 import type { FeederSecrets } from "../config/feeders.js";
 import { clickupHandoff } from "../connectors/clickup/handoff.js";
 import { ingestRuntime } from "../connectors/runtime/ingest.js";
+import { passageCheck } from "../connectors/runtime/check.js";
 import type { MemoryRunner, RunnerDeps } from "../connectors/runtime/runner.js";
 import type { SourceRequest } from "../domain/source-schemas.js";
 import { gmailRunner } from "../feeders/gmail/runner.js";
@@ -385,7 +386,12 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     listener,
     relations: { judge: relationJudge, settler },
     renderers: kindRenderers(),
-    searchOutput: searchOutputOf(config, (scope, refs) => liveFor({ identity, links }, scope, refs)),
+    searchOutput: searchOutputOf(
+      config,
+      (scope, refs) => liveFor({ identity, links }, scope, refs),
+      // the connector instances of runner and webhook: the check shares their client and rate budget per token
+      { limit: config.search.passage_check.heads, timeoutMs: config.search.passage_check.timeout_ms, ...passageCheck({ connectors: notion, ops: deps.ops.db, now, log }) },
+    ),
     notionConnectors: new Map([...notion].map(([id, entry]) => [id, entry.connector])),
     connectorEnv,
     fetch: deps.fetch,

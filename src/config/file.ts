@@ -131,6 +131,17 @@ const Reranker = z.discriminatedUnion("enabled", [
     .strict(),
 ]);
 
+/**
+ * The check before quoting (D408): the first `heads` passage heads of an answer are checked against Notion
+ * within `timeout_ms`. Three fit into one second of Notion's limit and lead a compact answer; 0 = off.
+ */
+const PassageCheck = z
+  .object({
+    heads: z.number().int().min(0).max(10).default(3),
+    timeout_ms: z.number().int().min(200).max(5000).default(1000),
+  })
+  .strict();
+
 const PerMinute = (fallback: number) => z.number().int().min(1).max(100_000).default(fallback);
 
 /** The largest event body, the Jamie path's (docs/feeders.md §8). */
@@ -198,6 +209,7 @@ export const ConfigFile = z
         min_coverage: z.number().min(0).max(1).default(0),
         semantic: Semantic.prefault({ enabled: false }),
         reranker: Reranker.prefault({ enabled: false }),
+        passage_check: PassageCheck.prefault({}),
       })
       .strict(),
     backup: Backup,

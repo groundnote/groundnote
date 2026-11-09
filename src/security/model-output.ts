@@ -172,10 +172,11 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   last_evidence_at: INSTANT,
   entity: ENTITY_REF,
   note: anyOf([literal(LIVE_NOTE)]),
-  // The freshness of a passage head (D404); its title, heading path and text stay foreign.
+  // The freshness of a passage head (D404, D408); its title, heading path and text stay foreign. `reason`:
+  // the codes of `UncheckedReason` and `FailedReason` in src/search/schemas.ts, the same test holds them equal.
   edited_at: INSTANT,
   checked_at: INSTANT,
-  reason: /^not-checked$/,
+  reason: /^(?:off|beyond-limit|proactive|settling|timeout|budget|rate-limited|unreachable|auth-failed|token-missing|gone|untracked|no-connector|invalid|internal|http-[45]\d\d)$/,
 };
 
 /** Objects whose keys are data (query terms), not field names. */

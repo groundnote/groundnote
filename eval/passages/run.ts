@@ -3,7 +3,8 @@
  * questions, both outside the repository. Each page is stored as a Notion source of a connector, cut into
  * passages and embedded; `search()` answers each question with its default limit cut to 5. A question
  * counts as found when a passage head of a gold page is among the first five bundles; every passage head
- * must carry a freshness with `edited_at`. Prints counts and question ids only, never page or question text.
+ * must carry a freshness with `edited_at`, counted per state: without a check port (no network) every head is
+ * `unchecked: off` (D408). Prints counts and question ids only, never page or question text.
  *
  *   GROUNDNOTE_PASSAGE_EVAL=<dir> pnpm eval:passages [--model-dir <dir>] [--lexical-only]
  *
@@ -122,6 +123,7 @@ async function main(): Promise<void> {
   const passages = db.prepare("SELECT count(*) FROM passage").pluck().get() as number;
   let found = 0;
   let headsWithFreshness = 0;
+  const freshness: Record<string, number> = {};
   let passageHeads = 0;
   const missed: string[] = [];
   for (const question of questions) {
@@ -136,13 +138,15 @@ async function main(): Promise<void> {
       if (bundle.head.kind !== "passage") continue;
       passageHeads += 1;
       if (bundle.head.freshness.edited_at !== "") headsWithFreshness += 1;
+      const state = bundle.head.freshness.state === "unchecked" || bundle.head.freshness.state === "failed" ? `${bundle.head.freshness.state}:${bundle.head.freshness.reason}` : bundle.head.freshness.state;
+      freshness[state] = (freshness[state] ?? 0) + 1;
       if (gold.has(bundle.head.source.id)) hit = true;
     }
     if (hit) found += 1;
     else missed.push(question.id);
   }
   process.stdout.write(
-    `${JSON.stringify({ pages: files.length, passages, stage_b: stages.b !== null, questions: questions.length, recall_at_5: found, missed, passage_heads: passageHeads, with_freshness: headsWithFreshness }, null, 2)}\n`,
+    `${JSON.stringify({ pages: files.length, passages, stage_b: stages.b !== null, questions: questions.length, recall_at_5: found, missed, passage_heads: passageHeads, with_freshness: headsWithFreshness, freshness }, null, 2)}\n`,
   );
 }
 

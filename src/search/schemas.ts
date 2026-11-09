@@ -182,15 +182,29 @@ export type Group = Omit<z.infer<typeof Group>, "entries"> & { entries: (Entry |
 export const PassageRef = z.string().regex(PASSAGE_REF);
 
 /**
- * How current a passage is (D404): `edited_at` is Notion's edit time of the stored version. Nobody asked
- * Notion yet, so the state is `unchecked`; the check before quoting adds `checked` and `stale`.
+ * Why a passage head was not checked (D408): the check is off, the head came after the first `k`, the search serves a
+ * message, or Notion names no newer edit but the stored read came within two minutes of the edit (`settling`, D322).
  */
-export const Freshness = z.object({
-  state: z.enum(["unchecked"]),
-  edited_at: Instant,
-  checked_at: Instant.nullable(),
-  reason: z.enum(["not-checked"]).nullable(),
-});
+export const UncheckedReason = z.enum(["off", "beyond-limit", "proactive", "settling"]);
+export type UncheckedReason = z.infer<typeof UncheckedReason>;
+
+export const FAILED_REASONS = ["timeout", "budget", "rate-limited", "unreachable", "auth-failed", "token-missing", "gone", "untracked", "no-connector", "invalid", "internal"] as const;
+/** Why the check of a passage head failed (D408): a code, or the HTTP status Notion answered with. */
+export const FailedReason = z.union([z.enum(FAILED_REASONS), z.string().regex(/^http-[45]\d\d$/)]);
+export type FailedReason = (typeof FAILED_REASONS)[number] | `http-${number}`;
+
+/**
+ * How current a passage is (D404, D408): `edited_at` is Notion's edit time of the stored version, the one
+ * quoted. `checked`: Notion confirmed no edit since, `stale`: the page changed since (queued for the
+ * runner), `unchecked: settling`: edited moments before the read, queued to be read again, `failed`: the check
+ * gave no answer; `checked_at` is the time Notion answered.
+ */
+export const Freshness = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("unchecked"), edited_at: Instant, checked_at: z.null(), reason: UncheckedReason }),
+  z.object({ state: z.literal("checked"), edited_at: Instant, checked_at: Instant, reason: z.null() }),
+  z.object({ state: z.literal("stale"), edited_at: Instant, checked_at: Instant, reason: z.null() }),
+  z.object({ state: z.literal("failed"), edited_at: Instant, checked_at: z.null(), reason: FailedReason }),
+]);
 export type Freshness = z.infer<typeof Freshness>;
 
 /** A piece of a Notion page as a head (D404): page text, never a confirmed statement. */
@@ -247,7 +261,8 @@ export const SearchResponse = z.object({
   live: z.array(LiveEntry),
   search_id: z.uuid(),
   scopes: z.array(ScopeName),
-  stages: z.object({ a: StageState, b: StageState, c: StageState }),
+  /** `check`: the check before quoting of the first passage heads (D408). */
+  stages: z.object({ a: StageState, b: StageState, c: StageState, check: StageState }),
   query: z.object({
     terms: z.array(z.string()),
     variants: z.record(z.string(), z.array(z.string())),

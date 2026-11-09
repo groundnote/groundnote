@@ -19,7 +19,7 @@ import type { Logger } from "../log.js";
 import { currentVersionsNotRejected, type VersionRow } from "./rows.js";
 import { isPassageHead, type Abstained, type Bundle, type SearchRequest, type SearchResponse, type StageState } from "./schemas.js";
 import { rrf } from "./fusion.js";
-import { buildPassageBundle, passageStands, type PassageHeadHit } from "./passage-bundle.js";
+import { buildPassageBundle, passageStands, type PassageCheckState, type PassageHeadHit } from "./passage-bundle.js";
 import { EMPTY_POOL, passageCandidate, passagePool, passagesWanted, RERANK_PASSAGES, type PassageHit, type PassagePool } from "./passage-search.js";
 import { COVERAGE_CANDIDATES, passageForJudge, RERANK_CANDIDATES } from "./rerank/stage-c.js";
 import { SEMANTIC_DEADLINE_MS } from "./semantic/stage-b.js";
@@ -62,11 +62,38 @@ export interface SearchStages {
 
 export const NO_STAGES: SearchStages = Object.freeze({ b: null, c: null });
 
+/** A passage head the check before quoting asks about (D408): its scope, its source and the feeder that stored it. */
+export interface PassageCheckHead {
+  scope: string;
+  sourceId: string;
+  feeder: string;
+}
+
+/**
+ * The answer of the check for one head. `unchecked` only as `settling`: Notion answered, but the stored read is too
+ * close to the edit to confirm (D322); every other `unchecked` only the search decides.
+ */
+export type PassageCheckResult = Exclude<PassageCheckState, { state: "unchecked" }> | { state: "unchecked"; reason: "settling" };
+
+/**
+ * The check before quoting (D408): asks the foreign system whether the first `limit` passage heads of an
+ * answer changed since they were read. One result per head in the same order; never throws. `signal` aborts
+ * after `timeoutMs`; by then the port answers on its own, every head it has no answer for as `failed: timeout`.
+ * The search waits {@link CHECK_GRACE_MS} longer before it takes every head as `timeout` itself.
+ */
+export interface PassageCheck {
+  readonly limit: number;
+  readonly timeoutMs: number;
+  check(heads: readonly PassageCheckHead[], signal: AbortSignal): Promise<PassageCheckResult[]>;
+}
+
 /** What an answer says beyond its bundles (docs/memory.md §9). */
 export interface SearchOutput {
   thresholds: RelevanceThresholds;
   notConnected(scopes: readonly string[]): ConnectedChannel[];
   live(scope: string, entities: readonly string[]): Promise<LiveEntry[]>;
+  /** Absent: no passage head is checked (`unchecked: off`), as in the quality gate and the eval harness. */
+  check?: PassageCheck;
 }
 
 /** Only for a caller with no config of its own, the eval harness: no channel and no live hint is claimed. */
@@ -80,8 +107,8 @@ const NO_OUTPUT: SearchOutput = {
  * The output of a configured instance: thresholds from `memory.output`, the channels the config does not
  * read. Live hints need the identity and link ports, which only the integration holds; without them none is claimed.
  */
-export function searchOutputOf(config: Pick<Config, "feeders" | "connectors" | "memory">, live: SearchOutput["live"] = () => Promise.resolve([])): SearchOutput {
-  return { thresholds: config.memory.output, notConnected: (scopes) => notConnected(config, scopes), live };
+export function searchOutputOf(config: Pick<Config, "feeders" | "connectors" | "memory">, live: SearchOutput["live"] = () => Promise.resolve([]), check?: PassageCheck): SearchOutput {
+  return { thresholds: config.memory.output, notConnected: (scopes) => notConnected(config, scopes), live, ...(check === undefined ? {} : { check }) };
 }
 
 export interface SearchDeps {
@@ -516,6 +543,77 @@ async function coverageVerdict(deps: SearchDeps, monotonic: () => number, reques
   }
 }
 
+/** The key of a passage head within one answer: one head per page and scope. */
+function passageKey(scope: string, sourceId: string): string {
+  return `${scope}\u0000${sourceId}`;
+}
+
+interface CheckRun {
+  /** By {@link passageKey}; every passage head of the answer has one. */
+  states: ReadonlyMap<string, PassageCheckState>;
+  byScope: ScopeStage[];
+}
+
+const NO_CHECK: StageState = Object.freeze({ state: "off", duration_ms: null, reason: "not available" });
+
+/**
+ * How long past `timeoutMs` the search waits for the port. The port answers by `timeoutMs` on its own, keeping
+ * the heads it settled in time; were the net to fire with the port's signal, it could overtake that answer and
+ * drop those heads. It only catches a port that breaks its contract.
+ */
+const CHECK_GRACE_MS = 100;
+
+/** Resolves to `timeout` for every head once `signal` aborts, so a port that ignores its own cannot hold the answer. */
+function untilAborted(signal: AbortSignal, heads: number): Promise<PassageCheckResult[]> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      resolve(Array.from({ length: heads }, () => ({ state: "failed", reason: "timeout" }) as const));
+    };
+    if (signal.aborted) done();
+    else signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** The stage state of one scope from the results of its heads: `ran` with one answer, else the most frequent failure. */
+function checkState(results: readonly PassageCheckResult[], durationMs: number): StageState {
+  if (results.length === 0) return { state: "skipped", duration_ms: null, reason: "no passage head to check" };
+  if (results.some((r) => r.state !== "failed")) return { state: "ran", duration_ms: durationMs, reason: null };
+  const counts = new Map<string, number>();
+  for (const r of results) if (r.state === "failed") counts.set(r.reason, (counts.get(r.reason) ?? 0) + 1);
+  const [code] = [...counts].reduce((best, next) => (next[1] > best[1] ? next : best));
+  return { state: code === "budget" ? "budget" : "failed", duration_ms: durationMs, reason: code };
+}
+
+/**
+ * The check before quoting (D408) over the first `limit` passage heads of the answer, in answer order over
+ * every scope, within the port's time limit; the other heads stay `unchecked: beyond-limit`. No port or
+ * `limit` 0: `off`; a search for a message is never checked.
+ */
+async function runCheck(output: SearchOutput, monotonic: () => number, scopes: readonly string[], chosen: readonly ScopedHit[], proactive: boolean): Promise<CheckRun> {
+  const passages = chosen.flatMap((h) => ("hit" in h ? [] : [h]));
+  const all = (reason: "off" | "proactive", state: StageState): CheckRun => ({
+    states: new Map(passages.map((h) => [passageKey(h.scope, h.passage.hit.sourceId), { state: "unchecked", reason }])),
+    byScope: scopes.map((scope) => ({ scope, state })),
+  });
+  const port = output.check;
+  if (port === undefined) return all("off", NO_CHECK);
+  if (port.limit === 0) return all("off", { ...STAGE_OFF });
+  if (proactive) return all("proactive", { state: "skipped", duration_ms: null, reason: "a search for a message is not checked" });
+  const asked = passages.slice(0, port.limit);
+  const heads = asked.map((h) => ({ scope: h.scope, sourceId: h.passage.hit.sourceId, feeder: (h.db.prepare("SELECT feeder FROM source WHERE id = ?").pluck().get(h.passage.hit.sourceId) as string | undefined) ?? "" }));
+  const started = monotonic();
+  const signal = AbortSignal.timeout(port.timeoutMs);
+  const answered = heads.length === 0 ? [] : await Promise.race([port.check(heads, signal), untilAborted(AbortSignal.timeout(port.timeoutMs + CHECK_GRACE_MS), heads.length)]);
+  const results = heads.map((_h, i): PassageCheckResult => answered[i] ?? { state: "failed", reason: "internal" });
+  const durationMs = Math.round(monotonic() - started);
+  const states = new Map<string, PassageCheckState>(passages.map((h) => [passageKey(h.scope, h.passage.hit.sourceId), { state: "unchecked", reason: "beyond-limit" }]));
+  heads.forEach((head, i) => {
+    const result = results[i];
+    if (result !== undefined) states.set(passageKey(head.scope, head.sourceId), result);
+  });
+  return { states, byScope: scopes.map((scope) => ({ scope, state: checkState(results.filter((_r, i) => heads[i]?.scope === scope), durationMs) })) };
+}
+
 function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
@@ -616,15 +714,31 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const rulesByScope = new Map<string, readonly VersionRow[]>();
   // A redaction may have committed while stage b or c was waiting: a head read before it never leaves.
   // A new version of a page may also have replaced a passage head meanwhile: it leaves before `limit` counts.
-  const standing = perScope.map((hits) =>
-    hits.filter((h) => ("hit" in h ? tombstoneOf(h.db, ruleRef(h.hit.row.rule_id)) === undefined : tombstoneOf(h.db, sourceRef(h.passage.hit.sourceId)) === undefined && passageStands(h.db, h.passage.hit))),
+  const stands = (h: ScopedHit): boolean =>
+    "hit" in h ? tombstoneOf(h.db, ruleRef(h.hit.row.rule_id)) === undefined : tombstoneOf(h.db, sourceRef(h.passage.hit.sourceId)) === undefined && passageStands(h.db, h.passage.hit);
+  const picked = interleave(
+    perScope.map((hits) => hits.filter(stands)),
+    request.limit,
   );
-  const chosen = interleave(standing, request.limit);
+  const proactive = stageQuery(request, caller.channel).proactive;
+  const output = deps.output ?? NO_OUTPUT;
+  // The coverage verdict reads what stage c kept, not the bundles: it runs while the passage heads are checked.
+  const kept = results.flatMap(({ scope, db }, i) => {
+    const c = cStates[i]?.outcome;
+    const candidates = c?.state === "ran" ? c.candidates.slice(0, COVERAGE_CANDIDATES) : [];
+    return candidates.length === 0 ? [] : [{ scope, db, candidates }];
+  });
+  const waited = performance.now();
+  const [verdict, checked] = await Promise.all([coverageVerdict(deps, monotonic, request, caller, kept), runCheck(output, monotonic, scopes, picked, proactive)]);
+  const waiting = performance.now() - waited;
+  // A redaction may also have committed while the check waited.
+  const chosen = picked.filter(stands);
   const headRules = new Set(chosen.flatMap((h) => ("hit" in h ? [h.hit.row.rule_id] : [])));
   const bundles: Bundle[] = chosen.flatMap((h): Bundle[] => {
     const { scope, db } = h;
     if (!("hit" in h)) {
-      const built = buildPassageBundle(db, h.passage, { scope, zone: settings.zone, now, visibility, others: h.others, headRules });
+      const check = checked.states.get(passageKey(scope, h.passage.hit.sourceId)) ?? { state: "unchecked", reason: "off" };
+      const built = buildPassageBundle(db, h.passage, { scope, zone: settings.zone, now, visibility, others: h.others, headRules, check });
       return built === null ? [] : [built];
     }
     return [
@@ -647,13 +761,13 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   });
   const stageA: StageState = {
     state: "ran",
-    duration_ms: Math.round(aDuration + resolving + performance.now() - finishing),
+    duration_ms: Math.round(aDuration + resolving + performance.now() - finishing - waiting),
     reason: null,
   };
 
   const bByScope = opened.map(({ scope }, i) => ({ scope, state: bStates[i]?.state ?? { ...STAGE_OFF } }));
   const cByScope = opened.map(({ scope }, i) => ({ scope, state: cStates[i]?.state ?? { ...STAGE_OFF } }));
-  const stages = { a: stageA, b: aggregateStage(bByScope), c: aggregateStage(cByScope) };
+  const stages = { a: stageA, b: aggregateStage(bByScope), c: aggregateStage(cByScope), check: aggregateStage(checked.byScope) };
   const query = mergeQueries(results.map((r) => r.stage));
   const inputHash = request.text === undefined ? null : sha256(request.text);
   // only what the caller named, or a proactive search, which always serves a message: a default never
@@ -664,7 +778,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
       .filter((b) => b.head.scope === scope)
       .map((b) => b.head.ref);
     // `purpose` keeps terms of a foreign message apart: the gap report shows only those of a lookup
-    const own = { a: stageA, b: bByScope[i]?.state ?? { ...STAGE_OFF }, c: cByScope[i]?.state ?? { ...STAGE_OFF }, ...(purpose === undefined ? {} : { purpose }) };
+    const own = { a: stageA, b: bByScope[i]?.state ?? { ...STAGE_OFF }, c: cByScope[i]?.state ?? { ...STAGE_OFF }, check: checked.byScope[i]?.state ?? { ...NO_CHECK }, ...(purpose === undefined ? {} : { purpose }) };
     db.prepare(
       `INSERT INTO search_log (id, at, grant_id, channel, operation, outcome, cross_scope, refs,
          terms, variants, stages, input_sha256)
@@ -685,19 +799,12 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
 
   const belowThreshold = cStates.some((c) => c.outcome?.state === "ran" && c.outcome.reason === null);
   const abstained = abstention(bundles.length, bestCandidate, settings.minCoverage, belowThreshold);
-  const output = deps.output ?? NO_OUTPUT;
-  const kept = results.flatMap(({ scope, db }, i) => {
-    const c = cStates[i]?.outcome;
-    const candidates = c?.state === "ran" ? c.candidates.slice(0, COVERAGE_CANDIDATES) : [];
-    return candidates.length === 0 ? [] : [{ scope, db, candidates }];
-  });
-  const verdict = await coverageVerdict(deps, monotonic, request, caller, kept);
   const live = await Promise.all(scopes.map((scope) => output.live(scope, bundles.flatMap((b) => (b.head.scope !== scope || isPassageHead(b.head) ? [] : b.head.entities.map((e) => e.ref))))));
   const coverage = coverageOf(
     {
       scores: bundles.map((b) => b.head.rank.reranker),
       reranked: cStates.some((c) => c.outcome?.state === "ran"),
-      proactive: stageQuery(request, caller.channel).proactive,
+      proactive,
       verdict,
     },
     output.thresholds,

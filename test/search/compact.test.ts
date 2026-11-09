@@ -107,7 +107,7 @@ function synthetic(o: { bundles: number; kinds: string[]; title: string; quote?:
     live: [],
     search_id: "00000000-0000-4000-8000-000000000000",
     scopes: ["support"],
-    stages: { a: { state: "ran", duration_ms: 1, reason: null }, b: { state: "off", duration_ms: null, reason: null }, c: { state: "off", duration_ms: null, reason: null } },
+    stages: { a: { state: "ran", duration_ms: 1, reason: null }, b: { state: "off", duration_ms: null, reason: null }, c: { state: "off", duration_ms: null, reason: null }, check: { state: "off", duration_ms: null, reason: null } },
     query: { terms: ["x"], variants: {} },
     abstained: null,
     bundles: Array.from({ length: o.bundles }, (_, b) => ({
