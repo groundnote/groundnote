@@ -19,7 +19,7 @@ export interface ModelDeps {
 /**
  * The model of the internal runner (integration decision D355): only with `runner: internal`, its key and
  * its price; null otherwise. A price in the config is required: no call is made at a guessed price. Cache
- * rates it leaves out are the model's list rates, else the input price.
+ * rates it leaves out are the model's list rates, else the defaults of `listCostUsd`.
  */
 export function internalModel(deps: ModelDeps): ExtractionModel | null {
   const e = deps.config.memory.extraction;

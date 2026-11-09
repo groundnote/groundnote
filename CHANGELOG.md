@@ -41,7 +41,8 @@ All notable changes to this project are documented here. The format follows
   `src/config/memory/prices.ts` (Opus 5.5 0.20/5, Sonnet 5.5 0.20/2.50, Fable 5.1 0.25/12.50 USD per million tokens),
   so a subscription's cache reads no longer count at the full input price against `extraction_usd_month`.
   `memory.extraction.price` takes `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok`; left out, the model's list
-  rates apply, else the input price. The internal runner caches the system prompt (`cache_control: ephemeral`);
+  rates apply; a model without them books reads at the input price and writes at twice it, never below list cost.
+  The internal runner caches the system prompt (`cache_control: ephemeral`);
   the prompt bytes and `PROMPT_VERSION` stay the same. **Update the server before an external runner**: a server
   without the fields refuses a result that carries them.
 - `memory.extraction.max_tokens_per_job` defaults to 400 000 (was 100 000, which ended 13 of 22 meeting jobs in

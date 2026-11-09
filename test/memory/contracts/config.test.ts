@@ -235,8 +235,17 @@ describe("listCostUsd", () => {
     expect(listCostUsd({ input_tokens: 1_000_000, output_tokens: 100_000 }, opus)).toBeCloseTo(4 + 2, 10);
   });
 
-  it("books cached input at the input price when the price has no cache rates, never lower", () => {
-    expect(listCostUsd(cached, { input_usd_per_mtok: 4, output_usd_per_mtok: 20 })).toBeCloseTo(5.2 + 0.2, 10);
+  it("books cache reads at the input price and writes at twice it when the price has no cache rates", () => {
+    expect(listCostUsd(cached, { input_usd_per_mtok: 4, output_usd_per_mtok: 20 })).toBeCloseTo(0.4 + 4 + 1.6 + 0.2, 10);
+  });
+
+  it("never books below list cost for a model without a list price, even for one-hour cache writes", () => {
+    const price = priceOf(ExtractionConfig.parse({ model: "beispiel-modell-1", price: { input_usd_per_mtok: 4, output_usd_per_mtok: 20 } }));
+    if (price === undefined) throw new Error("price expected");
+    const oneHourList = { input_usd_per_mtok: 4, output_usd_per_mtok: 20, cache_read_usd_per_mtok: 0.4, cache_write_usd_per_mtok: 8 };
+    const writes = { input_tokens: 1_000_000, output_tokens: 0, cache_creation_input_tokens: 1_000_000 };
+    expect(listCostUsd(writes, price)).toBeGreaterThanOrEqual(listCostUsd(writes, oneHourList));
+    expect(listCostUsd(cached, price)).toBeGreaterThanOrEqual(listCostUsd(cached, oneHourList));
   });
 
   it("knows the list cache rates of the models in the table", () => {

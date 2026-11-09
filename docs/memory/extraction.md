@@ -65,7 +65,8 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
   `doctor` line turns ok once the limit in force is above every limit a job of the profile ran into.
 - The list prices in `src/config/memory/prices.ts` are those of 2026-10-06 and do not follow a price change by
   themselves; `memory.extraction.price` overrides them, and the cache rates it leaves out are those of the model's
-  list price, else the input price, which never books cached input too low. Both runners report cache reads and
+  list price; a model without a list price books cache reads at the input price and cache writes at twice the input
+  price (the one-hour rate), so neither is booked below list cost. Both runners report cache reads and
   writes inside `input_tokens` and apart in `usage.cache_read_input_tokens` and `usage.cache_creation_input_tokens`;
   `listCostUsd` books them at the cache rates, so the cap no longer counts a subscription's cache reads at the full
   input price. Writes are booked at the 5-minute rate: a CLI that writes the one-hour cache (2×) is booked below its

@@ -10,7 +10,7 @@ export interface TokenPrice {
   output_usd_per_mtok: number;
   /** Absent: cache reads are booked at the input price, which never books them too low. */
   cache_read_usd_per_mtok?: number | undefined;
-  /** Writes of the 5-minute cache; absent: booked at the input price. */
+  /** Writes of the 5-minute cache; absent: booked at twice the input price, the rate of the one-hour cache, never too low. */
   cache_write_usd_per_mtok?: number | undefined;
 }
 
@@ -28,7 +28,7 @@ export function priceOf(extraction: { model?: string | undefined; price?: TokenP
 
 /**
  * A configured price takes the cache rates it lacks from the model's list price, so a price set without them
- * does not book cache reads at the input price; a model not in the table leaves them absent.
+ * books cache reads and writes at the model's rates; a model not in the table leaves them absent.
  */
 export function withListCacheRates(price: TokenPrice, model: string | undefined): TokenPrice {
   const list = model === undefined ? undefined : LIST_PRICES[model];
@@ -41,7 +41,9 @@ export function withListCacheRates(price: TokenPrice, model: string | undefined)
 
 /**
  * The list cost of a usage. `input_tokens` holds cache reads and writes too (`Usage`), so they are taken out
- * of it and booked at their own rates; a usage without the split books all input at the input price.
+ * of it and booked at their own rates; a usage without the split books all input at the input price. A rate the
+ * price lacks never books below list cost: reads at the input price (list: a tenth of it), writes at twice the input
+ * price (list: 1.25× for the 5-minute cache, 2× for the one-hour cache).
  */
 export function listCostUsd(
   usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | undefined; cache_creation_input_tokens?: number | undefined },
@@ -52,7 +54,7 @@ export function listCostUsd(
   return (
     ((usage.input_tokens - read - write) * price.input_usd_per_mtok +
       read * (price.cache_read_usd_per_mtok ?? price.input_usd_per_mtok) +
-      write * (price.cache_write_usd_per_mtok ?? price.input_usd_per_mtok) +
+      write * (price.cache_write_usd_per_mtok ?? 2 * price.input_usd_per_mtok) +
       usage.output_tokens * price.output_usd_per_mtok) /
     1_000_000
   );
