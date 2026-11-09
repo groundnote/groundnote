@@ -9,7 +9,7 @@ import { ApiResult, apiFormSchema, DETAILS_GUIDE, fromApiForm } from "../../../s
 import { anthropicModel, apiSchema } from "../../../src/extraction/anthropic.js";
 import { CLAUDE_ARGS, claudeCliModel, parseCliAnswer } from "../../../src/extraction/claude-cli.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
-import { ModelExtractionProbe, ModelRunner } from "../../../src/extraction/runner.js";
+import { ModelExtractionProbe, ModelRunner, type JobSource } from "../../../src/extraction/runner.js";
 import { jsonLogger } from "../../../src/log.js";
 import { commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, world, type World } from "./setup.js";
 import { outputSchema, unwrapAnswer, withRemedy, wrappedSchema } from "../../../src/extraction/prompt.js";
@@ -29,6 +29,30 @@ function setup(): World {
 }
 
 const log = jsonLogger(() => undefined, () => new Date(0));
+
+interface RetryLog {
+  level: string;
+  job: string;
+  attempt: number;
+  issues: Record<string, number>;
+}
+
+function retryLogs(lines: readonly string[]): RetryLog[] {
+  return lines.map((line) => JSON.parse(line) as RetryLog & { event: string }).filter((entry) => entry.event === "extraction-output-retry");
+}
+
+/** The service as job source, but its first answer refuses the output with the given issues. */
+function refusingOnce(w: World, issues: string[]): JobSource {
+  let refused = false;
+  return {
+    claim: (request) => w.service.claim(request),
+    deliver: (job, request) => {
+      if (refused) return w.service.deliver(job, request);
+      refused = true;
+      return Promise.resolve({ ok: true, response: { outcome: { state: "rejected_output", issues }, retry: { remedy: "fix it", lease_until: "1970-01-01T00:10:00.000Z" } } });
+    },
+  };
+}
 
 /**
  * A model that answers within the schema only when it was given one, as a real model does: without it,
@@ -104,6 +128,72 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(model.schemas[0]).toEqual(outputSchema());
     expect(w.db.prepare("SELECT state FROM extraction_job").get()).toEqual({ state: "done" });
     expect(w.proposals.proposals).toHaveLength(1);
+  });
+
+  it("logs the normalized codes of a refused output once before the retry", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const model = new FakeExtractionModel([result([commitment({ segment: 1 }), commitment({ segment: 1 })]), result()]);
+    const runner = new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    const retries = retryLogs(lines);
+    expect(retries).toHaveLength(1);
+    expect(retries[0]).toMatchObject({ level: "warn", attempt: 0, issues: { "entries[].quote: quote-not-found-in-segment": 2 } });
+    expect(typeof retries[0]?.job).toBe("string");
+  });
+
+  it("logs no retry when the first output is accepted", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const runner = new ModelRunner({ jobs: w.service, model: new FakeExtractionModel([result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    expect(retryLogs(lines)).toEqual([]);
+  });
+
+  it("logs only issues of a known form and counts any other as unrecognized", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const issues = [
+      'window 2, entries[3].quote: Zitat "geheim"\nzweite Zeile <b>€</b>',
+      "window 2, entries[3].quote: Quote-Not-Found",
+      "entries: refused by intake (secret-detected)",
+      "window 1, new_entities[0].type: entity-type-unknown, use one of person, organization",
+      "window 1, entries[0].details.value: schema-custom (key and value are set together)",
+      "window 1, entries[0].details.value: schema-custom (Key and value)",
+      "window 1, entries[2].links[1]: ref-not-in-pack",
+      "window 1, (root): schema-invalid_type",
+      "window 1: output-not-json",
+      `window 1, entries[0].details: ${"x".repeat(200)}`,
+    ];
+    const runner = new ModelRunner({ jobs: refusingOnce(w, issues), model: new FakeExtractionModel([result(), result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    expect(retryLogs(lines)[0]?.issues).toEqual({
+      unrecognized: 4,
+      "entries: refused by intake (secret-detected)": 1,
+      "new_entities[].type: entity-type-unknown": 1,
+      "entries[].details.value: schema-custom (key and value are set together)": 1,
+      "entries[].links[]: ref-not-in-pack": 1,
+      "(root): schema-invalid_type": 1,
+      "output-not-json": 1,
+    });
+  });
+
+  it("counts codes that name a prototype key like any other", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const issues = ["window 1: constructor", "window 2: constructor", "window 1: tostring"];
+    const runner = new ModelRunner({ jobs: refusingOnce(w, issues), model: new FakeExtractionModel([result(), result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    expect(retryLogs(lines)[0]?.issues).toEqual({ constructor: 2, tostring: 1 });
+  });
+
+  it("logs at most 30 codes", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const issues = Array.from({ length: 40 }, (_, i) => `window 1, entries[${String(i)}].quote: code-${String(i)}`);
+    const runner = new ModelRunner({ jobs: refusingOnce(w, issues), model: new FakeExtractionModel([result(), result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    expect(Object.keys(retryLogs(lines)[0]?.issues ?? {})).toHaveLength(30);
   });
 
   it("leaves the lease to run out when the model fails", async () => {
