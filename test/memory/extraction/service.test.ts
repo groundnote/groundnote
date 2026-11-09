@@ -313,6 +313,18 @@ describe("acceptance §2", () => {
     expect(w.db.prepare("SELECT cost_usd FROM extraction_usage").get()).toEqual({ cost_usd: null });
   });
 
+  it("books the cache split a runner reports, and leaves it unknown when the runner reports none", async () => {
+    const w = setup();
+    await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 600, cache_creation_input_tokens: 300, cost_usd: null });
+    seedMeeting(w.db, "jamie:m2");
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: "jamie:m2", version: 1, extract: true });
+    await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: null });
+    expect(w.db.prepare("SELECT input_tokens, cache_read_input_tokens, cache_creation_input_tokens FROM extraction_usage ORDER BY id").all()).toEqual([
+      { input_tokens: 1000, cache_read_input_tokens: 600, cache_creation_input_tokens: 300 },
+      { input_tokens: 1000, cache_read_input_tokens: null, cache_creation_input_tokens: null },
+    ]);
+  });
+
   it("books a configured price over the list price, and a reported cost as reported", async () => {
     const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, price: { input_usd_per_mtok: 1, output_usd_per_mtok: 1 } } }));
     await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: null });

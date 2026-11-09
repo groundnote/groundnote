@@ -9,6 +9,7 @@ import {
   type ExtractionOutcome,
   type JobState,
   type RejectCode,
+  type Usage,
 } from "../contracts/extraction.js";
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
@@ -195,12 +196,18 @@ export function tokensUsed(db: Db, id: string): number {
   return row.t;
 }
 
-export function recordJobUsage(db: Db, id: string, usage: { input_tokens: number; output_tokens: number; cost_usd: number | null }, zone: string, now: Date): void {
-  db.prepare("INSERT INTO extraction_usage (job_id, month, input_tokens, output_tokens, cost_usd, at) VALUES (?, ?, ?, ?, ?, ?)").run(
+/** A cache field the runner left out stays NULL: unknown, not zero (scope migration 0036). */
+export function recordJobUsage(db: Db, id: string, usage: Usage, zone: string, now: Date): void {
+  db.prepare(
+    `INSERT INTO extraction_usage (job_id, month, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, cost_usd, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
     id,
     monthIn(zone, now),
     usage.input_tokens,
     usage.output_tokens,
+    usage.cache_read_input_tokens ?? null,
+    usage.cache_creation_input_tokens ?? null,
     usage.cost_usd,
     iso(now),
   );
