@@ -11,7 +11,9 @@ All notable changes to this project are documented here. The format follows
 - A new own source version retires the open extraction proposals nobody confirmed from an older version (D410): a quote
   extracted again takes over the old proposal's key and names it as successor; when the newest version's job ends `done`
   or `empty`, what it did not extract again is replaced without successor and cannot be decided (`409
-  source-version-replaced`). A job of an outdated version ends `skipped(version-replaced)`. The rule page and
+  source-version-replaced`); such a proposal gives up its key, so the same quote from a later version is proposed anew,
+  and an expired proposal is retired the same way and never replaced twice. A job of an outdated version ends
+  `skipped(version-replaced)`. The rule page and
   `GET /v1/provenance/:id` show `replaced {cause, by, source_version, at}`. **Migration:** scope migration 0033 rebuilds
   `proposal_replaced` with `cause` (`expired` | `source-version`), a nullable `by_rule_id` and `source_version`; every
   existing row becomes `expired`. The export format is now `groundnote-export/3`; a `/2` export has no `cause`, and every
