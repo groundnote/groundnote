@@ -5,6 +5,7 @@ import {
   RETRY_DELAYS_S,
   profileHash,
   rulesetProfileHash,
+  RulesetVersion,
   type ExtractionOutcome,
   type JobState,
   type RejectCode,
@@ -294,7 +295,7 @@ export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now
   })();
 }
 
-/** What the start rewrote: jobs and the rulesets they were stored under. */
+/** What the rehash rewrote: jobs and the rulesets they were stored under. */
 export interface Rehash {
   jobs: number;
   rulesets: string[];
@@ -302,9 +303,8 @@ export interface Rehash {
 
 /**
  * Rewrites the stored `profile_hash` of the current prompt, model and kinds from the formula with the ruleset to
- * the one without (D411), once per scope file while the marker of migration 0034 stands. The claim calls it before
- * its sweep and `extraction backfill` before the backfill, the first writers of jobs of a stored version; not the
- * start, which would open every scope file ahead of its first request and skip the open check then. Per version only the row
+ * the one without (D411), once per scope file while the marker of migration 0034 stands; the scope store calls it
+ * right after the migrations of an open (`rehashOnOpen`). Per version only the row
  * of the newest ruleset `r1` up to the active one is rewritten, and only when the version has no row of the new
  * hash: the unique key holds one row per hash. A rewritten rejection learns its ruleset. Other rows keep their
  * hash and stay inert like any replaced profile. Null while extraction has no profile: the marker stays.
@@ -313,7 +313,8 @@ export function rehashProfiles(db: Db, settings: ExtractionSettings): Rehash | n
   const marked = db.prepare("SELECT 1 FROM extraction_rehash").get() !== undefined;
   const profile = profileOf(settings);
   if (!marked || profile === null) return null;
-  const current = Number(settings.ruleset.slice(1));
+  // A malformed ruleset must not remove the marker with nothing rewritten.
+  const current = Number(RulesetVersion.parse(settings.ruleset).slice(1));
   const rulesets = new Map<string, string>();
   for (let r = 1; r <= current; r++) rulesets.set(rulesetProfileHash(profile, `r${String(r)}`), `r${String(r)}`);
   const hash = profileHash(profile);

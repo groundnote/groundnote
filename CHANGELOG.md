@@ -15,9 +15,9 @@ All notable changes to this project are documented here. The format follows
   and `rejected_ruleset`; the contract `ExtractionProfile` loses `ruleset_version`, `ExtractionJob` gains both fields.
   The quality fingerprint keeps its value. **Migration:** scope migration 0034 rebuilds `extraction_job`, derives the
   code of every stored rejection from its issues and leaves its ruleset unknown, so each stored `secret-detected`
-  rejection of the current profile runs once more after the deploy. The first claim of a scope, or `extraction backfill`, rewrites the
+  rejection of the current profile runs once more after the deploy. The first open of each scope file after the deploy rewrites the
   stored `profile_hash` of the current prompt, model and kinds to the new formula (log line `extraction-profile-rehash`);
-  while extraction is off this waits until it runs with a model. Deploy this before any change of `RULESET`.
+  while extraction is off this waits for an open with a model. Deploy this before any change of `RULESET`.
 
 ### Added
 

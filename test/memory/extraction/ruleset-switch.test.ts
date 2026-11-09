@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaimedJob, profileHash, rulesetProfileHash } from "../../../src/contracts/extraction.js";
-import { backfill, rehashProfiles, requeueSecretRejected } from "../../../src/extraction/jobs.js";
-import { extractionBackfill } from "../../../src/extraction/ops.js";
+import { backfill, health, rehashProfiles, requeueSecretRejected } from "../../../src/extraction/jobs.js";
+import { extractionBackfill, rehashOnOpen } from "../../../src/extraction/ops.js";
+import { ScopeStore } from "../../../src/db/scope-store.js";
 import { currentProfileHash, profileOf, type ExtractionSettings } from "../../../src/extraction/profile.js";
 import { ExtractionService } from "../../../src/extraction/service.js";
 import { jsonLogger } from "../../../src/log.js";
@@ -16,9 +17,20 @@ const R13 = { ...settingsWith(), ruleset: "r13" };
 const SOURCES = ["jamie:m1", "jamie:m2", "jamie:m3", "jamie:m4"];
 
 const worlds: World[] = [];
+const reopened: ScopeStore[] = [];
 afterEach(() => {
+  for (const s of reopened.splice(0)) s.close();
   for (const w of worlds.splice(0)) w.close();
 });
+
+/** The files of `w` opened by a new process whose scope store rewrites after the migrations, as `main` wires it. */
+function reopen(w: World, settings: ExtractionSettings): ScopeStore {
+  w.stores.scopes.close();
+  const log = jsonLogger((line) => w.logs.push(line), () => w.now.at);
+  const scopes = new ScopeStore({ dataDir: w.stores.dataDir, scopes: ["acme", "beta"], ops: w.stores.ops, now: () => w.now.at, log, afterMigrate: rehashOnOpen(settings, log) });
+  reopened.push(scopes);
+  return scopes;
+}
 
 function setup(settings: ExtractionSettings = R12): World {
   const w = world(settings);
@@ -28,9 +40,9 @@ function setup(settings: ExtractionSettings = R12): World {
 }
 
 /** The service of a new process with other settings on the same files. */
-function restart(w: World, settings: ExtractionSettings): ExtractionService {
+function restart(w: World, settings: ExtractionSettings, scopes: ScopeStore = w.stores.scopes): ExtractionService {
   const log = jsonLogger((line) => w.logs.push(line), () => w.now.at);
-  return new ExtractionService({ settings, scopes: w.stores.scopes, identity: w.identity, proposals: w.proposals, entries: w.entries, log, now: () => w.now.at });
+  return new ExtractionService({ settings, scopes, identity: w.identity, proposals: w.proposals, entries: w.entries, log, now: () => w.now.at });
 }
 
 interface Row {
@@ -182,7 +194,7 @@ describe("the stamp of a rejection", () => {
   });
 });
 
-describe("rehashProfiles at start", () => {
+describe("rehashProfiles on open", () => {
   const profile = profileOf(R12) ?? never();
   const old = (r: string, p = profile): string => rulesetProfileHash(p, r);
 
@@ -210,29 +222,46 @@ describe("rehashProfiles at start", () => {
     expect(w.db.prepare("SELECT count(*) FROM extraction_rehash").pluck().get()).toBe(1);
   });
 
-  const stored = (w: World, state = "done"): void => {
-    SOURCES.forEach((source, i) => job(w, i + 1, { source, hash: old("r12"), state, outcome: state === "done" ? { state: "done", entries: 1 } : null }));
-  };
+  const rehashLogs = (w: World): Record<string, unknown>[] =>
+    w.logs.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === "extraction-profile-rehash");
 
-  it("an extraction backfill on a file not yet rewritten creates no job for versions stored under the old hash", () => {
-    const before = setup();
-    stored(before);
-    expect(backfill(before.db, "acme", R12, before.now.at)).toBe(4);
+  it("refuses a malformed ruleset and keeps the marker", () => {
     const w = setup();
-    stored(w);
-    expect(extractionBackfill(w.db, "acme", R12, w.now.at).created).toBe(0);
-    expect(w.db.prepare("SELECT count(*) FROM extraction_rehash").pluck().get()).toBe(0);
+    expect(() => rehashProfiles(w.db, { ...R12, ruleset: "x12" })).toThrow();
+    expect(w.db.prepare("SELECT count(*) FROM extraction_rehash").pluck().get()).toBe(1);
   });
 
-  it("the first claim rewrites before its sweep: open jobs of the old hash run on, not failed(profile-replaced)", async () => {
+  it("an r12 stock under the old formula, opened and claimed under r13: only the secret job runs, no new job, the rest stays", async () => {
     const w = setup();
-    stored(w, "queued");
-    const claimed = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 10 });
-    expect(claimed).toHaveLength(4);
-    expect(w.db.prepare("SELECT count(*) FROM extraction_job").pluck().get()).toBe(4);
-    expect(w.logs.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === "extraction-profile-rehash")).toEqual([
-      expect.objectContaining({ scope: "acme", jobs: 4, rulesets: "r12" }),
+    const done = job(w, 1, { source: "jamie:m1", hash: old("r12"), state: "done", outcome: { state: "done", entries: 1 } });
+    const secret = job(w, 2, rejected(old("r12"), "secret-detected", null, { source: "jamie:m2" }));
+    const intake = job(w, 3, rejected(old("r12"), "intake-refused", null, { source: "jamie:m3" }));
+    const empty = job(w, 4, { source: "jamie:m4", hash: old("r12"), state: "empty", outcome: { state: "empty" } });
+    const scopes = reopen(w, R13);
+    const claimed = await restart(w, R13, scopes).claim({ runner: "mini", scopes: ["acme"], limit: 10 });
+    expect(claimed.map((c) => c.job)).toEqual([secret]);
+    const db = scopes.open("acme");
+    expect(db.prepare("SELECT id, profile_hash, state, rejected_code, rejected_ruleset FROM extraction_job ORDER BY seq").all()).toEqual([
+      { id: done, profile_hash: hashOf(R13), state: "done", rejected_code: null, rejected_ruleset: null },
+      { id: secret, profile_hash: hashOf(R13), state: "claimed", rejected_code: null, rejected_ruleset: null },
+      { id: intake, profile_hash: hashOf(R13), state: "rejected_output", rejected_code: "intake-refused", rejected_ruleset: "r12" },
+      { id: empty, profile_hash: hashOf(R13), state: "empty", rejected_code: null, rejected_ruleset: null },
     ]);
+    expect(extractionBackfill(db, "acme", R13, w.now.at).created).toBe(0);
+  });
+
+  it("right after the open nothing counts as overdue, before any claim or backfill", () => {
+    const w = setup();
+    SOURCES.forEach((source, i) => job(w, i + 1, { source, hash: old("r12"), state: "done", outcome: { state: "done", entries: 1 } }));
+    const later = new Date("2026-03-15T12:00:00.000Z");
+    expect(health(w.db, hashOf(R12), "Europe/Berlin", later).overdue).toBe(4);
+    expect(backfill(w.db, "acme", R12, w.now.at)).toBe(4);
+    const v = setup();
+    SOURCES.forEach((source, i) => job(v, i + 1, { source, hash: old("r12"), state: "done", outcome: { state: "done", entries: 1 } }));
+    const db = reopen(v, R12).open("acme");
+    expect(health(db, hashOf(R12), "Europe/Berlin", later).overdue).toBe(0);
+    expect(db.prepare("SELECT count(*) FROM extraction_rehash").pluck().get()).toBe(0);
+    expect(rehashLogs(v)).toEqual([expect.objectContaining({ scope: "acme", jobs: 4, rulesets: "r12" })]);
   });
 });
 

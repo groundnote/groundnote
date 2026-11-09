@@ -4,10 +4,11 @@ Status: **accepted**, built in `feat/decouple-secret-ruleset-from-profile` on to
 coordinator and Ruben:
 
 - **E1 = A:** the server rewrites the stored `profile_hash` of existing jobs to the new formula (migration 0034 sets the
-  marker, `rehashProfiles` rewrites); no double validity of old and new hashes. Built: not in the composition root, but
-  at the first claim of a scope before its sweep and in `extraction backfill` before the backfill, the first writers of
-  jobs of a stored version. Opening every scope file at start cached its handle and skipped the open check of the first
-  request (`test/http/sources.test.ts`, `scope-locked`), and a locked scope would have stopped the start.
+  marker, `rehashProfiles` rewrites); no double validity of old and new hashes. Built: not as a loop in the composition root, but
+  right after the migrations of every open of a scope file (`ScopeStore` option `afterMigrate`, `rehashOnOpen`), so
+  `extraction status` and `doctor` see the new hashes too. Opening every scope file at start cached its handle and
+  skipped the open check of the first request (`test/http/sources.test.ts`, `scope-locked`), and a locked scope would
+  have stopped the start.
 - **E2:** a fixed rejection code and the ruleset of the rejection are columns of the job (`rejected_code`,
   `rejected_ruleset`); the requeue selects `secret-detected` under another or an unknown ruleset. Own PR, not merged
   into #41; breaking allowed, with a migration note in the CHANGELOG.

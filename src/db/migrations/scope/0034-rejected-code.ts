@@ -10,8 +10,8 @@ const issue = (pattern: string): string => `EXISTS (SELECT 1 FROM json_each(outc
  * A rejection gets its code and the ruleset it ended under as columns (D411), so a new ruleset queues again
  * exactly the jobs its secret scan ended instead of re-extracting every version. The code of a stored rejection
  * is derived once from its issues, first match wins, and the derivation is total; the ruleset stays NULL here.
- * `profile_hash` no longer holds the ruleset: the hash cannot be recomputed in SQL, so the start rewrites it
- * (`rehashProfiles`) while the one row of `extraction_rehash` stands. Claim, usage and entry reference the table,
+ * `profile_hash` no longer holds the ruleset: the hash cannot be recomputed in SQL, so the open of the file rewrites
+ * it right after the migrations (`afterMigrate`, `rehashProfiles`) while the one row of `extraction_rehash` stands. Claim, usage and entry reference the table,
  * so the table is copied out, dropped and created
  * again under its name, and the check of their keys waits for the commit, as in 0012.
  */

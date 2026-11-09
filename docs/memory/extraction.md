@@ -77,13 +77,14 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
   cause, the ruleset, has changed by definition.
 - A requeued job of a version a newer own one overtook ends `skipped(version-replaced)` at the claim (D410).
 - Scope migration 0034 derives the code of stored rejections from their issues (ruleset unknown) and sets the marker
-  `extraction_rehash`. The first claim of a scope (before its sweep) and `extraction backfill` (before the backfill)
-  rewrite with `rehashProfiles`, once per scope file and only while extraction has a profile,
+  `extraction_rehash`. Every open of a scope file rewrites right after the migrations (`ScopeStore` option
+  `afterMigrate`, wired by `main` with `rehashOnOpen`), once per file and only while extraction has a profile,
   the stored hashes of the current prompt, model and kinds under every ruleset `r1` up to the active one to the new
   formula: per version the row of the newest ruleset, unless the version already has a row of the new hash; a
   rewritten rejection learns its ruleset. Rows beside it keep their old hash and stay inert like any replaced profile.
-  The claim logs `extraction-profile-rehash {scope, jobs, rulesets}`. Not at start: opening every scope file there
-  would cache its handle ahead of the first request and skip the open check of that request.
+  So `extraction status` and `doctor` count nothing overdue after the deploy, and the claim and the backfill find the
+  new formula. The log line `extraction-profile-rehash {scope, jobs, rulesets}` names what moved. No loop of its own at
+  start: opening every scope file there would cache its handle ahead of the first request and skip its open check.
 - The quality fingerprint keeps the ruleset and its value (`rulesetProfileHash`, D347): stored green runs stay valid,
   and a new ruleset still needs a green run before it goes live.
 - Not yet: a job that ended `done` while some of its entries were refused as `secret-detected` is not queued again;

@@ -69,7 +69,7 @@ export const RulesetVersion = z.string().regex(/^r[1-9]\d*$/);
 
 /**
  * The profile with the ruleset, the formula `profile_hash` had before D411: what the quality gate measures (D347),
- * so its fingerprint keeps its value, and the key by which the start rewrites the stored hashes of jobs.
+ * so its fingerprint keeps its value, and the key by which the open of a scope file rewrites the stored hashes of jobs.
  */
 export function rulesetProfileHash(profile: ExtractionProfile, ruleset: string): string {
   const canonical = JSON.stringify([profile.prompt_version, profile.model, [...profile.kinds].sort(), ruleset]);

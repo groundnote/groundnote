@@ -32,7 +32,6 @@ import {
   leaseMatches,
   mayExtract,
   recordJobUsage,
-  rehashProfiles,
   sweep,
   tokensUsed,
   transientFailure,
@@ -115,9 +114,6 @@ export class ExtractionService {
       if (claimed.length >= request.limit) break;
       const db = this.deps.scopes.open(scope);
       const now = this.deps.now();
-      // D411: before the sweep, which would end every open job stored under the old formula.
-      const moved = rehashProfiles(db, this.deps.settings);
-      if (moved !== null) this.deps.log.info("extraction-profile-rehash", { scope, jobs: moved.jobs, rulesets: moved.rulesets.join(",") });
       sweep(db, hash, now);
       if (!this.backfilled.has(`${scope} ${hash}`)) {
         const created = backfill(db, scope, this.deps.settings, now);
