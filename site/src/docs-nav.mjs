@@ -24,6 +24,61 @@ export const DOCS_NAV = [
     ],
   },
   {
+    group: "Connect sources",
+    groupDe: "Quellen anbinden",
+    items: [
+      {
+        file: "guide/connectors/README.md",
+        label: "Sources overview",
+        labelDe: "Quellen im Überblick",
+        summary: "Which source comes in how, and what each one needs.",
+        summaryDe: "Welche Quelle wie hereinkommt und was jede braucht.",
+      },
+      {
+        file: "guide/connectors/gmail.md",
+        label: "Gmail",
+        labelDe: "Gmail",
+        summary: "One Gmail mailbox read-only over the Gmail API.",
+        summaryDe: "Ein Gmail-Postfach, nur lesend über die Gmail-API.",
+      },
+      {
+        file: "guide/connectors/imap.md",
+        label: "IMAP",
+        labelDe: "IMAP",
+        summary: "A local IMAP server such as Proton Mail Bridge, read-only.",
+        summaryDe: "Ein lokaler IMAP-Server wie Proton Mail Bridge, nur lesend.",
+      },
+      {
+        file: "guide/connectors/jamie.md",
+        label: "Jamie meetings",
+        labelDe: "Jamie-Besprechungen",
+        summary: "Finished Jamie meetings with summary, transcript and participants.",
+        summaryDe: "Abgeschlossene Jamie-Besprechungen mit Zusammenfassung, Mitschrift und Teilnehmern.",
+      },
+      {
+        file: "guide/connectors/notion.md",
+        label: "Notion",
+        labelDe: "Notion",
+        summary: "Notion pages as searchable passages, with a freshness check before quoting.",
+        summaryDe: "Notion-Seiten als durchsuchbare Abschnitte, mit Aktualitätsprüfung vor dem Zitat.",
+      },
+      {
+        file: "guide/connectors/paperless.md",
+        label: "Paperless documents",
+        labelDe: "Paperless-Dokumente",
+        summary: "The recognised text of scanned documents from Paperless-ngx.",
+        summaryDe: "Der erkannte Text gescannter Dokumente aus Paperless-ngx.",
+      },
+      {
+        file: "guide/connectors/clickup-hubspot.md",
+        label: "ClickUp and HubSpot",
+        labelDe: "ClickUp und HubSpot",
+        summary: "Links from entities to live records in ClickUp and HubSpot, and task handoff.",
+        summaryDe: "Verknüpfungen von Entitäten zu ClickUp- und HubSpot-Einträgen und die Übergabe von Aufgaben.",
+      },
+    ],
+  },
+  {
     group: "Run it",
     groupDe: "Betrieb",
     items: [

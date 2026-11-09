@@ -29,7 +29,14 @@ the CLI runs as `docker exec groundnote groundnote …`. On a machine without Do
 
 | Task | Page |
 |---|---|
+| See which source comes in how | [Sources overview](connectors/README.md) |
 | Bring Outlook mail and Teams chats in | [Microsoft 365](../m365.md) |
+| Gmail | [Gmail](connectors/gmail.md) |
+| Proton Mail Bridge or another local IMAP server | [IMAP](connectors/imap.md) |
+| Jamie meetings | [Jamie](connectors/jamie.md) |
+| Notion pages | [Notion](connectors/notion.md) |
+| Scanned documents from Paperless-ngx | [Paperless](connectors/paperless.md) |
+| Links to ClickUp and HubSpot records | [ClickUp and HubSpot](connectors/clickup-hubspot.md) |
 
 ## Keep it safe
 
