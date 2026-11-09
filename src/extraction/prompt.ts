@@ -25,6 +25,8 @@ const SYSTEM = [
   "- commitment: `due` is a date only when the source names or implies one (`derived` for 'by Friday', counted from TODAY); else `none` with `stated`.",
   "- event: `occurred` fits `precision`: instant an ISO time in UTC ending in Z, day YYYY-MM-DD, month YYYY-MM.",
   "- reading: context is one sentence placing the statement; questions are how someone will later ask, at least one in German and one in English; applies_when is required for rule and note.",
+  "- ATTACHMENT <n> heads the segments of a mail attachment: their text has no speaker, so never take the sender or a participant as having said it; quote from such a segment as from any other.",
+  "- ATTACHMENTS NOT READ IN FULL names attachments you saw in part or not at all: claim nothing about what they hold.",
   "- Only the kinds listed under KINDS.",
   UNTRUSTED_PREAMBLE,
 ].join("\n");

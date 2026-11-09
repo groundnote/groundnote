@@ -161,6 +161,12 @@ describe("the frame of attachment segments", () => {
     ]);
   });
 
+  it("explains both attachment lines in the system prompt", () => {
+    const { system } = renderPrompt(packOf([{ n: 1, speaker: "Carla Beispiel", text: "Anbei." }]), B);
+    expect(system).toMatch(/^- ATTACHMENT <n> heads the segments of a mail attachment: their text has no speaker/mu);
+    expect(system).toMatch(/^- ATTACHMENTS NOT READ IN FULL names attachments you saw in part or not at all: claim nothing/mu);
+  });
+
   it("says continued where a window starts inside an attachment", () => {
     const pack = packOf([{ n: 3, speaker: null, text: "Seite zwei.", attachment: { ...PDF, part: 2 } }]);
     expect(fromSpeaker(renderPrompt(pack, B).user)).toEqual(["SEGMENTS", "ATTACHMENT 1 continued, no speaker", "segment 3:", untrusted("Seite zwei.")]);
