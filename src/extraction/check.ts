@@ -1,7 +1,8 @@
-import { ExtractionResult } from "../contracts/extraction.js";
+import { ExtractionResult, HANDLE_MESSAGES } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
-import { DETAIL_ENTITY_FIELDS, EntityRef, NewEntityHandle, type EntryKind, type ExtractedEntry } from "../contracts/kinds.js";
+import { DETAIL_ENTITY_FIELDS, ENTRY_REFINE_MESSAGES, EntityRef, NewEntityHandle, type EntryKind, type ExtractedEntry } from "../contracts/kinds.js";
 import { normalizeQuote } from "../domain/quote-check.js";
+import { DAY_MESSAGE } from "../domain/schemas.js";
 import type { NumberedSegment, WindowBounds } from "./segments.js";
 
 /**
@@ -162,19 +163,13 @@ function checkEntry(frame: WindowFrame, entry: ExtractedEntry, at: string, issue
 const SCHEMA_KEY = /^[a-z][a-z_]{0,39}$/;
 
 /**
- * The fixed messages of the refinements `ExtractionResult` runs (src/contracts/kinds.ts, extraction.ts).
- * A bare `schema-custom` does not say which coupling failed, so the retry repeated the mistake.
+ * The fixed messages of the refinements `ExtractionResult` runs, taken from where each refinement
+ * lives. A bare `schema-custom` does not say which coupling failed, so the retry repeated the mistake.
  */
-const SCHEMA_REASONS: ReadonlySet<string> = new Set([
-  "key and value are set together",
-  "rationale is set exactly when rationale_state is stated",
-  "rationale_quote is set exactly when rationale_state is stated",
-  "no due date can be derived",
-  "occurred does not fit precision",
-  "only a resolution has motivated_by",
-  "a rule or note states when it applies",
-  "handle-duplicate",
-  "handle-undeclared",
+export const SCHEMA_REASONS: ReadonlySet<string> = new Set([
+  ...Object.values(ENTRY_REFINE_MESSAGES),
+  DAY_MESSAGE,
+  ...Object.values(HANDLE_MESSAGES),
 ]);
 
 /**

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { checkWindow, dedupeAcrossWindows, parseOutput, quoteStartsIn, schemaIssue, unframedQuote, type WindowFrame } from "../../../src/extraction/check.js";
 import { normalizeQuote } from "../../../src/domain/quote-check.js";
 import { neutralize } from "../../../src/security/untrusted.js";
-import { commitment, result, SEGMENTS } from "./setup.js";
+import { commitment, READING, result, SEGMENTS } from "./setup.js";
 
 const segments = SEGMENTS.map((s) => ({ ...s, timed: true }));
 const frame: WindowFrame = {
@@ -125,6 +125,12 @@ describe("checkWindow", () => {
   it("says which coupling failed when a value comes without its key", () => {
     const unkeyed = commitment({ kind: "trait", details: { person: "entity/acme-e0001", key: null, value: "per Telefon", self_stated: true } });
     expect(issues(result([unkeyed], []))).toEqual(["window 1, entries[0].details.value: schema-custom (key and value are set together)"]);
+  });
+
+  it("says that the questions lack a language and that a day names no calendar day", () => {
+    const oneLanguage = commitment({ reading: { ...READING, questions: READING.questions.map((q) => ({ ...q, lang: "de" })) } });
+    expect(issues(result([oneLanguage]))).toEqual(["window 1, entries[0].reading.questions: schema-custom (questions need de and en)"]);
+    expect(issues(result([commitment({ valid_from: "2026-02-30" })]))).toEqual(["window 1, entries[0].valid_from: schema-custom (must be a calendar day)"]);
   });
 
   it("adds only a listed message of the schema, never another one", () => {

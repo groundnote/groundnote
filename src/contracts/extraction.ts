@@ -184,6 +184,9 @@ function handlesIn(entry: ExtractedEntry): string[] {
   return values.filter((value): value is string => NewEntityHandle.safeParse(value).success);
 }
 
+/** The messages of the handle checks `ExtractionResult` runs over the whole result. */
+export const HANDLE_MESSAGES = { duplicate: "handle-duplicate", undeclared: "handle-undeclared" } as const;
+
 /** What a model returns: a list, or explicitly nothing. Silence is no result. */
 export const ExtractionResult = z.discriminatedUnion("nothing_found", [
   z.object({ nothing_found: z.literal(true) }).strict(),
@@ -196,11 +199,11 @@ export const ExtractionResult = z.discriminatedUnion("nothing_found", [
     .strict()
     .superRefine((result, ctx) => {
       const declared = result.new_entities.map((entity) => entity.handle);
-      if (new Set(declared).size !== declared.length) ctx.addIssue({ code: "custom", path: ["new_entities"], message: "handle-duplicate" });
+      if (new Set(declared).size !== declared.length) ctx.addIssue({ code: "custom", path: ["new_entities"], message: HANDLE_MESSAGES.duplicate });
       const known = new Set(declared);
       result.entries.forEach((entry, i) => {
         for (const handle of handlesIn(entry)) {
-          if (!known.has(handle)) ctx.addIssue({ code: "custom", path: ["entries", i, "details"], message: "handle-undeclared" });
+          if (!known.has(handle)) ctx.addIssue({ code: "custom", path: ["entries", i, "details"], message: HANDLE_MESSAGES.undeclared });
         }
       });
     }),

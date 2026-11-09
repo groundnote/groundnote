@@ -7,11 +7,13 @@ import { isCalendarDay } from "./time.js";
 
 export { ScopeName };
 
+/** What `Day` answers for a well-formed string that names no day, such as `2026-02-30`. */
+export const DAY_MESSAGE = "must be a calendar day";
 /** Calendar day `YYYY-MM-DD` (validity dates). */
 export const Day = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .refine(isCalendarDay, { message: "must be a calendar day" });
+  .refine(isCalendarDay, { message: DAY_MESSAGE });
 /** UTC instant ending in `Z`, no offset. */
 export const Instant = z.iso.datetime();
 export const RuleId = z.string().regex(RULE_ID);
