@@ -8,7 +8,7 @@ export { ConnectorConfig, ConnectorsConfig, HANDOFF_FIELDS, checkConnectors } fr
 export type { HandoffConnectorConfig, IngestConnectorConfig, LinkConnectorConfig } from "./connectors.js";
 export { FREEMAIL_DOMAINS, IdentityConfig, ROLE_LOCAL_PARTS, isFreemailDomain, isRoleAddress } from "./identity.js";
 export { ENTRY_KINDS, KindsConfig, recheckDaysOf } from "./kinds.js";
-export { listCostUsd, priceOf } from "./prices.js";
+export { listCostUsd, priceOf, withListCacheRates } from "./prices.js";
 export type { EntryKindName } from "./kinds.js";
 
 const DEFAULT_EXTRACTION_USD_MONTH = 10;
@@ -32,8 +32,17 @@ export const ExtractionConfig = z
     /**
      * USD per million tokens. The internal runner needs it for every API call; for the subscription runner,
      * which reports no cost, the server books usage at this price, else at the model's list price (Q15).
+     * Cache rates left out are the model's list rates, else the input price (`priceOf`).
      */
-    price: z.object({ input_usd_per_mtok: z.number().min(0).max(1000), output_usd_per_mtok: z.number().min(0).max(1000) }).strict().optional(),
+    price: z
+      .object({
+        input_usd_per_mtok: z.number().min(0).max(1000),
+        output_usd_per_mtok: z.number().min(0).max(1000),
+        cache_read_usd_per_mtok: z.number().min(0).max(1000).optional(),
+        cache_write_usd_per_mtok: z.number().min(0).max(1000).optional(),
+      })
+      .strict()
+      .optional(),
     kinds: z
       .array(z.enum(ENTRY_KINDS))
       .min(1)

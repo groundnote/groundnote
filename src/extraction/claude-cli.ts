@@ -32,7 +32,8 @@ const Answer = z.object({
 });
 
 /**
- * Reads the JSON the CLI prints; usage counts cached input too, since it is input the model read. With
+ * Reads the JSON the CLI prints; usage counts cached input too, since it is input the model read, and says
+ * how much of it was cache reads and writes, which the server books at their own rates. With
  * `--json-schema` the structured answer is the text, else the plain result.
  */
 export function parseCliAnswer(stdout: string): { text: string; usage: Usage } {
@@ -41,7 +42,13 @@ export function parseCliAnswer(stdout: string): { text: string; usage: Usage } {
   const u = answer.usage;
   return {
     text: answer.structured_output === undefined ? answer.result : JSON.stringify(unwrapAnswer(answer.structured_output)),
-    usage: { input_tokens: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, output_tokens: u.output_tokens, cost_usd: null },
+    usage: {
+      input_tokens: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens,
+      output_tokens: u.output_tokens,
+      cache_read_input_tokens: u.cache_read_input_tokens,
+      cache_creation_input_tokens: u.cache_creation_input_tokens,
+      cost_usd: null,
+    },
   };
 }
 

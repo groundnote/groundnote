@@ -14,10 +14,13 @@ import {
   isFreemailDomain,
   isRoleAddress,
   jevAllowed,
+  listCostUsd,
+  priceOf,
   recheckDaysOf,
   traitKeysOf,
   type EntryKindName,
 } from "../../../src/config/memory/index.js";
+import { LIST_PRICES } from "../../../src/config/memory/prices.js";
 import { fixtures } from "../../fixtures/contracts/index.js";
 import { validConfig } from "../../support/config.js";
 
@@ -208,6 +211,38 @@ describe("ExtractionConfig", () => {
     expect(ExtractionConfig.safeParse({ enabled: true, runner: "internal", model: "beispiel-modell-1", price }).success).toBe(false);
     expect(ExtractionConfig.safeParse({ enabled: true, runner: "internal", model: "beispiel-modell-1", api_key_env: "GROUNDNOTE_EXTRACTION_MODEL_KEY" }).success).toBe(false);
     expect(ExtractionConfig.safeParse({ enabled: true, runner: "internal", model: "beispiel-modell-1", api_key_env: "GROUNDNOTE_EXTRACTION_MODEL_KEY", price }).success).toBe(true);
+  });
+
+  it("takes cache rates in the configured price, else those of the model's list price", () => {
+    const price = { input_usd_per_mtok: 3, output_usd_per_mtok: 15 };
+    const cached = { ...price, cache_read_usd_per_mtok: 0.3, cache_write_usd_per_mtok: 3.75 };
+    expect(priceOf(ExtractionConfig.parse({ model: "beispiel-modell-1", price: cached }))).toEqual(cached);
+    expect(priceOf(ExtractionConfig.parse({ model: "claude-opus-5-5", price }))).toMatchObject({ ...price, cache_read_usd_per_mtok: 0.2, cache_write_usd_per_mtok: 5 });
+    expect(priceOf(ExtractionConfig.parse({ model: "beispiel-modell-1", price }))).toMatchObject({ cache_read_usd_per_mtok: undefined, cache_write_usd_per_mtok: undefined });
+    expect(priceOf(ExtractionConfig.parse({ model: "claude-sonnet-5-5" }))).toEqual(LIST_PRICES["claude-sonnet-5-5"]);
+  });
+});
+
+describe("listCostUsd", () => {
+  const opus = { input_usd_per_mtok: 4, output_usd_per_mtok: 20, cache_read_usd_per_mtok: 0.2, cache_write_usd_per_mtok: 5 };
+  const cached = { input_tokens: 1_300_000, output_tokens: 10_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 200_000 };
+
+  it("books cache reads and writes at their own rates and the rest of the input at the input price", () => {
+    expect(listCostUsd(cached, opus)).toBeCloseTo(0.4 + 0.2 + 1 + 0.2, 10);
+  });
+
+  it("books all input at the input price when the usage has no cache split", () => {
+    expect(listCostUsd({ input_tokens: 1_000_000, output_tokens: 100_000 }, opus)).toBeCloseTo(4 + 2, 10);
+  });
+
+  it("books cached input at the input price when the price has no cache rates, never lower", () => {
+    expect(listCostUsd(cached, { input_usd_per_mtok: 4, output_usd_per_mtok: 20 })).toBeCloseTo(5.2 + 0.2, 10);
+  });
+
+  it("knows the list cache rates of the models in the table", () => {
+    expect(LIST_PRICES["claude-opus-5-5"]).toEqual(opus);
+    expect(LIST_PRICES["claude-sonnet-5-5"]).toEqual({ input_usd_per_mtok: 2, output_usd_per_mtok: 10, cache_read_usd_per_mtok: 0.2, cache_write_usd_per_mtok: 2.5 });
+    expect(LIST_PRICES["claude-fable-5-1"]).toEqual({ input_usd_per_mtok: 10, output_usd_per_mtok: 50, cache_read_usd_per_mtok: 0.25, cache_write_usd_per_mtok: 12.5 });
   });
 });
 
