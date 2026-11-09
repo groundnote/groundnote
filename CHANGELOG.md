@@ -180,8 +180,8 @@ All notable changes to this project are documented here. The format follows
   `[U+XXXX×n]` (`[U+XXXX×n spaced]` when whitespace stands between them), which a quote may carry and which
   reads back as the stored text, up to whitespace the quote checks collapse anyway. The system prompt asks to answer
   again every entry of PREVIOUS ENTRIES that the new version still carries. Other prompts (judges, MCP) are
-  unchanged. A synthetic newsletter mail of twelve paragraphs with a spaced preheader shrinks from 7 578 to 2 522
-  characters of user prompt. The system prompt and the details guide state each coupling of the details fields (a
+  unchanged. On 24 real mails the user prompt shrinks from 154k to 85k characters (−45 %), the cost per mail over the
+  API by 48 %. The system prompt and the details guide state each coupling of the details fields (a
   fact or trait value only with a trait key, else both null), and a refused refinement names its fixed message in
   the remedy (`schema-custom (key and value are set together)`); under `p2`, 13 of 24 mails needed a retry, 25 of
   26 issues a value without a key.
