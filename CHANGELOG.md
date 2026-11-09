@@ -34,6 +34,17 @@ All notable changes to this project are documented here. The format follows
   the defaults (10 USD, 400 000 tokens) a `claude-fable-5-1` scope claims nothing; raise its cap or lower
   `max_tokens_per_job`. `extraction status` gains `reserve_usd_job`, and the new `doctor` line `extraction-cap` fails
   while one job's reservation is above a scope's cap other than 0.
+- `memory.extraction.max_tokens_per_job` holds per kind of source (`jamie`, `mail`, `chat`, `notion`, the kinds of
+  `source.kind`): a number still holds for every kind, an object sets some and leaves the rest at their default.
+  Defaults: `jamie` 400 000 (practice test 3, Q14: 100 000 ended 13 of 22 meetings), `mail` 100 000 (M1 in
+  `docs/practice-findings.md`: about 8 600 tokens per mail, about 45 000 for a mail at the attachment limit with its
+  retry), `chat` and `notion` 400 000 as before. A config that sets a number keeps it for mails too. The claim, the
+  delivery, the reservation and the quality probe take the limit of the job's kind, and a meeting that no longer fits
+  the cap this month waits in `budget` without holding mails. `extraction status` keeps every field: `max_tokens_per_job`
+  and `reserve_usd_job` are the largest over the kinds, the biggest job possible, and the new `source_kinds.<kind>`
+  holds the limit, the reservation, the open jobs and the jobs ended per token limit. The `doctor` lines
+  `extraction-token-limit` and `extraction-cap` judge per kind, so a meeting ended at 100 000 under the old limit no
+  longer warns, a mail ended there does.
 
 ### Added
 

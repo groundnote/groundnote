@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DELIVER_FAILED, TOKEN_LIMIT } from "../../contracts/extraction.js";
+import { DELIVER_FAILED } from "../../contracts/extraction.js";
 import { ExtractionStatus, LEASE_EXPIRED } from "../../extraction/ops-schemas.js";
 import { qualityFinding } from "../../quality/status.js";
 import type { EvalStatusAnswer } from "../cli-eval.js";
@@ -73,44 +73,49 @@ function checkFailed(statuses: readonly ExtractionStatus[] | null): Finding {
   return warn("extraction-failed", [...faults, ...expired].join("; "), remedy);
 }
 
-/** The limit in a `token-limit:<limit>` code; undefined for any other code. */
-function tokenLimitOf(code: string): number | undefined {
-  const match = new RegExp(`^${TOKEN_LIMIT}:(\\d{1,9})$`, "u").exec(code);
-  return match === null ? undefined : Number(match[1]);
-}
-
 /**
- * Jobs that ran into `max_tokens_per_job` (practice test 3, Q14), counted only while the limit in force is
- * no higher than the one they ran into: such a source would end there again. Once the operator raises the
- * limit the line turns ok, although those jobs stay failed.
+ * Jobs that ran into `max_tokens_per_job` of their kind of source (practice test 3, Q14), counted only while the
+ * limit of that kind is no higher than the one they ran into: such a source would end there again. Once the
+ * operator raises the limit the line turns ok, although those jobs stay failed. Per kind, since meetings ended at
+ * 100 000 under the old limit while that is the limit of mails now.
  */
 function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding {
   if (statuses === null) return skip("extraction-token-limit", NOT_ANSWERED);
-  const ended = statuses.flatMap((s) => {
-    const n = Object.entries(s.failed)
-      .filter(([code]) => (tokenLimitOf(code) ?? 0) >= s.max_tokens_per_job)
-      .reduce((sum, [, count]) => sum + count, 0);
-    return n > 0 ? [`${s.scope}: ${String(n)} job(s) ended at max_tokens_per_job ${String(s.max_tokens_per_job)}`] : [];
-  });
+  const ended = statuses.flatMap((s) =>
+    Object.entries(s.source_kinds).flatMap(([kind, k]) => {
+      const n = Object.entries(k.token_limit)
+        .filter(([limit]) => Number(limit) >= k.max_tokens_per_job)
+        .reduce((sum, [, count]) => sum + count, 0);
+      return n > 0 ? [`${s.scope}: ${String(n)} ${kind} job(s) ended at max_tokens_per_job.${kind} ${String(k.max_tokens_per_job)}`] : [];
+    }),
+  );
   if (ended.length > 0) {
-    return warn("extraction-token-limit", ended.join("; "), "raise memory.extraction.max_tokens_per_job above the largest source's need; the jobs ended so far stay failed, the line turns ok");
+    return warn(
+      "extraction-token-limit",
+      ended.join("; "),
+      "raise memory.extraction.max_tokens_per_job.<kind> above the largest source's need; the jobs ended so far stay failed, the line turns ok",
+    );
   }
   return ok("extraction-token-limit", "no job ended at the token limit");
 }
 
 /**
- * A claim reserves the most one job can cost and is refused while that passes the cap, so a scope whose cap is
- * below one reservation never starts a job. A cap of 0 is the operator's pause and stays ok.
+ * A claim reserves the most one job of its kind can cost and is refused while that passes the cap, so an open job of
+ * a kind whose reservation is above the cap never starts. Only kinds with open jobs count, so a scope without
+ * meetings raises no alarm for them. A cap of 0 is the operator's pause and stays ok.
  */
 function checkCap(statuses: readonly ExtractionStatus[] | null): Finding {
   if (statuses === null) return skip("extraction-cap", NOT_ANSWERED);
   const blocked = statuses.flatMap((s) =>
-    s.enabled && s.reserve_usd_job !== null && s.cap_usd_month > 0 && s.reserve_usd_job > s.cap_usd_month
-      ? [`${s.scope}: one job reserves ${s.reserve_usd_job.toFixed(2)} USD, the cap is ${s.cap_usd_month.toFixed(2)} USD`]
-      : [],
+    Object.entries(s.source_kinds).flatMap(([kind, k]) =>
+      s.enabled && k.open > 0 && k.reserve_usd_job !== null && s.cap_usd_month > 0 && k.reserve_usd_job > s.cap_usd_month
+        ? [{ kind, line: `${s.scope}: one ${kind} job reserves ${k.reserve_usd_job.toFixed(2)} USD, the cap is ${s.cap_usd_month.toFixed(2)} USD` }]
+        : [],
+    ),
   );
   if (blocked.length > 0) {
-    return fail("extraction-cap", blocked.join("; "), "raise the scope's budgets.extraction_usd_month or lower memory.extraction.max_tokens_per_job until one job fits");
+    const limits = [...new Set(blocked.map((b) => `memory.extraction.max_tokens_per_job.${b.kind}`))].join(", ");
+    return fail("extraction-cap", blocked.map((b) => b.line).join("; "), `raise the scope's budgets.extraction_usd_month or lower ${limits} until one job fits`);
   }
   return ok("extraction-cap", "one job's reservation fits under every cap");
 }

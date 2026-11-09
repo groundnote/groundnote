@@ -55,10 +55,15 @@ export function maxCostUsd(tokens: number, price: TokenPrice): number {
   return (tokens * Math.max(...rates)) / 1_000_000;
 }
 
-/** What a claim reserves of the monthly cap: `max_tokens_per_job` at `maxCostUsd`; undefined without a price. */
-export function reservationUsd(extraction: { model?: string | undefined; price?: TokenPrice | undefined; max_tokens_per_job: number }): number | undefined {
+/** What a claim reserves of the monthly cap per kind of source: its `max_tokens_per_job` at `maxCostUsd`; undefined without a price. */
+export function reservationsUsd<K extends string>(extraction: {
+  model?: string | undefined;
+  price?: TokenPrice | undefined;
+  max_tokens_per_job: Readonly<Record<K, number>>;
+}): Record<K, number> | undefined {
   const price = priceOf(extraction);
-  return price === undefined ? undefined : maxCostUsd(extraction.max_tokens_per_job, price);
+  if (price === undefined) return undefined;
+  return Object.fromEntries(Object.entries<number>(extraction.max_tokens_per_job).map(([kind, tokens]) => [kind, maxCostUsd(tokens, price)])) as Record<K, number>;
 }
 
 /**
