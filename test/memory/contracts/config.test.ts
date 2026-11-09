@@ -20,7 +20,7 @@ import {
   traitKeysOf,
   type EntryKindName,
 } from "../../../src/config/memory/index.js";
-import { LIST_PRICES } from "../../../src/config/memory/prices.js";
+import { BATCH_PRICE_FACTOR, LIST_PRICES } from "../../../src/config/memory/prices.js";
 import { fixtures } from "../../fixtures/contracts/index.js";
 import { validConfig } from "../../support/config.js";
 
@@ -229,6 +229,13 @@ describe("listCostUsd", () => {
 
   it("books cache reads and writes at their own rates and the rest of the input at the input price", () => {
     expect(listCostUsd(cached, opus)).toBeCloseTo(0.4 + 0.2 + 1 + 0.2, 10);
+  });
+
+  it("books a batch usage at half of every rate, cache reads and writes included", () => {
+    expect(BATCH_PRICE_FACTOR).toBe(0.5);
+    expect(listCostUsd(cached, opus, "batch")).toBeCloseTo((0.4 + 0.2 + 1 + 0.2) / 2, 10);
+    expect(listCostUsd(cached, { input_usd_per_mtok: 4, output_usd_per_mtok: 20 }, "batch")).toBeCloseTo((0.4 + 4 + 1.6 + 0.2) / 2, 10);
+    expect(listCostUsd(cached, opus, "standard")).toBe(listCostUsd(cached, opus));
   });
 
   it("books all input at the input price when the usage has no cache split", () => {

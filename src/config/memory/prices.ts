@@ -45,15 +45,18 @@ function withListCacheRates(price: TokenPrice, model: string | undefined): Token
  * The list cost of a usage. `input_tokens` holds cache reads and writes too (`Usage`), so they are taken out
  * of it and booked at their own rates; a usage without the split books all input at the input price. A rate the
  * price lacks never books below list cost: reads at the input price (list: at most a tenth of it), writes at twice the input
- * price (list: 1.25× for the 5-minute cache, 2× for the one-hour cache).
+ * price (list: 1.25× for the 5-minute cache, 2× for the one-hour cache). A `batch` usage is booked at
+ * `BATCH_PRICE_FACTOR` of all four rates.
  */
 export function listCostUsd(
   usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | undefined; cache_creation_input_tokens?: number | undefined },
   price: TokenPrice,
+  mode: PriceMode = "standard",
 ): number {
   const read = usage.cache_read_input_tokens ?? 0;
   const write = usage.cache_creation_input_tokens ?? 0;
   return (
+    (mode === "batch" ? BATCH_PRICE_FACTOR : 1) *
     ((usage.input_tokens - read - write) * price.input_usd_per_mtok +
       read * (price.cache_read_usd_per_mtok ?? price.input_usd_per_mtok) +
       write * (price.cache_write_usd_per_mtok ?? 2 * price.input_usd_per_mtok) +
@@ -61,3 +64,13 @@ export function listCostUsd(
     1_000_000
   );
 }
+
+/** How a call was sent: one by one over the Messages API, or within a Message Batch. */
+export type PriceMode = "standard" | "batch";
+
+/**
+ * The Message Batches API halves input and output, and the cache multipliers stack with it, so cache reads and
+ * writes cost half as well (platform.claude.com, `about-claude/pricing` "Batch processing" and "Prompt caching",
+ * retrieved 2026-11-09). It applies to a configured `memory.extraction.price` too, which states the standard rates.
+ */
+export const BATCH_PRICE_FACTOR = 0.5;
