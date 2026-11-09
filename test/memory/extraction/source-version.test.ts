@@ -169,6 +169,28 @@ describe("from delivery through the real port (D410)", () => {
     expect(w.db.prepare("SELECT by_rule_id, cause, source_version FROM proposal_replaced").all()).toEqual([{ by_rule_id: successor, cause: "source-version", source_version: 2 }]);
   });
 
+  it("a proposal replaced by a newer version, never expired, ends the links that followed it (D410, D416)", async () => {
+    const w = setup();
+    const service = realService(w);
+    const first = await claimFrom(service);
+    await service.deliver(first.job, { lease: first.lease, windows: [{ index: 1, output: result() }], usage: USAGE });
+    const oldId = w.db.prepare("SELECT rule_id FROM proposal_key").pluck().get() as string;
+    const at = w.now.at.toISOString();
+    insert(w.db, "link", {
+      follows_proposal: 1, seq: 1, id: "acme-l0001", from_ref: `rule/${oldId}`, to_ref: "entity/acme-e0001", type: "corroborates", origin: "proposed", confidence: null,
+      reason: "Zitat des alten Vorschlags", evidence: null, valid_from: at, valid_to: null, created_at: at, created_by: "service:extraction",
+    });
+    newVersion(w);
+    for (const segment of [...SEGMENTS, { n: 3, start_s: 30, speaker: "Anna Beispiel", text: "Danke, dann warte ich bis Freitag darauf." }]) insert(w.db, "source_version_segment", { source_id: SOURCE, version: 2, ...segment });
+    w.db.prepare("INSERT INTO source_participant (source_id, version, n, name, address) SELECT source_id, 2, n, name, address FROM source_participant WHERE source_id = ? AND version = 1").run(SOURCE);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 2, extract: true });
+    const job = await claimFrom(service);
+    await service.deliver(job.job, { lease: job.lease, windows: [{ index: 1, output: result() }], usage: USAGE });
+    expect(w.db.prepare("SELECT cause FROM proposal_replaced WHERE rule_id = ?").pluck().get(oldId)).toBe("source-version");
+    expect(w.db.prepare("SELECT count(*) FROM proposal_expiry").pluck().get()).toBe(0);
+    expect(w.db.prepare("SELECT valid_to FROM link WHERE id = 'acme-l0001'").pluck().get()).not.toBeNull();
+  });
+
   it("a newer version with nothing new ends empty at the claim and retires through the real port without successor (D410)", async () => {
     const w = setup();
     const service = realService(w);
