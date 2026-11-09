@@ -227,6 +227,12 @@ function replace(db: Db, ruleId: string, version: number, by: string | null, sou
   endLinksFrom(db, `rule/${ruleId}`, at);
 }
 
+/** What `take` commits, and the links it filed, for the log line after the commit. */
+interface Taken {
+  answer: ProposalResult;
+  filed: { ruleId: string; tally: LinkTally } | null;
+}
+
 export class KindsProposalPort implements ProposalPort {
   constructor(private readonly deps: KindsProposalDeps) {}
 
@@ -245,11 +251,10 @@ export class KindsProposalPort implements ProposalPort {
     // The id the writer stores: a manual source is the caller's own `manual:<grant>`, whatever id it named.
     const sourceId = input.source.kind === "manual" ? `manual:${context.grantId}` : proposal.source.id;
     const key = [sourceId, quoteKey(proposal.source.quote), proposal.body.kind] as const;
-    let filed: { ruleId: string; tally: LinkTally } | null = null;
-    const answer = db.transaction((): ProposalResult => {
+    const { answer, filed } = db.transaction((): Taken => {
       // Screened first: a duplicate answers from the store, so it must not show a source the caller may not see.
       const screened = screenProposal(db, input, context);
-      if (!screened.ok) return refusedOf(screened);
+      if (!screened.ok) return { answer: refusedOf(screened), filed: null };
       const known = db.prepare("SELECT rule_id FROM proposal_key WHERE source_id = ? AND quote_sha256 = ? AND kind = ?").pluck().get(...key) as string | undefined;
       const expired = known !== undefined && isExpired(db, known);
       // The same quote extracted from a newer own version takes the key over (D410); the outdated one is replaced.
@@ -257,12 +262,12 @@ export class KindsProposalPort implements ProposalPort {
       // An expired proposal (D393) no longer answers for its quote: the new one takes the key over.
       if (known !== undefined && !expired && !outdated) {
         const version = db.prepare("SELECT max(version) FROM rule_version WHERE rule_id = ?").pluck().get(known) as number;
-        return { outcome: "duplicate", ref: ruleRef(known, version) };
+        return { answer: { outcome: "duplicate", ref: ruleRef(known, version) }, filed: null };
       }
       // Taking over the key of an expired or outdated proposal is what the source limit lets past (D393, D410).
       const filing = known === undefined ? context : expired ? { ...context, takesOverExpired: known } : { ...context, takesOverOutdated: known };
       const result = fileScreened(db, screened.request, filing);
-      if (!result.ok) return refusedOf(result);
+      if (!result.ok) return { answer: refusedOf(result), filed: null };
       const ruleId = result.created.ref.replace(/^rule\//, "").replace(/@\d+$/, "");
       db.prepare(
         "INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?) ON CONFLICT (source_id, quote_sha256, kind) DO UPDATE SET rule_id = excluded.rule_id",
@@ -278,15 +283,16 @@ export class KindsProposalPort implements ProposalPort {
       }
       // Last, so a link sees its rule as it stands: adopted, proposed or waiting (D416, D309).
       const tally = fileProposalLinks(db, this.deps.links, proposal, ruleId, context.grantId, context.now);
-      filed = { ruleId, tally };
       const dropped = tally.dropped > 0 ? { links_dropped: tally.dropped } : {};
-      if (hold) return { outcome: "waiting", ref: ruleRef(ruleId, 1), ...dropped };
-      return { outcome: "created", ref: result.created.ref, status: result.created.status, exception: storedException(db, ruleId, 1), ...dropped };
+      const taken: ProposalResult = hold
+        ? { outcome: "waiting", ref: ruleRef(ruleId, 1), ...dropped }
+        : { outcome: "created", ref: result.created.ref, status: result.created.status, exception: storedException(db, ruleId, 1), ...dropped };
+      return { answer: taken, filed: { ruleId, tally } };
     })();
-    const done = filed as { ruleId: string; tally: LinkTally } | null;
-    if (done !== null && done.tally.dropped + done.tally.cut > 0) {
-      const { tally } = done;
-      context.log.warn("proposal-links", { scope: proposal.scope, rule: done.ruleId, filed: tally.filed, dropped: tally.dropped, causes: causesOf(tally), cut: tally.cut });
+    // After the commit: a line about a rolled-back filing would name a rule that does not exist.
+    if (filed !== null && filed.tally.dropped + filed.tally.cut > 0) {
+      const { tally } = filed;
+      context.log.warn("proposal-links", { scope: proposal.scope, rule: filed.ruleId, filed: tally.filed, dropped: tally.dropped, causes: causesOf(tally), cut: tally.cut });
     }
     return answer;
   }
