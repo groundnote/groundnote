@@ -620,6 +620,7 @@ database backend, for instance) may hold `sealed-release` and still needs a sign
 | `GET /v1/sealed/releases/:rid?wait=30` | api, `sealed-release`, same grant | status, or the `caller` value once |
 | `POST /approval/sealed/:scope/:sid/{lock,unlock,dismiss}` | approval, person | events |
 | `POST /v1/redactions` (existing) | approval, `redact` | delete and shred (10) |
+| `GET /v1/sealed/dms/tasks`, `POST /v1/sealed/dms/reports`, `GET /v1/sealed/events` | api, `read` / `sealed-write` | executor variant and deletion events of section 13 |
 | `/keyholder/v1/*` | key-holder channel, holder signature | requests, outcomes, re-seal uploads, `sealed-verify`, revocation list, operation and set signatures |
 
 MCP tools (scope named in every call, `docs/agents.md` §1): `sealed_list`, `sealed_resolve`,
@@ -666,7 +667,9 @@ proposal, a mail draft or another memory. No tool signs, locks, deletes or chang
   4. the **paper recovery key bypasses holder deny lists**, so deletion is final against it only when no
      copy of the blob remains: live data at once, backups after their retention, and every ad hoc
      ciphertext export listed in `sealed_export_log`, which the deletion page names with the request to
-     destroy it.
+     destroy it;
+  5. a content-free deletion event (ref, time, reason code) goes to the DMS side, so a stub that points to
+     the entry is updated (13).
 - **Export**: the default export carries the sealed tables **without** the `blob` column (metadata only),
   and masked text (12). Ciphertext leaves the host only through `groundnote sealed recovery-export`, an ad
   hoc command for the recovery ceremony that writes one file encrypted to the scope backup key, records it
@@ -750,6 +753,7 @@ passages, `search_log`, older backups and exports.
 | Path | Rule | Where |
 |---|---|---|
 | Intake | detectors before the first write; spans replaced (11.1) | `src/sealed/intake.ts` (new), every writer of `source_segment`, `source_attachment` (`src/db/migrations/scope/0001-init.ts:44`, `:52`), source versions, passages |
+| DMS attachment feeder | a document carrying the stub marker yields no text and nothing in memory, miss `sealed-stub` (13) | `src/attachments/paperless.ts` |
 | Secret scan | unchanged; additionally each sealed detector runs at proposal intake: a hit is `422 sealed-value-detected`, nothing stored, a content-free finding row (pattern of `secret_finding`) | `src/decision/policy/intake.ts`, `secrets.ts` |
 | **Search query** | the sealed detectors and `findSecrets` run on the query text, its terms and variants **before** stages b and c and before `search_log`: a hit replaces the span by `⟦<kind>⟧` in everything that follows (JEV request body, `search_log.terms`, `variants`, the input hash over the masked form) and the answer carries `query_masked: true`; a value cannot be searched for (there is no hash to match) | `src/search/rerank/stage-c.ts:223-235`, `src/search/rerank/jev-client.ts:148`, `:340`, `src/search/search.ts:793`, `src/search/terms.ts` |
 | Extraction | packs carry placeholders only; a job for a source with an unresolved candidate waits for V | `src/extraction/jobs.ts`, `pack.ts` |
@@ -790,6 +794,32 @@ mark `scrubbed` only when `complete` is true. The stub holds no number and no im
 cannot reach (the DMS's own backups, a consumption mailbox, a scanner's outbox) is listed by the adapter's
 documentation and named on the approval page. OCR text that Groundnote already took over from the DMS
 (`src/attachments/paperless.ts`) is covered by the retroactive pass (11.4).
+
+**Stub marker and the attachment feeder.** Every stub carries a marker the DMS can hold (a tag or custom
+field, configured as `sealed.dms.stub_marker`). The attachment path that takes DMS text over
+(`src/attachments/paperless.ts`, today `GET /api/documents/<id>/` at intake) reads the marker first: a
+document that carries it yields **no text and nothing in memory**: no OCR text, no title, no stub
+fields; the attachment row records only the miss code `sealed-stub` (a new `PaperlessMiss`), so a mail
+that names a stub never brings the content or the stub's data back in through the side door.
+
+**Deletion events to the DMS side.** When a sealed entry is deleted (10), the host writes a content-free
+event `{type: "sealed-deleted", ref, at, reason_code}` (no kind, no subject, no value) to an outbox and
+delivers it to the DMS side until acknowledged: through the adapter (`onSealedDeleted(event)`, which updates
+or removes the stub and its check note) or, in the executor variant below, as an entry of
+`GET /v1/sealed/events?since=` that the executor acknowledges. An undelivered event older than a day is a
+doctor warning (`sealed-dms-events`).
+
+**Two ways to write the stub and scrub the original (O17).**
+
+| Variant | Who holds write and delete rights in the DMS | How Groundnote learns the result |
+|---|---|---|
+| Adapter (above) | Groundnote, through `writeStub` and `scrubOriginal` | the adapter's return value |
+| External executor | the operator's own job or agent; Groundnote keeps a read-only token at most | the executor reports per document through `POST /v1/sealed/dms/reports` or the MCP tool `sealed_dms_report` (right `sealed-write` on the scope): `{ref, adapter, doc_id, stub_doc_id, removed: [...], complete}`; open tasks (verified and, where needed, approved) come from `GET /v1/sealed/dms/tasks?scope=` |
+
+In the executor variant Groundnote marks a candidate `scrubbed` only on `complete: true`, records the
+reporting grant, and, where a read-only token exists, checks that the original id no longer answers; a
+report for a document whose sealed copy is not fully verified, or not approved where approval is needed,
+is refused (`409 dms-not-ready`). The order of section 13 holds unchanged; only the actor changes.
 
 ## 14. Profile model (OSS)
 
@@ -865,7 +895,7 @@ Small PRs; each ends with tests and its docs. Spike first, nothing merged into `
 | 8 | detectors (checksums verified against official specifications), intake sealing, query masking, `search_log` masking, intake refusal `sealed-value-detected`, JEV withholding | byte test: a mail with a test tax ID through feeder intake leaves no byte sequence of the value in the scope file (WAL, free pages), a copy backup, an export, an extraction pack or a JEV request body (fake client); a search query holding the value leaves it neither in the JEV request body nor in `search_log` |
 | 9 | agent chain V, levels, `held`/`final`, dismiss and restore | V never receives the value (test on its payload); the agreement rule alone makes an entry `active`; a dismissed candidate restores the source text and deletes the entry |
 | 10 | retroactive pass, masks on every read path including `history.jsonl`, version-level scrub (after O1), doctor `sealed-scrub-pending` | dry run writes nothing; after the pass no read path and no export shows the value; a candidate masked longer than the limit fails doctor; after scrub the byte test of PR 8 passes for the old data too |
-| 11 | DMS contract and the Paperless-ngx reference adapter | stub written, original scrubbed with `complete: true`, nothing scrubbed before full verification |
+| 11 | DMS contract and the Paperless-ngx reference adapter; stub marker in the attachment feeder; deletion events with outbox; executor variant (tasks, reports, MCP tool) if O17 keeps it | stub written, original scrubbed with `complete: true`, nothing scrubbed before full verification; a mail naming a stub document stores no text, title or stub field (byte test); a deletion produces exactly one content-free event, redelivered until acknowledged; an executor report before full verification or approval is refused, a report with `complete: false` leaves the candidate open |
 | 12 | stats, cap suggestions, reconcile, operator guide `docs/sealed.md` | weekly counts per tier, holder and sink; a forged host row without a journal line raises the event; the guide walked through once on a clean install |
 
 ## 18. Open decisions
@@ -888,6 +918,7 @@ Small PRs; each ends with tests and its docs. Spike first, nothing merged into `
 | O14 | Meaning of `partial` once values are sealed at intake: the requirement says "scrub the original only after approval"; this draft replaces Groundnote's copy at intake in every level and lets the approval decide finality (restore or final) and the scrub of originals outside | accept: a plaintext copy waiting for approval is exactly the gap the review found |
 | O15 | May operations name the sink `caller` (value into the model's context) at all | yes, only where the signed operation lists it; drafts by agents default to `endpoint`/`display` |
 | O16 | Who signs operations in an "always-on only" setup | a signer stays mandatory (Secretive or the companion on the laptop, recovery signer offline); without a signer there are no releases |
+| O17 | Who writes the stub and scrubs the DMS original: Groundnote through an adapter with write and delete rights, or an external executor that reports `scrubbed` with `complete` (13) | open; the executor variant keeps write and delete rights in the DMS out of Groundnote at the price of trusting the executor's report (mitigated by a read-only check where a token exists) |
 
 ## 19. Requirements and where they are met
 
@@ -923,4 +954,5 @@ Small PRs; each ends with tests and its docs. Spike first, nothing merged into `
 | S9 prompt text came from the host | prompt rendered from the signed operation; requester labelled as host-asserted; table 3 states it | 3, 5.6 |
 | S10 export with ciphertext versus final deletion | default export metadata only; ad hoc recovery export logged with a destroy-by date; deletion names it | 10, 12, O6 |
 | S13 agents could plant values | agent and service writes stay `pending` until a signer confirms; `origin` and `confirmed` in `SealedMeta` | 8, 10 |
+| DMS plan, G7 and G8 | content-free deletion event to the DMS side; the attachment feeder takes nothing from stub documents; external executor reports `scrubbed` with `complete` as an option next to the adapter | 10, 12, 13, 17 PR 11, O17 |
 | Hints | holders refuse a journaled release id; holder signature covers release id, op, ref with version, blob hash, outcome, sink; recovery stanzas counted at `sealed-verify` | 4.6, 5.6 |
