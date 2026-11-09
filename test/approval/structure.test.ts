@@ -320,6 +320,18 @@ describe("concerns links on the rule page (G8)", () => {
     expect(page).toContain(`Decide <a href="/approval/structure?scope=acme#${one}" lang="">Elsewhere</a> and <a href="/approval/structure?scope=acme#${two}" lang="">Customer North</a> first. This link follows them.`);
   });
 
+  it("shows a link that followed the proposal without a number, not as 0 % (D416)", async () => {
+    const s = await setup();
+    const { ruleId } = await proposedRuleWithLink(s);
+    const south = s.create("Customer South");
+    expect((await s.form("/v1/reviews", { target: `entity/${south}@1`, verdict: "confirm", csrf: s.csrf })).status).toBe(303);
+    proposeLink(s.deps, { from_ref: `rule/${ruleId}`, type: "concerns", to_ref: `entity/${south}`, confidence: null, reason: "Quote of the proposal" });
+    const page = await (await s.get(`/approval/rules/${ruleId}`)).text();
+    expect(page).toContain("Confidence follows the proposal, proposed");
+    expect(page).toContain("Confidence 80 %, proposed");
+    expect(page).not.toContain("Confidence 0 %");
+  });
+
   const decideRule = (s: Setup, id: string, fields: Record<string, string>) => s.form(`/v1/rules/${id}/decision`, { version: "1", csrf: s.csrf, ...fields });
 
   it("lists the rule's pending concerns links: released with the rule, so no confirm form while it is proposed", async () => {
