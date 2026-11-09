@@ -23,7 +23,7 @@ import { mailRequest } from "../../domain/sources-fixtures.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
 import { insert, NOW, ruleRow, version, type Stores } from "../../support/db.js";
 import { closeAll, intakeContext, kindsPort, kindsScope, SETTINGS } from "../kinds/fixture.js";
-import { READING, world, type World } from "./setup.js";
+import { commitment, READING, result, world, type World } from "./setup.js";
 
 /* D414 (lifts D313): the extraction reads the wording of a mail's attachments, and a quote from one passes the check. */
 
@@ -94,6 +94,14 @@ describe("segments of a mail with attachments", () => {
     const { segments } = sourceSegments({ ...VERSION, kind: "notion", attachments: [att(1, "Anhangstext.", "text-layer")] });
     expect(segments.map((s) => s.text)).toEqual(["Hallo Anna,", "anbei das Angebot."]);
     expect(segments.every((s) => s.attachment === undefined)).toBe(true);
+  });
+
+  it("reads an attachment that ends exactly at the limit, and cuts one character more", () => {
+    const exact = `${paragraphs(8)}\n\n${"x".repeat(ATTACHMENT_MAX_CHARS_PER_MAIL - 8 * PARAGRAPH.length)}`;
+    const read = sourceSegments({ ...VERSION, attachments: [att(1, exact, "text-layer")] });
+    expect(read.segments.filter((s) => s.attachment !== undefined)).toHaveLength(9);
+    expect(read.notRead).toEqual([]);
+    expect(sourceSegments({ ...VERSION, attachments: [att(1, `${exact}x`, "text-layer")] }).notRead).toEqual([1]);
   });
 
   it("reads whole attachments up to the limit, the first over it to a segment boundary, and names it and every later one", () => {
@@ -226,6 +234,9 @@ describe("a quote from an attachment", () => {
     const { segments } = sourceSegments({ ...VERSION, excerpt: "Bitte beachten Sie unbedingt:", attachments: [att(1, "die grauen Haken kommen später.", "text-layer")] });
     expect(quoteStartsIn(segments, 2, "die grauen Haken kommen später")).toBe(true);
     expect(quoteStartsIn(segments, 1, "Bitte beachten Sie unbedingt: die grauen Haken kommen später")).toBe(false);
+    const two = sourceSegments({ ...VERSION, excerpt: "Kurz.", attachments: [att(1, "Bitte beachten Sie unbedingt:", "text-layer"), att(2, "die grauen Haken kommen später.", "ocr")] }).segments;
+    expect(quoteStartsIn(two, 3, "die grauen Haken kommen später")).toBe(true);
+    expect(quoteStartsIn(two, 2, "Bitte beachten Sie unbedingt: die grauen Haken kommen später")).toBe(false);
   });
 
   it("goes to a person with quote-support: the judge never sees attachment text", async () => {
@@ -306,6 +317,21 @@ describe("a job over the attachment limit", () => {
     expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "empty", attachments_not_read: [2, 3] } } });
     const outcome = ExtractionOutcome.parse(JSON.parse(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get() as string));
     expect(outcome).toEqual({ state: "empty", attachments_not_read: [2, 3] });
+  });
+
+  it("keeps the numbers in a done outcome too", async () => {
+    const w = world();
+    worlds.push(w);
+    const raw = mailRequest({ text: "Anbei die Unterlagen, die Preisliste geht bis Freitag an den Einkauf raus.", attachments: [file(paragraphs(6), "text-layer"), file(paragraphs(3), "ocr")] });
+    const stored = storeSource(w.db, SourceRequest.parse(raw), { feeder: "service:1", now: NOW });
+    if (!stored.ok) throw new Error(stored.conflict);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: MAIL, version: 1, extract: true });
+    const [claimed] = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
+    const job = ClaimedJob.parse(claimed);
+    const fact = result([commitment({ kind: "fact", segment: 1, statement: "Die Preisliste geht bis Freitag an den Einkauf.", details: { subject: "new:1", key: null, value: null } })], [{ handle: "new:1", type: "person", name: "Bernd Muster", aliases: [], participant: null }]);
+    const outputs = job.windows.map((_, i) => ({ index: i + 1, output: i === 0 ? fact : JSON.stringify({ nothing_found: true }) }));
+    const answer = await w.service.deliver(job.job, { lease: job.lease, windows: outputs, usage: { input_tokens: 1, output_tokens: 1, cost_usd: null } });
+    expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "done", attachments_not_read: [2] } } });
   });
 });
 
