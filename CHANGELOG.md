@@ -32,7 +32,8 @@ All notable changes to this project are documented here. The format follows
   would pass the monthly cap: jobs leased at the same time could pass the cap together, since their cost was booked
   only at the delivery. A job no longer leaves `budget` before the booked cost leaves room for one reservation. With
   the defaults (10 USD, 400 000 tokens) a `claude-fable-5-1` scope claims nothing; raise its cap or lower
-  `max_tokens_per_job`.
+  `max_tokens_per_job`. `extraction status` gains `reserve_usd_job`, and the new `doctor` line `extraction-cap` fails
+  while one job's reservation is above a scope's cap other than 0.
 
 ### Added
 

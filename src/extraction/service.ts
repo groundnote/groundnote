@@ -15,7 +15,7 @@ import {
 } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
-import { extractionBudgetUsd, listCostUsd, maxCostUsd, priceOf, traitKeysOf } from "../config/memory/index.js";
+import { extractionBudgetUsd, listCostUsd, priceOf, reservationUsd, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
@@ -109,9 +109,8 @@ export class ExtractionService {
     const hash = currentProfileHash(this.deps.settings);
     const profile = profileOf(this.deps.settings);
     // The config refuses an enabled extraction without a price (`extraction-needs-price`); without one no reservation could hold the cap.
-    const price = priceOf(this.deps.settings.memory.extraction);
-    if (hash === null || profile === null || price === undefined) return [];
-    const reserveUsd = maxCostUsd(this.deps.settings.memory.extraction.max_tokens_per_job, price);
+    const reserveUsd = reservationUsd(this.deps.settings.memory.extraction);
+    if (hash === null || profile === null || reserveUsd === undefined) return [];
     const claimed: ClaimedJob[] = [];
     for (const scope of request.scopes) {
       if (claimed.length >= request.limit) break;

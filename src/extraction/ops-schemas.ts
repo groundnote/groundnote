@@ -16,6 +16,8 @@ export const ExtractionStatus = z
     cap_usd_month: z.number().min(0),
     /** The limit in force; a `token-limit:<n>` failure names the one it ran into. */
     max_tokens_per_job: z.number().int().min(1),
+    /** What a claim reserves of the cap per job (`reservationUsd`); null without a price. */
+    reserve_usd_job: z.number().min(0).nullable(),
   })
   .strict();
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;

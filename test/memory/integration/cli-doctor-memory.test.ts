@@ -34,7 +34,7 @@ async function run(argv: string[], body: unknown): Promise<Result> {
   return result;
 }
 
-const STATUS = { scope: "acme", enabled: true, profile_hash: "a".repeat(64), states: { queued: 1 }, overdue: 2, over_volume: 0, failed: { "deliver-failed:TypeError": 1, "token-limit:400000": 2, "token-limit:100000": 13 }, spent_usd_month: 0, cap_usd_month: 20, max_tokens_per_job: 400_000 };
+const STATUS = { scope: "acme", enabled: true, profile_hash: "a".repeat(64), states: { queued: 1 }, overdue: 2, over_volume: 0, failed: { "deliver-failed:TypeError": 1, "token-limit:400000": 2, "token-limit:100000": 13 }, spent_usd_month: 0, cap_usd_month: 20, max_tokens_per_job: 400_000, reserve_usd_job: 8 };
 const FP = "b".repeat(64);
 const TOKEN = "secret_verification_token_value";
 
@@ -107,12 +107,21 @@ describe("doctor lines of the memory phase", () => {
     expect(both["extraction-failed"]?.remedy).toContain("--expired");
   });
 
+  it("fails extraction-cap while one job's reservation is above the cap, since no job would ever start; a cap of 0 pauses", () => {
+    const over = byId(checkMemory(facts({ extraction: [{ ...STATUS, cap_usd_month: 10, reserve_usd_job: 20 }] })));
+    expect(over["extraction-cap"]).toMatchObject({ status: "fail", message: "acme: one job reserves 20.00 USD, the cap is 10.00 USD" });
+    expect(over["extraction-cap"]?.remedy).toContain("max_tokens_per_job");
+    expect(byId(checkMemory(facts({ extraction: [{ ...STATUS, cap_usd_month: 0, reserve_usd_job: 20 }] })))["extraction-cap"]?.status).toBe("ok");
+    expect(byId(checkMemory(facts({ extraction: [{ ...STATUS, cap_usd_month: 10, reserve_usd_job: 10 }] })))["extraction-cap"]?.status).toBe("ok");
+  });
+
   it("skips every line without an answer of the ops socket, and is ok when all is quiet", () => {
     expect(checkMemory(facts({ asked: false })).every((x) => x.status === "skip")).toBe(true);
     const quiet = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "profile-replaced": 3, "token-limit:100000": 13, "token-limit": 1 } }] })));
     expect(quiet["extraction-overdue"]?.status).toBe("ok");
     expect(quiet["extraction-failed"]?.status).toBe("ok");
     expect(quiet["extraction-token-limit"]?.status).toBe("ok");
+    expect(quiet["extraction-cap"]?.status).toBe("ok");
     expect(quiet["notion-verification"]?.status).toBe("ok");
   });
 });
