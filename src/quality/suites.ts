@@ -1,4 +1,5 @@
 import { normalizeQuote } from "../domain/quote-check.js";
+import { unframedQuote } from "../extraction/check.js";
 import type { ExtractedEntry, EntityRef, EntryKind } from "../contracts/kinds.js";
 import { KNOWLEDGE_SECTIONS, type KnowledgePage } from "../contracts/output.js";
 import type { EntryReadPort, ExtractionProbe, IdentityPort, KnowledgeReadPort } from "../contracts/ports.js";
@@ -63,10 +64,13 @@ const sameText = (a: string, b: string): boolean => {
   return long.includes(short) && long.length <= 2 * short.length;
 };
 
+/** A model's quote as the stored text it stands for: the frame's line marks and hidden-character markers read back. */
+const modelQuote = (entry: ExtractedEntry): string => normalizeQuote(unframedQuote(entry.quote));
+
 function uniqueByQuote(entries: readonly ExtractedEntry[]): ExtractedEntry[] {
   const seen = new Set<string>();
   return entries.filter((entry) => {
-    const key = `${entry.kind} ${normalizeQuote(entry.quote)}`;
+    const key = `${entry.kind} ${modelQuote(entry)}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -78,7 +82,7 @@ function scoreCapture(item: CaptureCase, entries: readonly ExtractedEntry[], tal
   const unmatched = item.expected.map((expected) => ({ kind: expected.kind, quote: normalizeQuote(expected.quote), found: false }));
   const acceptable = item.acceptable.map((entry) => ({ kind: entry.kind, quote: normalizeQuote(entry.quote) }));
   for (const entry of uniqueByQuote(entries)) {
-    const quote = normalizeQuote(entry.quote);
+    const quote = modelQuote(entry);
     const held = windowText.includes(quote);
     tally.add("quote_rejection_rate", !held, entry.kind);
     if (!held) continue;
