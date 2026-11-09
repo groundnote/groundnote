@@ -43,29 +43,57 @@ The `paperless` feeder lets Groundnote take over the text that Paperless-ngx rec
 3. Put the token into the environment as `GROUNDNOTE_FEEDER_PAPERLESS_API_TOKEN` (Docker: recreate the container with your quick-start options plus this one):
 
    ```sh
-   docker rm -f groundnote
+   docker stop groundnote && docker rm groundnote
    # re-run your docker run command from the quick start, adding:
    #   -e GROUNDNOTE_FEEDER_PAPERLESS_API_TOKEN=<API token from Paperless>
    ```
 
-4. Restart and check the secret:
+4. Check the secret:
 
    ```sh
-   docker restart groundnote
    docker exec groundnote groundnote doctor
    ```
 
-5. Store a source whose attachment names a Paperless document, using the credential of the listed grant. The attachment part of the request:
+5. Store a source whose attachment names a Paperless document. Save this as `source.json`. It is a complete request: a mail with one attachment. The `scope` value must be a scope listed in the feeder's `scopes`:
 
    ```json
    {
-     "filename": "invoice.pdf",
-     "media_type": "application/pdf",
-     "size": null,
-     "external": "paperless:42",
-     "text": null,
-     "text_origin": null
+     "scope": "acme",
+     "source": {
+       "kind": "mail",
+       "id": "mail:<2026-11-09.paperless-test@example.org>",
+       "title": "Invoice",
+       "occurred_at": "2026-11-09T09:00:00Z",
+       "sender": "anna@example.org",
+       "thread": null,
+       "link": null
+     },
+     "text": "Please find the invoice attached.",
+     "attachments": [
+       {
+         "filename": "invoice.pdf",
+         "media_type": "application/pdf",
+         "size": null,
+         "external": "paperless:42",
+         "text": null,
+         "text_origin": null
+       }
+     ]
    }
+   ```
+
+   `paperless:42` is the document number in Paperless. The `source` fields follow `MailSource` in `src/domain/source-schemas.ts`.
+
+6. Send it with the credential of the service grant listed in `grants`. The CLI sends it over the API channel, so it needs `GROUNDNOTE_URL` and that grant's token in `GROUNDNOTE_API_TOKEN` (the token printed when the grant was created, see [operations](../operations.md)):
+
+   ```sh
+   docker exec -i -e GROUNDNOTE_URL=http://127.0.0.1:8794 -e GROUNDNOTE_API_TOKEN=<token of the service grant> groundnote groundnote sources add --scope acme --body - < source.json
+   ```
+
+   Or with curl:
+
+   ```sh
+   curl -sf -X POST "$GROUNDNOTE_URL/v1/sources" -H "Authorization: Bearer $GROUNDNOTE_API_TOKEN" -H "Content-Type: application/json" --data @source.json
    ```
 
 > [!NOTE]
@@ -79,7 +107,7 @@ The `paperless` feeder lets Groundnote take over the text that Paperless-ngx rec
 ok    feeders-secrets  every secret of every configured feeder is set
 ```
 
-`feeders status` does not list this feeder; it has no runner. After step 5 the stored source shows the attachment with the recognised text and origin `ocr`. A miss leaves a log line `paperless-text-missed` with a `code`.
+`feeders status` does not list this feeder; it has no runner. After step 6 the stored source shows the attachment with the recognised text and origin `ocr`. A miss leaves a log line `paperless-text-missed` with a `code`.
 
 ## Check
 
@@ -87,12 +115,16 @@ ok    feeders-secrets  every secret of every configured feeder is set
 docker exec groundnote groundnote doctor
 ```
 
-The line `feeders-secrets` is `ok`. To prove the fetch, store the source of step 5 and read it back; the attachment text must be set.
+The line `feeders-secrets` is `ok`. To prove the fetch, store the source of step 6, then read it back. The attachment must carry text with origin `ocr`:
+
+```sh
+docker exec -e GROUNDNOTE_URL=http://127.0.0.1:8794 -e GROUNDNOTE_API_TOKEN=<token of the service grant> groundnote groundnote sources get "mail:<2026-11-09.paperless-test@example.org>" --scope acme --include attachments --json
+```
 
 ## Roll back
 
 1. Remove the feeder from `feeders` and the variable `GROUNDNOTE_FEEDER_PAPERLESS_API_TOKEN`.
-2. `docker restart groundnote` (recreate if the variable was removed).
+2. `docker stop groundnote && docker rm groundnote`, then run your `docker run` command again without the removed variables.
 
 Texts already stored stay with their sources. Later sources keep the attachment name only. Revoke the token in Paperless.
 

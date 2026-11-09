@@ -12,7 +12,7 @@ The `ingest` connector for Notion reads pages and database rows under roots you 
 - Notion sources are never internal.
 
 > [!NOTE]
-> Before this change `extract` was a boolean. Now `true` is `"all"` and `false` is `"off"`. A boolean in an old config is refused with a message that says so.
+> Older configurations used a boolean for `extract`. Now `true` is `"all"` and `false` is `"off"`. A boolean is refused with a message that says so.
 
 ## Prerequisites
 
@@ -29,7 +29,7 @@ The `ingest` connector for Notion reads pages and database rows under roots you 
 
 1. Choose a connector ID, for example `acme-notion`.
 
-2. Find the roots. A root is `page:<id>`, `data_source:<id>`, or `workspace` (everything shared with the connection, and then the only root). `<id>` is the Notion ID of the page or data source: the 32 hex characters at the end of its URL, with or without dashes.
+2. Find the roots. A root is `page:<id>`, `data_source:<id>`, or `workspace` (everything shared with the connection, and then the only root). `<id>` is a Notion ID, with or without dashes. For a page it is the 32 hex characters at the end of the page URL. For a database it is the data source ID, which differs from the ID in the database URL: in Notion open the database's settings menu, then "Manage data sources", then "Copy data source ID". Background: Notion upgrade guide for API version 2025-09-03, retrieved 2026-11-09.
 
 3. Add the connector to the `connectors` array of `groundnote.json`:
 
@@ -56,7 +56,7 @@ The `ingest` connector for Notion reads pages and database rows under roots you 
 4. Set the token and recreate the container (Docker; use your quick-start options plus the variable):
 
    ```sh
-   docker rm -f groundnote
+   docker stop groundnote && docker rm groundnote
    # re-run your docker run command from the quick start, adding:
    #   -e GROUNDNOTE_CONNECTOR_NOTION_ACME=<token>
    docker exec groundnote groundnote doctor
@@ -102,7 +102,7 @@ The runner entry has `"failing": null`, a `last_success_at` timestamp and `items
 
 1. Remove the connector object from `connectors`, and its variables from the container.
 2. Delete the webhook subscription in Notion and remove the connection's access to the pages.
-3. `docker restart groundnote`.
+3. `docker stop groundnote && docker rm groundnote`, then run your `docker run` command again without the removed variables.
 
 Stored Notion sources and their passages stay and stay searchable. The check before quoting finds no connector for them (`no-connector`), so they are quoted without a freshness check. To erase pages, name them as a redaction target (`source/notion:<page-id>`; see [security](../security.md)).
 
@@ -110,7 +110,7 @@ Stored Notion sources and their passages stay and stay searchable. The check bef
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Start refused: `connector-secret-missing` | Token variable (or a named webhook secret variable) is unset | Set it |
+| Start refused: `connector-secret-missing` | Token variable is unset | Set it |
 | Start refused: `connector-token-shared` | Two Notion connectors hold the same token value | One connection per scope |
 | `config-invalid`: `connector-token-shared`, `connector-webhook-secret-shared` | A variable name is used twice | Give each connector its own variables |
 | `config-invalid`: `connector-root-shared`, `connector-root-duplicate` | A root appears in two connectors, or twice in one | Name each root once |

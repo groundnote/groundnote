@@ -54,15 +54,14 @@ The `imap` feeder reads mail from a local IMAP server and stores each message as
 4. Put the Bridge password into the environment as `GROUNDNOTE_FEEDER_PROTON_MAIN_PASSWORD`. Docker: recreate the container with your quick-start options plus this one:
 
    ```sh
-   docker rm -f groundnote
+   docker stop groundnote && docker rm groundnote
    # re-run your docker run command from the quick start, adding:
    #   -e GROUNDNOTE_FEEDER_PROTON_MAIN_PASSWORD=<password from the Bridge settings>
    ```
 
-5. Restart and check:
+5. Check:
 
    ```sh
-   docker restart groundnote
    docker exec groundnote groundnote doctor
    ```
 
@@ -92,7 +91,7 @@ The entry with `"owner": "feeder:proton-main"` has `"failing": null`, a `last_su
 
 1. Remove the feeder object from `feeders` in `groundnote.json`.
 2. Recreate the container without `GROUNDNOTE_FEEDER_PROTON_MAIN_PASSWORD`.
-3. `docker restart groundnote`.
+3. `docker stop groundnote && docker rm groundnote`, then run your `docker run` command again without the removed variables.
 
 Stored mail stays in its scope; stopping the feeder deletes nothing. To erase mail, use redaction ([security](../security.md)). A new feeder with the same folders would read the whole folders again; unchanged mail makes no new version because the message ID is the source ID.
 
