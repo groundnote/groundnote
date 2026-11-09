@@ -85,6 +85,7 @@ describe("migration 0034 on a version-33 file with jobs (D411)", () => {
     expect(db.prepare("SELECT count(*) FROM extraction_entry").pluck().get()).toBe(1);
     expect(db.prepare("SELECT count(*) FROM extraction_rehash").pluck().get()).toBe(1);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'extraction_job' AND name LIKE 'extraction_job_%' ORDER BY name").pluck().all()).toEqual([
+      "extraction_job_batch",
       "extraction_job_open",
       "extraction_job_rejected",
     ]);

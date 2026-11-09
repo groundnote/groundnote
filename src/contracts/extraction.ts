@@ -26,7 +26,7 @@ export const INVALID_OUTPUT_RETRIES = 1;
 /** A source version without a result after this long turns `doctor` red. */
 export const RESULT_DEADLINE_HOURS = 24;
 
-export const JOB_STATES = ["queued", "claimed", "retry_wait", "budget", "done", "empty", "skipped", "failed", "rejected_output"] as const;
+export const JOB_STATES = ["queued", "claimed", "batched", "retry_wait", "budget", "done", "empty", "skipped", "failed", "rejected_output"] as const;
 export const JobState = z.enum(JOB_STATES);
 export type JobState = z.infer<typeof JobState>;
 /** States that count as the one result of a source version per profile; `budget` waits and is released. */
