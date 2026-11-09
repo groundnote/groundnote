@@ -170,7 +170,7 @@ function refinements(schema: Node, seen = new Set<Node>()): (string | null)[] {
       return typeof message === "string" ? message : null;
     });
   const nested = Object.values(rest)
-    .flatMap((value) => (isNode(value) ? [value] : Array.isArray(value) ? value : typeof value === "object" && value !== null ? Object.values(value) : []))
+    .flatMap((value): unknown[] => (isNode(value) ? [value] : Array.isArray(value) ? (value as unknown[]) : typeof value === "object" && value !== null ? Object.values(value) : []))
     .filter(isNode);
   return [...own, ...nested.flatMap((child) => refinements(child, seen))];
 }
