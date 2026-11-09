@@ -26,6 +26,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `extraction_usage` keeps the cache split of each delivery in `cache_read_input_tokens` and
+  `cache_creation_input_tokens`, both part of `input_tokens`, so the cache hit rate can be read from the scope file
+  and not only from the log. NULL means the runner reported no split. **Migration:** scope migration 0036 adds both
+  nullable columns; every row booked before stays NULL there.
 - A new own source version retires the open extraction proposals nobody confirmed from an older version (D410): a quote
   extracted again takes over the old proposal's key and names it as successor; when the newest version's job ends `done`
   or `empty`, what it did not extract again is replaced without successor and cannot be decided (`409
