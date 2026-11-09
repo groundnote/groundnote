@@ -16,15 +16,26 @@ export const MAX_ANSWER_BYTES = 2 * 1024 * 1024;
 /** Tokens one answer may use at most; the job limit can only lower it. */
 const MAX_OUTPUT_TOKENS = 16_000;
 
+/**
+ * Both cache fields are "number or null" in the API reference (`api/messages/create`, `usage`, retrieved 2026-11-09);
+ * null and absent mean no cached input reported and count as 0.
+ */
+const CacheTokens = z
+  .number()
+  .int()
+  .min(0)
+  .nullish()
+  .transform((n) => n ?? 0);
+/** Cached input is not in `input_tokens`: the API reports it apart. */
+const ApiUsage = z.object({
+  input_tokens: z.number().int().min(0),
+  output_tokens: z.number().int().min(0),
+  cache_read_input_tokens: CacheTokens,
+  cache_creation_input_tokens: CacheTokens,
+});
 const Answer = z.object({
   content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
-  /** Cached input is not in `input_tokens`: the API reports it apart. */
-  usage: z.object({
-    input_tokens: z.number().int().min(0),
-    output_tokens: z.number().int().min(0),
-    cache_read_input_tokens: z.number().int().min(0).default(0),
-    cache_creation_input_tokens: z.number().int().min(0).default(0),
-  }),
+  usage: ApiUsage,
 });
 
 export class ModelCallError extends Error {
@@ -99,17 +110,26 @@ export function messageParams(model: string, prompt: RenderedPrompt, maxTokens: 
   };
 }
 
-/** Text and priced usage of a Messages answer; undefined when it has not the answer's shape. */
-export function readAnswer(raw: unknown, price: TokenPrice, mode: PriceMode = "standard"): { text: string; usage: Usage } | undefined {
-  const parsed = Answer.safeParse(raw);
-  if (!parsed.success) return undefined;
-  const u = parsed.data.usage;
+function priced(u: z.infer<typeof ApiUsage>, price: TokenPrice, mode: PriceMode): Usage {
   const usage = {
     input_tokens: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens,
     output_tokens: u.output_tokens,
     cache_read_input_tokens: u.cache_read_input_tokens,
     cache_creation_input_tokens: u.cache_creation_input_tokens,
   };
+  return { ...usage, cost_usd: listCostUsd(usage, price, mode) };
+}
+
+/** The priced usage of a Messages answer whose content may be unusable; undefined when it carries none. */
+export function readUsage(raw: unknown, price: TokenPrice, mode: PriceMode): Usage | undefined {
+  const parsed = z.object({ usage: ApiUsage }).safeParse(raw);
+  return parsed.success ? priced(parsed.data.usage, price, mode) : undefined;
+}
+
+/** Text and priced usage of a Messages answer; undefined when it has not the answer's shape. */
+export function readAnswer(raw: unknown, price: TokenPrice, mode: PriceMode = "standard"): { text: string; usage: Usage } | undefined {
+  const parsed = Answer.safeParse(raw);
+  if (!parsed.success) return undefined;
   return {
     text: answerText(
       parsed.data.content
@@ -117,7 +137,7 @@ export function readAnswer(raw: unknown, price: TokenPrice, mode: PriceMode = "s
         .map((c) => c.text ?? "")
         .join(""),
     ),
-    usage: { ...usage, cost_usd: listCostUsd(usage, price, mode) },
+    usage: priced(parsed.data.usage, price, mode),
   };
 }
 
@@ -136,6 +156,8 @@ export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
       const res = await deps.fetch(ANTHROPIC_MESSAGES_URL, {
         method: "POST",
         headers: apiHeaders(deps.apiKey),
+        // A redirect would carry the key to another host.
+        redirect: "error",
         body,
         ...(limits.signal === undefined ? {} : { signal: limits.signal }),
       });

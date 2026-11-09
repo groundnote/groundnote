@@ -35,3 +35,20 @@ describe("the request body of the internal runner", () => {
     expect(await sentBody(0)).toBe(expected(1));
   });
 });
+
+describe("the call of the internal runner", () => {
+  it("refuses redirects, so the key never follows one, and takes null cache fields as no cached input", async () => {
+    let redirect: RequestInit["redirect"];
+    const usage = { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: null, cache_creation_input_tokens: null };
+    const fetchFn = ((_url: string, init: RequestInit) => {
+      redirect = init.redirect;
+      return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: "{}" }], usage }), { status: 200 }));
+    }) as typeof fetch;
+    const answer = await anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input_usd_per_mtok: 4, output_usd_per_mtok: 20 } }).complete(
+      { system: "S", user: "U" },
+      { maxTokens: 1, schema: outputSchema() },
+    );
+    expect(redirect).toBe("error");
+    expect(answer.usage).toEqual({ input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, cost_usd: 4 });
+  });
+});
