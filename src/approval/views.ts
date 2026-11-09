@@ -636,7 +636,6 @@ function proposedBy(page: RulePage, viewer: Viewer): Html {
   return html`Proposed ${CHANNEL_TEXT[channel ?? ""] ?? "through an unknown channel"} by ${who}.`;
 }
 
-/** Rendered from the stored state after a decision; the `done` flag only selects which line. */
 /** Why the proposal left the queues for good (D393, D410): a successor of its quote, or a newer source version. */
 function replacedNotice(page: RulePage, viewer: Viewer): Html | string {
   const r = page.replaced;
@@ -649,6 +648,7 @@ function replacedNotice(page: RulePage, viewer: Viewer): Html | string {
   return html`<div class="notice" role="status"><p><strong>Replaced ${when(r.at, viewer.zone)}.</strong> ${why}</p>${next}</div>`;
 }
 
+/** Rendered from the stored state after a decision; the `done` flag only selects which line. */
 function doneNotice(page: RulePage, done: Done | null): Html {
   if (done === null) return html``;
   const v = page.current;
@@ -692,7 +692,7 @@ export function rulePageView(
 ${doneNotice(page, done)}
 ${groupNotice(page, group)}
 ${replacedNotice(page, viewer)}
-${page.expiredAt === null ? "" : html`<div class="notice" role="status"><p><strong>Expired ${when(page.expiredAt, viewer.zone)}.</strong> Nobody decided it in time; it left the queues. You can still decide it here, or <a href="${expiredHref(page.scope)}">put it back into the queue</a>.</p></div>`}
+${page.expiredAt === null || page.replaced !== null ? "" : html`<div class="notice" role="status"><p><strong>Expired ${when(page.expiredAt, viewer.zone)}.</strong> Nobody decided it in time; it left the queues. You can still decide it here, or <a href="${expiredHref(page.scope)}">put it back into the queue</a>.</p></div>`}
 <div class="claim">${status(v.status)}<h1>${v.statement}</h1>
 ${injectionNotice("statement", [v.statement])}
 <p class="meta">${basis(v, page.source, viewer.zone)}</p>

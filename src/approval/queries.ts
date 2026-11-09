@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import { rejectedSimilar } from "../decision/rejected-similar.js";
 import { parseRuleRef, ruleRef } from "../domain/ids.js";
-import { WINDOW_S } from "../domain/provenance.js";
+import { replacedOf, WINDOW_S, type ReplacedView } from "../domain/provenance.js";
 import { chatContext } from "../domain/quote-check.js";
 import { RULE_NOT_REDACTED } from "../domain/redacted.js";
 import { VALUE_ORDER } from "../domain/value-order.js";
@@ -117,20 +117,6 @@ export interface RulePage {
   expiredAt: string | null;
   /** Why and by what this proposal was replaced (D393, D410), `null` while nothing replaced it. */
   replaced: ReplacedView | null;
-}
-
-export interface ReplacedView {
-  cause: "expired" | "source-version";
-  /** The successor that took its key over; `null` when a newer source version no longer said it. */
-  by: string | null;
-  source_version: number | null;
-  at: string;
-}
-
-/** The replacement of a proposal (D393, D410), as the rule page and provenance show it. */
-export function replacedOf(db: Db, ruleId: string): ReplacedView | null {
-  const row = db.prepare("SELECT cause, by_rule_id AS by, source_version, replaced_at AS at FROM proposal_replaced WHERE rule_id = ?").get(ruleId) as ReplacedView | undefined;
-  return row ?? null;
 }
 
 function view(row: VersionRow): VersionView {

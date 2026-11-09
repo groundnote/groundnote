@@ -221,13 +221,18 @@ function openProposalsAt(db: Db, source: string): number {
  * The one exception to the limit (D393): a new proposal of a quote whose proposal of that source expired takes its
  * key over. The key then names the new one, which is open, and the expired one is replaced (`proposal_replaced`), so
  * per quote and kind the source carries one counted proposal; a second filing of the quote is a `duplicate` until
- * the new one expires too.
+ * the new one expires too. One already replaced lets nothing past: it counts no more, and a second replacement would
+ * fail on the primary key of `proposal_replaced` (D410).
  */
 function takesOverExpired(db: Db, ruleId: string | undefined, source: string): boolean {
   if (ruleId === undefined) return false;
   return (
-    db.prepare("SELECT 1 FROM expired_proposal x JOIN current_version c ON c.rule_id = x.rule_id AND c.version = x.version WHERE x.rule_id = ? AND c.source_id = ?").get(ruleId, source) !==
-    undefined
+    db
+      .prepare(
+        `SELECT 1 FROM expired_proposal x JOIN current_version c ON c.rule_id = x.rule_id AND c.version = x.version
+          WHERE x.rule_id = ? AND c.source_id = ? AND NOT EXISTS (SELECT 1 FROM proposal_replaced p WHERE p.rule_id = x.rule_id)`,
+      )
+      .get(ruleId, source) !== undefined
   );
 }
 
