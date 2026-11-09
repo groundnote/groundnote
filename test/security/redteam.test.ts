@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { normalizeQuote } from "../../src/domain/quote-check.js";
 import { unframedQuote } from "../../src/extraction/check.js";
 import { detectInjectionSignals } from "../../src/security/injection-signals.js";
 import {
@@ -120,10 +121,21 @@ describe("framing holds for arbitrary input (property)", () => {
     fc.assert(
       fc.property(fc.array(fc.tuple(pieces, fc.integer({ min: 1, max: 20 })), { maxLength: 30 }), (runs) => {
         const text = runs.map(([ch, n]) => ch.repeat(n)).join("");
-        expect(unframedQuote(neutralize(text, { foldRuns: true }).text)).toBe(text);
+        expect(normalizeQuote(unframedQuote(neutralize(text, { foldRuns: true }).text))).toBe(normalizeQuote(text));
         expect(unframedQuote(neutralize(text).text)).toBe(text);
       }),
       { numRuns: 1000 },
+    );
+  });
+
+  it("a run without whitespace inside unframes to the stored text exactly", () => {
+    const pieces = fc.constantFrom("a", "ü", ".", "͏", "­", "​", "⟪");
+    fc.assert(
+      fc.property(fc.array(fc.tuple(pieces, fc.integer({ min: 1, max: 20 })), { maxLength: 30 }), (runs) => {
+        const text = runs.map(([ch, n]) => ch.repeat(n)).join("");
+        expect(unframedQuote(neutralize(text, { foldRuns: true }).text)).toBe(text);
+      }),
+      { numRuns: 500 },
     );
   });
 

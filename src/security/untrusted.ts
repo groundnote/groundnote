@@ -52,11 +52,44 @@ export const MIN_FOLDED_RUN = 3;
 
 export interface NeutralizeOptions {
   /**
-   * Writes a run of at least `MIN_FOLDED_RUN` equal hidden characters as one `[U+XXXX×n]`: a newsletter
-   * preheader of fillers then costs one marker instead of one per character. Only the extraction prompt
-   * folds, so every other rendering stays byte for byte as it was.
+   * Writes a run of at least `MIN_FOLDED_RUN` equal hidden characters as one `[U+XXXX×n]`, or as
+   * `[U+XXXX×n spaced]` when whitespace stands between every two of them: a newsletter preheader of
+   * fillers then costs one marker instead of one per character. The whitespace inside a spaced run is
+   * dropped; a quote is compared with whitespace collapsed (`normalizeQuote`), so one space between the
+   * characters gives the same text back. Only the extraction prompt folds, so every other rendering
+   * stays byte for byte as it was.
    */
   readonly foldRuns?: boolean;
+}
+
+const RUN_GAP = new Set([" ", "\t", "\n"]);
+
+interface Run {
+  count: number;
+  /** Index after the run's last character. */
+  end: number;
+  spaced: boolean;
+}
+
+/**
+ * The run of `chars[at]` starting there: equal characters with no gap between any two of them, or with
+ * whitespace between every two, never mixed, since a spaced run comes back with one space between each.
+ */
+function runAt(chars: readonly string[], at: number): Run {
+  const ch = chars[at];
+  let count = 1;
+  let end = at + 1;
+  let spaced: boolean | undefined;
+  for (;;) {
+    let next = end;
+    while (RUN_GAP.has(chars[next] ?? "")) next += 1;
+    const gap = next > end;
+    if (chars[next] !== ch || (spaced !== undefined && gap !== spaced)) break;
+    spaced = gap;
+    count += 1;
+    end = next + 1;
+  }
+  return count >= MIN_FOLDED_RUN ? { count, end, spaced: spaced === true } : { count: 1, end: at + 1, spaced: false };
 }
 
 /**
@@ -65,30 +98,21 @@ export interface NeutralizeOptions {
  */
 export function neutralize(input: string, options: NeutralizeOptions = {}): Neutralized {
   const revealed: string[] = [];
+  const chars = Array.from(boundCombining(input).normalize("NFC"));
   let visible = "";
-  let run = "";
-  let count = 0;
-  const flush = (): void => {
-    if (count === 0) return;
-    const label = codePointLabel(run);
-    for (let i = 0; i < count; i += 1) revealed.push(label);
-    visible += options.foldRuns === true && count >= MIN_FOLDED_RUN ? `[${label}\u00D7${String(count)}]` : `[${label}]`.repeat(count);
-    count = 0;
-  };
-  for (const ch of boundCombining(input).normalize("NFC")) {
-    if (count > 0 && ch === run) {
-      count += 1;
+  for (let at = 0; at < chars.length; ) {
+    const ch = chars[at] ?? "";
+    if (!isInvisible(ch.codePointAt(0) ?? 0)) {
+      visible += ch;
+      at += 1;
       continue;
     }
-    flush();
-    if (isInvisible(ch.codePointAt(0) ?? 0)) {
-      run = ch;
-      count = 1;
-    } else {
-      visible += ch;
-    }
+    const label = codePointLabel(ch);
+    const run = options.foldRuns === true ? runAt(chars, at) : { count: 1, end: at + 1, spaced: false };
+    for (let i = 0; i < run.count; i += 1) revealed.push(label);
+    visible += run.count === 1 ? `[${label}]` : `[${label}\u00D7${String(run.count)}${run.spaced ? " spaced" : ""}]`;
+    at = run.end;
   }
-  flush();
   const text = visible
     .replaceAll(OPEN, "[U+27EA]")
     .replaceAll(CLOSE, "[U+27EB]");

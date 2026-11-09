@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkWindow, dedupeAcrossWindows, parseOutput, quoteStartsIn, unframedQuote, type WindowFrame } from "../../../src/extraction/check.js";
+import { normalizeQuote } from "../../../src/domain/quote-check.js";
+import { neutralize } from "../../../src/security/untrusted.js";
 import { commitment, result, SEGMENTS } from "./setup.js";
 
 const segments = SEGMENTS.map((s) => ({ ...s, timed: true }));
@@ -52,6 +54,21 @@ describe("checkWindow", () => {
     expect(quoteStartsIn(stored, 1, "Vorschau[U+034F×12]Die Rechnung geht bis Freitag")).toBe(true);
     expect(quoteStartsIn(stored, 1, "[U+034F×4]Die Rechnung geht bis Freitag")).toBe(true);
     expect(quoteStartsIn(stored, 1, "Vorschau[U+034F×13]Die Rechnung geht bis Freitag")).toBe(false);
+  });
+
+  it("reads a spaced run back with one space between its characters, which the quote check reads as the preheader", () => {
+    const x = String.fromCodePoint(0x34f);
+    const shy = String.fromCodePoint(0xad);
+    expect(unframedQuote("a[U+034F×3 spaced]b")).toBe(`a${x} ${x} ${x}b`);
+    const preheader = `Ihre Rechnung ist da ${`${x}  `.repeat(40)}\n${`${shy} `.repeat(30)}\nDie Rechnung geht bis Freitag raus.`;
+    const shown = neutralize(preheader, { foldRuns: true }).text;
+    expect(shown).toBe("Ihre Rechnung ist da [U+034F×40 spaced]  \n[U+00AD×30 spaced] \nDie Rechnung geht bis Freitag raus.");
+    expect(normalizeQuote(unframedQuote(shown))).toBe(normalizeQuote(preheader));
+    const stored = [{ n: 1, speaker: null, start_s: 0, timed: false, text: preheader }];
+    expect(quoteStartsIn(stored, 1, "ist da [U+034F×40 spaced]  ⏎ [U+00AD×30 spaced] ⏎ Die Rechnung geht")).toBe(true);
+    expect(quoteStartsIn(stored, 1, "[U+034F×12 spaced]  ⏎ [U+00AD×30 spaced] ⏎ Die Rechnung geht")).toBe(true);
+    expect(unframedQuote("[U+034F×1000 spaced]")).toHaveLength(1999);
+    expect(unframedQuote("a[U+034F×1000 spaced]b")).toBe("a[U+034F×1000 spaced]b");
   });
 
   it("leaves a count beyond any segment as written instead of building that text", () => {

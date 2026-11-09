@@ -168,8 +168,11 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
   once in a block after `SPEAKER of every segment:`, and each segment is `segment <n>:` with its text block; a
   window with more than one speaker keeps `segment <n>, speaker:` and `text:`. Blocks of the extracted source
   carry `source=src`, which the `SOURCE` line names; candidates and previous entries keep their ref. A run of
-  three or more equal hidden characters is one `[U+XXXX×n]` (`renderForModel` option `foldRuns`, used by this
-  prompt only). `unframedQuote` reads it back as n characters, unless the quote would then exceed the longest
+  three or more equal hidden characters is one `[U+XXXX×n]`, or `[U+XXXX×n spaced]` when only whitespace (space,
+  tab, line break) stands between every two of them, as in newsletter preheaders (`renderForModel` option
+  `foldRuns`, used by this prompt only). `unframedQuote` reads it back as n characters, a spaced run with one
+  space between them: the stored whitespace differs, which both quote checks ignore since `normalizeQuote`
+  collapses whitespace. It does so unless the quote would then exceed the longest
   quote `propose` takes (2000 characters): its runs then stay as written and the check refuses the quote, so
   markers in a model's answer cannot make the server build a text of millions of characters. A source that holds the literal text `[U+XXXX×n]` cannot be quoted
   across it, as with `[U+XXXX]` before.

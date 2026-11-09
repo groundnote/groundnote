@@ -66,6 +66,16 @@ describe("neutralize", () => {
     expect(neutralize(text, { foldRuns: false }).text).toBe(neutralize(text).text);
   });
 
+  it("folds a run whose characters stand apart by whitespace, and never a run with mixed gaps", () => {
+    const x = cp(0x34f);
+    const shy = cp(0xad);
+    expect(neutralize(`a ${x}  ${x}  ${x}\n${x}\t${x} b`, { foldRuns: true }).text).toBe("a [U+034F×5 spaced] b");
+    expect(neutralize(`${shy} ${shy} ${shy}\n\n${shy} ${shy}`, { foldRuns: true }).text).toBe("[U+00AD×5 spaced]");
+    expect(neutralize(`${x}${x}${x} ${x} ${x}`, { foldRuns: true }).text).toBe("[U+034F×3] [U+034F] [U+034F]");
+    expect(neutralize(`${x} ${x} a`, { foldRuns: true }).text).toBe("[U+034F] [U+034F] a");
+    expect(neutralize(`${x} ${x} ${x}`).text).toBe("[U+034F] [U+034F] [U+034F]");
+  });
+
   it("does not fold the framing brackets, which are visible", () => {
     expect(neutralize(OPEN.repeat(3), { foldRuns: true }).text).toBe("[U+27EA][U+27EA][U+27EA]");
   });

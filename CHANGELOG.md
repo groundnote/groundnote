@@ -177,9 +177,11 @@ All notable changes to this project are documented here. The format follows
   again under the new profile; open jobs of `p2` end as `failed(profile-replaced)`. The frame names a sender who
   speaks every segment of a window once (`SPEAKER of every segment:`), marks the extracted source's blocks
   `source=src` instead of its message id, and folds a run of three or more equal hidden characters into one
-  `[U+XXXX×n]`, which a quote may carry and which reads back as the stored text. The system prompt asks to answer
+  `[U+XXXX×n]` (`[U+XXXX×n spaced]` when whitespace stands between them), which a quote may carry and which
+  reads back as the stored text, up to whitespace the quote checks collapse anyway. The system prompt asks to answer
   again every entry of PREVIOUS ENTRIES that the new version still carries. Other prompts (judges, MCP) are
-  unchanged. A synthetic newsletter mail of twelve paragraphs shrinks from 7 334 to 2 501 characters of user prompt.
+  unchanged. A synthetic newsletter mail of twelve paragraphs with a spaced preheader shrinks from 7 578 to 2 522
+  characters of user prompt.
 - Notion connectors no longer feed the extractor by default (D407): `connectors[].extract` takes `"all"` or `"off"`,
   default `"off"`, read from the connector that fed a page. A boolean is refused at start with a message naming the new
   value. Migration: replace `extract: true` by `"all"` and `extract: false` by `"off"`, or drop the key to stop
