@@ -169,8 +169,9 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
   window with more than one speaker keeps `segment <n>, speaker:` and `text:`. Blocks of the extracted source
   carry `source=src`, which the `SOURCE` line names; candidates and previous entries keep their ref. A run of
   three or more equal hidden characters is one `[U+XXXX×n]` (`renderForModel` option `foldRuns`, used by this
-  prompt only). `unframedQuote` reads it back as n characters; a count beyond five digits stays as written, so
-  such a quote is refused rather than built. A source that holds the literal text `[U+XXXX×n]` cannot be quoted
+  prompt only). `unframedQuote` reads it back as n characters, unless the quote would then exceed the longest
+  quote `propose` takes (2000 characters): its runs then stay as written and the check refuses the quote, so
+  markers in a model's answer cannot make the server build a text of millions of characters. A source that holds the literal text `[U+XXXX×n]` cannot be quoted
   across it, as with `[U+XXXX]` before.
 
 ## Autonomy rate

@@ -59,6 +59,15 @@ describe("checkWindow", () => {
     expect(unframedQuote("[U+034F×0]")).toBe("[U+034F×0]");
   });
 
+  it("unfolds no run when the quote would grow beyond the longest quote, and the check refuses it", () => {
+    const cgj = String.fromCodePoint(0x34f);
+    expect(unframedQuote("a[U+200B][U+034F×1997]b")).toBe(`a\u200b${cgj.repeat(1997)}b`);
+    expect(unframedQuote("a[U+200B][U+034F×1998]b")).toBe("a\u200b[U+034F×1998]b");
+    const blowUp = "[U+034F×99999]".repeat(140);
+    expect(unframedQuote(blowUp)).toBe(blowUp);
+    expect(issues(result([commitment({ quote: blowUp })]))).toEqual(["window 1, entries[0].quote: quote-not-found-in-segment"]);
+  });
+
   it("builds schema issues from path and code only, never from a key or value of the output", () => {
     const output = JSON.parse(result()) as { entries: Record<string, unknown>[] };
     const first = output.entries[0] ?? {};

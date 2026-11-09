@@ -36,21 +36,37 @@ export type WindowCheck =
 
 const LINK_FIELDS = ["corroborates", "answers", "motivated_by", "fulfils"] as const;
 
+/** The longest quote `propose` takes (`ProposalRequest`); a longer unframed quote could never be proposed. */
+const QUOTE_MAX_CHARS = 2000;
+
+const HIDDEN_MARK = /\[U\+([0-9A-F]{4,6})(?:×([1-9][0-9]{0,4}))?\]/g;
+
+function charOf(hex: string): string {
+  const cp = Number.parseInt(hex, 16);
+  return cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+}
+
+/** The length the text has once every mark is unfolded, counted without building it. */
+function unframedLength(text: string): number {
+  let length = text.length;
+  for (const m of text.matchAll(HIDDEN_MARK)) length += charOf(m[1] ?? "").length * Number(m[2] ?? 1) - m[0].length;
+  return length;
+}
+
 /**
  * The framing shows a line break as ` ⏎ `, a hidden character or a frame bracket as `[U+XXXX]` and, in the
  * extraction prompt, a run of n equal hidden characters as `[U+XXXX×n]` (`renderForModel`); a model copies
  * them into its quote. This gives the stored text back, so the quote that goes to `propose` is the one the
- * writer's quote check finds in the source. A count of more than five digits exceeds any segment and stays
- * as written, so the check refuses the quote instead of building a text of that length.
+ * writer's quote check finds in the source. Runs that would carry the text beyond `QUOTE_MAX_CHARS` stay as
+ * written, so the check refuses the quote instead of building a text a model can blow up with its markers.
  */
 export function unframedQuote(text: string): string {
-  return text
-    .replaceAll(" \u23CE ", "\n")
-    .replaceAll("\u23CE", "\n")
-    .replace(/\[U\+([0-9A-F]{4,6})(?:\u00D7([1-9][0-9]{0,4}))?\]/g, (_m, hex: string, times: string | undefined) => {
-      const cp = Number.parseInt(hex, 16);
-      return cp <= 0x10ffff ? String.fromCodePoint(cp).repeat(times === undefined ? 1 : Number(times)) : "";
-    });
+  const lines = text.replaceAll(" \u23CE ", "\n").replaceAll("\u23CE", "\n");
+  const unfoldRuns = unframedLength(lines) <= QUOTE_MAX_CHARS;
+  return lines.replace(HIDDEN_MARK, (mark, hex: string, times: string | undefined) => {
+    if (times !== undefined && !unfoldRuns) return mark;
+    return charOf(hex).repeat(times === undefined ? 1 : Number(times));
+  });
 }
 
 function normalizedQuote(text: string): string {
