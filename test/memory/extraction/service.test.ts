@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaimedJob, MAX_ENTRIES_PER_SOURCE, RETRY_DELAYS_S, type Usage } from "../../../src/contracts/extraction.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { extractionBackfill, extractionStatus } from "../../../src/extraction/ops.js";
-import { backfill, health, sweep } from "../../../src/extraction/jobs.js";
+import { backfill, health, jobById, sweep, transientFailure } from "../../../src/extraction/jobs.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { EXTRACTION_SOURCE_KINDS } from "../../../src/config/memory/index.js";
 import { insert, jamieSource } from "../../support/db.js";
@@ -382,6 +382,25 @@ describe("acceptance §2", () => {
       await deliver(third, await claimOne(third), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: 0.6 });
       expect(await third.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
       expect(third.db.prepare("SELECT state FROM extraction_job WHERE source_id = 'jamie:m2'").get()).toEqual({ state: "budget" });
+    });
+
+    it("frees the reservation of a job that failed transiently and waits for its retry", async () => {
+      const w = setupTwo(1.5);
+      const first = await claimOne(w);
+      expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+      const row = jobById(w.db, first.job);
+      if (row === undefined) throw new Error("no job");
+      transientFailure(w.db, row, "pack-failed", w.now.at);
+      expect(jobById(w.db, first.job)?.state).toBe("retry_wait");
+      expect((await claimOne(w)).job).not.toBe(first.job);
+    });
+
+    it("frees the reservation of a job that prepare ends at once", async () => {
+      const w = setupTwo(1.5);
+      insert(w.db, "redaction", { seq: 1, id: "acme-t0001", target: `source/${SOURCE}`, category: "other", decided_by: "person:1", decided_by_identity: "p@example.org", redacted_at: "2026-03-12T11:00:00Z" });
+      expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+      expect(w.db.prepare("SELECT state FROM extraction_job WHERE source_id = ?").get(SOURCE)).toEqual({ state: "skipped" });
+      expect((await claimOne(w)).windows[0]?.pack.source.id).toBe("jamie:m2");
     });
 
     it("frees the reservation of a lease that ran out", async () => {
