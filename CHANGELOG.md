@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Notion pages become searchable passages (D403): scope migration 0032 adds `passage`, `lex_passage_*` and
+  `vec_passage`, derived from the current version of every Notion source, cut per heading section near 900
+  characters, written with the version and embedded by the vector indexer after the rules. A source
+  redaction removes them; they are not exported. `GET /ops/vector-index` reports `passages` per scope.
+  Answers do not show passages yet.
+- A Notion source can be named as a redaction target (`source/notion:<page-id>`); before, the pattern did
+  not know the kind.
+
 - `approval.proposal_ttl_days` (default 14, `null`: never): proposals nobody touched for that many days expire from
   every queue; nothing is adopted and no decision is written. Commitments with a due date, contradictions, waiting
   and redacted proposals never expire. `/approval/expired` lists them (commitments without a due date apart) and puts

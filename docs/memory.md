@@ -39,7 +39,7 @@ with its quote; the current amount comes from the CRM at answer time (§7).
 |---|---|---|
 | deals, contacts, companies | CRM (HubSpot) | identifier; what was said, decided, promised about it |
 | tasks and their status | ClickUp | commitment, handoff ref, dated events from ClickUp |
-| pages and databases | Notion | the page as a source with versions, and the entries it proves |
+| pages and databases | Notion | the page as a source with versions, its passages as a derived search index (D403), and the entries it proves |
 | documents, researched reference knowledge | where they are maintained | a reference, or nothing |
 | said, decided, promised, learned | **Groundnote** | all of it, with evidence |
 

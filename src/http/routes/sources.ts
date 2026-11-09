@@ -78,7 +78,7 @@ export function registerSources(app: App, deps: RouteDeps, memory: SourcesMemory
       throw new ApiError(409, "source-conflict", { message: SOURCE_CONFLICT_MESSAGE });
     }
     if (result.foreignCopy) deps.log.info("source-foreign-copy", { grant: caller.grant.id, scope: request.scope });
-    if (result.refresh?.wroteVersions === true) deps.scopes.recordWrite(request.scope);
+    if (result.refresh?.wroteVersions === true || result.passages) deps.scopes.recordWrite(request.scope);
     return c.json(result.stored, result.stored.created ? 201 : 200);
   });
 

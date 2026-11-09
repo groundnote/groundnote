@@ -3,6 +3,7 @@ import type { Logger } from "../../log.js";
 import type { Embedder, EmbedderHandle } from "./embedder.js";
 import { textSha256 } from "./text.js";
 import { errorFields } from "../stage.js";
+import { missingPassageVectors, passageStats, writePassageVectors } from "./passage-store.js";
 import { deleteRejectedVectors, indexStats, missingVectors, writeVectors, type IndexStats } from "./vector-store.js";
 
 export const NOTIFY_DEBOUNCE_MS = 500;
@@ -15,7 +16,7 @@ export interface VectorIndexer {
   notify(scope: string): void;
   /** Re-embeds every current version in place; search keeps serving the old rows until each is replaced. */
   rebuild(scope: string): { queued: number };
-  status(scope: string): IndexStats & { running: boolean; lastError: string | null };
+  status(scope: string): IndexStats & { passages: { total: number; embedded: number }; running: boolean; lastError: string | null };
   stop(): Promise<void>;
 }
 
@@ -25,6 +26,8 @@ export interface IndexerDeps {
   scopes: readonly string[];
   exists: (scope: string) => boolean;
   open: (scope: string) => Db;
+  /** Runs before each pass: brings derived indexes up to date, such as the passages of a file stored before D403. */
+  prepare?: (db: Db) => void;
   now: () => Date;
   log: Logger;
   debounceMs?: number;
@@ -83,17 +86,42 @@ export function startVectorIndexer(deps: IndexerDeps): VectorIndexer {
     );
   }
 
+  async function embedPassages(db: Db, embedder: Embedder, batch: readonly { seq: number; text: string; textSha256: string }[]): Promise<void> {
+    const vectors = await embedder.embed(batch.map((m) => m.text), "document");
+    if (isStopped()) return;
+    writePassageVectors(
+      db,
+      batch.map((m, j) => {
+        const vector = vectors[j];
+        if (vector === undefined) throw new Error(`embedder returned ${String(vectors.length)} vectors for ${String(batch.length)} texts`);
+        return { seq: m.seq, model: spec.id, dims: spec.dims, textSha256: m.textSha256, vector };
+      }),
+      deps.now(),
+    );
+  }
+
   /** Failed batches of the pass; 0 when it ran clean or did not run. */
   async function pass(scope: string, force: boolean): Promise<number> {
     const loaded = await Promise.race([deps.handle.ready, stopping]);
     if (loaded?.state !== "ready" || isStopped() || !deps.exists(scope)) return 0;
     const db = deps.open(scope);
+    deps.prepare?.(db);
     deleteRejectedVectors(db);
     const missing = missingVectors(db, spec, { force });
     let failed = 0;
     for (let i = 0; i < missing.length && !isStopped(); i += INDEX_BATCH) {
       try {
         await embedBatch(db, loaded.embedder, missing.slice(i, i + INDEX_BATCH));
+      } catch (error) {
+        failed += 1;
+        deps.log.warn("vector-index-error", { scope, ...errorFields(error) });
+      }
+    }
+    // Passages after the rules (D403), on the same embedder queue; a stale row is dropped at write time.
+    const passages = missingPassageVectors(db, spec, { force });
+    for (let i = 0; i < passages.length && !isStopped(); i += INDEX_BATCH) {
+      try {
+        await embedPassages(db, loaded.embedder, passages.slice(i, i + INDEX_BATCH));
       } catch (error) {
         failed += 1;
         deps.log.warn("vector-index-error", { scope, ...errorFields(error) });
@@ -160,13 +188,15 @@ export function startVectorIndexer(deps: IndexerDeps): VectorIndexer {
     },
     rebuild(scope) {
       if (!states.has(scope) || !deps.exists(scope)) return { queued: 0 };
-      const queued = missingVectors(deps.open(scope), spec, { force: true }).length;
+      const db = deps.open(scope);
+      const queued = missingVectors(db, spec, { force: true }).length + missingPassageVectors(db, spec, { force: true }).length;
       schedule(scope, true);
       return { queued };
     },
     status(scope) {
       const state = states.get(scope);
-      return { ...indexStats(deps.open(scope), spec), running: (state?.running ?? null) !== null, lastError: state?.lastError ?? null };
+      const db = deps.open(scope);
+      return { ...indexStats(db, spec), passages: passageStats(db, spec), running: (state?.running ?? null) !== null, lastError: state?.lastError ?? null };
     },
     async stop() {
       stopped = true;

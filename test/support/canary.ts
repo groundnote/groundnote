@@ -8,6 +8,8 @@ import { DEFAULT_OPTIONS, type LexicalOptions } from "../../src/search/lexical/o
 import { MODELS } from "../../src/search/semantic/models.js";
 import { embeddingText, textSha256, type EmbeddingSource } from "../../src/search/semantic/text.js";
 import { writeVectors } from "../../src/search/semantic/vector-store.js";
+import { reindexPassages } from "../../src/db/passages.js";
+import { writePassageVectors } from "../../src/search/semantic/passage-store.js";
 import { insert, jamieSource, ruleRow, version } from "./db.js";
 
 // The canary of docs/redaction.md §13: in every content column of section 2, all data invented.
@@ -24,6 +26,7 @@ export const SPEC = { ...MODELS["bge-m3"], dims: 4 };
 export const AT = "2026-03-12T10:00:00Z";
 export const MAIL = "mail:<canary-source@example.org>";
 export const MEETING = "jamie:canary";
+export const PAGE = "notion:0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c";
 export const RULE = "acme-0001";
 export const CITING = "acme-0002";
 export const REJECTED = "acme-0003";
@@ -31,7 +34,16 @@ export const ENTITY = "acme-e0001";
 export const LINK = "acme-l0001";
 
 /** Every target that holds the canary. */
-export const CANARY_TARGETS = [`rule/${RULE}`, `rule/${REJECTED}`, `source/${MEETING}`, `source/${MAIL}`, `entity/${ENTITY}`, `link/${LINK}`];
+export const CANARY_TARGETS = [`rule/${RULE}`, `rule/${REJECTED}`, `source/${MEETING}`, `source/${MAIL}`, `source/${PAGE}`, `entity/${ENTITY}`, `link/${LINK}`];
+
+/** A Notion page whose passages (D403) hold the word in title, heading path and text. */
+function seedPassages(db: Db, word: string, lexical: LexicalOptions): void {
+  insert(db, "source", jamieSource({ id: PAGE, kind: "notion", title: `Wiki ${word}`, sender: null, link: null, feeder: "connector:acme-notion" }));
+  insert(db, "source_segment", { source_id: PAGE, n: 1, start_s: 0, speaker: null, text: `Im Wiki steht ${word} als Regel`, heading_path: JSON.stringify([`Kapitel ${word}`]) });
+  reindexPassages(db, PAGE, lexical);
+  const row = db.prepare("SELECT seq, text_sha256 FROM passage WHERE source_id = ?").get(PAGE) as { seq: number; text_sha256: string };
+  writePassageVectors(db, [{ seq: row.seq, model: SPEC.id, dims: SPEC.dims, textSha256: row.text_sha256, vector: new Float32Array([0.5, 0.5, 0.5, 0.5]) }], new Date(AT));
+}
 
 function seedSources(db: Db, word: string): void {
   insert(db, "source", jamieSource({ id: MEETING, title: `Weekly ${word}`, sender: word, link: `https://jamie.example.org/${word}` }));
@@ -97,6 +109,7 @@ function seedGraph(db: Db, word: string): void {
 /** The canary in every content column, through the real index writers. */
 export function seedCanary(db: Db, word: string, lexical: LexicalOptions = DEFAULT_OPTIONS): void {
   seedSources(db, word);
+  seedPassages(db, word, lexical);
   seedRules(db, word, lexical);
   seedVectors(db);
   seedGraph(db, word);

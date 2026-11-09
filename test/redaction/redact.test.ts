@@ -29,7 +29,7 @@ import { startVectorIndexer } from "../../src/search/semantic/indexer.js";
 import { textSha256 } from "../../src/search/semantic/text.js";
 import { MARKER_TEXT_HASH, FAKE_SPEC, FakeEmbedder, fakeHandle } from "./support.js";
 import { accessApp, type AppFixture } from "../http/fixture.js";
-import { AT, CANARY_TARGETS, canaryWord, CITING, ENTITY, filesHolding, fts5Tables, LINK, MAIL, MEETING, REJECTED, RULE, seedCanary, seedColumnWords, SPEC, vocabularyHits } from "../support/canary.js";
+import { AT, CANARY_TARGETS, canaryWord, CITING, ENTITY, filesHolding, fts5Tables, LINK, MAIL, MEETING, PAGE, REJECTED, RULE, seedCanary, seedColumnWords, SPEC, vocabularyHits } from "../support/canary.js";
 import { insert, jamieSource, NOW, ruleRow, tempDir, version } from "../support/db.js";
 import { nextRuleVersion, tombstone } from "../support/redaction.js";
 import { newServiceToken } from "../../src/ops/app.js";
@@ -153,14 +153,14 @@ describe("AC-1 to AC-4 on a served scope", () => {
     db.pragma("wal_checkpoint(PASSIVE)");
     expect(filesHolding(dataDir, word).map((file) => file.slice(dataDir.length + 1))).toContain("scopes/acme.sqlite");
     const tables = fts5Tables(db);
-    expect(tables).toEqual(["entity_fts", "lex_stem", "lex_tri", "lex_word", "rejected_fts", "rule_fts"]);
+    expect(tables).toEqual(["entity_fts", "lex_passage_stem", "lex_passage_tri", "lex_passage_word", "lex_stem", "lex_tri", "lex_word", "rejected_fts", "rule_fts"]);
     for (const table of tables) expect(vocabularyHits(db, table, word).length, table).toBeGreaterThan(0);
     expect(db.prepare("SELECT count(*) AS n FROM vec_rule WHERE seq = 1").get()).toEqual({ n: 1 });
 
     const outcome = await redact(rdeps, request(CANARY_TARGETS));
     expect(outcome.purge).toBe("purged");
     expect(outcome.tombstones.map((t) => t.id)).toEqual(CANARY_TARGETS.map((_, i) => `acme-t${String(i + 1).padStart(4, "0")}`));
-    expect(outcome.removed).toMatchObject({ rule_version: 10, source_segment: 1, source_auth: 1, exports: 0 });
+    expect(outcome.removed).toMatchObject({ rule_version: 10, source_segment: 2, source_auth: 1, exports: 0 });
     expect(outcome.removed.index_rows).toBeGreaterThan(0);
     expect(outcome.removed.log_rows).toBeGreaterThan(0);
 
@@ -177,7 +177,7 @@ describe("AC-1 to AC-4 on a served scope", () => {
     expect(db.prepare("SELECT count(*) AS n FROM vec_rule WHERE seq IN (1, 3)").get()).toEqual({ n: 0 });
     expect(f.logs.join("\n")).not.toContain(word);
     expect(f.logs.join("\n")).not.toContain("example.org");
-    expect(f.logs.find((line) => line.includes('"event":"redaction"'))).toContain('"kinds":"rule:2,source:2,entity:1,link:1"');
+    expect(f.logs.find((line) => line.includes('"event":"redaction"'))).toContain('"kinds":"rule:2,source:3,entity:1,link:1"');
     expect(residue(db)).toEqual([]);
     expect(db.prepare("SELECT count(*) AS n FROM redaction_open").get()).toEqual({ n: 0 });
     // AC-3, last: a new search for the word writes the word to search_log again, as any search does
@@ -188,7 +188,7 @@ describe("AC-1 to AC-4 on a served scope", () => {
     expect(tombstoneOf(db, `rule/${RULE}`)).toMatchObject({ id: "acme-t0001", category: "erasure-request", redactedAt: NOW.toISOString(), decidedBy: "person:1" });
     expect(redactedRead(db, `rule/${RULE}`)).toEqual({ ref: `rule/${RULE}`, redacted: { at: NOW.toISOString(), category: "erasure-request" } });
     expect(redactedRead(db, `rule/${CITING}`)).toBeUndefined();
-    expect(redactedIds(db, "source")).toEqual(new Set([MEETING, MAIL]));
+    expect(redactedIds(db, "source")).toEqual(new Set([MEETING, MAIL, PAGE]));
   }, 20_000);
 
   it("a rule that only lost its source stays searchable on its statement, without the quote", async () => {
@@ -1060,7 +1060,7 @@ describe("a copy (§7)", () => {
     const word = canaryWord();
     const { live, copy, journal } = await olderCopy(word);
     expect(filesHolding(join(copy, ".."), word).length).toBeGreaterThan(0);
-    expect(replayIntoCopy(copy, journal, { lexical: DEFAULT_OPTIONS, dataDir: live.dataDir })).toEqual({ applied: 6, residue: [] });
+    expect(replayIntoCopy(copy, journal, { lexical: DEFAULT_OPTIONS, dataDir: live.dataDir })).toEqual({ applied: 7, residue: [] });
     expect(filesHolding(join(copy, ".."), word)).toEqual([]);
     expect(existsSync(`${copy}-wal`)).toBe(false);
     expect(existsSync(`${copy}-shm`)).toBe(false);
@@ -1157,9 +1157,9 @@ describe("a copy (§7)", () => {
     expect(report.checks.map((c) => c.check)).toContain("tombstones-applied");
     expect(filesHolding(join(to, ".."), word)).toEqual([]);
     const db = openConnection(to, { mustExist: true });
-    expect(db.prepare("SELECT count(*) AS n FROM redaction").get()).toEqual({ n: 6 });
+    expect(db.prepare("SELECT count(*) AS n FROM redaction").get()).toEqual({ n: 7 });
     expect(residue(db)).toEqual([]);
     db.close();
-    expect(report.journal).toEqual({ path: join(live.dataDir, "ops.sqlite"), entries: 6, applied: 6 });
+    expect(report.journal).toEqual({ path: join(live.dataDir, "ops.sqlite"), entries: 7, applied: 7 });
   });
 });
