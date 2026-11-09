@@ -150,31 +150,47 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(retryLogs(lines)).toEqual([]);
   });
 
-  it("keeps foreign text and special characters of an issue out of the retry log", async () => {
+  it("logs only issues of a known form and counts any other as unrecognized", async () => {
     const w = setup();
     const lines: string[] = [];
     const issues = [
       'window 2, entries[3].quote: Zitat "geheim"\nzweite Zeile <b>€</b>',
+      "window 2, entries[3].quote: Quote-Not-Found",
       "entries: refused by intake (secret-detected)",
       "window 1, new_entities[0].type: entity-type-unknown, use one of person, organization",
+      "window 1, entries[0].details.value: schema-custom (key and value are set together)",
+      "window 1, entries[0].details.value: schema-custom (Key and value)",
+      "window 1, entries[2].links[1]: ref-not-in-pack",
+      "window 1, (root): schema-invalid_type",
       "window 1: output-not-json",
       `window 1, entries[0].details: ${"x".repeat(200)}`,
     ];
     const runner = new ModelRunner({ jobs: refusingOnce(w, issues), model: new FakeExtractionModel([result(), result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
     expect(await runner.tick(1)).toBe(1);
     expect(retryLogs(lines)[0]?.issues).toEqual({
-      "entries[].quote: Zitat ?geheim??zweite Zeile ?b????b?": 1,
+      unrecognized: 4,
       "entries: refused by intake (secret-detected)": 1,
-      "new_entities[].type: entity-type-unknown, use one of person, organization": 1,
+      "new_entities[].type: entity-type-unknown": 1,
+      "entries[].details.value: schema-custom (key and value are set together)": 1,
+      "entries[].links[]: ref-not-in-pack": 1,
+      "(root): schema-invalid_type": 1,
       "output-not-json": 1,
-      [`entries[].details: ${"x".repeat(101)}`]: 1,
     });
+  });
+
+  it("counts codes that name a prototype key like any other", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const issues = ["window 1: constructor", "window 2: constructor", "window 1: tostring"];
+    const runner = new ModelRunner({ jobs: refusingOnce(w, issues), model: new FakeExtractionModel([result(), result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    expect(retryLogs(lines)[0]?.issues).toEqual({ constructor: 2, tostring: 1 });
   });
 
   it("logs at most 30 codes", async () => {
     const w = setup();
     const lines: string[] = [];
-    const issues = Array.from({ length: 40 }, (_, i) => `window 1, entries[${String(i)}].f${String(i)}: schema-invalid`);
+    const issues = Array.from({ length: 40 }, (_, i) => `window 1, entries[${String(i)}].quote: code-${String(i)}`);
     const runner = new ModelRunner({ jobs: refusingOnce(w, issues), model: new FakeExtractionModel([result(), result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
     expect(await runner.tick(1)).toBe(1);
     expect(Object.keys(retryLogs(lines)[0]?.issues ?? {})).toHaveLength(30);

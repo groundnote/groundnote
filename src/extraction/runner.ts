@@ -38,25 +38,30 @@ function addUsage(a: Usage, b: Usage): Usage {
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: null };
 
 const MAX_LOGGED_CODES = 30;
-const MAX_CODE_LENGTH = 120;
+const MAX_CODE_LENGTH = 200;
+const UNRECOGNIZED = "unrecognized";
+
+/** `<path>: <code>` with an optional fixed reason, a bare code after the window, or a refusal of the intake. */
+const ISSUE_FORM = /^(?:(?:\(root\)|[a-z_]+(?:\[\])*(?:\.[a-z_]+(?:\[\])*)*): )?[a-z][a-z0-9_-]*(?: \([a-z ]{1,80}\))?$/u;
+const INTAKE_FORM = /^entries: refused by intake \([a-z][a-z0-9_-]*\)$/u;
 
 /**
  * Issues name paths and codes by design, but the log must hold even if one ever carried text of the
- * output: only plain path and code characters pass. Window and index numbers go, so the same mistake
- * counts once per job.
+ * output: only the known forms pass, anything else counts as `unrecognized`. The window number and
+ * whatever follows a comma (the remedy's list of allowed values) go, indexes become `[]`, so the same
+ * mistake counts once per job.
  */
 function issueCodes(issues: readonly string[]): Record<string, number> {
-  const counts: Record<string, number> = {};
+  const counts = new Map<string, number>();
   for (const issue of issues) {
-    const code = issue
-      .replace(/^window \d+(?:, |: )/u, "")
-      .replaceAll(/\[\d+\]/gu, "[]")
-      .replaceAll(/[^A-Za-z0-9_.,:()[\] -]/gu, "?")
-      .slice(0, MAX_CODE_LENGTH);
-    if (!(code in counts) && Object.keys(counts).length >= MAX_LOGGED_CODES) continue;
-    counts[code] = (counts[code] ?? 0) + 1;
+    const stripped = issue.replace(/^window \d+(?:, |: )/u, "").split(",", 1)[0] ?? "";
+    const normalized = stripped.replaceAll(/\[\d+\]/gu, "[]");
+    const known = normalized.length <= MAX_CODE_LENGTH && (ISSUE_FORM.test(normalized) || INTAKE_FORM.test(normalized));
+    const code = known ? normalized : UNRECOGNIZED;
+    if (!counts.has(code) && counts.size >= MAX_LOGGED_CODES) continue;
+    counts.set(code, (counts.get(code) ?? 0) + 1);
   }
-  return counts;
+  return Object.fromEntries(counts);
 }
 
 async function runWindows(

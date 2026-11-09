@@ -22,8 +22,10 @@ All notable changes to this project are documented here. The format follows
   A page changed or gone since is queued for the connector's runner, as a signed webhook would queue it. The answer
   reports `stages.check`, also in `search_log`.
 - The runner logs `extraction-output-retry` before the attempt with the remedy: job, attempt and the refused issues
-  counted per code (window number dropped, indexes as `[]`, at most 30 codes of 120 characters, only path and code
-  characters). Before, the cause of a retry was lost once it succeeded, since the server drops the remedy.
+  counted per code. Only known forms pass: `<path>: <code>` with an optional fixed reason in parentheses, a bare code,
+  `entries: refused by intake (<code>)`; the window number and everything after a comma go, indexes become `[]`, any
+  other issue counts as `unrecognized`, at most 30 codes of 200 characters. Before, the cause of a retry was lost once
+  it succeeded, since the server drops the remedy.
 
 - `approval.proposal_ttl_days` (default 14, `null`: never): proposals nobody touched for that many days expire from
   every queue; nothing is adopted and no decision is written. Commitments with a due date, contradictions, waiting
