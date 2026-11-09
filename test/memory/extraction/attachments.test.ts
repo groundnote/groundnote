@@ -4,6 +4,7 @@ import { ClaimedJob, ContextPack, ExtractionOutcome } from "../../../src/contrac
 import { EntryProposalBody } from "../../../src/contracts/kinds.js";
 import type { EntryProposal } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
+import { KindsEntryStatePort } from "../../../src/domain/kinds/state-port.js";
 import { supportWindow } from "../../../src/domain/kinds/support-window.js";
 import { attachmentHolding, checkQuote } from "../../../src/domain/quote-check.js";
 import type { SourceVersion, VersionAttachment } from "../../../src/domain/source-read.js";
@@ -18,8 +19,8 @@ import { jsonLogger } from "../../../src/log.js";
 import { parseRendered } from "../../../src/security/untrusted.js";
 import { mailRequest } from "../../domain/sources-fixtures.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
-import { NOW, type Stores } from "../../support/db.js";
-import { closeAll, kindsPort, kindsScope } from "../kinds/fixture.js";
+import { insert, NOW, ruleRow, version, type Stores } from "../../support/db.js";
+import { closeAll, kindsPort, kindsScope, SETTINGS } from "../kinds/fixture.js";
 import { READING, world, type World } from "./setup.js";
 
 /* D414 (lifts D313): the extraction reads the wording of a mail's attachments, and a quote from one passes the check. */
@@ -236,6 +237,23 @@ describe("a quote from an attachment", () => {
     const waiting = await port.propose(proposal);
     if (waiting.outcome !== "waiting") throw new Error(waiting.outcome);
     expect(await port.settle(waiting.ref, 0)).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
+  });
+});
+
+describe("a quote from an attachment outside intake (D414)", () => {
+  const TEXT_QUOTE = "die Lieferliste folgt im Anhang";
+  const ONLY = mailWith.bind(null, `Kurz vorab: ${TEXT_QUOTE}.`);
+  const listed = (): Omit<VersionAttachment, "n">[] => [file(`Die ${QUOTE}.`, "text-layer")];
+
+  it("proves the cause of a state like the check proves it", async () => {
+    const db = ONLY(listed());
+    const base = { rule_id: "acme-0001", kind: "commitment", source_id: MAIL, quote: TEXT_QUOTE, timestamp_s: null, details: JSON.stringify({ debtor: "entity/acme-e0002", creditor: null, due: "none", due_basis: "stated", state: "open", handoff: null }) };
+    insert(db, "rule", ruleRow(1));
+    insert(db, "rule_version", version(base));
+    insert(db, "rule_version", version({ ...base, version: 2, status: "confirmed", reason: "confirmed", changed_at: "2026-03-12T11:00:00Z" }));
+    insert(db, "decision", { rule_id: "acme-0001", version: 1, kind: "confirm", origin: "grant", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: "2026-03-12T11:00:00Z", reason: null, new_version: 2 });
+    const port = new KindsEntryStatePort({ open: () => db, now: () => new Date("2026-03-20T12:00:00.000Z"), lexical: SETTINGS.lexical });
+    expect(await port.setCommitmentState("acme", "rule/acme-0001", "dropped", { by: "source", ref: `source/${MAIL}`, quote: QUOTE })).toEqual({ outcome: "changed", ref: "rule/acme-0001" });
   });
 });
 

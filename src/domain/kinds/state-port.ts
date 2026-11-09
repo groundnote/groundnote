@@ -4,7 +4,7 @@ import type { Db } from "../../db/connection.js";
 import { writeEntryState } from "../../decision/decide.js";
 import type { LexicalOptions } from "../../search/lexical/options.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
-import { ensureReadings, quoteSearch } from "../quote-check.js";
+import { ensureReadings, sourceQuoteSearch } from "../quote-check.js";
 import { tombstoneOf } from "../redacted.js";
 import { Instant } from "../schemas.js";
 import { latestSourceVersion } from "../source-read.js";
@@ -105,13 +105,14 @@ export class KindsEntryStatePort implements EntryStatePort {
       if (cause.quote.trim().length === 0) return "cause-unproven";
       if (!cause.ref.startsWith("source/")) return "source-unknown";
       const id = cause.ref.slice("source/".length);
-      if (db.prepare("SELECT 1 FROM source WHERE id = ?").get(id) === undefined) return "source-unknown";
+      const source = db.prepare("SELECT kind FROM source WHERE id = ?").get(id) as { kind: string } | undefined;
+      if (source === undefined) return "source-unknown";
       if (tombstoneOf(db, cause.ref) !== undefined) return "source-redacted";
       // A proven occasion is a quote the stored source holds (§3), checked as intake checks a proposal's quote.
       const version = latestSourceVersion(db, id);
       if (version === undefined) return "source-unknown";
       ensureReadings(db, id);
-      return quoteSearch(db, id, version)(cause.quote) ? null : "cause-unproven";
+      return sourceQuoteSearch(db, id, version, source.kind)(cause.quote) ? null : "cause-unproven";
     }
     if (cause.by === "event") {
       if (kind !== "commitment" || !Instant.safeParse(cause.at).success) return "cause-unproven";
