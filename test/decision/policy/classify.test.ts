@@ -533,6 +533,7 @@ describe("credential keywords read structurally (r3)", () => {
     "Der Anbieter hat die Prefunding-Rechnung Nr. AB1234567 für die Beladung der Benefits-Pass-Konten gesendet.",
     "Rechnung AB1234567 für die Beladung der Benefits-Pass-Konten",
     "Die Rechnung RE4711-2026 für die Benefits-Pass-Konten ist eingegangen.",
+    "Rechnung AB1234567 für die Benefits\u2013Pass\u2212Konten",
   ])("keeps pass in the middle of a dash compound a product name when no value follows it, no secret (r13): %s", (statement) => {
     expect(findSecrets([statement])).toEqual([]);
   });
@@ -541,12 +542,18 @@ describe("credential keywords read structurally (r3)", () => {
     "Der Benefits-Pass gilt ab 01.12.2026 für alle Mitarbeitenden.",
     "Rechnung 2026-0815 zum Mobilitäts-Pass liegt vor",
     "Die Benefits-Pass-Konten werden am 01.12.2026 beladen.",
+    "Die Benefits\u2013Pass\u2212Konten werden am 01.12.2026 beladen.",
   ])("rejects a value beside pass at the end of a compound, or after it in the middle (known false positive, fail-safe, r13): %s", (statement) => {
     expect(findSecrets([statement])).toEqual(["sec-assignment"]);
   });
 
-  it.each(["Der WLAN-Pass steht im Tresor.", "Router-Pass bitte beim Empfang erfragen."])(
-    "keeps pass at the end of a compound strong, so without a value it is access (r13): %s",
+  it.each([
+    "Der WLAN-Pass steht im Tresor.",
+    "Router-Pass bitte beim Empfang erfragen.",
+    "Die Router-Pass-Daten liegen im Tresor.",
+    "Der Admin-Pass-Hash liegt im Tresor.",
+  ])(
+    "keeps pass at the end of a compound or before a credential ending strong, so without a value it is access (r13): %s",
     (statement) => {
       expect(findSecrets([statement])).toEqual([]);
       expect(facts(statement).exceptions).toContain("access");
@@ -568,6 +575,10 @@ describe("credential keywords read structurally (r3)", () => {
     "WLAN-Pass " + "xyz7Q2",
     "Router-Pass: " + "Xy7!kq2",
     "Der Router-Pass. Er lautet " + "Xy7!kq2",
+    "Gx7!k2pQ" + " ist der neue WLAN-Pass-Schlüssel",
+    "Der WLAN-Pass-Schlüssel steht auf dem Router. Er lautet " + "Gx7k2pQ1",
+    "Router-Pass\u2013Daten: " + "Gx7!k2pQ",
+    "Gäste-Pass-Code " + "4711",
   ])("still finds pass, pw, PIN and TAN as a word or at the start or end of a compound with a value (r13): %s", (statement) => {
     expect(findSecrets([statement])).toEqual(["sec-assignment"]);
   });
