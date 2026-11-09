@@ -272,7 +272,8 @@ export interface LinkFacts {
   from: string;
   to: string;
   type: string;
-  confidence: number;
+  /** Null for a link that follows a proposal (D416): no number, so nothing below the minimum. */
+  confidence: number | null;
   reason: string;
   evidence: string | null;
 }
@@ -320,7 +321,7 @@ export function classifyLink(db: Db, facts: LinkFacts): StructureClassification 
   const detector = new Set<string>();
   if (facts.type === "same_as") found.add("duplicate");
   if (facts.type === "contradicts") found.add("contradiction");
-  if (facts.confidence < MIN_ADOPT_CONFIDENCE) found.add("uncertain");
+  if (facts.confidence !== null && facts.confidence < MIN_ADOPT_CONFIDENCE) found.add("uncertain");
   if (linkWasRejected(db, facts.from, facts.to)) found.add("reverted-before");
   if (endUnconfirmed(db, facts.from) || endUnconfirmed(db, facts.to)) found.add("end-unconfirmed");
   scan(found, detector, [facts.reason, facts.evidence ?? ""]);
@@ -391,6 +392,6 @@ function classifyStored(db: Db, target: string, subtreeMaxNodes: number): Struct
   const link = db
     .prepare("SELECT from_ref, to_ref, type, confidence, reason, evidence FROM link WHERE 'link/' || id = ? AND valid_to IS NULL")
     .get(target) as { from_ref: string; to_ref: string; type: string; confidence: number | null; reason: string | null; evidence: string | null } | undefined;
-  if (link === undefined || link.confidence === null || endArchived(db, link.from_ref) || endArchived(db, link.to_ref)) return null;
+  if (link === undefined || endArchived(db, link.from_ref) || endArchived(db, link.to_ref)) return null;
   return classifyLink(db, { from: link.from_ref, to: link.to_ref, type: link.type, confidence: link.confidence, reason: link.reason ?? "", evidence: link.evidence });
 }

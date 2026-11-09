@@ -82,7 +82,8 @@ export interface PendingLink {
   kind: "link";
   id: string;
   type: string;
-  confidence: number;
+  /** Null for a link that follows a proposal (D416). */
+  confidence: number | null;
   reason: string;
   evidence: string | null;
   createdBy: string;
@@ -235,7 +236,7 @@ function pendingLinks(db: Db, of?: { ref: string; type: string }): PendingLink[]
     from_ref: string;
     to_ref: string;
     type: string;
-    confidence: number;
+    confidence: number | null;
     reason: string;
     evidence: string | null;
     created_by: string;

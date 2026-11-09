@@ -189,6 +189,11 @@ function confirmLink(l: PendingLink, form: Html, own?: string): Html {
   return html`<p class="meta" role="note">Decide ${first}${second === undefined ? "" : html` and ${second}`} first. This link follows ${second === undefined ? "it" : "them"}.</p>`;
 }
 
+/** A link that follows a proposal has no number of its own (D416); 0 % would read as a model that doubted it. */
+function confidenceOf(confidence: number | null): string {
+  return confidence === null ? "follows the proposal" : `${String(Math.round(confidence * 100))} %`;
+}
+
 function linkItem(l: PendingLink, viewer: Viewer): Html {
   const target = `link/${l.id}`;
   return html`<article class="change" id="${l.id}" aria-labelledby="h-${l.id}">
@@ -196,7 +201,7 @@ function linkItem(l: PendingLink, viewer: Viewer): Html {
 <h2 id="h-${l.id}">${l.type.replace(/_/g, " ")}</h2>
 ${waits(l.waits.reasons)}
 <dl class="facts">${end("From", l.from)}${end("To", l.to)}
-<dt>Confidence</dt><dd>${Math.round(l.confidence * 100)} %</dd>
+<dt>Confidence</dt><dd>${confidenceOf(l.confidence)}</dd>
 <dt>Reason given</dt><dd lang="">${l.reason}</dd>
 ${l.evidence === null ? "" : html`<dt>Evidence</dt><dd lang="">${l.evidence}</dd>`}
 <dt>Proposed</dt><dd>for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}</dd></dl>
@@ -229,7 +234,7 @@ ${links.length === 0 ? html`<p class="meta">No proposed links are waiting.</p>` 
     const target = `link/${l.id}`;
     const end = other(l);
     return html`<li id="${l.id}"><p>${end.kind === "entity" ? path(end.text.split(" › ")) : html`<span lang="">${end.text}</span>`}</p>
-<p class="meta">Confidence ${Math.round(l.confidence * 100)} %, proposed for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}. Reason given: <span lang="">${l.reason}</span></p>
+<p class="meta">Confidence ${confidenceOf(l.confidence)}, proposed for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}. Reason given: <span lang="">${l.reason}</span></p>
 ${injectionNotice("text the assistant wrote", [l.reason, l.evidence ?? "", end.text])}
 ${confirmLink(l, html`<form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "confirm", next })}<button type="submit">Confirm link</button></form>`, ruleId)}
 <form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "reject", next })}
