@@ -37,6 +37,28 @@ function addUsage(a: Usage, b: Usage): Usage {
 
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: null };
 
+const MAX_LOGGED_CODES = 30;
+const MAX_CODE_LENGTH = 120;
+
+/**
+ * Issues name paths and codes by design, but the log must hold even if one ever carried text of the
+ * output: only plain path and code characters pass. Window and index numbers go, so the same mistake
+ * counts once per job.
+ */
+function issueCodes(issues: readonly string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const issue of issues) {
+    const code = issue
+      .replace(/^window \d+(?:, |: )/u, "")
+      .replaceAll(/\[\d+\]/gu, "[]")
+      .replaceAll(/[^A-Za-z0-9_.,:()[\] -]/gu, "?")
+      .slice(0, MAX_CODE_LENGTH);
+    if (!(code in counts) && Object.keys(counts).length >= MAX_LOGGED_CODES) continue;
+    counts[code] = (counts[code] ?? 0) + 1;
+  }
+  return counts;
+}
+
 async function runWindows(
   model: ExtractionModel,
   prompts: readonly RenderedPrompt[],
@@ -96,6 +118,9 @@ export class ModelRunner implements ExtractionRunner {
       if (!answer.ok) return false;
       const retry = answer.response.retry;
       if (retry === null) return true;
+      // The server drops the remedy once the retry succeeds; this line is what stays of why it was needed.
+      const { outcome } = answer.response;
+      this.deps.log.warn("extraction-output-retry", { job: job.job, attempt, issues: issueCodes(outcome.state === "rejected_output" ? outcome.issues : []) });
       budget -= usage.input_tokens + usage.output_tokens;
       prompts = prompts.map((p) => withRemedy(p, retry.remedy));
     }

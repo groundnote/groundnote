@@ -100,6 +100,10 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
 - The pack names the scope's entity types (`graph.entity_types`) and the check refuses any other type
   of a new entity with them as remedy (`entity-type-unknown`); before, `organization` for `organisation`
   failed the delivery with a 500.
+- Before the attempt with the remedy the runner logs `extraction-output-retry` with job, attempt and the
+  refused issues counted per code: without the window number, indexes as `[]`, at most 30 codes of at
+  most 120 characters, every character outside `A-Za-z0-9_.,:()[] -` as `?`. The server drops the remedy
+  once the retry succeeds, so this line is what stays of why it was needed.
 - An unexpected error inside a delivery counts as an attempt at once (`retry_wait` per `RETRY_DELAYS_S`)
   and after the last one ends the job as `failed(deliver-failed:<error class>)`; the route still answers
   500. The log line `extraction-deliver-failed` and the code carry the class (`TypeError`), never the
