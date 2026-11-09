@@ -229,11 +229,31 @@ function sourceCaption(version: VersionView, source: SourceView): Html {
   return html`There is no stored source.${unverifiedLink(version.sourceLink)}`;
 }
 
-/** The text with the quote marked where it occurs verbatim (ignoring case). */
-function markedMail(text: string, quote: string): Html {
-  const at = text.toLowerCase().indexOf(quote.toLowerCase());
-  if (at < 0) return html`${text}`;
-  return html`${text.slice(0, at)}<mark>${text.slice(at, at + quote.length)}</mark>${text.slice(at + quote.length)}`;
+/** A text cut into words and single other characters, each with the whitespace after it; the pieces make up the text. */
+const MARK_PIECES = /[\p{L}\p{M}\p{N}]+\s*|\S\s*|\s+/gu;
+
+interface Range {
+  start: number;
+  end: number;
+}
+
+/**
+ * Where the quote check finds the quote in the text, from the first to the last piece it touches, or null. The
+ * pieces are searched as segments, each read as the check reads it (case, punctuation and whitespace ignored), so
+ * a quote read back from a spaced run of hidden characters is found although its whitespace differs from the text.
+ */
+function quoteRange(text: string, quote: string): Range | null {
+  const pieces = text.match(MARK_PIECES) ?? [];
+  const span = quoteSpan(pieces.map((piece, n) => ({ n, start_s: 0, text: piece })), quote);
+  if (span === null) return null;
+  const start = pieces.slice(0, span.first).join("").length;
+  return { start, end: start + pieces.slice(span.first, span.last + 1).join("").trimEnd().length };
+}
+
+/** The text with the range of the quote marked. */
+function markedMail(text: string, range: Range | null): Html {
+  if (range === null) return html`${text}`;
+  return html`${text.slice(0, range.start)}<mark>${text.slice(range.start, range.end)}</mark>${text.slice(range.end)}`;
 }
 
 /** The segment where the quote starts; else the last one that starts at or before its timestamp. */
@@ -283,11 +303,12 @@ function excerpt(source: SourceView, version: VersionView, zone: string): Html {
   const marked = source.kind === "mail" ? -1 : quotedSegment(source, version);
   const lines =
     source.kind === "mail"
-      ? html`<p class="mail">${source.excerpt.map((e) => markedMail(e.text, version.quote))}</p>`
+      ? html`<p class="mail">${source.excerpt.map((e) => markedMail(e.text, quoteRange(e.text, version.quote)))}</p>`
       : source.excerpt.map((e, i) => {
-          // Only the quoted words are marked; a segment that holds them in another spelling is outlined.
-          const text = i === marked ? markedMail(e.text, version.quote) : html`${e.text}`;
-          const quoted = i === marked && !e.text.toLowerCase().includes(version.quote.toLowerCase());
+          // Only the quoted words are marked; a segment the quote only starts in, or holds in another reading, is outlined.
+          const range = i === marked ? quoteRange(e.text, version.quote) : null;
+          const text = markedMail(e.text, range);
+          const quoted = i === marked && range === null;
           return html`<p${quoted ? html` class="quoted"` : ""}><span class="at">${e.startS === null ? "" : formatOffset(e.startS)}</span>${e.speaker === null ? "" : html`<strong>${e.speaker}:</strong> `}${text}</p>`;
         });
   const openRest = source.link === null && source.kind !== "mail" ? "" : html` ${outLink(source.link, OPEN_SOURCE[source.kind] ?? "Open the source")} for the rest.`;

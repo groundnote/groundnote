@@ -115,6 +115,19 @@ describe("approval pages", () => {
     expect(page).not.toContain("x ".repeat(1100));
   });
 
+  it("marks a quote the server read back from a spaced run of hidden characters, whose whitespace differs from the mail", async () => {
+    const s = await setup();
+    const x = String.fromCodePoint(0x34f);
+    const source = { kind: "mail", id: "mail:<preheader@example.org>", title: "Rechnung", occurred_at: "2026-03-12T09:00:00Z", sender: null, thread: null, link: null };
+    const preheader = `Ihre Rechnung ist da ${`${x}  `.repeat(4)}Die Rechnung geht bis Freitag raus.`;
+    const stored = storeSource(s.f.stores.scopes.open("acme"), SourceRequest.parse(mailRequest({ source, text: preheader })), { feeder: "service:0", now: NOW });
+    expect(stored.ok).toBe(true);
+    const quote = `Ihre Rechnung ist da ${x} ${x} ${x} ${x} Die Rechnung geht bis Freitag`;
+    const id = await s.propose({ source: { kind: "mail", id: "mail:<preheader@example.org>", quote, link: null } });
+    const page = await (await s.get(`/approval/rules/${id}`)).text();
+    expect(page).toContain(`<mark>Ihre Rechnung ist da ${`${x}  `.repeat(4)}Die Rechnung geht bis Freitag</mark> raus.`);
+  });
+
   it("takes the source link and the speaker from the stored source, not from the proposal", async () => {
     const s = await setup();
     const id = await s.propose({
