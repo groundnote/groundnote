@@ -147,7 +147,7 @@ function quotesFromAttachment(db: Db, sourceId: string, quote: string, kind: str
   return quoteFromAttachment(db, sourceId, quote) || (rationale !== null && quoteFromAttachment(db, sourceId, rationale));
 }
 
-const NOT_WAITING: ProposalResult ={ outcome: "refused", code: "not-waiting", remedy: "Only a waiting proposal can be settled." };
+const NOT_WAITING: ProposalResult = { outcome: "refused", code: "not-waiting", remedy: "Only a waiting proposal can be settled." };
 
 function refusedOf(result: Exclude<IntakeResult, { ok: true }>): ProposalResult {
   const code = result.refusal;
