@@ -255,6 +255,12 @@ describe("a quote from an attachment outside intake (D414)", () => {
     const port = new KindsEntryStatePort({ open: () => db, now: () => new Date("2026-03-20T12:00:00.000Z"), lexical: SETTINGS.lexical });
     expect(await port.setCommitmentState("acme", "rule/acme-0001", "dropped", { by: "source", ref: `source/${MAIL}`, quote: QUOTE })).toEqual({ outcome: "changed", ref: "rule/acme-0001" });
   });
+
+  it("goes the attachment's way in the window of an agent without read, never the quote alone to the judge", () => {
+    const db = ONLY(listed());
+    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: false })).toEqual({ from: "attachment" });
+    expect(supportWindow(db, { sourceId: MAIL, quote: TEXT_QUOTE, canRead: false })).toEqual({ from: "quote", window: TEXT_QUOTE });
+  });
 });
 
 describe("a job over the attachment limit", () => {

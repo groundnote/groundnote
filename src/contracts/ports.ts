@@ -59,7 +59,7 @@ export interface ProposalPort {
   /**
    * Package 1 calls it after the commit, the first time with `waited_hours` 0, and asks the judge here.
    * The window is built here and never taken from the caller: the stored segments around the verified
-   * quote, `from: "attachment"` by the stored source kind, the quote alone for a source without
+   * quote, `from: "attachment"` for a quote from a mail attachment, also for an agent without `read`, the quote alone for a source without
    * segments, when the window holds a secret, or for an agent without `read` (`can_read`): retract
    * tells it whether a proposal was adopted, so a verdict on text it cannot read would reach it. The verdict acts through `quoteSupportEffect`. It
    * decides anew: mode, mandatory exceptions, `isBlocked` and `adoptionPaused` as they stand now, so a

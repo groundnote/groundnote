@@ -864,6 +864,17 @@ export function sourceQuoteSearch(db: Db, sourceId: string, version: number, kin
 }
 
 /**
+ * Whether a quote stands in an attachment of the current version of a mail and not in its text, as `checkQuote`
+ * finds it. Such a quote never goes to the judge and is never adopted without a person, whoever proposed it (D414).
+ */
+export function quoteFromAttachment(db: Db, sourceId: string, quote: string): boolean {
+  const current = currentVersion(db, sourceId);
+  if (current?.kind !== "mail") return false;
+  ensureReadings(db, sourceId);
+  return quoteOrigin(db, sourceId, current.version, current.kind)(quote) === "attachment";
+}
+
+/**
  * The window plus one segment on either side: all a check needs, however long the transcript is.
  * Null over the bound, the neighbours included, and then no quote holds there: the limit counts calls, not their
  * cost, and a grant that stores a transcript chooses how dense it is. Speech fills 240 s with some 5 000.
