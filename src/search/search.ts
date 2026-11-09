@@ -21,9 +21,9 @@ import { isPassageHead, type Abstained, type Bundle, type SearchRequest, type Se
 import { rrf } from "./fusion.js";
 import { buildPassageBundle, passageStands, type PassageHeadHit } from "./passage-bundle.js";
 import { EMPTY_POOL, passageCandidate, passagePool, passagesWanted, RERANK_PASSAGES, type PassageHit, type PassagePool } from "./passage-search.js";
-import { COVERAGE_CANDIDATES, RERANK_CANDIDATES } from "./rerank/stage-c.js";
+import { COVERAGE_CANDIDATES, passageForJudge, RERANK_CANDIDATES } from "./rerank/stage-c.js";
 import { SEMANTIC_DEADLINE_MS } from "./semantic/stage-b.js";
-import { errorFields, STAGE_OFF, type Candidate, type PassageOutcome, type SearchStage, type StageInput, type StageOutcome, type StageQuery, type StageRequest } from "./stage.js";
+import { errorFields, STAGE_OFF, type Candidate, type PassageCandidate, type PassageOutcome, type SearchStage, type StageInput, type StageOutcome, type StageQuery, type StageRequest } from "./stage.js";
 import { rankA, runStageA, type StageAHit, type StageAResult } from "./stage-a.js";
 import type { Language } from "./stopwords.js";
 
@@ -266,9 +266,10 @@ function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[
 
 /**
  * The passage heads of one scope (D404): where stage c ran, the ones it kept in its order with their
- * score; otherwise every page's best passage that `min_coverage` keeps, in pool order.
+ * score, then those it was never sent (a secret in the text, D406) in pool order as `min_coverage` keeps
+ * them, like proposals; otherwise every page's best passage that `min_coverage` keeps, in pool order.
  */
-function passageHeads(pool: PassagePool, reranked: readonly { seq: number; score: number }[] | undefined, minCoverage: number): PassageHeadHit[] {
+function passageHeads(pool: PassagePool, reranked: readonly { seq: number; score: number }[] | undefined, withheld: ReadonlySet<number>, minCoverage: number): PassageHeadHit[] {
   const head = (hit: PassageHit, reranker: number | null): PassageHeadHit => ({
     hit,
     rankA: hit.score === null ? null : rankA(hit.score),
@@ -276,14 +277,16 @@ function passageHeads(pool: PassagePool, reranked: readonly { seq: number; score
     rankRrf: hit.rankRrf === null ? null : round(hit.rankRrf, 6),
     rankReranker: reranker === null ? null : round(reranker, 3),
   });
+  const covered = (h: PassageHit): boolean => minCoverage === 0 || (h.coverage ?? 0) >= minCoverage;
   if (reranked !== undefined) {
     const bySeq = new Map(pool.heads.map((h) => [h.seq, h]));
-    return reranked.flatMap((r) => {
+    const scored = reranked.flatMap((r) => {
       const hit = bySeq.get(r.seq);
       return hit === undefined ? [] : [head(hit, r.score)];
     });
+    return [...scored, ...pool.heads.filter((h) => withheld.has(h.seq) && covered(h)).map((h) => head(h, null))];
   }
-  return pool.heads.filter((h) => minCoverage === 0 || (h.coverage ?? 0) >= minCoverage).map((h) => head(h, null));
+  return pool.heads.filter(covered).map((h) => head(h, null));
 }
 
 /**
@@ -404,10 +407,35 @@ async function guarded(log: Logger, stage: "b" | "c", scope: string, request: St
   }
 }
 
+/**
+ * The offered passage heads that must not reach stage c because their text holds a secret (D406), counted
+ * in the log. A scan that fails withholds every offered passage: nothing unscanned leaves, and a+b keep them.
+ */
+function withheldPassages(log: Logger, scope: string, db: Db, offered: readonly PassageCandidate[]): Set<number> {
+  let withheld: Set<number>;
+  try {
+    withheld = new Set(
+      offered
+        .filter((p) => {
+          const judged = passageForJudge(db, p);
+          return "withheld" in judged && judged.withheld === "secret";
+        })
+        .map((p) => p.seq),
+    );
+  } catch (error) {
+    log.error("search-stage-error", { stage: "c", scope, ...errorFields(error) });
+    return new Set(offered.map((p) => p.seq));
+  }
+  if (withheld.size > 0) log.warn("reranker-passages-withheld", { scope, count: withheld.size, reason: "secret" });
+  return withheld;
+}
+
 interface CRun {
   /** null: stage c did not run in this scope (off, not-allowed, skipped). */
   outcome: StageOutcome | null;
   state: StageState;
+  /** Passage heads kept from stage c because their text holds a secret (`seq`, D406). */
+  withheld?: ReadonlySet<number>;
 }
 
 /**
@@ -447,9 +475,11 @@ async function runStageC(
           .filter(rerankable)
           .slice(0, RERANK_CANDIDATES)
           .map((c) => ({ scope, ruleId: c.row.rule_id, seq: c.row.seq, version: c.row.version, score: c.rankRrf ?? c.score ?? 0 }));
-        const heads = passages.heads.slice(0, RERANK_PASSAGES).map((h) => passageCandidate(scope, h));
+        const offered = passages.heads.slice(0, RERANK_PASSAGES).map((h) => passageCandidate(scope, h));
+        const withheld = withheldPassages(deps.log, scope, db, offered);
+        const heads = offered.filter((p) => !withheld.has(p.seq));
         const outcome = await guarded(deps.log, "c", scope, cRequest, { scope, db, candidates, ...(heads.length === 0 ? {} : { passages: heads }) });
-        return { outcome, state: stageState(outcome, monotonic() - started) };
+        return { outcome, state: stageState(outcome, monotonic() - started), withheld };
       }),
     );
   } finally {
@@ -576,7 +606,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
     const reranked = c?.state === "ran" ? c.candidates : null;
     const keepWeak = request.purpose === "message" && c?.state === "ran" && c.reason === null && c.candidates.length === 0;
     const rules = scopeHeads(result.candidates, reranked, settings.minCoverage, keepWeak);
-    const pieces = passageHeads(passages, c?.state === "ran" ? (c.passages ?? []) : undefined, settings.minCoverage);
+    const pieces = passageHeads(passages, c?.state === "ran" ? (c.passages ?? []) : undefined, cStates[i]?.withheld ?? new Set(), settings.minCoverage);
     return mergeHeads(rules, pieces, reranked !== null)
       .slice(0, request.limit)
       .map((h): ScopedHit => ("hit" in h ? { scope, db, hit: h.hit } : { scope, db, passage: h.passage, others: passages.others.get(h.passage.hit.sourceId) ?? [] }));

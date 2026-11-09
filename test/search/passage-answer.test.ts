@@ -132,4 +132,52 @@ describe("passages in stage c (D405)", () => {
       ["rule", 0.7],
     ]);
   });
+  it("a passage with a secret never goes to the judge: it stays behind the scored heads unscored, and the log counts it (D406)", async () => {
+    const w = world();
+    const vault = SourceRequest.parse({
+      scope: "acme",
+      source: { kind: "notion", id: "notion:7c7c7c7c-2d2d-4e3e-9f4f-6a6a6a6a6a6a", title: "Zugänge", occurred_at: EDITED, sender: null, link: null },
+      segments: [{ start_s: 0, speaker: null, text: "Das Passwort für den Haken-Shop im Lager lautet Hund1234!" }],
+      attachments: [],
+    });
+    const stored = storeAndRefresh(w.acme, vault, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log });
+    if (!stored.ok) throw new Error(stored.conflict);
+    const jev = new FakeJev([answerWith(() => 0.9)]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const stages: SearchStages = { b: null, c: new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log }) };
+    const lines: string[] = [];
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, stages, { log: jsonLogger((line) => lines.push(line)) });
+    expect(jev.calls).toHaveLength(1);
+    expect(jev.calls[0]?.body).not.toContain("Hund1234");
+    expect(r.bundles.map((b) => [b.head.kind === "passage" ? b.head.title : b.head.kind, b.head.rank.reranker])).toEqual([
+      ["Lager", 0.9],
+      ["Zugänge", null],
+    ]);
+    const withheld = lines.filter((line) => line.includes("reranker-passages-withheld"));
+    expect(withheld).toHaveLength(1);
+    expect(withheld[0]).not.toMatch(/Hund1234|Zugänge|Passwort/);
+    expect(JSON.parse(withheld[0] ?? "{}")).toMatchObject({ scope: "acme", count: 1, reason: "secret" });
+  });
+
+  it("with every passage withheld and no entry, nothing goes to the judge and the passage still answers", async () => {
+    const { stores, acme } = searchScopes();
+    const vault = SourceRequest.parse({
+      scope: "acme",
+      source: { kind: "notion", id: "notion:7c7c7c7c-2d2d-4e3e-9f4f-6a6a6a6a6a6a", title: "Zugänge", occurred_at: EDITED, sender: null, link: null },
+      segments: [{ start_s: 0, speaker: null, text: "Das Passwort für den Haken-Shop im Lager lautet Hund1234!" }],
+      attachments: [],
+    });
+    const stored = storeAndRefresh(acme, vault, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log });
+    if (!stored.ok) throw new Error(stored.conflict);
+    const jev = new FakeJev([]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const stages: SearchStages = { b: null, c: new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log }) };
+    const r = await run(stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, stages);
+    expect(jev.calls).toHaveLength(0);
+    expect(r.stages.c).toMatchObject({ state: "ran", reason: "nothing to rerank" });
+    expect(r.bundles.map((b) => [b.head.kind, b.head.rank.reranker])).toEqual([["passage", null]]);
+    const strict = await run(stores, { scopes: ["acme"], text: "Haken Spedition" }, NOW, { ...SETTINGS, minCoverage: 1 }, stages);
+    expect(strict.bundles).toEqual([]);
+    expect(strict.abstained?.reason).toBe("below-min-coverage");
+  });
 });
