@@ -115,6 +115,22 @@ export interface RulePage {
   classification: ClassificationView | null;
   /** When the current version expired untouched (D393), `null` while it is open or decided. */
   expiredAt: string | null;
+  /** Why and by what this proposal was replaced (D393, D410), `null` while nothing replaced it. */
+  replaced: ReplacedView | null;
+}
+
+export interface ReplacedView {
+  cause: "expired" | "source-version";
+  /** The successor that took its key over; `null` when a newer source version no longer said it. */
+  by: string | null;
+  source_version: number | null;
+  at: string;
+}
+
+/** The replacement of a proposal (D393, D410), as the rule page and provenance show it. */
+export function replacedOf(db: Db, ruleId: string): ReplacedView | null {
+  const row = db.prepare("SELECT cause, by_rule_id AS by, source_version, replaced_at AS at FROM proposal_replaced WHERE rule_id = ?").get(ruleId) as ReplacedView | undefined;
+  return row ?? null;
 }
 
 function view(row: VersionRow): VersionView {
@@ -294,6 +310,7 @@ export function rulePage(db: Db, scope: string, id: string, settings: SearchSett
     }),
     nextProposal: nextProposal(db, id),
     expiredAt: (db.prepare("SELECT expired_at FROM expired_proposal WHERE rule_id = ? AND version = ?").pluck().get(id, row.version) as string | undefined) ?? null,
+    replaced: replacedOf(db, id),
     proposedBy: firstVersion(db, id),
     versions: versions.map((v) => ({ version: v.version, status: v.status, statement: v.statement, reason: v.reason, changedAt: v.changed_at })),
     sourceChecks: sourceChecksOf(db, id),

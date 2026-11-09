@@ -16,7 +16,7 @@ import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
 import { extractionBudgetUsd, listCostUsd, priceOf, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
-import { hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
+import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
 import { checkWindow, dedupeAcrossWindows, handlesOf, remedyOf, type CheckedEntry, type WindowFrame } from "./check.js";
 import {
@@ -135,6 +135,11 @@ export class ExtractionService {
       finish(db, row.id, { state: "skipped", reason: "source-redacted" }, now);
       return null;
     }
+    // A newer own version overtook this one (D410): extracting it would only file what the newer one replaces.
+    if (hasNewerOwnVersion(db, row.source_id, row.source_version)) {
+      finish(db, row.id, { state: "skipped", reason: "version-replaced" }, now);
+      return null;
+    }
     if (!providerAllowed(this.deps.settings, scope)) {
       finish(db, row.id, { state: "skipped", reason: "provider-not-allowed" }, now);
       return null;
@@ -154,7 +159,7 @@ export class ExtractionService {
       return null;
     }
     if (built.windows.length === 0) {
-      finish(db, row.id, { state: "empty" }, now);
+      if (finish(db, row.id, { state: "empty" }, now)) this.retire(scope, row);
       return null;
     }
     if (built.windows.length > MAX_WINDOWS) {
@@ -231,6 +236,8 @@ export class ExtractionService {
     recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings.zone, now);
     const version = this.readable(db, row);
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });
+    // Checked again at delivery: a newer own version may have arrived while the runner worked (D410).
+    if (hasNewerOwnVersion(db, row.source_id, row.source_version)) return this.ended(d, { state: "skipped", reason: "version-replaced" });
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job;
     // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
     if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
@@ -334,6 +341,13 @@ export class ExtractionService {
 
   private ended(d: Delivery, outcome: ExtractionOutcome, overVolume = false): DeliverAnswer {
     if (!finish(d.db, d.row.id, outcome, d.now, overVolume, d.mark)) return { ok: false, error: "lease-expired" };
+    if (outcome.state === "done" || outcome.state === "empty") this.retire(scopeOfJob(d.row.id), d.row);
     return { ok: true, response: { outcome, retry: null } };
+  }
+
+  /** D410: only a version extracted to the end retires what older versions proposed; never a failed or skipped one. */
+  private retire(scope: string, row: Pick<JobRow, "id" | "source_id" | "source_version">): void {
+    const retired = this.deps.proposals.retireOutdated(scope, row.source_id, row.source_version, row.id);
+    if (retired > 0) this.deps.log.info("proposals-retired", { scope, job: row.id, proposals: retired });
   }
 }

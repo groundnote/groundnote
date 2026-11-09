@@ -52,6 +52,16 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
    million tokens, since an API call counts against the cap; `memory.extraction` has no key for it yet
    (open point for package 0).
 
+## Retiring proposals of an older version (D410)
+
+When the job of the newest own version of a source ends `done` or `empty`, `ExtractionService` calls
+`ProposalPort.retireOutdated(scope, source, version, job)`: the open extraction proposals filed from an older version
+(their `rule_source_check` row `proposed`) that nobody ever confirmed are replaced without successor. A quote the job
+extracts again takes over the old proposal's key already in its filing. A job of a version a newer own one overtook ends
+`skipped(version-replaced)` at the claim or at delivery and files nothing. A heading-only version (D402) and a lane copy
+make no version outdated. The model sees the earlier entries of the source in `PREVIOUS ENTRIES`; an entry it does not
+repeat is retired.
+
 ## Known limits
 
 - A leaked `extract` grant can report any `usage.cost_usd` for the jobs it holds and so send its scopes

@@ -32,7 +32,7 @@ export type JobState = z.infer<typeof JobState>;
 /** States that count as the one result of a source version per profile; `budget` waits and is released. */
 export const RESULT_STATES: readonly JobState[] = ["done", "empty", "skipped", "failed", "budget", "rejected_output"];
 
-export const SKIP_REASONS = ["provider-not-allowed", "kind-disabled", "source-redacted", "connector-extract-off"] as const;
+export const SKIP_REASONS = ["provider-not-allowed", "kind-disabled", "source-redacted", "connector-extract-off", "version-replaced"] as const;
 export const SkipReason = z.enum(SKIP_REASONS);
 
 /** The single result of a source version per profile; `done` and `skipped` say how many or why. */

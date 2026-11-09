@@ -59,6 +59,13 @@ export interface Provenance {
   /** Other mails of the same thread, oldest first. */
   thread: (EntryBase | Redacted)[];
   attachments: AttachmentOut[];
+  /** Why and by what the proposal was replaced (D393, D410); `null` while nothing replaced it. */
+  replaced: { cause: "expired" | "source-version"; by: string | null; source_version: number | null; at: string } | null;
+}
+
+function replacedOf(db: Db, ruleId: string): Provenance["replaced"] {
+  const row = db.prepare("SELECT cause, by_rule_id AS by, source_version, replaced_at AS at FROM proposal_replaced WHERE rule_id = ?").get(ruleId) as Provenance["replaced"] | undefined;
+  return row ?? null;
 }
 
 export type ProvenanceResult = { kind: "found"; provenance: Provenance } | { kind: "redacted"; redacted: Redacted } | { kind: "not-found" };
@@ -140,6 +147,7 @@ export function provenance(
         segments: null,
         thread: threadEntries(db, frame),
         attachments: [],
+        replaced: replacedOf(db, row.rule_id),
       },
     };
   }
@@ -193,6 +201,7 @@ export function provenance(
         text_origin,
         text,
       })),
+      replaced: replacedOf(db, row.rule_id),
     },
   };
 }

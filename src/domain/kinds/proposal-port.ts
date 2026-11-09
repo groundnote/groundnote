@@ -7,6 +7,8 @@ import { classify } from "../../decision/policy/classify.js";
 import { fileScreened, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
 import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../../config/approval.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
+import { RULE_NOT_REDACTED } from "../redacted.js";
+import { hasNewerOwnVersion } from "../source-read.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
 import { quoteKey } from "../quote-check.js";
 import { proposedOf } from "./details.js";
@@ -30,6 +32,8 @@ export interface KindsProposalDeps {
   judge: QuoteSupportPort;
   supportOn(scope: string): boolean;
   gate?: QualityGatePort;
+  /** The grant extraction proposals are filed under; only its never-confirmed proposals retire with a new source version (D410). */
+  extractionGrant: string;
   /** The window of the stored source; a test may stand in for the source tables. */
   window?: (db: Db, query: WindowQuery) => SupportWindow;
 }
@@ -158,6 +162,39 @@ function isExpired(db: Db, ruleId: string): boolean {
   return db.prepare("SELECT 1 FROM expired_proposal WHERE rule_id = ?").get(ruleId) !== undefined;
 }
 
+/**
+ * The open extraction proposals of `sourceId` filed from a source version older than `version` (D410): version 1 by the
+ * extractor, never anything but `proposed` (so neither adopted nor demoted by a refresh), not replaced, not redacted.
+ * The version a proposal was filed from is its `proposed` check, never the newest check: a refresh moves that one on.
+ */
+function outdatedProposals(db: Db, sourceId: string, version: number, grant: string, ruleId: string | null): { rule_id: string; version: number }[] {
+  return db
+    .prepare(
+      `SELECT c.rule_id, c.version FROM rule r JOIN current_version c ON c.rule_id = r.id
+         JOIN rule_version v1 ON v1.rule_id = r.id AND v1.version = 1
+         JOIN rule_source_check k ON k.rule_id = r.id AND k.outcome = 'proposed'
+        WHERE c.source_id = ? AND (? IS NULL OR r.id = ?) AND c.status = 'proposed' AND v1.changed_by = ? AND k.source_version < ?
+          AND NOT EXISTS (SELECT 1 FROM rule_version o WHERE o.rule_id = r.id AND o.status <> 'proposed')
+          AND NOT EXISTS (SELECT 1 FROM proposal_replaced x WHERE x.rule_id = r.id)
+          AND ${RULE_NOT_REDACTED}
+        ORDER BY r.seq`,
+    )
+    .all(sourceId, ruleId, ruleId, grant, version) as { rule_id: string; version: number }[];
+}
+
+/** Written only here (D393, D410); a waiting one leaves the wait list with it, so `settle` answers `not-waiting`. */
+function replace(db: Db, ruleId: string, version: number, by: string | null, sourceVersion: number | null, at: Date): void {
+  db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, source_version, replaced_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+    ruleId,
+    version,
+    by,
+    sourceVersion === null ? "expired" : "source-version",
+    sourceVersion,
+    at.toISOString(),
+  );
+  if (sourceVersion !== null) db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(ruleId);
+}
+
 export class KindsProposalPort implements ProposalPort {
   constructor(private readonly deps: KindsProposalDeps) {}
 
@@ -179,22 +216,26 @@ export class KindsProposalPort implements ProposalPort {
       const screened = screenProposal(db, input, context);
       if (!screened.ok) return refusedOf(screened);
       const known = db.prepare("SELECT rule_id FROM proposal_key WHERE source_id = ? AND quote_sha256 = ? AND kind = ?").pluck().get(...key) as string | undefined;
+      const expired = known !== undefined && isExpired(db, known);
+      // The same quote extracted from a newer own version takes the key over (D410); the outdated one is replaced.
+      const outdated = !expired && known !== undefined && this.outdatedBy(db, known, proposal, context.grantId);
       // An expired proposal (D393) no longer answers for its quote: the new one takes the key over.
-      if (known !== undefined && !isExpired(db, known)) {
+      if (known !== undefined && !expired && !outdated) {
         const version = db.prepare("SELECT max(version) FROM rule_version WHERE rule_id = ?").pluck().get(known) as number;
         return { outcome: "duplicate", ref: ruleRef(known, version) };
       }
-      // Taking over the key of an expired proposal is the one filing the source limit lets past (D393).
-      const result = fileScreened(db, screened.request, known === undefined ? context : { ...context, takesOverExpired: known });
+      // Taking over the key of an expired or outdated proposal is what the source limit lets past (D393, D410).
+      const filing = known === undefined ? context : expired ? { ...context, takesOverExpired: known } : { ...context, takesOverOutdated: known };
+      const result = fileScreened(db, screened.request, filing);
       if (!result.ok) return refusedOf(result);
       const ruleId = result.created.ref.replace(/^rule\//, "").replace(/@\d+$/, "");
       db.prepare(
         "INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?) ON CONFLICT (source_id, quote_sha256, kind) DO UPDATE SET rule_id = excluded.rule_id",
       ).run(...key, ruleId);
-      // The expired one is replaced, not only outranked: it counts, refreshes and decides no more (D393).
+      // The predecessor is replaced, not only outranked: it counts, refreshes and decides no more (D393, D410).
       if (known !== undefined) {
         const version = db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(known) as number;
-        db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, replaced_at) VALUES (?, ?, ?, ?)").run(known, version, ruleId, context.now.toISOString());
+        replace(db, known, version, ruleId, outdated ? proposal.source.version : null, context.now);
       }
       if (hold) {
         const canRead = proposal.origin.by === "extraction" || proposal.origin.can_read;
@@ -202,6 +243,30 @@ export class KindsProposalPort implements ProposalPort {
         return { outcome: "waiting", ref: ruleRef(ruleId, 1) };
       }
       return { outcome: "created", ref: result.created.ref, status: result.created.status, exception: storedException(db, ruleId, 1) };
+    })();
+  }
+
+  /** `known` is an extraction proposal of an older own version than the one this extraction proposal comes from. */
+  private outdatedBy(db: Db, known: string, proposal: EntryProposal, grant: string): boolean {
+    const version = proposal.source.version;
+    if (proposal.origin.by !== "extraction" || version === null || grant !== this.deps.extractionGrant) return false;
+    return outdatedProposals(db, proposal.source.id, version, grant, known).length > 0;
+  }
+
+  /**
+   * D410: the job of the newest own version of `source` ended `done` or `empty`, so what it did not extract again is
+   * no longer said there. Its outdated extraction proposals are replaced without a successor. A job of a version that
+   * a newer own one overtook, or a job that is not of this source and version, retires nothing.
+   */
+  retireOutdated(scope: string, source: string, version: number, job: string): number {
+    const db = this.deps.open(scope);
+    const now = this.deps.settleContext(scope).now;
+    return db.transaction((): number => {
+      if (db.prepare("SELECT 1 FROM extraction_job WHERE id = ? AND source_id = ? AND source_version = ?").get(job, source, version) === undefined) return 0;
+      if (hasNewerOwnVersion(db, source, version)) return 0;
+      const rows = outdatedProposals(db, source, version, this.deps.extractionGrant, null);
+      for (const row of rows) replace(db, row.rule_id, row.version, null, version, now);
+      return rows.length;
     })();
   }
 
