@@ -157,10 +157,12 @@ data a valid caller receives and *where the client sends it next*.
 
 ### A6 — foreign text reaches the external judge (stage c, boundary B10)
 
-Stage c sends the query text and the statements of up to 50 candidate rules per scope to TypeSafe
-AI (JEV, USA). Two risks: (a) **disclosure**: the texts leave the host and the EU; (b) **prompt
+Stage c sends the query text, the statements of up to 50 candidate rules and up to 20 candidate
+passages of Notion pages (page title, heading path, passage text; D405) per scope to TypeSafe AI (JEV,
+USA). Two risks: (a) **disclosure**: the texts leave the host and the EU; (b) **prompt
 injection**: a mail that was ingested can land in a query (the caller searches with the mail text)
-or in a rule statement, and that text can act as an instruction to the judge, pushing the score of
+or in a rule statement, anyone who can edit a connected Notion page can write into a passage, and that
+text can act as an instruction to the judge, pushing the score of
 a real rule under the threshold and so **suppressing a hit**. The judge returns numbers only; it
 cannot write, approve or call tools, so the damage is a hidden or a promoted rule, not an action.
 
@@ -179,8 +181,12 @@ cannot write, approve or call tools, so the damage is a hidden or a promoted rul
 **Residual risk.** A confirmed rule whose statement carries an injected instruction, or a query
 built from a hostile mail, can still lower its own or another rule's score. Mitigation is the
 recall floor (a+b hits remain when c fails, but not when c *succeeds* with a low score) and that
-statements are confirmed by a person before they reach c. Switch c on only for scopes whose texts
-may leave the host.
+statements are confirmed by a person before they reach c. A passage is not: an editor of a connected
+Notion page can push its passage over the threshold or another head under it. The passage stays foreign
+text marked `unchecked` in the answer, so a promoted passage is quoted as page text, never as a decided
+rule. Passages are not scanned for secrets before they go out, like any source text sent to a provider
+(extraction, D86); the control is `providers_allowed` per scope and redacting the page. Switch c on only
+for scopes whose texts and Notion pages may leave the host.
 **Overshoot of the cap:** a call runs only in one of 2 places per grant and 8 per instance, checks the
 caps in its place and reserves its estimate (2 HTTP requests × the estimate of its body) until it is booked
 (D267). Parallel searches therefore exceed a cap by at most one call, each holding at most 50 statements and

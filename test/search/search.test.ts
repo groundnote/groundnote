@@ -4,6 +4,7 @@ import type { Db } from "../../src/db/connection.js";
 import { EXCERPT_CHARS } from "../../src/search/bundle.js";
 import { closeStores, insert, type Stores } from "../support/db.js";
 import { addReview, addRule, run, searchScopes, supersede } from "./support.js";
+import { ruleHead } from "../support/heads.js";
 
 let ctx: { stores: Stores; acme: Db; beta: Db };
 
@@ -380,7 +381,7 @@ describe("bundles", () => {
     });
 
     const bundle = (await run(stores, { scopes: ["acme"], text: "Schienen" })).bundles[0];
-    expect(bundle?.head.excerpt).toBe(longQuote);
+    expect(ruleHead(bundle).excerpt).toBe(longQuote);
     const excerpts = bundle?.groups.flatMap((g) => g.entries.map((e) => [g.kind, e.excerpt]));
     const shortened = `${long.slice(0, EXCERPT_CHARS - 1).trimEnd()}…`;
     expect(shortened.length).toBeLessThanOrEqual(EXCERPT_CHARS);

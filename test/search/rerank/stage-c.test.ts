@@ -9,6 +9,7 @@ import type { SearchRunSettings, SearchStages } from "../../../src/search/search
 import { NOW, type Stores } from "../../support/db.js";
 import { addRule, run, searchScopes, SETTINGS } from "../support.js";
 import { API_KEY, answerWith, FakeJev, type Reply } from "./fake-jev.js";
+import { ruleHead } from "../../support/heads.js";
 
 const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
 const SCOPES: RerankScope[] = [
@@ -73,7 +74,7 @@ describe("stage c in search() (stages-b-c.md §7–§9)", () => {
     const message = await run(w.stores, { ...BODY, purpose: "message" }, NOW, SETTINGS, stages);
     expect(lookup.bundles).not.toEqual([]);
     // the threshold holds: only the best a+b head stays, marked weak and without a c score (practice test Q10)
-    expect(message.bundles.map((b) => [b.head.weak, b.head.rank.reranker])).toEqual([[true, null]]);
+    expect(message.bundles.map((b) => [ruleHead(b).weak, b.head.rank.reranker])).toEqual([[true, null]]);
     expect(message.abstained).toBeNull();
   });
 

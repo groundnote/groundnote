@@ -7,6 +7,7 @@ import { INSTRUCTIONS } from "../../src/mcp/instructions.js";
 import { SearchResponse } from "../../src/search/schemas.js";
 import { parseRendered } from "../../src/security/untrusted.js";
 import { AUD, callTool, decisionForm, json, mcpClient, PUBLIC_URL, startStack, structured, type Stack } from "./stack.js";
+import { ruleHead } from "../support/heads.js";
 
 const ANNA = "anna@example.org";
 const BOB = "bob@example.org";
@@ -279,10 +280,10 @@ describe("E2E head of division (docs/graph.md G9)", () => {
     const [bundle, ...more] = SearchResponse.parse(structured(found)).bundles;
     expect(more).toEqual([]);
     expect(bundle?.head.ref).toBe("rule/acme-0001@2");
-    expect(bundle?.head.entities).toEqual([
+    expect(ruleHead(bundle).entities).toEqual([
       expect.objectContaining({ ref: `entity/${project}`, name: "Projekt Schulstraße", type: "project", proposed: false }),
     ]);
-    expect(names(bundle?.head.entities[0]?.path ?? [])).toEqual(chain.slice(0, 5));
+    expect(names(ruleHead(bundle).entities[0]?.path ?? [])).toEqual(chain.slice(0, 5));
   });
 
   it("frames a real duplicate-candidate answer: server fields outside, names and aliases inside untrusted blocks", async () => {

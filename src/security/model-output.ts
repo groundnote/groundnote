@@ -1,4 +1,4 @@
-import { RULE_ID, RULE_REF, SCOPE_NAME } from "../domain/ids.js";
+import { PASSAGE_REF, RULE_ID, RULE_REF, SCOPE_NAME } from "../domain/ids.js";
 import { STRUCTURE_EXCEPTIONS } from "../config/approval.js";
 import { CHANNELS, Coverage, SOURCE_KINDS as ENTRY_SOURCE_KINDS } from "../contracts/output.js";
 import { REMEDY } from "../graph/errors.js";
@@ -116,9 +116,9 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   why: GRAPH_WHY,
   remedy: GRAPH_REMEDY,
   valid_to: INSTANT,
-  ref: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}|${LINK_REF.source}`),
+  ref: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}|${LINK_REF.source}|${PASSAGE_REF.source}`),
   category: /^(?:erasure-request|confidential|capture-error|other)$/,
-  refs: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}`),
+  refs: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}|${PASSAGE_REF.source}`),
   proposed_refs: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}`),
   auto_adopted_refs: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}`),
   matched_on: /^(?:same-quote|same-source|same-batch|similar-statement|shared-keywords|shared-relation)$/,
@@ -172,6 +172,10 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   last_evidence_at: INSTANT,
   entity: ENTITY_REF,
   note: anyOf([literal(LIVE_NOTE)]),
+  // The freshness of a passage head (D404); its title, heading path and text stay foreign.
+  edited_at: INSTANT,
+  checked_at: INSTANT,
+  reason: /^not-checked$/,
 };
 
 /** Objects whose keys are data (query terms), not field names. */

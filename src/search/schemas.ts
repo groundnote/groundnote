@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ENTRY_KINDS } from "../config/memory/kinds.js";
 import { Channel, Coverage, LiveEntry } from "../contracts/output.js";
+import { PASSAGE_REF } from "../domain/ids.js";
 import { Day, Instant, Redacted, type RedactedAs, Relation, RelationKind, RuleId, RuleRef, ScopeName } from "../domain/schemas.js";
 import { scopeOfEntityId } from "../graph/ids.js";
 import { EntityId } from "../graph/schemas.js";
@@ -19,8 +20,13 @@ const SEARCH_FIELDS = {
   /** `message` takes `search.reranker.threshold_proactive`. */
   /** No default: the search log names a purpose only when the caller named it (gap report). Absent reads as `lookup`. */
   purpose: z.enum(["lookup", "message"]).optional().describe("message when you search for an incoming message, which keeps fewer weak hits"),
-  /** Only these kinds; absent means every kind (docs/memory.md §9). */
-  kinds: z.array(z.enum(ENTRY_KINDS)).min(1).max(ENTRY_KINDS.length).optional().describe("only heads of these kinds, for example commitment or resolution"),
+  /** Only these kinds; absent means every kind (docs/memory.md §9), `passage` included (D404). */
+  kinds: z
+    .array(z.enum([...ENTRY_KINDS, "passage"]))
+    .min(1)
+    .max(ENTRY_KINDS.length + 1)
+    .optional()
+    .describe("only heads of these kinds, for example commitment, resolution or passage (a piece of a Notion page)"),
   /** Heads with a counted link to this entity or one of its ancestors (docs/graph.md §11, G8). */
   entity: EntityId.optional().describe("entity/<id> or the bare id"),
 };
@@ -60,7 +66,7 @@ export const StageState = z.object({
 });
 export type StageState = z.infer<typeof StageState>;
 
-export const EntryKind = z.enum(["rule", "note", "fact", "resolution", "commitment", "question", "trait", "event", "meeting", "mail", "chat", "notion", "attachment", "entity"]);
+export const EntryKind = z.enum(["rule", "note", "fact", "resolution", "commitment", "question", "trait", "event", "meeting", "mail", "chat", "notion", "attachment", "entity", "passage"]);
 /** An entry without link marks: the head's base and the provenance thread (section 6.5). */
 export const EntryBase = z.object({
   ref: z.string(),
@@ -153,6 +159,7 @@ export type Head = Omit<z.infer<typeof Head>, "entities"> & { entities: HeadEnti
 
 export const GroupKind = z.enum([
   "source",
+  "passage",
   "thread",
   "attachment",
   "entity",
@@ -172,9 +179,52 @@ export const Group = z.object({
 export type RedactedEntry = RedactedAs<Exclude<keyof Entry, "ref">>;
 export type Group = Omit<z.infer<typeof Group>, "entries"> & { entries: (Entry | RedactedEntry)[] };
 
-export const Bundle = z.object({ head: Head, groups: z.array(Group), line: z.string() });
+export const PassageRef = z.string().regex(PASSAGE_REF);
+
+/**
+ * How current a passage is (D404): `edited_at` is Notion's edit time of the stored version. Nobody asked
+ * Notion yet, so the state is `unchecked`; the check before quoting adds `checked` and `stale`.
+ */
+export const Freshness = z.object({
+  state: z.enum(["unchecked"]),
+  edited_at: Instant,
+  checked_at: Instant.nullable(),
+  reason: z.enum(["not-checked"]).nullable(),
+});
+export type Freshness = z.infer<typeof Freshness>;
+
+/** A piece of a Notion page as a head (D404): page text, never a confirmed statement. */
+export const PassageHead = z.object({
+  ref: PassageRef,
+  kind: z.literal("passage"),
+  scope: ScopeName,
+  /** Title of the page. */
+  title: z.string(),
+  heading_path: z.array(z.string()).max(10),
+  text: z.string(),
+  /** = `freshness.edited_at`. */
+  date: Instant,
+  link: z.string().nullable(),
+  source: z.object({ kind: z.literal("notion"), id: z.string(), version: z.number().int().min(1), link: z.string().nullable(), fetched_at: Instant }),
+  freshness: Freshness,
+  rank: Head.shape.rank,
+  found_via: Head.shape.found_via,
+  coverage: Head.shape.coverage,
+  matched_terms: Head.shape.matched_terms,
+  why_found: Head.shape.why_found,
+});
+export type PassageHead = z.infer<typeof PassageHead>;
+
+export const AnyHead = z.union([Head, PassageHead]);
+export type AnyHead = Head | PassageHead;
+
+export function isPassageHead(head: AnyHead): head is PassageHead {
+  return head.kind === "passage";
+}
+
+export const Bundle = z.object({ head: AnyHead, groups: z.array(Group), line: z.string() });
 export interface Bundle {
-  head: Head;
+  head: AnyHead;
   groups: Group[];
   line: string;
 }
@@ -246,7 +296,11 @@ export const CompactHead = z.object({
 });
 export type CompactHead = z.infer<typeof CompactHead>;
 
-export const CompactBundle = z.object({ head: CompactHead, groups: z.array(CompactGroup), line: z.string() });
+/** The compact passage head: the full one without its ranks and match counts. */
+export const CompactPassageHead = PassageHead.pick({ ref: true, kind: true, scope: true, title: true, heading_path: true, text: true, date: true, source: true, freshness: true, coverage: true, why_found: true });
+export type CompactPassageHead = z.infer<typeof CompactPassageHead>;
+
+export const CompactBundle = z.object({ head: z.union([CompactHead, CompactPassageHead]), groups: z.array(CompactGroup), line: z.string() });
 export type CompactBundle = z.infer<typeof CompactBundle>;
 
 /** A group entry listed once per response, however many bundles name it. */
@@ -263,7 +317,7 @@ export const CompactSearchResponse = SearchResponse.omit({ bundles: true, query:
   related: z.array(RelatedEntry),
   /**
    * What the size cap left out: whole bundles from the end, then group refs of the first bundle,
-   * then the end of its quote (cut with an ellipsis); null when nothing was.
+   * then the end of its quote or passage text (cut with an ellipsis); null when nothing was.
    */
   truncated: z
     .object({
@@ -275,11 +329,14 @@ export const CompactSearchResponse = SearchResponse.omit({ bundles: true, query:
 });
 export type CompactSearchResponse = z.infer<typeof CompactSearchResponse>;
 
+const Verdict = z.enum(["relevant", "irrelevant"]);
+/** A passage ref names no scope, so its verdict does (D404); the scope must have logged the search. */
+export const FeedbackItem = z.union([z.object({ ref: RuleRef, verdict: Verdict }).strict(), z.object({ ref: PassageRef, scope: ScopeName, verdict: Verdict }).strict()]);
+export type FeedbackItem = z.infer<typeof FeedbackItem>;
+
 export const FeedbackRequest = z
   .object({
-    bundles: z
-      .array(z.object({ ref: RuleRef, verdict: z.enum(["relevant", "irrelevant"]) }).strict())
-      .max(50),
+    bundles: z.array(FeedbackItem).max(50),
     missing: z.array(RuleRef).max(50),
   })
   .strict()

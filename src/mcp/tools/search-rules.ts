@@ -13,6 +13,7 @@ export const SEARCH_RULES_DESCRIPTION =
   'Ask the person "still valid?" only if a head carries `recheck`, and read `provenance` first. ' +
   "If a stage did not run and nothing was found, say which stages ran. " +
   "Prefer rules that state a restriction for the action you are planning. " +
+  'A head with `kind: "passage"` is text of a Notion page, not a decided entry: quote it as page text with its `freshness.edited_at` and link, and say it is unchecked while `freshness.state` is `unchecked`. ' +
   "Groups list refs, each entry once in `related`; for one full bundle call `read_rule` with its ref (`detail: \"full\"` has the same size cap), and if `truncated` is set, search narrower for the omitted bundles.";
 
 /** Characters the client receives: the larger of the model text and the structured JSON. */

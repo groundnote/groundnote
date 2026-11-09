@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { Config } from "../config/file.js";
 import type { Db } from "../db/connection.js";
-import { ruleRef } from "../domain/ids.js";
+import { ruleRef, sourceRef } from "../domain/ids.js";
 import { detailEntities } from "../domain/kinds/details.js";
 import { entityRef } from "../graph/ids.js";
 import { currentResolver } from "../identity/current.js";
@@ -17,11 +17,13 @@ import { coverageOf, type RelevanceThresholds } from "../knowledge/coverage.js";
 import type { Channel as ConnectedChannel, LiveEntry } from "../contracts/output.js";
 import type { Logger } from "../log.js";
 import { currentVersionsNotRejected, type VersionRow } from "./rows.js";
-import type { Abstained, Bundle, SearchRequest, SearchResponse, StageState } from "./schemas.js";
+import { isPassageHead, type Abstained, type Bundle, type SearchRequest, type SearchResponse, type StageState } from "./schemas.js";
 import { rrf } from "./fusion.js";
+import { buildPassageBundle, passageStands, type PassageHeadHit } from "./passage-bundle.js";
+import { EMPTY_POOL, passageCandidate, passagePool, passagesWanted, RERANK_PASSAGES, type PassageHit, type PassagePool } from "./passage-search.js";
 import { COVERAGE_CANDIDATES, RERANK_CANDIDATES } from "./rerank/stage-c.js";
 import { SEMANTIC_DEADLINE_MS } from "./semantic/stage-b.js";
-import { errorFields, STAGE_OFF, type Candidate, type SearchStage, type StageOutcome, type StageQuery, type StageRequest } from "./stage.js";
+import { errorFields, STAGE_OFF, type Candidate, type PassageOutcome, type SearchStage, type StageInput, type StageOutcome, type StageQuery, type StageRequest } from "./stage.js";
 import { rankA, runStageA, type StageAHit, type StageAResult } from "./stage-a.js";
 import type { Language } from "./stopwords.js";
 
@@ -103,11 +105,10 @@ export interface SearchCaller {
   channel: Channel;
 }
 
-interface ScopedHit {
-  scope: string;
-  db: Db;
-  hit: HeadHit;
-}
+/** A head of one scope before bundling: an entry, or a passage with the other hits of its page (D404). */
+type ScopedHit = { scope: string; db: Db; hit: HeadHit } | { scope: string; db: Db; passage: PassageHeadHit; others: readonly PassageHit[] };
+
+type ScopeHead = { hit: HeadHit } | { passage: PassageHeadHit };
 
 /** The deduplicated heads of one scope in pool order, and the best coverage of all of them. */
 interface ScopeCandidates {
@@ -235,7 +236,7 @@ function stageQuery(request: SearchRequest, channel: Channel): StageQuery {
  * The heads of one scope. `keepWeak`: stage c ran on this scope and put every head below its
  * threshold, and the search serves a message; the best a+b head then stays, marked weak (Q10).
  */
-function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[] | null, limit: number, minCoverage: number, keepWeak: boolean): HeadHit[] {
+function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[] | null, minCoverage: number, keepWeak: boolean): HeadHit[] {
   const bySeq = new Map(candidates.map((c) => [c.row.seq, c]));
   const covered = (c: Merged): boolean => minCoverage === 0 || (c.coverage ?? 0) >= minCoverage;
   const best = keepWeak ? candidates.find((c) => rerankable(c) && covered(c)) : undefined;
@@ -250,7 +251,7 @@ function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[
           }),
           ...candidates.filter((c) => !rerankable(c) && covered(c)).map((merged) => ({ merged, reranker: null })),
         ];
-  return kept.slice(0, limit).map(({ merged: c, reranker, weak }) => ({
+  return kept.map(({ merged: c, reranker, weak }) => ({
     row: c.row,
     rankA: c.score === null ? null : rankA(c.score),
     rankB: c.rankB === null ? null : round(c.rankB, 4),
@@ -261,6 +262,42 @@ function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[
     matchedTerms: c.matchedTerms,
     ...(weak === undefined ? {} : { weak }),
   }));
+}
+
+/**
+ * The passage heads of one scope (D404): where stage c ran, the ones it kept in its order with their
+ * score; otherwise every page's best passage that `min_coverage` keeps, in pool order.
+ */
+function passageHeads(pool: PassagePool, reranked: readonly { seq: number; score: number }[] | undefined, minCoverage: number): PassageHeadHit[] {
+  const head = (hit: PassageHit, reranker: number | null): PassageHeadHit => ({
+    hit,
+    rankA: hit.score === null ? null : rankA(hit.score),
+    rankB: hit.rankB === null ? null : round(hit.rankB, 4),
+    rankRrf: hit.rankRrf === null ? null : round(hit.rankRrf, 6),
+    rankReranker: reranker === null ? null : round(reranker, 3),
+  });
+  if (reranked !== undefined) {
+    const bySeq = new Map(pool.heads.map((h) => [h.seq, h]));
+    return reranked.flatMap((r) => {
+      const hit = bySeq.get(r.seq);
+      return hit === undefined ? [] : [head(hit, r.score)];
+    });
+  }
+  return pool.heads.filter((h) => minCoverage === 0 || (h.coverage ?? 0) >= minCoverage).map((h) => head(h, null));
+}
+
+/**
+ * Entries and passages of one scope in one list (D404). Where stage c scored both, by its score (a weak
+ * head first, proposals it never saw last); otherwise by position in turn, the entry first, which is
+ * RRF over the two lists. A scope without passages keeps its order.
+ */
+function mergeHeads(rules: readonly HeadHit[], passages: readonly PassageHeadHit[], scored: boolean): ScopeHead[] {
+  if (passages.length === 0) return rules.map((hit) => ({ hit }));
+  if (!scored) return interleave<ScopeHead>([rules.map((hit) => ({ hit })), passages.map((passage) => ({ passage }))], rules.length + passages.length);
+  const key = (h: ScopeHead): number => ("hit" in h ? (h.hit.weak === true ? Infinity : (h.hit.rankReranker ?? -1)) : (h.passage.rankReranker ?? -1));
+  const all: ScopeHead[] = [...rules.map((hit) => ({ hit })), ...passages.map((passage) => ({ passage }))];
+  const position = new Map(all.map((h, i) => [h, i]));
+  return all.sort((x, y) => key(y) - key(x) || (position.get(x) ?? 0) - (position.get(y) ?? 0));
 }
 
 /**
@@ -334,11 +371,31 @@ function stageState(outcome: StageOutcome, durationMs: number): StageState {
   return { state: outcome.state, duration_ms: Math.round(durationMs), reason: outcome.reason };
 }
 
+/** Stage b over the passages of one scope; an error it did not turn into an outcome leaves stage a's passages. */
+async function guardedPassages(log: Logger, scope: string, request: StageRequest, db: Db): Promise<PassageOutcome | null> {
+  if (request.passages === undefined) return null;
+  try {
+    return await request.passages({ scope, db });
+  } catch (error) {
+    log.error("search-stage-error", { stage: "b", scope, ...errorFields(error) });
+    return { state: "failed", reason: "internal error" };
+  }
+}
+
+/** The stage-b state of a scope with what its passages add: their reason after the rules', marked. */
+function withPassages(state: StageState, passages: PassageOutcome | null): StageState {
+  const reason = passages?.reason ?? null;
+  // a stage that could not start gives rules and passages the same reason: say it once
+  if (reason === null || reason === state.reason) return state;
+  const note = `passages: ${reason}`;
+  return { ...state, reason: state.reason === null ? note : `${state.reason}; ${note}` };
+}
+
 /**
  * One stage run for one scope; an error the stage did not turn into an outcome (SQLITE_BUSY, a
  * broken index) is `failed: internal error`, so the scope keeps what the earlier stages found.
  */
-async function guarded(log: Logger, stage: "b" | "c", scope: string, request: StageRequest, input: Parameters<StageRequest["run"]>[0]): Promise<StageOutcome> {
+async function guarded(log: Logger, stage: "b" | "c", scope: string, request: StageRequest, input: StageInput): Promise<StageOutcome> {
   try {
     return await request.run(input);
   } catch (error) {
@@ -365,7 +422,7 @@ async function runStageC(
   monotonic: () => number,
   request: SearchRequest,
   caller: SearchCaller,
-  results: readonly { scope: string; db: Db; result: ScopeCandidates }[],
+  results: readonly { scope: string; db: Db; result: ScopeCandidates; passages: PassagePool }[],
 ): Promise<CRun[]> {
   const stageC = deps.stages.c;
   const availability = results.map(({ scope }) => (stageC === null ? { ...STAGE_OFF } : stageC.availability(scope)));
@@ -385,12 +442,13 @@ async function runStageC(
   });
   try {
     return await Promise.all(
-      results.map(async ({ scope, db, result }): Promise<CRun> => {
+      results.map(async ({ scope, db, result, passages }): Promise<CRun> => {
         const candidates: Candidate[] = result.candidates
           .filter(rerankable)
           .slice(0, RERANK_CANDIDATES)
           .map((c) => ({ scope, ruleId: c.row.rule_id, seq: c.row.seq, version: c.row.version, score: c.rankRrf ?? c.score ?? 0 }));
-        const outcome = await guarded(deps.log, "c", scope, cRequest, { scope, db, candidates });
+        const heads = passages.heads.slice(0, RERANK_PASSAGES).map((h) => passageCandidate(scope, h));
+        const outcome = await guarded(deps.log, "c", scope, cRequest, { scope, db, candidates, ...(heads.length === 0 ? {} : { passages: heads }) });
         return { outcome, state: stageState(outcome, monotonic() - started) };
       }),
     );
@@ -481,16 +539,17 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
 
   // b's own time starts here: the embedding that overlapped stage a is not b's time
   const bRunStarted = monotonic();
+  const wantPassages = passagesWanted(request, stageQuery(request, caller.channel).proactive);
   const bStates = await Promise.all(
-    lexical.map(async ({ scope, db, stage }, i): Promise<{ outcome: StageOutcome; state: StageState }> => {
+    lexical.map(async ({ scope, db, stage }, i): Promise<{ outcome: StageOutcome; passages: PassageOutcome | null; state: StageState }> => {
       const off = bAvailability[i] ?? null;
       if (off !== null || bRequest === null) {
         const state = off ?? { ...STAGE_OFF };
-        return { outcome: { state: "failed", reason: state.reason ?? "" }, state };
+        return { outcome: { state: "failed", reason: state.reason ?? "" }, passages: null, state };
       }
       const candidates: Candidate[] = stage.hits.map((h) => ({ scope, ruleId: h.row.rule_id, seq: h.row.seq, version: h.row.version, score: h.score }));
-      const outcome = await guarded(deps.log, "b", scope, bRequest, { scope, db, candidates });
-      return { outcome, state: stageState(outcome, monotonic() - bRunStarted) };
+      const [outcome, passages] = await Promise.all([guarded(deps.log, "b", scope, bRequest, { scope, db, candidates }), wantPassages ? guardedPassages(deps.log, scope, bRequest, db) : Promise.resolve(null)]);
+      return { outcome, passages, state: withPassages(stageState(outcome, monotonic() - bRunStarted), passages) };
     }),
   );
   controller.abort();
@@ -504,41 +563,58 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
       minConfidence: settings.proposedMinConfidence,
     };
     const outcome = bStates[i]?.outcome ?? { state: "failed", reason: "" };
-    return { scope, db, stage, result: scopeCandidates(db, pool(stage, outcome), request, visibility, view) };
+    const passages = wantPassages ? passagePool(db, settings.lexical, { text: request.text, terms: request.terms, day: targetDay(visibility) }, bStates[i]?.passages ?? null) : EMPTY_POOL;
+    return { scope, db, stage, result: scopeCandidates(db, pool(stage, outcome), request, visibility, view), passages };
   });
   const resolving = performance.now() - bundling;
 
   const cStates = await runStageC(deps, monotonic, request, caller, results);
 
   const finishing = performance.now();
-  const perScope: ScopedHit[][] = results.map(({ scope, db, result }, i) => {
+  const perScope: ScopedHit[][] = results.map(({ scope, db, result, passages }, i) => {
     const c = cStates[i]?.outcome;
     const reranked = c?.state === "ran" ? c.candidates : null;
     const keepWeak = request.purpose === "message" && c?.state === "ran" && c.reason === null && c.candidates.length === 0;
-    return scopeHeads(result.candidates, reranked, request.limit, settings.minCoverage, keepWeak).map((hit) => ({ scope, db, hit }));
+    const rules = scopeHeads(result.candidates, reranked, settings.minCoverage, keepWeak);
+    const pieces = passageHeads(passages, c?.state === "ran" ? (c.passages ?? []) : undefined, settings.minCoverage);
+    return mergeHeads(rules, pieces, reranked !== null)
+      .slice(0, request.limit)
+      .map((h): ScopedHit => ("hit" in h ? { scope, db, hit: h.hit } : { scope, db, passage: h.passage, others: passages.others.get(h.passage.hit.sourceId) ?? [] }));
   });
-  const scores = results.flatMap(({ result }) => (result.best === null ? [] : [result.best]));
+  const scores = results.flatMap(({ result, passages }) => [result.best, passages.best].filter((best) => best !== null));
   const bestCandidate = scores.length === 0 ? null : Math.max(...scores);
   const rulesByScope = new Map<string, readonly VersionRow[]>();
   // A redaction may have committed while stage b or c was waiting: a head read before it never leaves.
-  const standing = perScope.map((hits) => hits.filter(({ db, hit }) => tombstoneOf(db, ruleRef(hit.row.rule_id)) === undefined));
-  const bundles: Bundle[] = interleave(standing, request.limit).map(({ scope, db, hit }) =>
-    buildBundle(db, hit, {
-      scope,
-      zone: settings.zone,
-      now,
-      recheckAfterDays: settings.recheckAfterDays,
-      visibility,
-      proposedMinConfidence: settings.proposedMinConfidence,
-      visibleRules: () => {
-        const cached = rulesByScope.get(scope);
-        if (cached !== undefined) return cached;
-        const rules = currentVersionsNotRejected(db);
-        rulesByScope.set(scope, rules);
-        return rules;
-      },
-    }),
+  // A new version of a page may also have replaced a passage head meanwhile: it leaves before `limit` counts.
+  const standing = perScope.map((hits) =>
+    hits.filter((h) => ("hit" in h ? tombstoneOf(h.db, ruleRef(h.hit.row.rule_id)) === undefined : tombstoneOf(h.db, sourceRef(h.passage.hit.sourceId)) === undefined && passageStands(h.db, h.passage.hit))),
   );
+  const chosen = interleave(standing, request.limit);
+  const headRules = new Set(chosen.flatMap((h) => ("hit" in h ? [h.hit.row.rule_id] : [])));
+  const bundles: Bundle[] = chosen.flatMap((h): Bundle[] => {
+    const { scope, db } = h;
+    if (!("hit" in h)) {
+      const built = buildPassageBundle(db, h.passage, { scope, zone: settings.zone, now, visibility, others: h.others, headRules });
+      return built === null ? [] : [built];
+    }
+    return [
+      buildBundle(db, h.hit, {
+        scope,
+        zone: settings.zone,
+        now,
+        recheckAfterDays: settings.recheckAfterDays,
+        visibility,
+        proposedMinConfidence: settings.proposedMinConfidence,
+        visibleRules: () => {
+          const cached = rulesByScope.get(scope);
+          if (cached !== undefined) return cached;
+          const rules = currentVersionsNotRejected(db);
+          rulesByScope.set(scope, rules);
+          return rules;
+        },
+      }),
+    ];
+  });
   const stageA: StageState = {
     state: "ran",
     duration_ms: Math.round(aDuration + resolving + performance.now() - finishing),
@@ -586,7 +662,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
     return candidates.length === 0 ? [] : [{ scope, db, candidates }];
   });
   const verdict = await coverageVerdict(deps, monotonic, request, caller, kept);
-  const live = await Promise.all(scopes.map((scope) => output.live(scope, bundles.filter((b) => b.head.scope === scope).flatMap((b) => b.head.entities.map((e) => e.ref)))));
+  const live = await Promise.all(scopes.map((scope) => output.live(scope, bundles.flatMap((b) => (b.head.scope !== scope || isPassageHead(b.head) ? [] : b.head.entities.map((e) => e.ref))))));
   const coverage = coverageOf(
     {
       scores: bundles.map((b) => b.head.rank.reranker),
