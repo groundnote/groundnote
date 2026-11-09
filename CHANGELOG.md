@@ -27,6 +27,12 @@ All notable changes to this project are documented here. The format follows
   receives it: a quote across a line break (`⏎`) or a hidden character (`[U+XXXX]`, folded runs) no longer counts as a
   quote rejection. `quote_rejection_rate`, `capture_recall_*` and `capture_precision` of runs before and after this
   change are not comparable; compare only runs of the same side.
+- A claim of an extraction job reserves the most the job can be booked at (`max_tokens_per_job` at the dearest rate of
+  the price) until its lease ends, and is refused while booked cost, the open reservations of the scope and its own
+  would pass the monthly cap: jobs leased at the same time could pass the cap together, since their cost was booked
+  only at the delivery. A job no longer leaves `budget` before the booked cost leaves room for one reservation. With
+  the defaults (10 USD, 400 000 tokens) a `claude-fable-5-1` scope claims nothing; raise its cap or lower
+  `max_tokens_per_job`.
 
 ### Added
 

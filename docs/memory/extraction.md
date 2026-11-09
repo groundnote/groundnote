@@ -120,6 +120,13 @@ single claim of the subscription runner. This first step stores the state and ch
   into `budget`: availability only, nothing is adopted or read beyond what the grant claims anyway. The other way,
   a runner that reports a cost of 0 or no tokens passes both the monthly cap and `max_tokens_per_job`: the cap
   bounds what an honest runner spends, it does not police the runner, whose model calls it pays itself.
+- The reservation of a claim (`max_tokens_per_job` at the dearest rate, mostly output) is far above what a job
+  usually costs, since most of its tokens are input: with the defaults (cap 10 USD, 400 000 tokens) a scope runs two
+  `claude-sonnet-5-5` jobs at a time (4 USD each), one `claude-opus-5-5` job (8 USD) while less than 2 USD are booked,
+  and no `claude-fable-5-1` job (20 USD) at all; such a scope needs a higher cap or a lower `max_tokens_per_job`.
+  A job held for its retry keeps its full reservation beside the cost its first output booked. The reservation bounds
+  an honest runner only as far as the token limit does: a model call's input is not capped by `max_tokens`, so the
+  last call of a job may pass the limit by its input before the delivery ends the job as `failed(token-limit:<limit>)`.
 - `max_tokens_per_job` (default 400 000) counts cached input in full, so a long meeting reaches it sooner than its
   text suggests: one window took about 22 000 tokens, the largest meeting of practice test 3 235 000. A job ended
   at the limit stays `failed(token-limit:<limit>)`; `extraction backfill` does not queue it again, since the tokens

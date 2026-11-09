@@ -15,7 +15,7 @@ import {
 } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
-import { extractionBudgetUsd, listCostUsd, priceOf, traitKeysOf } from "../config/memory/index.js";
+import { extractionBudgetUsd, listCostUsd, maxCostUsd, priceOf, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
@@ -108,7 +108,10 @@ export class ExtractionService {
   async claim(request: ClaimRequest): Promise<ClaimedJob[]> {
     const hash = currentProfileHash(this.deps.settings);
     const profile = profileOf(this.deps.settings);
-    if (hash === null || profile === null) return [];
+    // The config refuses an enabled extraction without a price (`extraction-needs-price`); without one no reservation could hold the cap.
+    const price = priceOf(this.deps.settings.memory.extraction);
+    if (hash === null || profile === null || price === undefined) return [];
+    const reserveUsd = maxCostUsd(this.deps.settings.memory.extraction.max_tokens_per_job, price);
     const claimed: ClaimedJob[] = [];
     for (const scope of request.scopes) {
       if (claimed.length >= request.limit) break;
@@ -120,8 +123,9 @@ export class ExtractionService {
         if (created > 0) this.deps.log.info("extraction-backfill", { scope, jobs: created });
         this.backfilled.add(`${scope} ${hash}`);
       }
-      if (applyBudget(db, extractionBudgetUsd(this.deps.settings.memory, scope), this.deps.settings.zone, now)) continue;
-      for (const { row, token } of claimDue(db, hash, request.runner, request.limit - claimed.length, this.leaseSeconds, now)) {
+      const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, zone: this.deps.settings.zone };
+      if (applyBudget(db, cap, now)) continue;
+      for (const { row, token } of claimDue(db, hash, request.runner, request.limit - claimed.length, cap, this.leaseSeconds, now)) {
         const job = await this.prepare(db, scope, row, token, profile.model, profile.kinds);
         if (job !== null) claimed.push(job);
       }

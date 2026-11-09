@@ -158,11 +158,23 @@ export function spentUsd(db: Db, zone: string, now: Date): number {
 }
 
 /**
- * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). A cap
- * of 0 holds every job, which is how an operator pauses a scope without losing a version.
+ * The monthly cap of a scope and what each claimed job holds of it until it ends: the most the job can be
+ * booked at (`maxCostUsd`), so jobs leased at the same time cannot pass the cap together.
  */
-export function applyBudget(db: Db, capUsd: number, zone: string, now: Date): boolean {
-  const over = spentUsd(db, zone, now) >= capUsd;
+export interface ClaimCap {
+  usd: number;
+  reserveUsd: number;
+  zone: string;
+}
+
+/**
+ * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). The cap
+ * counts as reached once the booked cost leaves no room for one reservation. A cap of 0 holds every job,
+ * which is how an operator pauses a scope without losing a version.
+ */
+export function applyBudget(db: Db, cap: ClaimCap, now: Date): boolean {
+  const spent = spentUsd(db, cap.zone, now);
+  const over = spent >= cap.usd || spent + cap.reserveUsd > cap.usd;
   if (over) {
     db.prepare(
       `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ?
@@ -175,15 +187,31 @@ export function applyBudget(db: Db, capUsd: number, zone: string, now: Date): bo
 }
 
 /**
- * Marks up to `limit` due jobs of the current profile as claimed; nothing else can take them now. A `batched` job is
- * never due. With `skipBatchLane`, while batch is on for the scope, the jobs of the `batch` lane wait for the batch
- * runner; with batch off the single claim takes both lanes, so switching it off strands no job (D415).
+ * How many more jobs fit under the cap: booked cost, the reservation of every job claimed now and one more
+ * reservation per new job stay within it. A claimed job's reservation goes with its lease, whether it ends,
+ * waits for a retry or runs out; up to `limit`. A `batched` job is not claimed and holds no reservation here.
+ */
+function roomUnderCap(db: Db, cap: ClaimCap, limit: number, now: Date): number {
+  const spent = spentUsd(db, cap.zone, now);
+  if (cap.reserveUsd === 0) return spent < cap.usd ? limit : 0;
+  const open = (db.prepare("SELECT count(*) AS n FROM extraction_job WHERE state = 'claimed'").get() as { n: number }).n;
+  let room = 0;
+  while (room < limit && spent + (open + room + 1) * cap.reserveUsd <= cap.usd) room++;
+  return room;
+}
+
+/**
+ * Marks up to `limit` due jobs of the current profile as claimed, as many as `cap` has room for; nothing else can take
+ * them now. A `batched` job is never due. With `skipBatchLane`, while batch is on for the scope, the jobs of the
+ * `batch` lane wait for the batch runner; with batch off the single claim takes both lanes, so switching it off
+ * strands no job (D415).
  */
 export function claimDue(
   db: Db,
   hash: string,
   runner: string,
   limit: number,
+  cap: ClaimCap,
   leaseSeconds: number,
   now: Date,
   { skipBatchLane = false }: { skipBatchLane?: boolean } = {},
@@ -195,7 +223,7 @@ export function claimDue(
            AND (? = 0 OR lane = 'live')
          ORDER BY seq LIMIT ?`,
       )
-      .all(hash, iso(now), skipBatchLane ? 1 : 0, limit) as JobRow[];
+      .all(hash, iso(now), skipBatchLane ? 1 : 0, roomUnderCap(db, cap, limit, now)) as JobRow[];
     return rows.map((row) => {
       const lease = newLease();
       const until = iso(plusSeconds(now, leaseSeconds));

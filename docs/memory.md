@@ -77,7 +77,10 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
 - **Provider.** `memory.extraction.provider` must be in `providers_allowed`, else the job ends as `skipped(provider-not-allowed)`.
 - **Cost.** A monthly cap per scope (`extraction_usd_month`, default in `memory.budgets`, per scope in
   `memory.scopes.<s>.budgets`) and `max_tokens_per_job`. At the cap a job waits in `budget` and is released later, never
-  dropped. `cost_usd: null` on a subscription is booked at `memory.extraction.price`, else at the model's list price
+  dropped. A claim reserves the most a job can be booked at, `max_tokens_per_job` at the dearest rate of the price
+  (`maxCostUsd`), and is refused while booked cost, the reservations of the jobs claimed now and its own would pass the
+  cap; a reservation goes with the lease (delivered, failed, retry, lease run out), and the cap counts as reached once
+  booked cost leaves no room for one reservation. `cost_usd: null` on a subscription is booked at `memory.extraction.price`, else at the model's list price
   (`src/config/memory/prices.ts`), cache reads and writes in the usage at their own rates, the rest of the input at the
   input price; an enabled extraction whose model has neither
   is refused (`extraction-needs-price`, practice test 3, Q15). `max_tokens_per_job` (default 400 000) counts input,

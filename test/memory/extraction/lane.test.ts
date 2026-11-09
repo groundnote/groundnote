@@ -47,7 +47,7 @@ afterEach(() => {
   db.close();
 });
 
-const claimed = (skipBatchLane = false): string[] => claimDue(db, HASH, "internal", 10, 900, NOW, { skipBatchLane }).map(({ row }) => row.id);
+const claimed = (skipBatchLane = false): string[] => claimDue(db, HASH, "internal", 10, { usd: 10, reserveUsd: 0, zone: "Europe/Berlin" }, 900, NOW, { skipBatchLane }).map(({ row }) => row.id);
 const stateOf = (id: string): unknown => db.prepare("SELECT state FROM extraction_job WHERE id = ?").pluck().get(id);
 const laneOf = (id: string): unknown => db.prepare("SELECT state, lane, batch_id FROM extraction_job WHERE id = ?").get(id);
 
@@ -66,7 +66,7 @@ describe("the lane of an extraction job (D415)", () => {
 
   it("leaves a batched job to its batch through the sweep and the budget, also under a replaced profile", () => {
     sweep(db, "c".repeat(64), NOW);
-    applyBudget(db, 0, "Europe/Berlin", NOW);
+    applyBudget(db, { usd: 0, reserveUsd: 0, zone: "Europe/Berlin" }, NOW);
     expect(stateOf("acme-j0004")).toBe("batched");
     expect(stateOf("acme-j0001")).toBe("failed");
   });

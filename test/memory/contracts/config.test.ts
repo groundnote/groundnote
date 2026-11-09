@@ -15,6 +15,7 @@ import {
   isRoleAddress,
   jevAllowed,
   listCostUsd,
+  maxCostUsd,
   priceOf,
   recheckDaysOf,
   traitKeysOf,
@@ -220,6 +221,13 @@ describe("ExtractionConfig", () => {
     expect(priceOf(ExtractionConfig.parse({ model: "claude-opus-5-5", price }))).toMatchObject({ ...price, cache_read_usd_per_mtok: 0.2, cache_write_usd_per_mtok: 5 });
     expect(priceOf(ExtractionConfig.parse({ model: "beispiel-modell-1", price }))).toMatchObject({ cache_read_usd_per_mtok: undefined, cache_write_usd_per_mtok: undefined });
     expect(priceOf(ExtractionConfig.parse({ model: "claude-sonnet-5-5" }))).toEqual(LIST_PRICES["claude-sonnet-5-5"]);
+  });
+});
+
+describe("maxCostUsd", () => {
+  it("books every token at the dearest rate, a missing cache write rate at twice the input price", () => {
+    expect(maxCostUsd(400_000, LIST_PRICES["claude-sonnet-5-5"] ?? { input_usd_per_mtok: 0, output_usd_per_mtok: 0 })).toBe(4);
+    expect(maxCostUsd(1_000_000, { input_usd_per_mtok: 30, output_usd_per_mtok: 10 })).toBe(60);
   });
 });
 
