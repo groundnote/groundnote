@@ -174,8 +174,9 @@ All notable changes to this project are documented here. The format follows
   spaces and whose attachments hold no readable text (was stored). The route judges the text after Paperless filled
   the attachments. Feeders store a mail whose body is blank but whose PDF has a text layer (Graph, Gmail, IMAP);
   `sources import` reads no attachment text and still refuses such a mail. Scope migration 0035 lets
-  `source.title` and `source_version.title` be NULL for a mail; a tombstone keeps a NULL title NULL. Extraction still
-  reads no attachment text (D313).
+  `source.title` and `source_version.title` be NULL for a mail; a tombstone keeps a NULL title NULL. Extraction reads
+  an attachment with wording (`text-layer`, `ocr`), and a quote from it passes the quote check (D414); an image
+  `description` is never read, so a mail whose only readable attachment is one is stored and its job ends `empty`.
 
 - Part of prompt `p3`: a mail's attachments are extracted (D414, lifts D313). The paragraphs of each attachment
   with wording (`text-layer`, `ocr`; never a `description`) follow the mail text as segments without speaker, up to

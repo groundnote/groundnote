@@ -862,7 +862,7 @@ A link Graph no longer reads (`400`, `404`, `410`) is dropped, `waiting`, `catch
 | `internetMessageId` passes `MailId` | `failed`, `mail-id-invalid`; never an invented id |
 | `/attachments` read through every page | `waiting`, `attachments-pending` |
 | `hasAttachments` true and the list not empty | `waiting`, `attachments-pending`, up to 1 h, then `failed`, `attachments-missing`, **nothing stored** |
-| text not blank, or a PDF with a text layer (after §10.3 and the PDF read, `checkSourceContent`) | `empty`, `mail-no-text`: nothing to quote; a blank body is left out of the request (D412) |
+| text not blank, or a PDF with a text layer (after §10.3 and the PDF read, `checkSourceContent`) | `empty`, `mail-no-text`: neither text nor an attachment with wording to quote; a blank body is left out of the request (D412). A mail stored for its PDF alone is extracted from the PDF's text layer, and a quote from it passes the quote check (D414) |
 
 ### 10.3 Mapping
 
