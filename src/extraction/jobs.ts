@@ -186,7 +186,7 @@ export function claimDue(
   limit: number,
   leaseSeconds: number,
   now: Date,
-  skipBatchLane = false,
+  { skipBatchLane = false }: { skipBatchLane?: boolean } = {},
 ): { row: JobRow; token: string }[] {
   return db.transaction(() => {
     const rows = db
