@@ -97,11 +97,16 @@ export function parseOutput(output: unknown): unknown {
   }
 }
 
-/** True when the quote is in the window's text from segment `n` on and begins inside segment `n`. */
+/** The mail text (0) or the attachment a segment belongs to; a quote never runs from one into the next (D413). */
+const partOf = (segment: NumberedSegment): number => segment.attachment?.n ?? 0;
+
+/** True when the quote is in the window's text from segment `n` on, inside the same part, and begins inside segment `n`. */
 export function quoteStartsIn(segments: readonly NumberedSegment[], n: number, quote: string): boolean {
   const needle = normalizedQuote(quote);
   if (needle.length === 0) return false;
-  const from = segments.filter((s) => s.n >= n);
+  const start = segments.find((s) => s.n === n);
+  if (start === undefined) return false;
+  const from = segments.filter((s) => s.n >= n && partOf(s) === partOf(start));
   const first = from[0];
   if (first?.n !== n) return false;
   const head = normalizeQuote(first.text);

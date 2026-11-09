@@ -57,6 +57,8 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
 - **Context pack.** Built by code: the framed source (invariant 11), participants with their resolved entities (§4), up to
   `MAX_CANDIDATES` entries from search a+b over the source text, from version 2 the entries of this source and the changed
   segments, and the scope's `trait_keys`. A long source is cut into overlapping windows; a quote is checked inside its window.
+  A mail's attachments with wording (`text-layer`, `ocr`) follow its paragraphs as segments without speaker, up to
+  40,000 characters per mail, the rest named in the prompt, the log and the job's outcome (D413).
 - **Output.** `ExtractionModel` has no parameter for tools. A model returns `ExtractionResult`, with `nothing_found: true`
   when there is nothing; silence is no result. `supersedes`, `corroborates` and `answers` come only from the pack; `said_at`,
   the timestamp and the speaker from the cited segment. A new entity is a `new:<n>` handle declared in `new_entities`; `ensure` keys it
@@ -450,7 +452,8 @@ sender, title and date, then the quote marked with `>> ` inside its context, two
 or for a source without segments the two paragraphs on each side of the one that holds the quote. The window holds at most
 `SUPPORT_WINDOW_CHARS` (4000); context gives way from the outside in, and when the quote's own segment or paragraph does not fit,
 the window is the header and the quote alone. Every line carries its mark, so a `>` from a quoted mail never passes for the quote.
-The paragraph way needs the whole quote in the mail text; a quote from an attachment goes to a person as before. The secret scan runs over the
+The paragraph way needs the whole quote in the mail text; a quote that stands whole in one attachment with wording
+(`attachmentHolding`, the rule of `checkQuote`, D413) goes to a person as before. The secret scan runs over the
 whole window, and a secret anywhere in it sends the quote alone. The question asks whether the quote, read in its context, proves the
 statement; in practice test 3 the quote alone carried 13 of 112 real proposals, with speaker and sender 31, with the context 71. A hand
 check of the 40 the context added found no wrong pick and two only partly backed. An agent

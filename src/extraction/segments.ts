@@ -1,3 +1,4 @@
+import { hasWording } from "../domain/quote-check.js";
 import type { SourceVersion } from "../domain/source-read.js";
 
 /**
@@ -11,6 +12,20 @@ export const WINDOW_MAX_CHARS = 20_000;
 export const WINDOW_OVERLAP = 2;
 /** The longest segment text a pack carries (`ContextPack.segments[].text`). */
 export const SEGMENT_MAX_CHARS = 10_000;
+/**
+ * Characters of attachment text one mail gives the extraction at most, two windows (D413): a mail may carry
+ * 200 attachments of 2,000,000 characters each. What lies beyond is named, never cut silently.
+ */
+export const ATTACHMENT_MAX_CHARS_PER_MAIL = 40_000;
+
+/** The attachment a segment of a mail was read from (D413); its wording only, never a description. */
+export interface SegmentAttachment {
+  n: number;
+  filename: string;
+  origin: "text-layer" | "ocr";
+  /** The segment's place inside the attachment, from 1: a window that starts at a later one says "continued". */
+  part: number;
+}
 
 export interface NumberedSegment {
   n: number;
@@ -20,6 +35,14 @@ export interface NumberedSegment {
   /** False for a paragraph of a mail: its time is the mail's, and no timestamp is claimed. */
   timed: boolean;
   text: string;
+  /** Set on a segment of an attachment, whose speaker is null: a forwarded document is not the sender's word. */
+  attachment?: SegmentAttachment | undefined;
+}
+
+/** The segments of a version and the attachments over `ATTACHMENT_MAX_CHARS_PER_MAIL` not read in full. */
+export interface SourceSegments {
+  segments: NumberedSegment[];
+  notRead: number[];
 }
 
 export interface WindowBounds {
@@ -52,22 +75,73 @@ function paragraphs(excerpt: string): string[] {
     .flatMap(chunks);
 }
 
+/** Prefix of `parts` whose length fits `room`, at a segment boundary. */
+function fitting(parts: readonly string[], room: number): string[] {
+  const out: string[] = [];
+  let left = room;
+  for (const part of parts) {
+    if (part.length > left) break;
+    out.push(part);
+    left -= part.length;
+  }
+  return out;
+}
+
 /**
- * Segments of a version: the stored segments of a meeting or chat, else the paragraphs of its text.
- * Attachments are not read here (docs/memory/extraction.md, D314).
+ * The paragraphs of a mail's text, then the paragraphs of each attachment with wording in the order of its `n`
+ * (D413), numbered on. Whole attachments while they fit `ATTACHMENT_MAX_CHARS_PER_MAIL`, the first that does not
+ * up to the limit; it and every later one are listed in `notRead`.
  */
-export function segmentsOf(version: SourceVersion): NumberedSegment[] {
+function mailSegments(version: SourceVersion): SourceSegments {
+  const segments: NumberedSegment[] = (version.excerpt === null ? [] : paragraphs(version.excerpt)).map((text, i) => ({
+    n: i + 1,
+    speaker: version.sender,
+    start_s: 0,
+    timed: false,
+    text,
+  }));
+  const notRead: number[] = [];
+  let room = ATTACHMENT_MAX_CHARS_PER_MAIL;
+  for (const attachment of [...version.attachments].sort((a, b) => a.n - b.n)) {
+    if (!hasWording(attachment)) continue;
+    if (notRead.length > 0) {
+      notRead.push(attachment.n);
+      continue;
+    }
+    const parts = paragraphs(attachment.text);
+    const taken = fitting(parts, room);
+    if (taken.length < parts.length) notRead.push(attachment.n);
+    taken.forEach((text, i) => {
+      room -= text.length;
+      const read: SegmentAttachment = { n: attachment.n, filename: attachment.filename, origin: attachment.text_origin, part: i + 1 };
+      segments.push({ n: segments.length + 1, speaker: null, start_s: 0, timed: false, text, attachment: read });
+    });
+  }
+  return { segments, notRead };
+}
+
+/**
+ * Segments of a version: the stored segments of a meeting or chat, else the paragraphs of its text, and for a
+ * mail its attachments with wording after them (D413, lifts D313).
+ */
+export function sourceSegments(version: SourceVersion): SourceSegments {
   if (version.segments.length > 0) {
     let n = 0;
-    return version.segments.flatMap((segment) =>
+    const segments = version.segments.flatMap((segment) =>
       chunks(segment.text).map((text) => {
         n += 1;
         return { n, speaker: segment.speaker ?? null, start_s: segment.start_s, timed: true, text };
       }),
     );
+    return { segments, notRead: [] };
   }
-  if (version.excerpt === null) return [];
-  return paragraphs(version.excerpt).map((text, i) => ({ n: i + 1, speaker: version.sender, start_s: 0, timed: false, text }));
+  if (version.kind === "mail") return mailSegments(version);
+  if (version.excerpt === null) return { segments: [], notRead: [] };
+  return { segments: paragraphs(version.excerpt).map((text, i) => ({ n: i + 1, speaker: version.sender, start_s: 0, timed: false, text })), notRead: [] };
+}
+
+export function segmentsOf(version: SourceVersion): NumberedSegment[] {
+  return sourceSegments(version).segments;
 }
 
 /** Windows of at most `WINDOW_MAX_CHARS`, each but the first repeating `WINDOW_OVERLAP` segments. */

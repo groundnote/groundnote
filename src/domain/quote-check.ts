@@ -3,7 +3,7 @@ import type { Db } from "../db/connection.js";
 import { boundCombining } from "../security/combining.js";
 import { charCount } from "../search/terms.js";
 import { sourceRef } from "./ids.js";
-import { hasTombstone } from "./source-read.js";
+import { hasTombstone, readSourceVersion } from "./source-read.js";
 
 /** Minimum length of a normalized `jamie`/`mail` quote (section 6.3). */
 export const MIN_QUOTE_CHARS = 20;
@@ -782,7 +782,7 @@ export const MAX_PROBE_CHARS = 8 * 2 * 1024 * 1024;
  * the search like a spent budget: an old file can hold one far longer than the limit of today allows.
  * Its size comes from `octet_length`, which reads the row's header; `length` stops at a NUL.
  */
-export function quoteSearch(db: Db, sourceId: string, version: number): (quote: string) => boolean {
+export function quoteSearch(db: Db, sourceId: string, version: number): (quote: string, budget?: WorkBudget) => boolean {
   const sizes = db
     .prepare("SELECT form, octet_length(value) AS bytes FROM source_reading WHERE source_id = ? AND version = ? AND form IN ('plain', 'joined') ORDER BY form DESC")
     .all(sourceId, version) as { form: string; bytes: number }[];
@@ -795,10 +795,9 @@ export function quoteSearch(db: Db, sourceId: string, version: number): (quote: 
     loaded.set(form, fresh);
     return fresh;
   };
-  return (quote) => {
+  return (quote, budget = { left: MAX_PROBE_CHARS }) => {
     const patterns = wantedReadings(quote).map(searchPattern);
     if (patterns.length === 0) return false;
-    const budget: WorkBudget = { left: MAX_PROBE_CHARS };
     for (const { form, bytes } of sizes) {
       if (bytes > budget.left) return false;
       const { text, decoded } = load(form);
@@ -806,6 +805,47 @@ export function quoteSearch(db: Db, sourceId: string, version: number): (quote: 
     }
     return false;
   };
+}
+
+/** What of an attachment a quote may stand in (D413). */
+export interface AttachmentWording {
+  n: number;
+  text: string | null;
+  text_origin: string;
+}
+
+/** Wording read from a text layer or by OCR; a description of an image says what is in it, nobody wrote it (D413). */
+export function hasWording<T extends AttachmentWording>(attachment: T): attachment is T & { text: string; text_origin: "text-layer" | "ocr" } {
+  return attachment.text !== null && (attachment.text_origin === "text-layer" || attachment.text_origin === "ocr");
+}
+
+/**
+ * The `n` of the first attachment with wording that holds the whole quote in a reading of its own, or null (D413).
+ * Each attachment is searched alone, so a quote over the seam of the mail text and an attachment, or of two
+ * attachments, stands nowhere. `checkQuote` and the support window ask it both: writer and judge follow one rule.
+ * An attachment over what is left of the budget ends the search like a spent budget.
+ */
+export function attachmentHolding(attachments: readonly AttachmentWording[], quote: string, budget: WorkBudget = { left: MAX_PROBE_CHARS }): number | null {
+  const patterns = wantedReadings(quote).map(searchPattern);
+  if (patterns.length === 0) return null;
+  for (const attachment of [...attachments].sort((a, b) => a.n - b.n)) {
+    if (!hasWording(attachment)) continue;
+    if (attachment.text.length > budget.left) return null;
+    for (const text of readings(attachment.text)) {
+      if (text.length > budget.left) return null;
+      const decoded: DecodedText = { codes: null };
+      if (patterns.some((p) => searchWithin(text, p, budget, decoded))) return attachment.n;
+    }
+  }
+  return null;
+}
+
+/** A mail quote stands in the stored forms of its text or, on what is left of the same budget, in an attachment (D413). */
+function mailQuoteFound(db: Db, sourceId: string, version: number, quote: string): boolean {
+  const budget: WorkBudget = { left: MAX_PROBE_CHARS };
+  if (quoteSearch(db, sourceId, version)(quote, budget)) return true;
+  const attachments = readSourceVersion(db, sourceId, version)?.attachments ?? [];
+  return attachmentHolding(attachments, quote, budget) !== null;
 }
 
 /**
@@ -868,14 +908,16 @@ function locatingUnits(db: Db, sourceId: string, version: number, window: readon
   return [...before, ...live].sort((a, b) => a.at - b.at);
 }
 
-/** Checks a `jamie`/`mail`/`chat` quote against the current version of the source stored in the scope. */
+/** Checks a `jamie`/`mail`/`chat` quote against the current version of the source stored in the scope; a mail's attachments with wording count (D413). */
 export function checkQuote(db: Db, source: QuoteSource): QuoteCheck {
   const current = currentVersion(db, source.id);
   if (current?.kind !== source.kind) return "source-unknown";
   ensureReadings(db, source.id);
   const found = source.kind === "jamie"
     ? quoteInWindow(source.quote, jamieWindows(windowSegments(db, source.id, source.timestamp_s) ?? [])(source.timestamp_s))
-    : quoteSearch(db, source.id, current.version)(source.quote);
+    : source.kind === "mail"
+      ? mailQuoteFound(db, source.id, current.version, source.quote)
+      : quoteSearch(db, source.id, current.version)(source.quote);
   return found ? "found" : "not-found";
 }
 

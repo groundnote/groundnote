@@ -1,7 +1,7 @@
 import type { SupportWindow } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { findSecrets } from "../../decision/policy/secrets.js";
-import { normalizeQuote, quoteSpan } from "../quote-check.js";
+import { attachmentHolding, normalizeQuote, quoteSpan } from "../quote-check.js";
 import { latestSourceVersion, readSourceVersion, type SourceVersion, type VersionSegment } from "../source-read.js";
 
 /** Segments, or paragraphs of a source without segments, shown on each side of the quote. */
@@ -46,8 +46,7 @@ export function supportWindow(db: Db, query: WindowQuery): SupportWindow {
   if (span !== null) return scanned("segments", header, segmentBlocks(source.segments, span), query.quote);
   const paragraphs = paragraphBlocks(source.excerpt, query.quote);
   if (paragraphs !== null) return scanned("excerpt", header, paragraphs, query.quote);
-  const wanted = normalizeQuote(query.quote);
-  if (source.attachments.some((a) => a.text !== null && normalizeQuote(a.text).includes(wanted))) return { from: "attachment" };
+  if (attachmentHolding(source.attachments, query.quote) !== null) return { from: "attachment" };
   return scanned("quote", header, [{ quote: true, text: query.quote }], query.quote);
 }
 

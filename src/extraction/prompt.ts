@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ExtractionResult, type ContextPack, type RenderedPrompt } from "../contracts/extraction.js";
 import { newBoundary, renderForModel, UNTRUSTED_PREAMBLE, type TextUnit } from "../security/untrusted.js";
+import { ATTACHMENT_MAX_CHARS_PER_MAIL } from "./segments.js";
 
 /**
  * The frame around a pack (invariant 11): server text as is, every foreign text inside a block with a
@@ -37,20 +38,40 @@ const foreign = (text: string, source: string): TextUnit => ({ text, provenance:
  */
 const SRC = "src";
 
+type PackSegment = ContextPack["segments"][number];
+
+/**
+ * The server line before the first segment of an attachment in the window (D413); the file name is foreign
+ * text and stands only in a block. A window that starts inside an attachment says so.
+ */
+function attachmentHead(attachment: NonNullable<PackSegment["attachment"]>): TextUnit[] {
+  if (attachment.part > 1) return [plain(`ATTACHMENT ${String(attachment.n)} continued, no speaker`)];
+  return [plain(`ATTACHMENT ${String(attachment.n)} (${attachment.origin}), no speaker, file name:`), foreign(attachment.filename, SRC)];
+}
+
 /**
  * A mail's sender speaks every paragraph: one block before the segments says so once, instead of once per
- * segment. A window with more than one speaker keeps the speaker at each segment.
+ * segment. A window with more than one speaker keeps the speaker at each segment. The segments of an
+ * attachment stand after their head line and have no speaker.
  */
 function segmentUnits(segments: ContextPack["segments"]): TextUnit[] {
-  const speakers = new Set(segments.map((s) => s.speaker));
-  if (speakers.size === 1) {
-    const units = [plain("SPEAKER of every segment:"), foreign(segments[0]?.speaker ?? "(unknown)", SRC), plain("SEGMENTS")];
-    for (const s of segments) units.push(plain(`segment ${String(s.n)}:`), foreign(s.text, SRC));
-    return units;
-  }
-  const units = [plain("SEGMENTS")];
+  const spoken = segments.filter((s) => s.attachment === undefined);
+  const speakers = new Set(spoken.map((s) => s.speaker));
+  const shared = speakers.size === 1;
+  const units = shared
+    ? [plain(spoken.length === segments.length ? "SPEAKER of every segment:" : "SPEAKER of every segment outside an attachment:"), foreign(spoken[0]?.speaker ?? "(unknown)", SRC), plain("SEGMENTS")]
+    : [plain("SEGMENTS")];
+  let open: number | null = null;
   for (const s of segments) {
-    units.push(plain(`segment ${String(s.n)}, speaker:`), foreign(s.speaker ?? "(unknown)", SRC), plain("text:"), foreign(s.text, SRC));
+    if (s.attachment !== undefined) {
+      if (open !== s.attachment.n) units.push(...attachmentHead(s.attachment));
+      open = s.attachment.n;
+      units.push(plain(`segment ${String(s.n)}:`), foreign(s.text, SRC));
+      continue;
+    }
+    open = null;
+    if (shared) units.push(plain(`segment ${String(s.n)}:`), foreign(s.text, SRC));
+    else units.push(plain(`segment ${String(s.n)}, speaker:`), foreign(s.speaker ?? "(unknown)", SRC), plain("text:"), foreign(s.text, SRC));
   }
   return units;
 }
@@ -75,6 +96,10 @@ function packUnits(pack: ContextPack): TextUnit[] {
     for (const e of pack.previous.entries) units.push(plain(`${e.ref} (${e.kind}, said ${e.said_at}):`), foreign(e.statement, e.ref));
   }
   units.push(...segmentUnits(pack.segments));
+  if (pack.attachments_not_read !== undefined) {
+    const numbers = pack.attachments_not_read.join(", ");
+    units.push(plain(`ATTACHMENTS NOT READ IN FULL: ${numbers}; over the limit of ${String(ATTACHMENT_MAX_CHARS_PER_MAIL)} characters of attachment text per mail`));
+  }
   return units;
 }
 

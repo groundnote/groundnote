@@ -35,10 +35,16 @@ export const RESULT_STATES: readonly JobState[] = ["done", "empty", "skipped", "
 export const SKIP_REASONS = ["provider-not-allowed", "kind-disabled", "source-redacted", "connector-extract-off", "version-replaced"] as const;
 export const SkipReason = z.enum(SKIP_REASONS);
 
-/** The single result of a source version per profile; `done` and `skipped` say how many or why. */
+/** Attachments of a mail over `ATTACHMENT_MAX_CHARS_PER_MAIL` the extraction did not read in full, by `n` (D413). */
+const AttachmentsNotRead = z.array(z.number().int().min(1)).min(1).max(200);
+
+/**
+ * The single result of a source version per profile; `done` and `skipped` say how many or why. A result that
+ * read the source names the attachments it did not read in full (D413); absent when it read all.
+ */
 export const ExtractionOutcome = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("done"), entries: z.number().int().min(1) }).strict(),
-  z.object({ state: z.literal("empty") }).strict(),
+  z.object({ state: z.literal("done"), entries: z.number().int().min(1), attachments_not_read: AttachmentsNotRead.optional() }).strict(),
+  z.object({ state: z.literal("empty"), attachments_not_read: AttachmentsNotRead.optional() }).strict(),
   z.object({ state: z.literal("skipped"), reason: SkipReason }).strict(),
   z.object({ state: z.literal("failed"), error: z.string().min(1).max(200) }).strict(),
   z.object({ state: z.literal("budget") }).strict(),
@@ -134,6 +140,19 @@ const PackSegment = z
     n: z.number().int().min(1),
     speaker: z.string().min(1).max(200).nullable(),
     text: z.string().min(1).max(10_000),
+    /**
+     * Set on a segment read from a mail's attachment (D413), whose speaker is null. Context for the prompt only:
+     * where a quote stands, the server reads from the stored version, never from this field.
+     */
+    attachment: z
+      .object({
+        n: z.number().int().min(1),
+        filename: z.string().min(1).max(500),
+        origin: z.enum(["text-layer", "ocr"]),
+        part: z.number().int().min(1),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -154,6 +173,8 @@ export const ContextPack = z
       .object({ index: z.number().int().min(1), count: z.number().int().min(1), first: z.number().int().min(1), last: z.number().int().min(1) })
       .strict(),
     segments: z.array(PackSegment).min(1),
+    /** In the last window only: attachments over `ATTACHMENT_MAX_CHARS_PER_MAIL` not read in full (D413). */
+    attachments_not_read: AttachmentsNotRead.optional(),
     participants: z.array(Participant).max(100),
     /** Up to `MAX_CANDIDATES` entries from search a+b: what may be superseded, corroborated or answered. */
     candidates: z.array(PackEntry).max(MAX_CANDIDATES),
