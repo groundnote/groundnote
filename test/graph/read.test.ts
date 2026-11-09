@@ -219,6 +219,7 @@ describe("links (read side)", () => {
 
   function link(f: GraphFixture, seq: number, from: string, to: string, extra: Record<string, string | number | null> = {}): void {
     insert(f.db, "link", {
+      follows_proposal: 0,
       seq, id: `acme-l${String(seq).padStart(4, "0")}`, from_ref: from, to_ref: to, type: "concerns", origin: "proposed",
       confidence: 0.9, reason: "named", evidence: null, valid_from: `2026-11-0${String(seq)}T08:00:00Z`, valid_to: null,
       created_at: `2026-11-0${String(seq)}T08:00:00Z`, created_by: "person:1", ...extra,

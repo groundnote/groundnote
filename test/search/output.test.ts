@@ -92,7 +92,7 @@ describe("evidence and why_found in the head (evaluation, measure 6)", () => {
     const other = addRule(acme, { status: "confirmed", sourceId: "jamie:m2", saidAt: "2026-04-01T09:05:00Z", statement: "Before ordering black hooks we always ask for the lead time." });
     const third = addRule(acme, { status: "confirmed", sourceId: "jamie:m2", saidAt: "2026-04-02T09:05:00Z", statement: "Black hooks need the lead time first." });
     const link = (seq: number, from: string, origin: "human" | "proposed") =>
-      insert(acme, "link", { seq, id: `acme-l${String(seq).padStart(4, "0")}`, from_ref: `rule/${from}`, to_ref: `rule/${target}`, type: "corroborates", origin, confidence: origin === "proposed" ? 0.9 : null, reason: "same statement", evidence: null, valid_from: "2026-04-01T10:00:00Z", valid_to: null, created_at: "2026-04-01T10:00:00Z", created_by: "person:1" });
+      insert(acme, "link", { follows_proposal: 0, seq, id: `acme-l${String(seq).padStart(4, "0")}`, from_ref: `rule/${from}`, to_ref: `rule/${target}`, type: "corroborates", origin, confidence: origin === "proposed" ? 0.9 : null, reason: "same statement", evidence: null, valid_from: "2026-04-01T10:00:00Z", valid_to: null, created_at: "2026-04-01T10:00:00Z", created_by: "person:1" });
     const rejected = addRule(acme, { status: "rejected", sourceId: "jamie:m3", saidAt: "2026-05-01T09:05:00Z", statement: "Hooks need lead time." });
     link(1, other, "human");
     link(2, third, "proposed");

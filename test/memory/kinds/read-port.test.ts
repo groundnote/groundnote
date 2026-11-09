@@ -62,6 +62,7 @@ let linkSeq = 0;
 function link(db: Db, from: string, type: string, to: string, proposed = false): void {
   linkSeq += 1;
   insert(db, "link", {
+    follows_proposal: 0,
     seq: linkSeq,
     id: `${String(db.prepare("SELECT scope FROM meta").pluck().get())}-l${String(linkSeq).padStart(4, "0")}`,
     from_ref: from,

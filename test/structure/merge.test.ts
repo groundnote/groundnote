@@ -38,6 +38,7 @@ function link(s: Setup, from: string, to: string, type = "concerns", verdict: "c
   linkSeq = (s.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS n FROM link").get() as { n: number }).n;
   const id = `acme-l${String(linkSeq).padStart(4, "0")}`;
   insert(s.db, "link", {
+    follows_proposal: 0,
     seq: linkSeq,
     id,
     from_ref: from,

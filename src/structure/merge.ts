@@ -73,6 +73,7 @@ interface LinkRow {
   type: string;
   origin: string;
   confidence: number | null;
+  follows_proposal: 0 | 1;
   reason: string | null;
   evidence: string | null;
   valid_from: string;
@@ -85,7 +86,7 @@ const MOVE = ">";
 function openLinksOf(db: Db, ref: string): LinkRow[] {
   const rows = db
     .prepare(
-      `SELECT seq, id, from_ref, to_ref, type, origin, confidence, reason, evidence, valid_from, created_at, created_by FROM link
+      `SELECT seq, id, from_ref, to_ref, type, origin, confidence, follows_proposal, reason, evidence, valid_from, created_at, created_by FROM link
         WHERE (from_ref = @ref OR to_ref = @ref) AND valid_to IS NULL ORDER BY seq`,
     )
     .all({ ref }) as LinkRow[];

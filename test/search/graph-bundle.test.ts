@@ -33,7 +33,7 @@ function link(db: Db, from: string, to: string, type: string, spec: LinkSpec = {
   const at = spec.validFrom ?? "2026-11-02T10:00:00Z";
   db.prepare(
     `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, evidence, valid_from, valid_to,
-       created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, 'named in the meeting', NULL, ?, NULL, ?, ?)`,
+       created_at, created_by, follows_proposal) VALUES (?, ?, ?, ?, ?, ?, ?, 'named in the meeting', NULL, ?, NULL, ?, ?, 0)`,
   ).run(seq, id, from, to, type, origin, origin === "proposed" ? (spec.confidence ?? 0.9) : null, at, at, origin === "proposed" ? "agent:1" : "person:1");
   if (spec.verdict !== undefined) {
     const { n } = db.prepare("SELECT coalesce(max(seq), 0) + 1 AS n FROM review").get() as { n: number };

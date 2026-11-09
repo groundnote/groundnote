@@ -67,7 +67,7 @@ describe("LinkSettlePort over the real settler", () => {
         const other = w.db.prepare("SELECT to_ref FROM link WHERE id = ?").get(held.link) as { to_ref: string };
         const { n } = w.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS n FROM link").get() as { n: number };
         const id = `acme-l${String(n).padStart(4, "0")}`;
-        insert(w.db, "link", { seq: n, id, from_ref: held.from, to_ref: other.to_ref, type: "related", origin: "proposed", confidence: 0.6, reason: "x", evidence: null, valid_from: NOW.toISOString(), valid_to: null, created_at: NOW.toISOString(), created_by: "service:1" });
+        insert(w.db, "link", { follows_proposal: 0, seq: n, id, from_ref: held.from, to_ref: other.to_ref, type: "related", origin: "proposed", confidence: 0.6, reason: "x", evidence: null, valid_from: NOW.toISOString(), valid_to: null, created_at: NOW.toISOString(), created_by: "service:1" });
         insert(w.db, "review", { seq: n, id: `acme-r${String(n).padStart(4, "0")}`, target: `link/${id}`, verdict: "reject", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: NOW.toISOString(), reason: "no", new_version: null });
       },
       endWaits: (scope, name) => {
