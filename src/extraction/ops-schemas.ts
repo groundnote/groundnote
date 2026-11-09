@@ -1,3 +1,4 @@
+import { EXTRACTION_SOURCE_KINDS } from "../config/memory/index.js";
 import { z } from "zod";
 import { JOB_STATES } from "../contracts/extraction.js";
 
@@ -14,10 +15,22 @@ export const ExtractionStatus = z
     failed: z.record(z.string().max(200), z.number().int().min(0)),
     spent_usd_month: z.number().min(0),
     cap_usd_month: z.number().min(0),
-    /** The limit in force; a `token-limit:<n>` failure names the one it ran into. */
+    /** The largest limit in force over the kinds of source, the biggest job possible; a `token-limit:<n>` failure names the one it ran into. */
     max_tokens_per_job: z.number().int().min(1),
-    /** What a claim reserves of the cap per job (`reservationUsd`); null without a price. */
+    /** The largest reservation of one job over the kinds (`reservationsUsd`); null without a price. */
     reserve_usd_job: z.number().min(0).nullable(),
+    /** Per kind of source: its limit, its reservation, jobs not ended yet, failed jobs of the current profile by the token limit they ran into. */
+    source_kinds: z.record(
+      z.enum(EXTRACTION_SOURCE_KINDS),
+      z
+        .object({
+          max_tokens_per_job: z.number().int().min(1),
+          reserve_usd_job: z.number().min(0).nullable(),
+          open: z.number().int().min(0),
+          token_limit: z.record(z.string().regex(/^\d{1,9}$/), z.number().int().min(0)),
+        })
+        .strict(),
+    ),
   })
   .strict();
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;

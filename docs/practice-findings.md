@@ -301,3 +301,12 @@ included, reads title and sender into it only for a mail, and stores the decidin
 (D391, [approval-modes.md](approval-modes.md) §5.1). Effect on the 409 held of practice test 3 not yet measured.
 
 Q17 (`one-off`): design with a measurement plan in [proposals/q17-one-off.md](proposals/q17-one-off.md), not built.
+
+## API acceptance on practice mails: prompt p3 with attachment text (2026-11-09)
+
+24 practice mails through the API runner, prompt p3 with the text of their attachments (D413, D414), `claude-opus-5-5`.
+Numbers only; no content of a mail is kept here.
+
+| # | Severity | Finding | Proposal |
+|---|---|---|---|
+| M1 | medium | Input about 7 100 and output about 1 500 tokens per mail, 1.00 model calls per mail: about 8 600 tokens. A mail at the attachment limit of 40 000 characters takes roughly 22 000 tokens per call (estimate), about 45 000 with the retry after an invalid output. The default of 400 000 per job, set for meetings (Q14), reserved 8 USD per Opus mail at the claim. | `max_tokens_per_job.mail` 100 000, twice that and more; meetings keep 400 000. Done in fix/extraction-cap-reservation. |

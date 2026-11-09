@@ -84,9 +84,11 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
   line `extraction-cap` fails while it is above a scope's cap other than 0, since no job would start. `cost_usd: null` on a subscription is booked at `memory.extraction.price`, else at the model's list price
   (`src/config/memory/prices.ts`), cache reads and writes in the usage at their own rates, the rest of the input at the
   input price; an enabled extraction whose model has neither
-  is refused (`extraction-needs-price`, practice test 3, Q15). `max_tokens_per_job` (default 400 000) counts input,
-  cached input included, and output of every call of a job; a job at it ends as `failed(token-limit:<limit>)`, which
-  `extraction status` and the `doctor` line `extraction-token-limit` show (Q14).
+  is refused (`extraction-needs-price`, practice test 3, Q15). `max_tokens_per_job` counts input, cached input included,
+  and output of every call of a job, per kind of source (`source.kind`): `jamie` 400 000 (Q14), `mail` 100 000 (M1),
+  `chat` and `notion` 400 000; a number holds for every kind. The reservation of a claim follows the kind of its job. A
+  job at its limit ends as `failed(token-limit:<limit>)`, which `extraction status` (`source_kinds.<kind>.token_limit`)
+  and the `doctor` line `extraction-token-limit` show per kind.
 - **Retry.** Transient failures follow `RETRY_DELAYS_S`, then `failed`. An invalid output gets `INVALID_OUTPUT_RETRIES`
   further attempt with the remedy of the check (P5), then `rejected_output`.
 - **Completeness.** Every stored source version has exactly one result per profile (`RESULT_STATES`). A source version without

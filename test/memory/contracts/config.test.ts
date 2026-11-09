@@ -194,8 +194,16 @@ describe("ExtractionConfig", () => {
     expect(ExtractionConfig.safeParse({ enabled: true, model: "claude-sonnet-5-5" }).success).toBe(true);
   });
 
-  it("allows 400 000 tokens per job by default (practice test 3, Q14)", () => {
-    expect(ExtractionConfig.parse({}).max_tokens_per_job).toBe(400_000);
+  it("limits the tokens of a job per kind of source: jamie 400 000 (Q14), mail 100 000 (M1), chat and notion 400 000", () => {
+    expect(ExtractionConfig.parse({}).max_tokens_per_job).toEqual({ jamie: 400_000, mail: 100_000, chat: 400_000, notion: 400_000 });
+  });
+
+  it("takes a number for every kind or an object for some, and refuses a kind that gets no job", () => {
+    expect(ExtractionConfig.parse({ max_tokens_per_job: 5000 }).max_tokens_per_job).toEqual({ jamie: 5000, mail: 5000, chat: 5000, notion: 5000 });
+    expect(ExtractionConfig.parse({ max_tokens_per_job: { mail: 60_000 } }).max_tokens_per_job).toEqual({ jamie: 400_000, mail: 60_000, chat: 400_000, notion: 400_000 });
+    expect(ExtractionConfig.safeParse({ max_tokens_per_job: { manual: 5000 } }).success).toBe(false);
+    expect(ExtractionConfig.safeParse({ max_tokens_per_job: { clickup: 5000 } }).success).toBe(false);
+    expect(ExtractionConfig.safeParse({ max_tokens_per_job: { mail: 999 } }).success).toBe(false);
   });
 
   it("needs a price once enabled when the model has no list price, so the cap holds for the subscription runner too (Q15)", () => {
