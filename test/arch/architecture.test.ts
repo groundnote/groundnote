@@ -292,6 +292,13 @@ describe("architecture", () => {
     expect(importsWriter.test('import { listLinks } from "../../graph/links.js"')).toBe(false);
   });
 
+  it("AT2g: intakeProposalLink, the link intake without a number (D416), is imported only by the memory runtime", () => {
+    const importsIntake = /import\s*\{[^}]*\bintakeProposalLink\b[^}]*\}\s*from\s*["'][^"']*structure\/policy\/intake\.js["']/;
+    expect(filesContaining(importsIntake)).toEqual(["src/memory/runtime.ts"]);
+    expect(importsIntake.test('import { intakeLink, intakeProposalLink } from "../structure/policy/intake.js"')).toBe(true);
+    expect(importsIntake.test('import { intakeLink } from "../structure/policy/intake.js"')).toBe(false);
+  });
+
   it("AT3: structure adoption and move requests have their writers (docs/structure-adoption.md §10)", () => {
     for (const table of ["structure_classification", "structure_adoption"]) {
       expect(filesContaining(writerOf(table)).filter((f) => !f.includes("/migrations/"))).toEqual(["src/structure/policy/adopt.ts"]);
@@ -326,7 +333,8 @@ describe("architecture", () => {
     expect(flatText(graphEntities)).not.toMatch(/'approval'|'confirm'|'revert'|'archive'/);
 
     expect(filesContaining(writerOf("entity")).filter((file) => file !== graphEntities)).toEqual([]);
-    const linkWriters = filesContaining(writerOf("link"));
+    // Migration 0038 copies the rows back into the rebuilt table (D416); no code path writes links there.
+    const linkWriters = filesContaining(writerOf("link")).filter((file) => !file.includes("/migrations/"));
     expect(linkWriters).toEqual(["src/graph/links.ts"]);
     expect(flatText("src/graph/links.ts")).toMatch(/'proposed'/);
     expect(flatText("src/graph/links.ts")).toMatch(/'deterministic'/);

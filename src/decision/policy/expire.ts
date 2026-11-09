@@ -1,6 +1,7 @@
 import type { ApprovalConfig } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
 import { RULE_NOT_REDACTED } from "../../domain/redacted.js";
+import { endLinksFrom } from "../../graph/links.js";
 import { quoteKey } from "../../domain/quote-check.js";
 import { isContradiction } from "../../domain/value-order.js";
 
@@ -52,7 +53,11 @@ export function expireProposals(db: Db, approval: ApprovalConfig | undefined, no
   return db.transaction(() => {
     const insert = db.prepare("INSERT INTO proposal_expiry (rule_id, version, expired_at, ttl_days) VALUES (?, ?, ?, ?)");
     const rows = dueRows(db, ttl, now);
-    for (const row of rows) insert.run(row.rule_id, row.version, now.toISOString(), ttl);
+    for (const row of rows) {
+      insert.run(row.rule_id, row.version, now.toISOString(), ttl);
+      // The links that followed the proposal go with it; a restore brings them not back (D416).
+      endLinksFrom(db, `rule/${row.rule_id}`, now);
+    }
     return rows.length;
   })();
 }

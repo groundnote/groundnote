@@ -4,13 +4,16 @@ import type { EntryProposal, QualityGatePort, QuoteSupportPort, SupportWindow } 
 import type { Db } from "../../../src/db/connection.js";
 import type { IntakeContext } from "../../../src/decision/policy/intake.js";
 import { KindsProposalPort } from "../../../src/domain/kinds/proposal-port.js";
+import type { FileProposalLink } from "../../../src/domain/kinds/proposal-links.js";
 import type { WindowQuery } from "../../../src/domain/kinds/support-window.js";
 import { searchSettings } from "../../../src/domain/rules.js";
 import { jsonLogger } from "../../../src/log.js";
+import { proposalLinks } from "../../../src/memory/runtime.js";
 import { closeStores, insert, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";
 
-export const SETTINGS = searchSettings(parseConfig(validConfig()));
+const CONFIG = parseConfig(validConfig());
+export const SETTINGS = searchSettings(CONFIG);
 const AT = "2026-03-12T09:00:00Z";
 
 /** A scope file with two persons and one organisation, as the contract fixtures name them. */
@@ -63,6 +66,10 @@ export interface PortOptions {
   window?: (db: Db, query: WindowQuery) => SupportWindow;
   /** The clock of `settle`, for a retry that comes later than the proposal. */
   settleNow?: () => Date;
+  /** Where the log lines of propose and of the link filing go. */
+  logs?: string[];
+  /** Stands in for the runtime's link filing. */
+  links?: FileProposalLink;
 }
 
 export function kindsPort(options: PortOptions): KindsProposalPort {
@@ -70,11 +77,12 @@ export function kindsPort(options: PortOptions): KindsProposalPort {
   return new KindsProposalPort({
     open: () => options.db,
     context: (proposal: EntryProposal) =>
-      intakeContext(proposal.origin.by === "agent" ? proposal.origin.grant : "service:extraction", proposal.origin.by === "extraction" || proposal.origin.can_read, approval),
+      intakeContext(proposal.origin.by === "agent" ? proposal.origin.grant : "service:extraction", proposal.origin.by === "extraction" || proposal.origin.can_read, approval, options.logs),
     settleContext: () => ({ ...intakeContext("service:policy", true, approval), channel: "mcp", ...(options.settleNow === undefined ? {} : { now: options.settleNow() }) }),
     extractionGrant: "service:extraction",
     judge: options.judge,
     supportOn: () => options.supportOn ?? true,
+    links: options.links ?? proposalLinks({ ...CONFIG, approval }, jsonLogger((line) => options.logs?.push(line), () => NOW)),
     ...(options.gate === undefined ? {} : { gate: options.gate }),
     ...(options.window === undefined ? {} : { window: options.window }),
   });
