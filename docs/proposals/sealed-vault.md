@@ -2,23 +2,26 @@
 
 Goal: a scope can hold a person's or a company's tax ID, pension insurance number, ID card number, date
 of birth and the scan of the ID card such that the Groundnote host, its root user, its backups and its
-exports show only **that** the entry exists. The plaintext appears only for one stated operation, released
-by a key holder outside the host, and every release is on record on both sides.
+exports show only **that** the entry exists. The plaintext appears only for one operation a person opened,
+released by a key holder outside the host, and every release is on record on both sides.
 
-Recommendation in one line: **sealed entries as age files per entry version, encrypted on or before the
-host to public keys only, released per operation by an always-on key holder (tier `standard`) or a Secure
-Enclave key with Touch ID (tier `strict`, the automatic holder is not a recipient at all), with an offline
-recovery key, an audit log on both sides, and detection as a two-agent chain that masks first and scrubs
-by level.** Order: a crypto spike first (section 17), then small PRs.
+Recommendation in one line: **sealed entries as age files per entry version, encrypted only to a recipient
+set that a person signed and every key holder pins, sealed at intake before the first write, released only
+inside an operation a person signed (refs, sinks, count, expiry), by an always-on key holder (tier
+`standard`) or a Secure Enclave key with Touch ID (tier `strict`, the always-on holder is not a recipient),
+preferably into a sink that keeps the value out of the model's context, with an offline recovery key and an
+audit log on both sides.** Order: a crypto spike first (section 17), then small PRs.
 
-The recommendation stands under open decision O1 (a machine path to scrubbing for the level `autonomous`
-changes redaction decision 3) and O4 (root on a running host moves partly into the threat model).
+The recommendation stands under open decisions O1 (version-level scrub of data from before the feature),
+O4 (root on a running host moves partly into the threat model) and O14 (meaning of the level `partial`
+once values are sealed at intake). Section 20 lists what changed after the security review of 2026-11-09.
 
 **Name.** "Vault" is taken twice: `src/feeders/token-vault.ts` (feeder refresh tokens the service decrypts
 itself) and the glossary entry "Tresor / vault: second copy of every identity" (`docs/glossary.md:223`).
 This document therefore says **sealed entry** (German: *versiegelter Eintrag*), **sealed store** for the
-whole, **key holder** (*Schlüsselhalter*) and **release** (*Entsiegelung*). Code would live in
-`src/sealed/`; nothing is called vault. Relation to the token vault: section 1, last row.
+whole, **key holder** (*Schlüsselhalter*), **signer** (*Unterzeichner*), **operation** (*Vorgang*) and
+**release** (*Entsiegelung*). Code would live in `src/sealed/`; nothing is called vault. Relation to the
+token vault: section 1, last row.
 
 **"Seal" is taken too.** A redaction tombstone is *sealed*: the `redaction_seal` row closes it, "a tombstone
 is unsealed only while its own `INSERT` statement runs" (`docs/redaction.md` §1; table and triggers
@@ -37,45 +40,50 @@ entry". The glossary gains both lines. Decision O13.
 | What | State | Evidence |
 |---|---|---|
 | Credentials in a proposal | refused before anything is stored (`422 secret-detected`), one content-free `secret_finding` row | `src/decision/policy/secrets.ts:124` (`findSecrets`), `docs/approval-modes.md` §5.2 |
-| Personal data | a sensitive **class**, not refused: `pd-email`, `pd-phone`, `pd-kw` (`geburtsdatum`, `date of birth`, …); no detector for tax IDs, insurance or ID card numbers | `docs/approval-modes.md` §5.3 (row `personal-data`), `src/decision/policy/ruleset.ts:253-255` |
+| Personal data | a sensitive **class**, not refused: `pd-email`, `pd-phone`, `pd-kw` (`geburtsdatum`, `date of birth`, …); no detector for tax IDs, insurance or ID card numbers, and `findSecrets` does not match them either | `docs/approval-modes.md` §5.3 (row `personal-data`), `src/decision/policy/ruleset.ts:253-255` |
+| Source text | stored as received in `source_segment` and `source_attachment` | `src/db/migrations/scope/0001-init.ts:44`, `:52` |
 | External judge (JEV) | JEV is the external reranker and judge (TypeSafe AI, USA): search stage c and the quote support of the extraction send text there | `docs/search/stages-b-c.md` (top), `src/extraction/support.ts:10`, `docs/security/threat-model.md` B10 |
-| Secrets and JEV | passages whose text holds a secret stay in stages a and b and are never sent to stage c, counted without content (D406) | `src/search/search.ts:438-456`, commit `48376d6` |
+| Secrets and JEV | passages whose text holds a secret stay in stages a and b and are never sent to stage c (D406) | `src/search/search.ts:438-456`, commit `48376d6` |
+| Search query | the query text (or its terms) goes unchecked to JEV, and the terms go into `search_log` | `src/search/rerank/stage-c.ts:223-235`, `:277-281`, `src/search/rerank/jev-client.ts:148`, `:340`, `src/search/search.ts:793` |
 | Redaction | removes the content of a whole target (`rule/<id>`, `source/<id>`, `entity/<id>`, `link/<id>`), all versions; one trigger exemption on history; only a person with `redact` on the approval channel | `docs/redaction.md` §0 (decisions 1–3), §1, `docs/architecture.md` §1 invariant 1 |
 | Backup and export keys | one age X25519 key per scope; **the service holds the identities** (`GROUNDNOTE_KEY_DIR`) and decrypts its own copies | `src/keys/directory.ts`, `src/keys/age.ts`, `docs/redaction.md` §9 |
 | Data at rest | volume encryption mandatory, SQLCipher rejected; application-level field encryption named "only for erasure" because it breaks FTS | `docs/security/data-at-rest.md` (options table) |
-| Export | allowlist `EXPORTED_TABLES`, deny list `NOT_EXPORTED_TABLES`; a test fails for a table in neither | `src/export/export.ts:14`, `:26`, `docs/architecture.md` §4.4 |
+| Export | allowlist `EXPORTED_TABLES`, deny list `NOT_EXPORTED_TABLES`; `history.jsonl` writes every row of every exported table as stored | `src/export/export.ts:14`, `:26`, `:144-156` |
 | DMS text | Groundnote takes the OCR text of a Paperless-ngx document over as attachment text when a sender names `paperless:<id>` | `src/attachments/paperless.ts:6-11` |
 | Rights | `read`, `propose`, `decide`, `redact`; channel maxima: `mcp` read+propose, `api` read+propose, `approval` read+decide+redact | `src/auth/scope-check.ts:14-38`, `docs/architecture.md` §5.1 |
 | Threat model | "A malicious operator with root on the host" is **out of scope** | `docs/security/threat-model.md` "Out of scope" |
 | Token vault | feeder refresh tokens, age-encrypted to the **instance key the service holds**; service-readable by design | `src/feeders/token-vault.ts:6-11`, `:45-50` |
 
-Consequences: (a) a tax ID or a date of birth in a mail is stored, indexed, embedded, sent to the extractor
-and, in a passage or quote window, possibly to JEV; (b) everything Groundnote encrypts today the host can
-decrypt. The token vault and the scope keys protect data **leaving** the host; sealed entries protect data
-**from** the host. The token vault stays as it is: a feeder must renew its token unattended, which a
-sealed entry by definition cannot do.
+Consequences: (a) a tax ID or a date of birth in a mail is stored as received, indexed, embedded, sent to
+the extractor and, in a passage, quote window or search query, possibly to JEV and into `search_log`;
+(b) everything Groundnote encrypts today the host can decrypt. The token vault and the scope keys protect
+data **leaving** the host; sealed entries protect data **from** the host. The token vault stays as it is:
+a feeder must renew its token unattended, which a sealed entry by definition cannot do.
 
 ## 2. Scope of the proposal
 
-In: sealed entries per scope bound to a subject; values and documents; release per operation; key holders
-and tiers; audit; reference contract; MCP and HTTP; maintenance; detection chain and retroactive pass; the
-generic DMS contract; the generic profile model; setup guidance. Out: the operator's own profile database
-(planned elsewhere; this document fixes only the contract it uses), the operator-specific DMS migration
-plan, and any change to the token vault or the scope keys.
+In: sealed entries per scope bound to a subject; values and documents; operations and releases; key
+holders, signers and tiers; audit; reference contract; MCP and HTTP; maintenance; sealing at intake, the
+detection chain and the retroactive pass; the generic DMS contract; the generic profile model; setup
+guidance. Out: the operator's own profile database (planned elsewhere; this document fixes only the
+contract it uses), the operator-specific DMS migration plan, and any change to the token vault or the
+scope keys.
 
 ## 3. Threat model
 
 Extends `docs/security/threat-model.md`. New assets, boundaries and attackers; existing rows keep their
 meaning.
 
-**Assets.** S-values and S-documents (plaintext of sealed entries); holder private keys; the recovery key;
-the release audit (who saw what for which operation).
+**Assets.** S-values and S-documents (plaintext of sealed entries); holder private keys; signer keys; the
+recovery key; the pinned recipient sets; the release audit (who saw what for which operation).
 
 **New boundaries.**
 
 ```
- caller (MCP / API, right sealed-release) ──▶ [B11 release request] ──▶ scope file: request row
+ caller (MCP / API, right sealed-release) ──▶ [B11 release request inside a signed operation]
+ signer (person, Touch ID) ──▶ [B14 signatures over operations and recipient sets, verified by holders]
  always-on / interactive holder ──▶ [B12 key-holder channel, holder dials out] ◀── ciphertext + request
+ holder ──▶ [B15 sink: endpoint pinned on the holder, or the holder's screen] (plaintext bypasses the host)
  document archive (DMS) ◀────────▶ [B13 DMS adapter: fetch original, write stub, scrub]
 ```
 
@@ -83,28 +91,31 @@ the release audit (who saw what for which operation).
 
 | Position | Sees | Does not see |
 |---|---|---|
-| Copy of the disk, a backup, an export (with the scope backup key) | metadata (section 6.2), ciphertext, release audit | any value or document |
-| Root on the **running** host | the same, plus plaintext of releases **in flight** (process memory, at most `delivery_ttl_s`) | plaintext of entries nobody releases; any holder key |
-| Root on the running host, active | can file release requests in the name of a grant | can obtain `strict` entries only through a Touch ID prompt that shows scope, kind, subject and purpose |
-| Holder machine taken over (always-on) | every `standard` entry it is a recipient of, given the ciphertext | `strict` entries (not a recipient) |
+| Copy of the disk, a backup, an export | metadata (section 6.2), ciphertext (not in the default export, 10), release audit; **plus every value stored before the feature or before its scope's retroactive pass, until that data is scrubbed and the backups holding it have expired** (11.4) | values sealed at intake |
+| Root on the **running** host, passive | the same; values **arriving at intake** while root is present (the incoming mail is on the host before it is sealed); plaintext released into the sink `caller` (process memory, at most `delivery_ttl_s`) | values released into the sinks `endpoint` or `display`; any holder or signer key |
+| Root on the running host, active | can file release requests that claim an allowed requester **inside an operation a person signed**, bounded by its refs, sinks, count and expiry; can draft operations and recipient sets | cannot sign an operation or a recipient set, cannot add a recipient, cannot trigger a re-seal, cannot choose the text of a Touch ID prompt (rendered by the holder from the signed operation) |
+| Always-on holder machine taken over | every `standard` entry it is a recipient of, given the ciphertext | `strict` entries (not a recipient) |
 | Interactive holder stolen, locked | nothing (Secure Enclave key, Touch ID / passcode) | — |
-| Agent with `sealed-release` | one value per granted release | standing access, lists of values |
+| Agent with `sealed-release` | per release inside an operation: in the sink `caller` the value, otherwise only `{delivered}` | standing access, lists of values, entries outside the operation's refs |
 
 **Attackers and controls.**
 
 | # | Attacker | Control | Remains |
 |---|---|---|---|
-| A8 | Reads disk, backup, bucket or export | Ciphertext only; no hash or HMAC of any value is stored (low entropy: an 11-digit tax ID is brute-forced in hours from a hash); values padded to 256-byte buckets, documents to 64 KiB | count, kinds, subjects, times |
-| A9 | Root on the running host (moves partly **into** scope, O4) | No holder key on the host, ever. Releases need a purpose and an operation, are capped per entry, operation and day **on the holder**, journaled **on the holder** before decryption, reconciled weekly against the host's log; `strict` entries are cryptographically out of the automatic holder's reach | plaintext of what root makes the automatic holder release within its caps, and of releases in flight |
-| A10 | Clone of the host (snapshot, rescue boot) that answers as the host | The holder authenticates the host by a pinned key, which a clone carries along; therefore also: an optional out-of-band **pre-release check** command on the holder (for example a cloud provider API: no rescue boot, no new image, no new server since the last release), caps, stop until reset on any finding, an event notification per release (section 5.5) | a clone within the caps before the operator reacts; detection, not prevention, for `standard` |
-| A11 | Host serves the wrong ciphertext ("release s0003 for payroll", but sends the blob of s0009) | The plaintext is an envelope that names scope, id, version, kind and subject; the holder compares it with the request after decryption and refuses and alarms on a mismatch (section 4.4) | — |
-| A12 | Prompt injection makes an agent request a release and pass the value on | Purpose code from a fixed list, operation id, single-use delivery, per-grant caps on the host, holder caps; the answer marks the value `do-not-store`; a proposal that contains a sealed kind is refused (section 12) | what the agent does with a released value in its own context (B7 stays the client's boundary) |
-| A13 | Detection misses a value (false negative) or scrubs the wrong span (false positive) | Two independent agents; checksums for numeric kinds; mask on first detection; scrub only at level `autonomous` with agreement and an exact subject, otherwise by a person; a sealed copy exists before any scrub | values without a detector (free-form IDs) stay plain until the retroactive pass or a person seals them |
-| A14 | DMS keeps copies (OCR text, archive version, thumbnails, trash, its own backups) | The DMS adapter scrubs all known copies and reports each; scrub only after the sealed copy is verified decryptable | the DMS's own backups until their retention ends |
+| A8 | Reads disk, backup, bucket or export | Values are replaced at intake before the first write (11.1); ciphertext only; no hash or HMAC of any value is stored (low entropy: an 11-digit tax ID is brute-forced in hours from a hash); values padded to 256-byte buckets, documents to 64 KiB | count, kinds, subjects, times; data from before the retroactive pass until scrub and backup expiry |
+| A9 | Root on the running host (moves partly **into** scope, O4) | No holder or signer key on the host. A release needs an operation signed by a pinned signer; holders verify signature, refs, count and expiry themselves, cap per entry and day, journal before decryption, refuse a known release id; preferred sinks bypass the host; `strict` entries are cryptographically out of the always-on holder's reach | values at intake while present; values released into `caller` within open operations; requests in the name of an allowed requester inside an open operation |
+| A10 | Clone of the host (snapshot, rescue boot) that answers as the host | The holder authenticates the host by a pinned key, which a clone carries along; therefore also: releases only inside signed operations, an optional out-of-band **pre-release check** on the holder (for example a cloud provider API: no rescue boot, no new image, no new server since the last release), caps, stop until reset on any finding, events (5.7) | what open operations allow before the operator reacts |
+| A11 | Host serves the wrong ciphertext ("release s0003", but sends the blob of s0009) | The plaintext is an envelope naming scope, id, version, kind and subject; the holder compares it with the request and the operation and refuses and alarms on a mismatch (4.5) | — |
+| A12 | Prompt injection makes an agent request a release and pass the value on | Only inside a signed operation with explicit refs; sinks `endpoint` and `display` keep the value out of the model; `caller` only where the operation lists it; the answer marks the value `do-not-store`; a proposal containing a sealed kind is refused (12) | what the agent does with a value released into `caller` (B7 stays the client's boundary) |
+| A13 | Detection misses a value (false negative) or seals a harmless number (false positive) | Detectors at intake with checksums; independent cross-check; a false positive is restorable by a person (11.3) | values without a detector (free-form IDs) stay plain until a person seals them |
+| A14 | DMS keeps copies (OCR text, archive version, thumbnails, trash, its own backups) | The DMS adapter scrubs all known copies and reports each; scrub only after the sealed copy is fully verified | the DMS's own backups until their retention ends |
+| A15 | Root registers its own key holder, or swaps a recipient, to receive future seals and re-seals | Recipient sets are signed by a pinned signer and pinned on every holder and in the CLI; whoever encrypts off the host uses only the pinned set; holders check every blob's stanzas against it; re-seal runs only on a newly signed epoch (4.6, 5.8) | blobs sealed **on** the host while root is present (root sees those values at intake anyway) |
+| A16 | Host forges what a person approves (operation text, Touch ID prompt) | The signer renders the operation from the bytes it signs; the holder renders the prompt from the signed operation; only the requester is host-asserted and labelled so (5.6) | a person signing an operation without reading it |
 
-**Residual risks to accept explicitly**: A9 and A10 for `standard` entries (the price of automatic
-releases), A12 after delivery, A14 for DMS backups. The security review should test A9–A11 against the
-release protocol in section 5.4.
+**Residual risks to accept explicitly**: A9 and A10 within open operations (the price of automatic
+releases), A12 for the sink `caller`, A14 for DMS backups, A15 for values sealed on a host root controls,
+and plaintext from before the retroactive pass until scrub plus backup retention. The security review
+should test A9–A11, A15 and A16 against sections 4.6, 5.4 and 5.6.
 
 ## 4. Cryptography
 
@@ -137,9 +148,11 @@ an offline machine, without Groundnote. That is the main reason for age.
 
 **Verified in this repo (2026-11-09):** the pinned `age-encryption` 0.3.1 encrypts to `age1tag1…`
 recipients: `TagRecipient` takes a 33-byte compressed P-256 point, encapsulates with HPKE DHKEM(P-256,
-HKDF-SHA256) and writes a `p256tag` stanza (`node_modules/.pnpm/age-encryption@0.3.1/node_modules/age-encryption/dist/recipients.js:225-249`;
+HKDF-SHA256) and writes a `p256tag` stanza whose first argument is a 4-byte tag computed from the
+encapsulated key and a hash of the recipient (`node_modules/.pnpm/age-encryption@0.3.1/node_modules/age-encryption/dist/recipients.js:225-249`;
 `Encrypter.addRecipient` names the type, `dist/index.d.ts:112-116`). Encryption therefore needs no plugin
-and no native code on the host.
+and no native code on the host, and anyone holding the public recipient can check which `p256tag` stanza
+belongs to it (used in 4.6).
 
 **Not verified, spike S1:** that the decapsulation of such a stanza can run with the shared secret from a
 CryptoKit `SecureEnclave.P256.KeyAgreement.PrivateKey` (Apple documents this key type; the HPKE key
@@ -150,28 +163,39 @@ with a round trip typage → Swift companion → plaintext.
 only through the SSH agent protocol, which offers signing and no key agreement. ECDSA signatures from the
 Secure Enclave are randomized, so no stable key can be derived from a signature either. **Expected result
 of spike S2: Secretive cannot unwrap.** The interactive holder needs its own key-agreement key in a small
-companion (CryptoKit, same Touch ID mechanism Secretive uses). A Secretive key may still authenticate the
-holder on the key-holder channel, where a signature is exactly what is needed.
+companion (CryptoKit, same Touch ID mechanism Secretive uses). Secretive fits the **signer** role exactly
+(4.3).
 
 **Post-quantum.** Tax and pension numbers live for decades, so "harvest now, decrypt later" matters more
 here than for backups. typage offers hybrid ML-KEM recipients (`age1pq1…`, `age1tagpq1…`); the Secure
 Enclave does no ML-KEM, and whether age allows mixing hybrid and classical recipients in one file is
 unchecked. Start classical, decide in O9.
 
-### 4.3 Where encryption happens
+### 4.3 Signers
 
-- **On the host** (detection chain, DMS migration, API create): the plaintext is on the host anyway (it is
-  in the source or the request). The service encrypts to the public recipients of the scope's holder set
-  and drops its buffers. The file key exists only during that call. Node cannot `mlock` or reliably zero
-  memory; the honest statement is "never written, never logged, not kept", not "never in RAM".
+A **signer** is a person's signing key. It signs recipient sets (4.6) and operations (5.4); holders and the
+CLI verify against pinned signer keys. Format: SSH signatures (`ssh-keygen -Y sign`, namespaces
+`groundnote-sealed-set` and `groundnote-sealed-op`), so a Secretive key with Touch ID or the companion's
+own Secure Enclave signing key serves, and verification needs only `ssh-keygen -Y verify` with an
+`allowed_signers` file. Every recipient set names **at least two** signers: the interactive one and an
+**offline recovery signer** (an ed25519 key printed with the recovery identity), so losing the laptop does
+not lose the trust root. The signing tool renders what it signs from the bytes it signs, never from text
+the host supplies (A16; spike S8).
+
+### 4.4 Where encryption happens
+
+- **On the host** (sealing at intake, DMS migration, API create): the plaintext is on the host anyway (it is
+  in the incoming source or the request). The service encrypts to the scope's current **signed** recipient
+  set and drops its buffers. The file key exists only during that call. Node cannot `mlock` or reliably
+  zero memory; the honest statement is "never written, never logged, not kept", not "never in RAM".
+  A blob sealed on the host is as safe as the host was at that moment (A15).
 - **Before the host** (preferred for new manual entries, for example an ID scan from the operator's
-  machine): `groundnote sealed create --file …` fetches the recipient set, encrypts locally and uploads the
-  ciphertext. The host cannot check X25519 stanzas against recipients (age stanzas are anonymous; only
-  `p256tag` carries a 4-byte recipient tag), so the always-on holder test-unwraps every new blob's header
-  and compares the envelope (`sealed-verify`, section 5.4); a blob that fails is reported and not counted as
-  sealed. The recovery stanza is proven only by the recovery drill (section 5.6).
+  machine): `groundnote sealed create --file …` encrypts locally to the recipient set **pinned in the CLI**
+  (it accepts a newer set from the host only with a valid signature chain from its pinned epoch) and
+  uploads the ciphertext.
+- **On a holder** (re-seal, 5.8): to the set pinned on that holder.
 
-### 4.4 The plaintext envelope
+### 4.5 The plaintext envelope
 
 ```ts
 // Inside the age payload; never outside it.
@@ -192,48 +216,88 @@ const SealedEnvelope = z.object({
 age has no associated data; the envelope binds the blob to its metadata instead. A holder refuses a
 decrypted envelope whose `scope`, `sid`, `version`, `kind` or `subject` differ from the request (A11).
 
-## 5. Key holders, tiers and the release protocol
+### 4.6 Signed and pinned recipient sets
+
+The recipient list of a scope is not a host fact. It is a statement signed by a signer and pinned on every
+holder and in the CLI:
+
+```ts
+const RecipientSet = z.object({
+  v: z.literal(1),
+  scope: ScopeName,
+  epoch: z.number().int().min(1),            // +1 per change; holders accept exactly previous + 1
+  tier: z.enum(["standard", "strict"]),
+  recipients: z.array(z.object({
+    holder: HolderId,
+    kind: z.enum(["always-on", "interactive", "recovery"]),
+    recipient: z.string(),                   // age1… or age1tag1…
+    fingerprint: z.string().regex(/^[0-9a-f]{16}$/), // SHA-256 of the recipient, shown to the person
+  })).min(2),
+  signers: z.array(SshPublicKey).min(2),     // who may sign operations and the next epoch
+  created_at: IsoInstant,
+}).strict();
+// + detached SSH signature (namespace groundnote-sealed-set) by a signer of the previous epoch
+```
+
+Rules: `standard` holds at least one always-on, one interactive and one recovery recipient; `strict` holds
+no always-on recipient. **Epoch 1** is pinned on each holder by a local command at setup, the operator
+comparing fingerprints on the holder's own screen (trust on first use, by a person, per holder). Every
+later epoch (enroll, revoke, rotate, tier change, recovery) is drafted by the host, shown by the signing
+tool with each **new** fingerprint highlighted, and signed with Touch ID; holders accept it only with a
+valid signature by a signer of the previous epoch. A holder the host registers is inert until a signed
+epoch names it.
+
+**Every blob is checked against the set** of the epoch it names (`sealed_blob.epoch`), structurally by any
+holder: the number of stanzas equals the number of recipients; the count of `X25519` and `p256tag`
+stanzas matches; each `p256tag` tag matches a pinned Secure Enclave recipient (computable from the public
+key, 4.2); the checking holder's own stanza unwraps. X25519 stanzas of others are anonymous: the recovery
+stanzas are **counted** at every `sealed-verify`, and proven by the recovery drill (5.8). An extra or
+missing stanza is an alarm and the blob stays unverified. Because every party that encrypts off the host
+uses its own pinned set, a recipient swapped by the host can only enter blobs the host sealed itself.
+
+## 5. Key holders, tiers, operations and release
 
 ### 5.1 Tiers per scope
 
-| Tier | Recipients of every blob | Who can release |
+| Tier | Recipients of every blob | Release |
 |---|---|---|
-| `standard` | always-on holder(s) + interactive holder(s) + recovery | the always-on holder automatically under its policy; an interactive holder when asked |
-| `strict` | interactive holder(s) + recovery | only an interactive holder, Touch ID per release |
+| `standard` | always-on holder(s) + interactive holder(s) + recovery | the always-on holder automatically **inside a signed operation**; an interactive holder with Touch ID |
+| `strict` | interactive holder(s) + recovery | only an interactive holder, Touch ID per release, also inside an operation |
 
-The tier is a property of the recipient set, so it is enforced by cryptography, not by policy. Per scope
-in `groundnote.json`, with a per-kind floor (documents default `strict`, O5). "Always-on only" later is a
-holder set without interactive holders, chosen from the measurements of section 7.3. Changing a tier
-means re-sealing (5.6).
+The tier is a property of the signed recipient set, so it is enforced by cryptography, not by policy. The
+per-kind floor puts documents at `strict` by default (O5). "Always-on only" later is a set without
+interactive recipients; signers are still needed for operations (O16), and the measurements of 7.3 inform
+that choice. `groundnote.json` names the tier and the detection level per scope; doctor fails
+`sealed-recipients` when the config and the current signed set disagree.
 
 ```jsonc
 "sealed": {
   "max_document_bytes": 20971520,
   "kinds": {
-    "tax-id":            { "form": "value",    "detector": "tax-id-de" },
-    "pension-insurance-no": { "form": "value", "detector": "pension-no-de" },
-    "id-card-no":        { "form": "value",    "detector": "id-card-no-de", "valid_until": true },
-    "date-of-birth":     { "form": "value",    "detector": "dob" },
-    "id-card-scan":      { "form": "document", "detector": "mrz", "min_tier": "strict", "valid_until": true }
+    "tax-id":               { "form": "value",    "detector": "tax-id-de" },
+    "pension-insurance-no": { "form": "value",    "detector": "pension-no-de" },
+    "id-card-no":           { "form": "value",    "detector": "id-card-no-de", "valid_until": true },
+    "date-of-birth":        { "form": "value",    "detector": "dob" },
+    "id-card-scan":         { "form": "document", "detector": "mrz", "min_tier": "strict", "valid_until": true }
   },
-  "purposes": ["tax-filing", "payroll", "social-insurance", "identity-check", "authority-request", "contract"],
-  "release": { "auto_wait_s": 20, "interactive_ttl_s": 900, "delivery_ttl_s": 300 },
-  "scopes": {
-    "acme": { "tier": "standard", "holders": ["kh-home", "kh-laptop"], "recovery": ["kh-paper-1"], "detection": "partial" }
-  }
+  "purposes": ["tax-filing", "payroll", "social-insurance", "identity-check", "authority-request", "contract", "restore"],
+  "release": { "auto_wait_s": 20, "interactive_ttl_s": 900, "delivery_ttl_s": 120, "operation_max_days": 30 },
+  "scrub_pending_max_days": 14,
+  "scopes": { "acme": { "tier": "standard", "detection": "partial" } }
 }
 ```
 
-Like the approval mode (`docs/approval-modes.md` §1 M2), tiers, holder sets and detection levels are set
-only in `groundnote.json`; no MCP tool, route or form changes them.
+Like the approval mode (`docs/approval-modes.md` §1 M2), tiers and detection levels are set only in
+`groundnote.json`; no MCP tool, route or form changes them. Caps, sink endpoints, the pre-release check and
+the notifier live **on the holder**, out of the host's reach.
 
-### 5.2 Holders are registered, not configured with keys
+### 5.2 Enrollment
 
-Holder ids in the config name rows of `key_holder` in `ops.sqlite`, registered through the ops socket like
-scope keys (`docs/redaction.md` §9: CLI writes, service registers): `groundnote keyholder enroll --id
-kh-home --kind always-on` prints a challenge; the holder answers with its recipient and an auth public key,
-signs the challenge and decrypts a test blob encrypted to the new recipient (proof of possession). Only
-public material reaches the host.
+`groundnote keyholder enroll --id kh-home --kind always-on` prints a challenge; the holder answers with its
+recipient and an auth public key, signs the challenge and decrypts a test blob encrypted to the new
+recipient (proof of possession). The service records it in `key_holder` (`ops.sqlite`, through the ops
+socket like scope keys, `docs/redaction.md` §9) and drafts the next epoch; nothing is encrypted to it until
+a signer signs that epoch (4.6).
 
 ### 5.3 Design input: an existing unlock agent
 
@@ -250,88 +314,141 @@ of a Groundnote host after a reboot. What it teaches, generically:
    unclear answer means "do not send, report", a finding means "stop".
 4. **Its threat analysis found the decisive weakness:** a clone of the host that answers with the host's
    own pinned key receives the secret at the first poll; pinning and address restrictions do not help,
-   notifications only detect. Hence `strict` here: the automatic holder must be unable to decrypt what
-   matters most.
+   notifications only detect. Hence `strict`, and hence releases only inside operations a person signed.
 5. **A headless session cannot reach the login keychain**, so an unattended holder keeps its key in a file
    or in a Secure Enclave key without user presence (spike S3).
 6. **Notification by state change** to a service the operator sees on the road, one "event" per send.
 
 Sealed entries differ in one point: the unlock agent sends a key to the host; a key holder here **never**
-sends a key. It decrypts locally and returns only the plaintext of one entry version.
+sends a key. It decrypts locally and delivers only the plaintext of one entry version, preferably not to
+the host at all (5.5).
 
-### 5.4 Release protocol
+### 5.4 Operations
+
+No grant, agent or service holds standing access. A release happens only inside an **operation**: a
+statement a person signed (4.3), naming exactly what may be released, to whom, where to, how often and
+until when.
+
+```ts
+const SealedOperation = z.object({
+  v: z.literal(1),
+  op: z.string().regex(/^op-[a-z0-9]{12}$/),
+  scope: ScopeName,
+  purpose: z.object({ code: PurposeCode, note: z.string().max(200) }), // note scanned (findSecrets + sealed detectors)
+  refs: z.array(SealedRef).min(1).max(50),                    // explicit, no wildcard, versions allowed
+  requesters: z.array(GrantId).min(1).max(5),                 // grants that may ask
+  sinks: z.array(z.union([z.literal("display"), z.literal("caller"), z.string().regex(/^endpoint:[a-z][a-z0-9-]{1,39}$/)])).min(1),
+  max_releases: z.number().int().min(1).max(50),
+  not_after: IsoInstant,                                      // ≤ operation_max_days
+  created_at: IsoInstant,
+}).strict();
+// + detached SSH signature (namespace groundnote-sealed-op) by a signer of the scope's current set
+```
+
+**Opening one.** An agent or a person drafts it (`sealed_operation_propose`, approval page, or `groundnote
+sealed op new`); the draft has no effect. A person signs it with `groundnote sealed op sign <op>` on the
+machine with the signer key: the tool fetches the draft, renders scope, purpose, every ref with kind and
+subject, requesters, sinks, count and expiry **from the bytes it signs**, and asks for Touch ID. The
+signature goes back to the host and to the holders with the next request. Closing an operation early is a
+signed `revoke` of the op id.
+
+This keeps the always-on holder automatic and usable on the road: one signature opens a payroll run with
+twelve refs for a week, after which the always-on holder releases each of them without further action,
+within the operation's limits and its own caps.
+
+### 5.5 Sinks
+
+| Sink | Where the plaintext goes | Passes the host | Passes the model |
+|---|---|---|---|
+| `endpoint:<id>` (preferred for automation) | the holder posts it to an HTTPS endpoint from **its own** pinned allowlist (for example a payroll or tax tool's import, a local form filler) | no | no |
+| `display` (preferred for people) | the interactive holder shows it, or copies it to the clipboard and clears it after 60 s | no | no |
+| `caller` (only where the operation lists it) | back through the host to the requesting grant, once | in memory, ≤ `delivery_ttl_s` | yes, marked `do-not-store` |
+| `restore` (purpose `restore` only) | to the host, which writes a corrected source version (false positive, 11.3) | yes | no |
+
+The caller always learns the outcome (`{delivered: true, sink, release_id}`); only `caller` carries the
+value. Operations drafted by an agent default to `endpoint`/`display`; adding `caller` is visible to the
+signing person (O15).
+
+### 5.6 Release protocol
 
 ```
-caller ──POST release {purpose, operation}──▶ host: checks, request row, wait ≤ auto_wait_s
-holder ──GET /keyholder/v1/requests (long poll, signed)──▶ host: request + blob
-holder: policy → pre-release check → journal append → decrypt → envelope check
-holder ──POST /keyholder/v1/requests/<rid> {outcome, plaintext?} (signed)──▶ host: outcome row
-host ──value once──▶ caller (or caller fetches once within delivery_ttl_s)
+caller ──POST release {operation, sink, version?}──▶ host: checks, request row, wait ≤ auto_wait_s
+holder ──GET /keyholder/v1/requests (long poll, signed)──▶ host: request + signed operation + blob
+holder: replay check → operation check → caps → pre-release check → blob check → journal → decrypt → envelope check
+holder ──▶ sink (endpoint / display)   or   holder ──POST outcome {+ plaintext if caller} (signed)──▶ host
 ```
 
-1. **Host checks** (in this order, first failure answers): grant has `sealed-release` on the scope; entry exists in
-   the scope (`sealed-unknown` otherwise, also for other scopes); not locked or deleted; `purpose.code` in
-   `sealed.purposes`; `purpose.note` (≤ 200 chars) and `operation.id` pass `findSecrets` and every sealed
-   detector (`purpose-sensitive`); host-side caps per grant (default 20 releases a day, 5 per operation).
-   Then a `sealed_release` row and, for `standard`, a wait of up to `auto_wait_s`.
+1. **Host checks** (first failure answers): grant has `sealed-release` on the scope; entry exists in the
+   scope (`sealed-unknown` otherwise, also for other scopes); status `active` (`pending` only to `display`
+   for confirmation, 10); not locked or deleted; operation signed by a signer of the current set, not
+   expired, not revoked, not exhausted; ref in `refs`; grant in `requesters`; sink in `sinks`; host caps
+   per grant. Then a `sealed_release` row.
 2. **The holder** connects outbound (O3: HTTPS long poll on a separate listener bound to a private
-   interface, requests and answers signed with the holder's auth key, host pinned). It receives release id,
-   scope, ref, kind, subject, version, purpose, operation, requester (grant id; person e-mail or service
-   name), tier and the blob.
-3. **Always-on policy**: the tier is `standard`; no stop is set; the operator's optional
-   `pre_release_check` command exits 0 (5.3 item 3); caps per entry (3 a day), per operation (10), per
-   scope (50) and per day overall; then a hash-chained **journal line on the holder** (release id, ref,
-   version, purpose, operation, requester, time in UTC) **before** decrypting; then decrypt, envelope
-   check (4.4), answer. Any refusal names a reason code, never more.
-4. **Interactive holder**: the companion shows a notification; the Touch ID prompt text names scope, kind,
-   subject label, purpose and requester (spike S5: the text is part of the system prompt). Denial and
-   timeout are outcomes too.
-5. **Host**: writes the outcome row (holder id, signature, decided_at, reason), keeps the plaintext in
-   memory for the waiting caller or until one fetch or `delivery_ttl_s`, whichever is first, then drops it.
-   Never on disk, never in a log, never in a cache. A second fetch is `410 release-consumed`.
+   interface, messages signed with the holder's auth key, host pinned). It receives release id, ref with
+   version, sink, the **signed operation verbatim**, the requester **as asserted by the host**, the blob and
+   its epoch.
+3. **Holder checks, all of them on its own state**: the release id is not yet in its journal (a replay is
+   refused); the operation's signature against the pinned signers; ref, sink and expiry against the signed
+   operation; its **own** count of releases for this operation below `max_releases`; caps per entry,
+   scope and day; tier (`standard` only for the always-on holder); the optional `pre_release_check`; the
+   blob's stanzas against the pinned set (4.6). Then a hash-chained journal line (release id, op, ref,
+   version, sink, requester, blob hash, time in UTC) **before** decrypting; then decrypt, envelope check
+   (4.5), delivery to the sink.
+4. **Interactive holder**: the companion's Touch ID prompt text is rendered **from the signed operation**
+   (scope, purpose, the ref's kind and subject, sink) plus "requested by `<grant>` (stated by the host)";
+   denial and timeout are outcomes too. Whether the system prompt shows the whole text is spike S5.
+5. **Answer**: signed by the holder over release id, op, ref with version, blob hash, outcome, sink and
+   decision time. The host writes the outcome row; for `caller` it keeps the plaintext in memory for the
+   waiting caller or one fetch within `delivery_ttl_s`, then drops it. Never on disk, never in a log, never
+   in a cache; a second fetch is `410 release-consumed`.
 
-A release is **single-use and per operation**: no grant holds standing access, no session caches a value,
-and "the same operation again" is a new, counted release (O8).
+### 5.7 Notifications and caps
 
-### 5.5 Notifications
+The holder sends an **event** to the operator's notifier (a webhook such as a dead-man service, as the
+backup uses `backup.deadman_url`) for: the **first release of each entry to each requester**, every release
+of a `strict` entry, every denial by cap or check, every stop, every signed operation and recipient set it
+accepts, every re-seal run, and every reconcile mismatch (7.2). Everything else goes into a daily digest.
 
-The holder sends an event per release of a `strict` entry, per denial by cap or check, per stop, and per
-reconcile mismatch (7.2) to the operator's notifier (a webhook such as a dead-man service, as the backup
-uses `backup.deadman_url`); automatic releases go into a daily digest unless the operator wants each one
-(O10).
+Caps start conservative (per entry 3 a day, per scope 20 a day, per operation its `max_releases`). After
+four weeks `groundnote sealed stats --suggest-caps` proposes caps from the observed weekly 95th percentile
+times two; the operator sets them on the holder. The host cannot raise a holder cap.
 
-### 5.6 Loss, rotation, recovery
+### 5.8 Loss, rotation, recovery
 
 | Event | Effect | Steps |
 |---|---|---|
-| Always-on holder lost or replaced | `standard` releases wait for an interactive holder | `keyholder revoke kh-home`; enroll the new one; **re-seal** every `standard` entry through the interactive holder (one Touch ID per batch if spike S5 allows, otherwise per entry) |
-| Interactive holder lost | `strict` entries only through recovery | revoke; **recovery ceremony**: on an offline machine `groundnote sealed recover --in <ciphertext export> --identity <paper key>` decrypts and re-seals to the new interactive recipient; upload |
-| Recovery key lost or exposed | none at once | new recovery key, re-seal all through the holders, destroy the old paper |
-| A holder compromised (not just lost) | its recipient opens every blob it is in | as "lost", then a person shreds the superseded blobs (section 10); backups keep them until `backup.retention_days`, or shorter by rotating and discarding the scope backup key (`docs/backup.md` "Rotate and discard") |
-| All holders and the recovery key lost | entries cannot be opened | by design; metadata remains, delete them |
+| Always-on holder lost or replaced | `standard` releases wait for an interactive holder | enroll the new one, sign the next epoch without the old one; the interactive holder re-seals every `standard` entry (one Touch ID per batch if spike S5 allows, otherwise per entry) |
+| Interactive holder lost | `strict` entries only through recovery; the laptop's signer key is gone | the **recovery signer** signs the next epoch (old interactive recipient and signer out, new ones in); **recovery ceremony** on an offline machine: `groundnote sealed recover --in <ciphertext> --identity <paper key>` decrypts and re-seals to the new pinned set |
+| Recovery key lost or exposed | none at once | new recovery identity and signer, signed epoch, re-seal all, destroy the old paper |
+| A holder compromised (not just lost) | its recipient opens every blob it is in | as "lost", then a person shreds the superseded blobs (10); backups keep them until `backup.retention_days`, or shorter by rotating and discarding the scope backup key (`docs/backup.md` "Rotate and discard") |
+| All holders, signers and the recovery key lost | entries cannot be opened | by design; metadata remains, delete them |
 
-**Re-seal** = the holder decrypts, checks the envelope, encrypts the same envelope with a **new file key** to
-the new recipient set and uploads; the host stores it as a new blob generation of the same version. The
-plaintext never passes the host during re-seal. Routine rotation of a holder key is enroll, re-seal,
-revoke, shred.
+**Re-seal** = a holder decrypts, checks the envelope, encrypts the same envelope with a **new file key** to
+the set **it has pinned** and uploads; the host stores it as a new blob generation. **Re-seal runs only
+when a holder pins a newly signed epoch** that changes the recipients of a scope; a request from the host
+alone starts nothing. Each run is journaled per blob on the holder, recorded as a `sealed_reseal_run` on
+the host and reported as one event with its counts. The plaintext never passes the host.
 
-**Recovery key.** Generated with `age-keygen` on an offline machine, printed (text and QR), two copies in
-separate physical places; only the recipient is registered. Optional: split the identity string with an
-established Shamir tool (for example 2 of 3); Groundnote does not implement Shamir. **Recovery drill**: a
-canary entry (kind `canary`) per scope, decrypted offline with the paper key at least yearly; the operator
-records `sealed.recovery_attested_at`, and `doctor` fails `sealed-recovery` after 365 days, like
-`at_rest.attested_at` (`docs/security/data-at-rest.md`).
+**Recovery key.** Generated with `age-keygen` on an offline machine together with the recovery signer
+(`ssh-keygen -t ed25519`), both printed (text and QR), two copies in separate physical places; only the
+public parts are registered. Optional: split them with an established Shamir tool (for example 2 of 3);
+Groundnote does not implement Shamir. **Recovery drill**: a canary entry (kind `canary`) per scope,
+decrypted offline with the paper key at least yearly, which also proves the recovery stanza that no holder
+can check (4.6); the operator records `sealed.recovery_attested_at`, and doctor fails `sealed-recovery`
+after 365 days, like `at_rest.attested_at` (`docs/security/data-at-rest.md`). The ceremony reads
+ciphertext from the live host or from a restored backup (scope backup key, `docs/backup.md`), so no
+standing recovery export is needed.
 
 ## 6. Data model
 
 ### 6.1 Where
 
 Tables in the **scope file** (O2): scope separation, `meta.scope`, the open check, the scope lock, copy
-backups, restore and the restore probe apply unchanged (`docs/architecture.md` §4.3,
-`docs/backup.md`). The alternative, a separate `sealed/<scope>.sqlite`, would need its own path through
-backup run, probe, restore and doctor. New tables are append-only by trigger (invariant 1) and are
-classified in `REDACTION_COLUMNS` (`src/db/redaction-columns.ts:89`) and in the export lists
-(`src/export/export.ts:14`, `:26`), so the existing table-counting tests force a decision for each.
+backups, restore and the restore probe apply unchanged (`docs/architecture.md` §4.3, `docs/backup.md`).
+The alternative, a separate `sealed/<scope>.sqlite`, would need its own path through backup run, probe,
+restore and doctor. New tables are append-only by trigger (invariant 1) and are classified in
+`REDACTION_COLUMNS` (`src/db/redaction-columns.ts:89`) and in the export lists (`src/export/export.ts:14`,
+`:26`), so the existing table-counting tests force a decision for each.
 
 No sealed table appears in any FTS, lexical, vector or passage index, and `DERIVED_PURGES`
 (`src/redaction/derived.ts:126`) gets no entry because there is nothing derived.
@@ -340,24 +457,28 @@ No sealed table appears in any FTS, lexical, vector or passage index, and `DERIV
 
 | Table | Columns | Plaintext metadata | Ciphertext |
 |---|---|---|---|
-| `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `subject_type`, `subject_ref`, `created_at`, `created_by` (grant), `origin` (`manual`, `client`, `chain:<candidate>`, `dms:<adapter>:<doc>`) | all | — |
-| `sealed_version` | `entry_id`, `n`, `valid_until` (date, kinds with `valid_until`), `document_date` (date), `media_type`, `size_bucket`, `created_at`, `created_by` | all | — |
-| `sealed_blob` | `entry_id`, `n`, `gen`, `recipients` (JSON list of holder ids), `tier`, `blob` (age file), `blob_sha256`, `verified_at`, `verified_by` | all but `blob` | `blob` |
-| `sealed_event` | `entry_id`, `kind` (`lock`, `unlock`, `tier-change`), `at`, `by`, `reason_code` | all | — |
-| `sealed_release` | `id`, `entry_id`, `n`, `purpose_code`, `purpose_note`, `operation_id`, `requester_grant`, `requester_label`, `tier`, `requested_at`, `expires_at` | all (note scanned, 5.4) | — |
+| `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `subject_type`, `subject_ref`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` (grant) | all | — |
+| `sealed_version` | `entry_id`, `n`, `valid_until` (date), `document_date` (date), `media_type`, `size_bucket`, `created_at`, `created_by` | all | — |
+| `sealed_blob` | `entry_id`, `n`, `gen`, `epoch`, `blob` (age file), `blob_sha256`, `structure_ok`, `verified_at`, `verified_by`, `verify_kind` (`structural`, `full`) | all but `blob` | `blob` |
+| `sealed_event` | `entry_id`, `kind` (`confirm`, `lock`, `unlock`, `dismiss`), `at`, `by`, `signature` (for `confirm`), `reason_code` | all | — |
+| `sealed_recipient_set` | `epoch`, `statement` (JSON, 4.6), `signature`, `signer_fingerprint`, `received_at` (the host's copy; authoritative on the holders) | all | — |
+| `sealed_operation` | `op`, `statement` (JSON, 5.4), `signature` (null while drafted), `drafted_by`, `signer_fingerprint`, `signed_at`, `revoked_at` | all (note scanned) | — |
+| `sealed_release` | `id`, `op`, `entry_id`, `n`, `sink`, `requester_grant`, `requested_at`, `expires_at` | all | — |
 | `sealed_release_outcome` | `release_id`, `outcome` (`released`, `denied`, `expired`), `reason_code`, `holder_id`, `holder_sig`, `decided_at`, `delivered_at` | all | — |
-| `sealed_candidate` | `id`, `location` (ref + segment + offsets), `kind`, `detector`, `checksum_ok`, `subject_ref`, `verdict` (V), `outcome`, `entry_id`, `state` (`masked`, `sealed`, `scrub-pending`, `scrubbed`, `dismissed`) | all, **no value** | — |
+| `sealed_reseal_run` | `id`, `epoch`, `holder_id`, `count`, `started_at`, `ended_at` | all | — |
+| `sealed_candidate` | `id`, `location` (ref + segment + offsets), `kind`, `detector`, `checksum_ok`, `subject_ref`, `verdict` (V), `outcome`, `entry_id`, `state` (`held`, `final`, `dismissed`, `masked`, `scrub-pending`, `scrubbed`), `state_since` | all, **no value** | — |
 
 `ops.sqlite`: `key_holder` (`id`, `kind`, `recipient`, `auth_key`, `enrolled_at`, `revoked_at`),
-`sealed_revocation` (scope, entry id, at: the deny list holders mirror), and the existing `redaction_log`
-journal for deletions (section 10).
+`sealed_revocation` (scope, entry id, at: the deny list holders mirror), `sealed_export_log` (ad hoc
+ciphertext exports, 10), and the existing `redaction_log` journal for deletions (10).
 
 `subject`:
 
 ```ts
 const Subject = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("entity"), ref: z.string().regex(/^entity\/[a-z][a-z0-9-]{1,39}-e\d{4,}$/) }), // same scope, entity type in sealed.subject_types (default person, organisation)
+  z.object({ type: z.literal("entity"), ref: z.string().regex(/^entity\/[a-z][a-z0-9-]{1,39}-e\d{4,}$/) }), // same scope, type in sealed.subject_types (default person, organisation)
   z.object({ type: z.literal("external"), system: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/), key: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/) }), // opaque id in an operator database; scanned like a purpose note
+  z.object({ type: z.literal("unresolved") }), // sealed at intake before the subject is known; entry stays pending
 ]);
 ```
 
@@ -367,38 +488,43 @@ No free-text label exists on purpose: a label is where someone would type the nu
 
 | Field | Writer |
 |---|---|
-| `sealed_entry`, `sealed_version`, `sealed_blob` gen 1 | service, `src/sealed/store.ts`, from create paths (API, MCP, chain, DMS, client upload) |
-| `sealed_blob` gen > 1, `verified_*` | service, on a signed holder upload (re-seal, `sealed-verify`) |
-| `sealed_event` | service, from the approval channel (person) only |
+| `sealed_entry`, `sealed_version`, `sealed_blob` gen 1 | service, `src/sealed/store.ts`, from create paths (intake, API, MCP, DMS, client upload) |
+| `sealed_blob` gen > 1, `structure_ok`, `verified_*` | service, on a signed holder upload (re-seal, `sealed-verify`) |
+| `sealed_event` `confirm` | service, on a signer's signature (10) |
+| `sealed_event` `lock`, `unlock`, `dismiss` | service, from the approval channel (person) only |
+| `sealed_recipient_set`, `sealed_operation.signature` | service stores what a signer signed; it cannot write a valid signature |
 | `sealed_release` | service, from a caller with `sealed-release` |
-| `sealed_release_outcome` | service, on a signed holder answer or on expiry; the holder is its author |
-| `sealed_candidate` | detector D (row), verifier V (`verdict`), policy (`outcome`, `state`) |
-| content removal (blob, scrub) | the redaction tombstone (`src/redaction/redact.ts`) with new target kinds (section 10) |
-| `key_holder`, `sealed_revocation` | service via the ops socket |
+| `sealed_release_outcome`, `sealed_reseal_run` | service, on a signed holder answer or on expiry; the holder is its author |
+| `sealed_candidate` | intake detector D (row), verifier V (`verdict`), policy (`outcome`, `state`) |
+| content removal (blob, scrub) | the redaction tombstone (`src/redaction/redact.ts`) with new target kinds (10, 11.4) |
+| `key_holder`, `sealed_revocation`, `sealed_export_log` | service via the ops socket |
 
 ## 7. Audit and measurement
 
 ### 7.1 Audit on the host
 
-Every request, its outcome, the holder, the purpose, the operation and the requester are rows (6.2); no
-value, no hash of a value. Readable by persons with `decide` on the scope on the approval page
-"Releases", and as `GET /v1/sealed/releases?scope=&from=&to=` (approval channel). Process logs carry
-release id, scope, kind, outcome, reason code (threat model "Logging"), never purpose notes.
+Every operation (draft, signature, signer, revoke), every request, its outcome, the holder, the sink and
+the requester are rows (6.2); no value, no hash of a value. Readable by persons with `decide` on the scope
+on the approval page "Releases", and as `GET /v1/sealed/releases?scope=&from=&to=` (approval channel).
+Process logs carry release id, op, scope, kind, outcome, reason code (threat model "Logging"), never
+purpose notes.
 
 ### 7.2 Audit on the holder and reconcile
 
 The holder journal (JSONL, hash-chained, `0600`, outside any synced folder) is the authoritative copy
 against A9. Weekly, `groundnote sealed reconcile` lets each holder send a signed digest (count and chain
 head per day); every `released` row on the host must have a journal line and the reverse. A mismatch is an
-alarm (5.5), not a log line.
+event (5.7), not a log line.
 
 ### 7.3 Weekly counts
 
-`groundnote sealed stats [--weeks 8] [--json]`: per scope, tier, holder and outcome, counts per ISO week,
-median time to decision, expiries (interactive holder unreachable), denials by reason, releases per
-purpose. Also on the approval page and in `doctor` as information. This is the basis for the later choice
-"always-on only" (5.1): few `strict` releases, long waits and no denials over months argue for it; any
-denial argues against.
+`groundnote sealed stats [--weeks 8] [--json]`, per ISO week and per scope, tier, holder and sink:
+operations signed and by which signer, releases per operation, releases by the always-on holder inside
+operations, per-release Touch IDs, median time to decision, expiries (interactive holder unreachable),
+denials by reason, first releases per entry and requester. Also on the approval page and in doctor as
+information. This is the basis for the later choice "always-on only" (5.1): if per-release Touch IDs are
+rare beyond the operation's own signature, waits are long and no person ever denied one, moving a scope to
+a set without interactive recipients costs little; any denial argues against it.
 
 ## 8. Reference contract `groundnote-sealed/1`
 
@@ -422,9 +548,9 @@ export const SealedRef = z.string().regex(/^groundnote:sealed\/([a-z][a-z0-9-]{1
 ```
 
 **Resolution.** `GET /v1/sealed/resolve?ref=<SealedRef>` (right `read` on the scope) answers the metadata;
-the value only through a release (section 9). An unversioned ref resolves to the current version at the
-time of the call; a pinned version stays resolvable after a change (`current: false`) until it is
-shredded.
+a value only through a release inside an operation (section 5). An unversioned ref resolves to the current
+version at the time of the call; a pinned version stays resolvable after a change (`current: false`) until
+it is shredded.
 
 **Visible without a release** (right `read`):
 
@@ -434,16 +560,20 @@ const SealedMeta = z.object({
   ref: SealedRef,                      // always with @n
   kind: SealedKind, form: z.enum(["value", "document"]),
   subject: Subject,
-  status: z.enum(["active", "locked", "deleted"]),
+  status: z.enum(["pending", "active", "locked", "deleted"]),
+  origin: z.enum(["person", "agent", "service", "client", "intake", "dms"]),
+  confirmed: z.object({ at: IsoInstant, by: z.enum(["signer", "policy"]) }).nullable(),
   version: z.number().int(), current: z.boolean(), versions: z.number().int(),
   tier: z.enum(["standard", "strict"]),
+  verified: z.enum(["none", "structural", "full"]),
   valid_until: IsoDate.nullable(), document_date: IsoDate.nullable(),
   document: z.object({ media_type: z.string(), size_bucket: z.number().int() }).nullable(),
   created_at: IsoInstant, changed_at: IsoInstant,
 }).strict();
 ```
 
-Not visible: value, content, file name, exact size, release history (separate read, 7.1).
+Not visible: value, content, file name, exact size, release history (separate read, 7.1). A consumer must
+treat `pending` as "not yet confirmed" and must not use it for an operation (10).
 
 **Errors** (body `{error, message, remedy}` as in `docs/architecture.md` §6.6):
 
@@ -456,9 +586,12 @@ Not visible: value, content, file name, exact size, release history (separate re
 | `version-shredded` | 410 | that version's blobs were removed |
 | `sealed-deleted` | 410 | deleted; metadata frame only |
 | `sealed-locked` | 423 | locked by a person; no release |
-| `purpose-missing`, `purpose-unknown`, `purpose-sensitive`, `operation-missing` | 422 | release request incomplete or carrying a sensitive value |
+| `sealed-pending` | 409 | not confirmed yet; only `display` for confirmation |
+| `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted` | 403 | no signed, open operation covers the call |
+| `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation` | 403 | the operation does not name it |
+| `purpose-sensitive` | 422 | an operation draft's note carries a secret or a sealed kind |
 | `release-pending` | 202 | waiting for a holder; poll the release |
-| `release-denied` | 403 | a holder refused; `reason`: `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch` |
+| `release-denied` | 403 | a holder refused; `reason`: `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `blob-mismatch`, `replay`, `operation` |
 | `release-expired`, `release-consumed` | 410 | too late, or already delivered once |
 | `holder-unavailable` | 503 | no holder of the needed tier connected within the wait |
 | `rate-limited` | 429 | host-side cap per grant |
@@ -469,41 +602,56 @@ alongside.
 
 ## 9. HTTP API and MCP
 
-New rights: `sealed-write` (create, new version) on `mcp`, `api` and `approval`; `sealed-release` (request a release) on
-`mcp` and `api`. Lock, unlock, tier change, shred and delete only on the **approval channel** by a person
-(`decide` for lock/unlock, `redact` for shred and delete). A service grant may hold `sealed-release` (a profile
-database backend, for instance), but every release still needs purpose, operation and a holder.
+New rights: `sealed-write` (create, new version) on `mcp`, `api` and `approval`; `sealed-release` (draft
+operations, request releases inside them) on `mcp` and `api`. Signing operations and recipient sets needs
+a signer key, not a right. Lock, unlock, dismiss, shred and delete only on the **approval channel** by a
+person (`decide` for lock/unlock/dismiss, `redact` for shred and delete). A service grant (a profile
+database backend, for instance) may hold `sealed-release` and still needs a signed operation per use.
 
 | Route | Channel, right | Does |
 |---|---|---|
-| `POST /v1/sealed` | api, `sealed-write` | create `{scope, kind, subject, value}` or multipart document, or `{…, blob}` sealed by the client; 201 with `SealedMeta` |
-| `POST /v1/sealed/:scope/:sid/versions` | api, `sealed-write` | new content version |
+| `POST /v1/sealed` | api, `sealed-write` | create `{scope, kind, subject, value}` or multipart document, or `{…, blob, epoch}` sealed by the client; 201 with `SealedMeta` (`pending` unless the caller is a person) |
+| `POST /v1/sealed/:scope/:sid/versions` | api, `sealed-write` | new content version (again `pending` unless a person) |
 | `GET /v1/sealed?scope=&subject=&kind=` | api, `read` | list metadata, 50 per page |
 | `GET /v1/sealed/resolve?ref=` | api, `read` | metadata of one ref |
-| `POST /v1/sealed/:scope/:sid/releases` | api, `sealed-release` | `{purpose: {code, note?}, operation: {id, kind?}, version?}` → 200 with the value, or 202 `release-pending` with `release_id` |
-| `GET /v1/sealed/releases/:rid?wait=30` | api, `sealed-release`, same grant | status, or the value once |
-| `POST /approval/sealed/:scope/:sid/{lock,unlock,tier}` | approval, person | events |
-| `POST /v1/redactions` (existing) | approval, `redact` | delete and shred (section 10) |
-| `/keyholder/v1/*` | key-holder channel, holder signature | requests, outcomes, re-seal uploads, `sealed-verify`, revocation list |
+| `POST /v1/sealed/operations` | api, `sealed-release` | draft an operation; 201 with `op` and the text the signer will see |
+| `GET /v1/sealed/operations/:op` | api, `read` | draft or signed operation, remaining releases |
+| `POST /v1/sealed/:scope/:sid/releases` | api, `sealed-release` | `{operation, sink, version?}` → 200 `{delivered, sink}` (with the value only for `caller`), or 202 `release-pending` |
+| `GET /v1/sealed/releases/:rid?wait=30` | api, `sealed-release`, same grant | status, or the `caller` value once |
+| `POST /approval/sealed/:scope/:sid/{lock,unlock,dismiss}` | approval, person | events |
+| `POST /v1/redactions` (existing) | approval, `redact` | delete and shred (10) |
+| `/keyholder/v1/*` | key-holder channel, holder signature | requests, outcomes, re-seal uploads, `sealed-verify`, revocation list, operation and set signatures |
 
-MCP tools (scope named in every call, `docs/agents.md` §1): `sealed_list`, `sealed_resolve`, `sealed_create`
-(right `sealed-write`), `sealed_release` (right `sealed-release`; returns the value or `release-pending` with `release_id`),
-`sealed_release_status`. A released value comes in its own block `{kind: "sealed-value", ref, handling:
-"do-not-store", value}`; a document as an embedded resource with its media type, up to a size cap that
-spike S7 sets (MCP client support for blobs to check). The tool descriptions say: name the operation, use
-the value for that operation only, never write it into a proposal, a mail draft or another memory. There is
-no tool to lock, delete or change a tier.
+MCP tools (scope named in every call, `docs/agents.md` §1): `sealed_list`, `sealed_resolve`,
+`sealed_create` (right `sealed-write`), `sealed_operation_propose`, `sealed_release` (right
+`sealed-release`; needs `operation`; answers `{delivered, sink}`, the value only for `caller`, or
+`release-pending`), `sealed_release_status`. A `caller` value comes in its own block `{kind:
+"sealed-value", ref, handling: "do-not-store", value}`; a document as an embedded resource with its media
+type, up to a size cap that spike S7 sets (MCP client support for blobs to check). The tool descriptions
+say: prefer an `endpoint` or `display` sink, use a value only for its operation, never write it into a
+proposal, a mail draft or another memory. No tool signs, locks, deletes or changes a tier.
 
-## 10. Maintenance: create, change, lock, delete, versions
+## 10. Maintenance: create, change, confirm, lock, delete, versions
 
-- **Create**: section 4.3; the always-on holder runs `sealed-verify` on the new blob within minutes
-  (`verified_at`); an unverified blob older than an hour is a `doctor` warning.
-- **Change**: a new content version (new file key); old versions stay releasable when pinned.
-- **Lock / unlock**: a person on the approval page; a locked entry answers `423` to every release; the
-  lock list is mirrored to holders as defence in depth.
+- **Create**: section 4.4. The always-on holder runs `sealed-verify` on every new `standard` blob within
+  minutes: structural check (4.6) plus full decrypt and envelope check (`verify_kind: full`). `strict`
+  blobs it can only check structurally; the interactive holder runs a **batch full verify** of all
+  `strict` blobs with `verify_kind: structural` when it comes online, one Touch ID per batch if spike S5
+  allows. A blob without full verification older than 24 hours is a doctor warning, older than 7 days a
+  failure; nothing outside Groundnote (DMS original, 13) is scrubbed before a full verification.
+- **Confirm**: an entry created by an agent or a service (`sealed-write` on `mcp`/`api` without a person)
+  or sealed at intake without agreement (11.3) stays **`pending`**: it is shown as unconfirmed, it is not
+  releasable for an operation, and a person confirms it by viewing it in the sink `display` and signing a
+  `confirm` (the signature is stored in `sealed_event`). Entries created by a person are `active` at once;
+  intake entries under the agreement rule are `active` with `confirmed.by: "policy"`, marked like
+  auto-adopted rules.
+- **Change**: a new content version (new file key), with the same confirmation rule; old versions stay
+  releasable when an operation pins them.
+- **Lock / unlock**: a person on the approval page; a locked entry answers `423` to every release; the lock
+  list is mirrored to holders as defence in depth.
 - **Shred a version or a blob generation**: a redaction tombstone with new target kinds
-  `sealed/<scope>/<sid>@<n>` and `sealed-blob/<scope>/<sid>@<n>#<gen>`; `blob` gets its redacted value (NULL),
-  frame columns stay (`docs/redaction.md` §3.6 extends the registry for this).
+  `sealed/<scope>/<sid>@<n>` and `sealed-blob/<scope>/<sid>@<n>#<gen>`; `blob` gets its redacted value
+  (NULL), frame columns stay (`docs/redaction.md` §3.6 extends the registry for this).
 - **Delete** (final): a tombstone on `sealed/<scope>/<sid>` with the new category `sealed-delete`: every
   blob of every version is removed in the same statement, `secure_delete` and `VACUUM` as for every
   redaction (`docs/redaction.md` §0 decision 4). Then:
@@ -512,69 +660,106 @@ no tool to lock, delete or change a tier.
   2. the id goes on `sealed_revocation`; holders refuse it forever, also against a host restored from an
      older state;
   3. older backup copies still hold the blob until `backup.retention_days`
-     (`docs/backup.md` §"Rotate and discard"); the approval page names that date as for any erasure, and
+     (`docs/backup.md` "Rotate and discard"); the approval page names that date as for any erasure, and
      "rotate and discard" of the scope backup key cuts it short. Litestream replicas follow the existing
-     reseed rule (`docs/backup.md` "Reseed after a redaction").
-  "Final" therefore means: unreleasable at once, physically gone from live data at once, gone from backups
-  after their retention.
+     reseed rule (`docs/backup.md` "Reseed after a redaction");
+  4. the **paper recovery key bypasses holder deny lists**, so deletion is final against it only when no
+     copy of the blob remains: live data at once, backups after their retention, and every ad hoc
+     ciphertext export listed in `sealed_export_log`, which the deletion page names with the request to
+     destroy it.
+- **Export**: the default export carries the sealed tables **without** the `blob` column (metadata only),
+  and masked text (12). Ciphertext leaves the host only through `groundnote sealed recovery-export`, an ad
+  hoc command for the recovery ceremony that writes one file encrypted to the scope backup key, records it
+  in `sealed_export_log` with a destroy-by date of `backup.retention_days`, and is not part of
+  `backup nightly`.
 
-## 11. Detection and sealing chain
+## 11. Detection and sealing
 
-### 11.1 Agents
+### 11.1 Sealed at intake, before the first write
+
+Detectors run at the **one** place where source text is written: every path that writes
+`source_segment`, `source_attachment` text (including OCR text taken over from a DMS), source versions and
+passages goes through `src/sealed/intake.ts` (an architecture test lists the writers). A detector hit in a
+scope with detection `autonomous` or `partial`:
+
+1. creates a sealed entry with the value (host-side sealing to the current signed set, 4.4), subject
+   `unresolved` until V or a person resolves it;
+2. **replaces the span in the text that is stored** by `⟦sealed:groundnote:sealed/<scope>/<sid>⟧`; the
+   original exists only in the blob;
+3. writes a `sealed_candidate` row (no value) for V.
+
+So the scope file, its WAL, every backup copy, every export, every index, the extractor and JEV never
+receive the value of anything that arrives after the feature is on. What remains on the host is the
+incoming request in memory while intake runs (A9). A scope with detection `off` stores as today; the
+detectors on search queries (12) still run.
+
+### 11.2 Agents
 
 | Step | Agent | Sees | Writes |
 |---|---|---|---|
-| D detect | deterministic detectors per kind: checksum-validated numbers (tax ID, pension insurance number, ID card number; algorithms to be checked against the official specifications in PR 8), dates next to `pd-kw` keywords (existing, `docs/approval-modes.md` §5.3), MRZ lines in OCR text, the DMS's document type | the text at intake, before extraction | `sealed_candidate` with location, kind, detector, `checksum_ok`; the span is **masked at once** |
-| V cross-check | an independent judge: another method than D (a model or a rule set), with no access to D's reasoning | the window around the candidate **with the value replaced by a placeholder** (`⟦tax-id candidate⟧`) and the entity candidates of `entity_resolve`; never the value, so a model may run at an external provider | `verdict`: kind plausible yes/no, subject entity or `unresolved` |
-| Policy | code, no model (as `docs/approval-modes.md` M1) | D, V, the scope level | `outcome` |
+| D detect | deterministic detectors per kind at intake: checksum-validated numbers (tax ID, pension insurance number, ID card number; algorithms to be checked against the official specifications in PR 8), dates next to `pd-kw` keywords (existing, `docs/approval-modes.md` §5.3), MRZ lines in OCR text, the DMS's document type | the incoming text | sealed entry, replaced span, `sealed_candidate` |
+| V cross-check | an independent judge: another method than D (a model or a rule set), with no access to D's reasoning | the stored text, which already carries the placeholder, and the entity candidates of `entity_resolve`; never the value, so a model may run at an external provider | `verdict`: kind plausible yes/no, subject entity or `unresolved` |
+| Policy | code, no model (as `docs/approval-modes.md` M1) | D, V, the scope level | `outcome`, `state`, entry status |
 
 Document images never go to a model: documents are detected by DMS metadata and MRZ text only.
 
-### 11.2 Levels per scope (`sealed.scopes.<s>.detection`)
+### 11.3 Levels per scope (`sealed.scopes.<s>.detection`)
 
-| Level | D hit | D and V agree, checksum ok, subject exact or alias | anything else |
-|---|---|---|---|
-| `autonomous` | masked | sealed and **scrubbed** without a person | sealed, scrub waits for a person |
-| `partial` (recommended default) | masked | sealed; scrub waits for a person | sealed, scrub waits for a person |
-| `off` | nothing | nothing | nothing |
+**Agreement rule**: D hit with a valid checksum, V agrees on the kind, the subject resolves exactly or by
+alias, form `value`.
 
-Always a person, in every level (like mandatory exceptions, `docs/approval-modes.md` §5.4, not
-configurable): V disagrees, subject unresolved or ambiguous, form `document`, the first retroactive pass of
-a scope, and any candidate in a rule a person confirmed. Seal before scrub, always: no scrub without a
-`verified_at` blob.
+| Level | At intake | Agreement rule holds | Otherwise | Originals outside Groundnote (DMS, mailbox) |
+|---|---|---|---|---|
+| `autonomous` | replaced and sealed | entry `active` (`policy`), candidate `final` | entry `pending`, candidate `held` for a person | scrubbed by the adapter after full verification, documents excepted |
+| `partial` (recommended default) | replaced and sealed | entry `active` (`policy`), candidate `held` until a person approves | entry `pending`, candidate `held` | scrubbed only after a person approves |
+| `off` | stored as today | — | — | — |
 
-**Mask** means: every path that lets text leave renders the span as `⟦sealed: groundnote:sealed/<scope>/<sid>⟧`
-or `⟦sealed candidate: <kind>⟧`: extraction context packs, quote support, stage c, MCP and API answers,
-the approval pages, the Markdown export. One function (`src/sealed/mask.ts`) and one registry of read paths
-with an architecture test, analogous to `docs/redaction.md` §5.6 and §6.
+A `held` candidate is **restorable**: a person who judges it a false positive dismisses it; the value
+comes back through a release into the sink `restore` (purpose `restore`, signed), the host writes a new
+source version with the original text, and the sealed entry is deleted. Approving makes it `final`. Always
+a person, in every level (like mandatory exceptions, `docs/approval-modes.md` §5.4, not configurable): V
+disagrees, subject unresolved or ambiguous, form `document`, the first retroactive pass of a scope, any
+candidate in a rule a person confirmed. This reads the requirement "partial: scrub the original only after
+approval" as: Groundnote's own copy is never stored plain, and the approval decides finality and the
+originals outside (O14).
 
-**Scrub** means: the stored source text and rule versions lose the value physically. The redaction model
-removes whole targets only, all versions (`docs/redaction.md` §1). Scrubbing a span needs either a
-**version-level** tombstone plus a new source version with the placeholder (the quote re-check then sends
-rules that quoted the value back to review, `docs/architecture.md` invariant 3), or a span-level exemption.
-For `autonomous` it also needs a **machine** path to that tombstone, which redaction decision 3 forbids
-today. Both are O1.
+### 11.4 Retroactive pass, mask and scrub
 
-### 11.3 Retroactive pass
+Data stored **before** the feature (or before a scope leaves `off`) still holds values in plaintext:
+`source_segment`, `source_attachment` (also OCR text from a DMS), source versions, rule versions,
+passages, `search_log`, older backups and exports.
 
-`groundnote sealed sweep --scope <s> --dry-run` counts candidates per kind and location (sources,
-attachments with OCR text, segments, rule versions, passages) without writing; the real run writes
-candidates and masks; the first pass of a scope always ends at "scrub waits for a person" (batch on the
-approval page). The DMS sweep runs through the adapter (section 13) in the same way.
+- `groundnote sealed sweep --scope <s> --dry-run` counts candidates per kind and location without writing;
+  the real run seals each value, writes candidates in state `masked`, and from then on every path that lets
+  text leave renders the span as the placeholder: extraction packs, quote support, stage c, MCP and API
+  answers, approval pages and **`history.jsonl` of the export** (its writer, `src/export/export.ts:144-156`,
+  gets the mask; one function `src/sealed/mask.ts`, one registry of read paths with an architecture test,
+  as `docs/redaction.md` §5.6 and §6).
+- **Scrub** removes the value physically. The redaction model removes whole targets only, all versions
+  (`docs/redaction.md` §1); scrubbing a span needs a **version-level** tombstone plus a new source or rule
+  version with the placeholder (the quote re-check then sends rules that quoted the value back to review,
+  `docs/architecture.md` invariant 3). The first pass always waits for a person (batch on the approval
+  page); later passes in `autonomous` need a machine path to that tombstone, which redaction decision 3
+  forbids today (O1).
+- **Masking is a bridge, not a state to live in**: doctor fails `sealed-scrub-pending` when a candidate
+  stays `masked` or `scrub-pending` longer than `sealed.scrub_pending_max_days` (default 14). After a scrub,
+  older backups keep the value until `backup.retention_days`; the approval page names that date.
 
 ## 12. Interaction with existing paths
 
 | Path | Rule | Where |
 |---|---|---|
+| Intake | detectors before the first write; spans replaced (11.1) | `src/sealed/intake.ts` (new), every writer of `source_segment`, `source_attachment` (`src/db/migrations/scope/0001-init.ts:44`, `:52`), source versions, passages |
 | Secret scan | unchanged; additionally each sealed detector runs at proposal intake: a hit is `422 sealed-value-detected`, nothing stored, a content-free finding row (pattern of `secret_finding`) | `src/decision/policy/intake.ts`, `secrets.ts` |
-| Extraction | detectors run at source intake before a job is queued; packs carry masks only; a job for a source with unresolved candidates waits for D/V | `src/extraction/jobs.ts`, `pack.ts` |
-| Search stages a, b | sealed tables are never indexed; masked spans are replaced before indexing, so a value is not findable by its digits | `src/search/lexical/`, `semantic/` |
-| JEV (stage c, quote support) | masked text only; candidates withheld like secrets (D406) | `src/search/search.ts:438-456`, `src/extraction/support.ts` |
-| Prompts (MCP prompts, instructions) | never contain values; tool descriptions carry the handling rule | `src/mcp/prompts.ts`, `instructions.ts` |
-| Export | metadata and ciphertext of sealed tables, masks in text, release audit; never a plaintext value; `manifest.format` becomes `groundnote-export/3` (breaking for export consumers, O6) | `src/export/export.ts` |
+| **Search query** | the sealed detectors and `findSecrets` run on the query text, its terms and variants **before** stages b and c and before `search_log`: a hit replaces the span by `⟦<kind>⟧` in everything that follows (JEV request body, `search_log.terms`, `variants`, the input hash over the masked form) and the answer carries `query_masked: true`; a value cannot be searched for (there is no hash to match) | `src/search/rerank/stage-c.ts:223-235`, `src/search/rerank/jev-client.ts:148`, `:340`, `src/search/search.ts:793`, `src/search/terms.ts` |
+| Extraction | packs carry placeholders only; a job for a source with an unresolved candidate waits for V | `src/extraction/jobs.ts`, `pack.ts` |
+| Search stages a, b | sealed tables are never indexed; stored text carries placeholders; masked retroactive spans are replaced before indexing | `src/search/lexical/`, `semantic/` |
+| JEV (stage c, quote support) | placeholders only; retroactive candidates withheld like secrets (D406) | `src/search/search.ts:438-456`, `src/extraction/support.ts` |
+| Prompts (MCP prompts, instructions) | never contain values; tool descriptions carry the sink and handling rule | `src/mcp/prompts.ts`, `instructions.ts` |
+| Export | sealed tables without `blob`; masks in `history.jsonl`; release and operation audit; never a plaintext value; ciphertext only through the ad hoc recovery export (10); `manifest.format` becomes `groundnote-export/3` (breaking for export consumers) | `src/export/export.ts` |
 | Backup, restore, probe | unchanged: blobs are bytes in the scope file; the scope backup key reveals only ciphertext; deletions replay from the journal | `docs/backup.md`, `docs/redaction.md` §7 |
-| Logs | ids, kinds, outcomes, reason codes; never values, purpose notes, blobs or holder keys; the logging test gains a sealed value and a purpose note | threat model "Logging" |
-| Doctor | `sealed-holders` (each scope has a holder set of its tier, none revoked), `sealed-unverified`, `sealed-recovery`, `sealed-reconcile`, `sealed-candidates-stale` | `src/ops/` |
+| Logs | ids, kinds, outcomes, reason codes; never values, purpose notes, blobs, holder or signer keys; the logging test gains a sealed value, a purpose note and a query holding a value | threat model "Logging" |
+| Doctor | `sealed-recipients`, `sealed-unverified`, `sealed-recovery`, `sealed-reconcile`, `sealed-scrub-pending`, `sealed-pending-entries` (information) | `src/ops/` |
 
 ## 13. DMS integration contract (generic)
 
@@ -599,12 +784,12 @@ interface DmsAdapter {
 }
 ```
 
-Order per document: fetch → detect (DMS type, MRZ) → seal → `sealed-verify` → write stub → scrub (level
-`autonomous` never applies to documents, 11.2, so a person approves) → mark `scrubbed` only when
-`complete` is true. The stub holds no number and no image. What the adapter cannot reach (the DMS's own
-backups, a consumption mailbox, a scanner's outbox) is listed by the adapter's documentation and named on
-the approval page. OCR text that Groundnote already took over from the DMS (`src/attachments/paperless.ts`)
-is covered by the retroactive pass of section 11.3.
+Order per document: fetch → detect (DMS type, MRZ) → seal (OCR text replaced at intake, 11.1) → full
+verification (10) → write stub → scrub after a person approves (documents are never autonomous, 11.3) →
+mark `scrubbed` only when `complete` is true. The stub holds no number and no image. What the adapter
+cannot reach (the DMS's own backups, a consumption mailbox, a scanner's outbox) is listed by the adapter's
+documentation and named on the approval page. OCR text that Groundnote already took over from the DMS
+(`src/attachments/paperless.ts`) is covered by the retroactive pass (11.4).
 
 ## 14. Profile model (OSS)
 
@@ -625,22 +810,26 @@ fields hold **only** a `SealedRef`.
 carry `subject: {type: "entity", ref}`, and `entity_knowledge` gains a section `sealed` listing
 `SealedMeta` (never values). **Profile in another operator database**: the record stores `SealedRef`s per
 field and `subject: {type: "external", system, key}` on the Groundnote side; it resolves metadata with
-`read` and asks for a value with `sealed-release`, purpose and operation like any caller. Groundnote cannot check an
-external subject; the binding is the operator database's responsibility.
+`read`, drafts an operation for a use, and receives values into an `endpoint` sink it runs itself, or into
+`caller` where the signed operation allows it. A field whose entry is `pending` is shown as unconfirmed.
+Groundnote cannot check an external subject; the binding is the operator database's responsibility.
 
 ## 15. Setting it up with an AI assistant
 
 The operator guide (`docs/sealed.md`, PR 12) is written so that an assistant can walk the operator through
-it, with three rules the guide states first: the assistant never reads, prints or stores a holder identity
-or the recovery key; the recovery key is generated in a terminal the assistant does not see; the assistant
-never releases a value to "test" the setup, it uses the canary entry.
+it, with four rules the guide states first: the assistant never reads, prints or stores a holder identity,
+a signer key or the recovery key; the recovery material is generated in a terminal the assistant does not
+see; the assistant never signs anything and never asks the operator to sign what it did not show in full;
+it tests releases with the canary entry only.
 
-Steps: (1) choose per scope tier and detection level; (2) generate and print the recovery key offline,
-register its recipient; (3) enroll the always-on holder (spike S3 decides key form), set its caps, its
-optional pre-release check and its notifier; (4) install the companion on the interactive holder, enroll
-it; (5) write `sealed` into `groundnote.json`; (6) `groundnote doctor` until `sealed-*` pass; (7) seal and
-release the canary per tier; (8) recovery drill with the paper key; (9) `sweep --dry-run`, then the first
-pass. Each step names its check, so the assistant can prove it instead of claiming it.
+Steps: (1) choose per scope tier and detection level; (2) generate recovery identity and recovery signer
+offline, print both; (3) set up the interactive signer (Secretive or the companion) and the companion's
+decryption key; (4) enroll the always-on holder (spike S3 decides key form), set its caps, endpoints,
+optional pre-release check and notifier **on the holder**; (5) pin epoch 1 on each holder, comparing
+fingerprints on each screen, and sign it; (6) write `sealed` into `groundnote.json`; (7) `groundnote doctor`
+until `sealed-*` pass; (8) sign a canary operation and release the canary per tier and sink; (9) recovery
+drill with the paper key; (10) `sweep --dry-run`, then the first pass. Each step names its check, so the
+assistant can prove it instead of claiming it.
 
 ## 16. Personal data of third parties
 
@@ -649,13 +838,15 @@ Sealed entries mostly concern people other than the operator (employees, family 
 - **Lawful basis** per kind and purpose: the operator names it (often a legal obligation, Art. 6(1)(c)
   GDPR, for payroll and tax; a contract, Art. 6(1)(b); consent where nothing else applies). The purpose
   list in `groundnote.json` is the place to tie each code to its basis.
-- **Data minimisation**: seal only what an operation needs; a document kind may carry a note to black out
-  fields the purposes do not need. National rules on copying identity documents may apply (for example in
-  Germany the ID card act's rule on copies); the operator checks them, this document gives no legal advice.
-- **Erasure**: delete is final as in section 10, with the backup retention as the outer deadline, the same
-  contract as redaction (`docs/security/data-at-rest.md` "Erasure").
-- **Records**: the release audit doubles as evidence of purpose limitation; whether a data protection
-  impact assessment is needed is the operator's call (identity documents of employees at scale suggest it).
+- **Data minimisation**: seal only what an operation needs; operations name explicit refs; a document kind
+  may carry a note to black out fields the purposes do not need. National rules on copying identity
+  documents may apply (for example in Germany the ID card act's rule on copies); the operator checks them,
+  this document gives no legal advice.
+- **Erasure**: delete is final as in section 10, with the backup retention and destroyed recovery exports
+  as the outer deadline, the same contract as redaction (`docs/security/data-at-rest.md` "Erasure").
+- **Records**: signed operations and the release audit are evidence of purpose limitation; whether a data
+  protection impact assessment is needed is the operator's call (identity documents of employees at scale
+  suggest it).
 
 ## 17. Order
 
@@ -663,55 +854,73 @@ Small PRs; each ends with tests and its docs. Spike first, nothing merged into `
 
 | PR | Content | Acceptance |
 |---|---|---|
-| 0 | this proposal, threat model rows A8–A14, B11–B13, glossary terms (sealed entry, key holder, release, and "tombstone seal" set apart, O13) | security review done; O1–O4 and O13 decided |
-| 1 | **crypto spike** (separate directory, not shipped): S1 typage `age1tag1` → CryptoKit Secure Enclave key-agreement round trip with Touch ID; S2 Secretive (expected: not usable); S3 always-on holder: Secure Enclave key without presence from a user agent after reboot and login, else file key; S4 interop with an existing Secure Enclave age plugin on `p256tag`; S5 Touch ID prompt text and batch reuse; S6 plaintext lifetime in Node (heap snapshot after delivery); S7 document round trip times and MCP blob support | a written result per question (works / does not, with output); key form per holder kind decided |
-| 2 | schema, store, create paths (API, CLI client-side), registries, export lists, architecture test: `src/search/**`, `src/extraction/**`, `src/export/**` may not import `src/sealed/store.ts` | table-count tests pass with every new column classified; a scope file, a copy backup and an export contain no plaintext of a test value (byte search); envelope round trip |
-| 3 | `key_holder` registry, `keyholder enroll|revoke|list`, proof of possession, tiers in config | enroll refuses a holder that cannot decrypt the test blob; `strict` blobs never list an always-on recipient (property test) |
-| 4 | release protocol, key-holder channel, host audit, reference always-on holder (CLI daemon) with caps, journal, pre-release check, notifier | end-to-end release with a fake holder; envelope mismatch refused and alarmed; caps hold; journal line written before decryption; plaintext never in logs (log test) or on disk |
-| 5 | reference contract, `resolve`, MCP tools, HTTP routes, errors | contract tests for every error code; `release-consumed` on second fetch; cross-scope ref → `scope-not-allowed`, no existence leak |
-| 6 | interactive holder companion (Swift, Secure Enclave, Touch ID), its own package | release of a `strict` entry with Touch ID; denial and timeout recorded |
-| 7 | maintenance: lock, versions, shred, delete via redaction targets, revocation list, restore replay, doctor checks | delete → restore of an older copy → entry deleted again and holder refuses; `secure_delete` evidence as in `test/db/redaction-triggers.test.ts` |
-| 8 | detectors (checksums verified against official specifications), intake refusal `sealed-value-detected`, masking at all read paths, JEV withholding | a value in a mail never reaches a pack, stage c, quote support, an MCP answer or the export (one test per path) |
-| 9 | agent chain D/V, levels, scrub (after O1) | V never receives the value (test on the payload); `autonomous` scrubs only under the agreement rule; partial waits |
-| 10 | retroactive pass | dry run writes nothing; first pass ends at person review |
-| 11 | DMS contract and the Paperless-ngx reference adapter | stub written, original scrubbed with `complete: true`, nothing scrubbed before `verified_at` |
-| 12 | stats, reconcile, operator guide `docs/sealed.md` | weekly counts per tier; a forged host row without a journal line raises the alarm; the guide walked through once on a clean install |
+| 0 | this proposal, threat model rows A8–A16, B11–B15, glossary terms (sealed entry, key holder, signer, operation, release, and "tombstone seal" set apart, O13) | security review closed; O1, O4, O13, O14 decided |
+| 1 | **crypto spike** (separate directory, not shipped): S1 typage `age1tag1` → CryptoKit Secure Enclave key-agreement round trip with Touch ID; S2 Secretive cannot unwrap (expected); S3 always-on holder: Secure Enclave key without presence from a user agent after reboot and login, else file key; S4 interop with an existing Secure Enclave age plugin on `p256tag`; S5 Touch ID prompt text and batch reuse; S6 plaintext lifetime in Node (heap snapshot after a `caller` delivery); S7 document round trip times and MCP blob support; S8 SSH signatures with Secretive and Touch ID over an operation rendered from the signed bytes | a written result per question (works / does not, with output); key form per holder kind and signer form decided |
+| 2 | schema, store, create paths (API, CLI client-side), registries, export lists (metadata only), architecture test: `src/search/**`, `src/extraction/**`, `src/export/**` may not import `src/sealed/store.ts` | table-count tests pass with every new column classified; a scope file (with WAL and free pages), a copy backup and an export contain no byte sequence of a test value created through the API; envelope round trip |
+| 3 | signed recipient sets, enrollment, holder and CLI pinning, structural blob check | a host-registered holder receives no blob without a signed epoch; an epoch signed by a non-signer or with a skipped number is refused by holder and CLI; a blob with an extra or missing stanza raises the alarm; re-seal starts only on a newly pinned epoch |
+| 4 | operations (draft, sign tool, revoke), release protocol, key-holder channel, reference always-on holder (daemon) with caps, journal, replay refusal, sinks `endpoint` and `caller`, events | against a fake host that approves everything: a release without a signed operation, with a ref, requester or sink outside it, beyond `max_releases`, after `not_after` or with a journaled release id is refused by the holder; journal line before decryption; plaintext of `endpoint` releases never reaches the host; never in logs or on disk |
+| 5 | reference contract, `resolve`, MCP tools, HTTP routes, errors, `pending` and `origin` | contract tests for every error code; `release-consumed` on second fetch; cross-scope ref → `scope-not-allowed` without existence leak; an agent-created entry is `pending` and refused for an operation |
+| 6 | interactive holder companion (Swift, Secure Enclave, Touch ID): decrypt, `display` sink, prompt from the signed operation, batch full verify of `strict` blobs, `confirm` signature | release of a `strict` entry with Touch ID; denial and timeout recorded; a prompt never shows text that is not in the signed operation except the labelled requester |
+| 7 | maintenance: lock, versions, shred, delete via redaction targets, revocation list, restore replay, recovery export with `sealed_export_log`, doctor | delete → restore of an older copy → entry deleted again and holders refuse; deletion page names backup expiry and open recovery exports |
+| 8 | detectors (checksums verified against official specifications), intake sealing, query masking, `search_log` masking, intake refusal `sealed-value-detected`, JEV withholding | byte test: a mail with a test tax ID through feeder intake leaves no byte sequence of the value in the scope file (WAL, free pages), a copy backup, an export, an extraction pack or a JEV request body (fake client); a search query holding the value leaves it neither in the JEV request body nor in `search_log` |
+| 9 | agent chain V, levels, `held`/`final`, dismiss and restore | V never receives the value (test on its payload); the agreement rule alone makes an entry `active`; a dismissed candidate restores the source text and deletes the entry |
+| 10 | retroactive pass, masks on every read path including `history.jsonl`, version-level scrub (after O1), doctor `sealed-scrub-pending` | dry run writes nothing; after the pass no read path and no export shows the value; a candidate masked longer than the limit fails doctor; after scrub the byte test of PR 8 passes for the old data too |
+| 11 | DMS contract and the Paperless-ngx reference adapter | stub written, original scrubbed with `complete: true`, nothing scrubbed before full verification |
+| 12 | stats, cap suggestions, reconcile, operator guide `docs/sealed.md` | weekly counts per tier, holder and sink; a forged host row without a journal line raises the event; the guide walked through once on a clean install |
 
 ## 18. Open decisions
 
 | # | Question | Recommendation |
 |---|---|---|
-| O1 | Scrubbing a span needs a version-level (or span-level) tombstone, and `autonomous` needs a **machine** path to it; redaction decisions 2 and 3 allow one transition and persons only (`docs/redaction.md` §0) | version-level tombstone plus a new source version; machine path only for the agreement rule of 11.2, never for documents; if not accepted, `autonomous` behaves like `partial` |
+| O1 | Scrubbing data from before the feature needs a version-level tombstone (redaction removes whole targets), and later autonomous passes a **machine** path to it; redaction decisions 2 and 3 allow one transition and persons only (`docs/redaction.md` §0) | version-level tombstone, by a person in batches; a machine path only for the agreement rule and never for documents; if not accepted, every retroactive scrub waits for a person |
 | O2 | Tables in the scope file or a separate sealed file per scope | scope file (6.1) |
 | O3 | Key-holder channel: HTTPS long poll on a private listener with signed messages, or ssh with a forced command as in the unlock agent | HTTPS: no shell account on the host, one auth model for both holder kinds |
-| O4 | Threat model: "root on the host" was out of scope; sealed entries promise protection against a **passive** root and only limits, logs and notification against an **active** one for `standard` | accept and state it in `threat-model.md` |
+| O4 | Threat model: "root on the host" was out of scope; sealed entries promise protection against a **passive** root for stored data, and limits by signed operations, holder checks and events against an **active** one | accept and state it in `threat-model.md` |
 | O5 | Default tier for documents | `strict` |
-| O6 | Export: metadata + ciphertext (complete, format `/3`) or metadata only | metadata + ciphertext |
+| O6 | Export of sealed tables | metadata only by default; ciphertext only through the ad hoc recovery export (10) |
 | O7 | Purpose codes: fixed list in code or configurable | configurable list, each code tied to a lawful basis in the guide |
-| O8 | Single-use releases or a short window per operation | single-use; measure first |
+| O8 | Release count: one value per release inside an operation, or a reusable window | one per release, bounded by the operation's `max_releases` |
 | O9 | Post-quantum hybrid recipients for long-lived numbers | classical now; revisit after S4 and age's rules on mixing recipient types |
-| O10 | Notify each automatic release or a daily digest | digest, events for `strict`, denials, stops, reconcile mismatches |
-| O11 | Recovery: one paper key in two places, or Shamir 2 of 3 | paper key in two places; Shamir optional, documented, not built |
+| O10 | Notification of automatic releases | events as in 5.7, the rest as a daily digest |
+| O11 | Recovery: paper material in two places, or Shamir 2 of 3 | paper in two places (identity and recovery signer); Shamir optional, documented, not built |
 | O12 | Where national rules restrict copies of ID documents, may the scan be sealed at all, or only the number | operator's legal check before enabling `id-card-scan` |
 | O13 | Name collision with the tombstone seal (`redaction_seal`, `docs/redaction.md` §1): (a) keep "sealed entry" and `groundnote:sealed/…`, identifier rule of the introduction; (b) rename the feature (for example "escrowed entry", `groundnote:escrow/…`), which breaks the reference other planning already uses; (c) rename the tombstone's "seal" in prose to "close" (the table name stays, so code keeps the word) | (a): the reference is a contract already relied on, the identifier rule keeps code unambiguous, and (c) would rewrite a built and reviewed document for prose alone |
+| O14 | Meaning of `partial` once values are sealed at intake: the requirement says "scrub the original only after approval"; this draft replaces Groundnote's copy at intake in every level and lets the approval decide finality (restore or final) and the scrub of originals outside | accept: a plaintext copy waiting for approval is exactly the gap the review found |
+| O15 | May operations name the sink `caller` (value into the model's context) at all | yes, only where the signed operation lists it; drafts by agents default to `endpoint`/`display` |
+| O16 | Who signs operations in an "always-on only" setup | a signer stays mandatory (Secretive or the companion on the laptop, recovery signer offline); without a signer there are no releases |
 
 ## 19. Requirements and where they are met
 
 | # | Requirement | Section |
 |---|---|---|
-| 1 | Sealed entries per scope, bound to a person or company, values and documents | 5.1, 6.2 (`subject`), 4.4, 14 |
-| 2 | Root, backup, export show only existence; no key on the host | 3 (what each position sees), 4.3, 5.4 item 5, 6.2 |
-| 3 | Never plaintext in search, passages, prompts, logs, JEV, export | 11.2 (mask), 12 |
-| 4 | Release per operation with purpose, no standing access | 5.4, 9 |
-| 5 | Always-on holder plus Secure Enclave and Touch ID as stricter tier, per scope; measured per tier | 4.2, 5.1–5.3, 7.3 |
+| 1 | Sealed entries per scope, bound to a person or company, values and documents | 5.1, 6.2 (`subject`), 4.5, 14 |
+| 2 | Root, backup, export show only existence; no key on the host | 3 (what each position sees), 4.4, 4.6, 5.5, 5.6, 6.2, 10 (export), 11.1 |
+| 3 | Never plaintext in search, passages, prompts, logs, JEV, export | 11.1, 11.4, 12 |
+| 4 | Release per operation with purpose, no standing access for agents | 5.4, 5.5, 5.6, 9 |
+| 5 | Always-on holder plus Secure Enclave and Touch ID as stricter tier, per scope; measured per tier | 4.2, 4.3, 5.1–5.3, 7.3 |
 | 6 | Complete audit log, weekly counts | 7 |
 | 7 | Reference contract, MCP and HTTP | 8, 9 |
 | 8 | Create, change, lock, delete, versions; delete final with backup retention | 10 |
 | 9 | DMS holds a stub, the file is sealed; generic contract | 13 |
 | 10 | Two-agent chain, three levels, retroactive pass, ties to approval modes and secret scan | 11, 12 |
 | 11 | Threat model | 3 |
-| 12 | OSS profile model; setup with an AI incl. holders, tiers, recovery | 14, 15, 5.6 |
+| 12 | OSS profile model; setup with an AI incl. holders, tiers, recovery | 14, 15, 5.8 |
 | — | Third-party data: consent, GDPR | 16 |
 | — | Cryptography with rationale, verified vs. spike | 4, 17 PR 1 |
-| — | Key flow, loss, rotation, recovery | 5.4, 5.6 |
+| — | Key flow, loss, rotation, recovery | 4.6, 5.6, 5.8 |
 | — | PR order with acceptance, open decisions | 17, 18 |
+
+## 20. Changes after the security review (2026-11-09)
+
+| Finding | Change | Sections |
+|---|---|---|
+| B1 recipient list came from the host | recipient sets signed by a pinned signer, pinned on holders and in the CLI; encryption off the host only to the pinned set; structural blob check incl. recovery count; re-seal only on a newly pinned epoch, counted and reported | 4.3, 4.4, 4.6, 5.2, 5.8, A15 |
+| B2 automatic release to any grant with invented purpose | releases only inside an operation a person signed (refs, requesters, sinks, count, expiry), checked by the holder itself; sinks `endpoint` and `display` keep values out of the model; measurement per path | 5.4, 5.5, 5.6, 7.3, 9, O15, O16 |
+| B3 detected values stayed plain until scrub | sealed at intake before the first write; masks also in `history.jsonl`; doctor fails pending scrubs after 14 days; section 3 states what remains from before; byte tests on source texts | 3, 11.1, 11.3, 11.4, 12, 17 PR 8 and 10, O14 |
+| B4 search query to JEV and `search_log` | detectors and `findSecrets` on query text and terms before stages b and c and before the log | 1, 12, 17 PR 8 |
+| S7 `strict` blobs had no verification | batch full verify by the interactive holder; scrub of outside originals only after full verification | 10, 13 |
+| S8 caps without basis, silent first use | caps suggested from measurements, set on the holder; event for the first release per entry and requester | 5.7 |
+| S9 prompt text came from the host | prompt rendered from the signed operation; requester labelled as host-asserted; table 3 states it | 3, 5.6 |
+| S10 export with ciphertext versus final deletion | default export metadata only; ad hoc recovery export logged with a destroy-by date; deletion names it | 10, 12, O6 |
+| S13 agents could plant values | agent and service writes stay `pending` until a signer confirms; `origin` and `confirmed` in `SealedMeta` | 8, 10 |
+| Hints | holders refuse a journaled release id; holder signature covers release id, op, ref with version, blob hash, outcome, sink; recovery stanzas counted at `sealed-verify` | 4.6, 5.6 |
