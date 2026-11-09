@@ -30,8 +30,8 @@ All notable changes to this project are documented here. The format follows
 - A claim of an extraction job reserves the most the job can be booked at (`max_tokens_per_job` at the dearest rate of
   the price) until its lease ends, and is refused while booked cost, the open reservations of the scope and its own
   would pass the monthly cap: jobs leased at the same time could pass the cap together, since their cost was booked
-  only at the delivery. A job no longer leaves `budget` before the booked cost leaves room for one reservation of its
-  kind. With the default cap of 10 USD and `claude-fable-5-1` a mail reserves 5 USD and runs, while a meeting, chat or
+  only at the delivery. A `batched` job holds no reservation of the claim; the batch lane, not built yet, is to reserve
+  its own (D415). A job no longer leaves `budget` before the booked cost leaves room for one reservation of its kind. With the default cap of 10 USD and `claude-fable-5-1` a mail reserves 5 USD and runs, while a meeting, chat or
   Notion job reserves 20 USD and never starts; raise the cap or lower `max_tokens_per_job.<kind>`. Claims are taken in
   their order: a job whose reservation does not fit beside the reservations of the jobs running now holds the jobs
   behind it until it starts, also those of another kind. Booked cost alone holds only the kinds it leaves no room for
