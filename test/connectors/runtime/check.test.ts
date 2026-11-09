@@ -25,7 +25,7 @@ const connectorConfig: IngestConnectorConfig = {
   system: "notion",
   scope: "acme",
   roots: ["workspace"],
-  extract: true,
+  extract: "off",
   poll_minutes: 60,
   token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME",
   mcp: null,

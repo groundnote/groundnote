@@ -190,14 +190,16 @@ export function holdForRetry(db: Db, id: string, mark: string, token: string, re
 
 /** Jobs for every stored version that has none under the current profile, after a profile change (§2). */
 /**
- * Whether a version may go to a model under the connector switch as it stands now: not a Notion source
- * of a scope whose ingest connector has `extract: false` (the one connector kind with that switch).
+ * Whether a version may go to a model under the connector switch as it stands now (D407): every source
+ * but a Notion page; a Notion page only when the ingest connector of this scope that fed it has
+ * `extract: "all"`. A page whose connector is gone, or that came from elsewhere, follows the default `off`.
  */
 export function mayExtract(db: Db, scope: string, sourceId: string, settings: ExtractionSettings): boolean {
-  const notionOff = settings.connectors.some((c) => c.kind === "ingest" && c.scope === scope && !c.extract);
-  if (!notionOff) return true;
-  const kind = (db.prepare("SELECT kind FROM source WHERE id = ?").get(sourceId) as { kind: string } | undefined)?.kind;
-  return kind !== "notion" && !sourceId.startsWith("notion:");
+  const source = db.prepare("SELECT kind, feeder FROM source WHERE id = ?").get(sourceId) as { kind: string; feeder: string } | undefined;
+  if (source === undefined ? !sourceId.startsWith("notion:") : source.kind !== "notion") return true;
+  const fedBy = source?.feeder.startsWith("connector:") === true ? source.feeder.slice("connector:".length) : null;
+  const connector = settings.connectors.find((c) => c.kind === "ingest" && c.scope === scope && c.id === fedBy);
+  return connector?.kind === "ingest" && connector.extract === "all";
 }
 
 /** Failed jobs of the current profile an operator queues again beside its own `profile-replaced` ones. */

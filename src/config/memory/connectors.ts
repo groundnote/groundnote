@@ -23,7 +23,18 @@ const IngestNotion = z
     system: z.literal("notion"),
     scope: ScopeKey,
     roots: z.array(NotionRoot).min(1).max(100),
-    extract: z.boolean().default(true),
+    /**
+     * Whether pages of this connector go to the extractor (D407). `off` by default: a page is found and
+     * quoted from its passages (D403, D404), and extraction would only restate it.
+     */
+    extract: z
+      .enum(["all", "off"], {
+        error: (issue) =>
+          typeof issue.input === "boolean"
+            ? `extract takes "all" or "off" since D407 (was a boolean): true is now "all", false "off"`
+            : undefined,
+      })
+      .default("off"),
     poll_minutes: z.number().int().min(5).max(1440).default(60),
     token_env: EnvName,
     /** The `verification_token` of the webhook; without it the connector only polls. */

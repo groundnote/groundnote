@@ -108,6 +108,18 @@ describe("the ingest connector", () => {
     const bare = Object.fromEntries(Object.entries(notion[0]).filter(([key]) => key !== "mcp"));
     expect(ConnectorsConfig.parse([bare])[0]).toHaveProperty("mcp", null);
   });
+  it("extracts nothing by default and takes all or off (D407)", () => {
+    expect(ConnectorsConfig.parse(notion)[0]).toHaveProperty("extract", "off");
+    expect(ConnectorsConfig.parse([{ ...notion[0], extract: "all" }])[0]).toHaveProperty("extract", "all");
+  });
+
+  it("refuses the old boolean and says what it became", () => {
+    for (const old of [true, false]) {
+      const parsed = ConnectorsConfig.safeParse([{ ...notion[0], extract: old }]);
+      expect(parsed.success).toBe(false);
+      expect(parsed.error?.issues[0]?.message).toBe('extract takes "all" or "off" since D407 (was a boolean): true is now "all", false "off"');
+    }
+  });
 });
 
 describe("recheckDaysOf", () => {

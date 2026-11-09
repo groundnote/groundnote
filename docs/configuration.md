@@ -171,6 +171,10 @@ token, webhook secret or root belongs to one connector: naming one twice (`conne
 (`connector-workspace-not-alone`) or the same token value under two variables (`connector-token-shared` at start) refuses the
 start. ClickUp handoffs of several scopes may share one token.
 
+`extract` of a Notion connector is `"off"` by default (D407): its pages are found and quoted from their passages, and no
+extractor run restates them. `"all"` sends every new version of its pages to the extractor as before. The switch belongs to
+the connector that fed a page, not to the scope; a boolean is refused with a message naming the new value.
+
 ## Backup
 
 Each scope is one SQLite file in WAL mode. **The service never schedules a backup.**

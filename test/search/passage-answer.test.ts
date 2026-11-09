@@ -360,7 +360,7 @@ describe("the check before quoting (D408)", () => {
     storePage(w, current, "Aktuell", "Haken im Regal oben.");
     storePage(w, edited, "Geändert", "Haken im Regal unten.");
     const fake = new FakeNotion();
-    const config: IngestConnectorConfig = { id: "acme-notion", kind: "ingest", system: "notion", scope: "acme", roots: ["workspace"], extract: true, poll_minutes: 60, token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME", mcp: null };
+    const config: IngestConnectorConfig = { id: "acme-notion", kind: "ingest", system: "notion", scope: "acme", roots: ["workspace"], extract: "off", poll_minutes: 60, token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME", mcp: null };
     const connector = notionConnector(config, { fetch: fake.fetch, now: fake.now, token: TOKEN }, { sleep: fake.sleep });
     const ops = w.stores.ops.db;
     const read = Date.parse("2026-03-12T09:30:00.000Z");
