@@ -114,9 +114,11 @@ Pick one runner. `<scope>` stands for the name of one of your scopes, for exampl
 
 ### Option A: internal runner (API)
 
-1. Put the key into the container environment. The variable name must start with `GROUNDNOTE_EXTRACTION_`.
-   Add it to your `docker run` command (or compose file) as `-e GROUNDNOTE_EXTRACTION_API_KEY=<your Anthropic API key>`,
-   where `<your Anthropic API key>` is the key from your Anthropic console. Never write the key into `groundnote.json`.
+1. Put the key into the env file from [install-docker.md](install-docker.md) (step 4, for example
+   `/srv/groundnote/groundnote.env`). The variable name must start with `GROUNDNOTE_EXTRACTION_`. Add one line,
+   `GROUNDNOTE_EXTRACTION_API_KEY=<your Anthropic API key>`, where `<your Anthropic API key>` is the key from your
+   Anthropic console. Edit the file with an editor, not with a command that puts the key into your shell history.
+   Never write the key into `groundnote.json`.
 
 2. Add the settings. The price is required. The numbers below are the list price of `claude-sonnet-5-5` in the
    code; check your own price list.
@@ -140,10 +142,12 @@ Pick one runner. `<scope>` stands for the name of one of your scopes, for exampl
    }
    ```
 
-3. Restart the service.
+3. Recreate the container. `docker restart` does not read a changed env file, and the start would stop with
+   `extraction-secret-missing`. Remove the container and run the `docker run` command of step 5 in
+   [install-docker.md](install-docker.md) again. The volumes keep your data.
 
    ```sh
-   docker restart groundnote
+   docker stop groundnote && docker rm groundnote
    ```
 
 The service runs the internal runner on its own timer, two jobs per tick. A missing key variable or a missing
@@ -198,10 +202,6 @@ refuses the start.
 
 5. Schedule the tick every few minutes, for example with cron or with the launchd example in
    [../../examples/runner](../../examples/runner/README.md) (`run.sh` and `launchd.plist`).
-
-> [!NOTE]
-> The README in `examples/runner` names a file `runner.mjs`, but that file does not exist. `run.sh` in the same
-> directory starts `dist/extraction/external-main.js`, as used above.
 
 > [!CAUTION]
 > The runner token can claim jobs and deliver results for its scopes. Treat it as a secret. A leaked token cannot
@@ -284,7 +284,9 @@ limit again.
    docker exec groundnote groundnote grants disable service:3
    ```
 
-3. For an internal runner, remove the key variable from the container.
+3. For an internal runner, remove the `GROUNDNOTE_EXTRACTION_API_KEY` line from the env file and recreate the
+   container as in step 3 of Option A (`docker stop groundnote && docker rm groundnote`, then the `docker run` of
+   [install-docker.md](install-docker.md) step 5). Do this after step 1, or the start fails on the missing key.
 
 Proposals that extraction already filed stay. Reject them on the approval page, or let them expire after
 `approval.proposal_ttl_days`. Jobs already waiting stay in the database and run again if you switch extraction on

@@ -3,8 +3,9 @@
 How backups work, how to prove they work, how to move to a new machine and how to update safely.
 The reference with every option is [Backup](../backup.md). Command syntax: [CLI](../cli.md) §5.
 
-Commands below are written for a bare-metal install. In Docker prefix them with `docker exec groundnote`
-(except where a step says otherwise).
+Commands below are written for a bare-metal install. In Docker prefix the commands that need the running
+service (`backup run`, `probe`, `verify`, `nightly`, `doctor`) with `docker exec groundnote`. `restore` needs no
+service and is often run while the container is stopped; then use the throw-away container shown in step 6.
 
 ## Prerequisites
 
@@ -68,7 +69,15 @@ Commands below are written for a bare-metal install. In Docker prefix them with 
    groundnote restore --to /var/lib/groundnote/restore/<scope>.sqlite --scope <scope>
    ```
 
-   In Docker: `docker exec groundnote sh -c 'mkdir -m 0700 -p /data/restore && groundnote restore --to /data/restore/<scope>.sqlite --scope <scope>'`.
+   In Docker, with the container running: `docker exec groundnote sh -c 'mkdir -m 0700 -p /data/restore && groundnote restore --to /data/restore/<scope>.sqlite --scope <scope>'`.
+   With the container stopped, run `restore` in a throw-away container on the same volumes. The image runs as user 10001,
+   which owns the volumes, so the result has the right owner. `<config>` is the absolute path of your `groundnote.json` on the host.
+
+   ```sh
+   docker run --rm -v groundnote-data:/data -v groundnote-backups:/backups -v groundnote-keys:/keys \
+     -v <config>:/app/groundnote.json:ro -e GROUNDNOTE_CONFIG=/app/groundnote.json -e GROUNDNOTE_KEY_DIR=/keys \
+     --entrypoint sh groundnote -c 'mkdir -m 0700 -p /data/restore && groundnote restore --to /data/restore/<scope>.sqlite --scope <scope>'
+   ```
 
 7. To replace a live scope: stop the service, move the result to `<data dir>/scopes/<scope>.sqlite`, remove stale
    `<scope>.sqlite-wal` and `<scope>.sqlite-shm` next to it, set mode `0600` and the service user as owner, start the service,
@@ -93,10 +102,21 @@ Commands below are written for a bare-metal install. In Docker prefix them with 
    `groundnote.json`, `backup.directory` (all `.age`, `.sha256` and `.mac` files), and the key folder (the identities).
    The secrets (`GROUNDNOTE_SESSION_SECRET`, `GROUNDNOTE_OPS_TOKEN`) can be new.
 
-10. On the new machine install as in [Install with Docker](install-docker.md) or [Install without Docker](install-bare-metal.md) up to starting the container,
-    but **without creating scopes or keys**. Put the key folder in place, then restore `ops.sqlite` first (it holds the grants, the key registry
-    and the erasure journal), then each scope, with the order and warnings of step 8 and `--accept-lost-tombstones` only if no journal is newer.
-    Start the service, run `groundnote doctor` and `groundnote backup verify`.
+10. On the new machine install as in [Install with Docker](install-docker.md) or [Install without Docker](install-bare-metal.md) up to,
+    but not including, starting the service, and **without creating scopes or keys**. Put the key folder and `backup.directory` in place.
+    Do not start the service yet: this is the total-loss case of [Backup](../backup.md#restore). Restore `ops.sqlite` first (it holds the
+    grants, the key registry and the erasure journal) into a private path, then each scope with that file as the journal:
+
+    ```sh
+    groundnote restore --ops --to /var/lib/groundnote/restore/ops.sqlite
+    groundnote restore --to /var/lib/groundnote/restore/<scope>.sqlite --scope <scope> --journal /var/lib/groundnote/restore/ops.sqlite
+    ```
+
+    In Docker use the throw-away container of step 6 for both commands (paths under `/data/restore/`). Then move each scope result to
+    `<data dir>/scopes/<scope>.sqlite` and the `ops.sqlite` result to `<data dir>/ops.sqlite`, set mode `0600` and the service user as owner,
+    disable every grant that a warning names, start the service, and run `groundnote doctor` and `groundnote backup verify`.
+    `redaction-journal` and `redaction-complete` must be `ok`. A `journal-not-newer` refusal means the copies lack an erasure that the
+    journal knows: take a newer copy. Do not use `--accept-lost-tombstones` for a move, because it can bring erased content back.
 
     > [!NOTE]
     > Moving by this route was assembled from the restore procedure in `docs/backup.md`; the project has no tested migration script.
@@ -107,13 +127,20 @@ Commands below are written for a bare-metal install. In Docker prefix them with 
 11. Read the [changelog](../../CHANGELOG.md) for changes that need action. Entries marked as breaking (`!`) or "Existing instances" tell you what to change in `groundnote.json` or the environment first.
     The project is unreleased: every change sits under "Unreleased".
 
-12. Take a fresh backup and prove it. Tag the current image so that you can start it again.
+12. Take a fresh backup, prove it and set it aside. `backup.directory` keeps only one file per scope and the next nightly run
+    overwrites it, so stop the timer until you have decided about the upgrade. Docker: tag the current image so that you can start it again.
+    Bare metal: note the commit with `git rev-parse HEAD`.
 
     ```sh
+    systemctl stop groundnote-nightly.timer
     groundnote backup nightly --json
     groundnote backup verify
+    cp -a /var/lib/groundnote/backups /var/lib/groundnote/backups-before-upgrade
     docker tag groundnote groundnote:previous
     ```
+
+    The `cp -a` keeps every `.age`, `.sha256` and `.mac` file together (run these commands as root or the service user). In Docker copy the volume instead:
+    `docker run --rm -v groundnote-backups:/from -v groundnote-backups-before-upgrade:/to alpine cp -a /from/. /to/`.
 
 13. Fetch the new version and replace the program. Docker:
 
@@ -126,14 +153,14 @@ Commands below are written for a bare-metal install. In Docker prefix them with 
     `git pull --ff-only && pnpm install --frozen-lockfile && pnpm build && sudo systemctl restart groundnote`.
 
 14. Migrations run by themselves. At start the service migrates `ops.sqlite`; each scope file is migrated when the service first opens it
-    (`src/db/ops-store.ts:309`, `src/db/scope-store.ts:215`). Each migration runs in its own transaction. There is no separate migrate command.
-    Run `groundnote doctor`; its `version` line should be `ok`.
+   . Each migration runs in its own transaction. There is no separate migrate command.
+    Run `groundnote doctor`; its `version` line should be `ok`. If the upgrade is good, start the timer again (`systemctl start groundnote-nightly.timer`).
 
 ## Expected output
 
 - `backup run`: one `ok` line per file, for example `ok     workshop → /backups/scopes/workshop.sqlite.age`.
 - `backup probe` and `verify`: every check `ok`; the last line of `restore` names the target, for example `restored workshop to /data/restore/workshop.sqlite`.
-- `backup nightly`: ends with a line `dead-man ping to <host>: sent` (`<host>` is the host of `backup.deadman_url`) and exit 0 (wording from `src/ops/cli-backup-run.ts:146`; the failure line was seen in a real run, the success line was not). If the ping URL does not answer, the copies exist but the command prints `deadman-failed: …` and exits 1.
+- `backup nightly`: ends with a line `dead-man ping to <host>: sent` (`<host>` is the host of `backup.deadman_url`) and exit 0. If the ping URL does not answer, the copies exist but the command prints `deadman-failed: …` and exits 1.
   (The quickstart's placeholder `https://example.org/ping` answers 404 and therefore gives exit 1.)
 - After an upgrade: `doctor` shows no new `fail`.
 
@@ -152,11 +179,11 @@ The lines `backup-age`, `restore-probe`, `backup-encrypted`, `key-dir` and `scop
 
 A failed upgrade cannot be undone by starting the old program on the migrated files. A newer schema version is unknown to the old program:
 the old service refuses to start on a newer `ops.sqlite` (`schema_version … is newer than the known …`) and locks a scope file with a newer schema
-(`503 scope-locked`, reason `schema-unknown`) (`src/db/migrate.ts:95`, `src/db/scope-store.ts:209`). So go back to the old program **and** the data from before the upgrade:
+(`503 scope-locked`, reason `schema-unknown`). So go back to the old program **and** the data from before the upgrade:
 
 1. Stop the new service.
 2. Put the old program back: Docker `docker tag groundnote:previous groundnote` (or check out the old commit and build); bare metal `git checkout <old commit>`, `pnpm install --frozen-lockfile`, `pnpm build`. `<old commit>` is the commit you ran before.
-3. Restore `ops.sqlite` and every scope from the backup you took in step 12, as in steps 6 to 8. Rules written after that backup are lost; export or note them first if needed.
+3. Restore `ops.sqlite` and every scope from the copy you set aside in step 12 (put its files back into `backup.directory` first, because later nightly runs overwrote it), as in steps 6 to 8. Rules written after that backup are lost; export or note them first if needed.
 4. Start the service and run `doctor`.
 
-An interrupted start does not leave half a migration in a file: each migration is one transaction (`src/db/migrate.ts`). If a start fails midway, fix the cause and start again.
+An interrupted start does not leave half a migration in a file: each migration is one transaction. If a start fails midway, fix the cause and start again.

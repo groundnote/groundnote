@@ -48,6 +48,7 @@ Choose x86-64 or arm64 (the Docker image is built for these two).
 2. Build the program.
 
    ```sh
+   sudo install -d -o "$USER" -m 0755 /opt/groundnote
    git clone https://github.com/groundnote/groundnote.git /opt/groundnote && cd /opt/groundnote
    corepack enable && corepack install
    pnpm install --frozen-lockfile
@@ -57,7 +58,8 @@ Choose x86-64 or arm64 (the Docker image is built for these two).
    groundnote help
    ```
 
-   `pnpm build` compiles to `dist/`. The program `dist/ops/cli.js` is both the CLI and the server
+   Build as your own login user, not as root: `/opt/groundnote` belongs to you and is readable by everyone, so
+   the service user can run it but not change it. `pnpm build` compiles to `dist/`. The program `dist/ops/cli.js` is both the CLI and the server
    (`groundnote serve`). It needs `node_modules` next to it, so keep `/opt/groundnote` in place.
 
 3. Write `/etc/groundnote/groundnote.json` as in [Install with Docker](install-docker.md) step 3, with
@@ -71,17 +73,28 @@ Choose x86-64 or arm64 (the Docker image is built for these two).
 4. Create the environment file with the secrets. The two secrets must differ and have 32 or more characters.
 
    ```sh
-   sudo sh -c 'umask 077; printf "%s\n" \
+   OPS_TOKEN="$(openssl rand -hex 32)"
+   SESSION_SECRET="$(openssl rand -hex 32)"
+   printf '%s\n' \
      "GROUNDNOTE_AUTH_MODE=cloudflare-access" \
      "GROUNDNOTE_DATA_DIR=/var/lib/groundnote/data" \
      "GROUNDNOTE_CONFIG=/etc/groundnote/groundnote.json" \
      "GROUNDNOTE_KEY_DIR=/var/lib/groundnote/keys" \
      "GROUNDNOTE_HOST=127.0.0.1" \
-     "GROUNDNOTE_SESSION_SECRET=$(openssl rand -hex 32)" \
-     "GROUNDNOTE_OPS_TOKEN=$(openssl rand -hex 32)" > /etc/groundnote/ops.env'
+     "GROUNDNOTE_SESSION_SECRET=$SESSION_SECRET" \
+     "GROUNDNOTE_OPS_TOKEN=$OPS_TOKEN" | sudo install -m 0600 -o root -g root /dev/stdin /etc/groundnote/ops.env
+   printf '%s\n' \
+     "GROUNDNOTE_DATA_DIR=/var/lib/groundnote/data" \
+     "GROUNDNOTE_CONFIG=/etc/groundnote/groundnote.json" \
+     "GROUNDNOTE_KEY_DIR=/var/lib/groundnote/keys" \
+     "GROUNDNOTE_OPS_TOKEN=$OPS_TOKEN" | sudo install -m 0600 -o groundnote -g groundnote /dev/stdin /etc/groundnote/cli.env
+   unset OPS_TOKEN SESSION_SECRET
    ```
 
-   This is the file name that [`examples/systemd/groundnote-nightly.service`](../../examples/systemd/groundnote-nightly.service) expects.
+   `ops.env` is for the service and stays root-only (systemd reads it as root). `cli.env` is for the
+   `groundnote` CLI that the service user runs. It holds the same ops token and the paths the CLI reads, but not
+   the session secret, so a CLI call never needs the full secret set.
+   `/etc/groundnote/ops.env` is also the file name that [`examples/systemd/groundnote-nightly.service`](../../examples/systemd/groundnote-nightly.service) expects.
    `GROUNDNOTE_HOST` defaults to `127.0.0.1`; keep it when a tunnel or reverse proxy on the same host
    forwards to port 8794.
 
@@ -113,14 +126,15 @@ Choose x86-64 or arm64 (the Docker image is built for these two).
    plist modelled on [`examples/launchd/local.groundnote.nightly.plist`](../../examples/launchd/local.groundnote.nightly.plist).
    Keep the secrets out of the plist, as that example does with the login Keychain.
 
-6. Create the scope, keys and first grant as the service user. The CLI reads the same variables.
+6. Create the scope, keys and first grant as the service user. The CLI reads `cli.env`.
+   The shell loads it inside the service user's own process, so no secret appears in a process list.
 
    ```sh
-   sudo -u groundnote env $(sudo cat /etc/groundnote/ops.env | xargs) groundnote scope create sales
-   sudo -u groundnote env $(sudo cat /etc/groundnote/ops.env | xargs) groundnote key create --instance
-   sudo -u groundnote env $(sudo cat /etc/groundnote/ops.env | xargs) groundnote key create --scope sales
-   sudo -u groundnote env $(sudo cat /etc/groundnote/ops.env | xargs) groundnote grants add \
-     --kind person --email anna@example.org --scope sales --rights read,propose,decide
+   sudo -u groundnote sh -c 'set -a; . /etc/groundnote/cli.env; set +a
+     groundnote scope create sales
+     groundnote key create --instance
+     groundnote key create --scope sales
+     groundnote grants add --kind person --email anna@example.org --scope sales --rights read,propose,decide'
    ```
 
    `sales` is a scope name from the config's `scopes` list. Copy the identities in `/var/lib/groundnote/keys`
@@ -171,7 +185,7 @@ one per event. `groundnote doctor` run as the service user prints one line per c
 
 ```sh
 curl -sf http://127.0.0.1:8794/health
-sudo -u groundnote env $(sudo cat /etc/groundnote/ops.env | xargs) groundnote doctor
+sudo -u groundnote sh -c 'set -a; . /etc/groundnote/cli.env; set +a; groundnote doctor'
 ```
 
 The first run fails `backup-age` and `restore-probe` until `groundnote backup nightly` has run once.

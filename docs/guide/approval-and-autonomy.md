@@ -27,9 +27,9 @@ Classification runs in every mode, so the logs and the exceptions page are compl
 5. The scope reached `max_auto_per_day` today: held, reason `daily-limit`.
 6. Otherwise: adopted automatically and marked as auto-adopted in every answer.
 
-**Sensitive classes** you can set per scope: `personal-data`, `legal`, `pricing`, `access`.
+**Sensitive classes** you can set per scope: `personal-data`, `legal`, `pricing`.
 In `classified` and `manual` they default to `review`. In `autonomous` they default to `auto`.
-`access` is also a mandatory exception, so it cannot be set.
+The class `access` is a mandatory exception, so it cannot be set.
 
 **Mandatory exceptions** cannot be configured. A config that names one in `classes` is refused at start
 (`mandatory-exception-not-configurable`). They include: `payment` (IBAN and payment words, amounts at or above
@@ -50,7 +50,7 @@ All keys sit under `approval` in `groundnote.json`.
 |---|---|---|
 | `mode` | required in the block | `manual`, `classified` or `autonomous`. |
 | `scopes.<scope>.mode` | block's mode | Mode for one scope. |
-| `scopes.<scope>.classes` | none | `{"pricing": "auto"}`; keys from the four sensitive classes. Refused in a `manual` scope. |
+| `scopes.<scope>.classes` | none | `{"pricing": "auto"}`; keys from the three settable classes. Refused in a `manual` scope. |
 | `scopes.<scope>.internal_participants` | `[]` | Exact e-mail addresses of your own people, no domains. See below. |
 | `max_auto_per_day` | `20` | Automatic adoptions per scope and day (in your `zone`). `0` means never adopt. |
 | `amount_threshold_eur` | `1000` | An amount at or above is `payment`, below is `pricing`. |

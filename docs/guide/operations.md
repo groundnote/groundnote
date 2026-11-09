@@ -82,11 +82,6 @@ The status columns follow `docs/cli.md` §6 (full conditions there). "Fix" is wh
 | `quality` | The nightly quality run (if configured) is recent and green | Look at the named scope's last run |
 | `notion-verification` | No Notion verification token waits | Enter the token in Notion (`groundnote notion verification` shows it), then set the connector's webhook secret |
 
-> [!NOTE]
-> The lines `feeders-*`, `approval-*`, `memory-runners`, `extraction-*`, `quality` and `notion-verification`
-> are in `CHECK_IDS` in `src/ops/schemas.ts` but not in the table of `docs/cli.md` §6. Their meaning above is
-> read from `src/ops/doctor/`. On a fresh instance without feeders they show `skip`.
-
 ## Common problems
 
 | Symptom | Cause | Fix |

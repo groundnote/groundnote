@@ -65,6 +65,11 @@ For a real installation use [Install with Docker](install-docker.md).
    `GROUNDNOTE_DEV_ALLOW_NON_LOOPBACK` is needed because the server listens on all interfaces inside the container.
    `you@example.org` is the one person who may approve; use your own address if you like.
 
+   > [!NOTE]
+   > If you publish another host port (for example `-p 127.0.0.1:18794:8794`), set `public_url` in `groundnote.json` to the same
+   > address (`http://127.0.0.1:18794`) and use that port in every URL below. `approval_url` is built from `public_url`, and the
+   > approval page checks the `Origin` of its forms against it.
+
 4. Wait for the server, then create the scope, the backup keys and your grant.
 
    ```sh
@@ -84,6 +89,11 @@ For a real installation use [Install with Docker](install-docker.md).
    ```sh
    docker exec groundnote groundnote doctor
    ```
+
+   It ends with three `FAIL` lines on a first run; that is expected (see Expected output). To make the backup lines green, run
+   `docker exec groundnote groundnote backup run` and `docker exec groundnote groundnote backup probe`. Do not use `backup nightly`
+   in this test: it pings `deadman_url`, and the example address `https://example.org/ping` answers 404, so it reports
+   `deadman-failed` and exits 1 (the copies are still made).
 
 6. File a rule, approve it, search. Choose one way.
 
@@ -110,15 +120,33 @@ For a real installation use [Install with Docker](install-docker.md).
    ```
 
    Open the `approval_url` it prints (<http://127.0.0.1:8794/approval/rules/workshop-0001>), sign in with
-   `$GN_APPROVAL_TOKEN` and press **Confirm rule**. Then search:
+   `$GN_APPROVAL_TOKEN` and press **Confirm rule**. No browser? See [Without a browser](#without-a-browser). Then search:
 
    ```sh
    curl -s localhost:8794/v1/search -H "authorization: Bearer $GN_TOKEN" \
      --json '{"scopes":["workshop"],"text":"Could you paint my frame in RAL 9005 by Friday?"}' \
-     | jq '.bundles[0].head | {ref, status, title, speaker, source: .source.quote}'
+     | jq '.bundles[0].head | {ref, status, date, title, speaker, source: .source.quote}'
    ```
 
    The search finds the rule although the question never says "matte black": the synonym list in the config links "RAL 9005" to it.
+
+### Without a browser
+
+Optional. This route was used in a real run of this guide; it signs in like the approval page does. It needs `curl` and a
+cookie file. `workshop-0001` is the rule id from the `ref` of the proposal.
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -c cookies.txt --data-urlencode "token=$GN_APPROVAL_TOKEN" http://127.0.0.1:8794/approval/login
+CSRF="$(curl -s -b cookies.txt http://127.0.0.1:8794/approval/rules/workshop-0001 | grep -o 'name="csrf" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"//')"
+curl -s -o /dev/null -w '%{http_code}\n' -b cookies.txt -H "Origin: http://127.0.0.1:8794" \
+  --data-urlencode decision=confirm --data-urlencode version=1 --data-urlencode "csrf=$CSRF" \
+  --data-urlencode "change.keywords=oven" --data-urlencode "change.valid_from=2026-03-12" \
+  http://127.0.0.1:8794/v1/rules/workshop-0001/decision
+```
+
+Both calls print `303`. The login sets the session cookie `gn_session`. The form fields are the ones of the page's
+**Confirm rule** form: `decision`, `version`, `csrf`, `change.keywords` (the rule's keywords) and `change.valid_from`. Without the `Origin`
+header the decision answers `403`. A `401` on the login means a wrong token.
 
 ## Expected output
 
@@ -135,10 +163,12 @@ keep a second copy of it in a vault: without it every backup under this key is u
 created grant person:1
 ```
 
-Step 5, on a laptop or in Docker Desktop, ends with one `FAIL` and exit code 3:
+Step 5 ends with three `FAIL` lines and exit code 3. The real output has about 40 lines, mostly `ok` and `skip`;
+below `FAIL` lines carry a second line starting with `→` that names the remedy. Shortened:
 
 ```text
 FAIL  at-rest                 /data lies on block device 254:1 without dm-crypt in sight, and a container does not see the encryption of its host; no at_rest.attested_at in groundnote.json
+                              → put the data dir on an encrypted volume (LUKS, FileVault, ZFS encryption, encrypted cloud volume); where doctor cannot see it, check it and set at_rest {kind: "volume", attested_at: "<today>"} in groundnote.json
 FAIL  backup-age              ops.sqlite: never backed up; workshop: never backed up (limit 26 h)
 FAIL  restore-probe           workshop: never probed (limit 26 h)
 doctor: 3 fail, 0 warn
@@ -148,14 +178,21 @@ doctor: 3 fail, 0 warn
 for real data encrypt the disk and follow [Install without Docker](install-bare-metal.md#encrypt-the-disk).
 `backup-age` and `restore-probe` fail until the first backup run (see [Backup, restore, upgrade](backup-restore-upgrade.md)).
 
-The terminal route in step 6 prints the proposal (the id in the first line differs):
+`grants add --kind service` prints `created grant service:<n>` on the error stream and only the token on standard output, so
+`GN_TOKEN` holds the token alone (46 characters).
+
+The terminal route in step 6 prints the proposal. A first line explains that quoted text is untrusted data (its `<id>` differs on every run);
+then:
 
 ```text
 ref: rule/workshop-0001@1
 status: proposed
 quote_check.checked: false
+possible_duplicates: []
 approval_url: http://127.0.0.1:8794/approval/rules/workshop-0001
 adoption: review
+valid: false
+marking: null
 reasons[0]: unchecked-quote
 reasons[1]: mode
 ```
@@ -164,7 +201,7 @@ reasons[1]: mode
 `adoption: review` means it waits for you. After you confirm it, the search answer holds the rule as version 2:
 
 ```text
-{ "ref": "rule/workshop-0001@2", "status": "confirmed",
+{ "ref": "rule/workshop-0001@2", "status": "confirmed", "date": "2026-03-12T10:00:00Z",
   "title": "Matte black frames need two extra days in the oven.", "speaker": "Mara",
   "source": "matte black frames need two extra days in the oven" }
 ```
@@ -172,7 +209,7 @@ reasons[1]: mode
 ## Check
 
 - `curl -s localhost:8794/health` answers `{"ok":true,"service":"groundnote","instance":"local","version":"0.1.0"}`.
-- The search returns the rule with `"status": "confirmed"`, its quote, the speaker and the date. If `bundles` is empty,
+- The search returns the rule with `"status": "confirmed"`, its quote, the speaker and the date (`date` is the day the rule was said). If `bundles` is empty,
   the rule is still waiting for approval, or the scope in the request is wrong.
 - `stages` in the search answer says stage `a` ran; stages `b` and `c` are `off` because the config leaves them off. See [FAQ](faq.md).
 

@@ -57,10 +57,15 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
        "deadman_url": "<dead-man ping URL>",
        "retention_days": 30
      },
-     "at_rest": { "kind": "volume" }
+     "at_rest": { "kind": "volume", "attested_at": "<today, YYYY-MM-DD>" }
    }
    EOF
    ```
+
+   Before you write the date, check that the host disk under Docker's volumes is encrypted
+   ([Install without Docker, Encrypt the disk](install-bare-metal.md#encrypt-the-disk)). Inside a container `doctor`
+   cannot see it, so it fails `at-rest` without `attested_at`. `<today, YYYY-MM-DD>` is the day you checked, for example
+   `2026-11-09`. Renew it at least yearly (older than 365 days fails again).
 
    `zone` is an IANA time zone name. `scopes` lists the scopes that may exist; a scope file is only created in step 6.
    Without an `approval` block every scope runs mode C (every proposal waits for a person); see
@@ -150,9 +155,10 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
 
 ## Expected output
 
-`docker ps` shows the container as `healthy` after about 20 seconds. `doctor` ends with exit code 0
-(no `fail`). Findings for a first day are normal: `backup-age` and `restore-probe` fail until the
-first nightly run has happened (see step "Check").
+`docker ps` shows the container as `healthy` after about 20 seconds. Before the first nightly run `doctor`
+ends with exit code 3: `backup-age` and `restore-probe` fail until that run has happened. `at-rest` also fails
+until you set `at_rest.attested_at` (step 4): in a container `doctor` cannot see the host's disk encryption.
+After the first run and the attestation `doctor` ends with exit code 0.
 
 ## Check
 

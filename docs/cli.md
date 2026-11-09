@@ -563,6 +563,13 @@ would tell a `read` grant that something was erased. An identity never enters a 
 | `feeders-proxy` | `limits.trusted_proxy` is on | feeders configured and it is off: behind a tunnel all senders share one address budget; with the service reachable directly the warning does not apply | — | no feeders |
 | `feeders-delegated` | every `graph-delegated` sign-in usable | — | a runner fails with `login-required`, `token-expired`, `token-revoked`, `consent-missing`, `interaction-required`, `token-undecryptable` or `wrong-account`; the remedy names `feeders login <id>` | no graph-delegated feeder, service unreachable |
 | `approval-participants` | every scope with `internal_participants` keeps `personal-data`, `legal` and `pricing` on `review` | such a scope runs `autonomous` or sets one of them to `auto`: a prepared invitation and a guest under an absent colleague's name are enough for an adopted rule of that class (threat model FE6), scope and classes named | — | no host, no readable config, no scope lists participants |
+| `approval-expiry` | the next expiry run lets no proposal expire (`approval.proposal_ttl_days`) | it would let some expire, per scope counted; remedy: set `approval.proposal_ttl_days: null` or decide them first | — | no `approval` block, `proposal_ttl_days` null, no open scope, or the service did not answer |
+| `memory-runners` | every Gmail, IMAP or Notion runner has no failure code | — | a runner reports a failure code, named per owner | no such runner configured, or the service did not answer |
+| `extraction-overdue` | no overdue extraction job in any scope with `memory.extraction` on | — | a scope has overdue jobs | `memory.extraction` off, or the service did not answer |
+| `extraction-failed` | no job ended by a fault of the service (`deliver-failed:*`) or a lost lease (`lease-expired`) | such jobs exist; remedy: `groundnote extraction backfill <scope> --expired` | — | the service did not answer |
+| `extraction-token-limit` | no job ended at the current `memory.extraction.max_tokens_per_job` | a job ended at that limit; remedy: raise the limit | — | the service did not answer |
+| `quality` | the newest quality run of every scope is younger than 26 h and no metric is red | the run is older than 26 h or measured too little | a metric is red | no quality run yet, or the service did not answer |
+| `notion-verification` | no Notion verification token waits | a token waits for a connector; remedy: enter it in Notion, then set the connector's webhook secret | — | the service did not answer |
 
 **Stage checks** (keys of [search/stages-b-c.md](search/stages-b-c.md) §8, snake_case in
 `groundnote.json`): `search.semantic = {enabled, model: "bge-m3" | "qwen3-embedding-0.6b",
