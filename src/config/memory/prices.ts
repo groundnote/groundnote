@@ -44,7 +44,7 @@ function withListCacheRates(price: TokenPrice, model: string | undefined): Token
 /**
  * The list cost of a usage. `input_tokens` holds cache reads and writes too (`Usage`), so they are taken out
  * of it and booked at their own rates; a usage without the split books all input at the input price. A rate the
- * price lacks never books below list cost: reads at the input price (list: a tenth of it), writes at twice the input
+ * price lacks never books below list cost: reads at the input price (list: at most a tenth of it), writes at twice the input
  * price (list: 1.25× for the 5-minute cache, 2× for the one-hour cache).
  */
 export function listCostUsd(
