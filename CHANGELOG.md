@@ -113,7 +113,8 @@ All notable changes to this project are documented here. The format follows
   default `"off"`, read from the connector that fed a page. A boolean is refused at start with a message naming the new
   value. Migration: replace `extract: true` by `"all"` and `extract: false` by `"off"`, or drop the key to stop
   extraction from Notion; jobs already queued for Notion pages end as `skipped(connector-extract-off)` at their claim.
-  Open proposals from Notion pages stay in the queue until a person decides them.
+  Switching to `"all"` later extracts every new version, but not the versions skipped meanwhile; the backfill does not
+  revive `skipped` jobs. Open proposals from Notion pages stay in the queue until a person decides them.
 - Search answers show passages of Notion pages (D404): a bundle's `head` is either an entry head as before or a
   passage head with `kind: "passage"`, `ref` `source/notion:<page>@<version>#<passage>`, page `title`,
   `heading_path`, `text`, `freshness` (`state: "unchecked"`, `edited_at`, `checked_at`, `reason`), page link and
