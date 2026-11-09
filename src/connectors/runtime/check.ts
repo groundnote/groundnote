@@ -131,8 +131,8 @@ export function passageCheck(deps: PassageCheckDeps): PassageChecker {
   function enqueue(owner: Owner, id: string, ref: string, upstream: string): void {
     const key = `${id}\u0000${ref}`;
     if (queued.get(key) === upstream) return;
-    queued.set(key, upstream);
     addPending(deps.ops, owner, [ref], deps.now());
+    queued.set(key, upstream);
   }
 
   function withinBudget(id: string, t: number): boolean {

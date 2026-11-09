@@ -217,7 +217,8 @@ A search over MCP or the API asks Notion about its first `search.passage_check.h
   and reconciliation; after a 429 every request of the token waits, at most 60 s whatever `Retry-After` says, and a
   check fails at once as `rate-limited`.
 - **Logs:** `passage-check` with connector id, counts per state and code and duration; `passage-check-failed` once per
-  change of code. Never token, page id, title or text.
+  change of code; `passage-check-error` for a fault without a code, with connector id, error `name` and `code` only.
+  Never token, page id, title or text.
 - **Residual:** `peek` does not check root membership, so a page moved out of the roots counts as checked until the
   runner's next pass; Notion answers 404 also when a share was withdrawn (`failed: gone`, queued). The 60 checks a
   minute are per connector, not per grant: one grant can use them up with changing queries, and the other searches

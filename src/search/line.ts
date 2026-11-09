@@ -151,14 +151,14 @@ function freshnessPart({ freshness, ageDays, linked }: PassageLineFacts): string
     case "failed":
       return `check failed (${freshness.reason}), ${edited}`;
     case "unchecked":
-      return freshness.reason === "settling" ? "edited moments ago, not yet confirmed" : `unchecked, ${edited}`;
+      return freshness.reason === "settling" ? `not yet confirmed, ${edited}` : `unchecked, ${edited}`;
   }
 }
 
 /**
  * `Notion passage from <YYYY-MM-DD>: <title>[ — with <parts>]; <freshness>`, the freshness one of
  * `checked, edited <n> days ago`, `changed in Notion since[, see the link]`, `check failed (<code>), edited
- * <n> days ago`, `edited moments ago, not yet confirmed` or `unchecked, edited <n> days ago`. Nothing foreign follows the title: the model text
+ * <n> days ago`, `not yet confirmed, edited <n> days ago` or `unchecked, edited <n> days ago`. Nothing foreign follows the title: the model text
  * renders the rest of the line as server text.
  */
 export function buildPassageLine(facts: PassageLineFacts, zone: string): string {

@@ -325,7 +325,7 @@ describe("the check before quoting (D408)", () => {
     const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
     const [first] = r.bundles.filter((b) => b.head.kind === "passage");
     expect(first?.head).toMatchObject({ freshness: { state: "unchecked", edited_at: EDITED, checked_at: null, reason: "settling" } });
-    expect(first?.line).toMatch(/; edited moments ago, not yet confirmed$/);
+    expect(first?.line).toMatch(/; not yet confirmed, edited \d+ days ago$/);
     expect(r.stages.check).toMatchObject({ state: "ran", reason: null });
   });
 

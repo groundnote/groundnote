@@ -134,7 +134,7 @@ interface RateLimiter {
    * request; with one (a check) it refuses at once while blocked and never waits past the signal.
    */
   take(signal?: AbortSignal): Promise<void>;
-  /** After a 429 no request of this client goes out for `ms`, whoever caused it. */
+  /** After a 429 no request of this client goes out for `ms`, at most 60 s, whoever caused it. */
   block(ms: number): void;
 }
 
