@@ -30,10 +30,15 @@ All notable changes to this project are documented here. The format follows
 - A claim of an extraction job reserves the most the job can be booked at (`max_tokens_per_job` at the dearest rate of
   the price) until its lease ends, and is refused while booked cost, the open reservations of the scope and its own
   would pass the monthly cap: jobs leased at the same time could pass the cap together, since their cost was booked
-  only at the delivery. A job no longer leaves `budget` before the booked cost leaves room for one reservation. With
-  the defaults (10 USD, 400 000 tokens) a `claude-fable-5-1` scope claims nothing; raise its cap or lower
-  `max_tokens_per_job`. `extraction status` gains `reserve_usd_job`, and the new `doctor` line `extraction-cap` fails
-  while one job's reservation is above a scope's cap other than 0.
+  only at the delivery. A job no longer leaves `budget` before the booked cost leaves room for one reservation of its
+  kind. With the default cap of 10 USD and `claude-fable-5-1` a mail reserves 5 USD and runs, while a meeting, chat or
+  Notion job reserves 20 USD and never starts; raise the cap or lower `max_tokens_per_job.<kind>`. Claims are taken in
+  their order: a job whose reservation does not fit beside the reservations of the jobs running now holds the jobs
+  behind it until it starts, also those of another kind. Booked cost alone holds only the kinds it leaves no room for
+  (`budget`). `extraction status` gains `reserve_usd_job`, and the new `doctor` line `extraction-cap` fails while one
+  job's reservation is above a scope's cap other than 0. **Deploy:** CLI and service must be the same version, and the
+  service is restarted after the update: both check the status answer strictly, its new fields are required, so
+  `extraction status` and `doctor` against a service of another version end with `unexpected-response`.
 - `memory.extraction.max_tokens_per_job` holds per kind of source (`jamie`, `mail`, `chat`, `notion`, the kinds of
   `source.kind`): a number still holds for every kind, an object sets some and leaves the rest at their default.
   Defaults: `jamie` 400 000 (practice test 3, Q14: 100 000 ended 13 of 22 meetings), `mail` 100 000 (M1 in

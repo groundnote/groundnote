@@ -124,8 +124,11 @@ single claim of the subscription runner. This first step stores the state and ch
   usually costs, since most of its tokens are input. With the default cap of 10 USD a mail (100 000 tokens) reserves
   1 USD with `claude-sonnet-5-5`, 2 USD with `claude-opus-5-5` and 5 USD with `claude-fable-5-1`; a meeting, chat or
   Notion page (400 000 tokens) 4, 8 and 20 USD. So a scope runs five Opus mails at a time, but one Opus meeting only
-  while less than 2 USD are booked and no Fable meeting at all; such a scope needs a higher cap or a lower
+  while at most 2 USD are booked and no Fable meeting at all; such a scope needs a higher cap or a lower
   `max_tokens_per_job.jamie`, which the `doctor` line `extraction-cap` names while such a job waits.
+  Claims go in the order of the jobs: one whose reservation does not fit beside the reservations of the jobs running
+  now holds the jobs behind it, of any kind, until it starts, so a meeting is not overtaken by mails for as long as
+  they keep coming. Booked cost alone does not hold across kinds: a kind it leaves no room for waits in `budget`.
   A job held for its retry keeps its full reservation beside the cost its first output booked. The reservation bounds
   an honest runner only as far as the token limit does: a model call's input is not capped by `max_tokens`, so the
   last call of a job may pass the limit by its input before the delivery ends the job as `failed(token-limit:<limit>)`.
