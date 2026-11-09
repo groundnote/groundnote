@@ -84,6 +84,8 @@ export interface PendingLink {
   type: string;
   /** Null for a link that follows a proposal (D416). */
   confidence: number | null;
+  /** Reason and evidence are the quote of the proposal, not text an assistant wrote (D416). */
+  followsProposal: boolean;
   reason: string;
   evidence: string | null;
   createdBy: string;
@@ -222,7 +224,7 @@ function endOf(db: Db, ref: string): LinkEnd {
 function pendingLinks(db: Db, of?: { ref: string; type: string }): PendingLink[] {
   const rows = db
     .prepare(
-      `SELECT l.id, l.from_ref, l.to_ref, l.type, l.confidence, l.reason, l.evidence, l.created_by, l.created_at FROM link l
+      `SELECT l.id, l.from_ref, l.to_ref, l.type, l.confidence, l.follows_proposal, l.reason, l.evidence, l.created_by, l.created_at FROM link l
         WHERE l.origin = 'proposed' AND l.valid_to IS NULL
           AND NOT EXISTS (SELECT 1 FROM review r WHERE r.target = 'link/' || l.id)
           AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'link/' || l.id)
@@ -237,6 +239,7 @@ function pendingLinks(db: Db, of?: { ref: string; type: string }): PendingLink[]
     to_ref: string;
     type: string;
     confidence: number | null;
+    follows_proposal: 0 | 1;
     reason: string;
     evidence: string | null;
     created_by: string;
@@ -247,6 +250,7 @@ function pendingLinks(db: Db, of?: { ref: string; type: string }): PendingLink[]
     id: row.id,
     type: row.type,
     confidence: row.confidence,
+    followsProposal: row.follows_proposal === 1,
     reason: row.reason,
     evidence: row.evidence,
     createdBy: row.created_by,

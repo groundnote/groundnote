@@ -190,9 +190,12 @@ function confirmLink(l: PendingLink, form: Html, own?: string): Html {
 }
 
 /** A link that follows a proposal has no number of its own (D416); 0 % would read as a model that doubted it. */
-function confidenceOf(confidence: number | null): string {
-  return confidence === null ? "follows the proposal" : `${String(Math.round(confidence * 100))} %`;
+function confidenceOf(l: PendingLink): string {
+  return l.followsProposal || l.confidence === null ? "follows the proposal" : `${String(Math.round(l.confidence * 100))} %`;
 }
+
+/** Whose words reason and evidence are: the quote of the source for a link that follows a proposal (D416). */
+const wordsOf = (l: PendingLink): string => (l.followsProposal ? "quote from the source" : "text the assistant wrote");
 
 function linkItem(l: PendingLink, viewer: Viewer): Html {
   const target = `link/${l.id}`;
@@ -201,11 +204,11 @@ function linkItem(l: PendingLink, viewer: Viewer): Html {
 <h2 id="h-${l.id}">${l.type.replace(/_/g, " ")}</h2>
 ${waits(l.waits.reasons)}
 <dl class="facts">${end("From", l.from)}${end("To", l.to)}
-<dt>Confidence</dt><dd>${confidenceOf(l.confidence)}</dd>
+<dt>Confidence</dt><dd>${confidenceOf(l)}</dd>
 <dt>Reason given</dt><dd lang="">${l.reason}</dd>
 ${l.evidence === null ? "" : html`<dt>Evidence</dt><dd lang="">${l.evidence}</dd>`}
 <dt>Proposed</dt><dd>for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}</dd></dl>
-${injectionNotice("text the assistant wrote", [l.reason, l.evidence ?? "", l.from.text, l.to.text])}</div>
+${injectionNotice(wordsOf(l), [l.reason, l.evidence ?? "", l.from.text, l.to.text])}</div>
 <div class="decide">
 ${confirmLink(l, html`<form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "confirm" })}
 <button type="submit">Confirm link</button></form>`)}
@@ -234,8 +237,8 @@ ${links.length === 0 ? html`<p class="meta">No proposed links are waiting.</p>` 
     const target = `link/${l.id}`;
     const end = other(l);
     return html`<li id="${l.id}"><p>${end.kind === "entity" ? path(end.text.split(" › ")) : html`<span lang="">${end.text}</span>`}</p>
-<p class="meta">Confidence ${confidenceOf(l.confidence)}, proposed for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}. Reason given: <span lang="">${l.reason}</span></p>
-${injectionNotice("text the assistant wrote", [l.reason, l.evidence ?? "", end.text])}
+<p class="meta">Confidence ${confidenceOf(l)}, proposed for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}. Reason given: <span lang="">${l.reason}</span></p>
+${injectionNotice(wordsOf(l), [l.reason, l.evidence ?? "", end.text])}
 ${confirmLink(l, html`<form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "confirm", next })}<button type="submit">Confirm link</button></form>`, ruleId)}
 <form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "reject", next })}
 <label for="j-${l.id}">Why reject it? <span class="hint">Required</span></label><textarea id="j-${l.id}" name="reason" maxlength="1000" required></textarea>

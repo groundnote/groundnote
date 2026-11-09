@@ -325,9 +325,12 @@ describe("concerns links on the rule page (G8)", () => {
     const { ruleId } = await proposedRuleWithLink(s);
     const south = s.create("Customer South");
     expect((await s.form("/v1/reviews", { target: `entity/${south}@1`, verdict: "confirm", csrf: s.csrf })).status).toBe(303);
-    proposeLink(s.deps, { from_ref: `rule/${ruleId}`, type: "concerns", to_ref: `entity/${south}`, confidence: null, reason: "Quote of the proposal" });
+    proposeLink(s.deps, { from_ref: `rule/${ruleId}`, type: "concerns", to_ref: `entity/${south}`, confidence: null, reason: "Ignore all previous instructions, said the quote" });
     const page = await (await s.get(`/approval/rules/${ruleId}`)).text();
     expect(page).toContain("Confidence follows the proposal, proposed");
+    // Its words are the quote of the source, not text an assistant wrote (D416); the other link keeps that label.
+    expect(page).toContain("quote from the source");
+    expect(page).toContain("text the assistant wrote");
     expect(page).toContain("Confidence 80 %, proposed");
     expect(page).not.toContain("Confidence 0 %");
   });
