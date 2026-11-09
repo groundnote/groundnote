@@ -22,7 +22,7 @@ const connectorConfig: IngestConnectorConfig = {
   system: "notion",
   scope: "acme",
   roots: ["workspace"],
-  extract: true,
+  extract: "all",
   poll_minutes: 60,
   token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME",
   mcp: null,
@@ -139,10 +139,10 @@ describe("the ingest runtime", () => {
     expect(run.status().items).toEqual({ present: 1, gone: 0 });
   });
 
-  it("passes extract: false of the connector to the job, so the result is skipped, not missing", async () => {
+  it("passes extract: \"off\" of the connector to the job, so the result is skipped, not missing", async () => {
     const fake = new FakeIngestConnector("notion");
     fake.put(page(["Ohne Auswertung."]));
-    await runtime(fake, { extract: false }).tick();
+    await runtime(fake, { extract: "off" }).tick();
     expect(listener.jobs).toEqual([{ scope: "acme", source_id: SOURCE, version: 1, extract: false }]);
   });
 
