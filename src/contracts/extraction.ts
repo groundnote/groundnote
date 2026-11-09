@@ -51,16 +51,39 @@ export const ExtractionProfile = z
     prompt_version: z.string().min(1).max(50),
     model: z.string().min(1).max(100),
     kinds: z.array(EntryKind).min(1),
-    ruleset_version: z.string().min(1).max(50),
   })
   .strict();
 export type ExtractionProfile = z.infer<typeof ExtractionProfile>;
 
-/** `profile_hash`: a change in any part means a new job for every source version it covers. */
+/**
+ * `profile_hash`: a change in any part means a new job for every source version it covers. The ruleset of the
+ * classification is no part (D411): only its secret scan can end a job, and those jobs are queued again instead.
+ */
 export function profileHash(profile: ExtractionProfile): string {
-  const canonical = JSON.stringify([profile.prompt_version, profile.model, [...profile.kinds].sort(), profile.ruleset_version]);
+  const canonical = JSON.stringify([profile.prompt_version, profile.model, [...profile.kinds].sort()]);
   return createHash("sha256").update(canonical).digest("hex");
 }
+
+/** A ruleset version as `RULESET` names it (`r1`, `r12`). */
+export const RulesetVersion = z.string().regex(/^r[1-9]\d*$/);
+
+/**
+ * The profile with the ruleset, the formula `profile_hash` had before D411: what the quality gate measures (D347),
+ * so its fingerprint keeps its value, and the key by which the start rewrites the stored hashes of jobs.
+ */
+export function rulesetProfileHash(profile: ExtractionProfile, ruleset: string): string {
+  const canonical = JSON.stringify([profile.prompt_version, profile.model, [...profile.kinds].sort(), ruleset]);
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+/**
+ * Why a job ended `rejected_output` (D411), written by code beside the issues: `secret-detected` when any refused
+ * entry carries it, the other intake refusals, entries held for identity only, more entries than the hard limit,
+ * an output the checks refused twice. Only `secret-detected` depends on the ruleset, so only it is queued again.
+ */
+export const REJECT_CODES = ["secret-detected", "intake-refused", "identity-held", "over-hard-limit", "invalid-output"] as const;
+export const RejectCode = z.enum(REJECT_CODES);
+export type RejectCode = z.infer<typeof RejectCode>;
 
 export const ProfileHash = z.string().regex(/^[0-9a-f]{64}$/);
 export const JobId = z.string().regex(/^[a-z][a-z0-9-]{1,39}-j\d{4,}$/);
@@ -76,9 +99,15 @@ export const ExtractionJob = z
     state: JobState,
     attempts: z.number().int().min(0),
     next_attempt_at: Instant.nullable(),
+    /** Set exactly on `rejected_output` (D411). */
+    rejected_code: RejectCode.nullable(),
+    /** The ruleset the rejection ended under; null when it is unknown (a rejection stored before D411). */
+    rejected_ruleset: RulesetVersion.nullable(),
     created_at: Instant,
   })
-  .strict();
+  .strict()
+  .refine((j) => (j.state === "rejected_output") === (j.rejected_code !== null), { path: ["rejected_code"], message: "set exactly on rejected_output" })
+  .refine((j) => j.rejected_ruleset === null || j.rejected_code !== null, { path: ["rejected_ruleset"], message: "only beside a code" });
 export type ExtractionJob = z.infer<typeof ExtractionJob>;
 
 const PackEntry = z

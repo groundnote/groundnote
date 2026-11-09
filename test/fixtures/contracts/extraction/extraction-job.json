@@ -11,6 +11,8 @@
         "state": "queued",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -25,6 +27,8 @@
         "state": "claimed",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -39,6 +43,8 @@
         "state": "retry_wait",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -53,6 +59,8 @@
         "state": "budget",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -67,6 +75,8 @@
         "state": "done",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -81,6 +91,8 @@
         "state": "empty",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -95,6 +107,8 @@
         "state": "skipped",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -109,6 +123,8 @@
         "state": "failed",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -123,6 +139,24 @@
         "state": "rejected_output",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": "secret-detected",
+        "rejected_ruleset": "r12",
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "rejected-under-unknown-ruleset",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "rejected_output",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "rejected_code": "invalid-output",
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     }
@@ -140,6 +174,8 @@
         "state": "queued",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -155,6 +191,8 @@
         "state": "queued",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -170,6 +208,8 @@
         "state": "running",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     },
@@ -185,6 +225,76 @@
         "state": "queued",
         "attempts": 0,
         "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "rejected-without-code",
+      "issue": "rejected_code",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "rejected_output",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "code-on-done",
+      "issue": "rejected_code",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "done",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "rejected_code": "secret-detected",
+        "rejected_ruleset": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "unknown-code",
+      "issue": "rejected_code",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "rejected_output",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "rejected_code": "other",
+        "rejected_ruleset": "r12",
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
+      "name": "ruleset-not-r",
+      "issue": "rejected_ruleset",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "rejected_output",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "rejected_code": "secret-detected",
+        "rejected_ruleset": "12",
         "created_at": "2026-03-12T09:00:00.000Z"
       }
     }
