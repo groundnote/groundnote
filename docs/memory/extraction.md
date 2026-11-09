@@ -111,6 +111,8 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
   `listCostUsd` books them at the cache rates, so the cap no longer counts a subscription's cache reads at the full
   input price. Writes are booked at the 5-minute rate: a CLI that writes the one-hour cache (2×) is booked below its
   list cost for those tokens. A runner that reports no split is booked as before, all input at the input price.
+  `extraction_usage` stores both fields per delivery (scope migration 0036); a field the runner left out, and every
+  row booked before 0036, stays NULL there, unknown rather than zero.
 - The internal runner marks the system prompt as a cache breakpoint (`cache_control: ephemeral`, 5 minutes): the
   windows of a job and the jobs that follow within those minutes read it at the cache rate instead of paying full
   input for it each call. The user part has no breakpoint, since it differs from window to window. The prompt bytes,
