@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -18,9 +18,10 @@ export function createRunRoot(base: string): string {
 }
 
 /**
- * Removes run roots an aborted run left behind: only ours (prefix, marker, our uid, a real folder)
- * and only those idle for longer than `STALE_AFTER_MS`. A running run creates a folder per test
- * file in its root, which moves the root's mtime, so a live run of another session stays.
+ * Removes run roots an aborted run left behind: only ours (prefix, marker, our uid, a real folder),
+ * only those idle for longer than `STALE_AFTER_MS` and only if the process named in the marker is
+ * gone. The process check keeps the root of a long-lived vitest (watch mode, IDE) that sat idle,
+ * whose global setup does not run again before a rerun.
  */
 export function sweepStaleRuns(base: string, now: number): string[] {
   const removed: string[] = [];
@@ -35,12 +36,29 @@ export function sweepStaleRuns(base: string, now: number): string[] {
 }
 
 function isStaleRunRoot(root: string, now: number): boolean {
-  const stat = lstatSync(root);
-  if (stat.uid !== process.getuid?.()) return false;
-  if (now - stat.mtimeMs <= STALE_AFTER_MS) return false;
   try {
-    return lstatSync(join(root, RUN_MARKER)).isFile();
-  } catch {
-    return false;
+    const stat = lstatSync(root);
+    if (stat.uid !== process.getuid?.() || now - stat.mtimeMs <= STALE_AFTER_MS) return false;
+    const marker = join(root, RUN_MARKER);
+    if (!lstatSync(marker).isFile()) return false;
+    return !isAlive(Number(readFileSync(marker, "utf8")));
+  } catch (error) {
+    // Another run may remove its root between readdir and lstat; a vanished root is not ours to sweep.
+    if (codeOf(error) === "ENOENT") return false;
+    throw error;
   }
+}
+
+function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return codeOf(error) === "EPERM";
+  }
+}
+
+function codeOf(error: unknown): unknown {
+  return error instanceof Error && "code" in error ? error.code : undefined;
 }
