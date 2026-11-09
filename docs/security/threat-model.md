@@ -158,8 +158,8 @@ data a valid caller receives and *where the client sends it next*.
 ### A6 — foreign text reaches the external judge (stage c, boundary B10)
 
 Stage c sends the query text, the statements of up to 50 candidate rules and up to 20 candidate
-passages of Notion pages (page title, heading path, passage text; D405) per scope to TypeSafe AI (JEV,
-USA). Two risks: (a) **disclosure**: the texts leave the host and the EU; (b) **prompt
+passages of Notion pages (page title, heading path, passage text; D405; none holding a secret, D406) per
+scope to TypeSafe AI (JEV, USA). Two risks: (a) **disclosure**: the texts leave the host and the EU; (b) **prompt
 injection**: a mail that was ingested can land in a query (the caller searches with the mail text)
 or in a rule statement, anyone who can edit a connected Notion page can write into a passage, and that
 text can act as an instruction to the judge, pushing the score of
@@ -184,9 +184,12 @@ recall floor (a+b hits remain when c fails, but not when c *succeeds* with a low
 statements are confirmed by a person before they reach c. A passage is not: an editor of a connected
 Notion page can push its passage over the threshold or another head under it. The passage stays foreign
 text marked `unchecked` in the answer, so a promoted passage is quoted as page text, never as a decided
-rule. Passages are not scanned for secrets before they go out, like any source text sent to a provider
-(extraction, D86); the control is `providers_allowed` per scope and redacting the page. Switch c on only
-for scopes whose texts and Notion pages may leave the host.
+rule. A passage whose text holds a secret
+(the patterns of the intake scan) is never sent: it stays in its a+b place behind the scored heads with
+`rank.reranker: null`, and the log line `reranker-passages-withheld` counts it per scope (D406). The scan
+only knows its patterns: access data in free form ("PIN 4711", a table cell) still goes out. The controls
+remain `providers_allowed` per scope and redacting the page. Switch c on only for scopes whose texts and
+Notion pages may leave the host.
 **Overshoot of the cap:** a call runs only in one of 2 places per grant and 8 per instance, checks the
 caps in its place and reserves its estimate (2 HTTP requests × the estimate of its body) until it is booked
 (D267). Parallel searches therefore exceed a cap by at most one call, each holding at most 50 statements and

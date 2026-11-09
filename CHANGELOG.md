@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   `vec_passage`, derived from the current version of every Notion source, cut per heading section near 900
   characters, written with the version and embedded by the vector indexer after the rules. A source
   redaction removes them; they are not exported. `GET /ops/vector-index` reports `passages` per scope.
+- Stage c never sends a passage whose text holds a secret (D406): it stays in its a+b place behind the scored
+  heads with `rank.reranker: null`, and the log line `reranker-passages-withheld` counts such passages per scope.
 - A Notion source can be named as a redaction target (`source/notion:<page-id>`); before, the pattern did
   not know the kind.
 
