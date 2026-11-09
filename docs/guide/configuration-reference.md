@@ -132,13 +132,13 @@ keys you choose (a scope name, a status name).
 | Key | Type | Required | Default | Allowed values / limits | Description |
 |---|---|---|---|---|---|
 | `backup.kind` | string | yes |  | `"litestream"` | Continuous replication with Litestream to S3-compatible storage. |
-| `backup.target` | string | yes |  | format uri | URL of the S3-compatible bucket your Litestream setup replicates to. |
-| `backup.prefix` | string | yes |  | at least 1 character | Path prefix inside the bucket under which the replicas of this instance lie. |
+| `backup.target` | string | yes |  | format uri | URL of the S3-compatible bucket your Litestream setup replicates to. Groundnote does not read it; it must match the replica in Litestream's own config (`LITESTREAM_CONFIG` or `/etc/litestream.yml`). |
+| `backup.prefix` | string | yes |  | at least 1 character | Path prefix inside the bucket under which the replicas of this instance lie. Groundnote does not read it; it must match the replica in Litestream's own config (`LITESTREAM_CONFIG` or `/etc/litestream.yml`). |
 | `backup.deadman_url` | string | yes |  | format uri | URL that `groundnote backup nightly` pings after a successful run, for your dead-man switch. |
 | `backup.export_directory` | string | no |  |  | Absolute directory for the nightly encrypted export archives; without it no export is written. |
 | `backup.retention_days` | integer | yes |  | 1 to 3650 | Days your restic or Litestream keeps old backups; approval pages name it as the erasure deadline, so it has no default. |
 | `backup.max_plain_bytes` | integer | no | `1073741824` | at least 1 | Largest unencrypted size in bytes of one backup or export file; a larger one fails the run. |
-| `backup.bucket_encryption_attested_at` | string | no |  |  | Day you last checked that the bucket encrypts at rest, which Groundnote cannot see (`doctor` check `backup-encrypted`). |
+| `backup.bucket_encryption_attested_at` | string | no |  |  | Day you last checked that the bucket encrypts at rest, which Groundnote cannot see (`doctor` check `backup-encrypted`); format `YYYY-MM-DD`. |
 
 ### `backup` with `kind: "copy"`
 
@@ -157,7 +157,7 @@ keys you choose (a scope name, a status name).
 |---|---|---|---|---|---|
 | `at_rest` | object | yes |  |  | Your statement that the data directory is encrypted at rest; required. |
 | `at_rest.kind` | string | yes |  | `"volume"` | The data directory lies on an encrypted volume; the only kind accepted. |
-| `at_rest.attested_at` | string | no |  |  | Day you last checked the encrypted volume, where `groundnote doctor` cannot see it. |
+| `at_rest.attested_at` | string | no |  |  | Day you last checked the encrypted volume, where `groundnote doctor` cannot see it; format `YYYY-MM-DD`. |
 
 ## doctor
 
@@ -187,7 +187,7 @@ keys you choose (a scope name, a status name).
 | `limits` | object | no | `{}` |  | In-process abuse limits (token buckets); every key has a safe default. |
 | `limits.requests_per_minute` | integer | no | `60` | 1 to 100000 | Requests per minute per grant on `/v1`; failed quote checks on both channels count in a bucket of the same size. |
 | `limits.grant_requests_per_minute` | integer | no | `600` | 1 to 100000 | Requests per minute per grant on `/mcp`, and proposals per grant over `/v1` and `/mcp` together; handshake and list messages get twice this. |
-| `limits.decisions_per_minute` | integer | no | `60` | 1 to 100000 | Approval decisions and structure reviews per minute per grant. |
+| `limits.decisions_per_minute` | integer | no | `60` | 1 to 100000 | Approval decisions (also in bulk), structure reviews, restores and redactions per minute per grant. |
 | `limits.login_attempts_per_minute` | integer | no | `5` | 1 to 100000 | Login attempts per minute per client address on the approval login. |
 | `limits.exports_per_hour` | integer | no | `6` | 1 to 10000 | Scope exports per hour per grant on `GET /v1/export/:scope`. |
 | `limits.trusted_proxy` | boolean | no | `false` |  | `true` takes the last `X-Forwarded-For` entry as the client address on the login page and `/v1/events/*`; set it behind a proxy. |
@@ -210,7 +210,7 @@ keys you choose (a scope name, a status name).
 |---|---|---|---|---|---|
 | `graph` | object | no | `{}` |  | Entity types, relation kinds and tree depth of the entity graph. |
 | `graph.entity_types` | array of string | no | `["organisation","department","project","customer","object","person","case","topic","partner","authority","broker","supplier","system"]` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | Types an entity may have; lower-case names, unique. |
-| `graph.relation_kinds` | array of string | no | `["customer","product","supplier","partner","authority","broker","system"]` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | What a rule can be about; writes are checked against this list, stored rows stay as they are. |
+| `graph.relation_kinds` | array of string | no | `["customer","product","supplier","partner","authority","broker","system"]` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | What a rule can be about, each kind once; writes are checked against this list, stored rows stay as they are. |
 | `graph.max_depth` | integer | no | `16` | 2 to 64 | Levels of the entity tree, the top level included; a deeper attach or move is refused (`depth-limit`). |
 | `graph.proposed_min_confidence` | number or null | no | `null` | 0 to 1 | Confidence from which a proposed link already counts in search bundles; `null`: only confirmed links count. |
 
@@ -405,7 +405,7 @@ keys you choose (a scope name, a status name).
 | `connectors[].kind` | string | yes |  | `"link"` | Recognises foreign ids on entities and points agents at the live state; never calls the system. |
 | `connectors[].system` | string | yes |  | `"clickup"` | ClickUp tasks. |
 | `connectors[].scope` | string | yes |  | pattern `^[a-z][a-z0-9-]{1,39}$` | Configured scope the connector belongs to. |
-| `connectors[].workspace` | string | yes |  | pattern `^[A-Za-z0-9._:-]{1,200}$` | Id of the ClickUp workspace this connector stands for. |
+| `connectors[].workspace` | string | yes |  | pattern `^[A-Za-z0-9._:-]{1,200}$` | Id of the ClickUp workspace this connector stands for; recorded only, not checked or read. |
 | `connectors[].mcp` | object or null | no | `null` |  | Where an agent reads the live state over a foreign MCP server; `null`: no hint. |
 | `connectors[].mcp.server` | string | yes |  | pattern `^[A-Za-z0-9._:-]{1,200}$` | Name of the MCP server the agent uses for this system. |
 | `connectors[].mcp.tool` | string | yes |  | pattern `^[A-Za-z0-9._:-]{1,200}$` | Tool on that server that reads one item. |
