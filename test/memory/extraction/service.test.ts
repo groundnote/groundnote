@@ -46,7 +46,7 @@ describe("claim", () => {
       { n: 1, name: "Anna Beispiel", entity: "entity/acme-e0001" },
       { n: 2, name: "Bernd Muster", entity: null },
     ]);
-    expect(job.windows[0]?.prompt.user).toMatch(/⟪gn:[0-9a-f]+ untrusted source=source\/jamie:m1⟫Bernd, schickst du/u);
+    expect(job.windows[0]?.prompt.user).toMatch(/⟪gn:[0-9a-f]+ untrusted source=src⟫Bernd, schickst du/u);
     expect(job.output_schema).toHaveProperty("oneOf");
     expect(job.windows[0]?.pack.entity_types).toEqual(w.settings.graph.entity_types);
     expect(job.windows[0]?.prompt.user).toContain(`ENTITY TYPES ${w.settings.graph.entity_types.join(", ")}`);

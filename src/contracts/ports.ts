@@ -53,13 +53,15 @@ export interface ProposalPort {
   /**
    * Runs `intake()` and never asks the judge: no reply and no reply time may depend on a verdict (D133),
    * and nothing leaves the server before the secret scan. Where `jev_uses` holds `support` a proposal
-   * that intake took is written and answered `waiting`, for every caller alike.
+   * that intake took is written and answered `waiting`, for every caller alike. Where it does not, so does a
+   * proposal whose quote or, for a resolution, `rationale_quote` stands in a mail attachment: `settle` sends
+   * it to a person (D414).
    */
   propose(proposal: EntryProposal): Promise<ProposalResult>;
   /**
    * Package 1 calls it after the commit, the first time with `waited_hours` 0, and asks the judge here.
    * The window is built here and never taken from the caller: the stored segments around the verified
-   * quote, `from: "attachment"` by the stored source kind, the quote alone for a source without
+   * quote, `from: "attachment"` for a quote from a mail attachment, also for an agent without `read`, the quote alone for a source without
    * segments, when the window holds a secret, or for an agent without `read` (`can_read`): retract
    * tells it whether a proposal was adopted, so a verdict on text it cannot read would reach it. The verdict acts through `quoteSupportEffect`. It
    * decides anew: mode, mandatory exceptions, `isBlocked` and `adoptionPaused` as they stand now, so a
@@ -226,8 +228,8 @@ export type QuoteSupportRequest = SupportWindow & { scope: string; statement: st
 /**
  * Package 3 implements it and `ProposalPort.settle` of package 1 calls it, for every proposal. Answers
  * `not-judged/off` where `memory.scopes.<s>.jev_uses` lacks `support`, the default: quote windows leave
- * the server only by an operator's decision per scope. For an attachment, where that use is on, it
- * answers `not-judged/attachment` and sends nothing.
+ * the server only by an operator's decision per scope. For an attachment, whether that use is on or off,
+ * it answers `not-judged/attachment` and sends nothing: such a proposal goes to a person (D414).
  * Its verdict acts only through `quoteSupportEffect`.
  */
 export interface QuoteSupportPort {

@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   `extraction-profile-rehash`) and stamps a rewritten rejection with the ruleset its old hash was built from, so a
   stored `secret-detected` rejection runs again only once the active ruleset differs from that one (with `r13`);
   while extraction is off this waits for an open with a model. Deploy this before any change of `RULESET`.
+- The capture cases of the quality suite read a model quote back with `unframedQuote` before scoring it, as `propose`
+  receives it: a quote across a line break (`⏎`) or a hidden character (`[U+XXXX]`, folded runs) no longer counts as a
+  quote rejection. `quote_rejection_rate`, `capture_recall_*` and `capture_precision` of runs before and after this
+  change are not comparable; compare only runs of the same side.
 
 ### Added
 
@@ -170,9 +174,36 @@ All notable changes to this project are documented here. The format follows
   spaces and whose attachments hold no readable text (was stored). The route judges the text after Paperless filled
   the attachments. Feeders store a mail whose body is blank but whose PDF has a text layer (Graph, Gmail, IMAP);
   `sources import` reads no attachment text and still refuses such a mail. Scope migration 0035 lets
-  `source.title` and `source_version.title` be NULL for a mail; a tombstone keeps a NULL title NULL. Extraction still
-  reads no attachment text (D313).
+  `source.title` and `source_version.title` be NULL for a mail; a tombstone keeps a NULL title NULL. Extraction reads
+  an attachment with wording (`text-layer`, `ocr`), and a quote from it passes the quote check (D414); an image
+  `description` is never read, so a mail whose only readable attachment is one is stored and its job ends `empty`.
 
+- Part of prompt `p3`: a mail's attachments are extracted (D414, lifts D313). The paragraphs of each attachment
+  with wording (`text-layer`, `ocr`; never a `description`) follow the mail text as segments without speaker, up to
+  40,000 characters per mail; what lies beyond is named in the prompt (`ATTACHMENTS NOT READ IN FULL`), the log line
+  `extraction-attachments-cut` and the job outcome (`attachments_not_read`). The system prompt explains both frame
+  lines: the segments under `ATTACHMENT <n>` have no speaker, so neither sender nor participant said them, and are
+  quoted like any other; about an attachment named under `ATTACHMENTS NOT READ IN FULL` nothing is claimed. A quote
+  that stands whole in one such attachment passes the quote check, also from an agent, and always goes to a person,
+  whether quote support is on or off and in every mode (also `autonomous`), and so does a resolution whose
+  `rationale_quote` stands in one; a quote over the seam of mail text and attachment does not. This state is released
+  only together with #61: both carry `p3` and its `profile_hash`. Attachment
+  text, OCR of scanned documents included (for example an identity card in an attachment), now goes to the extraction
+  provider, bounded only by `providers_allowed` per scope until the vault (sealed vault, detection at intake) exists. Contract: `ContextPack.segments[]` gains the optional `attachment`,
+  `ContextPack` the optional `attachments_not_read`, `ExtractionOutcome` `done`/`empty` the optional
+  `attachments_not_read`. An external runner with an older strict schema refuses such a claim: update it with `p3`.
+- Extraction prompt `p3` (D413): `profile_hash` changes, so every scope with extraction on extracts its sources
+  again under the new profile; open jobs of `p2` end as `failed(profile-replaced)`. The frame names a sender who
+  speaks every segment of a window once (`SPEAKER of every segment:`), marks the extracted source's blocks
+  `source=src` instead of its message id, and folds a run of three or more equal hidden characters into one
+  `[U+XXXX×n]` (`[U+XXXX×n spaced]` when whitespace stands between them), which a quote may carry and which
+  reads back as the stored text, up to whitespace the quote checks collapse anyway. The system prompt asks to answer
+  again every entry of PREVIOUS ENTRIES that the new version still carries. Other prompts (judges, MCP) are
+  unchanged. On 24 real mails the user prompt shrinks from 154k to 85k characters (−45 %), the cost per mail over the
+  API by 48 %. The system prompt and the details guide state each coupling of the details fields (a
+  fact or trait value only with a trait key, else both null), and a refused refinement names its fixed message in
+  the remedy (`schema-custom (key and value are set together)`); under `p2`, 13 of 24 mails needed a retry, 25 of
+  26 issues a value without a key.
 - Notion connectors no longer feed the extractor by default (D407): `connectors[].extract` takes `"all"` or `"off"`,
   default `"off"`, read from the connector that fed a page. A boolean is refused at start with a message naming the new
   value. Migration: replace `extract: true` by `"all"` and `extract: false` by `"off"`, or drop the key to stop

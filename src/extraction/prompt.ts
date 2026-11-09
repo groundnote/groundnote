@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ExtractionResult, type ContextPack, type RenderedPrompt } from "../contracts/extraction.js";
 import { newBoundary, renderForModel, UNTRUSTED_PREAMBLE, type TextUnit } from "../security/untrusted.js";
+import { ATTACHMENT_MAX_CHARS_PER_MAIL } from "./segments.js";
 
 /**
  * The frame around a pack (invariant 11): server text as is, every foreign text inside a block with a
@@ -15,13 +16,17 @@ const SYSTEM = [
   "- quote: copy the words verbatim from the segment named in `segment`; at least 20 characters. Never paraphrase a quote.",
   "- statement: one plain sentence in the language of the source that the quote carries; never more than the quote says.",
   "- supersedes, corroborates, answers, motivated_by, fulfils: only refs listed under CANDIDATES or PREVIOUS ENTRIES, else leave them empty.",
+  "- PREVIOUS ENTRIES lists the earlier entries of the whole source, also of segments outside this window: answer again only an entry a segment of THIS window still carries, with a quote from that segment, so the rerun does not retire it; leave out what no longer holds and what this window does not hold.",
   "- entity fields: an entity of a participant listed under PARTICIPANTS, or a handle new:<n> declared in new_entities. A new entity carries no identifier; set `participant` when it is one of the listed participants.",
   "- A subject field (fact.subject, resolution.subjects, trait.person) names who or what the statement is about; a role field (debtor, creditor, asked_by, asked_of, decided_by) names who holds that role. Take a participant only when the statement is about them or they hold the role, never the speaker only because they said it. A system, product, company, project or topic that is no participant: declare it in new_entities.",
-  "- fact and trait `key`: only from TRAIT KEYS; without a fitting key set key and value to null.",
+  "- fact and trait `key` and `value`: key and value are both set or both null; value only with a key from TRAIT KEYS. With TRAIT KEYS (none) or no fitting key, both are null and the value goes into statement.",
   "- new_entities `type`: only one of ENTITY TYPES, spelled as listed.",
-  "- resolution: rationale_state is `stated` only with a verbatim rationale_quote; never invent a reason.",
+  "- resolution: rationale_state is `stated` only with a verbatim rationale_quote; never invent a reason. `stated` sets rationale and rationale_quote, `not-stated` sets both to null. Only a resolution has motivated_by.",
   "- commitment: `due` is a date only when the source names or implies one (`derived` for 'by Friday', counted from TODAY); else `none` with `stated`.",
+  "- event: `occurred` fits `precision`: instant an ISO time in UTC ending in Z, day YYYY-MM-DD, month YYYY-MM.",
   "- reading: context is one sentence placing the statement; questions are how someone will later ask, at least one in German and one in English; applies_when is required for rule and note.",
+  "- ATTACHMENT <n> heads the segments of a mail attachment: their text has no speaker, so never take the sender or a participant as having said it; quote from such a segment as from any other.",
+  "- ATTACHMENTS NOT READ IN FULL names attachments you saw in part or not at all: claim nothing about what they hold.",
   "- Only the kinds listed under KINDS.",
   UNTRUSTED_PREAMBLE,
 ].join("\n");
@@ -29,19 +34,62 @@ const SYSTEM = [
 const plain = (text: string): TextUnit => ({ text, provenance: { kind: "groundnote" } });
 const foreign = (text: string, source: string): TextUnit => ({ text, provenance: { kind: "untrusted", source } });
 
+/**
+ * The source attribute of every block from the extracted source, which the SOURCE line names. The message id
+ * would repeat in each block header and is chosen by the sender; the server-written name carries no foreign text.
+ */
+const SRC = "src";
+
+type PackSegment = ContextPack["segments"][number];
+
+/**
+ * The server line before the first segment of an attachment in the window (D414); the file name is foreign
+ * text and stands only in a block. A window that starts inside an attachment says so.
+ */
+function attachmentHead(attachment: NonNullable<PackSegment["attachment"]>): TextUnit[] {
+  if (attachment.part > 1) return [plain(`ATTACHMENT ${String(attachment.n)} continued, no speaker`)];
+  return [plain(`ATTACHMENT ${String(attachment.n)} (${attachment.origin}), no speaker, file name:`), foreign(attachment.filename, SRC)];
+}
+
+/**
+ * A mail's sender speaks every paragraph: one block before the segments says so once, instead of once per
+ * segment. A window with more than one speaker keeps the speaker at each segment. The segments of an
+ * attachment stand after their head line and have no speaker.
+ */
+function segmentUnits(segments: ContextPack["segments"]): TextUnit[] {
+  const spoken = segments.filter((s) => s.attachment === undefined);
+  const speakers = new Set(spoken.map((s) => s.speaker));
+  const shared = speakers.size === 1;
+  const units = shared
+    ? [plain(spoken.length === segments.length ? "SPEAKER of every segment:" : "SPEAKER of every segment outside an attachment:"), foreign(spoken[0]?.speaker ?? "(unknown)", SRC), plain("SEGMENTS")]
+    : [plain("SEGMENTS")];
+  let open: number | null = null;
+  for (const s of segments) {
+    if (s.attachment !== undefined) {
+      if (open !== s.attachment.n) units.push(...attachmentHead(s.attachment));
+      open = s.attachment.n;
+      units.push(plain(`segment ${String(s.n)}:`), foreign(s.text, SRC));
+      continue;
+    }
+    open = null;
+    if (shared) units.push(plain(`segment ${String(s.n)}:`), foreign(s.text, SRC));
+    else units.push(plain(`segment ${String(s.n)}, speaker:`), foreign(s.speaker ?? "(unknown)", SRC), plain("text:"), foreign(s.text, SRC));
+  }
+  return units;
+}
+
 function packUnits(pack: ContextPack): TextUnit[] {
-  const src = `source/${pack.source.id}`;
   const units: TextUnit[] = [
-    plain(`SOURCE ${pack.source.kind}, version ${String(pack.source.version)}, at ${pack.source.occurred_at}; window ${String(pack.window.index)} of ${String(pack.window.count)}`),
+    plain(`SOURCE ${pack.source.kind}, version ${String(pack.source.version)}, at ${pack.source.occurred_at}; window ${String(pack.window.index)} of ${String(pack.window.count)}; quoted below as source=${SRC}`),
     plain(`TODAY ${pack.today}`),
     plain(`KINDS ${pack.kinds.join(", ")}`),
     plain(`TRAIT KEYS ${pack.trait_keys.length === 0 ? "(none)" : pack.trait_keys.join(", ")}`),
     plain(`ENTITY TYPES ${pack.entity_types.join(", ")}`),
   ];
-  if (pack.source.title !== null) units.push(plain("TITLE"), foreign(pack.source.title, src));
+  if (pack.source.title !== null) units.push(plain("TITLE"), foreign(pack.source.title, SRC));
   units.push(plain("PARTICIPANTS"));
   for (const p of pack.participants) {
-    units.push(plain(`participant ${String(p.n)}, entity ${p.entity ?? "unresolved"}, name:`), foreign(p.name, src));
+    units.push(plain(`participant ${String(p.n)}, entity ${p.entity ?? "unresolved"}, name:`), foreign(p.name, SRC));
   }
   units.push(plain("CANDIDATES"));
   for (const c of pack.candidates) units.push(plain(`${c.ref} (${c.kind}, said ${c.said_at}):`), foreign(c.statement, c.ref));
@@ -49,15 +97,16 @@ function packUnits(pack: ContextPack): TextUnit[] {
     units.push(plain(`PREVIOUS ENTRIES of this source; changed segments: ${pack.previous.changed_segments.join(", ") || "(none)"}`));
     for (const e of pack.previous.entries) units.push(plain(`${e.ref} (${e.kind}, said ${e.said_at}):`), foreign(e.statement, e.ref));
   }
-  units.push(plain("SEGMENTS"));
-  for (const s of pack.segments) {
-    units.push(plain(`segment ${String(s.n)}, speaker:`), foreign(s.speaker ?? "(unknown)", src), plain("text:"), foreign(s.text, src));
+  units.push(...segmentUnits(pack.segments));
+  if (pack.attachments_not_read !== undefined) {
+    const numbers = pack.attachments_not_read.join(", ");
+    units.push(plain(`ATTACHMENTS NOT READ IN FULL: ${numbers}; over the limit of ${String(ATTACHMENT_MAX_CHARS_PER_MAIL)} characters of attachment text per mail`));
   }
   return units;
 }
 
 export function renderPrompt(pack: ContextPack, boundary: string = newBoundary()): RenderedPrompt {
-  return { system: SYSTEM, user: renderForModel(packUnits(pack), boundary) };
+  return { system: SYSTEM, user: renderForModel(packUnits(pack), boundary, { foldRuns: true }) };
 }
 
 const REMEDY_MARK = "\nYOUR PREVIOUS ANSWER WAS REFUSED. Fix exactly these points and answer again:\n";

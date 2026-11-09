@@ -121,8 +121,8 @@ export class FakeQuoteSupportPort implements QuoteSupportPort {
   }
 
   judge(request: QuoteSupportRequest): Promise<QuoteSupportVerdict> {
-    if (!this.on.has(request.scope)) return Promise.resolve({ support: "not-judged", reason: "off" });
     if (request.from === "attachment") return Promise.resolve({ support: "not-judged", reason: "attachment" });
+    if (!this.on.has(request.scope)) return Promise.resolve({ support: "not-judged", reason: "off" });
     this.requests.push(request);
     return Promise.resolve(this.verdict);
   }

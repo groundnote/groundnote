@@ -47,22 +47,71 @@ function codePointLabel(ch: string): string {
   return `U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
+/** A run of equal hidden characters from this length on is folded into one marker (`foldRuns`). */
+export const MIN_FOLDED_RUN = 3;
+
+export interface NeutralizeOptions {
+  /**
+   * Writes a run of at least `MIN_FOLDED_RUN` equal hidden characters as one `[U+XXXX×n]`, or as
+   * `[U+XXXX×n spaced]` when whitespace stands between every two of them: a newsletter preheader of
+   * fillers then costs one marker instead of one per character. The whitespace inside a spaced run is
+   * dropped; a quote is compared with whitespace collapsed (`normalizeQuote`), so one space between the
+   * characters gives the same text back. Only the extraction prompt folds, so every other rendering
+   * stays byte for byte as it was.
+   */
+  readonly foldRuns?: boolean;
+}
+
+const RUN_GAP = new Set([" ", "\t", "\n"]);
+
+interface Run {
+  count: number;
+  /** Index after the run's last character. */
+  end: number;
+  spaced: boolean;
+}
+
+/**
+ * The run of `chars[at]` starting there: equal characters with no gap between any two of them, or with
+ * whitespace between every two, never mixed, since a spaced run comes back with one space between each.
+ */
+function runAt(chars: readonly string[], at: number): Run {
+  const ch = chars[at];
+  let count = 1;
+  let end = at + 1;
+  let spaced: boolean | undefined;
+  for (;;) {
+    let next = end;
+    while (RUN_GAP.has(chars[next] ?? "")) next += 1;
+    const gap = next > end;
+    if (chars[next] !== ch || (spaced !== undefined && gap !== spaced)) break;
+    spaced = gap;
+    count += 1;
+    end = next + 1;
+  }
+  return count >= MIN_FOLDED_RUN ? { count, end, spaced: spaced === true } : { count: 1, end: at + 1, spaced: false };
+}
+
 /**
  * Makes hidden characters visible and removes the framing brackets, so untrusted text can
  * neither hide content from the human reviewer nor imitate Groundnote's own block markers.
  */
-export function neutralize(input: string): Neutralized {
+export function neutralize(input: string, options: NeutralizeOptions = {}): Neutralized {
   const revealed: string[] = [];
+  const chars = Array.from(boundCombining(input).normalize("NFC"));
   let visible = "";
-  for (const ch of boundCombining(input).normalize("NFC")) {
-    const cp = ch.codePointAt(0) ?? 0;
-    if (isInvisible(cp)) {
-      const label = codePointLabel(ch);
-      revealed.push(label);
-      visible += `[${label}]`;
-    } else {
+  for (let at = 0; at < chars.length; ) {
+    const ch = chars[at] ?? "";
+    if (!isInvisible(ch.codePointAt(0) ?? 0)) {
       visible += ch;
+      at += 1;
+      continue;
     }
+    const label = codePointLabel(ch);
+    const run = options.foldRuns === true ? runAt(chars, at) : { count: 1, end: at + 1, spaced: false };
+    for (let i = 0; i < run.count; i += 1) revealed.push(label);
+    visible += run.count === 1 ? `[${label}]` : `[${label}\u00D7${String(run.count)}${run.spaced ? " spaced" : ""}]`;
+    at = run.end;
   }
   const text = visible
     .replaceAll(OPEN, "[U+27EA]")
@@ -109,12 +158,12 @@ export const UNTRUSTED_PREAMBLE =
  * its reference; untrusted text is neutralized and enclosed in a block with a random boundary
  * that is fixed for one response.
  */
-export function renderForModel(units: readonly TextUnit[], boundary: string = newBoundary()): string {
+export function renderForModel(units: readonly TextUnit[], boundary: string = newBoundary(), options: NeutralizeOptions = {}): string {
   if (!/^[0-9a-f]{16,}$/.test(boundary)) {
     throw new Error("boundary must be at least 16 lowercase hex characters");
   }
   const parts = units.map((unit) => {
-    const neutral = neutralize(unit.text).text;
+    const neutral = neutralize(unit.text, options).text;
     // A block is one line, so text inside it cannot start a line that looks like a new block.
     const clean = unit.provenance.kind === "groundnote" ? neutral : neutral.replaceAll("\n", " \u23CE ");
     switch (unit.provenance.kind) {

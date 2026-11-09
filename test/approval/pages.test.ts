@@ -5,7 +5,7 @@ import { accessApp, AUD, CHALLENGE, devApp, devEnv, PUBLIC_URL, type AppFixture 
 import { SourceRequest } from "../../src/domain/source-schemas.js";
 import { storeSource } from "../../src/domain/sources.js";
 import { MAIL_QUOTE, postProposal, proposalBody, serviceBearer, storeSources } from "../http/proposal-fixtures.js";
-import { mailRequest } from "../domain/sources-fixtures.js";
+import { jamieRequest, mailRequest } from "../domain/sources-fixtures.js";
 import { NOW } from "../support/db.js";
 import { callTool, mcpClient } from "../e2e/stack.js";
 
@@ -113,6 +113,61 @@ describe("approval pages", () => {
     expect(page).toContain("Shortened to the first 2,000 characters.");
     expect(page).toContain(`<a href="https://mail.example/long" rel="noopener noreferrer">Open the mail</a> for the rest.`);
     expect(page).not.toContain("x ".repeat(1100));
+  });
+
+  it("marks a quote the server read back from a spaced run of hidden characters, whose whitespace differs from the mail", async () => {
+    const s = await setup();
+    const x = String.fromCodePoint(0x34f);
+    const source = { kind: "mail", id: "mail:<preheader@example.org>", title: "Rechnung", occurred_at: "2026-03-12T09:00:00Z", sender: null, thread: null, link: null };
+    const preheader = `Ihre Rechnung ist da ${`${x}  `.repeat(4)}Die Rechnung geht bis Freitag raus.`;
+    const stored = storeSource(s.f.stores.scopes.open("acme"), SourceRequest.parse(mailRequest({ source, text: preheader })), { feeder: "service:0", now: NOW });
+    expect(stored.ok).toBe(true);
+    const quote = `Ihre Rechnung ist da ${x} ${x} ${x} ${x} Die Rechnung geht bis Freitag`;
+    const id = await s.propose({ source: { kind: "mail", id: "mail:<preheader@example.org>", quote, link: null } });
+    const page = await (await s.get(`/approval/rules/${id}`)).text();
+    expect(page).toContain(`<mark>Ihre Rechnung ist da ${`${x}  `.repeat(4)}Die Rechnung geht bis Freitag</mark> raus.`);
+  });
+
+  it.each([
+    ["a soft hyphen", "Die Rech­nung geht bis Freitag an den Einkauf", " raus."],
+    ["a zero-width space after a word", "Die Preisliste geht bis​ Freitag an den Einkauf", "."],
+    ["a euro sign after a number", "Wir zahlen 500€ bis Freitag an den Einkauf", "."],
+    ["a symbol after a letter", "Das Team schreibt den Dienst in C++ bis Ende", " Mai."],
+    ["an apostrophe", "Das geht’s bis Freitag an den Einkauf", ", sagt sie."],
+    ["a mail address", "Die Preisliste geht bis Freitag an einkauf@example.org", " raus."],
+  ])("marks a quote in a mail whose word carries %s", async (_, quote, rest) => {
+    const s = await setup();
+    const source = { kind: "mail", id: "mail:<glued@example.org>", title: "Preise", occurred_at: "2026-03-12T09:00:00Z", sender: null, thread: null, link: null };
+    const stored = storeSource(s.f.stores.scopes.open("acme"), SourceRequest.parse(mailRequest({ source, text: `${quote}${rest}` })), { feeder: "service:0", now: NOW });
+    expect(stored.ok).toBe(true);
+    const id = await s.propose({ source: { kind: "mail", id: "mail:<glued@example.org>", quote, link: null } });
+    const page = await (await s.get(`/approval/rules/${id}`)).text();
+    expect(page).toContain(`<mark>${quote}</mark>${rest}`);
+  });
+
+  it("outlines a meeting segment the quote only starts in, and marks none", async () => {
+    const s = await setup();
+    const segments = [
+      { start_s: 0, speaker: "Anna", text: "Guten Morgen." },
+      { start_s: 118, speaker: "Bob", text: "Bei den schwarzen Haken müssen wir" },
+      { start_s: 121, speaker: "Bob", text: "immer erst die Lieferzeit abfragen." },
+    ];
+    const raw = jamieRequest({ source: { kind: "jamie", id: "jamie:m-43", title: "Weekly", occurred_at: "2026-03-12T09:00:00Z", sender: null, link: null }, segments });
+    expect(storeSource(s.f.stores.scopes.open("acme"), SourceRequest.parse(raw), { feeder: "service:0", now: NOW }).ok).toBe(true);
+    const quote = "Bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen";
+    const id = await s.propose({ source: { kind: "jamie", id: "jamie:m-43", quote, timestamp_s: 118, link: null } });
+    const page = await (await s.get(`/approval/rules/${id}`)).text();
+    expect(page).toContain(`<p class="quoted"><span class="at">1:58</span><strong>Bob:</strong> Bei den schwarzen Haken müssen wir</p>`);
+    expect(page).not.toContain("<mark>");
+  });
+
+  it("marks, not outlines, a meeting quote written in another case and punctuation", async () => {
+    const s = await setup();
+    const quote = "BEI DEN SCHWARZEN HAKEN, müssen wir immer erst die Lieferzeit abfragen!";
+    const id = await s.propose({ source: { kind: "jamie", id: "jamie:m-42", quote, timestamp_s: 120, link: null } });
+    const page = await (await s.get(`/approval/rules/${id}`)).text();
+    expect(page).toContain("<mark>Bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen</mark>.");
+    expect(page).not.toContain(`<p class="quoted">`);
   });
 
   it("takes the source link and the speaker from the stored source, not from the proposal", async () => {
