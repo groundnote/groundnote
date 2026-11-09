@@ -17,7 +17,9 @@ All notable changes to this project are documented here. The format follows
   to the relation judge once the rule is adopted. A refused link falls away alone and is logged (`proposal-links`, numbers
   only) and counted in `ProposalResult.links_dropped` and the job's `outcome.links_dropped`. A replaced or expired
   proposal ends its links; a redaction of the rule always takes the links holding its quote (`required` in the preview).
-  The approval pages show a link without confidence as "follows the proposal" instead of 0 %. No migration.
+  The approval pages show a link without confidence as "follows the proposal" instead of 0 %. **Migration:** scope
+  migration 0038 rebuilds `link` with the new column `follows_proposal` (0 or 1, stored links get 0) and the CHECKs that
+  bind it to `confidence` null; the export carries the new column (additive). 0038 needs 0037 (D415) first.
 - **Breaking:** the ruleset of the classification is no longer part of the extraction profile (D411). A new ruleset
   creates no extraction job; the first claim of a scope after the start and `extraction backfill` queue again only the
   jobs of the current profile whose output the secret scan of another or an unknown ruleset rejected. `extraction_job`
