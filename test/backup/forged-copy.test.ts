@@ -844,21 +844,15 @@ describe("the schema of a copy (also where no .mac exists: a key holder or a Lit
     expect(problem).not.toContain("forged_swallow");
   });
 
-  /**
-   * In a transaction, as the runner applies a migration (src/db/migrate.ts): outside one, every statement
-   * commits and syncs the file on its own, thousands of times for the control, which then took over 60 s under load.
-   */
   function copyAtVersion(version: number, name: string): string {
     const path = join(tempDir(), name);
     const db = new Database(path);
-    db.transaction(() => {
-      for (const migration of scopeMigrations) {
-        if (migration.version > version) continue;
-        if (migration.build !== undefined) db.exec(migration.build(db));
-        db.exec(migration.sql);
-      }
-      db.prepare("INSERT INTO meta (singleton, scope, schema_version, created_at) VALUES (1, 'acme', ?, ?)").run(version, NOW.toISOString());
-    })();
+    for (const migration of scopeMigrations) {
+      if (migration.version > version) continue;
+      if (migration.build !== undefined) db.exec(migration.build(db));
+      db.exec(migration.sql);
+    }
+    db.prepare("INSERT INTO meta (singleton, scope, schema_version, created_at) VALUES (1, 'acme', ?, ?)").run(version, NOW.toISOString());
     db.close();
     return path;
   }

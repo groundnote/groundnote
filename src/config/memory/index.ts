@@ -32,8 +32,17 @@ export const ExtractionConfig = z
     /**
      * USD per million tokens. The internal runner needs it for every API call; for the subscription runner,
      * which reports no cost, the server books usage at this price, else at the model's list price (Q15).
+     * Cache rates left out are the model's list rates, else the input price (`priceOf`).
      */
-    price: z.object({ input_usd_per_mtok: z.number().min(0).max(1000), output_usd_per_mtok: z.number().min(0).max(1000) }).strict().optional(),
+    price: z
+      .object({
+        input_usd_per_mtok: z.number().min(0).max(1000),
+        output_usd_per_mtok: z.number().min(0).max(1000),
+        cache_read_usd_per_mtok: z.number().min(0).max(1000).optional(),
+        cache_write_usd_per_mtok: z.number().min(0).max(1000).optional(),
+      })
+      .strict()
+      .optional(),
     kinds: z
       .array(z.enum(ENTRY_KINDS))
       .min(1)
