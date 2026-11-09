@@ -303,6 +303,7 @@ proposals measured on real data are in [docs/roadmap.md](docs/roadmap.md), chang
 
 ## Documentation
 
+- [Operator guides](docs/guide/README.md): install, configure, connect sources, back up and run an instance; [llms.txt](llms.txt) is the entry point for AI assistants
 - [Configuration](docs/configuration.md): `groundnote.json`, environment variables, Cloudflare Access, backup
 - [Architecture](docs/architecture.md): the contract for data model, API and authentication
 - [Approval modes](docs/approval-modes.md) A/B/C, classification and retract

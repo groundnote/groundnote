@@ -1485,7 +1485,7 @@ The operator decided the open questions on 2026-11-06 (approval-modes.md §16).
 ### 15.2 Redaction and encryption (docs/redaction.md, slices R1–R7)
 
 **Status: built.** [redaction.md](redaction.md) is the binding contract, decided by
-Ruben on 2026-11-06 (its section 16); deviations D111–D120. Operating steps: [backup.md](backup.md).
+the maintainers on 2026-11-06 (its section 16); deviations D111–D120. Operating steps: [backup.md](backup.md).
 
 **Scope.** Erasure of personal content by tombstone (rows stay, content goes), secure delete,
 per-scope age keys for backups and exports, volume encryption as a mandatory operating step, the

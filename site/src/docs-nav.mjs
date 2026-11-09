@@ -4,6 +4,19 @@
 // themselves stay in English.
 export const DOCS_NAV = [
   {
+    group: "Guides",
+    groupDe: "Anleitungen",
+    items: [
+      {
+        file: "guide/README.md",
+        label: "Operator guides",
+        labelDe: "Anleitungen für Betreiber",
+        summary: "Every task of running an instance and the guide for it, with commands, expected output, a check and a way back.",
+        summaryDe: "Jede Aufgabe im Betrieb einer Instanz und die Anleitung dazu, mit Befehlen, erwarteter Ausgabe, Prüfschritt und Rückweg.",
+      },
+    ],
+  },
+  {
     group: "Run it",
     groupDe: "Betrieb",
     items: [

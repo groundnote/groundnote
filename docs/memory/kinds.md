@@ -2,7 +2,7 @@
 
 Contract: [docs/memory.md](../memory.md) §3, §6 and the addendum of 2026-11-06; ownership:
 [ownership.json](ownership.json). This page names what the package built, where it departs from the
-contract (D291–D299), what the coordinator approved beyond the map, and what is left for the integration.
+contract (D291–D299), what the maintainers approved beyond the map, and what is left for the integration.
 
 ## What is built
 
@@ -100,7 +100,7 @@ deterministic checks let through, not whether it was right. Package 8 measures p
 | D298 | `DETAILS.commitment.state` holds `handed-off`, which needs `handoff`. | A handed-off commitment stays `open` with `handoff` set; nothing writes `handed-off`. | The read suite treats "handed off" as open with a handoff, and pending handoffs as open without one. Removing the dead value is a contract change (addenda). |
 | D299 | Package 1 indexes the reading fields in stages a and b. | Stage a gets weight 2, as relations and below the statement; the month in stage b is the UTC month of `said_at`; entity names from `details` are not indexed. | The fields are unchecked paraphrase; the embedding path knows no instance zone; indexing entity names would make every entity redaction re-index the entries that name it, which needs its own decision. |
 
-## Addenda approved by the coordinator
+## Addenda approved by the maintainers
 
 - **Files given to `kinds`:** `src/db/fts.ts` and `src/search/stage-a.ts` (the second needed no change).
 - **Migrations:** each package appends its own migrations to `src/db/migrations/scope/index.ts` (variant A, no

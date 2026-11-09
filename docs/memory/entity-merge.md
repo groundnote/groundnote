@@ -46,7 +46,7 @@ Three gaps made a merge pay off less than it should, or not be undone:
 - **D382 Clusters from strong signals, target preselected.** An edge joins two live, unredacted entities when
   - `name`: `normalize(name)` is equal (`src/graph/normalize.ts`, the key `entity_resolve` uses) under the same parent,
     and their legal forms do not contradict: `Acme` and `Acme GmbH` join, `Acme GmbH` and `Acme AG` do not, they are two
-    legal persons (coordinator, 2026-11-08). A name without a legal form still joins both; such a cluster names its
+    legal persons (maintainers, 2026-11-08). A name without a legal form still joins both; such a cluster names its
     `legalForms`, and the form ticks nothing;
   - `alias`: a normalised alias of one equals the normalised name or an alias of the other, under the same parent;
   - `identifier`: two non-persons share a web domain, as a `domain` or as the domain of a role address, never a freemail

@@ -3,7 +3,7 @@
 **Status: built** (slices G1–G8; the agent guide G9 is [agents.md](agents.md)). Architect draft of 2026-11-05. Extends [architecture.md](architecture.md) (§14
 links here) and becomes part of the binding contract once accepted. Source: the German contract,
 `datenmodell.md` section "Wissensgraph" (rules G1–G8) and `api-vertrag.md` section H, decided by
-Ruben on 2026-11-05. Places where this file departs from it are D59–D66 in
+the maintainers on 2026-11-05. Places where this file departs from it are D59–D66 in
 [abweichungen.md](abweichungen.md); new terms are in [glossary.md](glossary.md).
 
 A small graph **inside each scope file**: entities in one tree of any depth, with history, and links

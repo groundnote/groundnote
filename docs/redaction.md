@@ -1,11 +1,10 @@
 # Redaction, crypto-shredding and encryption at rest
 
-**Status: binding (Ruben 2026-11-06, "wie empfohlen"), built (slices R1–R7).** Written
+**Status: binding (maintainer decision, 2026-11-06), built (slices R1–R7).** Written
 against the code of `integrate/phase1` @ `4051ecd`. Authoritative English design for erasure,
 per-scope backup keys, encryption at rest and the redaction checks of `groundnote doctor`. It aligns
-with the German contract (hq `playbooks/wissensdienst/datenmodell.md`, sections "Endgültig löschen
-mit Grabstein" and "Verschlüsselung und Krypto-Shredding"; `api-vertrag.md`, B "Endgültig löschen";
-hq commit `c0d7c160`) and lists every departure in [Deviations](#14-deviations). It supersedes the
+with the German contract (`datenmodell.md`, sections "Endgültig löschen
+mit Grabstein" and "Verschlüsselung und Krypto-Shredding"; `api-vertrag.md`, B "Endgültig löschen") and lists every departure in [Deviations](#14-deviations). It supersedes the
 erasure proposal in [security/data-at-rest.md](security/data-at-rest.md). The word in code and in
 this document stays `redaction`; what a person reads on the approval page says "Endgültig löschen"
 (section 5.3).
@@ -801,7 +800,7 @@ open of a scope does not set `purged` while such a folder lies there. While a jo
    content, as the token class of its column says (section 3.6): name, alias, title, sender, address, speaker, relations and keywords from
    3 characters, statement, quote, excerpt, segment text, attachment text, filename and external id, links, reason and evidence from 4 characters. So a search
    that found nothing still loses a term that only stood in removed text. Other rows that happen to share
-   such a word lose their terms too: confidentiality before statistics (Ruben, 2026-11-06). `input_sha256`,
+   such a word lose their terms too: confidentiality before statistics (maintainer decision, 2026-11-06). `input_sha256`,
    `refs`, `feedback` stay (hashes and refs only). `'[]'` satisfies the `search` CHECK. The `stages` column
    holds stage states and counts today; it is cleared with the others so a later stage cannot widen it unseen.
 4. `dropLexicalIndex(db)`.
@@ -1250,7 +1249,7 @@ file: <n> versions, ops.sqlite remembers <m>; restore ops.sqlite afterwards, tom
 slice R7 rewrites `backup.md` to this order. A rewound `ops.sqlite` can also name an older current key in
 `scope_key`; `doctor` reports that as `scope-keys`, and the operator registers the key again.
 
-### 7.1 A redaction starts a backup at once (Ruben, 2026-11-06)
+### 7.1 A redaction starts a backup at once (maintainer decision, 2026-11-06)
 
 Decision: gelöscht bleibt gelöscht, so the newest copy must not hold the content for up to a day.
 
@@ -1274,7 +1273,7 @@ Decision: gelöscht bleibt gelöscht, so the newest copy must not hold the conte
 - Old archives in `backup.export_directory` follow section 8; the new archive comes with the next
   `backup nightly`.
 
-### 7.2 Which journal a restore uses (Ruben, 2026-11-06)
+### 7.2 Which journal a restore uses (maintainer decision, 2026-11-06)
 
 `groundnote restore --to <path> --scope <s> [--from litestream|copy] [--journal <path>]
 [--accept-lost-tombstones] [--json]`:
@@ -1403,7 +1402,7 @@ there. `ops.sqlite.age` has no recorded hash: only its MAC stands.
 
 **Tombstone in the file, not in the journal.** In verify and probe it is the failed check
 `tombstones-subset`, because the live journal is never older than a backup of it. In `restore` it is the
-refusal `journal-not-newer` of section 7.2 (Ruben, 2026-11-06; decision 8), which
+refusal `journal-not-newer` of section 7.2 (maintainer decision, 2026-11-06; decision 8), which
 `--accept-lost-tombstones` turns into a warning.
 
 **Nightly archive (D94).** `writeExport` writes `<export_directory>/<scope>/<scope>-export-<stamp>.tar.gz.age`
@@ -1672,22 +1671,22 @@ and `D-R15` (against our own proposal, not the contract) are done and gone.
 
 | # | Contract | Groundnote | Why | Was |
 |---|---|---|---|---|
-| D111 | Architecture invariants 1 and 3: history is append-only, the quote never changes after version 1. hq: content columns become `NULL` or the marker `[gelöscht]`. | One exemption: the apply trigger of a tombstone sets content columns to redacted values (3.3), per column `NULL`, `'[]'`, `''`, `REDACTED_TEXT = '[redacted, see tombstone]'`, and fixed values for `source_auth` (3.2). | Erasure demands (GDPR Art. 17) must be honoured without losing the audit trail. Existing CHECKs forbid `NULL` and short values; no rebuild of the append-only tables. ASCII marker, English identifiers. | D-R1, D-R3 |
+| D111 | Architecture invariants 1 and 3: history is append-only, the quote never changes after version 1. German contract: content columns become `NULL` or the marker `[gelöscht]`. | One exemption: the apply trigger of a tombstone sets content columns to redacted values (3.3), per column `NULL`, `'[]'`, `''`, `REDACTED_TEXT = '[redacted, see tombstone]'`, and fixed values for `source_auth` (3.2). | Erasure demands (GDPR Art. 17) must be honoured without losing the audit trail. Existing CHECKs forbid `NULL` and short values; no rebuild of the append-only tables. ASCII marker, English identifiers. | D-R1, D-R3 |
 | D112 | Architecture section 4: no manual checkpoints, no `VACUUM`; pragmas list. | `secure_delete = ON`, `temp_store = MEMORY` on every handle; `TRUNCATE` checkpoint and `VACUUM` after migration 0006 and after each redaction; `optimize` on FTS5 in 0006, which the contract does not name. | Freed pages, the WAL, temporary files and FTS5 segments would otherwise keep removed content (measured, 4.1). | D-R2 |
-| D113 | hq: target may be a single version `regel/…@n`; the columns `aussage, zitat, sprecher, bezuege, stichworte, grund` and the source fields. | Whole rules and entities only; `source/manual:*` is no target. Additionally `decision.reason`, `review.reason`, `rule_version.source_link`, `source_auth`, and for a source `speaker` and `source_link` of citing versions; links touching the target are offered preselected. | A statement usually survives in the neighbouring versions (confirm copies it). The rest are copies of or comments on the removed content. | D-R4, D-R5 |
-| D114 | hq: `vorschau_id` held by the server, valid 15 minutes; `GET /freigabe/schwaerzen/vorschau?ziel=`, `POST /v1/schwaerzungen`; "nur Person". | Stateless HMAC-signed preview token (15 minutes) with a stamp, plus typed confirmation of the target. Routes `/approval/redact`, `/v1/redactions/preview`, `/v1/redactions`, with `scope` required; an entry page without `target`; a separate right `redact`, persons only; refused while a backup runs. German only on the page. | No new table, same pattern as the CSRF token; the typed ref prevents a mis-click on an irreversible step. A source ref has no scope. Not everyone who decides may erase (decision 3). The lock keeps a snapshot from outliving a tombstone. | D-R6 |
-| D115 | hq: `schluessel_rotieren: true` rotates. Architecture invariant 9: secrets only from the environment. | The request is journaled; rotation is `groundnote key rotate` by the operator. Age identities come from files under `GROUNDNOTE_KEY_DIR` (`0600`), and a missing variable does not refuse the start. | The service reads the key directory only (read-only mount). Several keys per scope for rotation; the environment leaks to spawned children and `docker inspect`. Reads must survive a key problem, and everything leaving the host fails closed. | D-R7, D-R9 |
-| D116 | hq: `verschluesselung.ruhe: sqlcipher \| volume`. Existing `at_rest` was optional. | `at_rest.kind: volume` only, required (start refusal), `sqlcipher` rejected. | The check does not hold, measured (section 10). Breaking accepted (decision 5). | D-R8 |
+| D113 | German contract: target may be a single version `regel/…@n`; the columns `aussage, zitat, sprecher, bezuege, stichworte, grund` and the source fields. | Whole rules and entities only; `source/manual:*` is no target. Additionally `decision.reason`, `review.reason`, `rule_version.source_link`, `source_auth`, and for a source `speaker` and `source_link` of citing versions; links touching the target are offered preselected. | A statement usually survives in the neighbouring versions (confirm copies it). The rest are copies of or comments on the removed content. | D-R4, D-R5 |
+| D114 | German contract: `vorschau_id` held by the server, valid 15 minutes; `GET /freigabe/schwaerzen/vorschau?ziel=`, `POST /v1/schwaerzungen`; "nur Person". | Stateless HMAC-signed preview token (15 minutes) with a stamp, plus typed confirmation of the target. Routes `/approval/redact`, `/v1/redactions/preview`, `/v1/redactions`, with `scope` required; an entry page without `target`; a separate right `redact`, persons only; refused while a backup runs. German only on the page. | No new table, same pattern as the CSRF token; the typed ref prevents a mis-click on an irreversible step. A source ref has no scope. Not everyone who decides may erase (decision 3). The lock keeps a snapshot from outliving a tombstone. | D-R6 |
+| D115 | German contract: `schluessel_rotieren: true` rotates. Architecture invariant 9: secrets only from the environment. | The request is journaled; rotation is `groundnote key rotate` by the operator. Age identities come from files under `GROUNDNOTE_KEY_DIR` (`0600`), and a missing variable does not refuse the start. | The service reads the key directory only (read-only mount). Several keys per scope for rotation; the environment leaks to spawned children and `docker inspect`. Reads must survive a key problem, and everything leaving the host fails closed. | D-R7, D-R9 |
+| D116 | German contract: `verschluesselung.ruhe: sqlcipher \| volume`. Existing `at_rest` was optional. | `at_rest.kind: volume` only, required (start refusal), `sqlcipher` rejected. | The check does not hold, measured (section 10). Breaking accepted (decision 5). | D-R8 |
 | D117 | Architecture section 12 and 11.1, D93: plaintext copies at `<dir>/scopes/<scope>.sqlite`, temporary file next to the target. | `backup run` writes `.sqlite.age` and `ops.sqlite.age` plus `.sha256`, the `VACUUM INTO` temporary file stays in the data directory; fetch refuses plaintext (`copy-not-encrypted`); run writes the `.age` copy, leaves a plaintext copy for the operator and names it (`detail`, `backup-encrypted`); `noRegression` decrypts the previous copy. | A copy must be encrypted before it leaves the data dir; an operator `sqlite3 .backup` cannot do that. Breaking accepted (decision 4). | D-R10 |
-| D118 | D71, D94: export `.tar.gz`, nightly plaintext. hq: on redaction the export is regenerated at once and older exports in the export folder are deleted. Architecture 11.2: Groundnote never deletes old archives. | `.tar.gz.age` to the **scope key only**, no `recipient=`, `.sha256` of the ciphertext. A redaction deletes the scope's archives at once; the next `backup nightly` writes the new one. | Exports at rest are backups too and must be shreddable; an export to a reader's own key would be out of reach (decision 2). The new archive comes from the restored backup, like every nightly one (D94); no export is better than one built in the request path. | D-R11, D-R13 |
-| D119 | hq: rows in `abruf`/`rueckmeldung` naming the target are cleared. D92: `read_source` only in the process log. | `search_log` `terms`, `variants`, `stages` → `'[]'` by ref and by removed name tokens; `feedback` and `input_sha256` stay. `read_source` is an operation of the CHECK now and `GET /v1/sources/:id` writes a `search_log` row instead of its process log line. | `feedback` holds refs only; the hash cannot be reversed without the text. The rebuild happens once. | D-R14 |
-| D120 | hq: Litestream "nur mit Bucket-Verschlüsselung", shredding means deleting the prefix. | Same, plus the reseed procedure with `groundnote backup reseeded` (4.5), which records the operator's statement; `doctor` warns until then. The replica's history is discarded. | The replica keeps old pages until its retention ends, and Groundnote cannot see the bucket (decision 7). | new |
+| D118 | D71, D94: export `.tar.gz`, nightly plaintext. German contract: on redaction the export is regenerated at once and older exports in the export folder are deleted. Architecture 11.2: Groundnote never deletes old archives. | `.tar.gz.age` to the **scope key only**, no `recipient=`, `.sha256` of the ciphertext. A redaction deletes the scope's archives at once; the next `backup nightly` writes the new one. | Exports at rest are backups too and must be shreddable; an export to a reader's own key would be out of reach (decision 2). The new archive comes from the restored backup, like every nightly one (D94); no export is better than one built in the request path. | D-R11, D-R13 |
+| D119 | German contract: rows in `abruf`/`rueckmeldung` naming the target are cleared. D92: `read_source` only in the process log. | `search_log` `terms`, `variants`, `stages` → `'[]'` by ref and by removed name tokens; `feedback` and `input_sha256` stay. `read_source` is an operation of the CHECK now and `GET /v1/sources/:id` writes a `search_log` row instead of its process log line. | `feedback` holds refs only; the hash cannot be reversed without the text. The rebuild happens once. | D-R14 |
+| D120 | German contract: Litestream "nur mit Bucket-Verschlüsselung", shredding means deleting the prefix. | Same, plus the reseed procedure with `groundnote backup reseeded` (4.5), which records the operator's statement; `doctor` warns until then. The replica's history is discarded. | The replica keeps old pages until its retention ends, and Groundnote cannot see the bucket (decision 7). | new |
 
 ## 15. Glossary additions
 
 Merged into [glossary.md](glossary.md), section "Redaction and encryption".
 
-## 16. Decided (Ruben, 2026-11-06)
+## 16. Decided (maintainer decision, 2026-11-06)
 
 1. `doctor`: a backup is too old from **26 h** (default, configurable). Built already.
 2. **Export only to the scope key.** No `recipient=` of the reader (sections 5, 8, 9; D118).
@@ -1701,9 +1700,9 @@ Merged into [glossary.md](glossary.md), section "Redaction and encryption".
 9. **A redaction starts a backup at once;** a failure turns `doctor` red (section 7.1).
 10. **`backup.retention_days` is required**, a further break of existing configs next to `at_rest`: the answer names the expiry date, and a guessed default would state a false erasure deadline.
 
-Points 8 to 10 were decided by the coordinator on Ruben's behalf ("gelöscht bleibt gelöscht"), 2026-11-06.
+Points 8 to 10 were decided by the maintainers ("gelöscht bleibt gelöscht"), 2026-11-06.
 
-### 16.1 Named in this document without a decision of Ruben
+### 16.1 Named in this document without a maintainer decision
 
 - **AT6 changes form** (section 6): the CLI closure gains the closure of `replay.ts` because `restoreScope`
   runs without a service and must replay. The alternative is that `groundnote restore` needs the service.

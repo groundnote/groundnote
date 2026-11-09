@@ -129,7 +129,7 @@ per chat and day; private mails through `groundnote sources import` (`.eml`).
 ## Search stages a / a+b / a+b+c
 
 Same data after the person's decisions, 22 sessions each; stage c with the JEV reranker, started
-by the coordinator because the local permission check refused passing the key here.
+by the maintainers because the local permission check refused passing the key here.
 
 | Measure | a | a+b | a+b+c |
 |---|---|---|---|

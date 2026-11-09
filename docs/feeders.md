@@ -44,7 +44,7 @@ answer from the operator; none of them blocks S1 or S2.
 | `event.id` null and `attendees` empty for meetings without a calendar entry | measured |
 | `participants[]` are "people who actually spoke", `email` is "Email address (if available)"; `event.attendees` are "people invited to the calendar event" | documented |
 | Where `participants[].email` comes from is **not stated**, and no check is. A speaker's name is typed in as free text or recognised by Jamie; a meeting without a calendar entry still had an address on a participant, so it is not only taken from the invitation | checked 2026-11-06 (docs, two real meetings); stays unclear, so §9.4 does not rely on it |
-| Meeting deep link | **not available**: neither the REST answer nor the docs carry one, and `hq` knows only the host. Decided (coordinator, 2026-11-06): `link` is nullable for jamie, the source is identified by `jamie:<meeting-id>`, a link comes only from the optional `link_template` of the feeder, without a default (§9.4) |
+| Meeting deep link | **not available**: neither the REST answer nor the docs carry one, and the original contract knows only the host. Decided (maintainers, 2026-11-06): `link` is nullable for jamie, the source is identified by `jamie:<meeting-id>`, a link comes only from the optional `link_template` of the feeder, without a default (§9.4) |
 | How `meetings.get` answers for a meeting the key cannot see | **measured 2026-11-06** with an unknown id: `403`, body `error.json.data {code: "FORBIDDEN", httpStatus: 403, path: "meetings.get"}`; a bad key answers `401`. A really deleted meeting was not deleted to test it. Jamie cannot tell deleted from no longer shared, so both read as gone: a notice only, nothing is removed |
 
 ### 2.2 Microsoft Graph (learn.microsoft.com)
@@ -172,7 +172,7 @@ is `version > current`, sorted, `meta.schema_version` takes each number as it ru
 pending compares numbers and nothing records what ran. Fresh files are not at risk. So no file that
 survives (operator instance, restored backup) may reach 8 before 0006 and 0007 are in the index (Q4).
 
-**Ledger (coordinator, 2026-11-06).** The runner keeps `schema_applied (version, applied_at)` in every file. A file without it is filled once with all known migrations `<= schema_version`. A known migration missing from the ledger below `schema_version` aborts with a named `MigrationGapError`, instead of being skipped. The merge order stays binding: the error names the mistake, it does not repair it.
+**Ledger (maintainers, 2026-11-06).** The runner keeps `schema_applied (version, applied_at)` in every file. A file without it is filled once with all known migrations `<= schema_version`. A known migration missing from the ledger below `schema_version` aborts with a named `MigrationGapError`, instead of being skipped. The merge order stays binding: the error names the mistake, it does not repair it.
 
 ### 5.2 `Migration.build` and the rebuild procedure
 
