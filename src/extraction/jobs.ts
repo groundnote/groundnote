@@ -3,6 +3,7 @@ import { DELIVER_FAILED, RESULT_DEADLINE_HOURS, RETRY_DELAYS_S, type ExtractionO
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
 import { ExtractionListener } from "./listener.js";
+import { LEASE_EXPIRED } from "./ops-schemas.js";
 import { currentProfileHash, type ExtractionSettings } from "./profile.js";
 
 /** The rows of `extraction_job` and what changes them; every write names the state it expects. */
@@ -107,9 +108,6 @@ export function transientFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, e
     db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(row.id);
   })();
 }
-
-/** The code of a job whose lease ran out once more after the last retry delay. */
-export const LEASE_EXPIRED = "lease-expired";
 
 /** Leases that ran out are transient failures; open jobs of a replaced profile end as `failed`. */
 export function sweep(db: Db, currentHash: string, now: Date): void {

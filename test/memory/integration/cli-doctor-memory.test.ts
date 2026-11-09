@@ -88,6 +88,7 @@ describe("doctor lines of the memory phase", () => {
     expect(f["memory-runners"]?.status).toBe("fail");
     expect(f["extraction-overdue"]).toMatchObject({ status: "fail", message: "acme: 2 overdue" });
     expect(f["extraction-failed"]).toMatchObject({ status: "warn", message: "acme: 1 deliver-failed:TypeError" });
+    expect(f["extraction-failed"]?.remedy).not.toContain("--expired");
     expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 2 job(s) ended at max_tokens_per_job 400000" });
     expect(f["extraction-token-limit"]?.remedy).toContain("memory.extraction.max_tokens_per_job");
     expect(f.quality?.status).toBe("fail");
@@ -95,9 +96,20 @@ describe("doctor lines of the memory phase", () => {
     expect(JSON.stringify(f)).not.toContain(TOKEN);
   });
 
+  it("warns on extraction-failed while jobs of the current profile stand as failed(lease-expired), with backfill --expired as remedy", () => {
+    const expired = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "lease-expired": 2, "token-limit:100000": 13 } }] })));
+    expect(expired["extraction-failed"]).toMatchObject({ status: "warn", message: "acme: 2 lease-expired" });
+    expect(expired["extraction-failed"]?.remedy).toContain("groundnote extraction backfill <scope> --expired");
+    expect(expired["extraction-failed"]?.remedy).not.toContain("extraction-deliver-failed");
+    const both = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "deliver-failed:TypeError": 1, "lease-expired": 1 } }] })));
+    expect(both["extraction-failed"]).toMatchObject({ status: "warn", message: "acme: 1 deliver-failed:TypeError; acme: 1 lease-expired" });
+    expect(both["extraction-failed"]?.remedy).toContain("extraction-deliver-failed");
+    expect(both["extraction-failed"]?.remedy).toContain("--expired");
+  });
+
   it("skips every line without an answer of the ops socket, and is ok when all is quiet", () => {
     expect(checkMemory(facts({ asked: false })).every((x) => x.status === "skip")).toBe(true);
-    const quiet = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "lease-expired": 1, "profile-replaced": 3, "token-limit:100000": 13, "token-limit": 1 } }] })));
+    const quiet = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "profile-replaced": 3, "token-limit:100000": 13, "token-limit": 1 } }] })));
     expect(quiet["extraction-overdue"]?.status).toBe("ok");
     expect(quiet["extraction-failed"]?.status).toBe("ok");
     expect(quiet["extraction-token-limit"]?.status).toBe("ok");

@@ -20,6 +20,9 @@ export const ExtractionStatus = z
   .strict();
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
 
+/** The code of a job whose lease ran out once more after the last retry delay; `doctor` warns on it. */
+export const LEASE_EXPIRED = "lease-expired";
+
 /** The body of the backfill route; `expired` also queues the jobs that ended as `failed(lease-expired)`. */
 export const BackfillRequest = z.object({ expired: z.boolean().optional() }).strict();
 export type BackfillRequest = z.infer<typeof BackfillRequest>;

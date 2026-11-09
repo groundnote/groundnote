@@ -74,7 +74,7 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
 - A job whose lease runs out once more after the last retry delay (`RETRY_DELAYS_S`, six leases in all), for
   instance because an external subscription runner sits at its usage limit, ends as `failed(lease-expired)`, and
   neither a claim nor a plain backfill creates another job for that version. `extraction status` counts it under
-  `failed`; `doctor` does not warn on it. Once the runner works again, `extraction backfill <scope> --expired`
+  `failed`, and `doctor` warns on `extraction-failed` while one stands. Once the runner works again, `extraction backfill <scope> --expired`
   queues the `lease-expired` jobs of the current profile again, with attempts, invalid attempts and remedy reset;
   other codes and other profiles stay as they are. Neither a start nor the first claim does so, since a runner
   that cannot finish a job within `claim_seconds` would only run into the same limit again.
