@@ -690,7 +690,8 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
   and `src/approval/**`. **AT2c** `src/decision/policy/**` is imported only by
   `src/http/routes/proposals.ts`, `src/http/routes/retract.ts`, `src/mcp/tools/propose-rule.ts`,
   `src/mcp/tools/rule-retract.ts` and `src/approval/**`, and `source-refresh.ts` only by `src/http/routes/sources.ts` and
-  `src/feeders/ingest.ts` (feeders.md §19). **AT2d** the named import `propose` of
+  `src/feeders/ingest.ts` (feeders.md §19); `policy/secrets.ts` also by `src/search/rerank/stage-c.ts`, which scans a
+  passage before it leaves for the judge (D406). **AT2d** the named import `propose` of
   `src/domain/proposals.ts` occurs only in `src/decision/policy/intake.ts`.
 - **AT3** `INSERT INTO rule_version` only in `src/domain/proposals.ts` (`'proposed'`),
   `src/decision/decide.ts`, `src/decision/policy/adopt.ts` (`'confirmed'`) and

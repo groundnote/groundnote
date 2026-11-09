@@ -224,6 +224,8 @@ describe("architecture", () => {
       // judge's window passes the same secret scan before any text leaves the server.
       "src/domain/kinds/proposal-port.ts",
       "src/domain/kinds/support-window.ts",
+      // D406: stage c scans each passage with the same patterns before page text leaves for the judge.
+      "src/search/rerank/stage-c.ts",
       // Package 7: the composition root builds the proposal port with its intake context and the ruleset.
       "src/memory/runtime.ts",
       // D393: the composition root runs the expiry tick, the only caller of expireProposals.

@@ -5,6 +5,7 @@ import type { OpsStore } from "../../db/ops-store.js";
 import { redactedIds } from "../../domain/redacted.js";
 import type { Logger } from "../../log.js";
 import type { StageState } from "../schemas.js";
+import { findSecrets } from "../../decision/policy/secrets.js";
 import { passageEmbeddingText } from "../passages/build.js";
 import type { Candidate, PassageCandidate, SearchStage, StageInput, StageOutcome, StageQuery, StageReadiness, StageRequest } from "../stage.js";
 import { mergeUsage, monthIn, spentByGrantThisMonthUsd, spentThisMonthUsd, unbookedUsd, usageKey, usageRow, writeUsage, type UsageRow } from "./budget.js";
@@ -73,17 +74,20 @@ function statementOf(db: Db, candidate: Candidate): string {
 }
 
 /**
- * What JEV reads of a passage (D405): page title and heading path in front, then the passage, as the
- * embedding reads it. Null when the passage is gone or its page redacted since the search found it.
+ * What JEV would read of a passage (D405): page title and heading path in front, then the passage, as the
+ * embedding reads it; `gone` when the passage was replaced or its page redacted since the search found it,
+ * `secret` when the text holds one (D406): page text is stored unscanned, and none of it leaves with one.
  */
-function passageTextOf(db: Db, candidate: PassageCandidate): string | null {
+export function passageForJudge(db: Db, candidate: PassageCandidate): { text: string } | { withheld: "gone" | "secret" } {
   const row = db
     .prepare(
       `SELECT title, heading_path, text FROM passage p WHERE source_id = ? AND version = ? AND passage_no = ?
          AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || p.source_id)`,
     )
     .get(candidate.sourceId, candidate.version, candidate.passageNo) as { title: string; heading_path: string | null; text: string } | undefined;
-  return row === undefined ? null : passageEmbeddingText(row.title, row.heading_path === null ? [] : (JSON.parse(row.heading_path) as string[]), row.text);
+  if (row === undefined) return { withheld: "gone" };
+  const text = passageEmbeddingText(row.title, row.heading_path === null ? [] : (JSON.parse(row.heading_path) as string[]), row.text);
+  return findSecrets([text]).length > 0 ? { withheld: "secret" } : { text };
 }
 
 /**
@@ -222,8 +226,8 @@ export class RerankStage implements SearchStage {
       const redacted = redactedIds(db, "rule");
       const heads = candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, RERANK_CANDIDATES);
       const pieces = passages.flatMap((p) => {
-        const text = passageTextOf(db, p);
-        return text === null ? [] : [{ passage: p, text }];
+        const judged = passageForJudge(db, p);
+        return "text" in judged ? [{ passage: p, text: judged.text }] : [];
       });
       if (heads.length === 0 && pieces.length === 0) return { state: "ran", reason: "nothing to rerank", candidates: [], ...(passages.length === 0 ? {} : { passages: [] }) };
       // one call for both: passages follow the rules, so a scope without passages sends what it sent before
