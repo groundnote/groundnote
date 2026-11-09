@@ -177,7 +177,7 @@ All notable changes to this project are documented here. The format follows
   `source.title` and `source_version.title` be NULL for a mail; a tombstone keeps a NULL title NULL. Extraction still
   reads no attachment text (D313).
 
-- Part of prompt `p3`: a mail's attachments are extracted (D413, lifts D313). The paragraphs of each attachment
+- Part of prompt `p3`: a mail's attachments are extracted (D414, lifts D313). The paragraphs of each attachment
   with wording (`text-layer`, `ocr`; never a `description`) follow the mail text as segments without speaker, up to
   40,000 characters per mail; what lies beyond is named in the prompt (`ATTACHMENTS NOT READ IN FULL`), the log line
   `extraction-attachments-cut` and the job outcome (`attachments_not_read`). A quote that stands whole in one such

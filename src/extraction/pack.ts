@@ -69,7 +69,7 @@ export interface BuiltWindow {
 
 export interface BuiltPacks {
   segments: NumberedSegment[];
-  /** Attachments over `ATTACHMENT_MAX_CHARS_PER_MAIL` not read in full (D413). */
+  /** Attachments over `ATTACHMENT_MAX_CHARS_PER_MAIL` not read in full (D414). */
   notRead: number[];
   participants: readonly PackParticipant[];
   windows: BuiltWindow[];

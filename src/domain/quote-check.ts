@@ -807,20 +807,20 @@ export function quoteSearch(db: Db, sourceId: string, version: number): (quote: 
   };
 }
 
-/** What of an attachment a quote may stand in (D413). */
+/** What of an attachment a quote may stand in (D414). */
 export interface AttachmentWording {
   n: number;
   text: string | null;
   text_origin: string;
 }
 
-/** Wording read from a text layer or by OCR; a description of an image says what is in it, nobody wrote it (D413). */
+/** Wording read from a text layer or by OCR; a description of an image says what is in it, nobody wrote it (D414). */
 export function hasWording<T extends AttachmentWording>(attachment: T): attachment is T & { text: string; text_origin: "text-layer" | "ocr" } {
   return attachment.text !== null && (attachment.text_origin === "text-layer" || attachment.text_origin === "ocr");
 }
 
 /**
- * The `n` of the first attachment with wording that holds the whole quote in a reading of its own, or null (D413).
+ * The `n` of the first attachment with wording that holds the whole quote in a reading of its own, or null (D414).
  * Each attachment is searched alone, so a quote over the seam of the mail text and an attachment, or of two
  * attachments, stands nowhere. `checkQuote` and the support window ask it both: writer and judge follow one rule.
  * An attachment over what is left of the budget ends the search like a spent budget.
@@ -840,7 +840,7 @@ export function attachmentHolding(attachments: readonly AttachmentWording[], quo
   return null;
 }
 
-/** A mail quote stands in the stored forms of its text or, on what is left of the same budget, in an attachment (D413). */
+/** A mail quote stands in the stored forms of its text or, on what is left of the same budget, in an attachment (D414). */
 function mailQuoteFound(db: Db, sourceId: string, version: number, quote: string): boolean {
   const budget: WorkBudget = { left: MAX_PROBE_CHARS };
   if (quoteSearch(db, sourceId, version)(quote, budget)) return true;
@@ -908,7 +908,7 @@ function locatingUnits(db: Db, sourceId: string, version: number, window: readon
   return [...before, ...live].sort((a, b) => a.at - b.at);
 }
 
-/** Checks a `jamie`/`mail`/`chat` quote against the current version of the source stored in the scope; a mail's attachments with wording count (D413). */
+/** Checks a `jamie`/`mail`/`chat` quote against the current version of the source stored in the scope; a mail's attachments with wording count (D414). */
 export function checkQuote(db: Db, source: QuoteSource): QuoteCheck {
   const current = currentVersion(db, source.id);
   if (current?.kind !== source.kind) return "source-unknown";

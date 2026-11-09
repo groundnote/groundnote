@@ -13,12 +13,12 @@ export const WINDOW_OVERLAP = 2;
 /** The longest segment text a pack carries (`ContextPack.segments[].text`). */
 export const SEGMENT_MAX_CHARS = 10_000;
 /**
- * Characters of attachment text one mail gives the extraction at most, two windows (D413): a mail may carry
+ * Characters of attachment text one mail gives the extraction at most, two windows (D414): a mail may carry
  * 200 attachments of 2,000,000 characters each. What lies beyond is named, never cut silently.
  */
 export const ATTACHMENT_MAX_CHARS_PER_MAIL = 40_000;
 
-/** The attachment a segment of a mail was read from (D413); its wording only, never a description. */
+/** The attachment a segment of a mail was read from (D414); its wording only, never a description. */
 export interface SegmentAttachment {
   n: number;
   filename: string;
@@ -89,7 +89,7 @@ function fitting(parts: readonly string[], room: number): string[] {
 
 /**
  * The paragraphs of a mail's text, then the paragraphs of each attachment with wording in the order of its `n`
- * (D413), numbered on. Whole attachments while they fit `ATTACHMENT_MAX_CHARS_PER_MAIL`, the first that does not
+ * (D414), numbered on. Whole attachments while they fit `ATTACHMENT_MAX_CHARS_PER_MAIL`, the first that does not
  * up to the limit; it and every later one are listed in `notRead`.
  */
 function mailSegments(version: SourceVersion): SourceSegments {
@@ -122,7 +122,7 @@ function mailSegments(version: SourceVersion): SourceSegments {
 
 /**
  * Segments of a version: the stored segments of a meeting or chat, else the paragraphs of its text, and for a
- * mail its attachments with wording after them (D413, lifts D313).
+ * mail its attachments with wording after them (D414, lifts D313).
  */
 export function sourceSegments(version: SourceVersion): SourceSegments {
   if (version.segments.length > 0) {

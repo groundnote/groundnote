@@ -41,7 +41,7 @@ const SRC = "src";
 type PackSegment = ContextPack["segments"][number];
 
 /**
- * The server line before the first segment of an attachment in the window (D413); the file name is foreign
+ * The server line before the first segment of an attachment in the window (D414); the file name is foreign
  * text and stands only in a block. A window that starts inside an attachment says so.
  */
 function attachmentHead(attachment: NonNullable<PackSegment["attachment"]>): TextUnit[] {

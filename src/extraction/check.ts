@@ -97,7 +97,7 @@ export function parseOutput(output: unknown): unknown {
   }
 }
 
-/** The mail text (0) or the attachment a segment belongs to; a quote never runs from one into the next (D413). */
+/** The mail text (0) or the attachment a segment belongs to; a quote never runs from one into the next (D414). */
 const partOf = (segment: NumberedSegment): number => segment.attachment?.n ?? 0;
 
 /** True when the quote is in the window's text from segment `n` on, inside the same part, and begins inside segment `n`. */

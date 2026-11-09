@@ -22,7 +22,7 @@ import { NOW, type Stores } from "../../support/db.js";
 import { closeAll, kindsPort, kindsScope } from "../kinds/fixture.js";
 import { READING, world, type World } from "./setup.js";
 
-/* D413 (lifts D313): the extraction reads the wording of a mail's attachments, and a quote from one passes the check. */
+/* D414 (lifts D313): the extraction reads the wording of a mail's attachments, and a quote from one passes the check. */
 
 const opened: Stores[] = [];
 const worlds: World[] = [];

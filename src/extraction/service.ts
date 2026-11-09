@@ -164,7 +164,7 @@ export class ExtractionService {
       if (finish(db, row.id, { state: "empty" }, now)) this.retire(scope, row);
       return null;
     }
-    // Named, never cut silently (D413): the prompt says so too, and the outcome of the job keeps the numbers.
+    // Named, never cut silently (D414): the prompt says so too, and the outcome of the job keeps the numbers.
     if (built.notRead.length > 0) {
       this.deps.log.warn("extraction-attachments-cut", { scope, job: row.id, version: row.source_version, not_read: built.notRead.join(", "), limit: ATTACHMENT_MAX_CHARS_PER_MAIL });
     }
