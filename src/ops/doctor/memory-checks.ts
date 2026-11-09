@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DELIVER_FAILED, TOKEN_LIMIT } from "../../contracts/extraction.js";
-import { ExtractionStatus } from "../../extraction/ops-schemas.js";
+import { ExtractionStatus, LEASE_EXPIRED } from "../../extraction/ops-schemas.js";
 import { qualityFinding } from "../../quality/status.js";
 import type { EvalStatusAnswer } from "../cli-eval.js";
 import type { FeedersStatus, Finding, NotionVerification } from "../schemas.js";
@@ -8,7 +8,7 @@ import { fail, ok, skip, warn } from "./checks.js";
 
 /**
  * The checks of `groundnote doctor` for the memory phase, from the ops socket: the memory runners, overdue
- * extraction jobs, jobs ended by a fault or at the token limit, the quality gate and a waiting Notion verification. Ids, counts and codes only; a
+ * extraction jobs, jobs ended by a fault, by lost leases or at the token limit, the quality gate and a waiting Notion verification. Ids, counts and codes only; a
  * verification token is never printed here (`groundnote notion verification` shows it).
  */
 
@@ -51,16 +51,26 @@ function checkExtraction(statuses: readonly ExtractionStatus[] | null): Finding 
   return ok("extraction-overdue", `no overdue job in ${String(enabled.length)} scope(s)`);
 }
 
-/** A job that a fault of the service ended: the model ran, the result is lost. Codes only. */
+const FAULT_REMEDY = "see the service log (extraction-deliver-failed) and fix the cause; then groundnote extraction backfill <scope>";
+const EXPIRED_REMEDY = "check the extraction runner (usage limit, claim_seconds); once it works, groundnote extraction backfill <scope> --expired";
+
+/**
+ * A job that a fault of the service ended (the model ran, the result is lost), or whose lease ran out after
+ * the last retry, e.g. a subscription runner at its limit: no claim or plain backfill brings it back. Codes only.
+ */
 function checkFailed(statuses: readonly ExtractionStatus[] | null): Finding {
   if (statuses === null) return skip("extraction-failed", NOT_ANSWERED);
-  const faults = statuses.flatMap((s) =>
-    Object.entries(s.failed)
-      .filter(([code]) => code.startsWith(`${DELIVER_FAILED}:`))
-      .map(([code, n]) => `${s.scope}: ${String(n)} ${code}`),
-  );
-  if (faults.length > 0) return warn("extraction-failed", faults.join("; "), "see the service log (extraction-deliver-failed) and fix the cause; then groundnote extraction backfill <scope>");
-  return ok("extraction-failed", "no job ended by a fault of the service");
+  const lost = (match: (code: string) => boolean): string[] =>
+    statuses.flatMap((s) =>
+      Object.entries(s.failed)
+        .filter(([code]) => match(code))
+        .map(([code, n]) => `${s.scope}: ${String(n)} ${code}`),
+    );
+  const faults = lost((code) => code.startsWith(`${DELIVER_FAILED}:`));
+  const expired = lost((code) => code === LEASE_EXPIRED);
+  if (faults.length + expired.length === 0) return ok("extraction-failed", "no job ended by a fault of the service or a lost lease");
+  const remedy = [faults.length > 0 ? FAULT_REMEDY : null, expired.length > 0 ? EXPIRED_REMEDY : null].filter((r) => r !== null).join("; ");
+  return warn("extraction-failed", [...faults, ...expired].join("; "), remedy);
 }
 
 /** The limit in a `token-limit:<limit>` code; undefined for any other code. */

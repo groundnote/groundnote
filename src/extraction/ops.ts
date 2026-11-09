@@ -22,7 +22,10 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
   };
 }
 
-/** After a profile change: one job per stored version that has none under the current profile. */
-export function extractionBackfill(db: Db, scope: string, settings: ExtractionSettings, now: Date): BackfillAnswer {
-  return { scope, created: currentProfileHash(settings) === null ? 0 : backfill(db, scope, settings, now, true) };
+/**
+ * After a profile change: one job per stored version that has none under the current profile, and the
+ * jobs a fault of the service ended. `expired` also queues the jobs whose lease ran out after the last retry.
+ */
+export function extractionBackfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, expired = false): BackfillAnswer {
+  return { scope, created: currentProfileHash(settings) === null ? 0 : backfill(db, scope, settings, now, { faults: true, expired }) };
 }
