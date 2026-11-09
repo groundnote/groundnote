@@ -164,15 +164,16 @@ function rateLimiter(now: () => Date, sleep: (ms: number) => Promise<void>): Rat
   let blockedUntil = 0;
   return {
     block(ms) {
-      blockedUntil = Math.max(blockedUntil, now().getTime() + ms);
+      // Retry-After comes from Notion; past the longest wait a caller gives up anyway, so the token is not held longer.
+      blockedUntil = Math.max(blockedUntil, now().getTime() + Math.min(ms, MAX_RETRY_WAIT_S * 1000));
     },
     async take(signal) {
       for (;;) {
         if (signal?.aborted === true) throw new NotionError("timeout");
         const t = now().getTime();
         if (t < blockedUntil) {
-          // A check gives up at once; a poll gives up only where it gave up before, past the longest wait.
-          if (signal !== undefined || blockedUntil - t > MAX_RETRY_WAIT_S * 1000) throw new NotionError("rate-limited");
+          // A check gives up at once; a poll waits out the block, which never exceeds the longest wait.
+          if (signal !== undefined) throw new NotionError("rate-limited");
           await sleep(blockedUntil - t);
           continue;
         }

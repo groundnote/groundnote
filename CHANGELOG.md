@@ -125,7 +125,9 @@ All notable changes to this project are documented here. The format follows
   or other entry fields checks `head.kind !== "passage"` first; nothing to do on the server.
 - A passage head's `freshness` is a union by `state` (D408): `checked` and `stale` with `checked_at`, `failed` with a
   `reason` code (`timeout`, `budget`, `rate-limited`, `unreachable`, `auth-failed`, `token-missing`, `gone`, `untracked`,
-  `no-connector`, `invalid`, `internal`, `http-<status>`), `unchecked` with `reason` `off`, `beyond-limit` or `proactive`;
+  `no-connector`, `invalid`, `internal`, `http-<status>`), `unchecked` with `reason` `off`, `beyond-limit`, `proactive`
+  or `settling` (Notion names no newer edit, but the stored read came within two minutes of the edit; the page is read
+  again);
   the bundle `line` names the state. `stages` has a fourth member `check`. Migration: `reason: "not-checked"` is gone,
   read `unchecked` with `off` or `beyond-limit` instead; a client that parses `stages` strictly accepts `check`; treat a
   passage as confirmed current only when `freshness.state` is `checked`.

@@ -181,8 +181,11 @@ export type Group = Omit<z.infer<typeof Group>, "entries"> & { entries: (Entry |
 
 export const PassageRef = z.string().regex(PASSAGE_REF);
 
-/** Why a passage head was not checked (D408): the check is off, the head came after the first `k`, or the search serves a message. */
-export const UncheckedReason = z.enum(["off", "beyond-limit", "proactive"]);
+/**
+ * Why a passage head was not checked (D408): the check is off, the head came after the first `k`, the search serves a
+ * message, or Notion names no newer edit but the stored read came within two minutes of the edit (`settling`, D322).
+ */
+export const UncheckedReason = z.enum(["off", "beyond-limit", "proactive", "settling"]);
 export type UncheckedReason = z.infer<typeof UncheckedReason>;
 
 export const FAILED_REASONS = ["timeout", "budget", "rate-limited", "unreachable", "auth-failed", "token-missing", "gone", "untracked", "no-connector", "invalid", "internal"] as const;
@@ -193,7 +196,8 @@ export type FailedReason = (typeof FAILED_REASONS)[number] | `http-${number}`;
 /**
  * How current a passage is (D404, D408): `edited_at` is Notion's edit time of the stored version, the one
  * quoted. `checked`: Notion confirmed no edit since, `stale`: the page changed since (queued for the
- * runner), `failed`: the check gave no answer; `checked_at` is the time Notion answered.
+ * runner), `unchecked: settling`: edited moments before the read, queued to be read again, `failed`: the check
+ * gave no answer; `checked_at` is the time Notion answered.
  */
 export const Freshness = z.discriminatedUnion("state", [
   z.object({ state: z.literal("unchecked"), edited_at: Instant, checked_at: z.null(), reason: UncheckedReason }),

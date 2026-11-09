@@ -362,13 +362,13 @@ describe("notionConnector.peek (D408)", () => {
     await expect(peek(c, P1)).resolves.toMatchObject({ state: "present" });
   });
 
-  it("makes the poll give up without a request while a check's 429 blocks longer than the poll would wait", async () => {
+  it("holds the token at most 60 seconds however long Retry-After asks, then the poll reads", async () => {
     const fake = new FakeNotion();
     const c = connector(fake, ["workspace"]);
-    fake.injected.push(new Response("{}", { status: 429, headers: { "retry-after": "120" } }));
+    fake.injected.push(new Response("{}", { status: 429, headers: { "retry-after": "86400" } }));
     await expect(peek(c, P1)).rejects.toMatchObject({ code: "rate-limited" });
-    await expect(c.fetch(P2)).rejects.toMatchObject({ code: "rate-limited" });
-    expect(fake.calls).toHaveLength(1);
+    await expect(c.fetch(P2)).resolves.toBeDefined();
+    expect(fake.slept[0]).toBe(60_000);
   });
 
   it("never waits for a slot past its signal: an abort fails with timeout and sends nothing", async () => {

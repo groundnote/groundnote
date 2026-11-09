@@ -207,16 +207,22 @@ A search over MCP or the API asks Notion about its first `search.passage_check.h
 - **SSRF:** the base URL is fixed, the page id comes from `memory_item` (what the connector already read), never from
   the request, and passes the 32-hex check; redirects are refused, the answer is read up to the client's size limit.
 - **What a reader can cause:** refs come from `memory_item`, so a read grant can only make the server queue a page the
-  connector knows and Notion reports as newer or gone, as a signed webhook could; the search writes no version
+  connector knows and Notion reports as newer or gone, as a signed webhook could, and once per Notion edit time: a
+  page the runner reads but refuses (too large, conflict) keeps its old item and is not queued again for the same
+  edit, so searches cannot turn it into a full read every minute; the search writes no version
   (invariant 13 holds through the queue). Failures reach the model only as a code (`freshness.reason`), never as a
   Notion body or message.
 - **Load:** bounded by `heads`, the time limit (`timeout_ms`, default 1 s), at most 60 checks per connector and minute,
   a 60 s cache per page and the grant's request rate. Checks share the connector's limiter (3/s per token) with poll
-  and reconciliation; after a 429 every request of the token waits and a check fails at once as `rate-limited`.
+  and reconciliation; after a 429 every request of the token waits, at most 60 s whatever `Retry-After` says, and a
+  check fails at once as `rate-limited`.
 - **Logs:** `passage-check` with connector id, counts per state and code and duration; `passage-check-failed` once per
   change of code. Never token, page id, title or text.
 - **Residual:** `peek` does not check root membership, so a page moved out of the roots counts as checked until the
-  runner's next pass; Notion answers 404 also when a share was withdrawn (`failed: gone`, queued).
+  runner's next pass; Notion answers 404 also when a share was withdrawn (`failed: gone`, queued). The 60 checks a
+  minute are per connector, not per grant: one grant can use them up with changing queries, and the other searches
+  of that minute answer `failed: budget`, never a false `checked`. The memory of what was queued is per process, so
+  after a restart a refused page can be queued once more.
 
 ## Abuse limits
 

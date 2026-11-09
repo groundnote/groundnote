@@ -2,6 +2,7 @@ import type { IngestConnectorConfig } from "../../config/memory/connectors.js";
 import type { IngestConnector } from "../../contracts/connector.js";
 import type { Db } from "../../db/connection.js";
 import type { Logger } from "../../log.js";
+import { errorFields } from "../../search/stage.js";
 import { settledCurrent } from "./ingest.js";
 import { addPending, itemBySource, type Item, type Owner } from "./state.js";
 
@@ -32,7 +33,15 @@ export type CheckFailure =
   | "internal"
   | `http-${number}`;
 
-export type CheckResult = { state: "checked"; checked_at: string } | { state: "stale"; checked_at: string } | { state: "failed"; reason: CheckFailure };
+/**
+ * `stale` only when Notion names a newer edit than the stored read. `unchecked: settling`: Notion names no newer edit,
+ * but the read came within two minutes of the edit, so it may lack the edit's last keystrokes (D322); the page is queued.
+ */
+export type CheckResult =
+  | { state: "checked"; checked_at: string }
+  | { state: "stale"; checked_at: string }
+  | { state: "unchecked"; reason: "settling" }
+  | { state: "failed"; reason: CheckFailure };
 
 export interface CheckHead {
   scope: string;
@@ -98,6 +107,11 @@ function aborted(signal: AbortSignal): Promise<never> {
   });
 }
 
+/** Notion names a later edit than the stored read; without a stored edit time the runtime reads the page again anyway. */
+function newer(upstream: string, stored: string | null | undefined): boolean {
+  return stored === null || stored === undefined || Date.parse(upstream) > Date.parse(stored);
+}
+
 function connectorIdOf(feeder: string): string | null {
   return feeder.startsWith("connector:") ? feeder.slice("connector:".length) : null;
 }
@@ -108,6 +122,18 @@ export function passageCheck(deps: PassageCheckDeps): PassageChecker {
   const sent = new Map<string, number[]>();
   /** The last failure code of each connector, so a lasting trouble warns once. */
   const failing = new Map<string, CheckFailure>();
+  /**
+   * The Notion state each (connector, page) was last queued for. A page the runner reads but refuses (too large,
+   * conflict) keeps its old item; without this every search would queue the same full read again (D408).
+   */
+  const queued = new Map<string, string>();
+
+  function enqueue(owner: Owner, id: string, ref: string, upstream: string): void {
+    const key = `${id}\u0000${ref}`;
+    if (queued.get(key) === upstream) return;
+    queued.set(key, upstream);
+    addPending(deps.ops, owner, [ref], deps.now());
+  }
 
   function withinBudget(id: string, t: number): boolean {
     const times = (sent.get(id) ?? []).filter((time) => t - time < MINUTE_MS);
@@ -136,6 +162,7 @@ export function passageCheck(deps: PassageCheckDeps): PassageChecker {
       return { peeked, at: deps.now().getTime() };
     } catch (error) {
       const code = signal.aborted ? "timeout" : failureOf(error);
+      if (code === "internal") deps.log.error("passage-check-error", { connector: id, ...errorFields(error) });
       if (failing.get(id) !== code) deps.log.warn("passage-check-failed", { connector: id, code });
       failing.set(id, code);
       return code;
@@ -147,13 +174,15 @@ export function passageCheck(deps: PassageCheckDeps): PassageChecker {
     const answer = await ask(id, peek, item.external_id, signal);
     if (typeof answer === "string") return failed(answer);
     if (answer.peeked.state === "gone") {
-      addPending(deps.ops, owner, [item.external_id], deps.now());
+      enqueue(owner, id, item.external_id, "gone");
       return failed("gone");
     }
     const checkedAt = new Date(answer.at).toISOString();
-    if (settledCurrent(item, answer.peeked.edited_at)) return { state: "checked", checked_at: checkedAt };
-    addPending(deps.ops, owner, [item.external_id], deps.now());
-    return { state: "stale", checked_at: checkedAt };
+    const upstream = answer.peeked.edited_at;
+    if (settledCurrent(item, upstream)) return { state: "checked", checked_at: checkedAt };
+    enqueue(owner, id, item.external_id, upstream);
+    if (newer(upstream, item.edited_at)) return { state: "stale", checked_at: checkedAt };
+    return { state: "unchecked", reason: "settling" };
   }
 
   /** `asked` holds the verdict of each (connector, page) of this call, so a page is asked once. */
@@ -182,11 +211,17 @@ export function passageCheck(deps: PassageCheckDeps): PassageChecker {
       if (result === undefined) return;
       const id = connectorIdOf(head.feeder);
       const counts = groups.get(id) ?? {};
-      const name = result.state === "failed" ? `failed:${result.reason}` : result.state;
+      const name = "reason" in result ? `${result.state}:${result.reason}` : result.state;
       counts[name] = (counts[name] ?? 0) + 1;
       groups.set(id, counts);
     });
     for (const [connector, counts] of groups) deps.log.info("passage-check", { connector, ...counts, ms });
+  }
+
+  /** A fault of the runtime itself (store, clock): logged by class only, never with a page id or text. */
+  function internal(error: unknown): CheckResult {
+    deps.log.error("passage-check-error", errorFields(error));
+    return failed("internal");
   }
 
   function prune(t: number): void {
@@ -198,13 +233,14 @@ export function passageCheck(deps: PassageCheckDeps): PassageChecker {
       try {
         const started = deps.now().getTime();
         const asked = new Map<string, Promise<CheckResult>>();
-        const results = await Promise.all(heads.map((head) => one(head, signal, asked).catch(() => failed("internal"))));
+        const results = await Promise.all(heads.map((head) => one(head, signal, asked).catch((error: unknown) => internal(error))));
         const ended = deps.now().getTime();
         prune(ended);
         report(heads, results, ended - started);
         return results;
-      } catch {
-        return heads.map(() => failed("internal"));
+      } catch (error) {
+        const result = internal(error);
+        return heads.map(() => result);
       }
     },
   };

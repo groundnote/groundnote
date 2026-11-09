@@ -286,6 +286,49 @@ describe("the check before quoting (D408)", () => {
     expect(loggedCheck(w, r.search_id)).toMatchObject({ state: "failed", reason: "timeout" });
   });
 
+  it("keeps the heads a port answered by its limit, though it reports the rest as timeout only then", async () => {
+    const w = fourPages();
+    const port: PassageCheck = {
+      limit: 2,
+      timeoutMs: 200,
+      // Like the real check: it settles at the abort and answers a moment later, after its own bookkeeping.
+      check: (heads, signal) =>
+        new Promise((resolve) => {
+          const answer = (): void => {
+            resolve(heads.map((_h, i) => (i === 0 ? { state: "checked", checked_at: CHECKED_AT } : { state: "failed", reason: "timeout" })));
+          };
+          signal.addEventListener("abort", () => setTimeout(answer, 0), { once: true });
+        }),
+    };
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    expect(passageHeads(r).map((h) => (h.freshness.reason === null ? h.freshness.state : `${h.freshness.state}:${h.freshness.reason}`))).toEqual(["checked", "failed:timeout", "unchecked:beyond-limit", "unchecked:beyond-limit"]);
+    expect(r.stages.check).toMatchObject({ state: "ran", reason: null });
+  });
+
+  it("drops a head whose page is redacted while the check waits", async () => {
+    const w = fourPages();
+    const port = fakeCheck((head) => {
+      if (head.sourceId === `notion:${PAGES[0] ?? ""}`) {
+        insert(w.acme, "redaction", { seq: 1, id: "acme-t0001", target: `source/${head.sourceId}`, category: "other", decided_by: "person:1", decided_by_identity: "p@example.org", redacted_at: "2026-03-12T11:00:00Z" });
+      }
+      return { state: "checked", checked_at: CHECKED_AT };
+    });
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    expect(port.asked[0]?.map((h) => h.sourceId)).toContain(`notion:${PAGES[0] ?? ""}`);
+    expect(passageHeads(r).map((h) => h.source.id)).not.toContain(`notion:${PAGES[0] ?? ""}`);
+    expect(passageHeads(r)).toHaveLength(3);
+  });
+
+  it("says a page edited moments before its read is not yet confirmed", async () => {
+    const w = fourPages();
+    const port = fakeCheck(() => ({ state: "unchecked", reason: "settling" }));
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    const [first] = r.bundles.filter((b) => b.head.kind === "passage");
+    expect(first?.head).toMatchObject({ freshness: { state: "unchecked", edited_at: EDITED, checked_at: null, reason: "settling" } });
+    expect(first?.line).toMatch(/; edited moments ago, not yet confirmed$/);
+    expect(r.stages.check).toMatchObject({ state: "ran", reason: null });
+  });
+
   it("calls a check that only hit its budget budget", async () => {
     const w = fourPages();
     const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(fakeCheck(() => ({ state: "failed", reason: "budget" }))) });

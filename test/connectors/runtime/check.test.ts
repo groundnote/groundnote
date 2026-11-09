@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { IngestConnectorConfig } from "../../../src/config/memory/connectors.js";
 import { notionConnector } from "../../../src/connectors/notion/connector.js";
 import { CHECKS_PER_MINUTE, passageCheck, type CheckConnector, type CheckHead } from "../../../src/connectors/runtime/check.js";
-import { pendingOf, saveItem } from "../../../src/connectors/runtime/state.js";
+import { clearPending, pendingOf, saveItem } from "../../../src/connectors/runtime/state.js";
 import type { IngestConnector } from "../../../src/contracts/connector.js";
 import { FakeIngestConnector } from "../../../src/contracts/fakes/index.js";
 import type { Db } from "../../../src/db/connection.js";
@@ -84,11 +84,22 @@ describe("passageCheck: the comparison (D322)", () => {
     expect(pendingOf(ops, OWNER, 10)).toEqual([]);
   });
 
-  it("calls an item read within the edit's minute stale and queues it once", async () => {
+  it("calls an item read within two minutes of an edit Notion still names unchecked: settling and queues it once", async () => {
     known(P1, E, E + 2 * MIN - 1000);
     const check = checker();
-    expect(await check.check([head(P1)], open())).toEqual([{ state: "stale", checked_at: fake.now().toISOString() }]);
-    expect(await check.check([head(P1)], open())).toMatchObject([{ state: "stale" }]);
+    expect(await check.check([head(P1)], open())).toEqual([{ state: "unchecked", reason: "settling" }]);
+    expect(pendingOf(ops, OWNER, 10)).toEqual([P1]);
+    clearPending(ops, OWNER, P1);
+    await fake.sleep(61_000);
+    expect(await check.check([head(P1)], open())).toEqual([{ state: "unchecked", reason: "settling" }]);
+    expect(pages()).toBe(2);
+    expect(pendingOf(ops, OWNER, 10)).toEqual([]);
+  });
+
+  it("calls an item read within two minutes of its edit stale once Notion names a newer edit", async () => {
+    known(P1, E, E + 2 * MIN - 1000);
+    fake.edit(P1, "2026-03-12T09:05:00.000Z");
+    expect(await checker().check([head(P1)], open())).toEqual([{ state: "stale", checked_at: fake.now().toISOString() }]);
     expect(pendingOf(ops, OWNER, 10)).toEqual([P1]);
   });
 
@@ -96,6 +107,21 @@ describe("passageCheck: the comparison (D322)", () => {
     known(P1, E, E + 10 * MIN);
     fake.edit(P1, "2026-03-12T09:05:00.000Z");
     expect(await checker().check([head(P1)], open())).toMatchObject([{ state: "stale" }]);
+    expect(pendingOf(ops, OWNER, 10)).toEqual([P1]);
+  });
+
+  it("queues a stale page once per Notion edit time, though the runtime refused to read it", async () => {
+    known(P1, E, E + 10 * MIN);
+    fake.edit(P1, "2026-03-12T09:05:00.000Z");
+    const check = checker();
+    for (let round = 0; round < 3; round++) {
+      expect(await check.check([head(P1)], open())).toMatchObject([{ state: "stale" }]);
+      expect(pendingOf(ops, OWNER, 10), String(round)).toEqual(round === 0 ? [P1] : []);
+      clearPending(ops, OWNER, P1);
+      await fake.sleep(61_000);
+    }
+    fake.edit(P1, "2026-03-12T09:30:00.000Z");
+    expect(await check.check([head(P1)], open())).toMatchObject([{ state: "stale" }]);
     expect(pendingOf(ops, OWNER, 10)).toEqual([P1]);
   });
 
@@ -167,10 +193,31 @@ describe("passageCheck: failures", () => {
     expect(fake.calls).toHaveLength(0);
   });
 
-  it("never throws: a fault of the store becomes internal", async () => {
+  it("never throws: a fault of the store becomes internal and is logged by its class only", async () => {
     ops.close();
     expect(await checker().check([head(P1)], open())).toEqual([{ state: "failed", reason: "internal" }]);
     ops = opsDbWith([]);
+    expect(lines.filter((l) => l.event === "passage-check-error")).toEqual([{ level: "error", event: "passage-check-error", fields: { name: "TypeError", code: null } }]);
+  });
+
+  it("logs a connector fault without a code as passage-check-error, never its message or the page", async () => {
+    known(P1, E, E + 10 * MIN);
+    const broken = peeking(() => Promise.reject(new RangeError(`page ${P1} Protokoll Einkauf`)));
+    expect(await checker(broken).check([head(P1)], open())).toEqual([{ state: "failed", reason: "internal" }]);
+    expect(lines.filter((l) => l.event === "passage-check-error")).toEqual([{ level: "error", event: "passage-check-error", fields: { connector: "acme-notion", name: "RangeError", code: null } }]);
+    expect(JSON.stringify(lines)).not.toContain(P1);
+  });
+
+  it("logs a fault of the check itself and answers internal for every head", async () => {
+    const throwing = (): Date => {
+      throw new SyntaxError("clock");
+    };
+    const check = passageCheck({ connectors: new Map(), ops, now: throwing, log });
+    expect(await check.check([head(P1), head(P2)], open())).toEqual([
+      { state: "failed", reason: "internal" },
+      { state: "failed", reason: "internal" },
+    ]);
+    expect(lines).toEqual([{ level: "error", event: "passage-check-error", fields: { name: "SyntaxError", code: null } }]);
   });
 });
 

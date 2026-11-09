@@ -176,7 +176,7 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   // the codes of `UncheckedReason` and `FailedReason` in src/search/schemas.ts, the same test holds them equal.
   edited_at: INSTANT,
   checked_at: INSTANT,
-  reason: /^(?:off|beyond-limit|proactive|timeout|budget|rate-limited|unreachable|auth-failed|token-missing|gone|untracked|no-connector|invalid|internal|http-[45]\d\d)$/,
+  reason: /^(?:off|beyond-limit|proactive|settling|timeout|budget|rate-limited|unreachable|auth-failed|token-missing|gone|untracked|no-connector|invalid|internal|http-[45]\d\d)$/,
 };
 
 /** Objects whose keys are data (query terms), not field names. */

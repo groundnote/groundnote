@@ -62,7 +62,8 @@ the one of stage c. Real content goes only to JEV, never into a log, a test or t
 - Register `entityKnowledgeTool`, `timelineTool`, `openItemsTool` with the real `KnowledgeService`; `knowledgeRoutes`,
   `handoffRoutes`, `registerClickupEvents`; add `CLICKUP_EVENT_PATH` to the credential-less event paths.
 - Search answers take thresholds and `not_connected` from the config (`searchOutputOf`); `live` in a search needs the
-  identity and link ports, so pass `searchOutputOf(config, (scope, entities) => liveFor(deps, scope, entities))` there.
+  identity and link ports, so pass `searchOutputOf(config, (scope, entities) => liveFor(deps, scope, entities), check)` there, `check` the port of the
+  check before quoting (D408) as `src/memory/runtime.ts` wires it.
   Until then a search claims no live hint. `clickupHandoff` takes the instance's zone: a due day ends at midnight there.
 - `docs/architecture.md` quotes the `search_rules` description verbatim; its last sentence now names `read_rule` for one full
   bundle and the size cap of `detail: "full"`.

@@ -69,12 +69,17 @@ export interface PassageCheckHead {
   feeder: string;
 }
 
-/** The answer of the check for one head: never `unchecked`, that only the search decides. */
-export type PassageCheckResult = Exclude<PassageCheckState, { state: "unchecked" }>;
+/**
+ * The answer of the check for one head. `unchecked` only as `settling`: Notion answered, but the stored read is too
+ * close to the edit to confirm (D322); every other `unchecked` only the search decides.
+ */
+export type PassageCheckResult = Exclude<PassageCheckState, { state: "unchecked" }> | { state: "unchecked"; reason: "settling" };
 
 /**
  * The check before quoting (D408): asks the foreign system whether the first `limit` passage heads of an
- * answer changed since they were read, within `timeoutMs`. One result per head in the same order; never throws.
+ * answer changed since they were read. One result per head in the same order; never throws. `signal` aborts
+ * after `timeoutMs`; by then the port answers on its own, every head it has no answer for as `failed: timeout`.
+ * The search waits {@link CHECK_GRACE_MS} longer before it takes every head as `timeout` itself.
  */
 export interface PassageCheck {
   readonly limit: number;
@@ -551,7 +556,14 @@ interface CheckRun {
 
 const NO_CHECK: StageState = Object.freeze({ state: "off", duration_ms: null, reason: "not available" });
 
-/** Resolves to `timeout` for every head once `signal` aborts, so a port that ignores it cannot hold the answer. */
+/**
+ * How long past `timeoutMs` the search waits for the port. The port answers by `timeoutMs` on its own, keeping
+ * the heads it settled in time; were the net to fire with the port's signal, it could overtake that answer and
+ * drop those heads. It only catches a port that breaks its contract.
+ */
+const CHECK_GRACE_MS = 100;
+
+/** Resolves to `timeout` for every head once `signal` aborts, so a port that ignores its own cannot hold the answer. */
 function untilAborted(signal: AbortSignal, heads: number): Promise<PassageCheckResult[]> {
   return new Promise((resolve) => {
     const done = (): void => {
@@ -591,7 +603,7 @@ async function runCheck(output: SearchOutput, monotonic: () => number, scopes: r
   const heads = asked.map((h) => ({ scope: h.scope, sourceId: h.passage.hit.sourceId, feeder: (h.db.prepare("SELECT feeder FROM source WHERE id = ?").pluck().get(h.passage.hit.sourceId) as string | undefined) ?? "" }));
   const started = monotonic();
   const signal = AbortSignal.timeout(port.timeoutMs);
-  const answered = heads.length === 0 ? [] : await Promise.race([port.check(heads, signal), untilAborted(signal, heads.length)]);
+  const answered = heads.length === 0 ? [] : await Promise.race([port.check(heads, signal), untilAborted(AbortSignal.timeout(port.timeoutMs + CHECK_GRACE_MS), heads.length)]);
   const results = heads.map((_h, i): PassageCheckResult => answered[i] ?? { state: "failed", reason: "internal" });
   const durationMs = Math.round(monotonic() - started);
   const states = new Map<string, PassageCheckState>(passages.map((h) => [passageKey(h.scope, h.passage.hit.sourceId), { state: "unchecked", reason: "beyond-limit" }]));

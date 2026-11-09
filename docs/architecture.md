@@ -938,7 +938,10 @@ const FeedbackRequest = z.object({
 `stages` is in every response; b or c not running is never an error (200). `check` is the check before
 quoting of the first passage heads against Notion (D408): `ran` when at least one head got an answer, `skipped`
 for a search serving a message or without a passage head, `off` without a port or with
-`search.passage_check.heads: 0`, `failed`/`budget` with the most frequent code when every asked head failed. An empty `bundles` is
+`search.passage_check.heads: 0`, `failed`/`budget` with the most frequent code when every asked head failed. Per head,
+`freshness` is `checked`, `stale` (Notion names a newer edit than the stored read), `unchecked` with `settling` (Notion
+names no newer edit, but the read came within two minutes of the edit, D322; queued and counted as an answer), with
+`off`, `beyond-limit` or `proactive` when not asked, or `failed` with a code. An empty `bundles` is
 always explained by `abstained` (still 200): `no-candidate` when stage a found nothing that passes
 the filters, `below-min-coverage` when candidates existed but none reached a configured
 `search.min_coverage` > 0 (7.6a); the weak candidates are not returned, only the best coverage
