@@ -352,6 +352,10 @@ Below a target, in code and with no switch to turn it off:
   personal data of third parties.
 - **Model provider.** The extractor sends full text to a model provider, so `providers_allowed` now also governs capture. A
   subscription runner has other data terms than an API with zero data retention; settle them before switching a scope on.
+  **Since D414 this includes the wording of mail attachments, OCR of scanned documents too** (an identity card or a
+  contract in an attachment goes out like the mail text). Until the vault (sealed vault, detection at intake) exists,
+  `providers_allowed` per scope is the only bound: leave `memory.extraction.provider` out of a scope whose mail carries
+  such documents. A proposal quoting an attachment always goes to a person.
 - **Redaction** covers identifiers, `rule_version.details`, knowledge pages, `outbound_log` and context packs (`RedactionTargets`:
   `tables()` joins the registry, `derived()` the purge). Groundnote cannot delete
   what is already in a foreign system, so the confirmation names handed-off tasks for manual removal.

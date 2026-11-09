@@ -182,8 +182,10 @@ All notable changes to this project are documented here. The format follows
   with wording (`text-layer`, `ocr`; never a `description`) follow the mail text as segments without speaker, up to
   40,000 characters per mail; what lies beyond is named in the prompt (`ATTACHMENTS NOT READ IN FULL`), the log line
   `extraction-attachments-cut` and the job outcome (`attachments_not_read`). A quote that stands whole in one such
-  attachment passes the quote check, also from an agent, and goes to a person where quote support is on; a quote over
-  the seam of mail text and attachment does not. Contract: `ContextPack.segments[]` gains the optional `attachment`,
+  attachment passes the quote check, also from an agent, and always goes to a person, whether quote support is on or
+  off and in every mode (also `autonomous`); a quote over the seam of mail text and attachment does not. Attachment
+  text, OCR of scanned documents included (for example an identity card in an attachment), now goes to the extraction
+  provider, bounded only by `providers_allowed` per scope until the vault (sealed vault, detection at intake) exists. Contract: `ContextPack.segments[]` gains the optional `attachment`,
   `ContextPack` the optional `attachments_not_read`, `ExtractionOutcome` `done`/`empty` the optional
   `attachments_not_read`. An external runner with an older strict schema refuses such a claim: update it with `p3`.
 - Extraction prompt `p3` (D413): `profile_hash` changes, so every scope with extraction on extracts its sources

@@ -226,8 +226,8 @@ export type QuoteSupportRequest = SupportWindow & { scope: string; statement: st
 /**
  * Package 3 implements it and `ProposalPort.settle` of package 1 calls it, for every proposal. Answers
  * `not-judged/off` where `memory.scopes.<s>.jev_uses` lacks `support`, the default: quote windows leave
- * the server only by an operator's decision per scope. For an attachment, where that use is on, it
- * answers `not-judged/attachment` and sends nothing.
+ * the server only by an operator's decision per scope. For an attachment, whether that use is on or off,
+ * it answers `not-judged/attachment` and sends nothing: such a proposal goes to a person (D414).
  * Its verdict acts only through `quoteSupportEffect`.
  */
 export interface QuoteSupportPort {

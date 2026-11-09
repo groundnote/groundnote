@@ -10,7 +10,7 @@ import { parseRuleRef, ruleRef } from "../ids.js";
 import { RULE_NOT_REDACTED } from "../redacted.js";
 import { hasNewerOwnVersion } from "../source-read.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
-import { quoteKey } from "../quote-check.js";
+import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { proposedOf } from "./details.js";
 import { readStoredReading } from "./reading.js";
 import { supportWindow, type WindowQuery } from "./support-window.js";
@@ -143,17 +143,18 @@ function refusedOf(result: Exclude<IntakeResult, { ok: true }>): ProposalResult 
 
 /**
  * `intake()` for an agent surface (`propose_rule`, `POST /v1/proposals`) inside its transaction, with the
- * hold of "Quote support": where `context.hold` is set the proposal is only stored and waits for
+ * hold of "Quote support": where `context.hold` is set, or the quote stands in a mail attachment (D414), the proposal is only stored and waits for
  * `settle`, like one that came through `propose`, so no surface adopts without a verdict. The answer keeps
  * the surface's shape (`adoption: review`). No duplicate key is written: a surface names possible
  * duplicates itself, and a key an agent wrote would answer the extractor's own proposal of that quote as a
  * `duplicate` of the agent's statement (D351). The caller kicks `settle` after the commit.
  */
 export function intakeForSurface(db: Db, input: ProposalInput, context: IntakeContext, canRead: boolean): IntakeResult {
-  const result = intake(db, input, context);
+  const hold = context.hold === true || (input.source.kind === "mail" && quoteFromAttachment(db, input.source.id, input.source.quote));
+  const result = intake(db, input, { ...context, hold });
   if (!result.ok) return result;
   const ruleId = result.created.ref.replace(/^rule\//, "").replace(/@\d+$/, "");
-  if (context.hold === true) db.prepare("INSERT INTO proposal_wait (rule_id, can_read, since) VALUES (?, ?, ?)").run(ruleId, canRead ? 1 : 0, context.now.toISOString());
+  if (hold) db.prepare("INSERT INTO proposal_wait (rule_id, can_read, since) VALUES (?, ?, ?)").run(ruleId, canRead ? 1 : 0, context.now.toISOString());
   return result;
 }
 
@@ -219,7 +220,8 @@ export class KindsProposalPort implements ProposalPort {
     const input = inputOf(proposal);
     if (input === null) return { outcome: "refused", code: "source-unknown", remedy: "Name a stored source." };
     const db = this.deps.open(proposal.scope);
-    const hold = this.deps.supportOn(proposal.scope);
+    // A quote from a mail attachment waits for `settle` even where support is off: it goes to a person (D414).
+    const hold = this.deps.supportOn(proposal.scope) || (input.source.kind === "mail" && quoteFromAttachment(db, proposal.source.id, proposal.source.quote));
     const context: IntakeContext = { ...this.deps.context(proposal), hold, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) };
     // The id the writer stores: a manual source is the caller's own `manual:<grant>`, whatever id it named.
     const sourceId = input.source.kind === "manual" ? `manual:${context.grantId}` : proposal.source.id;

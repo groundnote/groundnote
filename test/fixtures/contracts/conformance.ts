@@ -1151,9 +1151,9 @@ export function quoteSupportPortContract(make: Make<QuoteSupportSubject>): void 
       expect(port.requests).toEqual([]);
     });
 
-    it("answers off for an attachment where the scope is off", async () => {
+    it("answers not-judged/attachment also where the scope is off: attachment text goes to a person (D414)", async () => {
       const port = await make();
-      expect(await port.judge(attachment)).toEqual({ support: "not-judged", reason: "off" });
+      expect(await port.judge(attachment)).toEqual({ support: "not-judged", reason: "attachment" });
       expect(port.requests).toEqual([]);
     });
   });

@@ -251,8 +251,8 @@ export type QuoteSupportVerdict = z.infer<typeof QuoteSupportVerdict>;
  * only hold a proposal back: `person` is the mandatory exception `quote-support`. There is deliberately
  * no value that confirms, deletes or excludes; autonomy comes from the approval modes, not from here.
  * A judge that was on and gave no answer waits for a retry and only then holds: an empty budget must
- * neither switch the check off nor send everything to a person. Where the use is on, nothing is adopted
- * without a verdict, so attachment text goes to a person. `waitedHours` counts from the first try.
+ * neither switch the check off nor send everything to a person. Attachment text goes to a person, whether
+ * the use is on or off (D414). `waitedHours` counts from the first try.
  */
 export function quoteSupportEffect(verdict: QuoteSupportVerdict, waitedHours = 0): "none" | "wait" | "person" {
   if (verdict.support === "supported") return "none";

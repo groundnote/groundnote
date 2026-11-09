@@ -4,6 +4,7 @@ import { ClaimedJob, ContextPack, ExtractionOutcome } from "../../../src/contrac
 import { EntryProposalBody } from "../../../src/contracts/kinds.js";
 import type { EntryProposal } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
+import { intakeForSurface } from "../../../src/domain/kinds/proposal-port.js";
 import { KindsEntryStatePort } from "../../../src/domain/kinds/state-port.js";
 import { supportWindow } from "../../../src/domain/kinds/support-window.js";
 import { attachmentHolding, checkQuote } from "../../../src/domain/quote-check.js";
@@ -17,10 +18,11 @@ import { ATTACHMENT_MAX_CHARS_PER_MAIL, sourceSegments } from "../../../src/extr
 import { QuoteSupportJudge } from "../../../src/extraction/support.js";
 import { jsonLogger } from "../../../src/log.js";
 import { parseRendered } from "../../../src/security/untrusted.js";
+import { proposal } from "../../decision/policy/refresh-fixture.js";
 import { mailRequest } from "../../domain/sources-fixtures.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
 import { insert, NOW, ruleRow, version, type Stores } from "../../support/db.js";
-import { closeAll, kindsPort, kindsScope, SETTINGS } from "../kinds/fixture.js";
+import { closeAll, intakeContext, kindsPort, kindsScope, SETTINGS } from "../kinds/fixture.js";
 import { READING, world, type World } from "./setup.js";
 
 /* D414 (lifts D313): the extraction reads the wording of a mail's attachments, and a quote from one passes the check. */
@@ -260,6 +262,24 @@ describe("a quote from an attachment outside intake (D414)", () => {
     const db = ONLY(listed());
     expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: false })).toEqual({ from: "attachment" });
     expect(supportWindow(db, { sourceId: MAIL, quote: TEXT_QUOTE, canRead: false })).toEqual({ from: "quote", window: TEXT_QUOTE });
+  });
+
+  it("goes to a person where support is off and the mode autonomous, from the extraction and from an agent", async () => {
+    const db = ONLY(listed());
+    const ask = { calls: 0, ask: () => Promise.reject(new Error("never asked")) };
+    const judge = new QuoteSupportJudge({ memory: MemoryConfig.parse({ scopes: { acme: {} } }), ask, log: jsonLogger(() => undefined, () => NOW), now: () => 0 });
+    const port = kindsPort({ db, judge, supportOn: false });
+    const body = EntryProposalBody.parse({ ...validFixture("proposals", "fact", EntryProposalBody), reading: READING });
+    const extracted: EntryProposal = { scope: "acme", body, source: { id: MAIL, version: 1, quote: QUOTE, timestamp_s: null, link: null }, origin: { by: "extraction", job: "j1", profile_hash: "h" }, corroborates: [], answers: [], motivated_by: [], fulfils: [] };
+    const waiting = await port.propose(extracted);
+    if (waiting.outcome !== "waiting") throw new Error(waiting.outcome);
+    expect(await port.settle(waiting.ref, 0)).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
+    const fromText = await port.propose({ ...extracted, body: { ...body, statement: "Die Lieferliste folgt im Anhang." }, source: { ...extracted.source, quote: TEXT_QUOTE } });
+    expect(fromText).toMatchObject({ outcome: "created", status: "confirmed" });
+    const agent = intakeForSurface(db, proposal({ source: { kind: "mail", id: MAIL, quote: QUOTE, link: null }, statement: "Graue Haken kommen erst im Mai." }), { ...intakeContext("agent:1", true, undefined), hold: false }, true);
+    if (!agent.ok) throw new Error(agent.refusal);
+    const held = await port.settleWaiting("acme");
+    expect(held.at(-1)).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
   });
 });
 
