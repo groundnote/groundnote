@@ -5,7 +5,7 @@ import { storeAndRefresh } from "../../decision/policy/source-refresh.js";
 import { notifyStored } from "../../feeders/ingest.js";
 import { searchSettings } from "../../domain/rules.js";
 import { readOwnSource } from "../../domain/source-read.js";
-import { checkSourceRequest, SOURCE_CONTROL_CHAR, SourceQuery, type SourceCheck, type SourceRequest } from "../../domain/source-schemas.js";
+import { checkSourceContent, checkSourceShape, MAIL_NO_TEXT, SOURCE_CONTROL_CHAR, SourceQuery, type SourceCheck, type SourceRequest } from "../../domain/source-schemas.js";
 import { callerOf, type App, type RouteDeps } from "../app.js";
 import { ApiError, readJson, validationFailed } from "../errors.js";
 
@@ -18,6 +18,7 @@ function refused(check: Exclude<SourceCheck, { ok: true }>): ApiError {
   if (check.code === SOURCE_CONTROL_CHAR) {
     return new ApiError(422, check.code, { message: "a text field holds a control character other than tab, CR or LF", issues: check.paths.map((path) => ({ path })) });
   }
+  if (check.code === MAIL_NO_TEXT) return new ApiError(422, check.code, { message: "a mail needs text or an attachment with text" });
   return new ApiError(422, check.code, { message: "the source is over source_max_bytes or a segment is over segment_max_bytes" });
 }
 
@@ -32,10 +33,10 @@ export interface SourcesMemory {
   attachmentText?: ((request: SourceRequest, caller: { grant: string }) => Promise<SourceRequest>) | undefined;
 }
 
-/** The request with the store's text where it still fits the limits; otherwise as sent, never refused for it. */
+/** The request with the store's text where it still fits the limits; otherwise as sent, never refused for it. The rule on content comes after. */
 async function withAttachmentText(request: SourceRequest, grant: string, memory: SourcesMemory, limits: RouteDeps["config"]["limits"]): Promise<SourceRequest> {
   if (memory.attachmentText === undefined) return request;
-  const enriched = checkSourceRequest(await memory.attachmentText(request, { grant }), limits);
+  const enriched = checkSourceShape(await memory.attachmentText(request, { grant }), limits);
   return enriched.ok ? enriched.request : request;
 }
 
@@ -44,11 +45,14 @@ export function registerSources(app: App, deps: RouteDeps, memory: SourcesMemory
     const caller = callerOf(c);
     const query = SourceStoreQuery.safeParse(c.req.query());
     if (!query.success) throw validationFailed(query.error);
-    const checked = checkSourceRequest(await readJson(c), deps.config.limits);
-    if (!checked.ok) throw refused(checked);
-    const access = checkAccess(caller, { operation: "store_source", scopes: [checked.request.scope], crossScope: false }, deps);
+    const shaped = checkSourceShape(await readJson(c), deps.config.limits);
+    if (!shaped.ok) throw refused(shaped);
+    const access = checkAccess(caller, { operation: "store_source", scopes: [shaped.request.scope], crossScope: false }, deps);
     // After the access check: a caller without the right never makes Groundnote ask the document store.
-    const request = await withAttachmentText(checked.request, caller.grant.id, memory, deps.config.limits);
+    // Readable text is judged after it: an attachment's text may come from the store only.
+    const checked = checkSourceContent(await withAttachmentText(shaped.request, caller.grant.id, memory, deps.config.limits));
+    if (!checked.ok) throw refused(checked);
+    const request = checked.request;
     const db = access.dbs.get(request.scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const at = deps.now();

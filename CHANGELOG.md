@@ -164,6 +164,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Breaking
 
+- A mail is a valid source with text or with at least one attachment with readable text, and its subject is optional
+  (`source.title` may be `null` for a mail; D412). A mail with neither is refused by `POST /v1/sources` with
+  `422 mail-no-text` (was `400 validation-failed` for a missing `text`), and so is a mail whose `text` holds only
+  spaces and whose attachments hold no readable text (was stored). The route judges the text after Paperless filled
+  the attachments. Feeders store a mail whose body is blank but whose PDF has a text layer (Graph, Gmail, IMAP);
+  `sources import` reads no attachment text and still refuses such a mail. Scope migration 0035 lets
+  `source.title` and `source_version.title` be NULL for a mail; a tombstone keeps a NULL title NULL. Extraction still
+  reads no attachment text (D313).
+
 - Notion connectors no longer feed the extractor by default (D407): `connectors[].extract` takes `"all"` or `"off"`,
   default `"off"`, read from the connector that fed a page. A boolean is refused at start with a message naming the new
   value. Migration: replace `extract: true` by `"all"` and `extract: false` by `"off"`, or drop the key to stop

@@ -4,7 +4,7 @@ import type { Db } from "../db/connection.js";
 import { MailId } from "../domain/schemas.js";
 import { PDF_LIMITS } from "../attachments/pdf.js";
 import { isPdf, readAttachments, type FetchedAttachment } from "../attachments/read.js";
-import { checkSourceRequest, isBlankText, type SourceLimits, type SourceRequest } from "../domain/source-schemas.js";
+import { checkSourceContent, checkSourceShape, type SourceLimits, type SourceRequest } from "../domain/source-schemas.js";
 import { dayBoundsInZone, dayInZone } from "../domain/time.js";
 import { appTokens, graphClient, type GraphAnswer, type GraphAttachment, type GraphClient, type GraphFailure, type SubscriptionAnswer } from "./graph-client.js";
 import { buildChatRequest, buildMailRequest, feederName, FINISHED_STEP, noteDropped, noteReplaced, openScope, recordStored, storeRequest, type IngestDeps } from "./ingest.js";
@@ -116,11 +116,13 @@ export async function fetchMail(client: GraphClient, mailbox: string, messageId:
   const attachments = await client.listAttachments(mailbox, messageId);
   if (!attachments.ok) return attachments.kind === "not-found" ? { kind: "gone" } : { kind: "attachments-unread", failure: attachments };
   if (mail.value.hasAttachments && attachments.value.length === 0) return { kind: "attachments-pending" };
-  if (isBlankText(mail.value.body?.content ?? "")) return { kind: "final", state: "empty", code: "mail-no-text" };
   const built = buildMailRequest(mail.value, attachments.value, target);
   if (!built.ok) return { kind: "final", state: "failed", code: built.code };
+  // A mail of a PDF alone is readable once the PDF's text is in (§6.1a); without readable text it is empty, as ever.
+  const checked = checkSourceContent(await withPdfText(client, { mailbox, messageId, listed: attachments.value }, built.request, target));
+  if (!checked.ok) return { kind: "final", state: "empty", code: checked.code };
   target.onReplaced(built.replaced);
-  return { kind: "request", request: await withPdfText(client, { mailbox, messageId, listed: attachments.value }, built.request, target) };
+  return { kind: "request", request: checked.request };
 }
 
 /**
@@ -139,7 +141,7 @@ async function withPdfText(client: GraphClient, mail: { mailbox: string; message
     fetched.push({ ...attachment, bytes: content?.ok === true ? content.value : null });
   }
   const read = await readAttachments(fetched, target.onNoText);
-  const checked = checkSourceRequest({ ...request, attachments: read }, target.limits);
+  const checked = checkSourceShape({ ...request, attachments: read }, target.limits);
   if (checked.ok) return checked.request;
   target.onNoText("text-over-limits");
   return request;

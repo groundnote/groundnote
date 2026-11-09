@@ -6,7 +6,7 @@ import { ScopeLockedError, ScopeNotCreatedError, type ScopeStore } from "../db/s
 import { storeAndRefresh, type RefreshContext, type SourceRefresh, type StoreAndRefreshResult } from "../decision/policy/source-refresh.js";
 import { searchSettings } from "../domain/rules.js";
 import { identityOfRequest } from "../domain/source-read.js";
-import { asciiLowerCase, checkProducedRequest, isBlankLabel, isBlankText, isParticipantName, Participant, type AttachmentIn, type Segment, type SourceLimits, type SourceRefusal, type SourceRequest, type SourceStored } from "../domain/source-schemas.js";
+import { asciiLowerCase, checkProducedRequest, checkProducedShape, isBlankLabel, isBlankText, isParticipantName, type MAIL_NO_TEXT, Participant, type AttachmentIn, type Segment, type SourceLimits, type SourceRefusal, type SourceRequest, type SourceStored } from "../domain/source-schemas.js";
 import type { SourceConflict } from "../domain/sources.js";
 import type { SourceVersionListener } from "../contracts/ports.js";
 import type { Logger } from "../log.js";
@@ -145,11 +145,24 @@ export function recordStored(deps: IngestDeps, feeder: string, target: { scope: 
 const UNKNOWN_MEDIA_TYPE = "application/octet-stream";
 
 export type Built = { ok: true; request: SourceRequest; replaced: number } | { ok: false; code: "source-invalid" | SourceRefusal };
+/** `mail-no-text` only ever for a mail; a chat day keeps the narrower `Built`. */
+type BuiltChecked = Built | { ok: false; code: typeof MAIL_NO_TEXT };
 
 /** §6.1a: forbidden control characters become spaces, then the check of `POST /v1/sources`; a refused job stores nothing and is never cut to fit. */
-function checked(request: unknown, limits: SourceLimits): Built {
+function checked(request: unknown, limits: SourceLimits): BuiltChecked {
   const check = checkProducedRequest(request, limits);
   return check.ok ? check : { ok: false, code: check.code };
+}
+
+/** `checked` without the rule on readable text: Graph reads a PDF's text after the mail was built (§10.2). */
+function shaped(request: unknown, limits: SourceLimits): Built {
+  const check = checkProducedShape(request, limits);
+  return check.ok ? check : { ok: false, code: check.code };
+}
+
+/** A body of spaces only is no text: left out, so the rule on readable text judges the attachments alone (§6.1a). */
+function textOf(text: string | null | undefined): { text: string } | Record<string, never> {
+  return text === null || text === undefined || isBlankText(text) ? {} : { text };
 }
 
 /** §7, §9.4: a participant left out alone, a counter per participant; never who. */
@@ -180,13 +193,13 @@ function senderOf(mail: GraphMail): string | null {
   return from?.name !== undefined && from.name !== null && !isBlankLabel(from.name) ? `${from.name} <${address}>` : address;
 }
 
-/** §10.3. The caller has passed the checks of §10.2 in their order. */
+/** §10.3. The caller has passed the checks of §10.2 in their order and runs the rule on readable text once the PDFs are read. */
 export function buildMailRequest(mail: GraphMail, attachments: readonly GraphAttachment[], target: { scope: string; limits: SourceLimits }): Built {
   const id = `mail:${mail.internetMessageId ?? ""}`;
   const headers = mail.internetMessageHeaders ?? [];
   const auth = mailAuthOf(headers);
   const occurred = mail.sentDateTime ?? mail.receivedDateTime;
-  return checked({
+  return shaped({
     scope: target.scope,
     source: {
       kind: "mail",
@@ -198,7 +211,7 @@ export function buildMailRequest(mail: GraphMail, attachments: readonly GraphAtt
       link: null,
       ...(auth === undefined ? {} : { auth }),
     },
-    text: mail.body?.content,
+    ...textOf(mail.body?.content),
     attachments: attachments.map(attachmentOf),
   }, target.limits);
 }
@@ -220,7 +233,7 @@ function participantOf(member: GraphChatMember): Participant | null {
   return { name: member.displayName, address: parsed.success ? parsed.data : null };
 }
 
-export type BuiltChat = (Extract<Built, { ok: true }> & { dropped: number }) | Extract<Built, { ok: false }> | { ok: false; code: "empty" };
+export type BuiltChat = (Extract<Built, { ok: true }> & { dropped: number }) | Extract<BuiltChecked, { ok: false }> | { ok: false; code: "empty" };
 
 /**
  * §7, for the `messageType = 'message'` entries of one chat and zone day. `sourceId` is fixed at the
@@ -272,7 +285,7 @@ export function trustedAuthOf(headers: readonly MailHeader[], receivingServer: s
   return mailAuthOf(headers.filter((header) => header.name.toLowerCase() !== "authentication-results" || header === top));
 }
 
-export type BuiltRawMail = Built | { ok: false; code: "mail-no-id" | "mail-no-date" | "mail-no-text" };
+export type BuiltRawMail = BuiltChecked | { ok: false; code: "mail-no-id" | "mail-no-date" };
 
 /**
  * A raw message of a mailbox (Gmail, IMAP) as a request, as `buildMailRequest` builds one from Graph:
@@ -284,7 +297,6 @@ export function buildRawMailRequest(mail: RawMail, attachments: readonly Attachm
   if (id === null) return { ok: false, code: "mail-no-id" };
   const at = mailDateOf(mail.headers);
   if (at === null) return { ok: false, code: "mail-no-date" };
-  if (mail.text === null || isBlankText(mail.text)) return { ok: false, code: "mail-no-text" };
   const subject = decodeHeaderWords(firstHeader(mail.headers, "subject") ?? "").trim();
   const from = decodeHeaderWords(firstHeader(mail.headers, "from") ?? "").trim();
   return checked({
@@ -299,7 +311,7 @@ export function buildRawMailRequest(mail: RawMail, attachments: readonly Attachm
       link: target.link,
       ...(target.auth === undefined ? {} : { auth: target.auth }),
     },
-    text: mail.text,
+    ...textOf(mail.text),
     attachments: attachments.map((a) => ({ ...a, filename: isBlankLabel(a.filename) ? NO_NAME : a.filename })),
   }, target.limits);
 }

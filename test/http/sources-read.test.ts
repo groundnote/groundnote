@@ -99,6 +99,22 @@ describe("GET /v1/sources/:id (6.2a, D92)", () => {
     expect((both.attachments as { text: unknown }[]).map((a) => a.text)).toEqual(["Preisliste", null]);
   });
 
+  it("answers a mail without text and subject alike from the stored source and from a lane copy: text \"\", 0 chars (D412)", async () => {
+    const f = await setup();
+    const own = bearer(f);
+    const other = bearer(f);
+    const attachment = { filename: "scan.pdf", media_type: "application/pdf", size: 10, external: null, text: "Rechnung", text_origin: "ocr" };
+    const request = mailRequest({ text: undefined, attachments: [attachment], source: { ...(mailRequest().source as object), title: null } });
+    await store(f, own, request);
+    await store(f, other, request);
+    for (const token of [own, other]) {
+      const read = await body(await get(f, token, MAIL, "scope=acme&include=text,attachments"));
+      expect(SourceOut.parse(read)).toEqual(read);
+      expect(read).toMatchObject({ title: null, text: "", text_chars: 0, fulltext_sha256: sha256("") });
+      expect((read.attachments as { text: unknown }[]).map((a) => a.text)).toEqual(["Rechnung"]);
+    }
+  });
+
   it("answers a jamie source with its segment count and the segments only with include=text", async () => {
     const f = await setup();
     const token = bearer(f);

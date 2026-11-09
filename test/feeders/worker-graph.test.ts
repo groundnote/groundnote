@@ -475,8 +475,6 @@ describe("a mail (§10.2, §10.3)", () => {
     ["a draft", { isDraft: true }, "empty", "mail-draft"],
     ["no internetMessageId", { internetMessageId: null }, "failed", "mail-id-invalid"],
     ["a malformed internetMessageId", { internetMessageId: "kein wert" }, "failed", "mail-id-invalid"],
-    ["a blank text", { body: { content: "  \n " } }, "empty", "mail-no-text"],
-    ["no body", { body: null }, "empty", "mail-no-text"],
     ["a subject over the limit", { subject: "x".repeat(501) }, "failed", "source-invalid"],
   ])("%s: nothing stored", async (_, changes, state, code) => {
     const h = await subscribed();
@@ -485,6 +483,35 @@ describe("a mail (§10.2, §10.3)", () => {
     h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state, code });
+    expect(h.count("SELECT count(*) AS n FROM source")).toBe(0);
+    expect(h.watches()).toEqual([]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["a blank text", { body: { content: "  \n " } }],
+    ["no body", { body: null }],
+  ])("%s with a PDF's text: stored without text, the PDF's text is what it says (G4)", async (_, changes) => {
+    const h = await subscribed();
+    h.mail(changes);
+    h.attachments();
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    await h.worker.tick();
+    expect(h.job().state).toBe("stored");
+    expect(h.count("SELECT count(*) AS n FROM source WHERE excerpt = ''")).toBe(1);
+    expect(h.version().attachments[0]?.text).toContain("Werkhalle Nord");
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["a blank text", { body: { content: "  \n " } }],
+    ["no body", { body: null }],
+  ])("%s without a readable attachment: empty with mail-no-text, nothing stored", async (_, changes) => {
+    const h = await subscribed();
+    h.mail(changes);
+    h.attachments();
+    h.fake.on("GET", `${mailPath()}/attachments/attachment-one/$value`, () => new Response("", { status: 503 }));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    await h.worker.tick();
+    expect(h.job()).toMatchObject({ state: "empty", code: "mail-no-text" });
     expect(h.count("SELECT count(*) AS n FROM source")).toBe(0);
     expect(h.watches()).toEqual([]);
   });
@@ -883,9 +910,11 @@ describe("the watch of a mail (§12)", () => {
     expect(h.watches()).toHaveLength(1);
   });
 
-  it("a blank text or an empty attachment list now: no version, the stored one stands", async () => {
+  it("a blank text without a readable attachment or an empty attachment list now: no version, the stored one stands", async () => {
     const h = await storedMail();
     h.mail({ body: { content: " " } });
+    // With the PDF's text the blank mail would be readable and a new version (G4); unreadable, it is empty.
+    h.fake.on("GET", `${mailPath()}/attachments/attachment-one/$value`, () => new Response("", { status: 503 }));
     h.advance(2 * HOUR);
     await h.worker.tick();
     expect(h.versions()).toBe(1);
@@ -1563,6 +1592,7 @@ describe("control characters and size on the feeder path (§6.1a)", () => {
     const blank = await subscribed();
     blank.mail({ body: { contentType: "text", content: "\f\u0000 " } });
     blank.attachments();
+    blank.fake.on("GET", `${mailPath()}/attachments/attachment-one/$value`, () => new Response("", { status: 503 }));
     blank.enqueue(mailJob(MAILBOX, MESSAGE_ID));
     await blank.worker.tick();
     expect(blank.job()).toMatchObject({ state: "empty", code: "mail-no-text" });
