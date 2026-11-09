@@ -90,7 +90,7 @@ interface Delivery {
   now: Date;
 }
 
-type Proposed = { outcome: "created" | "waiting" | "duplicate"; ref: string } | { outcome: "refused" | "held"; code: string };
+type Proposed = { outcome: "created" | "waiting" | "duplicate"; ref: string; linksDropped: number } | { outcome: "refused" | "held"; code: string };
 
 export class ExtractionService {
   private readonly sightings: SightingReader;
@@ -271,7 +271,10 @@ export class ExtractionService {
     const held = proposed.filter((p) => p.outcome === "held").length;
     if (held > 0) this.deps.log.warn("extraction-identity-held", { scope, job: jobId, entries: held });
     const accepted = proposed.filter((p) => p.outcome === "created" || p.outcome === "waiting" || p.outcome === "duplicate").length;
-    if (accepted > 0) return this.ended(d, { state: "done", entries: accepted, ...cut }, overVolume);
+    // The links of its proposals that fell away (D416); the log line `proposal-links` names their causes.
+    const linksDropped = proposed.reduce((sum, p) => sum + ("linksDropped" in p ? p.linksDropped : 0), 0);
+    const dropped = linksDropped > 0 ? { links_dropped: linksDropped } : {};
+    if (accepted > 0) return this.ended(d, { state: "done", entries: accepted, ...cut, ...dropped }, overVolume);
     const codes = [...new Set(proposed.map((p) => ("code" in p ? p.code : p.outcome)))];
     const refusals = codes.map((code) => `entries: refused by intake (${code})`);
     // Who someone is cannot be fixed by the model: a second attempt would change nothing.
@@ -321,7 +324,8 @@ export class ExtractionService {
         continue;
       }
       const result = await this.deps.proposals.propose(prepared.proposal);
-      out.push(result.outcome === "refused" ? { outcome: "refused", code: result.code } : { outcome: result.outcome, ref: result.ref });
+      if (result.outcome === "refused") out.push({ outcome: "refused", code: result.code });
+      else out.push({ outcome: result.outcome, ref: result.ref, linksDropped: "links_dropped" in result ? (result.links_dropped ?? 0) : 0 });
     }
     return out;
   }

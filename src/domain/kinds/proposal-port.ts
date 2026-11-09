@@ -6,12 +6,14 @@ import { adopt } from "../../decision/policy/adopt.js";
 import { classify } from "../../decision/policy/classify.js";
 import { fileScreened, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
 import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../../config/approval.js";
+import { endLinksFrom } from "../../graph/links.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
 import { RULE_NOT_REDACTED } from "../redacted.js";
 import { hasNewerOwnVersion } from "../source-read.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
 import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { proposedOf } from "./details.js";
+import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
 import { readStoredReading } from "./reading.js";
 import { supportWindow, type WindowQuery } from "./support-window.js";
 
@@ -34,6 +36,8 @@ export interface KindsProposalDeps {
   gate?: QualityGatePort;
   /** The grant extraction proposals are filed under; only its never-confirmed proposals retire with a new source version (D410). */
   extractionGrant: string;
+  /** Files the links a proposal names (D416); required, so a fixture without it cannot drop them unseen. */
+  links: FileProposalLink;
   /** The window of the stored source; a test may stand in for the source tables. */
   window?: (db: Db, query: WindowQuery) => SupportWindow;
 }
@@ -207,7 +211,7 @@ function outdatedProposals(db: Db, sourceId: string, version: number, grant: str
 /**
  * Written only here (D393, D410); a waiting one leaves the wait list with it, so `settle` answers `not-waiting`. Replaced
  * without a successor, it gives its `proposal_key` up: the quote, said again in a later version, is filed anew instead of
- * answering `duplicate` with a proposal nobody can decide any more.
+ * answering `duplicate` with a proposal nobody can decide any more. Its links end with it (D416).
  */
 function replace(db: Db, ruleId: string, version: number, by: string | null, sourceVersion: number | null, at: Date): void {
   db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, source_version, replaced_at) VALUES (?, ?, ?, ?, ?, ?)").run(
@@ -220,6 +224,7 @@ function replace(db: Db, ruleId: string, version: number, by: string | null, sou
   );
   if (sourceVersion !== null) db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(ruleId);
   if (by === null) db.prepare("DELETE FROM proposal_key WHERE rule_id = ?").run(ruleId);
+  endLinksFrom(db, `rule/${ruleId}`, at);
 }
 
 export class KindsProposalPort implements ProposalPort {
@@ -240,7 +245,8 @@ export class KindsProposalPort implements ProposalPort {
     // The id the writer stores: a manual source is the caller's own `manual:<grant>`, whatever id it named.
     const sourceId = input.source.kind === "manual" ? `manual:${context.grantId}` : proposal.source.id;
     const key = [sourceId, quoteKey(proposal.source.quote), proposal.body.kind] as const;
-    return db.transaction((): ProposalResult => {
+    let filed: { ruleId: string; tally: LinkTally } | null = null;
+    const answer = db.transaction((): ProposalResult => {
       // Screened first: a duplicate answers from the store, so it must not show a source the caller may not see.
       const screened = screenProposal(db, input, context);
       if (!screened.ok) return refusedOf(screened);
@@ -269,10 +275,20 @@ export class KindsProposalPort implements ProposalPort {
       if (hold) {
         const canRead = proposal.origin.by === "extraction" || proposal.origin.can_read;
         db.prepare("INSERT INTO proposal_wait (rule_id, can_read, since) VALUES (?, ?, ?)").run(ruleId, canRead ? 1 : 0, context.now.toISOString());
-        return { outcome: "waiting", ref: ruleRef(ruleId, 1) };
       }
-      return { outcome: "created", ref: result.created.ref, status: result.created.status, exception: storedException(db, ruleId, 1) };
+      // Last, so a link sees its rule as it stands: adopted, proposed or waiting (D416, D309).
+      const tally = fileProposalLinks(db, this.deps.links, proposal, ruleId, context.grantId, context.now);
+      filed = { ruleId, tally };
+      const dropped = tally.dropped > 0 ? { links_dropped: tally.dropped } : {};
+      if (hold) return { outcome: "waiting", ref: ruleRef(ruleId, 1), ...dropped };
+      return { outcome: "created", ref: result.created.ref, status: result.created.status, exception: storedException(db, ruleId, 1), ...dropped };
     })();
+    const done = filed as { ruleId: string; tally: LinkTally } | null;
+    if (done !== null && done.tally.dropped + done.tally.cut > 0) {
+      const { tally } = done;
+      context.log.warn("proposal-links", { scope: proposal.scope, rule: done.ruleId, filed: tally.filed, dropped: tally.dropped, causes: causesOf(tally), cut: tally.cut });
+    }
+    return answer;
   }
 
   /** `known` is an extraction proposal of an older own version than the one this extraction proposal comes from. */

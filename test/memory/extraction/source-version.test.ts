@@ -115,6 +115,18 @@ describe("a job of an outdated version (D410, case 7)", () => {
     expect(await deliver(w, job, result())).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1 } } });
     expect(w.proposals.proposals).toHaveLength(1);
   });
+
+  it("names the links of its proposals that fell away in the outcome (D416)", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    const propose = w.proposals.propose.bind(w.proposals);
+    w.proposals.propose = async (proposal) => {
+      const answer = await propose(proposal);
+      return answer.outcome === "created" || answer.outcome === "waiting" ? { ...answer, links_dropped: 2 } : answer;
+    };
+    expect(await deliver(w, job, result())).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1, links_dropped: 2 } } });
+    expect(outcome(w)).toEqual({ state: "done", entries: 1, links_dropped: 2 });
+  });
 });
 
 describe("from delivery through the real port (D410)", () => {
