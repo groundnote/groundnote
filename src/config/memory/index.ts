@@ -8,7 +8,7 @@ export { ConnectorConfig, ConnectorsConfig, HANDOFF_FIELDS, checkConnectors } fr
 export type { HandoffConnectorConfig, IngestConnectorConfig, LinkConnectorConfig } from "./connectors.js";
 export { FREEMAIL_DOMAINS, IdentityConfig, ROLE_LOCAL_PARTS, isFreemailDomain, isRoleAddress } from "./identity.js";
 export { ENTRY_KINDS, KindsConfig, recheckDaysOf } from "./kinds.js";
-export { listCostUsd, priceOf } from "./prices.js";
+export { listCostUsd, maxCostUsd, priceOf } from "./prices.js";
 export type { EntryKindName } from "./kinds.js";
 
 const DEFAULT_EXTRACTION_USD_MONTH = 10;

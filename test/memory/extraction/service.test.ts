@@ -282,7 +282,7 @@ describe("acceptance §2", () => {
   });
 
   it("a reached cap holds jobs in budget and a raised cap releases them", async () => {
-    const capped = settingsWith({ budgets: { extraction_usd_month: 1 } });
+    const capped = settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 1000 }, budgets: { extraction_usd_month: 1 } });
     const w = setup(capped);
     insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 1, output_tokens: 1, cost_usd: 1.5, at: "2026-03-12T11:00:00Z" });
     expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
@@ -291,8 +291,47 @@ describe("acceptance §2", () => {
     await claimOne(w);
   });
 
+  describe("reservation at the claim", () => {
+    // claude-sonnet-5-5: its dearest rate is output at 10 USD per million tokens, so a job of 100 000 tokens reserves 1 USD.
+    const reserving = (cap: number) => settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 }, budgets: { extraction_usd_month: cap } });
+
+    function setupTwo(cap: number): World {
+      const w = setup(reserving(cap));
+      seedMeeting(w.db, "jamie:m2");
+      new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: "jamie:m2", version: 1, extract: true });
+      return w;
+    }
+
+    it("refuses a second claim at the same time whose reservation would pass the cap", async () => {
+      const w = setupTwo(1.5);
+      expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 2 })).toHaveLength(1);
+      expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+      expect(w.db.prepare("SELECT state FROM extraction_job WHERE source_id = 'jamie:m2'").get()).toEqual({ state: "queued" });
+    });
+
+    it("counts the booked cost instead of the reservation once the job is delivered", async () => {
+      const w = setupTwo(1.5);
+      await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: 0.4 });
+      expect((await claimOne(w)).windows[0]?.pack.source.id).toBe("jamie:m2");
+      const third = setupTwo(1.5);
+      await deliver(third, await claimOne(third), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: 0.6 });
+      expect(await third.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+      expect(third.db.prepare("SELECT state FROM extraction_job WHERE source_id = 'jamie:m2'").get()).toEqual({ state: "budget" });
+    });
+
+    it("frees the reservation of a lease that ran out", async () => {
+      const w = setupTwo(1.5);
+      const first = await claimOne(w);
+      expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+      w.now.at = new Date(w.now.at.getTime() + 901_000);
+      const second = await claimOne(w);
+      expect(second.job).not.toBe(first.job);
+    });
+  });
+
   it("books the list cost of a subscription result with cost null, so the cap holds for that runner too (Q15)", async () => {
-    const w = setup(settingsWith({ budgets: { extraction_usd_month: 0.01 } }));
+    // Each claim reserves 3000 tokens at the output rate, 0.03 USD: the third finds 0.012 booked and no room left.
+    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 3000 }, budgets: { extraction_usd_month: 0.04 } }));
     await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: null });
     // claude-sonnet-5-5 at its list price: 1000 × 2 + 200 × 10 USD per million tokens.
     expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).spent_usd_month).toBeCloseTo(0.004, 10);
