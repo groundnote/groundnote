@@ -4,9 +4,11 @@ import { JobState } from "../../../src/contracts/extraction.js";
 import { openConnection, type Db } from "../../../src/db/connection.js";
 import { migrate } from "../../../src/db/migrate.js";
 import { scopeMigrations } from "../../../src/db/migrations/scope/index.js";
-import { applyBudget, claimDue, health, sweep } from "../../../src/extraction/jobs.js";
+import { applyBudget, backfill, claimDue, health, requeueSecretRejected, sweep } from "../../../src/extraction/jobs.js";
+import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { ExtractionStatus } from "../../../src/extraction/ops-schemas.js";
 import { insert, jamieSource, tempDir } from "../../support/db.js";
+import { settingsWith } from "./setup.js";
 
 // D415: the lane of a job and the state `batched` hold the batch runner's jobs away from the single claim.
 const AT = "2026-11-09T08:00:00Z";
@@ -47,6 +49,7 @@ afterEach(() => {
 
 const claimed = (skipBatchLane = false): string[] => claimDue(db, HASH, "internal", 10, 900, NOW, { skipBatchLane }).map(({ row }) => row.id);
 const stateOf = (id: string): unknown => db.prepare("SELECT state FROM extraction_job WHERE id = ?").pluck().get(id);
+const laneOf = (id: string): unknown => db.prepare("SELECT state, lane, batch_id FROM extraction_job WHERE id = ?").get(id);
 
 describe("the lane of an extraction job (D415)", () => {
   it("leaves the batch lane to the batch runner while batch is on for the scope, and never claims a batched job", () => {
@@ -66,6 +69,26 @@ describe("the lane of an extraction job (D415)", () => {
     applyBudget(db, 0, "Europe/Berlin", NOW);
     expect(stateOf("acme-j0004")).toBe("batched");
     expect(stateOf("acme-j0001")).toBe("failed");
+  });
+
+  it("puts a revived job back on the live lane outside its old batch until the switch exists", () => {
+    const settings = settingsWith();
+    const hash = currentProfileHash(settings) ?? "";
+    job(5, "failed", { profile_hash: hash, lane: "batch", batch_id: "b1", outcome: JSON.stringify({ state: "failed", error: "profile-replaced" }) });
+    backfill(db, "acme", settings, NOW);
+    expect(laneOf("acme-j0005")).toEqual({ state: "queued", lane: "live", batch_id: null });
+  });
+
+  it("puts a requeued secret rejection back on the live lane outside its old batch until the switch exists", () => {
+    job(5, "rejected_output", {
+      lane: "batch",
+      batch_id: "b1",
+      outcome: JSON.stringify({ state: "rejected_output", issues: [] }),
+      rejected_code: "secret-detected",
+      rejected_ruleset: "r1",
+    });
+    expect(requeueSecretRejected(db, HASH, "r2", NOW)).toBe(1);
+    expect(laneOf("acme-j0005")).toEqual({ state: "queued", lane: "live", batch_id: null });
   });
 
   it("counts batched jobs in the health the status route answers with", () => {
