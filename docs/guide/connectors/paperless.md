@@ -14,7 +14,7 @@ The `paperless` feeder lets Groundnote take over the text that Paperless-ngx rec
 
 - A Paperless-ngx server and an API token (Paperless: user profile, API token).
 - `base_url` is `https`, or `http` to `127.0.0.1`, `localhost` or `[::1]`. It has no credentials, query or fragment.
-- A service grant for the program that stores sources. List grants with `docker exec groundnote groundnote grants list`; the ID looks like `service:3`. `<grant>` below means such an ID.
+- A service grant for the program that stores sources. List grants with `docker exec groundnote groundnote grants list`; the ID looks like `service:3`. Create one with `groundnote grants add --kind service --scope <scope> --rights read,propose` (see the [quick start](../quickstart.md)); `sources add` and `sources get` need the right `propose`. The command prints the token once; keep it.
 - A scope for the documents. `<scope>` below is the `name` of an entry in `scopes` of `groundnote.json`.
 
 > [!WARNING]
@@ -87,10 +87,10 @@ The `paperless` feeder lets Groundnote take over the text that Paperless-ngx rec
 6. Send it with the credential of the service grant listed in `grants`. The CLI sends it over the API channel, so it needs `GROUNDNOTE_URL` and that grant's token in `GROUNDNOTE_API_TOKEN` (the token printed when the grant was created, see [operations](../operations.md)):
 
    ```sh
-   docker exec -i -e GROUNDNOTE_URL=http://127.0.0.1:8794 -e GROUNDNOTE_API_TOKEN=<token of the service grant> groundnote groundnote sources add --scope acme --body - < source.json
+   docker exec -i -e GROUNDNOTE_URL=http://127.0.0.1:8794 -e GROUNDNOTE_API_TOKEN=<token of the service grant> groundnote groundnote sources add --body - < source.json
    ```
 
-   Or with curl:
+   Or with curl. Set both variables on the host first: `GROUNDNOTE_URL` is the address of your instance (for example `http://127.0.0.1:8794`), `GROUNDNOTE_API_TOKEN` is the grant's token:
 
    ```sh
    curl -sf -X POST "$GROUNDNOTE_URL/v1/sources" -H "Authorization: Bearer $GROUNDNOTE_API_TOKEN" -H "Content-Type: application/json" --data @source.json
