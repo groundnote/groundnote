@@ -8,6 +8,7 @@ names what the package delivers, what the integration has to wire and the depart
 | Part | File | Contract |
 |---|---|---|
 | Job table, claims, usage, entry outcomes | `src/db/migrations/scope/0017-extraction.ts` | §2 trigger, completeness, cost |
+| Batch lane and state (D415) | `src/db/migrations/scope/0037-extraction-batch.ts` | §2 runners |
 | Job of a stored version, in the writer's transaction | `src/extraction/listener.ts` (`ExtractionListener`) | `SourceVersionListener` |
 | Leases, retry delays, cap, deadline, backfill | `src/extraction/jobs.ts` | §2 retry, cost, completeness |
 | Segments and overlapping windows | `src/extraction/segments.ts` | §2 context pack |
@@ -91,6 +92,26 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
   and a new ruleset still needs a green run before it goes live.
 - Not yet: a job that ended `done` while some of its entries were refused as `secret-detected` is not queued again;
   see the follow-up in `docs/proposals/decouple-secret-ruleset.md`.
+
+## Batch lane (D415, state only)
+
+Backfill and re-extraction are to run over the Message Batches API at half the price; fresh mails stay with the
+single claim of the subscription runner. This first step stores the state and changes no behaviour:
+
+- Scope migration 0037 gives `extraction_job` the columns `lane` (`live` | `batch`, default `live`) and `batch_id`,
+  and the state `batched` (a job a batch holds: lane `batch`, a `batch_id`, no lease, no outcome). Every stored job
+  becomes `live`. The new table `extraction_batch` is one submission of the scope (`submitting`, `in_progress`,
+  `canceling`, `ended`, `collected`, `deleted`, `lost`): provider id, request count, reserved dollars and times, no
+  text (D312); it is not exported.
+- `listener.stored` always writes `live`, so a fresh mail never waits for a batch, also during a backfill. Reviving
+  (A, B, A, `--faults`, `--expired`) and the secret requeue set `live` and clear `batch_id` for now; they write `batch`
+  once the switch per scope exists.
+- `claimDue` never takes a `batched` job, and with `skipBatchLane` (batch on for the scope) none of the `batch` lane.
+  With batch off the single claim takes both lanes, so switching batch off strands no job and needs no rewrite. Until
+  the switch exists nothing passes it and no job is on the `batch` lane.
+- `sweep` and the budget leave a `batched` job alone, also under a replaced profile: it has no lease and waits for the
+  batch runner, which collects or cancels it. `health` and `extraction status` count it under `batched`; `doctor`
+  still counts its version as overdue after `RESULT_DEADLINE_HOURS`.
 
 ## Known limits
 

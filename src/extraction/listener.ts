@@ -5,11 +5,12 @@ import { currentProfileHash, providerAllowed, type ExtractionSettings } from "./
 /**
  * The job of a stored source version, in the writer's transaction (docs/memory.md §2): a version and its
  * job exist together or not at all. Only `run` is available on the connection, so the next id is taken
- * in the same statement, and a repeat changes nothing through the unique key.
+ * in the same statement, and a repeat changes nothing through the unique key. A stored version is always on the `live`
+ * lane, so a fresh mail never waits for a batch (D415).
  */
 const INSERT_JOB = `
-INSERT INTO extraction_job (seq, id, source_id, source_version, profile_hash, state, outcome, created_at, updated_at)
-SELECT coalesce(max(seq), 0) + 1, ? || '-j' || printf('%04d', coalesce(max(seq), 0) + 1), ?, ?, ?, ?, ?, ?, ? FROM extraction_job WHERE true
+INSERT INTO extraction_job (seq, id, source_id, source_version, profile_hash, state, outcome, lane, created_at, updated_at)
+SELECT coalesce(max(seq), 0) + 1, ? || '-j' || printf('%04d', coalesce(max(seq), 0) + 1), ?, ?, ?, ?, ?, 'live', ?, ? FROM extraction_job WHERE true
 ON CONFLICT (source_id, source_version, profile_hash) DO NOTHING`;
 
 /** A job that ends at once still is the one result of its version; everything else waits for a runner. */

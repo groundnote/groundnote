@@ -137,7 +137,10 @@ export function transientFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, e
   })();
 }
 
-/** Leases that ran out are transient failures; open jobs of a replaced profile end as `failed`. */
+/**
+ * Leases that ran out are transient failures; open jobs of a replaced profile end as `failed`. A `batched` job has no
+ * lease and is not open here: it stays with its batch until the batch runner collects or cancels it (D415).
+ */
 export function sweep(db: Db, currentHash: string, now: Date): void {
   const expired = db
     .prepare("SELECT id, attempts FROM extraction_job WHERE state = 'claimed' AND lease_until <= ?")
@@ -171,15 +174,28 @@ export function applyBudget(db: Db, capUsd: number, zone: string, now: Date): bo
   return over;
 }
 
-/** Marks up to `limit` due jobs of the current profile as claimed; nothing else can take them now. */
-export function claimDue(db: Db, hash: string, runner: string, limit: number, leaseSeconds: number, now: Date): { row: JobRow; token: string }[] {
+/**
+ * Marks up to `limit` due jobs of the current profile as claimed; nothing else can take them now. A `batched` job is
+ * never due. With `skipBatchLane`, while batch is on for the scope, the jobs of the `batch` lane wait for the batch
+ * runner; with batch off the single claim takes both lanes, so switching it off strands no job (D415).
+ */
+export function claimDue(
+  db: Db,
+  hash: string,
+  runner: string,
+  limit: number,
+  leaseSeconds: number,
+  now: Date,
+  skipBatchLane = false,
+): { row: JobRow; token: string }[] {
   return db.transaction(() => {
     const rows = db
       .prepare(
         `SELECT ${COLUMNS} FROM extraction_job WHERE profile_hash = ? AND (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?))
+           AND (? = 0 OR lane = 'live')
          ORDER BY seq LIMIT ?`,
       )
-      .all(hash, iso(now), limit) as JobRow[];
+      .all(hash, iso(now), skipBatchLane ? 1 : 0, limit) as JobRow[];
     return rows.map((row) => {
       const lease = newLease();
       const until = iso(plusSeconds(now, leaseSeconds));
@@ -261,7 +277,8 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
     // A profile that comes back (A, B, A) finds its own jobs ended by the sweep: they run again.
     const revived = db
       .prepare(
-        `UPDATE extraction_job SET state = 'queued', outcome = NULL, attempts = 0, invalid_attempts = 0, remedy = NULL, updated_at = ?
+        `UPDATE extraction_job SET state = 'queued', outcome = NULL, attempts = 0, invalid_attempts = 0, remedy = NULL, lane = 'live', batch_id = NULL,
+           updated_at = ?
          WHERE profile_hash = ? AND state = 'failed'
            AND (json_extract(outcome, '$.error') = 'profile-replaced'
              OR (? AND json_extract(outcome, '$.error') LIKE '${DELIVER_FAILED}:%')
@@ -292,7 +309,7 @@ export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now
     const entries = db.prepare("DELETE FROM extraction_entry WHERE job_id = ?");
     const queue = db.prepare(
       `UPDATE extraction_job SET state = 'queued', outcome = NULL, remedy = NULL, attempts = 0, invalid_attempts = 0, rejected_code = NULL,
-         rejected_ruleset = NULL, updated_at = ? WHERE id = ?`,
+         rejected_ruleset = NULL, lane = 'live', batch_id = NULL, updated_at = ? WHERE id = ?`,
     );
     for (const id of ids) {
       entries.run(id);
