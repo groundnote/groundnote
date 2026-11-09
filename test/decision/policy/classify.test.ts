@@ -579,8 +579,17 @@ describe("credential keywords read structurally (r3)", () => {
     "Der WLAN-Pass-Schlüssel steht auf dem Router. Er lautet " + "Gx7k2pQ1",
     "Router-Pass\u2013Daten: " + "Gx7!k2pQ",
     "Gäste-Pass-Code " + "4711",
+    "Gx7!k2pQ" + " ist das neue Büro-Pass-Wort",
+    "Gx7!k2pQ und Hx8?m3rS" + " sind die Büro-Pass-Wörter",
+    "Gx7!k2pQ" + " ist die neue WLAN-Pass-Phrase",
+    "Gx7!k2pQ" + " ist der neue WLAN-Pass-Key",
+    "Der WLAN-Pass-Key " + "Gx7!k2pQ",
   ])("still finds pass, pw, PIN and TAN as a word or at the start or end of a compound with a value (r13): %s", (statement) => {
     expect(findSecrets([statement])).toEqual(["sec-assignment"]);
+  });
+
+  it("misses a value only before pass in the middle of a compound without a credential ending (residual false negative, D409, r13)", () => {
+    expect(findSecrets(["Gx7!k2pQ" + " für die Gäste-Pass-Karte"])).toEqual([]);
   });
 
   it.each([
