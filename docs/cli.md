@@ -62,6 +62,8 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `sources refresh` | `POST /ops/sources/:scope/:id/refresh` | ops token | ops |
 | `feeders status` | `GET /ops/feeders` | ops token | ops |
 | `feeders login` | `POST /ops/feeders/:id/login`, `POST /ops/feeders/:id/login/:login` | ops token | ops |
+| `extraction status` | `GET /ops/extraction/:scope` | ops token | ops |
+| `extraction backfill` | `POST /ops/extraction/:scope/backfill` | ops token | ops |
 | `scopes` | `GET /v1/status` (prints `scopes`) | api | read |
 | `status` | `GET /v1/status` | api | read |
 | `export` | `GET /v1/export/:scope` | approval (person Access JWT) | decide |
@@ -458,6 +460,21 @@ keeps it; the CLI prints the page and the user code, then asks the service once 
 poll upstream per interval). `done` is exit 0; `wrong-account` (another account or tenant, or a mailbox that is not the signer's own),
 `declined`, `expired` and `unknown-login` are exit 1 with `login-<state>`, `failed` is `login-failed` with Microsoft's code. The
 refresh token never reaches the CLI.
+
+### `extraction status`, `extraction backfill`
+
+```
+groundnote extraction status <scope> [--json]
+groundnote extraction backfill <scope> [--expired] [--json]
+```
+
+`status` prints the extraction jobs of the scope by state, overdue and over-volume jobs, the failed jobs of the
+current profile by error code and the month's spending; exit 1 while a job is overdue. `backfill` queues a job for
+every stored version without one under the current profile, and again the profile's jobs that ended as
+`profile-replaced` or by a fault of the service (`deliver-failed:*`). `--expired` also queues the jobs whose lease ran
+out after the last retry (`lease-expired`), e.g. after a subscription runner was at its limit; attempts, invalid
+attempts and remedy start over. The body is `{expired?: boolean}`; the answer is `{scope, created}`, where `created`
+counts new and requeued jobs ([memory/extraction.md](memory/extraction.md), "Known limits").
 
 ### `restore`
 

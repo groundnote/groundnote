@@ -1,13 +1,13 @@
 import { parseArgs } from "node:util";
 import { ScopeName } from "../config/file.js";
-import { BackfillAnswer, ExtractionStatus } from "../extraction/ops-schemas.js";
+import { BackfillAnswer, type BackfillRequest, ExtractionStatus } from "../extraction/ops-schemas.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { CommandError, CommandUsageError, emit, EXIT, renderHuman } from "./cli-io.js";
 import type { RouteName } from "./cli-routes.js";
 
 /**
- * `extraction status <scope>` and `extraction backfill <scope>` over the ops socket (docs/memory.md §2).
+ * `extraction status <scope>` and `extraction backfill <scope> [--expired]` over the ops socket (docs/memory.md §2).
  * The route table belongs to the integration, which passes the names of the two routes it adds.
  */
 
@@ -28,8 +28,9 @@ export function extractionCommands(routes: { status: RouteName; backfill: RouteN
     return parsed.data.overdue > 0 ? EXIT.failed : EXIT.ok;
   };
   const backfill: OpsHandler = async (args, io, ops) => {
-    const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG } });
-    const parsed = BackfillAnswer.safeParse(await callOps(ops, routes.backfill, { params: { scope: scopeOf(positionals) } }));
+    const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, expired: { type: "boolean" } } });
+    const body: BackfillRequest = values.expired === true ? { expired: true } : {};
+    const parsed = BackfillAnswer.safeParse(await callOps(ops, routes.backfill, { params: { scope: scopeOf(positionals) }, body }));
     if (!parsed.success) throw new CommandError("unexpected-response", "backfill answer has an unknown shape");
     emit(io, values.json, parsed.data, () => {
       renderHuman(io, parsed.data);

@@ -108,12 +108,15 @@ export function transientFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, e
   })();
 }
 
+/** The code of a job whose lease ran out once more after the last retry delay. */
+export const LEASE_EXPIRED = "lease-expired";
+
 /** Leases that ran out are transient failures; open jobs of a replaced profile end as `failed`. */
 export function sweep(db: Db, currentHash: string, now: Date): void {
   const expired = db
     .prepare("SELECT id, attempts FROM extraction_job WHERE state = 'claimed' AND lease_until <= ?")
     .all(iso(now)) as Pick<JobRow, "id" | "attempts">[];
-  for (const row of expired) transientFailure(db, row, "lease-expired", now);
+  for (const row of expired) transientFailure(db, row, LEASE_EXPIRED, now);
   const replaced = db
     .prepare("SELECT id FROM extraction_job WHERE state IN ('queued','retry_wait','budget') AND profile_hash <> ?")
     .all(currentHash) as { id: string }[];
@@ -199,11 +202,19 @@ export function mayExtract(db: Db, scope: string, sourceId: string, settings: Ex
   return kind !== "notion" && !sourceId.startsWith("notion:");
 }
 
+/** Failed jobs of the current profile an operator queues again beside its own `profile-replaced` ones. */
+export interface Requeue {
+  /** The jobs a fault of the service ended (`deliver-failed:*`). */
+  faults?: boolean;
+  /** The jobs whose lease ran out after the last retry delay (`lease-expired`), e.g. a runner at its limit. */
+  expired?: boolean;
+}
+
 /**
- * `faults` also queues again the jobs a fault of the service ended; only the operator's
+ * `requeue` also queues again failed jobs whose cause lies outside the version; only the operator's
  * `extraction backfill` sets it, so a restart never reruns a cause nobody fixed.
  */
-export function backfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, faults = false): number {
+export function backfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: Requeue = {}): number {
   const hash = currentProfileHash(settings);
   if (hash === null) return 0;
   const versions = db
@@ -217,9 +228,11 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
       .prepare(
         `UPDATE extraction_job SET state = 'queued', outcome = NULL, attempts = 0, invalid_attempts = 0, remedy = NULL, updated_at = ?
          WHERE profile_hash = ? AND state = 'failed'
-           AND (json_extract(outcome, '$.error') = 'profile-replaced' OR (? AND json_extract(outcome, '$.error') LIKE '${DELIVER_FAILED}:%'))`,
+           AND (json_extract(outcome, '$.error') = 'profile-replaced'
+             OR (? AND json_extract(outcome, '$.error') LIKE '${DELIVER_FAILED}:%')
+             OR (? AND json_extract(outcome, '$.error') = '${LEASE_EXPIRED}'))`,
       )
-      .run(iso(now), hash, faults ? 1 : 0).changes;
+      .run(iso(now), hash, requeue.faults === true ? 1 : 0, requeue.expired === true ? 1 : 0).changes;
     for (const v of versions) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) });
     return revived + (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n - before;
   })();

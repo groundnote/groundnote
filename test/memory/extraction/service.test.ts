@@ -235,6 +235,52 @@ describe("acceptance §2", () => {
     expect(JSON.parse(jobState(w).outcome ?? "null")).toEqual({ state: "failed", error: "lease-expired" });
   });
 
+  it("a job whose lease ran out after the last retry stays failed(lease-expired) until the operator's backfill --expired queues it again", async () => {
+    const w = setup();
+    const hash = currentProfileHash(w.settings) ?? never();
+    insert(w.db, "source", { ...jamie("jamie:m2") });
+    const failedRow = (seq: number, id: string, sourceId: string, profile: string, error: string): void => {
+      w.db.prepare("INSERT INTO extraction_job (seq, id, source_id, source_version, profile_hash, state, attempts, outcome, created_at, updated_at) VALUES (?, ?, ?, 1, ?, 'failed', 6, ?, ?, ?)").run(
+        seq,
+        id,
+        sourceId,
+        profile,
+        JSON.stringify({ state: "failed", error }),
+        "2026-03-12T10:00:00Z",
+        "2026-03-12T10:00:00Z",
+      );
+    };
+    failedRow(100, "acme-x0100", "jamie:m2", hash, "token-limit:400000");
+    failedRow(101, "acme-x0101", SOURCE, "b".repeat(64), "lease-expired");
+    const row = (sourceId: string, profile: string) =>
+      w.db.prepare("SELECT state, attempts, invalid_attempts, remedy, outcome FROM extraction_job WHERE source_id = ? AND profile_hash = ?").get(sourceId, profile);
+    w.db.prepare("UPDATE extraction_job SET invalid_attempts = 1 WHERE source_id = ? AND profile_hash = ?").run(SOURCE, hash);
+    await claimOne(w);
+    for (const delay of RETRY_DELAYS_S) {
+      w.now.at = new Date(w.now.at.getTime() + 901_000);
+      expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+      w.now.at = new Date(w.now.at.getTime() + (delay + 1) * 1000);
+      await claimOne(w);
+    }
+    w.now.at = new Date(w.now.at.getTime() + 901_000);
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    const lost = { state: "failed", attempts: RETRY_DELAYS_S.length + 1, invalid_attempts: 1, remedy: null, outcome: JSON.stringify({ state: "failed", error: "lease-expired" }) };
+    expect(row(SOURCE, hash)).toEqual(lost);
+    expect(health(w.db, hash, "Europe/Berlin", w.now.at).failed).toEqual({ "lease-expired": 1, "token-limit:400000": 1 });
+
+    expect(backfill(w.db, "acme", w.settings, w.now.at)).toBe(0);
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at).created).toBe(0);
+    expect(row(SOURCE, hash)).toEqual(lost);
+
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, true).created).toBe(1);
+    expect(row(SOURCE, hash)).toEqual({ state: "queued", attempts: 0, invalid_attempts: 0, remedy: null, outcome: null });
+    expect(row("jamie:m2", hash)).toMatchObject({ state: "failed", outcome: JSON.stringify({ state: "failed", error: "token-limit:400000" }) });
+    expect(row(SOURCE, "b".repeat(64))).toMatchObject({ state: "failed", outcome: JSON.stringify({ state: "failed", error: "lease-expired" }) });
+    const again = await claimOne(w);
+    expect(again.windows[0]?.pack.source.id).toBe(SOURCE);
+    expect(await deliver(w, again, result())).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1 } } });
+  });
+
   it("a reached cap holds jobs in budget and a raised cap releases them", async () => {
     const capped = settingsWith({ budgets: { extraction_usd_month: 1 } });
     const w = setup(capped);
