@@ -3,6 +3,8 @@
 const SCOPE = "[a-z][a-z0-9-]{1,39}";
 /** The mail part is `MailId` (domain/schemas.ts): printable ASCII without `<>`, ≤ 998 with brackets. */
 const SOURCE_ID = "(?:jamie:[A-Za-z0-9._-]{1,200}|mail:<[\\x21-\\x3B\\x3D\\x3F-\\x7E]{1,996}>|chat:[A-Za-z0-9._:@-]{1,300}:[A-Za-z0-9._-]{1,100})";
+/** A Notion page can be redacted (its passages hold text, D403) but is no endpoint of a graph link. */
+const NOTION_PAGE_ID = "notion:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
 export const ENTITY_ID = new RegExp(`^${SCOPE}-e\\d{4,}$`);
 export const ENTITY_REF = new RegExp(`^entity\\/${SCOPE}-e\\d{4,}(@[1-9]\\d*)?$`);
@@ -11,7 +13,7 @@ export const LINK_REF = new RegExp(`^link\\/${SCOPE}-l\\d{4,}$`);
 /** A rule, entity or source ref without a version; `source/manual:…` holds no content of its own (docs/redaction.md §1). */
 export const RULE_TARGET = new RegExp(`^rule\\/${SCOPE}-\\d{4,}$`);
 export const ENTITY_TARGET = new RegExp(`^entity\\/${SCOPE}-e\\d{4,}$`);
-export const SOURCE_TARGET = new RegExp(`^source\\/${SOURCE_ID}$`);
+export const SOURCE_TARGET = new RegExp(`^source\\/(?:${SOURCE_ID}|${NOTION_PAGE_ID})$`);
 export const REVIEW_ID = new RegExp(`^${SCOPE}-r\\d{4,}$`);
 export const ENDPOINT = new RegExp(
   `^(?:rule\\/${SCOPE}-\\d{4,}|source\\/${SOURCE_ID}|attachment\\/${SOURCE_ID}#[1-9]\\d*|entity\\/${SCOPE}-e\\d{4,})$`,

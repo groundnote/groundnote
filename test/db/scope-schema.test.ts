@@ -3,7 +3,7 @@ import type { Db } from "../../src/db/connection.js";
 import Database from "better-sqlite3";
 import { lexicalIndex, reindexRule } from "../../src/db/fts.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
-import { LEXICAL_SCHEMA } from "../../src/search/lexical/schema.js";
+import { LEXICAL_SCHEMA, PASSAGE_LEXICAL_SCHEMA } from "../../src/search/lexical/schema.js";
 import {
   closeStores,
   insert,
@@ -352,10 +352,25 @@ describe("reindexRule", () => {
     }
   });
 
+  it("migration 0032 creates exactly the tables of PASSAGE_LEXICAL_SCHEMA", () => {
+    const db = setup();
+    const lexTables = (d: Db): unknown[] =>
+      d.prepare("SELECT type, name, sql FROM sqlite_master WHERE name LIKE 'lex\\_passage\\_%' ESCAPE '\\' AND sql IS NOT NULL ORDER BY name").all();
+    const reference = new Database(":memory:");
+    try {
+      reference.exec(PASSAGE_LEXICAL_SCHEMA);
+      const normalize = (rows: unknown[]): unknown[] => (rows as { sql: string }[]).map((r) => ({ ...r, sql: r.sql.replace(/IF NOT EXISTS /g, "").replace(/\s+/g, " ") }));
+      expect(normalize(lexTables(db))).toEqual(normalize(lexTables(reference)));
+      expect(lexTables(db)).not.toEqual([]);
+    } finally {
+      reference.close();
+    }
+  });
+
   it("migration 0003 creates exactly the tables of LEXICAL_SCHEMA", () => {
     const db = setup();
     const lexTables = (d: Db): unknown[] =>
-      d.prepare("SELECT type, name, sql FROM sqlite_master WHERE name LIKE 'lex\\_%' ESCAPE '\\' AND sql IS NOT NULL ORDER BY name").all();
+      d.prepare("SELECT type, name, sql FROM sqlite_master WHERE name LIKE 'lex\\_%' ESCAPE '\\' AND name NOT LIKE 'lex\\_passage\\_%' ESCAPE '\\' AND sql IS NOT NULL ORDER BY name").all();
     const reference = new Database(":memory:");
     try {
       reference.exec(LEXICAL_SCHEMA);

@@ -34,7 +34,7 @@ import { annotateForeign, renderResultForModel } from "../../src/security/model-
 import { jamieRequest, mailRequest } from "../domain/sources-fixtures.js";
 import { accessApp, AUD, body, PUBLIC_URL, type AppFixture, type FixtureOptions } from "../http/fixture.js";
 import { postProposal, proposalBody, serviceBearer, storeSources } from "../http/proposal-fixtures.js";
-import { canaryWord, CITING, ENTITY, filesHolding, LINK, MAIL, RULE, seedCanary } from "../support/canary.js";
+import { canaryWord, CITING, ENTITY, filesHolding, LINK, MAIL, PAGE, RULE, seedCanary } from "../support/canary.js";
 import { insert, NOW, tempDir } from "../support/db.js";
 import { opsFixture } from "../support/ops.js";
 import { CLI_ROUTES } from "../../src/ops/cli-routes.js";
@@ -268,6 +268,21 @@ describe("the check order of POST /v1/redactions", () => {
     expect(response.status).toBe(409);
     expect(await body(response)).toEqual({ error: "preview-outdated" });
     expect(s.db.prepare("SELECT count(*) AS n FROM redaction").get()).toEqual({ n: 0 });
+  });
+
+  it("a Notion page is a target of the preview route; a malformed Notion id is not (D403)", async () => {
+    const s = await flow();
+    const shown = await s.preview(`source/${PAGE}`);
+    expect(shown).toMatchObject({ scope: "acme", target: `source/${PAGE}`, affected: { source: 1, source_segment: 1 }, dependents: [] });
+    const done = await s.post({ preview: shown.preview, targets: [`source/${PAGE}`], category: "confidential", confirm: `source/${PAGE}` });
+    expect(done.status).toBe(200);
+    expect(await body(done)).toMatchObject({ tombstones: [{ id: "acme-t0001", target: `source/${PAGE}` }], removed: { source: 1, source_segment: 1 } });
+    expect(s.db.prepare("SELECT count(*) FROM passage WHERE source_id = ?").pluck().get(PAGE)).toBe(0);
+    for (const target of ["source/notion:0C0C0C0C-0C0C-4C0C-8C0C-0C0C0C0C0C0C", "source/notion:0c0c0c0c0c0c4c0c8c0c0c0c0c0c0c0c", "source/notion:0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c0"]) {
+      const refused = await s.get(`/v1/redactions/preview?scope=acme&target=${encodeURIComponent(target)}`);
+      expect(refused.status, target).toBe(400);
+      expect(await body(refused), target).toMatchObject({ error: "validation-failed" });
+    }
   });
 
   it("the second redaction of a target is 409 already-redacted, at the preview and with an old token", async () => {
@@ -855,7 +870,7 @@ describe("the follow-up backup (docs/redaction.md 7.1)", () => {
     const s = await flow(undefined, { config, backupRun: run });
     holder.f = s.f;
     holder.keys = await keyedDirectory(s.f.stores.ops);
-    for (const target of [`rule/${RULE}`, "source/jamie:canary", `source/${MAIL}`, `entity/${ENTITY}`, `link/${LINK}`, "rule/acme-0003"]) {
+    for (const target of [`rule/${RULE}`, "source/jamie:canary", `source/${MAIL}`, `source/${PAGE}`, `entity/${ENTITY}`, `link/${LINK}`, "rule/acme-0003"]) {
       if (target !== `rule/${RULE}`) await s.f.lock.idle();
       const response = await s.redact(target);
       if (target === `rule/${RULE}`) {

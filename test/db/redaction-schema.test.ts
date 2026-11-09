@@ -64,6 +64,15 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   lex_stem_vocab: VOCAB_COLUMNS,
   entity_fts: ["name", "aliases"],
   source_reading: ["source_id", "form", "value"],
+  passage: ["source_id", "title", "heading_path", "text", "text_sha256", "edited_at"],
+  lex_passage_word: READING_FTS_COLUMNS,
+  lex_passage_stem: READING_FTS_COLUMNS,
+  lex_passage_tri: ["body"],
+  lex_passage_doc: ["status", "valid_from", "valid_until"],
+  lex_passage_meta: ["key", "value"],
+  lex_passage_word_vocab: VOCAB_COLUMNS,
+  lex_passage_stem_vocab: VOCAB_COLUMNS,
+  vec_passage: ["model", "text_sha256", "embedded_at", "vector"],
   proposal_wait: ["rule_id", "since"],
   proposal_key: ["source_id", "quote_sha256", "kind", "rule_id"],
   identity_ensure: ["source_id", "type", "name_key", "entity_id", "created_at"],
@@ -83,7 +92,7 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */
-const DERIVED_GROUP = ["vec_rule", "rule_fts", "rejected_fts", "lex_word", "lex_stem", "lex_tri", "lex_doc", "lex_meta", "lex_word_vocab", "lex_stem_vocab", "entity_fts", "source_reading", "proposal_wait", "proposal_key", "identity_ensure", "knowledge_page", "knowledge_page_ref"];
+const DERIVED_GROUP = ["vec_rule", "rule_fts", "rejected_fts", "lex_word", "lex_stem", "lex_tri", "lex_doc", "lex_meta", "lex_word_vocab", "lex_stem_vocab", "entity_fts", "source_reading", "passage", "lex_passage_word", "lex_passage_stem", "lex_passage_tri", "lex_passage_doc", "lex_passage_meta", "lex_passage_word_vocab", "lex_passage_stem_vocab", "vec_passage", "proposal_wait", "proposal_key", "identity_ensure", "knowledge_page", "knowledge_page_ref"];
 
 /** Section 3.2: operator data, check names, ids and enums, and the three tables of ops migration 0005. */
 const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {

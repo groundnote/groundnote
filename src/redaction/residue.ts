@@ -1,4 +1,5 @@
 import type { Config } from "../config/file.js";
+import { passageResidue } from "../db/passages.js";
 import { fts5Tables, type Db } from "../db/connection.js";
 import type { OpsStore, PurgeState } from "../db/ops-store.js";
 import { REDACTED_ADDRESS, REDACTED_RESULTS, REDACTED_TEXT, REDACTION_COLUMNS, type RedactionRule } from "../db/redaction-columns.js";
@@ -78,7 +79,9 @@ function sourceIndexHits(db: Db, id: string): ResidueHit[] {
     }
   }
   const readings = rowsOf(db, "source_reading", "source_id", id);
-  return readings > 0 ? [...hits, { place: "source_reading", rows: readings }] : hits;
+  if (readings > 0) hits.push({ place: "source_reading", rows: readings });
+  const passages = passageResidue(db, id);
+  return passages > 0 ? [...hits, { place: "passage", rows: passages }] : hits;
 }
 
 function entityIndexHits(db: Db, id: string): ResidueHit[] {

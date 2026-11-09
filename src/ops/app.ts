@@ -515,7 +515,7 @@ function registerVectorIndex(app: Hono, deps: OpsDeps): void {
       .filter((scope) => deps.scopes.exists(scope))
       .map((scope) => {
         const s = index.indexer.status(scope);
-        return { scope, model: index.model, total: s.total, embedded: s.embedded, other_model: s.otherModel, running: s.running, last_error: s.lastError };
+        return { scope, model: index.model, total: s.total, embedded: s.embedded, other_model: s.otherModel, passages: s.passages, running: s.running, last_error: s.lastError };
       });
     return c.json(rows, 200);
   });

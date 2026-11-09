@@ -31,6 +31,8 @@ import { jevClient } from "./search/rerank/jev-client.js";
 import { RerankStage } from "./search/rerank/stage-c.js";
 import type { SearchStages } from "./search/search.js";
 import { EmbedderHandle } from "./search/semantic/embedder.js";
+import { searchSettings } from "./domain/rules.js";
+import { passageIndex } from "./db/passages.js";
 import { startVectorIndexer, type VectorIndexer } from "./search/semantic/indexer.js";
 import { modelSpec } from "./search/semantic/models.js";
 import { SemanticStage } from "./search/semantic/stage-b.js";
@@ -87,7 +89,16 @@ function semanticStage(config: Config, dataDir: string, scopes: ScopeStore, log:
     if (state.state === "failed") log.warn("semantic-unavailable", { model: spec.id, reason: state.reason, detail: state.detail });
     else log.info("semantic-ready", { model: spec.id });
   });
-  const indexer = startVectorIndexer({ handle, scopes: local, exists: (s) => scopes.exists(s), open: (s) => scopes.open(s), now, log });
+  const lexical = searchSettings(config).lexical;
+  const indexer = startVectorIndexer({
+    handle,
+    scopes: local,
+    exists: (s) => scopes.exists(s),
+    open: (s) => scopes.open(s),
+    prepare: (db) => passageIndex(db, lexical),
+    now,
+    log,
+  });
   return {
     b: new SemanticStage({ handle, allowed, monotonic: () => performance.now(), log }),
     vectorIndex: { model: spec.id, scopes: local, available: () => handle.state.state === "ready", indexer },

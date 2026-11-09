@@ -5,7 +5,7 @@ import { decompound } from "./decompound.js";
 import { corrections } from "./fuzzy.js";
 import { keyTerms } from "./keyterms.js";
 import { resolveOptions, type LexicalOptions, type SubIndexName } from "./options.js";
-import { ANALYZER_VERSION, LEXICAL_SCHEMA, LEXICAL_TABLES } from "./schema.js";
+import { ANALYZER_VERSION, RULE_TABLES, type LexicalTableSet } from "./schema.js";
 import { stem, stems } from "./stem.js";
 import { isStopword } from "./stopwords.js";
 import { BASE_SYNONYMS } from "./synonyms-base.js";
@@ -98,7 +98,7 @@ interface Hit {
 
 interface SubQuery {
   name: SubIndexName;
-  table: "lex_word" | "lex_stem" | "lex_tri";
+  table: "word" | "stem" | "tri";
   match: string;
 }
 
@@ -162,6 +162,7 @@ function tokens(text: string): string[] {
 export class LexicalIndex {
   readonly options: LexicalOptions;
   private readonly db: Database.Database;
+  private readonly t: LexicalTableSet;
   private readonly synonyms: SynonymTable | null;
   private vocab: Vocabulary | null = null;
   private dataVersion = -1;
@@ -177,13 +178,14 @@ export class LexicalIndex {
    * or by other connections (`data_version`). Throws `LexicalIndexMismatchError` if the stored
    * index was built with other content-relevant features; `rebuild` fixes that.
    */
-  constructor(db: Database.Database, options?: Parameters<typeof resolveOptions>[0]) {
+  constructor(db: Database.Database, options?: Parameters<typeof resolveOptions>[0], tables: LexicalTableSet = RULE_TABLES) {
     this.db = db;
+    this.t = tables;
     this.options = resolveOptions(options);
     this.synonyms = this.options.features.synonyms ? new SynonymTable([...BASE_SYNONYMS, ...this.options.synonyms]) : null;
-    db.exec(LEXICAL_SCHEMA);
-    const stored = this.stmt("SELECT value FROM lex_meta WHERE key = 'build'").pluck().get() as string | undefined;
-    const empty = this.stmt("SELECT count(*) FROM lex_doc").pluck().get() === 0;
+    db.exec(tables.schema);
+    const stored = this.stmt(`SELECT value FROM ${tables.meta} WHERE key = 'build'`).pluck().get() as string | undefined;
+    const empty = this.stmt(`SELECT count(*) FROM ${tables.doc}`).pluck().get() === 0;
     if (stored === undefined || empty) this.writeFingerprint();
     else if (stored !== this.fingerprint()) throw new LexicalIndexMismatchError(stored, this.fingerprint());
   }
@@ -197,16 +199,17 @@ export class LexicalIndex {
     db: Database.Database,
     options: Parameters<typeof resolveOptions>[0],
     docs: () => Iterable<LexicalDoc>,
+    tables: LexicalTableSet = RULE_TABLES,
   ): LexicalIndex {
-    db.exec(LEXICAL_SCHEMA);
-    const built = db.prepare("SELECT 1 FROM lex_meta WHERE key = 'build'").get() !== undefined;
+    db.exec(tables.schema);
+    const built = db.prepare(`SELECT 1 FROM ${tables.meta} WHERE key = 'build'`).get() !== undefined;
     let index: LexicalIndex;
     try {
-      index = new LexicalIndex(db, options);
+      index = new LexicalIndex(db, options, tables);
     } catch (error) {
       if (!(error instanceof LexicalIndexMismatchError)) throw error;
-      db.prepare("DELETE FROM lex_meta WHERE key = 'build'").run();
-      index = new LexicalIndex(db, options);
+      db.prepare(`DELETE FROM ${tables.meta} WHERE key = 'build'`).run();
+      index = new LexicalIndex(db, options, tables);
       index.rebuild(docs());
       return index;
     }
@@ -221,13 +224,13 @@ export class LexicalIndex {
   }
 
   private writeFingerprint(): void {
-    this.stmt("INSERT INTO lex_meta (key, value) VALUES ('build', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(this.fingerprint());
+    this.stmt(`INSERT INTO ${this.t.meta} (key, value) VALUES ('build', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`).run(this.fingerprint());
   }
 
   /** Drops all rows and indexes `docs` again with the current options (one transaction). */
   rebuild(docs: Iterable<LexicalDoc>): void {
     this.db.transaction(() => {
-      for (const t of LEXICAL_TABLES) this.db.exec(`DELETE FROM ${t}`);
+      for (const t of [this.t.word, this.t.stem, this.t.tri, this.t.doc]) this.db.exec(`DELETE FROM ${t}`);
       this.writeFingerprint();
       for (const d of docs) this.upsert(d);
     })();
@@ -252,27 +255,27 @@ export class LexicalIndex {
     const stemTexts = f.stem || f.decompound ? fields.map((t) => stemFieldText(t, f)) : [];
     this.touch(wordTexts.join(" "), stemTexts.join(" "));
     this
-      .stmt("INSERT INTO lex_word (rowid, keywords, statement, relations, quote, reading) VALUES (?, ?, ?, ?, ?, ?)")
+      .stmt(`INSERT INTO ${this.t.word} (rowid, keywords, statement, relations, quote, reading) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(doc.seq, ...wordTexts);
     if (f.stem || f.decompound) {
       this
-        .stmt("INSERT INTO lex_stem (rowid, keywords, statement, relations, quote, reading) VALUES (?, ?, ?, ?, ?, ?)")
+        .stmt(`INSERT INTO ${this.t.stem} (rowid, keywords, statement, relations, quote, reading) VALUES (?, ?, ?, ?, ?, ?)`)
         .run(doc.seq, ...stemTexts);
     }
-    if (f.trigram) this.stmt("INSERT INTO lex_tri (rowid, body) VALUES (?, ?)").run(doc.seq, trigramText({ keywords: fields[0] ?? "", statement: fields[1] ?? "", relations: fields[2] ?? "", quote: fields[3] ?? "", reading: fields[4] ?? "" }));
+    if (f.trigram) this.stmt(`INSERT INTO ${this.t.tri} (rowid, body) VALUES (?, ?)`).run(doc.seq, trigramText({ keywords: fields[0] ?? "", statement: fields[1] ?? "", relations: fields[2] ?? "", quote: fields[3] ?? "", reading: fields[4] ?? "" }));
     this
-      .stmt("INSERT INTO lex_doc (seq, status, valid_from, valid_until) VALUES (?, ?, ?, ?)")
+      .stmt(`INSERT INTO ${this.t.doc} (seq, status, valid_from, valid_until) VALUES (?, ?, ?, ?)`)
       .run(doc.seq, doc.status, doc.validFrom, doc.validUntil);
   }
 
   /** Removes a rule (rejected rules must not be in the index). */
   remove(seq: number): void {
     const all = "keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading";
-    const word = this.stmt(`SELECT ${all} FROM lex_word WHERE rowid = ?`).pluck().get(seq) as string | undefined;
-    const stemmed = this.stmt(`SELECT ${all} FROM lex_stem WHERE rowid = ?`).pluck().get(seq) as string | undefined;
+    const word = this.stmt(`SELECT ${all} FROM ${this.t.word} WHERE rowid = ?`).pluck().get(seq) as string | undefined;
+    const stemmed = this.stmt(`SELECT ${all} FROM ${this.t.stem} WHERE rowid = ?`).pluck().get(seq) as string | undefined;
     this.touch(word ?? "", stemmed ?? "");
-    for (const t of ["lex_word", "lex_stem", "lex_tri"]) this.stmt(`DELETE FROM ${t} WHERE rowid = ?`).run(seq);
-    this.stmt("DELETE FROM lex_doc WHERE seq = ?").run(seq);
+    for (const t of [this.t.word, this.t.stem, this.t.tri]) this.stmt(`DELETE FROM ${t} WHERE rowid = ?`).run(seq);
+    this.stmt(`DELETE FROM ${this.t.doc} WHERE seq = ?`).run(seq);
   }
 
   /** Remembers the terms of a written text; the vocabulary re-reads their counts before the next search. */
@@ -293,10 +296,10 @@ export class LexicalIndex {
   private vocabulary(): Vocabulary {
     const version = this.db.pragma("data_version", { simple: true }) as number;
     if (this.vocab === null || version !== this.dataVersion) {
-      this.vocab = new Vocabulary(this.db);
+      this.vocab = new Vocabulary(this.db, this.t);
       this.dataVersion = version;
     } else if (this.pendingWords.size > 0 || this.pendingStems.size > 0) {
-      this.vocab.refresh(this.db, this.pendingWords, this.pendingStems);
+      this.vocab.refresh(this.db, this.t, this.pendingWords, this.pendingStems);
     }
     if (!this.db.inTransaction) {
       this.pendingWords.clear();
@@ -333,7 +336,7 @@ export class LexicalIndex {
       const distinct = f.normalize ? [...new Map(v.map((x) => [fold(x), x])).values()] : v;
       wordParts.push(...distinct.map((x) => literal(x, !t.special)));
     }
-    if (wordParts.length > 0) subs.push({ name: "word", table: "lex_word", match: wordParts.join(" OR ") });
+    if (wordParts.length > 0) subs.push({ name: "word", table: "word", match: wordParts.join(" OR ") });
 
     // stem: stems and compound parts
     const stemTokens = new Map<string, Set<string>>();
@@ -369,7 +372,7 @@ export class LexicalIndex {
         parts.push(...[...toks].map((x) => literal(x)), ...[...prefixes].map((x) => literal(x, true)));
         variants[t.lower] = [...new Set([...(variants[t.lower] ?? []), ...toks, ...prefixes])];
       }
-      if (parts.length > 0) subs.push({ name: "stem", table: "lex_stem", match: parts.join(" OR ") });
+      if (parts.length > 0) subs.push({ name: "stem", table: "stem", match: parts.join(" OR ") });
     }
 
     // trigram: substrings of stems, and edit-distance corrections against the vocabulary
@@ -401,8 +404,8 @@ export class LexicalIndex {
           }
         }
       }
-      if (tri.length > 0) subs.push({ name: "tri", table: "lex_tri", match: tri.join(" OR ") });
-      if (fuzzy.length > 0) subs.push({ name: "fuzzy", table: "lex_word", match: fuzzy.join(" OR ") });
+      if (tri.length > 0) subs.push({ name: "tri", table: "tri", match: tri.join(" OR ") });
+      if (fuzzy.length > 0) subs.push({ name: "fuzzy", table: "word", match: fuzzy.join(" OR ") });
     }
 
     // synonyms: other members of every matching group
@@ -429,7 +432,7 @@ export class LexicalIndex {
         }
         variants[`~${h.matched}`] = h.expansions;
       }
-      if (parts.length > 0) subs.push({ name: "syn", table: f.stem || f.decompound ? "lex_stem" : "lex_word", match: parts.join(" OR ") });
+      if (parts.length > 0) subs.push({ name: "syn", table: f.stem || f.decompound ? "stem" : "word", match: parts.join(" OR ") });
     }
 
     const statuses = query.includeProposals === true ? ["confirmed", "superseded", "proposed"] : ["confirmed", "superseded"];
@@ -531,12 +534,12 @@ export class LexicalIndex {
 
   private run(sub: SubQuery, statuses: readonly string[]): Hit[] {
     const w = [...this.options.fieldWeights, this.options.readingWeight];
-    const t = sub.table;
-    const rank = t === "lex_tri" ? "bm25(lex_tri)" : `bm25(${t}, ${w.map(String).join(", ")})`;
+    const t = this.t[sub.table];
+    const rank = sub.table === "tri" ? `bm25(${t})` : `bm25(${t}, ${w.map(String).join(", ")})`;
     const sql =
       `SELECT ${t}.rowid AS seq, ${rank} AS bm25, status, valid_from AS validFrom, valid_until AS validUntil ` +
-      `FROM ${t} JOIN lex_doc ON lex_doc.seq = ${t}.rowid ` +
-      `WHERE ${t} MATCH ? AND lex_doc.status IN (${statuses.map(() => "?").join(", ")}) ORDER BY bm25, seq LIMIT ?`;
+      `FROM ${t} JOIN ${this.t.doc} ON ${this.t.doc}.seq = ${t}.rowid ` +
+      `WHERE ${t} MATCH ? AND ${this.t.doc}.status IN (${statuses.map(() => "?").join(", ")}) ORDER BY bm25, seq LIMIT ?`;
     return this.stmt(sql).all(sub.match, ...statuses, this.options.poolSize) as Hit[];
   }
 
@@ -563,12 +566,12 @@ export class LexicalIndex {
 
   /** Pseudo-relevance feedback: the most characteristic stems of the first hits as one more sub-query. */
   private feedbackQuery(seqs: readonly number[], terms: readonly Term[], vocab: Vocabulary): SubQuery | null {
-    const table = this.options.features.stem ? "lex_stem" : "lex_word";
-    const known = vocab.stems.size > 0 && table === "lex_stem" ? vocab.stems : vocab.words;
+    const table = this.options.features.stem ? "stem" : "word";
+    const known = vocab.stems.size > 0 && table === "stem" ? vocab.stems : vocab.words;
     const own = new Set(terms.flatMap((t) => [t.folded, ...stems(t.lower)]));
     const tf = new Map<string, number>();
     const rows = this.db
-      .prepare(`SELECT keywords, statement FROM ${table} WHERE rowid IN (${seqs.map(() => "?").join(",")})`)
+      .prepare(`SELECT keywords, statement FROM ${this.t[table]} WHERE rowid IN (${seqs.map(() => "?").join(",")})`)
       .all(...seqs) as { keywords: string; statement: string }[];
     for (const r of rows) {
       for (const tok of fold(`${r.keywords} ${r.statement}`).split(/[^\p{L}\p{N}]+/u)) {
@@ -617,10 +620,10 @@ export class LexicalIndex {
     const ids = cands.map((c) => c.seq);
     const marks = ids.map(() => "?").join(",");
     const wordRows = new Map(
-      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM lex_word WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
+      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM ${this.t.word} WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
     );
     const stemRows = new Map(
-      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM lex_stem WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
+      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM ${this.t.stem} WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
     );
     // a phrase weighs as its rarest word
     const termDf = (t: Term): number => (t.special ? (vocab.words.get(t.folded) ?? 0) : Math.min(...tokens(t.lower).map((x) => vocab.prefixDf(x))));

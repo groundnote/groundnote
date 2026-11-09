@@ -2,6 +2,7 @@ import type { Db } from "../db/connection.js";
 import { ftsRow, reindexRule } from "../db/fts.js";
 import { removeEntityFts } from "../graph/fts.js";
 import { LEXICAL_TABLES } from "../search/lexical/schema.js";
+import { countSourcePassages, PASSAGE_INDEX_TABLES, purgeSourcePassages } from "../db/passages.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
 import { countRuleVectors, deleteRuleVectors, VECTOR_TABLES } from "../search/semantic/vector-store.js";
 import { citingRules, type ParsedTarget, type RuleRow } from "./targets.js";
@@ -56,7 +57,7 @@ export function derivedRowsOf(db: Db, target: ParsedTarget): number {
     case "source": {
       const readings = db.prepare("SELECT count(*) AS n FROM source_reading WHERE source_id = ?").get(target.id) as { n: number };
       const ensured = db.prepare("SELECT count(*) AS n FROM identity_ensure WHERE source_id = ?").get(target.id) as { n: number };
-      return citingRules(db, target.id).length + readings.n + ensured.n;
+      return citingRules(db, target.id).length + readings.n + ensured.n + countSourcePassages(db, target.id);
     }
     case "entity": {
       const row = db.prepare("SELECT count(*) AS n FROM entity_fts WHERE rowid = (SELECT seq FROM entity WHERE id = ?)").get(target.id) as { n: number };
@@ -132,6 +133,8 @@ export const DERIVED_PURGES: readonly DerivedPurge[] = [
   },
   { name: "rejected-index", tables: ["rejected_fts"], purgeRule: removeRejected, purgeSource: requoteRejected },
   { name: "entity-index", tables: ["entity_fts"], purgeEntity: (db, entity) => removeEntityFts(db, entity.seq) },
+  // D403: the passages of a source are cut from its text; they go with it, lexical rows and vectors too.
+  { name: "passage-index", tables: PASSAGE_INDEX_TABLES, purgeSource: (db, source) => purgeSourcePassages(db, source.id) },
   { name: "source-reading", tables: ["source_reading"], purgeSource: (db, source) => db.prepare("DELETE FROM source_reading WHERE source_id = ?").run(source.id).changes },
   // Package kinds (docs/memory.md §2, "Quote support"): no text, but a hash of the quote and the wait.
   { name: "proposal-hold", tables: ["proposal_wait", "proposal_key"], purgeRule: removeProposalHold, purgeSource: removeSourceHold },
