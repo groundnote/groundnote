@@ -177,7 +177,7 @@ describe("a new page version between search and bundling", () => {
     const [hit] = pool.heads;
     if (hit === undefined) throw new Error("no passage hit");
     const head = { hit, rankA: null, rankB: null, rankRrf: null, rankReranker: null };
-    const ctx = { scope: "acme", zone: "Europe/Berlin", now: NOW, visibility, others: [], headRules: new Set<string>() };
+    const ctx = { scope: "acme", zone: "Europe/Berlin", now: NOW, visibility, others: [], headRules: new Set<string>(), check: { state: "unchecked", reason: "off" } as const };
     expect(buildPassageBundle(w.acme, head, ctx)?.head.ref).toBe(`source/${PAGE}@1#${String(hit.passageNo)}`);
     storePage(w.acme, PAGE, "Lager", NEWER, "2026-03-20T08:00:00.000Z");
     expect(buildPassageBundle(w.acme, head, ctx)).toBeNull();

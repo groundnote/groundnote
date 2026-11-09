@@ -16,6 +16,11 @@ All notable changes to this project are documented here. The format follows
   heads with `rank.reranker: null`, and the log line `reranker-passages-withheld` counts such passages per scope.
 - A Notion source can be named as a redaction target (`source/notion:<page-id>`); before, the pattern did
   not know the kind.
+- The check before quoting (D408): a search over MCP or the API asks Notion for the edit time of its first
+  `search.passage_check.heads` passage heads (default 3, 0 = off) within `search.passage_check.timeout_ms` (default
+  1000), with the connector's own token and rate budget; only `GET /v1/pages/<id>` leaves, no query or passage text.
+  A page changed or gone since is queued for the connector's runner, as a signed webhook would queue it. The answer
+  reports `stages.check`, also in `search_log`.
 
 - `approval.proposal_ttl_days` (default 14, `null`: never): proposals nobody touched for that many days expire from
   every queue; nothing is adopted and no decision is written. Commitments with a due date, contradictions, waiting
@@ -118,6 +123,12 @@ All notable changes to this project are documented here. The format follows
   search that serves a message. Feedback on a passage names its scope: `{ref, scope, verdict}`. Stage c scores
   passage heads in the same call as entries (D405). Migration: a client that reads `head.status`, `head.source.quote`
   or other entry fields checks `head.kind !== "passage"` first; nothing to do on the server.
+- A passage head's `freshness` is a union by `state` (D408): `checked` and `stale` with `checked_at`, `failed` with a
+  `reason` code (`timeout`, `budget`, `rate-limited`, `unreachable`, `auth-failed`, `token-missing`, `gone`, `untracked`,
+  `no-connector`, `invalid`, `internal`, `http-<status>`), `unchecked` with `reason` `off`, `beyond-limit` or `proactive`;
+  the bundle `line` names the state. `stages` has a fourth member `check`. Migration: `reason: "not-checked"` is gone,
+  read `unchecked` with `off` or `beyond-limit` instead; a client that parses `stages` strictly accepts `check`; treat a
+  passage as confirmed current only when `freshness.state` is `checked`.
 - Notion segments keep their heading path (D402): scope migration 0031 adds `heading_path` to `source_segment` and
   `source_version_segment`, the export format becomes `groundnote-export/2`, and `changes` of a source version knows
   `headings`. Migration: nothing to do; after the update every Notion connector reads each page once more, and a page

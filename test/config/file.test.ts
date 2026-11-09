@@ -60,6 +60,7 @@ describe("parseConfig", () => {
     const parsed = parseConfig(config);
     expect(parsed.search.semantic).toEqual({ enabled: false });
     expect(parsed.search.reranker).toEqual({ enabled: false });
+    expect(parsed.search.passage_check).toEqual({ heads: 3, timeout_ms: 1000 });
     expect(parsed.scopes.map((s) => s.reranker)).toEqual([false, false]);
   });
 
@@ -153,6 +154,10 @@ describe("parseConfig", () => {
       { access: { team_domain: "https://t.cloudflareaccess.com", aud_mcp: "a", aud_approval: "a", aud_api: "b" } },
     ],
     ["synonym group of one", { search: { synonyms: [["haken"]], semantic: { enabled: false }, reranker: { enabled: false } } }],
+    ["passage check over ten heads", { search: { passage_check: { heads: 11 } } }],
+    ["passage check under 200 ms", { search: { passage_check: { timeout_ms: 199 } } }],
+    ["passage check over 5 s", { search: { passage_check: { timeout_ms: 5001 } } }],
+    ["passage check extra key", { search: { passage_check: { heads: 3, cap: 60 } } }],
   ])("rejects %s", (_name, patch) => {
     expect(refusalOf({ ...validConfig(), ...patch }).reason).toBe("config-invalid");
   });

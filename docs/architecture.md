@@ -921,7 +921,7 @@ const Bundle = z.object({ head: Head, groups: z.array(Group), line: z.string() }
 
 const SearchResponse = z.object({
   search_id: z.string().uuid(), scopes: z.array(ScopeName),
-  stages: z.object({ a: StageState, b: StageState, c: StageState }),
+  stages: z.object({ a: StageState, b: StageState, c: StageState, check: StageState }),  // check: D408
   query: z.object({ terms: z.array(z.string()), variants: z.record(z.string(), z.array(z.string())) }),
   bundles: z.array(Bundle),
   abstained: z.object({                                  // null iff bundles is non-empty (7.6a)
@@ -935,7 +935,10 @@ const FeedbackRequest = z.object({
   missing: z.array(RuleRef).max(50) }).strict().refine(f => f.bundles.length + f.missing.length > 0);
 ```
 
-`stages` is in every response; b or c not running is never an error (200). An empty `bundles` is
+`stages` is in every response; b or c not running is never an error (200). `check` is the check before
+quoting of the first passage heads against Notion (D408): `ran` when at least one head got an answer, `skipped`
+for a search serving a message or without a passage head, `off` without a port or with
+`search.passage_check.heads: 0`, `failed`/`budget` with the most frequent code when every asked head failed. An empty `bundles` is
 always explained by `abstained` (still 200): `no-candidate` when stage a found nothing that passes
 the filters, `below-min-coverage` when candidates existed but none reached a configured
 `search.min_coverage` > 0 (7.6a); the weak candidates are not returned, only the best coverage
@@ -1186,7 +1189,8 @@ Ask the person \"still valid?\" only if a head carries `recheck`, and read
 `provenance` first. If a stage did not run and nothing was found, say which stages ran. Prefer
 rules that state a restriction for the action you are planning. A head with `kind: \"passage\"` is
 text of a Notion page, not a decided entry: quote it as page text with its `freshness.edited_at` and
-link, and say it is unchecked while `freshness.state` is `unchecked`. Groups list refs, each entry once
+link, and say it is unchecked unless `freshness.state` is `checked`; when it is `stale`, say the page
+changed since and give the link; when it is `failed`, say the check failed. Groups list refs, each entry once
 in `related`; for a full bundle call `read_rule` or pass `detail: \"full\"`, and if `truncated` is
 set, search narrower for the omitted bundles." Asked to confirm, the model
 answers with the `approval_url`. The verbatim descriptions of the graph tools are in graph.md §9.2.

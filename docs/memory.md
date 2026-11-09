@@ -229,9 +229,12 @@ service itself can reach a foreign system; the API runner's key has its own pref
   retries up to eight times over about 24 hours and keeps no order. An event yields ids only (`verifyEvent`); reads are fresh.
 - A deleted or moved page gives a note on the source, and nothing is removed. Groundnote never writes back: the connection has
   the capability "read content" only.
+- When answering, the server asks Notion for the edit time of the first passage heads only (the check before quoting, D408):
+  `GET /v1/pages/<id>` with the connector's token and rate budget, no content. A page changed since is marked `stale` and queued
+  for the runner; the search itself writes no version.
 
 **Link (ClickUp, HubSpot, databases).** An entity carries the foreign id as an identifier of kind `external`. Groundnote does not
-call the foreign system when answering: an answer touching such an entity carries `live[]`, and the agent fetches the current state
+call a link system when answering (only the Notion ingest connector is asked, for edit times, D408): an answer touching such an entity carries `live[]`, and the agent fetches the current state
 over that system's MCP with its own rights, never the server. A scope has at most one link connector per system.
 
 **Handoff, in three layers.** A task system of Groundnote's own is no part of this phase.

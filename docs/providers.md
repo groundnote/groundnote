@@ -14,6 +14,8 @@
 | b: embeddings | off | Fully local (`local`): an ONNX model on your disk embeds rule texts and queries in your process. API providers for b are not built. |
 | c: reranker | off | Always an external provider (`typesafe`, TypeSafe AI, model JEV). Search query, **candidate rule texts and candidate passages of Notion pages** (page title, heading path, passage text; D405; a passage holding a secret is not, D406) are sent to it. |
 
+| check before quoting | on (3 heads) | Notion API with the scope's connector token: `GET /v1/pages/<page-id>` for the first passage heads of an answer, to read the page's edit time. No query, passage or page text leaves; titles and properties in the answer are discarded (D408). `search.passage_check.heads: 0` switches it off. |
+
 If you do not want any text to leave your server, leave stages b and c off (or use a local model
 for b). Stage a works fully on its own, and the response always reports stage states
 (`ran`, `off`, `failed`, `budget`, `not-allowed`, `skipped`).

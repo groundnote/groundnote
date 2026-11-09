@@ -1,5 +1,6 @@
 import type { EntryKindName } from "../config/memory/kinds.js";
 import { dayInZone } from "../domain/time.js";
+import type { Freshness } from "./schemas.js";
 
 /** What the one-line summary of a bundle says (section 8). */
 export interface LineFacts {
@@ -133,18 +134,37 @@ export interface PassageLineFacts {
   title: string;
   morePassages: number;
   entries: number;
-  freshness: "unchecked";
+  freshness: Freshness;
   ageDays: number;
+  /** The page has a link the line can point to. */
+  linked: boolean;
+}
+
+/** The end of a passage line: what the check before quoting found (D408), in server words only. */
+function freshnessPart({ freshness, ageDays, linked }: PassageLineFacts): string {
+  const edited = `edited ${count(ageDays, "day")} ago`;
+  switch (freshness.state) {
+    case "checked":
+      return `checked, ${edited}`;
+    case "stale":
+      return linked ? "changed in Notion since, see the link" : "changed in Notion since";
+    case "failed":
+      return `check failed (${freshness.reason}), ${edited}`;
+    case "unchecked":
+      return `unchecked, ${edited}`;
+  }
 }
 
 /**
- * `Notion passage from <YYYY-MM-DD>: <title>[ — with <parts>]; unchecked, edited <n> days ago`. Nothing
- * foreign follows the title: the model text renders the rest of the line as server text.
+ * `Notion passage from <YYYY-MM-DD>: <title>[ — with <parts>]; <freshness>`, the freshness one of
+ * `checked, edited <n> days ago`, `changed in Notion since[, see the link]`, `check failed (<code>), edited
+ * <n> days ago` or `unchecked, edited <n> days ago`. Nothing foreign follows the title: the model text
+ * renders the rest of the line as server text.
  */
 export function buildPassageLine(facts: PassageLineFacts, zone: string): string {
   const parts: string[] = [];
   if (facts.morePassages > 0) parts.push(count(facts.morePassages, "more passage"));
   if (facts.entries > 0) parts.push(count(facts.entries, "entry", "entries"));
   const with_ = parts.length > 0 ? ` — with ${parts.join(", ")}` : "";
-  return `Notion passage from ${dayInZone(new Date(facts.editedAt), zone)}: ${facts.title}${with_}; ${facts.freshness}, edited ${count(facts.ageDays, "day")} ago`;
+  return `Notion passage from ${dayInZone(new Date(facts.editedAt), zone)}: ${facts.title}${with_}; ${freshnessPart(facts)}`;
 }
