@@ -248,7 +248,7 @@ describe("a chain of merged duplicates (docs/redaction.md section 2)", () => {
   };
   const merged = (db: Db, seq: number, from: string, to: string, reason: string): void => {
     const id = `acme-l${String(seq).padStart(4, "0")}`;
-    insert(db, "link", { seq, id, from_ref: `entity/${from}`, to_ref: `entity/${to}`, type: "same_as", origin: "proposed", confidence: 0.9, reason, evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
+    insert(db, "link", { follows_proposal: 0, seq, id, from_ref: `entity/${from}`, to_ref: `entity/${to}`, type: "same_as", origin: "proposed", confidence: 0.9, reason, evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
     insert(db, "review", { seq: seq + 10, id: `acme-r${String(seq + 10).padStart(4, "0")}`, target: `link/${id}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: null, new_version: null });
   };
 
@@ -275,7 +275,7 @@ describe("a chain of merged duplicates (docs/redaction.md section 2)", () => {
     const shown = await f.app.request(`/v1/redactions/preview?scope=acme&target=${encodeURIComponent(target)}`, { headers: { "cf-access-jwt-assertion": jwt } });
     expect(shown.status).toBe(200);
     const { preview, dependents } = (await shown.json()) as { preview: string; dependents: { ref: string; preselected: boolean }[] };
-    expect(dependents).toEqual(expect.arrayContaining([{ ref: `entity/${a}`, kind: "entity", preselected: true }, { ref: `entity/${b}`, kind: "entity", preselected: true }]));
+    expect(dependents).toEqual(expect.arrayContaining([{ ref: `entity/${a}`, kind: "entity", preselected: true, required: false }, { ref: `entity/${b}`, kind: "entity", preselected: true, required: false }]));
     const targets = [target, ...dependents.filter((d) => d.preselected).map((d) => d.ref)];
     const csrf = csrfToken(String(f.env.GROUNDNOTE_SESSION_SECRET), ANNA);
     const answer = await f.app.request("/v1/redactions", {

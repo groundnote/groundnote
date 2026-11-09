@@ -682,9 +682,9 @@ describe("targets", () => {
   it("offers links preselected and citing rules not, up to 49, and names the rest", () => {
     const live = freshLive(canaryWord());
     const db = live.scopes.open("acme");
-    insert(db, "link", { seq: 2, id: "acme-l0002", from_ref: `attachment/${MEETING}#1`, to_ref: `entity/${ENTITY}`, type: "mentions", origin: "human", confidence: null, reason: "steht im Anhang", evidence: null, valid_from: "2026-03-12T10:00:00Z", valid_to: null, created_at: "2026-03-12T10:00:00Z", created_by: "person:1" });
+    insert(db, "link", { follows_proposal: 0, seq: 2, id: "acme-l0002", from_ref: `attachment/${MEETING}#1`, to_ref: `entity/${ENTITY}`, type: "mentions", origin: "human", confidence: null, reason: "steht im Anhang", evidence: null, valid_from: "2026-03-12T10:00:00Z", valid_to: null, created_at: "2026-03-12T10:00:00Z", created_by: "person:1" });
     expect(dependentsOf(db, { kind: "source", id: MEETING })).toEqual({
-      dependents: [{ ref: "link/acme-l0002", kind: "link", preselected: true }, { ref: `rule/${RULE}`, kind: "rule", preselected: false }],
+      dependents: [{ ref: "link/acme-l0002", kind: "link", preselected: true, required: false }, { ref: `rule/${RULE}`, kind: "rule", preselected: false, required: false }],
       truncated: 0,
     });
     for (let seq = 4; seq < 60; seq++) {
@@ -705,7 +705,7 @@ describe("targets", () => {
     };
     const merged = (db: Db, seq: number, from: string, to: string, verdict = "confirm"): void => {
       const id = `acme-l${String(seq).padStart(4, "0")}`;
-      insert(db, "link", { seq, id, from_ref: `entity/${from}`, to_ref: `entity/${to}`, type: "same_as", origin: "proposed", confidence: 0.9, reason: "gleich", evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
+      insert(db, "link", { follows_proposal: 0, seq, id, from_ref: `entity/${from}`, to_ref: `entity/${to}`, type: "same_as", origin: "proposed", confidence: 0.9, reason: "gleich", evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
       insert(db, "review", { seq: seq + 10, id: `acme-r${String(seq + 10).padStart(4, "0")}`, target: `link/${id}`, verdict, decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: verdict === "confirm" ? null : "nicht dieselbe", new_version: null });
     };
     const A = "acme-e0002";
@@ -770,7 +770,7 @@ describe("targets", () => {
       const { db, close } = chain();
       for (let seq = 10; seq < 80; seq++) {
         entity(db, seq, `acme-e${String(seq).padStart(4, "0")}`, `Nachbar ${String(seq)}`);
-        insert(db, "link", { seq, id: `acme-l${String(seq).padStart(4, "0")}`, from_ref: `entity/${ENTITY}`, to_ref: `entity/acme-e${String(seq).padStart(4, "0")}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: "Bezug", evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
+        insert(db, "link", { follows_proposal: 0, seq, id: `acme-l${String(seq).padStart(4, "0")}`, from_ref: `entity/${ENTITY}`, to_ref: `entity/acme-e${String(seq).padStart(4, "0")}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: "Bezug", evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
       }
       const refs = dependentsOf(db, { kind: "entity", id: ENTITY }).dependents.map((d) => d.ref);
       expect(refs).toHaveLength(49);

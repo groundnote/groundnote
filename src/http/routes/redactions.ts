@@ -14,6 +14,7 @@ import {
   previewRedaction,
   redact,
   RedactionRefused,
+  requiredMissing,
   stampUnchanged,
   scrubOtherScopes,
   startFollowUpBackup,
@@ -163,6 +164,9 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
     const access = checkAccess(caller, { operation: "redact", scopes: [payload.scope], crossScope: false }, deps);
     const db = access.dbs.get(payload.scope);
     if (db === undefined) throw new Error("checked scope has no handle");
+    if (requiredMissing(db, payload.primary, request.targets).length > 0) {
+      throw new ApiError(400, "validation-failed", { message: "targets must hold every link that copies the quote of the rule" });
+    }
 
     const release = deps.backup.lock.tryAcquire("redact");
     if (release === null) throw new ApiError(409, "backup-running");

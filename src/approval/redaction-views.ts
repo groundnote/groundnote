@@ -126,7 +126,7 @@ function dependentList(preview: RedactionPreview): Html {
   const merged = preview.dependents.some((d) => d.kind === "entity");
   return html`<section aria-labelledby="more"><h2 id="more">Weitere betroffene Gegenstände</h2>
 ${preview.dependents.map(
-  (d) => html`<label class="check"><input type="checkbox" name="targets" value="${d.ref}"${d.preselected ? html` checked` : ""}> <code>${d.ref}</code></label>`,
+  (d) => html`<label class="check"><input type="checkbox" name="targets" value="${d.ref}"${d.preselected ? html` checked` : ""}${d.required ? html` required` : ""}> <code>${d.ref}</code>${d.required ? html` <span class="meta">(enthält das Zitat, wird immer mitgelöscht)</span>` : ""}</label>`,
 )}
 ${merged ? html`<p class="meta">Diese Entitäten wurden mit dem Gegenstand zusammengeführt. Wählen Sie sie ab, bleibt ihr Name lesbar.</p>` : ""}
 ${rule ? html`<p class="meta">Diese Regel stützt sich auf die Quelle. Ihre Aussage bleibt, wenn Sie sie nicht auswählen; das Zitat wird in jedem Fall entfernt.</p>` : ""}
