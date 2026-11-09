@@ -157,15 +157,23 @@ export function intakeForSurface(db: Db, input: ProposalInput, context: IntakeCo
   return result;
 }
 
-/** The current version of `ruleId` is an expired proposal (`expired_proposal`, migration 0030). */
+/**
+ * The current version of `ruleId` is an expired proposal (`expired_proposal`, migration 0030) that nothing replaced yet:
+ * a replaced one has its one `proposal_replaced` row, so taking its key over again would fail on the primary key (D410).
+ */
 function isExpired(db: Db, ruleId: string): boolean {
-  return db.prepare("SELECT 1 FROM expired_proposal WHERE rule_id = ?").get(ruleId) !== undefined;
+  return (
+    db.prepare("SELECT 1 FROM expired_proposal x WHERE x.rule_id = ? AND NOT EXISTS (SELECT 1 FROM proposal_replaced p WHERE p.rule_id = x.rule_id)").get(ruleId) !==
+    undefined
+  );
 }
 
 /**
  * The open extraction proposals of `sourceId` filed from a source version older than `version` (D410): version 1 by the
  * extractor, never anything but `proposed` (so neither adopted nor demoted by a refresh), not replaced, not redacted.
  * The version a proposal was filed from is its `proposed` check, never the newest check: a refresh moves that one on.
+ * An expired one is retired too: the newest version no longer says its quote, so a restore would bring back a proposal
+ * nothing in the source stands behind (`restoreProposal` answers `source-version-replaced`), and its key is freed.
  */
 function outdatedProposals(db: Db, sourceId: string, version: number, grant: string, ruleId: string | null): { rule_id: string; version: number }[] {
   return db
@@ -182,7 +190,11 @@ function outdatedProposals(db: Db, sourceId: string, version: number, grant: str
     .all(sourceId, ruleId, ruleId, grant, version) as { rule_id: string; version: number }[];
 }
 
-/** Written only here (D393, D410); a waiting one leaves the wait list with it, so `settle` answers `not-waiting`. */
+/**
+ * Written only here (D393, D410); a waiting one leaves the wait list with it, so `settle` answers `not-waiting`. Replaced
+ * without a successor, it gives its `proposal_key` up: the quote, said again in a later version, is filed anew instead of
+ * answering `duplicate` with a proposal nobody can decide any more.
+ */
 function replace(db: Db, ruleId: string, version: number, by: string | null, sourceVersion: number | null, at: Date): void {
   db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, source_version, replaced_at) VALUES (?, ?, ?, ?, ?, ?)").run(
     ruleId,
@@ -193,6 +205,7 @@ function replace(db: Db, ruleId: string, version: number, by: string | null, sou
     at.toISOString(),
   );
   if (sourceVersion !== null) db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(ruleId);
+  if (by === null) db.prepare("DELETE FROM proposal_key WHERE rule_id = ?").run(ruleId);
 }
 
 export class KindsProposalPort implements ProposalPort {

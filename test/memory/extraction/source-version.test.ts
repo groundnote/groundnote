@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ClaimedJob, type Usage } from "../../../src/contracts/extraction.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
+import { ExtractionService } from "../../../src/extraction/service.js";
+import { jsonLogger } from "../../../src/log.js";
+import { kindsPort } from "../kinds/fixture.js";
 import { insert } from "../../support/db.js";
-import { commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
+import { commitment, MODEL, result, seedMeeting, SEGMENTS, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
 
 /**
  * D410 at the service: only a job of the newest own version that ends `done` or `empty` asks the ProposalPort to retire
@@ -111,5 +114,59 @@ describe("a job of an outdated version (D410, case 7)", () => {
     const job = await claimOne(w);
     expect(await deliver(w, job, result())).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1 } } });
     expect(w.proposals.proposals).toHaveLength(1);
+  });
+});
+
+describe("from delivery through the real port (D410)", () => {
+  /** The service of `w`, filing through the real `KindsProposalPort` instead of the fake. */
+  function realService(w: World): ExtractionService {
+    // The real intake refuses an entity the store does not hold: Anna, and Bernd as the fake identity port creates him.
+    for (const [id, name] of [["acme-e0001", "Anna Beispiel"], ["acme-e9001", "Bernd Muster"]] as const) {
+      insert(w.db, "entity", { seq: Number(id.slice(-4)), id, scope: "acme", created_at: "2026-03-12T10:00:00Z", created_by: "human" });
+      insert(w.db, "entity_version", {
+        id, version: 1, type: "person", name, aliases: "[]", parent_id: null, status: "unconfirmed", valid_from: "2026-03-12", valid_to: null,
+        evidence: null, change: "create", channel: "api", changed_by: "person:1", changed_at: "2026-03-12T10:00:00Z", reason: "set up",
+      });
+      insert(w.db, "entity_closure", { ancestor_id: id, descendant_id: id, depth: 0 });
+    }
+    const proposals = kindsPort({ db: w.db, judge: { judge: () => new Promise(() => undefined) }, supportOn: false });
+    return new ExtractionService({ settings: w.settings, scopes: w.stores.scopes, identity: w.identity, proposals, entries: w.entries, log: jsonLogger(() => undefined, () => w.now.at), now: () => w.now.at });
+  }
+
+  async function claimFrom(service: ExtractionService): Promise<ClaimedJob> {
+    const jobs = await service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
+    expect(jobs).toHaveLength(1);
+    return ClaimedJob.parse(jobs[0]);
+  }
+
+  it("a done delivery of a newer version replaces through the real port what the older one proposed (D410)", async () => {
+    const w = setup();
+    const service = realService(w);
+    const first = await claimFrom(service);
+    expect(await service.deliver(first.job, { lease: first.lease, windows: [{ index: 1, output: result() }], usage: USAGE })).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1 } } });
+    const oldId = w.db.prepare("SELECT rule_id FROM proposal_key").pluck().get() as string;
+    // Version 2 says one sentence more, so its job has a window to extract and files the same quote again.
+    newVersion(w);
+    for (const segment of [...SEGMENTS, { n: 3, start_s: 30, speaker: "Anna Beispiel", text: "Danke, dann warte ich bis Freitag darauf." }]) insert(w.db, "source_version_segment", { source_id: SOURCE, version: 2, ...segment });
+    w.db.prepare("INSERT INTO source_participant (source_id, version, n, name, address) SELECT source_id, 2, n, name, address FROM source_participant WHERE source_id = ? AND version = 1").run(SOURCE);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 2, extract: true });
+    const job = await claimFrom(service);
+    expect(await service.deliver(job.job, { lease: job.lease, windows: [{ index: 1, output: result() }], usage: USAGE })).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1 } } });
+    const successor = w.db.prepare("SELECT rule_id FROM proposal_key").pluck().get() as string;
+    expect(successor).not.toBe(oldId);
+    expect(w.db.prepare("SELECT by_rule_id, cause, source_version FROM proposal_replaced").all()).toEqual([{ by_rule_id: successor, cause: "source-version", source_version: 2 }]);
+  });
+
+  it("a newer version with nothing new ends empty at the claim and retires through the real port without successor (D410)", async () => {
+    const w = setup();
+    const service = realService(w);
+    const first = await claimFrom(service);
+    expect(await service.deliver(first.job, { lease: first.lease, windows: [{ index: 1, output: result() }], usage: USAGE })).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1 } } });
+    const oldId = w.db.prepare("SELECT rule_id FROM proposal_key").pluck().get() as string;
+    newVersion(w);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 2, extract: true });
+    expect(await service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(w.db.prepare("SELECT by_rule_id, cause, source_version FROM proposal_replaced WHERE rule_id = ?").get(oldId)).toEqual({ by_rule_id: null, cause: "source-version", source_version: 2 });
+    expect(w.db.prepare("SELECT count(*) FROM proposal_key").pluck().get()).toBe(0);
   });
 });

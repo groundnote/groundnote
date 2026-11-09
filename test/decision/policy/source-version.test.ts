@@ -242,6 +242,52 @@ describe("retiring proposals of an older source version (D410)", () => {
     }
   });
 
+  it("a quote version 2 dropped and version 3 says again is filed as a new open proposal a person can decide", async () => {
+    const opened: Stores[] = [];
+    try {
+      const s = scope(opened);
+      const first = await s.extracted(DROPPED, 1);
+      const firstId = idOf("ref" in first ? first.ref : "");
+      s.refresh(`${KEPT} ${AGENT}`);
+      expect(s.port.retireOutdated("acme", MAIL, 2, s.job(2))).toBe(1);
+      // Replaced without successor, it holds no key any more: otherwise the quote would answer duplicate with it forever.
+      expect(s.db.prepare("SELECT count(*) FROM proposal_key WHERE rule_id = ?").pluck().get(firstId)).toBe(0);
+      s.refresh(`${KEPT} ${DROPPED} ${AGENT}`);
+      const again = await s.extracted(DROPPED, 3);
+      expect(again).toMatchObject({ outcome: "created", status: "proposed" });
+      const againId = idOf("ref" in again ? again.ref : "");
+      expect(againId).not.toBe(firstId);
+      expect(s.open(againId)).toBe(true);
+      expect(s.db.prepare("SELECT rule_id FROM proposal_key").pluck().all()).toEqual([againId]);
+      expect(s.confirm(againId)).toMatchObject({ ok: true });
+      expect(s.replaced(firstId)).toMatchObject({ by_rule_id: null, cause: "source-version", source_version: 2 });
+    } finally {
+      closeAll(opened);
+    }
+  });
+
+  it("an expired proposal a newer version retired is never replaced a second time: the same quote again is filed anew", async () => {
+    const opened: Stores[] = [];
+    try {
+      const s = scope(opened);
+      const first = await s.extracted(DROPPED, 1);
+      const firstId = idOf("ref" in first ? first.ref : "");
+      s.db.prepare("INSERT INTO proposal_expiry (rule_id, version, expired_at, ttl_days) VALUES (?, 1, ?, 14)").run(firstId, NOW.toISOString());
+      s.refresh(KEPT);
+      // Expired ones are retired too: the newest version no longer says the quote, so a restore would have no source.
+      expect(s.port.retireOutdated("acme", MAIL, 2, s.job(2))).toBe(1);
+      s.refresh(`${KEPT} ${DROPPED}`);
+      const again = await s.extracted(DROPPED, 3);
+      expect(again).toMatchObject({ outcome: "created", status: "proposed" });
+      const againId = idOf("ref" in again ? again.ref : "");
+      expect(s.open(againId)).toBe(true);
+      expect(s.db.prepare("SELECT count(*) FROM proposal_replaced WHERE rule_id = ?").pluck().get(firstId)).toBe(1);
+      expect(s.replaced(firstId)).toMatchObject({ by_rule_id: null, cause: "source-version", source_version: 2 });
+    } finally {
+      closeAll(opened);
+    }
+  });
+
   it("known behaviour (D410): a quote the newer version still says but the model did not repeat is retired without successor", async () => {
     const opened: Stores[] = [];
     try {
