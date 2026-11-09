@@ -34,7 +34,7 @@ function config(roots: string[]): IngestConnectorConfig {
     system: "notion",
     scope: "acme",
     roots,
-    extract: true,
+    extract: "all",
     poll_minutes: 60,
     token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME",
     mcp: null,

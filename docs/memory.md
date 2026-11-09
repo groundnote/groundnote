@@ -221,6 +221,10 @@ service itself can reach a foreign system; the API runner's key has its own pref
   everything that one connection was shared with, and no other connector reads with it. Nested roots (a page under a shared
   page of another connector) cannot be seen in the config and stay with D323 at run time. Two connectors may each name
   `workspace`, each with its own connection.
+- **Extraction (D407).** `extract` is `"off"` by default: a page is found and quoted from its passages (D403, D404), and
+  an extractor run would only restate it. `"all"` sends every new version to the extractor. The switch is read from the
+  connector that fed the page (`source.feeder`), at the backfill and at every claim; a page whose connector is gone follows
+  the default.
 - The `mcp` hint of a Notion connector tells an agent where to read live; the agent reads with its own Notion login, which
   is bound to a person and sees every teamspace that person sees, not to the scope's connection.
 - A new version exists only when `fulltext_sha256` changed. `source-refresh` then checks the quotes of the source's entries
@@ -252,7 +256,7 @@ over that system's MCP with its own rights, never the server. A scope has at mos
   a lost webhook is caught by the reconciliation; an architecture test finds no database access in `src/connectors/**` and no
   writing HTTP call for `ingest` and `link`; a handoff whose answer was lost creates no second task on retry; a scope with a
   Notion connector and one without run in the same instance.
-- **Price.** Every Notion version costs an extractor run, reconciliation uses up requests (180 a minute per connection, 600 on
+- **Price.** With `extract: "all"` every Notion version costs an extractor run; reconciliation uses up requests (180 a minute per connection, 600 on
   Business and Enterprise, data source queries about 3 a second, plus a limit "shared across all of the workspace's
   connections"), a webhook needs a public path with its own check (`X-Notion-Signature`,
   HMAC-SHA256 over the body), and an agent without access to the foreign system sees only what was said.

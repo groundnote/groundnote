@@ -142,7 +142,7 @@ export function ingestRuntime(config: IngestConnectorConfig, connector: IngestCo
       counters.count(`refused:${built.code}`);
       return null;
     }
-    const result = storeNotified(db, built.request, { feeder: owner, now: deps.now(), search: searchSettings(deps.config), approval: deps.config.approval, log: deps.log, release: deps.release }, { listener: deps.listener, extract: config.extract });
+    const result = storeNotified(db, built.request, { feeder: owner, now: deps.now(), search: searchSettings(deps.config), approval: deps.config.approval, log: deps.log, release: deps.release }, { listener: deps.listener, extract: config.extract === "all" });
     if (!result.ok) {
       counters.count(`conflict:${result.conflict}`);
       deps.log.warn("connector-conflict", { connector: config.id, scope: config.scope, reason: result.conflict });
