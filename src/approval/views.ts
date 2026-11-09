@@ -636,6 +636,18 @@ function proposedBy(page: RulePage, viewer: Viewer): Html {
   return html`Proposed ${CHANNEL_TEXT[channel ?? ""] ?? "through an unknown channel"} by ${who}.`;
 }
 
+/** Why the proposal left the queues for good (D393, D410): a successor of its quote, or a newer source version. */
+function replacedNotice(page: RulePage, viewer: Viewer): Html | string {
+  const r = page.replaced;
+  if (r === null) return "";
+  const why =
+    r.cause === "expired"
+      ? "It expired, and the same quote was proposed again."
+      : `Version ${String(r.source_version)} of its source replaced the version it was proposed from.`;
+  const next = r.by === null ? html`<p>The newer version no longer says it; there is nothing left to decide.</p>` : html`<p>Decide the successor <a href="${ruleHref(r.by)}">${r.by}</a> instead.</p>`;
+  return html`<div class="notice" role="status"><p><strong>Replaced ${when(r.at, viewer.zone)}.</strong> ${why}</p>${next}</div>`;
+}
+
 /** Rendered from the stored state after a decision; the `done` flag only selects which line. */
 function doneNotice(page: RulePage, done: Done | null): Html {
   if (done === null) return html``;
@@ -679,7 +691,8 @@ export function rulePageView(
   const body = html`${crumbs([{ href: listHref, text: listText }, { href: null, text: `${v.id}, version ${String(v.version)}` }])}
 ${doneNotice(page, done)}
 ${groupNotice(page, group)}
-${page.expiredAt === null ? "" : html`<div class="notice" role="status"><p><strong>Expired ${when(page.expiredAt, viewer.zone)}.</strong> Nobody decided it in time; it left the queues. You can still decide it here, or <a href="${expiredHref(page.scope)}">put it back into the queue</a>.</p></div>`}
+${replacedNotice(page, viewer)}
+${page.expiredAt === null || page.replaced !== null ? "" : html`<div class="notice" role="status"><p><strong>Expired ${when(page.expiredAt, viewer.zone)}.</strong> Nobody decided it in time; it left the queues. You can still decide it here, or <a href="${expiredHref(page.scope)}">put it back into the queue</a>.</p></div>`}
 <div class="claim">${status(v.status)}<h1>${v.statement}</h1>
 ${injectionNotice("statement", [v.statement])}
 <p class="meta">${basis(v, page.source, viewer.zone)}</p>
@@ -755,6 +768,7 @@ const ERROR_TEXT: Readonly<Record<string, { title: string; text: string }>> = {
   "hold-mismatch": { title: "The group changed", text: "A rule in this group no longer waits for this reason. Nothing was decided. Open the exceptions page again and decide the group." },
   "commitment-due": { title: "A commitment with a due date is among them", text: "A commitment with a due date is never rejected with others. Nothing was rejected. Decide that commitment on its own page, then reject the rest." },
   "not-expired": { title: "Not expired", text: "This proposal is not expired, or it changed since the page was open. Nothing was changed now." },
+  "source-version-replaced": { title: "Replaced by a newer source version", text: "A newer version of its source no longer says this, so the proposal was retired. There is nothing left to decide. Nothing was changed now." },
   "proposed-again": { title: "Proposed again", text: "The same quote was proposed again after this one expired, so it stays expired. Decide the new proposal instead. Nothing was changed now." },
   "already-decided": { title: "Already decided", text: "This proposal was already decided, by you or someone else. Nothing was changed now." },
   "predecessor-not-confirmed": { title: "The other rule is not in force", text: "The rule this proposal replaces is not confirmed, so there is nothing to replace yet. Reload the page: it shows what to do." },

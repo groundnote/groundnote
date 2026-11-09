@@ -324,6 +324,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     context: (proposal: EntryProposal) =>
       proposal.origin.by === "agent" ? context(proposal.origin.grant, proposal.origin.can_read) : context(EXTRACTION_GRANT, true),
     settleContext: () => context(POLICY_GRANT, true),
+    extractionGrant: EXTRACTION_GRANT,
     judge,
     supportOn,
     gate,

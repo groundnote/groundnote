@@ -69,6 +69,12 @@ export interface ProposalPort {
   settle(ref: EntryRef, waited_hours: number): Promise<ProposalResult>;
   /** Package 2 asks it for each end of a link: stored, a waiting proposal looks like any `proposed` one. */
   isWaiting(ref: EntryRef): boolean;
+  /**
+   * D410: the job `job` of source version `version` ended `done` or `empty`. While that version is still the newest
+   * own one, the open, never-confirmed extraction proposals of older versions are replaced without a successor.
+   * Answers how many; never called for any other result.
+   */
+  retireOutdated(scope: string, source: string, version: number, job: string): number;
 }
 
 /** Package 2 implements it; packages 3, 4 and 5 ask it. */
