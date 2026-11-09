@@ -341,8 +341,8 @@ describe("the schema of the API runner", () => {
     };
     const prompts: RenderedPrompt[] = [];
     const fetchFn = ((_url: string, init: RequestInit) => {
-      const body = JSON.parse(init.body as string) as { system: string; messages: { content: string }[] };
-      prompts.push({ system: body.system, user: body.messages[0]?.content ?? "" });
+      const body = JSON.parse(init.body as string) as { system: { text: string }[]; messages: { content: string }[] };
+      prompts.push({ system: body.system[0]?.text ?? "", user: body.messages[0]?.content ?? "" });
       return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(answer) }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 }));
     }) as typeof fetch;
     const probe = new ModelExtractionProbe(anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input_usd_per_mtok: 1, output_usd_per_mtok: 1 } }), 1000);
