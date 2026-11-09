@@ -237,15 +237,19 @@ describe("rehashProfiles on open", () => {
     const secret = job(w, 2, rejected(old("r12"), "secret-detected", null, { source: "jamie:m2" }));
     const intake = job(w, 3, rejected(old("r12"), "intake-refused", null, { source: "jamie:m3" }));
     const empty = job(w, 4, { source: "jamie:m4", hash: old("r12"), state: "empty", outcome: { state: "empty" } });
+    seedMeeting(w.db, "jamie:m5");
+    // an open job of the old hash must outlive the first sweep after the open, not end failed(profile-replaced)
+    const queued = job(w, 5, { source: "jamie:m5", hash: old("r12"), state: "queued", outcome: null });
     const scopes = reopen(w, R13);
     const claimed = await restart(w, R13, scopes).claim({ runner: "mini", scopes: ["acme"], limit: 10 });
-    expect(claimed.map((c) => c.job)).toEqual([secret]);
+    expect(claimed.map((c) => c.job)).toEqual([secret, queued]);
     const db = scopes.open("acme");
     expect(db.prepare("SELECT id, profile_hash, state, rejected_code, rejected_ruleset FROM extraction_job ORDER BY seq").all()).toEqual([
       { id: done, profile_hash: hashOf(R13), state: "done", rejected_code: null, rejected_ruleset: null },
       { id: secret, profile_hash: hashOf(R13), state: "claimed", rejected_code: null, rejected_ruleset: null },
       { id: intake, profile_hash: hashOf(R13), state: "rejected_output", rejected_code: "intake-refused", rejected_ruleset: "r12" },
       { id: empty, profile_hash: hashOf(R13), state: "empty", rejected_code: null, rejected_ruleset: null },
+      { id: queued, profile_hash: hashOf(R13), state: "claimed", rejected_code: null, rejected_ruleset: null },
     ]);
     expect(extractionBackfill(db, "acme", R13, w.now.at).created).toBe(0);
   });

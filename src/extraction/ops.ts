@@ -31,7 +31,6 @@ export function extractionBackfill(db: Db, scope: string, settings: ExtractionSe
   return { scope, created: currentProfileHash(settings) === null ? 0 : backfill(db, scope, settings, now, { faults: true, expired }) };
 }
 
-
 /**
  * The `afterMigrate` of the scope store (D411): every open of a scope file rewrites the stored profile hashes while
  * the marker of migration 0034 stands, before any reader or writer of the scope sees them, so `extraction status`,
