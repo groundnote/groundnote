@@ -216,6 +216,8 @@ function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date): Jo
   const taken: JobRow[] = [];
   for (const row of due) {
     const reserve = cap.reserveUsd[row.source_kind];
+    // Stop rather than skip: smaller jobs behind would overtake a large one for as long as they keep coming. Only the
+    // reservations of running jobs block it, and they go with their leases; booked cost holds a kind in `budget` instead.
     if (held + reserve > cap.usd) break;
     held += reserve;
     taken.push(row);
