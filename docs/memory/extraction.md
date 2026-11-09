@@ -118,25 +118,36 @@ single claim of the subscription runner. This first step stores the state and ch
 ## Message Batches client (D415)
 
 `anthropicBatchClient` is the transport of the batch lane for backfill and re-extraction; the runner that claims,
-submits and delivers through it, and the switch per scope (default off), are not built yet.
+submits and delivers through it, and the switch per scope (default off), are not built yet. Calls: `submit`,
+`status`, `list` (one page, cursor `after_id`, `limit` 1–1000), `cancel`, `collect`, `remove`; API form from
+platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
 
 - **Same request as the single call.** Each batch request's `params` is `messageParams(model, prompt, maxTokens)`,
   the body `anthropicModel` sends, byte for byte: cached system, user message, `output_config`, never `tools`. Batch
   is transport and no part of `profile_hash`. The key comes from `memory.extraction.api_key_env` as for the internal
-  runner and goes into the header only.
-- **Results by `custom_id`.** They come back in any order as JSONL; `collect` returns one entry per line:
-  `succeeded` with text and usage, `errored` with the API's error type, `canceled`, `expired`. A success without the
-  answer's shape is `errored(invalid-answer)`. A `custom_id` holds ids only (`^[a-zA-Z0-9_-]{1,64}$`).
+  runner and goes into the header only; every call, the single one included, refuses redirects (`redirect: "error"`),
+  so the key never follows one to another host. Each batch call takes the caller's signal and its own timeout (60 s,
+  10 min for submit and results). A `custom_id` holds ids only (`^[a-zA-Z0-9_-]{1,64}$`) and must be unique in a
+  batch; both are checked before the call.
+- **Results by `custom_id`.** They come back in any order as JSONL; `collect` returns a `Map` by `custom_id` (an id
+  such as `__proto__` is a key like any other): `succeeded` with text and usage, `errored` with the API's error type,
+  `canceled`, `expired`. A success without the answer's shape is `errored(invalid-answer)`. A line that cannot be read
+  (no JSON or UTF-8, unknown shape, above 2 MB plus frame, measured in bytes, or an answer whose reading throws, such as
+  nesting deep enough to overflow the stack) is `errored(unreadable)` under its `custom_id` when that is readable,
+  else counted in `unattributed`, as is a repeated `custom_id`. An unusable success keeps its paid `usage` when that
+  is readable, so its cost still counts against the cap.
 - **Price.** A batch usage is booked at `BATCH_PRICE_FACTOR` (0.5) of input, output, cache read and cache write: the
   provider halves input and output, and the cache multipliers stack with that discount (platform.claude.com,
-  `about-claude/pricing`, retrieved 2026-11-09). `errored`, `canceled` and `expired` requests are not billed.
+  `about-claude/pricing`, retrieved 2026-11-09). `errored`, `canceled` and `expired` requests are not billed. Cache
+  token fields are "number or null" in the API reference (`api/messages/create`, `usage`); null counts as 0.
 - **Data protection.** Batches are not eligible for zero data retention; the provider keeps their results for 29
-  days. `collect` therefore deletes the batch right after a complete read. A read that fails midway deletes nothing:
-  deleting then would throw away answers already paid for and leave their jobs to run, and be paid, again, while the
-  results stay at the provider only until the next collection succeeds (at most the 29 days they would stay without
-  a DELETE). A DELETE that fails after a complete read returns the results with `deleted: false`, so they still reach
-  the jobs and the caller repeats it with `remove`; a batch the provider no longer knows counts as deleted. Results
-  stay in memory only, never in a file or the database, and errors name ids and types only.
+  days. `collect` therefore deletes the batch right after a complete read; an unreadable line counts as read. Only a
+  failed transport (HTTP error or 404 on the results, broken stream, timeout) deletes nothing: deleting then would
+  throw away answers already paid for and leave their jobs to run, and be paid, again, while the results stay at the
+  provider only until the next collection succeeds (at most the 29 days they would stay without a DELETE). A DELETE
+  that fails or cannot be sent after a complete read returns the results with `deleted: false`, so they still reach
+  the jobs and the caller repeats it with `remove`; a batch the provider no longer knows (404) counts as deleted.
+  Results stay in memory only, never in a file or the database, and errors name ids and types only.
 
 ## Known limits
 
