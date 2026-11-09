@@ -30,6 +30,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A client for the Message Batches API (`src/extraction/anthropic-batch.ts`), the transport of the coming batch lane for
+  backfill and re-extraction (D415): it submits windows under a `custom_id`, reads the state, and collects the results
+  (`succeeded`, `errored`, `canceled`, `expired`, each by `custom_id`), deleting the batch at the provider right after
+  the read, since batches are not eligible for zero data retention and are otherwise kept 29 days. A read that fails
+  midway deletes nothing, so the next collection reads the paid results whole. A batch request carries the same
+  parameters as the single call (`messageParams`), byte for byte; the single call sends the same bytes as before.
+  `listCostUsd` books a batch usage at `BATCH_PRICE_FACTOR` (0.5) of all four rates, cache reads and writes included.
+  Nothing calls the client yet; the runner and the switch per scope, off by default, follow.
 - `extraction_usage` keeps the cache split of each delivery in `cache_read_input_tokens` and
   `cache_creation_input_tokens`, both part of `input_tokens`, so the cache hit rate can be read from the scope file
   and not only from the log. NULL means the runner reported no split. **Migration:** scope migration 0036 adds both

@@ -20,6 +20,7 @@ names what the package delivers, what the integration has to wire and the depart
 | Quote support | `src/extraction/support.ts` (`QuoteSupportJudge`) | `QuoteSupportPort` |
 | One runner for both ways, probe | `src/extraction/runner.ts` (`ModelRunner`, `ModelExtractionProbe`) | `ExtractionRunner`, `ExtractionProbe` |
 | Models: API and subscription CLI | `src/extraction/anthropic.ts`, `src/extraction/claude-cli.ts` | `ExtractionModel`, decision 2 |
+| Message Batches client (no caller yet) | `src/extraction/anthropic-batch.ts` (`anthropicBatchClient`) | `ExtractionBatchClient`, D415 |
 | External runner program | `src/extraction/external-main.ts`, `src/extraction/http-jobs.ts`, `examples/runner/` | §2 runners |
 | HTTP routes | `src/http/routes/extraction.ts` | `POST /v1/extraction/jobs/claim`, `…/:id/result` |
 | Ops answers and CLI | `src/extraction/ops.ts`, `src/extraction/ops-schemas.ts`, `src/ops/cli-extraction.ts` | `doctor`, profile change |
@@ -113,6 +114,29 @@ single claim of the subscription runner. This first step stores the state and ch
 - `sweep` and the budget leave a `batched` job alone, also under a replaced profile: it has no lease and waits for the
   batch runner, which collects or cancels it. `health` and `extraction status` count it under `batched`; `doctor`
   still counts its version as overdue after `RESULT_DEADLINE_HOURS`.
+
+## Message Batches client (D415)
+
+`anthropicBatchClient` is the transport of the batch lane for backfill and re-extraction; the runner that claims,
+submits and delivers through it, and the switch per scope (default off), are not built yet.
+
+- **Same request as the single call.** Each batch request's `params` is `messageParams(model, prompt, maxTokens)`,
+  the body `anthropicModel` sends, byte for byte: cached system, user message, `output_config`, never `tools`. Batch
+  is transport and no part of `profile_hash`. The key comes from `memory.extraction.api_key_env` as for the internal
+  runner and goes into the header only.
+- **Results by `custom_id`.** They come back in any order as JSONL; `collect` returns one entry per line:
+  `succeeded` with text and usage, `errored` with the API's error type, `canceled`, `expired`. A success without the
+  answer's shape is `errored(invalid-answer)`. A `custom_id` holds ids only (`^[a-zA-Z0-9_-]{1,64}$`).
+- **Price.** A batch usage is booked at `BATCH_PRICE_FACTOR` (0.5) of input, output, cache read and cache write: the
+  provider halves input and output, and the cache multipliers stack with that discount (platform.claude.com,
+  `about-claude/pricing`, retrieved 2026-11-09). `errored`, `canceled` and `expired` requests are not billed.
+- **Data protection.** Batches are not eligible for zero data retention; the provider keeps their results for 29
+  days. `collect` therefore deletes the batch right after a complete read. A read that fails midway deletes nothing:
+  deleting then would throw away answers already paid for and leave their jobs to run, and be paid, again, while the
+  results stay at the provider only until the next collection succeeds (at most the 29 days they would stay without
+  a DELETE). A DELETE that fails after a complete read returns the results with `deleted: false`, so they still reach
+  the jobs and the caller repeats it with `remove`; a batch the provider no longer knows counts as deleted. Results
+  stay in memory only, never in a file or the database, and errors name ids and types only.
 
 ## Known limits
 
