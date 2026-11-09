@@ -5,7 +5,7 @@ import { accessApp, AUD, CHALLENGE, devApp, devEnv, PUBLIC_URL, type AppFixture 
 import { SourceRequest } from "../../src/domain/source-schemas.js";
 import { storeSource } from "../../src/domain/sources.js";
 import { MAIL_QUOTE, postProposal, proposalBody, serviceBearer, storeSources } from "../http/proposal-fixtures.js";
-import { mailRequest } from "../domain/sources-fixtures.js";
+import { jamieRequest, mailRequest } from "../domain/sources-fixtures.js";
 import { NOW } from "../support/db.js";
 import { callTool, mcpClient } from "../e2e/stack.js";
 
@@ -143,6 +143,31 @@ describe("approval pages", () => {
     const id = await s.propose({ source: { kind: "mail", id: "mail:<glued@example.org>", quote, link: null } });
     const page = await (await s.get(`/approval/rules/${id}`)).text();
     expect(page).toContain(`<mark>${quote}</mark>${rest}`);
+  });
+
+  it("outlines a meeting segment the quote only starts in, and marks none", async () => {
+    const s = await setup();
+    const segments = [
+      { start_s: 0, speaker: "Anna", text: "Guten Morgen." },
+      { start_s: 118, speaker: "Bob", text: "Bei den schwarzen Haken müssen wir" },
+      { start_s: 121, speaker: "Bob", text: "immer erst die Lieferzeit abfragen." },
+    ];
+    const raw = jamieRequest({ source: { kind: "jamie", id: "jamie:m-43", title: "Weekly", occurred_at: "2026-03-12T09:00:00Z", sender: null, link: null }, segments });
+    expect(storeSource(s.f.stores.scopes.open("acme"), SourceRequest.parse(raw), { feeder: "service:0", now: NOW }).ok).toBe(true);
+    const quote = "Bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen";
+    const id = await s.propose({ source: { kind: "jamie", id: "jamie:m-43", quote, timestamp_s: 118, link: null } });
+    const page = await (await s.get(`/approval/rules/${id}`)).text();
+    expect(page).toContain(`<p class="quoted"><span class="at">1:58</span><strong>Bob:</strong> Bei den schwarzen Haken müssen wir</p>`);
+    expect(page).not.toContain("<mark>");
+  });
+
+  it("marks, not outlines, a meeting quote written in another case and punctuation", async () => {
+    const s = await setup();
+    const quote = "BEI DEN SCHWARZEN HAKEN, müssen wir immer erst die Lieferzeit abfragen!";
+    const id = await s.propose({ source: { kind: "jamie", id: "jamie:m-42", quote, timestamp_s: 120, link: null } });
+    const page = await (await s.get(`/approval/rules/${id}`)).text();
+    expect(page).toContain("<mark>Bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen</mark>.");
+    expect(page).not.toContain(`<p class="quoted">`);
   });
 
   it("takes the source link and the speaker from the stored source, not from the proposal", async () => {
