@@ -53,7 +53,9 @@ export interface ProposalPort {
   /**
    * Runs `intake()` and never asks the judge: no reply and no reply time may depend on a verdict (D133),
    * and nothing leaves the server before the secret scan. Where `jev_uses` holds `support` a proposal
-   * that intake took is written and answered `waiting`, for every caller alike.
+   * that intake took is written and answered `waiting`, for every caller alike. Where it does not, so does a
+   * proposal whose quote or, for a resolution, `rationale_quote` stands in a mail attachment: `settle` sends
+   * it to a person (D414).
    */
   propose(proposal: EntryProposal): Promise<ProposalResult>;
   /**

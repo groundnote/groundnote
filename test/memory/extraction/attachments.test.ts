@@ -298,6 +298,47 @@ describe("a quote from an attachment outside intake (D414)", () => {
     const held = await port.settleWaiting("acme");
     expect(held.at(-1)).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
   });
+
+  it("holds a resolution whose rationale_quote stands in an attachment where support is off, from the extraction and from an agent", async () => {
+    const said = ["Wir bleiben beim bisherigen Lieferanten", "Die Messe hat alles verzögert"] as const;
+    const db = mailWith(`${said[0]}. ${said[1]}. Kurz vorab: ${TEXT_QUOTE}.`, listed());
+    const ask = { calls: 0, ask: () => Promise.reject(new Error("never asked")) };
+    const judge = new QuoteSupportJudge({ memory: MemoryConfig.parse({ scopes: { acme: {} } }), ask, log: jsonLogger(() => undefined, () => NOW), now: () => 0 });
+    const port = kindsPort({ db, judge, supportOn: false });
+    const fixture = EntryProposalBody.parse({ ...validFixture("proposals", "resolution", EntryProposalBody), reading: READING });
+    const resolution = (statement: string, rationale_quote: string): EntryProposalBody =>
+      EntryProposalBody.parse({ ...fixture, statement, details: { ...(fixture.details as object), rationale: "Die Haken kommen erst im Mai.", rationale_quote } });
+    const extracted = (quote: string, body: EntryProposalBody): EntryProposal => ({
+      scope: "acme",
+      body,
+      source: { id: MAIL, version: 1, quote, timestamp_s: null, link: null },
+      origin: { by: "extraction", job: "j1", profile_hash: "h" },
+      corroborates: [],
+      answers: [],
+      motivated_by: [],
+      fulfils: [],
+    });
+
+    const waiting = await port.propose(extracted(said[0], resolution("Acme bleibt Lieferant der Haken.", QUOTE)));
+    if (waiting.outcome !== "waiting") throw new Error(waiting.outcome);
+    expect(await port.settle(waiting.ref, 0)).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
+
+    const agentBody = resolution("Die Lieferliste kommt als Anhang.", QUOTE);
+    const agent = intakeForSurface(
+      db,
+      proposal({ kind: "resolution", details: agentBody.details, source: { kind: "mail", id: MAIL, quote: TEXT_QUOTE, link: null }, statement: agentBody.statement }),
+      { ...intakeContext("agent:1", true, undefined), hold: false },
+      true,
+    );
+    if (!agent.ok) throw new Error(agent.refusal);
+    expect(agent.created.status).toBe("proposed");
+    const held = await port.settleWaiting("acme");
+    expect(held).toHaveLength(1);
+    expect(held[0]).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
+
+    const fromText = await port.propose(extracted(said[1], resolution("Die Messe verzögert die Haken.", said[0])));
+    expect(fromText).toMatchObject({ outcome: "created", status: "confirmed" });
+  });
 });
 
 describe("a job over the attachment limit", () => {

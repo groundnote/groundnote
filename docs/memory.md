@@ -449,7 +449,9 @@ never stored.
 `unsupported` with a confidence, or `not-judged`. It runs for every proposal, from an extraction or an agent, where `jev_uses` holds `support`. Package 3 builds the judge;
 `ProposalPort.settle` of package 1 calls it after the commit and acts on the
 verdict through `quoteSupportEffect`: nothing, the state `waiting`, or the new mandatory exception `quote-support`. Without a verdict
-nothing is adopted autonomously, so attachment text, which never goes to JEV, goes to a person where the use is on. `propose` only runs
+nothing is adopted autonomously, so attachment text, which never goes to JEV, goes to a person where the use is on. Where it is off,
+a proposal whose quote or, for a resolution, `rationale_quote` stands in a mail attachment waits for `settle` as well and goes to a
+person (D414). `propose` only runs
 `intake()` and answers `waiting` where the use is on, so no reply and no reply time depends on a verdict (D133) and nothing leaves the
 server before the secret scan. `settle` builds the window from the stored source, so a caller cannot name what is judged: a header with
 sender, title and date, then the quote marked with `>> ` inside its context, two segments on each side with each segment's speaker,
