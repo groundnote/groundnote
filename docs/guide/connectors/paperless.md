@@ -14,7 +14,7 @@ The `paperless` feeder lets Groundnote take over the text that Paperless-ngx rec
 
 - A Paperless-ngx server and an API token (Paperless: user profile, API token).
 - `base_url` is `https`, or `http` to `127.0.0.1`, `localhost` or `[::1]`. It has no credentials, query or fragment.
-- A service grant for the program that stores sources. List grants with `docker exec groundnote groundnote grants list`; the ID looks like `service:3`. Create one with `groundnote grants add --kind service --scope <scope> --rights read,propose` (see the [quick start](../quickstart.md)); `sources add` and `sources get` need the right `propose`. The command prints the token once; keep it.
+- A service grant for the program that stores sources. List grants with `docker exec groundnote groundnote grants list`; the ID looks like `service:3`. Create one with `docker exec groundnote groundnote grants add --kind service --scope <scope> --rights read,propose` (see the [quick start](../quickstart.md)); `sources add` and `sources get` need the right `propose`. The command prints the token once; keep it.
 - A scope for the documents. `<scope>` below is the `name` of an entry in `scopes` of `groundnote.json`.
 
 > [!WARNING]
