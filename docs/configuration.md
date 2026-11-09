@@ -25,7 +25,8 @@ The file contains no secrets. It is validated at start; invalid configuration re
     "languages": ["de", "en"],
     "min_coverage": 0,
     "semantic": { "enabled": false },
-    "reranker": { "enabled": false }
+    "reranker": { "enabled": false },
+    "passage_check": { "heads": 3, "timeout_ms": 1000 }
   },
   "recheck_after_days": 180,
   "approval": {
@@ -65,6 +66,10 @@ stage b for every scope whose `providers_allowed` names `local`; fetch the model
 `groundnote model fetch` and check it with `groundnote doctor`. `search.reranker` (`{enabled,
 monthly_cap_usd, monthly_cap_usd_per_grant, timeout_ms, threshold, threshold_proactive}`) switches on stage c for scopes with `reranker: true`
 and `typesafe` allowed; a search over several scopes reranks only when every one of them allows it. Keys and defaults: [search/stages-b-c.md](search/stages-b-c.md) §8.
+`search.passage_check` (`{heads, timeout_ms}`) is the check before quoting (D408): a search over MCP or the API asks
+Notion for the edit time of its first `heads` passage heads (0 to 10, default 3, `0` = off) within `timeout_ms` (200 to
+5000, default 1000), with the token of each head's own ingest connector. A head beyond `heads` stays `unchecked`
+(`beyond-limit`); a search serving a message is never checked.
 
 The `scopes` list is what *may* exist. A scope file is only created by
 `groundnote scope create <name>`. `recheck_after_days` (30 to 730) controls when a rule is shown

@@ -297,6 +297,115 @@ describe("notion client limits", () => {
   });
 });
 
+describe("notionConnector.peek (D408)", () => {
+  const open = (): AbortSignal => new AbortController().signal;
+  const peek = (c: IngestConnector, ref: string, signal = open()) => {
+    if (c.peek === undefined) throw new Error("no peek");
+    return c.peek(ref, signal);
+  };
+
+  it("gives the edit time of a page with one GET of the page alone, the token only in the header", async () => {
+    const fake = new FakeNotion();
+    await expect(peek(connector(fake, ["workspace"]), P1)).resolves.toEqual({ state: "present", edited_at: "2026-03-12T09:00:00.000Z" });
+    expect(fake.calls).toHaveLength(1);
+    const call = fake.calls[0];
+    expect(call?.method).toBe("GET");
+    expect(call?.url.toString()).toBe(`https://api.notion.com/v1/pages/${P1}`);
+    expect(call?.body).toBeNull();
+    expect(call?.headers).toMatchObject({ "notion-version": NOTION_VERSION, authorization: `Bearer ${TOKEN}` });
+    expect(call?.url.toString()).not.toContain(TOKEN);
+  });
+
+  it.each([
+    ["not found", "a1000000-0000-4000-8000-0000000000ff"],
+    ["archived", P3],
+    ["in the trash", P4],
+  ])("calls a page %s gone", async (_name, ref) => {
+    const fake = new FakeNotion();
+    await expect(peek(connector(fake, ["workspace"]), ref)).resolves.toEqual({ state: "gone" });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it.each([401, 403])("fails with auth-failed on %i", async (status) => {
+    const fake = new FakeNotion();
+    fake.injected.push(new Response("{}", { status }));
+    await expect(peek(connector(fake, ["workspace"]), P1)).rejects.toMatchObject({ code: "auth-failed" });
+  });
+
+  it("passes any other status on as http-<n> and refuses a ref that is no Notion id", async () => {
+    const fake = new FakeNotion();
+    fake.injected.push(new Response("{}", { status: 502 }));
+    await expect(peek(connector(fake, ["workspace"]), P1)).rejects.toMatchObject({ code: "http-502" });
+    await expect(peek(connector(fake, ["workspace"]), "../users")).rejects.toMatchObject({ code: "ref-invalid" });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("fails without a token before any request", async () => {
+    const fake = new FakeNotion();
+    const c = notionConnector(config(["workspace"]), { fetch: fake.fetch, now: fake.now }, { sleep: fake.sleep });
+    await expect(peek(c, P1)).rejects.toMatchObject({ code: "token-missing" });
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("fails at once with rate-limited on a 429, and every request of the client then waits out Retry-After", async () => {
+    const fake = new FakeNotion();
+    const c = connector(fake, ["workspace"]);
+    fake.injected.push(new Response("{}", { status: 429, headers: { "retry-after": "2" } }));
+    await expect(peek(c, P1)).rejects.toMatchObject({ code: "rate-limited" });
+    expect(fake.slept).toEqual([]);
+    await expect(peek(c, P2)).rejects.toMatchObject({ code: "rate-limited" });
+    expect(fake.calls).toHaveLength(1);
+    const doc = await document(c, P2);
+    expect(doc.segments[0]?.text).toBe("Unterseite mit Text.");
+    expect(fake.slept[0]).toBe(2000);
+    expect(fake.calls[1]?.at).toBe((fake.calls[0]?.at ?? 0) + 2000);
+    await expect(peek(c, P1)).resolves.toMatchObject({ state: "present" });
+  });
+
+  it("holds the token at most 60 seconds however long Retry-After asks, then the poll reads", async () => {
+    const fake = new FakeNotion();
+    const c = connector(fake, ["workspace"]);
+    fake.injected.push(new Response("{}", { status: 429, headers: { "retry-after": "86400" } }));
+    await expect(peek(c, P1)).rejects.toMatchObject({ code: "rate-limited" });
+    await expect(c.fetch(P2)).resolves.toBeDefined();
+    expect(fake.slept[0]).toBe(60_000);
+  });
+
+  it("never waits for a slot past its signal: an abort fails with timeout and sends nothing", async () => {
+    const fake = new FakeNotion();
+    const c = connector(fake, ["workspace"], { sleep: () => new Promise<void>(() => undefined) });
+    const ac = new AbortController();
+    ac.abort();
+    await expect(peek(c, P1, ac.signal)).rejects.toMatchObject({ code: "timeout" });
+    expect(fake.calls).toHaveLength(0);
+    for (const ref of [P1, P2, R1]) await peek(c, ref);
+    const waiting = new AbortController();
+    const fourth = peek(c, R2, waiting.signal);
+    waiting.abort();
+    await expect(fourth).rejects.toMatchObject({ code: "timeout" });
+    expect(fake.calls).toHaveLength(3);
+  });
+
+  it("fails with timeout when the signal aborts the request itself", async () => {
+    const fake = new FakeNotion();
+    const ac = new AbortController();
+    let sent = (): void => undefined;
+    const fetched = new Promise<void>((resolve) => (sent = resolve));
+    const hanging = (_input: string | URL | Request, init: RequestInit = {}): Promise<Response> =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          reject(new DOMException("aborted", "AbortError"));
+        });
+        sent();
+      });
+    const c = notionConnector(config(["workspace"]), { fetch: hanging, now: fake.now, token: TOKEN }, { sleep: fake.sleep });
+    const pending = peek(c, P1, ac.signal);
+    await fetched;
+    ac.abort();
+    await expect(pending).rejects.toMatchObject({ code: "timeout" });
+  });
+});
+
 const EVENTS = JSON.parse(readFileSync(new URL("../../fixtures/feeders/notion/events.json", import.meta.url), "utf8")) as Record<string, unknown>;
 
 function signed(name: string, secret = SECRET): { headers: Headers; body: Uint8Array } {

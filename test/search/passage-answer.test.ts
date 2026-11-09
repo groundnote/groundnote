@@ -9,11 +9,16 @@ import { storeFeedback } from "../../src/search/feedback.js";
 import { jevClient } from "../../src/search/rerank/jev-client.js";
 import { RerankStage } from "../../src/search/rerank/stage-c.js";
 import { CompactSearchResponse, FeedbackRequest, type PassageHead } from "../../src/search/schemas.js";
-import type { SearchStages } from "../../src/search/search.js";
+import type { PassageCheck, PassageCheckHead, PassageCheckResult, SearchOutput, SearchStages } from "../../src/search/search.js";
+import { notionConnector } from "../../src/connectors/notion/connector.js";
+import { passageCheck } from "../../src/connectors/runtime/check.js";
+import { pendingOf, saveItem } from "../../src/connectors/runtime/state.js";
+import type { IngestConnectorConfig } from "../../src/config/memory/connectors.js";
+import { FakeNotion, TOKEN } from "../memory/sources/fake-notion.js";
 import { annotateForeign, resultUnits } from "../../src/security/model-output.js";
 import { insert, NOW } from "../support/db.js";
 import { API_KEY, answerWith, FakeJev } from "./rerank/fake-jev.js";
-import { addRule, run, searchScopes, SETTINGS } from "./support.js";
+import { addRule, CALLER, run, searchScopes, SETTINGS } from "./support.js";
 
 /** Invented page; the heading path and text are what a Notion connector would store. */
 const PAGE = "notion:4a4a4a4a-1b1b-4c2c-8d3d-5e5e5e5e5e5e";
@@ -54,7 +59,7 @@ describe("passage heads in the answer (D404)", () => {
       link: "https://www.notion.so/lager",
       date: EDITED,
       source: { kind: "notion", id: PAGE, version: 1 },
-      freshness: { state: "unchecked", edited_at: EDITED, checked_at: null, reason: "not-checked" },
+      freshness: { state: "unchecked", edited_at: EDITED, checked_at: null, reason: "off" },
     });
     expect(head?.ref).toMatch(new RegExp(`^source/${PAGE}@1#[12]$`));
     const bundle = r.bundles.find((b) => b.head.kind === "passage");
@@ -179,5 +184,197 @@ describe("passages in stage c (D405)", () => {
     const strict = await run(stores, { scopes: ["acme"], text: "Haken Spedition" }, NOW, { ...SETTINGS, minCoverage: 1 }, stages);
     expect(strict.bundles).toEqual([]);
     expect(strict.abstained?.reason).toBe("below-min-coverage");
+  });
+});
+
+/** Invented pages beside `PAGE`, each with a passage on hooks; `a1…01` is a page of the FakeNotion fixture. */
+const PAGES = ["a1000000-0000-4000-8000-000000000001", "a1000000-0000-4000-8000-000000000002", "a1000000-0000-4000-8000-000000000003", "a1000000-0000-4000-8000-000000000004"];
+
+function storePage(w: ReturnType<typeof searchScopes>, uuid: string, title: string, text: string, link: string | null = `https://www.notion.so/${uuid}`): void {
+  const request = SourceRequest.parse({
+    scope: "acme",
+    source: { kind: "notion", id: `notion:${uuid}`, title, occurred_at: EDITED, sender: null, link },
+    segments: [{ start_s: 0, speaker: null, text }],
+    attachments: [],
+  });
+  const stored = storeAndRefresh(w.acme, request, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log });
+  if (!stored.ok) throw new Error(stored.conflict);
+}
+
+function fourPages() {
+  const w = searchScopes();
+  PAGES.forEach((uuid, i) => {
+    storePage(w, uuid, `Seite ${String(i + 1)}`, `Haken Nummer ${String(i + 1)} liegen im Regal ${String(i + 1)}.`);
+  });
+  return w;
+}
+
+/** A check port that answers every head with `answer` and records what it was asked. */
+function fakeCheck(answer: (head: PassageCheckHead) => PassageCheckResult | Promise<PassageCheckResult>, limit = 3, timeoutMs = 1000): PassageCheck & { asked: PassageCheckHead[][] } {
+  const asked: PassageCheckHead[][] = [];
+  return {
+    limit,
+    timeoutMs,
+    asked,
+    check: (heads) => {
+      asked.push([...heads]);
+      return Promise.all(heads.map((head) => Promise.resolve(answer(head))));
+    },
+  };
+}
+
+function withCheck(check: PassageCheck): SearchOutput {
+  return { thresholds: { relevance_conversation: 0.3, relevance_proactive: 0.5 }, notConnected: () => [], live: () => Promise.resolve([]), check };
+}
+
+const CHECKED_AT = "2026-03-13T00:00:00.000Z";
+const loggedCheck = (w: ReturnType<typeof searchScopes>, id: string): unknown =>
+  (JSON.parse(w.acme.prepare("SELECT stages FROM search_log WHERE id = ?").pluck().get(id) as string) as { check?: unknown }).check;
+
+describe("the check before quoting (D408)", () => {
+  it("checks the first three passage heads in answer order with their feeder; the fourth stays unchecked beyond the limit", async () => {
+    const w = fourPages();
+    const port = fakeCheck(() => ({ state: "checked", checked_at: CHECKED_AT }));
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    const heads = passageHeads(r);
+    expect(heads).toHaveLength(4);
+    expect(port.asked).toHaveLength(1);
+    expect(port.asked[0]).toEqual(heads.slice(0, 3).map((h) => ({ scope: "acme", sourceId: h.source.id, feeder: "connector:acme-notion" })));
+    expect(heads.map((h) => h.freshness)).toEqual([
+      ...heads.slice(0, 3).map(() => ({ state: "checked", edited_at: EDITED, checked_at: CHECKED_AT, reason: null })),
+      { state: "unchecked", edited_at: EDITED, checked_at: null, reason: "beyond-limit" },
+    ]);
+    const lines = r.bundles.filter((b) => b.head.kind === "passage").map((b) => b.line);
+    expect(lines[0]).toMatch(/; checked, edited \d+ days ago$/);
+    expect(lines[3]).toMatch(/; unchecked, edited \d+ days ago$/);
+    expect(r.stages.check).toMatchObject({ state: "ran", reason: null });
+    expect(r.stages.check.duration_ms).toEqual(expect.any(Number));
+    expect(loggedCheck(w, r.search_id)).toMatchObject({ state: "ran", reason: null });
+  });
+
+  it("says a stale page changed since and points to its link, a failed check its code", async () => {
+    const w = fourPages();
+    const answers: Record<string, PassageCheckResult> = { [`notion:${PAGES[0] ?? ""}`]: { state: "stale", checked_at: CHECKED_AT } };
+    const port = fakeCheck((head) => answers[head.sourceId] ?? { state: "failed", reason: "http-502" });
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken Regal 1" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    const bundles = r.bundles.filter((b) => b.head.kind === "passage");
+    const stale = bundles.find((b) => b.head.kind === "passage" && b.head.source.id === `notion:${PAGES[0] ?? ""}`);
+    expect(stale?.head).toMatchObject({ freshness: { state: "stale", edited_at: EDITED, checked_at: CHECKED_AT, reason: null } });
+    expect(stale?.line).toMatch(/^Notion passage from 2026-03-10: Seite 1; changed in Notion since, see the link$/);
+    const failed = bundles.find((b) => b.head.kind === "passage" && b.head.freshness.state === "failed");
+    expect(failed?.head).toMatchObject({ freshness: { state: "failed", checked_at: null, reason: "http-502" } });
+    expect(failed?.line).toMatch(/; check failed \(http-502\), edited \d+ days ago$/);
+    expect(r.stages.check.state).toBe("ran");
+  });
+
+  it("without a link, a stale line names no link", async () => {
+    const w = searchScopes();
+    storePage(w, PAGES[0] ?? "", "Ohne Link", "Haken ohne Link.", null);
+    const port = fakeCheck(() => ({ state: "stale", checked_at: CHECKED_AT }));
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    expect(r.bundles[0]?.line).toMatch(/; changed in Notion since$/);
+  });
+
+  it("a port that does not answer within its time limit leaves every asked head failed: timeout", async () => {
+    const w = fourPages();
+    const port = fakeCheck(() => new Promise<never>(() => undefined), 3, 200);
+    const started = Date.now();
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(passageHeads(r).map((h) => (h.freshness.state === "checked" || h.freshness.state === "stale" ? h.freshness.state : `${h.freshness.state}:${h.freshness.reason}`))).toEqual(["failed:timeout", "failed:timeout", "failed:timeout", "unchecked:beyond-limit"]);
+    expect(r.stages.check).toMatchObject({ state: "failed", reason: "timeout" });
+    expect(loggedCheck(w, r.search_id)).toMatchObject({ state: "failed", reason: "timeout" });
+  });
+
+  it("keeps the heads a port answered by its limit, though it reports the rest as timeout only then", async () => {
+    const w = fourPages();
+    const port: PassageCheck = {
+      limit: 2,
+      timeoutMs: 200,
+      // Like the real check: it settles at the abort and answers a moment later, after its own bookkeeping.
+      check: (heads, signal) =>
+        new Promise((resolve) => {
+          const answer = (): void => {
+            resolve(heads.map((_h, i) => (i === 0 ? { state: "checked", checked_at: CHECKED_AT } : { state: "failed", reason: "timeout" })));
+          };
+          signal.addEventListener("abort", () => setTimeout(answer, 0), { once: true });
+        }),
+    };
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    expect(passageHeads(r).map((h) => (h.freshness.reason === null ? h.freshness.state : `${h.freshness.state}:${h.freshness.reason}`))).toEqual(["checked", "failed:timeout", "unchecked:beyond-limit", "unchecked:beyond-limit"]);
+    expect(r.stages.check).toMatchObject({ state: "ran", reason: null });
+  });
+
+  it("drops a head whose page is redacted while the check waits", async () => {
+    const w = fourPages();
+    const port = fakeCheck((head) => {
+      if (head.sourceId === `notion:${PAGES[0] ?? ""}`) {
+        insert(w.acme, "redaction", { seq: 1, id: "acme-t0001", target: `source/${head.sourceId}`, category: "other", decided_by: "person:1", decided_by_identity: "p@example.org", redacted_at: "2026-03-12T11:00:00Z" });
+      }
+      return { state: "checked", checked_at: CHECKED_AT };
+    });
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    expect(port.asked[0]?.map((h) => h.sourceId)).toContain(`notion:${PAGES[0] ?? ""}`);
+    expect(passageHeads(r).map((h) => h.source.id)).not.toContain(`notion:${PAGES[0] ?? ""}`);
+    expect(passageHeads(r)).toHaveLength(3);
+  });
+
+  it("says a page edited moments before its read is not yet confirmed", async () => {
+    const w = fourPages();
+    const port = fakeCheck(() => ({ state: "unchecked", reason: "settling" }));
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    const [first] = r.bundles.filter((b) => b.head.kind === "passage");
+    expect(first?.head).toMatchObject({ freshness: { state: "unchecked", edited_at: EDITED, checked_at: null, reason: "settling" } });
+    expect(first?.line).toMatch(/; not yet confirmed, edited \d+ days ago$/);
+    expect(r.stages.check).toMatchObject({ state: "ran", reason: null });
+  });
+
+  it("calls a check that only hit its budget budget", async () => {
+    const w = fourPages();
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(fakeCheck(() => ({ state: "failed", reason: "budget" }))) });
+    expect(r.stages.check).toMatchObject({ state: "budget", reason: "budget" });
+  });
+
+  it("is off without a port or with k = 0, and skipped for a search serving a message or without a passage head", async () => {
+    const w = fourPages();
+    const none = await run(w.stores, { scopes: ["acme"], text: "Haken" });
+    expect(passageHeads(none).every((h) => h.freshness.state === "unchecked" && h.freshness.reason === "off")).toBe(true);
+    expect(none.stages.check).toEqual({ state: "off", duration_ms: null, reason: "not available" });
+    expect(loggedCheck(w, none.search_id)).toEqual({ state: "off", duration_ms: null, reason: "not available" });
+    const zero = fakeCheck(() => ({ state: "checked", checked_at: CHECKED_AT }), 0);
+    const off = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(zero) });
+    expect(passageHeads(off).every((h) => h.freshness.state === "unchecked" && h.freshness.reason === "off")).toBe(true);
+    expect(off.stages.check).toEqual({ state: "off", duration_ms: null, reason: "disabled in config" });
+    const port = fakeCheck(() => ({ state: "checked", checked_at: CHECKED_AT }));
+    const proactive = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port), caller: { ...CALLER, channel: "proactive" } });
+    expect(proactive.stages.check).toMatchObject({ state: "skipped", reason: "a search for a message is not checked" });
+    const entries = await run(w.stores, { scopes: ["acme"], text: "Haken", kinds: ["rule"] }, NOW, SETTINGS, undefined, { output: withCheck(port) });
+    expect(entries.stages.check).toMatchObject({ state: "skipped", reason: "no passage head to check" });
+    expect([...zero.asked, ...port.asked]).toEqual([]);
+  });
+
+  it("with the real check and a Notion that answers, a page read after its edit is checked and a page edited since is stale and queued", async () => {
+    const w = searchScopes();
+    const [current, edited] = PAGES;
+    if (current === undefined || edited === undefined) throw new Error("pages");
+    storePage(w, current, "Aktuell", "Haken im Regal oben.");
+    storePage(w, edited, "Geändert", "Haken im Regal unten.");
+    const fake = new FakeNotion();
+    const config: IngestConnectorConfig = { id: "acme-notion", kind: "ingest", system: "notion", scope: "acme", roots: ["workspace"], extract: "off", poll_minutes: 60, token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME", mcp: null };
+    const connector = notionConnector(config, { fetch: fake.fetch, now: fake.now, token: TOKEN }, { sleep: fake.sleep });
+    const ops = w.stores.ops.db;
+    const read = Date.parse("2026-03-12T09:30:00.000Z");
+    for (const uuid of [current, edited]) {
+      saveItem(ops, "connector:acme-notion", { external_id: uuid, scope: "acme", source_id: `notion:${uuid}`, state: "present", content_sha: null, edited_at: "2026-03-12T09:00:00.000Z" }, new Date(read));
+    }
+    fake.edit(edited, "2026-03-12T10:00:00.000Z");
+    const checker = passageCheck({ connectors: new Map([["acme-notion", { config, connector }]]), ops, now: fake.now, log });
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken Regal" }, NOW, SETTINGS, undefined, { output: withCheck({ limit: 3, timeoutMs: 1000, ...checker }) });
+    const state = new Map(passageHeads(r).map((h) => [h.source.id, h.freshness.state]));
+    expect(state.get(`notion:${current}`)).toBe("checked");
+    expect(state.get(`notion:${edited}`)).toBe("stale");
+    expect(pendingOf(ops, "connector:acme-notion", 10)).toEqual([edited]);
+    expect(fake.calls.every((c) => c.url.pathname.startsWith("/v1/pages/"))).toBe(true);
+    expect(r.stages.check.state).toBe("ran");
   });
 });

@@ -53,6 +53,15 @@ export const NotionPage = z.object({
 });
 export type NotionPage = z.infer<typeof NotionPage>;
 
+/** What a check reads of a page: its edit time and whether it went away; properties (titles) are dropped by the parse. */
+const PeekedPage = z.object({
+  object: z.literal("page"),
+  last_edited_time: NotionTime,
+  archived: z.boolean().default(false),
+  in_trash: z.boolean().default(false),
+});
+export type PeekedPage = z.infer<typeof PeekedPage>;
+
 /** What a listing says of an item; anything that is no page is skipped by the caller. */
 export const ListedItem = z.object({ object: z.string(), id: z.string(), last_edited_time: NotionTime.optional() }).loose();
 export type ListedItem = z.infer<typeof ListedItem>;
@@ -96,6 +105,11 @@ export interface NotionClient {
   /** The rows of a data source edited on or after `onOrAfter`, oldest first. */
   queryDataSource(id: string, onOrAfter: string | null): AsyncGenerator<ListedItem>;
   getPage(id: string): Promise<NotionPage | null>;
+  /**
+   * The edit time of a page for a check before quoting: no retry on a 429, and no wait past `signal`
+   * (`NotionError("timeout")`). Null when Notion does not find the page.
+   */
+  peekPage(id: string, signal: AbortSignal): Promise<PeekedPage | null>;
   getDatabase(id: string): Promise<NotionDatabase | null>;
   /** One block, for its parent: a page in a column or a toggle hangs under a block, not under the page. */
   getBlock(id: string): Promise<NotionBlock | null>;
@@ -114,19 +128,64 @@ export interface NotionClientOptions {
 
 type Answer = { status: "ok"; json: unknown } | { status: "not-found" } | { status: "forbidden" };
 
-/** At most three requests in any second, by the injected clock. */
-function rateLimiter(now: () => Date, sleep: (ms: number) => Promise<void>): () => Promise<void> {
+interface RateLimiter {
+  /**
+   * A slot of the window. Without `signal` (poll and reconciliation) it waits, also out a 429 of any
+   * request; with one (a check) it refuses at once while blocked and never waits past the signal.
+   */
+  take(signal?: AbortSignal): Promise<void>;
+  /** After a 429 no request of this client goes out for `ms`, at most 60 s, whoever caused it. */
+  block(ms: number): void;
+}
+
+/** Resolves after `ms`, or fails with `timeout` as soon as `signal` aborts. */
+function sleepUnless(sleep: (ms: number) => Promise<void>, ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = (): void => {
+      reject(new NotionError("timeout"));
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    sleep(ms).then(
+      () => {
+        signal.removeEventListener("abort", abort);
+        resolve();
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", abort);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
+/** At most three requests in any second, by the injected clock; one per token, shared by every caller. */
+function rateLimiter(now: () => Date, sleep: (ms: number) => Promise<void>): RateLimiter {
   const recent: number[] = [];
-  return async function take(): Promise<void> {
-    for (;;) {
-      const t = now().getTime();
-      while (recent.length > 0 && t - (recent[0] ?? t) >= 1000) recent.shift();
-      if (recent.length < MAX_PER_SECOND) {
-        recent.push(t);
-        return;
+  let blockedUntil = 0;
+  return {
+    block(ms) {
+      // Retry-After comes from Notion; past the longest wait a caller gives up anyway, so the token is not held longer.
+      blockedUntil = Math.max(blockedUntil, now().getTime() + Math.min(ms, MAX_RETRY_WAIT_S * 1000));
+    },
+    async take(signal) {
+      for (;;) {
+        if (signal?.aborted === true) throw new NotionError("timeout");
+        const t = now().getTime();
+        if (t < blockedUntil) {
+          // A check gives up at once; a poll waits out the block, which never exceeds the longest wait.
+          if (signal !== undefined) throw new NotionError("rate-limited");
+          await sleep(blockedUntil - t);
+          continue;
+        }
+        while (recent.length > 0 && t - (recent[0] ?? t) >= 1000) recent.shift();
+        if (recent.length < MAX_PER_SECOND) {
+          recent.push(t);
+          return;
+        }
+        const wait = 1000 - (t - (recent[0] ?? t));
+        await (signal === undefined ? sleep(wait) : sleepUnless(sleep, wait, signal));
       }
-      await sleep(1000 - (t - (recent[0] ?? t)));
-    }
+    },
   };
 }
 
@@ -137,9 +196,36 @@ function parsed<T>(schema: z.ZodType<T>, json: unknown): T {
 }
 
 export function notionClient(options: NotionClientOptions): NotionClient {
-  const take = rateLimiter(options.now, options.sleep);
+  const limiter = rateLimiter(options.now, options.sleep);
 
-  async function request(method: "GET" | "POST", path: string, body?: unknown): Promise<Answer> {
+  /** One fetch; a check's abort is a `timeout`, any other failure to reach Notion `unreachable`. */
+  async function send(url: string, init: RequestInit, check: AbortSignal | undefined): Promise<Response> {
+    const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    try {
+      return await options.fetch(url, { ...init, redirect: "error", signal: check === undefined ? timeout : AbortSignal.any([check, timeout]) });
+    } catch (error) {
+      if (check?.aborted === true) throw new NotionError("timeout");
+      if (isTransportError(error)) throw new NotionError("unreachable");
+      throw error;
+    }
+  }
+
+  async function body(response: Response, check: AbortSignal | undefined): Promise<unknown> {
+    let text: string | null;
+    try {
+      text = await readLimited(response);
+    } catch (error) {
+      if (check?.aborted === true) throw new NotionError("timeout");
+      throw error;
+    }
+    if (text === null) throw new NotionError("answer-too-large");
+    const json = parseJson(text);
+    if (json === undefined) throw new NotionError("invalid");
+    return json;
+  }
+
+  /** `check` marks a check before quoting: no retry on a 429, and nothing waits past it. */
+  async function request(method: "GET" | "POST", path: string, payload?: unknown, check?: AbortSignal): Promise<Answer> {
     const token = options.token;
     if (token === undefined || token === "") throw new NotionError("token-missing");
     const headers: Record<string, string> = {
@@ -147,27 +233,15 @@ export function notionClient(options: NotionClientOptions): NotionClient {
       "notion-version": NOTION_VERSION,
       accept: "application/json",
     };
-    if (body !== undefined) headers["content-type"] = "application/json";
+    if (payload !== undefined) headers["content-type"] = "application/json";
     for (let attempt = 0; ; attempt++) {
-      await take();
-      let response: Response;
-      try {
-        response = await options.fetch(`${BASE}${path}`, {
-          method,
-          headers,
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          redirect: "error",
-          signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-      } catch (error) {
-        if (isTransportError(error)) throw new NotionError("unreachable");
-        throw error;
-      }
+      await limiter.take(check);
+      const response = await send(`${BASE}${path}`, { method, headers, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) }, check);
       if (response.status === 429) {
         await response.body?.cancel();
         const waitS = digits(response.headers.get("retry-after")) ?? DEFAULT_RETRY_S;
-        if (attempt >= MAX_RATE_LIMIT_RETRIES || waitS > MAX_RETRY_WAIT_S) throw new NotionError("rate-limited");
-        await options.sleep(waitS * 1000);
+        limiter.block(waitS * 1000);
+        if (check !== undefined || attempt >= MAX_RATE_LIMIT_RETRIES || waitS > MAX_RETRY_WAIT_S) throw new NotionError("rate-limited");
         continue;
       }
       if (response.status === 404) {
@@ -180,17 +254,13 @@ export function notionClient(options: NotionClientOptions): NotionClient {
       }
       if (response.status === 401) throw new NotionError("auth-failed");
       if (!response.ok) throw new NotionError(`http-${String(response.status)}`);
-      const text = await readLimited(response);
-      if (text === null) throw new NotionError("answer-too-large");
-      const json = parseJson(text);
-      if (json === undefined) throw new NotionError("invalid");
-      return { status: "ok", json };
+      return { status: "ok", json: await body(response, check) };
     }
   }
 
   /** A 403 on content means the integration lost its right: a key problem, never "deleted". */
-  async function found<T>(schema: z.ZodType<T>, method: "GET" | "POST", path: string, body?: unknown): Promise<T | null> {
-    const answer = await request(method, path, body);
+  async function found<T>(schema: z.ZodType<T>, method: "GET" | "POST", path: string, payload?: unknown, check?: AbortSignal): Promise<T | null> {
+    const answer = await request(method, path, payload, check);
     if (answer.status === "forbidden") throw new NotionError("auth-failed");
     if (answer.status === "not-found") return null;
     return parsed(schema, answer.json);
@@ -246,6 +316,9 @@ export function notionClient(options: NotionClientOptions): NotionClient {
     },
     getPage(id) {
       return found(NotionPage, "GET", `/v1/pages/${idPath(id)}`);
+    },
+    peekPage(id, signal) {
+      return found(PeekedPage, "GET", `/v1/pages/${idPath(id)}`, undefined, signal);
     },
     getDatabase(id) {
       return found(NotionDatabase, "GET", `/v1/databases/${idPath(id)}`);

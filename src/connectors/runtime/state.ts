@@ -38,6 +38,13 @@ export function itemOf(ops: Db, owner: Owner, externalId: string): Item | undefi
   return ops.prepare("SELECT external_id, scope, source_id, state, content_sha, edited_at, seen_at FROM memory_item WHERE owner = ? AND external_id = ?").get(owner, externalId) as Item | undefined;
 }
 
+/** The item `owner` stored as source `sourceId` of `scope` (index `memory_item_source`). */
+export function itemBySource(ops: Db, owner: Owner, scope: string, sourceId: string): Item | undefined {
+  return ops
+    .prepare("SELECT external_id, scope, source_id, state, content_sha, edited_at, seen_at FROM memory_item WHERE owner = ? AND scope = ? AND source_id = ? ORDER BY external_id LIMIT 1")
+    .get(owner, scope, sourceId) as Item | undefined;
+}
+
 /** The items of `owner` whose external id starts with `prefix`, for a sweep over one folder or root. */
 export function itemsWithPrefix(ops: Db, owner: Owner, prefix: string): Item[] {
   return ops

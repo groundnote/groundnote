@@ -7,7 +7,7 @@ import { isVisible, type Visibility } from "./filter.js";
 import { buildPassageLine, buildWhy } from "./line.js";
 import type { PassageHit } from "./passage-search.js";
 import { VERSION_COLUMNS, type VersionRow } from "./rows.js";
-import type { Bundle, Entry, Group, PassageHead } from "./schemas.js";
+import type { Bundle, Entry, FailedReason, Freshness, Group, PassageHead, UncheckedReason } from "./schemas.js";
 
 /** The head of a passage bundle as stages a to c left it; `rankReranker` null where c did not score it. */
 export interface PassageHeadHit {
@@ -27,6 +27,27 @@ export interface PassageBundleContext {
   others: readonly PassageHit[];
   /** Rule ids that head a bundle of this answer: never repeated in a group. */
   headRules: ReadonlySet<string>;
+  /** What the check before quoting found for this head (D408). */
+  check: PassageCheckState;
+}
+
+/** The check of one passage head without its edit time: not asked and why, or the answer of the check port. */
+export type PassageCheckState =
+  | { state: "unchecked"; reason: UncheckedReason }
+  | { state: "checked"; checked_at: string }
+  | { state: "stale"; checked_at: string }
+  | { state: "failed"; reason: FailedReason };
+
+function freshnessOf(check: PassageCheckState, editedAt: string): Freshness {
+  switch (check.state) {
+    case "unchecked":
+      return { state: "unchecked", edited_at: editedAt, checked_at: null, reason: check.reason };
+    case "failed":
+      return { state: "failed", edited_at: editedAt, checked_at: null, reason: check.reason };
+    case "checked":
+    case "stale":
+      return { state: check.state, edited_at: editedAt, checked_at: check.checked_at, reason: null };
+  }
 }
 
 interface PassageRow {
@@ -75,6 +96,7 @@ export function buildPassageBundle(db: Db, head: PassageHeadHit, ctx: PassageBun
   const page = db.prepare("SELECT link, fetched_at FROM current_source WHERE id = ? AND version = ?").get(hit.sourceId, hit.version) as PageRow | undefined;
   if (row === undefined || page === undefined) return null;
   const path = pathOf(row);
+  const freshness = freshnessOf(ctx.check, row.edited_at);
   const passage: PassageHead = {
     ref: passageRef(hit.sourceId, hit.version, hit.passageNo),
     kind: "passage",
@@ -85,7 +107,7 @@ export function buildPassageBundle(db: Db, head: PassageHeadHit, ctx: PassageBun
     date: row.edited_at,
     link: page.link,
     source: { kind: "notion", id: hit.sourceId, version: hit.version, link: page.link, fetched_at: page.fetched_at },
-    freshness: { state: "unchecked", edited_at: row.edited_at, checked_at: null, reason: "not-checked" },
+    freshness,
     rank: { a: head.rankA, b: head.rankB, rrf: head.rankRrf, reranker: head.rankReranker },
     found_via: hit.foundVia,
     coverage: hit.coverage,
@@ -111,7 +133,7 @@ export function buildPassageBundle(db: Db, head: PassageHeadHit, ctx: PassageBun
   });
   const groups = [group("source", entries.map((e) => ruleEntry(db, ctx.zone, e))), group("passage", more)].filter((g): g is Group => g !== null);
   const line = buildPassageLine(
-    { editedAt: row.edited_at, title: row.title, morePassages: more.length, entries: entries.length, freshness: "unchecked", ageDays: ageDays(row.edited_at, ctx.now, ctx.zone) },
+    { editedAt: row.edited_at, title: row.title, morePassages: more.length, entries: entries.length, freshness, ageDays: ageDays(row.edited_at, ctx.now, ctx.zone), linked: page.link !== null },
     ctx.zone,
   );
   return { head: passage, groups, line };
