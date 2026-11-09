@@ -4,7 +4,8 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { latestVersion, migrate, schemaVersion } from "../../src/db/migrate.js";
 import { scopeMigrations } from "../../src/db/migrations/scope/index.js";
-import { ScopeLockedError, ScopeNotCreatedError, type LockReason } from "../../src/db/scope-store.js";
+import { ScopeLockedError, ScopeNotCreatedError, ScopeStore, type LockReason } from "../../src/db/scope-store.js";
+import { jsonLogger } from "../../src/log.js";
 import {
   closeStores,
   insert,
@@ -152,6 +153,32 @@ describe("ScopeStore.open", () => {
     rmSync(`${first.scopes.path("acme")}-shm`, { force: true });
     writeFileSync(first.scopes.path("acme"), "x".repeat(4096));
     expect(lockOf(stores(dir), "acme")).toBe("quick-check-failed");
+  });
+
+  it("fails an open whose afterMigrate throws without locking the scope, and the next open succeeds (D411)", () => {
+    const s = stores();
+    expect(s.scopes.create("acme")).toBe("created");
+    s.scopes.close();
+    let calls = 0;
+    const scopes = new ScopeStore({
+      dataDir: s.dataDir,
+      scopes: ["acme", "beta"],
+      ops: s.ops,
+      now: () => new Date(),
+      log: jsonLogger(() => undefined),
+      afterMigrate: () => {
+        calls++;
+        if (calls === 1) throw new Error("rehash failed");
+      },
+    });
+    try {
+      expect(() => scopes.open("acme")).toThrow("rehash failed");
+      expect(scopes.lockReason("acme")).toBeUndefined();
+      expect(schemaVersion(scopes.open("acme"))).toBe(latestVersion(scopeMigrations));
+      expect(calls).toBe(2);
+    } finally {
+      scopes.close();
+    }
   });
 
   it("warns about files of scopes that are not configured", () => {

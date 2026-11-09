@@ -297,6 +297,11 @@ function runnersOf(deps: MemoryDeps, notion: ReadonlyMap<string, { config: Inges
 /** Jobs the internal runner claims per memory tick; one tick runs a minute apart and never overlaps. */
 const INTERNAL_JOBS_PER_TICK = 2;
 
+/** What the extractor reads, with the active ruleset; also the scope store's rehash on open needs it (D411). */
+export function extractionSettingsOf(config: Config): ExtractionSettings {
+  return { memory: config.memory, scopes: config.scopes, zone: config.zone, connectors: config.connectors, graph: config.graph, ruleset: RULESET };
+}
+
 export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const { config, scopes, now, log } = deps;
   const open = (scope: string): Db => scopes.open(scope);
@@ -335,7 +340,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const links = linksOf(config);
   const knowledge = new KnowledgeService({ entries, identity, links, scopes: { open }, config, now });
   const handoff = new HandoffService({ scopes: { open }, entries, state, target: handoffTargets(config, { secret: deps.secret, fetch: deps.fetch, now }), now });
-  const extractionSettings: ExtractionSettings = { memory: config.memory, scopes: config.scopes, zone: config.zone, connectors: config.connectors, graph: config.graph, ruleset: RULESET };
+  const extractionSettings = extractionSettingsOf(config);
   const extraction = new ExtractionService({ settings: extractionSettings, scopes: { open }, identity, proposals, entries: packEntries(scopes, config, now), log, now });
   const listener = new ExtractionListener(extractionSettings, now);
   const connectorEnv = connectorEnvOf(config, deps.secret);

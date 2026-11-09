@@ -2,7 +2,7 @@ import type { DelegatedLogin } from "../feeders/graph-delegated.js";
 import { createHash } from "node:crypto";
 import type { Snapshot } from "../backup/snapshot.js";
 import type { Config } from "../config/file.js";
-import type { ExtractionModel } from "../contracts/extraction.js";
+import { rulesetProfileHash, type ExtractionModel } from "../contracts/extraction.js";
 import type { Db } from "../db/connection.js";
 import { openConnection } from "../db/connection.js";
 import type { ScopeStore } from "../db/scope-store.js";
@@ -10,7 +10,7 @@ import { searchSettings } from "../domain/rules.js";
 import { ENTRY_KINDS } from "../config/memory/kinds.js";
 import { KindsEntryReadPort } from "../domain/kinds/read-port.js";
 import { extractionBackfill, extractionStatus } from "../extraction/ops.js";
-import { currentProfileHash, type ExtractionSettings } from "../extraction/profile.js";
+import { profileOf, type ExtractionSettings } from "../extraction/profile.js";
 import { ModelExtractionProbe } from "../extraction/runner.js";
 import { IdentityService } from "../identity/service.js";
 import { KnowledgeService } from "../knowledge/service.js";
@@ -60,12 +60,14 @@ export interface MemoryOpsDeps {
 }
 
 /**
- * D347: the profile a run measures is extractor, prompt, model and ruleset (`profile_hash`) plus the
- * search settings. A change of either is a new fingerprint, and goes live only with a green run of it.
+ * D347: the profile a run measures is extractor, prompt, model and ruleset plus the search settings. A change of
+ * either is a new fingerprint, and goes live only with a green run of it. The ruleset left `profile_hash` (D411),
+ * so the fingerprint takes the formula with it, and stored green runs keep their value.
  */
 export function qualityFingerprint(extraction: ExtractionSettings, config: Config): string | null {
-  const profile = currentProfileHash(extraction);
-  if (profile === null) return null;
+  const measured = profileOf(extraction);
+  if (measured === null) return null;
+  const profile = rulesetProfileHash(measured, extraction.ruleset);
   return createHash("sha256").update(JSON.stringify({ profile, search: searchSettings(config) })).digest("hex");
 }
 

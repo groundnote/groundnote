@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,6 +7,8 @@ import { parseConfig } from "../../../src/config/file.js";
 import { internalModel, probeModel } from "../../../src/memory/models.js";
 import { qualityFingerprint } from "../../../src/memory/ops.js";
 import { RULESET } from "../../../src/decision/policy/ruleset.js";
+import { PROMPT_VERSION } from "../../../src/extraction/profile.js";
+import { searchSettings } from "../../../src/domain/rules.js";
 import { ExtractionStatus } from "../../../src/extraction/ops-schemas.js";
 import { EvalRunAnswer, EvalStatusAnswer } from "../../../src/ops/cli-eval.js";
 import { FeedersStatus, NotionVerification } from "../../../src/ops/schemas.js";
@@ -132,5 +135,14 @@ describe("the model of the internal runner and of the nightly probe (D355)", () 
     const a = config({ runner: "external" });
     const b = parseConfig({ ...validConfig(), search: { ...(validConfig().search as object), min_coverage: 0.9 }, memory: { extraction: { enabled: true, model: "claude-sonnet-5-5" } } });
     expect(qualityFingerprint(settings(a), a)).not.toBe(qualityFingerprint(settings(b), b));
+  });
+
+  it("keeps the value it had before D411 for the same config, and still changes with the ruleset (D347)", () => {
+    const c = parseConfig({ ...validConfig(), memory: { extraction: { enabled: true, model: "claude-sonnet-5-5" } } });
+    const settings = (ruleset: string) => ({ memory: c.memory, scopes: c.scopes, zone: c.zone, connectors: c.connectors, graph: c.graph, ruleset });
+    const sha = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const before = sha({ profile: sha([PROMPT_VERSION, "claude-sonnet-5-5", [...c.memory.extraction.kinds].sort(), RULESET]), search: searchSettings(c) });
+    expect(qualityFingerprint(settings(RULESET), c)).toBe(before);
+    expect(qualityFingerprint(settings("r999"), c)).not.toBe(before);
   });
 });

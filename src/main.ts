@@ -39,7 +39,8 @@ import { SemanticStage } from "./search/semantic/stage-b.js";
 import { loadTransformersEmbedder } from "./search/semantic/transformers-embedder.js";
 import type { VectorIndexOps } from "./ops/app.js";
 import { verifyBackups } from "./backup/verify.js";
-import { memoryRuntime, type MemoryRuntime } from "./memory/runtime.js";
+import { extractionSettingsOf, memoryRuntime, type MemoryRuntime } from "./memory/runtime.js";
+import { rehashOnOpen } from "./extraction/ops.js";
 import { probeModel } from "./memory/models.js";
 import { memoryOps } from "./memory/ops.js";
 import { removeWorkLeftovers, replayIntoLive, retryPendingPurges, type ReplayDeps } from "./redaction/replay.js";
@@ -225,6 +226,7 @@ export async function startService(raw: RawEnv): Promise<Running> {
     afterOpen: (scope, db) => {
       replayIntoLive(replay, scope, db);
     },
+    afterMigrate: rehashOnOpen(extractionSettingsOf(config), log),
   });
   scopes.warnUnknownFiles();
   const semantic = semanticStage(config, env.dataDir, scopes, log, now);
