@@ -229,8 +229,12 @@ function sourceCaption(version: VersionView, source: SourceView): Html {
   return html`There is no stored source.${unverifiedLink(version.sourceLink)}`;
 }
 
-/** A text cut into words and single other characters, each with the whitespace after it; the pieces make up the text. */
-const MARK_PIECES = /[\p{L}\p{M}\p{N}]+\s*|\S\s*|\s+/gu;
+/**
+ * A text cut only at whitespace and punctuation, each piece with the whitespace after it; the pieces make up the
+ * text. The check reads each piece alone and joins them with a space, so a cut inside a word that carries a soft
+ * hyphen, a zero-width space or a symbol (`500€`, `C++`) would split it and the quote no longer match.
+ */
+const MARK_PIECES = /[^\s\p{P}]+\s*|\S\s*|\s+/gu;
 
 interface Range {
   start: number;

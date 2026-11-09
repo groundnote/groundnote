@@ -128,6 +128,23 @@ describe("approval pages", () => {
     expect(page).toContain(`<mark>Ihre Rechnung ist da ${`${x}  `.repeat(4)}Die Rechnung geht bis Freitag</mark> raus.`);
   });
 
+  it.each([
+    ["a soft hyphen", "Die Rech­nung geht bis Freitag an den Einkauf", " raus."],
+    ["a zero-width space after a word", "Die Preisliste geht bis​ Freitag an den Einkauf", "."],
+    ["a euro sign after a number", "Wir zahlen 500€ bis Freitag an den Einkauf", "."],
+    ["a symbol after a letter", "Das Team schreibt den Dienst in C++ bis Ende", " Mai."],
+    ["an apostrophe", "Das geht’s bis Freitag an den Einkauf", ", sagt sie."],
+    ["a mail address", "Die Preisliste geht bis Freitag an einkauf@example.org", " raus."],
+  ])("marks a quote in a mail whose word carries %s", async (_, quote, rest) => {
+    const s = await setup();
+    const source = { kind: "mail", id: "mail:<glued@example.org>", title: "Preise", occurred_at: "2026-03-12T09:00:00Z", sender: null, thread: null, link: null };
+    const stored = storeSource(s.f.stores.scopes.open("acme"), SourceRequest.parse(mailRequest({ source, text: `${quote}${rest}` })), { feeder: "service:0", now: NOW });
+    expect(stored.ok).toBe(true);
+    const id = await s.propose({ source: { kind: "mail", id: "mail:<glued@example.org>", quote, link: null } });
+    const page = await (await s.get(`/approval/rules/${id}`)).text();
+    expect(page).toContain(`<mark>${quote}</mark>${rest}`);
+  });
+
   it("takes the source link and the speaker from the stored source, not from the proposal", async () => {
     const s = await setup();
     const id = await s.propose({
