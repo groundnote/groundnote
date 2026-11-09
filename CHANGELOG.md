@@ -14,9 +14,10 @@ All notable changes to this project are documented here. The format follows
   gains `rejected_code` (`secret-detected` | `intake-refused` | `identity-held` | `over-hard-limit` | `invalid-output`)
   and `rejected_ruleset`; the contract `ExtractionProfile` loses `ruleset_version`, `ExtractionJob` gains both fields.
   The quality fingerprint keeps its value. **Migration:** scope migration 0034 rebuilds `extraction_job`, derives the
-  code of every stored rejection from its issues and leaves its ruleset unknown, so each stored `secret-detected`
-  rejection of the current profile runs once more after the deploy. The first open of each scope file after the deploy rewrites the
-  stored `profile_hash` of the current prompt, model and kinds to the new formula (log line `extraction-profile-rehash`);
+  code of every stored rejection from its issues and leaves its ruleset unknown. The first open of each scope file after
+  the deploy rewrites the stored `profile_hash` of the current prompt, model and kinds to the new formula (log line
+  `extraction-profile-rehash`) and stamps a rewritten rejection with the ruleset its old hash was built from, so a
+  stored `secret-detected` rejection runs again only once the active ruleset differs from that one (with `r13`);
   while extraction is off this waits for an open with a model. Deploy this before any change of `RULESET`.
 
 ### Added
