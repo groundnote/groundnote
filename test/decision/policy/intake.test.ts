@@ -239,7 +239,8 @@ describe("mandatory exceptions in mode A (§5.4)", () => {
     const id = "mail:<nur-anhang-zitat@example.org>";
     const attachment = { filename: "hinweis.pdf", media_type: "application/pdf", size: 100, external: null, text: QUOTE, text_origin: "text-layer" };
     storeSource(s.db, SourceRequest.parse(mailRequest({ text: undefined, attachments: [attachment], source: { ...(mailRequest().source as object), id, thread: id, title: null } })), { feeder: "service:1", now: NOW });
-    expect(run(s, proposal({ source: { kind: "mail", id, quote: QUOTE, link: null } }), A)).toMatchObject({ ok: false, refusal: "quote-not-found" });
+    const refused = run(s, proposal({ source: { kind: "mail", id, quote: QUOTE, link: null } }), A);
+    expect(refused).toMatchObject({ ok: false, refusal: "quote-not-found", diagnosis: { matched: "none" } });
     for (const table of ["rule", "rule_version", "classification"]) expect(count(s.db, table), table).toBe(0);
   });
 
