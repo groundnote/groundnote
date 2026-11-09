@@ -17,12 +17,13 @@ import {
   ResultRequest,
   ResultResponse,
   profileHash,
+  rulesetProfileHash,
   JUDGE_RETRY_WINDOW_HOURS,
   linkRelationEffect,
   quoteSupportEffect,
   RELATION_MIN_CONFIDENCE,
   RelationVerdict,
-  type ExtractionProfile,
+  ExtractionProfile,
 } from "../../../src/contracts/extraction.js";
 import { ExtractedEntry } from "../../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportRequest, SupportWindow } from "../../../src/contracts/ports.js";
@@ -252,7 +253,7 @@ describe("the window of a quote check", () => {
 });
 
 describe("profileHash", () => {
-  const profile: ExtractionProfile = { prompt_version: "1", model: "beispiel-modell-1", kinds: ["rule", "commitment", "question"], ruleset_version: "3" };
+  const profile: ExtractionProfile = { prompt_version: "1", model: "beispiel-modell-1", kinds: ["rule", "commitment", "question"] };
 
   it("is a profile hash", () => {
     expect(ProfileHash.safeParse(profileHash(profile)).success).toBe(true);
@@ -268,13 +269,22 @@ describe("profileHash", () => {
     ["prompt_version", { prompt_version: "2" }],
     ["model", { model: "beispiel-modell-2" }],
     ["kinds", { kinds: ["rule", "commitment"] }],
-    ["ruleset_version", { ruleset_version: "4" }],
   ])("changes with %s", (_part, change) => {
     expect(profileHash({ ...profile, ...change })).not.toBe(profileHash(profile));
   });
 
   it("does not mistake one part for another", () => {
-    expect(profileHash({ ...profile, prompt_version: "1", ruleset_version: "3" })).not.toBe(profileHash({ ...profile, prompt_version: "3", ruleset_version: "1" }));
+    expect(profileHash({ ...profile, prompt_version: "1", model: "2" })).not.toBe(profileHash({ ...profile, prompt_version: "2", model: "1" }));
+  });
+
+  it("holds no ruleset (D411): the profile refuses one, and the hash stays alike for every ruleset", () => {
+    expect(ExtractionProfile.safeParse({ ...profile, ruleset_version: "r12" }).success).toBe(false);
+    expect(rulesetProfileHash(profile, "r12")).not.toBe(rulesetProfileHash(profile, "r13"));
+    expect(profileHash(profile)).not.toBe(rulesetProfileHash(profile, "r12"));
+  });
+
+  it("keeps the formula before D411 as rulesetProfileHash, golden", () => {
+    expect(rulesetProfileHash(profile, "r3")).toBe("83f385f84ba5aa722be66fcf924eae7cd3def530111f8756331cd3b71007ece3");
   });
 });
 

@@ -5,16 +5,17 @@ import { profileHash, type ExtractionProfile } from "../contracts/extraction.js"
 export const PROMPT_VERSION = "p2";
 
 /**
- * What of the config the extractor reads, and the version of the classification ruleset that is part of
- * `profile_hash`. The ruleset lives in `src/decision/policy/**`, which only the proposal surfaces may
- * import (AT2c), so the composition root passes `RULESET` in (D317).
+ * What of the config the extractor reads, and the version of the classification ruleset. The ruleset is no
+ * part of `profile_hash` (D411): it stamps a rejection, selects the secret rejections a new ruleset queues
+ * again and is part of the quality fingerprint. It lives in `src/decision/policy/**`, which only the proposal
+ * surfaces may import (AT2c), so the composition root passes `RULESET` in (D317).
  */
 export type ExtractionSettings = Pick<Config, "memory" | "scopes" | "zone" | "connectors" | "graph"> & { ruleset: string };
 
 export function profileOf(settings: ExtractionSettings): ExtractionProfile | null {
   const extraction = settings.memory.extraction;
   if (!extraction.enabled || extraction.model === undefined) return null;
-  return { prompt_version: PROMPT_VERSION, model: extraction.model, kinds: [...extraction.kinds], ruleset_version: settings.ruleset };
+  return { prompt_version: PROMPT_VERSION, model: extraction.model, kinds: [...extraction.kinds] };
 }
 
 /** The hash new jobs get; null while extraction is off, so no job is created. */

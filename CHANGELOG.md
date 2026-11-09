@@ -6,7 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the ruleset of the classification is no longer part of the extraction profile (D411). A new ruleset
+  creates no extraction job; the first claim of a scope after the start and `extraction backfill` queue again only the
+  jobs of the current profile whose output the secret scan of another or an unknown ruleset rejected. `extraction_job`
+  gains `rejected_code` (`secret-detected` | `intake-refused` | `identity-held` | `over-hard-limit` | `invalid-output`)
+  and `rejected_ruleset`; the contract `ExtractionProfile` loses `ruleset_version`, `ExtractionJob` gains both fields.
+  The quality fingerprint keeps its value. **Migration:** scope migration 0034 rebuilds `extraction_job`, derives the
+  code of every stored rejection from its issues and leaves its ruleset unknown, so each stored `secret-detected`
+  rejection of the current profile runs once more after the deploy. The first open of each scope file after the deploy rewrites the
+  stored `profile_hash` of the current prompt, model and kinds to the new formula (log line `extraction-profile-rehash`);
+  while extraction is off this waits for an open with a model. Deploy this before any change of `RULESET`.
+
 ### Added
+
+- A new own source version retires the open extraction proposals nobody confirmed from an older version (D410): a quote
+  extracted again takes over the old proposal's key and names it as successor; when the newest version's job ends `done`
+  or `empty`, what it did not extract again is replaced without successor and cannot be decided (`409
+  source-version-replaced`); such a proposal gives up its key, so the same quote from a later version is proposed anew,
+  and an expired proposal is retired the same way and never replaced twice. A job of an outdated version ends
+  `skipped(version-replaced)`. The rule page and
+  `GET /v1/provenance/:id` show `replaced {cause, by, source_version, at}`. **Migration:** scope migration 0033 rebuilds
+  `proposal_replaced` with `cause` (`expired` | `source-version`), a nullable `by_rule_id` and `source_version`; every
+  existing row becomes `expired`. The export format is now `groundnote-export/3`; a `/2` export has no `cause`, and every
+  `proposal_replaced` row in it reads as `expired`.
 
 - Notion pages become searchable passages (D403): scope migration 0032 adds `passage`, `lex_passage_*` and
   `vec_passage`, derived from the current version of every Notion source, cut per heading section near 900
@@ -21,6 +45,11 @@ All notable changes to this project are documented here. The format follows
   1000), with the connector's own token and rate budget; only `GET /v1/pages/<id>` leaves, no query or passage text.
   A page changed or gone since is queued for the connector's runner, as a signed webhook would queue it. The answer
   reports `stages.check`, also in `search_log`.
+- The runner logs `extraction-output-retry` before the attempt with the remedy: job, attempt and the refused issues
+  counted per code. Only known forms pass: `<path>: <code>` with an optional fixed reason in parentheses, a bare code,
+  `entries: refused by intake (<code>)`; the window number and everything after a comma go, indexes become `[]`, any
+  other issue counts as `unrecognized`, at most 30 codes of 200 characters. Before, the cause of a retry was lost once
+  it succeeded, since the server drops the remedy.
 
 - `approval.proposal_ttl_days` (default 14, `null`: never): proposals nobody touched for that many days expire from
   every queue; nothing is adopted and no decision is written. Commitments with a due date, contradictions, waiting
@@ -43,6 +72,18 @@ All notable changes to this project are documented here. The format follows
   strong, without a value `access` as before (D409). Fixed in the same ruleset: a glued arrow operator (`->`) starts
   only at the first dash of a run, so a long dash run inside a credential token scans in linear time (200 000
   characters: from several tens of seconds to a few milliseconds). Stored r12 classifications stay valid.
+  Since D411 the ruleset is not part of `profile_hash`: switching to r13 creates no new extraction job and only
+  requeues the jobs rejected as `secret-detected` under r12.
+- Extraction books cache tokens at cache rates: `usage` of `POST /v1/extraction/jobs/:id/result` takes the optional
+  `cache_read_input_tokens` and `cache_creation_input_tokens`, both part of `input_tokens` (a split above it answers
+  400). Both runners report them; the list cost books reads and 5-minute writes at the new rates of
+  `src/config/memory/prices.ts` (Opus 5.5 0.20/5, Sonnet 5.5 0.20/2.50, Fable 5.1 0.25/12.50 USD per million tokens),
+  so a subscription's cache reads no longer count at the full input price against `extraction_usd_month`.
+  `memory.extraction.price` takes `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok`; left out, the model's list
+  rates apply; a model without them books reads at the input price and writes at twice it, never below list cost.
+  The internal runner caches the system prompt (`cache_control: ephemeral`);
+  the prompt bytes and `PROMPT_VERSION` stay the same. **Update the server before an external runner**: a server
+  without the fields refuses a result that carries them.
 - `memory.extraction.max_tokens_per_job` defaults to 400 000 (was 100 000, which ended 13 of 22 meeting jobs in
   practice test 3). A job at the limit ends as `failed(token-limit:<limit>)`; `extraction status` names the limit in
   force, and `doctor` warns on the new line `extraction-token-limit` while jobs of the current profile ended at a

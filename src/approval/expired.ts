@@ -36,6 +36,8 @@ export interface ExpiredProposal {
   ttlDays: number;
   /** The proposal of the same quote that replaced this one (`proposal_replaced`); decided there, not restorable. */
   replacedBy: string | null;
+  /** Why it was replaced (D410): a newer source version may retire it without a successor. */
+  replacedCause: "expired" | "source-version" | null;
 }
 
 /** The expired proposals of a scope, newest expiry first; commitments (none with a due date expires) apart. */
@@ -43,7 +45,7 @@ export function expiredProposals(db: Db): { commitments: ExpiredProposal[]; othe
   const rows = db
     .prepare(
       `SELECT c.rule_id AS id, c.version, c.kind, c.statement, c.source_id AS sourceId, x.expired_at AS expiredAt, x.ttl_days AS ttlDays,
-              p.by_rule_id AS replacedBy
+              p.by_rule_id AS replacedBy, p.cause AS replacedCause
          FROM rule r JOIN expired_proposal x ON x.rule_id = r.id JOIN current_version c ON c.rule_id = x.rule_id AND c.version = x.version
          LEFT JOIN proposal_replaced p ON p.rule_id = x.rule_id
         WHERE ${RULE_NOT_REDACTED} ORDER BY x.expired_at DESC, r.seq`,
@@ -55,7 +57,7 @@ export function expiredProposals(db: Db): { commitments: ExpiredProposal[]; othe
 function item(p: ExpiredProposal, viewer: Viewer): Html {
   return html`<li><a href="${ruleHref(p.id)}">${p.id}</a> ${p.statement}
 <p class="meta">Expired ${when(p.expiredAt, viewer.zone)} after ${String(p.ttlDays)} days untouched</p>
-${p.replacedBy === null ? restoreForm(p, viewer) : html`<p>Proposed again as <a href="${ruleHref(p.replacedBy)}">${p.replacedBy}</a>; decide that one.</p>`}</li>`;
+${p.replacedBy !== null ? html`<p>Proposed again as <a href="${ruleHref(p.replacedBy)}">${p.replacedBy}</a>; decide that one.</p>` : p.replacedCause === null ? restoreForm(p, viewer) : html`<p>A newer version of its source no longer says it; nothing is left to decide.</p>`}</li>`;
 }
 
 function restoreForm(p: ExpiredProposal, viewer: Viewer): Html {
@@ -110,6 +112,7 @@ export function registerExpiredPages(app: App, deps: RouteDeps): void {
     if (!result.ok && result.code === "proposed-again") {
       throw new ApiError(409, "proposed-again", { current: ruleRef(result.current.id, result.current.version), message: `The quote of ${id} was proposed again as ${result.current.id}; decide that one.` });
     }
+    if (!result.ok && result.code === "source-version-replaced") throw new ApiError(409, "source-version-replaced", { current: ruleRef(id, version) });
     if (!result.ok) throw new ApiError(409, "not-expired", { current: ruleRef(id, version) });
     deps.scopes.recordWrite(scope);
     if (form) return c.redirect(`${expiredHref(scope)}&done=restore`, 303);

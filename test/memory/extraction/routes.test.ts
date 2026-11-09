@@ -98,4 +98,18 @@ describe("POST /v1/extraction/jobs/claim and /:id/result", () => {
       { operation: "deliver_extraction", outcome: 200 },
     ]);
   });
+
+  it.each([
+    ["without the cache split", 200, USAGE],
+    ["with the cache split", 200, { ...USAGE, cache_read_input_tokens: 600, cache_creation_input_tokens: 400 }],
+    ["with more cached input than input", 400, { ...USAGE, cache_read_input_tokens: 600, cache_creation_input_tokens: 401 }],
+  ])("answers a result %s with %i", async (_name, status, usage) => {
+    const w = setup();
+    const a = app(w, caller(["extract"]));
+    const claimed = (await (await post(a, "/v1/extraction/jobs/claim", { runner: "mini", scopes: ["acme"] })).json()) as { jobs: { job: string; lease: string }[] };
+    const job = claimed.jobs[0];
+    if (job === undefined) throw new Error("no job claimed");
+    const res = await post(a, `/v1/extraction/jobs/${job.job}/result`, { lease: job.lease, windows: [{ index: 1, output: result() }], usage });
+    expect(res.status).toBe(status);
+  });
 });

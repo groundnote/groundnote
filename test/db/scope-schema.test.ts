@@ -432,7 +432,7 @@ describe("migration 0030: expiry of untouched proposals (D393)", () => {
     insert(db, "rule", ruleRow(3));
     insert(db, "rule_version", version({ rule_id: "acme-0003", status: "proposed" }));
     const replace = (ruleId = "acme-0002", by = "acme-0003") =>
-      db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, replaced_at) VALUES (?, 1, ?, '2026-11-22T00:00:00.000Z')").run(ruleId, by);
+      db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, replaced_at) VALUES (?, 1, ?, 'expired', '2026-11-22T00:00:00.000Z')").run(ruleId, by);
     expect(() => replace()).toThrow(/proposal-not-expired/);
     const { lastInsertRowid } = expiry(db);
     expect(() => replace("acme-0002", "acme-0002")).toThrow(/CHECK/);

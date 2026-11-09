@@ -1,10 +1,20 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { DELIVER_FAILED, RESULT_DEADLINE_HOURS, RETRY_DELAYS_S, type ExtractionOutcome, type JobState } from "../contracts/extraction.js";
+import {
+  DELIVER_FAILED,
+  RESULT_DEADLINE_HOURS,
+  RETRY_DELAYS_S,
+  profileHash,
+  rulesetProfileHash,
+  RulesetVersion,
+  type ExtractionOutcome,
+  type JobState,
+  type RejectCode,
+} from "../contracts/extraction.js";
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
 import { ExtractionListener } from "./listener.js";
 import { LEASE_EXPIRED } from "./ops-schemas.js";
-import { currentProfileHash, type ExtractionSettings } from "./profile.js";
+import { currentProfileHash, profileOf, type ExtractionSettings } from "./profile.js";
 
 /** The rows of `extraction_job` and what changes them; every write names the state it expects. */
 
@@ -53,18 +63,35 @@ export function errorClass(error: unknown): string {
 const iso = (d: Date): string => d.toISOString();
 const plusSeconds = (d: Date, s: number): Date => new Date(d.getTime() + s * 1000);
 
+/** Why a job ended `rejected_output` and under which ruleset (D411). */
+export interface Rejection {
+  code: RejectCode;
+  ruleset: string;
+}
+
 /**
  * The one result of the version; the lease and the claim go with it. With `mark` only the delivery
  * holding that mark can end the job, so a sweep or a second delivery in between changes nothing.
+ * A `rejected_output` carries its `rejection`, any other result none.
  */
-export function finish(db: Db, id: string, outcome: ExtractionOutcome, now: Date, overVolume = false, mark: string | null = null): boolean {
+export function finish(
+  db: Db,
+  id: string,
+  outcome: ExtractionOutcome,
+  now: Date,
+  overVolume = false,
+  mark: string | null = null,
+  rejection: Rejection | null = null,
+): boolean {
+  if ((outcome.state === "rejected_output") !== (rejection !== null)) throw new TypeError("a rejection goes with rejected_output and only with it");
   return db.transaction(() => {
     const changed = db
       .prepare(
         `UPDATE extraction_job SET state = ?, outcome = ?, lease_sha256 = NULL, lease_until = NULL, next_attempt_at = NULL, remedy = NULL,
-           over_volume = max(over_volume, ?), updated_at = ? WHERE id = ? AND (? IS NULL OR (state = 'claimed' AND lease_sha256 = ?))`,
+           over_volume = max(over_volume, ?), rejected_code = ?, rejected_ruleset = ?, updated_at = ?
+         WHERE id = ? AND (? IS NULL OR (state = 'claimed' AND lease_sha256 = ?))`,
       )
-      .run(outcome.state, JSON.stringify(outcome), overVolume ? 1 : 0, iso(now), id, mark, mark).changes;
+      .run(outcome.state, JSON.stringify(outcome), overVolume ? 1 : 0, rejection?.code ?? null, rejection?.ruleset ?? null, iso(now), id, mark, mark).changes;
     if (changed === 1) db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(id);
     return changed === 1;
   })();
@@ -188,7 +215,6 @@ export function holdForRetry(db: Db, id: string, mark: string, token: string, re
   return until;
 }
 
-/** Jobs for every stored version that has none under the current profile, after a profile change (§2). */
 /**
  * Whether a version may go to a model under the connector switch as it stands now (D407): every source
  * but a Notion page; a Notion page only when the ingest connector of this scope that fed it has
@@ -211,8 +237,10 @@ export interface Requeue {
 }
 
 /**
- * `requeue` also queues again failed jobs whose cause lies outside the version; only the operator's
- * `extraction backfill` sets it, so a restart never reruns a cause nobody fixed.
+ * Jobs for every stored version that has none under the current profile, after a profile change (§2), and the
+ * jobs of the current profile a secret scan of another ruleset rejected (D411). `requeue` also queues again
+ * failed jobs whose cause lies outside the version; only the operator's `extraction backfill` sets it, so a
+ * restart never reruns a cause nobody fixed.
  */
 export function backfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: Requeue = {}): number {
   const hash = currentProfileHash(settings);
@@ -233,8 +261,88 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
              OR (? AND json_extract(outcome, '$.error') = '${LEASE_EXPIRED}'))`,
       )
       .run(iso(now), hash, requeue.faults === true ? 1 : 0, requeue.expired === true ? 1 : 0).changes;
+    const secret = requeueSecretRejected(db, hash, settings.ruleset, now);
     for (const v of versions) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) });
-    return revived + (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n - before;
+    return revived + secret + (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n - before;
+  })();
+}
+
+/**
+ * Queues again the jobs of `hash` that the secret scan of another or an unknown ruleset rejected (D411): the cause,
+ * the ruleset, has changed by definition, unlike a fault of the service. A rerun stamps the active ruleset, so the
+ * next call finds nothing. The entries of the first run go, since a shorter rerun would leave rows beside its own;
+ * the usage stays, it was spent.
+ */
+export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now: Date): number {
+  return db.transaction(() => {
+    const ids = db
+      .prepare(
+        `SELECT id FROM extraction_job WHERE profile_hash = ? AND state = 'rejected_output' AND rejected_code = 'secret-detected'
+           AND rejected_ruleset IS NOT ?`,
+      )
+      .pluck()
+      .all(hash, ruleset) as string[];
+    const entries = db.prepare("DELETE FROM extraction_entry WHERE job_id = ?");
+    const queue = db.prepare(
+      `UPDATE extraction_job SET state = 'queued', outcome = NULL, remedy = NULL, attempts = 0, invalid_attempts = 0, rejected_code = NULL,
+         rejected_ruleset = NULL, updated_at = ? WHERE id = ?`,
+    );
+    for (const id of ids) {
+      entries.run(id);
+      queue.run(iso(now), id);
+    }
+    return ids.length;
+  })();
+}
+
+/** What the rehash rewrote: jobs and the rulesets they were stored under. */
+export interface Rehash {
+  jobs: number;
+  rulesets: string[];
+}
+
+/**
+ * Rewrites the stored `profile_hash` of the current prompt, model and kinds from the formula with the ruleset to
+ * the one without (D411), once per scope file while the marker of migration 0034 stands; the scope store calls it
+ * right after the migrations of an open (`rehashOnOpen`). Per version only the row
+ * of the newest ruleset `r1` up to the active one is rewritten, and only when the version has no row of the new
+ * hash: the unique key holds one row per hash. A rewritten rejection learns its ruleset. Other rows keep their
+ * hash and stay inert like any replaced profile. Null while extraction has no profile: the marker stays.
+ */
+export function rehashProfiles(db: Db, settings: ExtractionSettings): Rehash | null {
+  const marked = db.prepare("SELECT 1 FROM extraction_rehash").get() !== undefined;
+  const profile = profileOf(settings);
+  if (!marked || profile === null) return null;
+  // A malformed ruleset must not remove the marker with nothing rewritten.
+  const current = Number(RulesetVersion.parse(settings.ruleset).slice(1));
+  const rulesets = new Map<string, string>();
+  for (let r = 1; r <= current; r++) rulesets.set(rulesetProfileHash(profile, `r${String(r)}`), `r${String(r)}`);
+  const hash = profileHash(profile);
+  return db.transaction(() => {
+    const rows = db
+      .prepare(`SELECT id, source_id, source_version, profile_hash, state FROM extraction_job WHERE profile_hash IN (SELECT value FROM json_each(?))`)
+      .all(JSON.stringify([...rulesets.keys()])) as Pick<JobRow, "id" | "source_id" | "source_version" | "profile_hash" | "state">[];
+    const newest = new Map<string, { row: (typeof rows)[number]; r: number }>();
+    for (const row of rows) {
+      const r = Number((rulesets.get(row.profile_hash) ?? "r0").slice(1));
+      const key = JSON.stringify([row.source_id, row.source_version]);
+      const held = newest.get(key);
+      if (held === undefined || held.r < r) newest.set(key, { row, r });
+    }
+    const taken = db.prepare("SELECT 1 FROM extraction_job WHERE source_id = ? AND source_version = ? AND profile_hash = ?");
+    const rewrite = db.prepare(
+      "UPDATE extraction_job SET profile_hash = ?, rejected_ruleset = CASE WHEN state = 'rejected_output' THEN ? ELSE rejected_ruleset END WHERE id = ?",
+    );
+    const used = new Set<string>();
+    let jobs = 0;
+    for (const { row, r } of newest.values()) {
+      if (taken.get(row.source_id, row.source_version, hash) !== undefined) continue;
+      rewrite.run(hash, `r${String(r)}`, row.id);
+      used.add(`r${String(r)}`);
+      jobs++;
+    }
+    db.prepare("DELETE FROM extraction_rehash").run();
+    return { jobs, rulesets: [...used].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))) };
   })();
 }
 
