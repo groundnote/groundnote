@@ -840,12 +840,27 @@ export function attachmentHolding(attachments: readonly AttachmentWording[], quo
   return null;
 }
 
-/** A mail quote stands in the stored forms of its text or, on what is left of the same budget, in an attachment (D414). */
-function mailQuoteFound(db: Db, sourceId: string, version: number, quote: string): boolean {
-  const budget: WorkBudget = { left: MAX_PROBE_CHARS };
-  if (quoteSearch(db, sourceId, version)(quote, budget)) return true;
-  const attachments = readSourceVersion(db, sourceId, version)?.attachments ?? [];
-  return attachmentHolding(attachments, quote, budget) !== null;
+/**
+ * Where a quote stands in one stored version as `checkQuote` judges it: in the stored forms of its text or, for a mail
+ * and on what is left of the same budget, in an attachment with wording (D414). Text forms and attachments are each
+ * read at most once, however many quotes ask.
+ */
+function quoteOrigin(db: Db, sourceId: string, version: number, kind: string): (quote: string) => "text" | "attachment" | null {
+  const inText = quoteSearch(db, sourceId, version);
+  let attachments: readonly AttachmentWording[] | undefined;
+  return (quote) => {
+    const budget: WorkBudget = { left: MAX_PROBE_CHARS };
+    if (inText(quote, budget)) return "text";
+    if (kind !== "mail") return null;
+    attachments ??= readSourceVersion(db, sourceId, version)?.attachments ?? [];
+    return attachmentHolding(attachments, quote, budget) === null ? null : "attachment";
+  };
+}
+
+/** The search of `checkQuote` for a mail or a chat day, also where a refresh or a state's cause asks it of a stored version (D414). */
+export function sourceQuoteSearch(db: Db, sourceId: string, version: number, kind: string): (quote: string) => boolean {
+  const origin = quoteOrigin(db, sourceId, version, kind);
+  return (quote) => origin(quote) !== null;
 }
 
 /**
@@ -915,9 +930,7 @@ export function checkQuote(db: Db, source: QuoteSource): QuoteCheck {
   ensureReadings(db, source.id);
   const found = source.kind === "jamie"
     ? quoteInWindow(source.quote, jamieWindows(windowSegments(db, source.id, source.timestamp_s) ?? [])(source.timestamp_s))
-    : source.kind === "mail"
-      ? mailQuoteFound(db, source.id, current.version, source.quote)
-      : quoteSearch(db, source.id, current.version)(source.quote);
+    : sourceQuoteSearch(db, source.id, current.version, source.kind)(source.quote);
   return found ? "found" : "not-found";
 }
 
