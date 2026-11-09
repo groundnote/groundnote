@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { ExtractionResult, HANDLE_MESSAGES } from "../../../src/contracts/extraction.js";
 import { checkWindow, dedupeAcrossWindows, parseOutput, quoteStartsIn, SCHEMA_REASONS, schemaIssue, unframedQuote, type WindowFrame } from "../../../src/extraction/check.js";
 import { normalizeQuote } from "../../../src/domain/quote-check.js";
@@ -163,6 +164,8 @@ function refinements(schema: Node, seen = new Set<Node>()): (string | null)[] {
   if (seen.has(schema)) return [];
   seen.add(schema);
   const { checks = [], ...rest } = schema._zod.def;
+  // A lazy schema holds only a getter; its schema is what the getter returns.
+  if (rest.type === "lazy" && typeof rest.getter === "function") rest.getter = (rest.getter as () => unknown)();
   const own = checks
     .filter((check) => check._zod.def.check === "custom")
     .map((check) => {
@@ -197,6 +200,11 @@ const FAILING: Readonly<Record<string, string>> = {
 };
 
 describe("SCHEMA_REASONS", () => {
+  it("finds a refinement behind z.lazy, whose schema only its getter returns", () => {
+    const lazy = z.object({ entry: z.lazy(() => z.string().refine((value) => value !== "", "hidden behind lazy")) });
+    expect(refinements(lazy as unknown as Node)).toEqual(["hidden behind lazy"]);
+  });
+
   it("holds the message of every refinement ExtractionResult runs, so a new one without an entry fails here", () => {
     const found = refinements(ExtractionResult as unknown as Node);
     const messages = found.filter((message): message is string => message !== null);
