@@ -72,6 +72,7 @@ export function kindsPort(options: PortOptions): KindsProposalPort {
     context: (proposal: EntryProposal) =>
       intakeContext(proposal.origin.by === "agent" ? proposal.origin.grant : "service:extraction", proposal.origin.by === "extraction" || proposal.origin.can_read, approval),
     settleContext: () => ({ ...intakeContext("service:policy", true, approval), channel: "mcp", ...(options.settleNow === undefined ? {} : { now: options.settleNow() }) }),
+    extractionGrant: "service:extraction",
     judge: options.judge,
     supportOn: () => options.supportOn ?? true,
     ...(options.gate === undefined ? {} : { gate: options.gate }),

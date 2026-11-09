@@ -60,6 +60,7 @@ function subject(judge: QuoteSupportPort): ProposalSubject {
     },
     settle: (ref, hours) => port.settle(ref, hours),
     isWaiting: (ref) => port.isWaiting(ref),
+    retireOutdated: (scope, source, version, job) => port.retireOutdated(scope, source, version, job),
   };
 }
 

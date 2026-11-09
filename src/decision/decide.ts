@@ -55,6 +55,7 @@ export type DecisionErrorCode =
   | "version-outdated"
   | "already-decided"
   | "proposed-again"
+  | "source-version-replaced"
   | "redacted"
   | "predecessor-not-confirmed"
   | "reference-unknown";
@@ -327,11 +328,14 @@ export function decide(db: Db, ruleId: string, request: DecisionRequest, context
   })();
 }
 
-/** The proposal that took the key of this expired one over (D393); the decision goes to that one. */
-function replacedBy(db: Db, ruleId: string): { id: string; version: number } | undefined {
+/**
+ * The replacement of this proposal (D393, D410): the successor that took its key over, where the decision goes, or
+ * none when a newer source version no longer said it; then there is nothing left to decide.
+ */
+function replacedBy(db: Db, ruleId: string): { id: string | null; version: number | null } | undefined {
   return db
-    .prepare("SELECT x.by_rule_id AS id, c.version FROM proposal_replaced x JOIN current_version c ON c.rule_id = x.by_rule_id WHERE x.rule_id = ?")
-    .get(ruleId) as { id: string; version: number } | undefined;
+    .prepare("SELECT x.by_rule_id AS id, c.version FROM proposal_replaced x LEFT JOIN current_version c ON c.rule_id = x.by_rule_id WHERE x.rule_id = ?")
+    .get(ruleId) as { id: string | null; version: number | null } | undefined;
 }
 
 function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: DecideContext): DecideResult {
@@ -342,7 +346,10 @@ function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: D
     if (row.status === "rejected" || row.status === "superseded") return conflict("already-decided", row);
     if (request.version !== row.version) return conflict("version-outdated", row);
     const successor = replacedBy(db, ruleId);
-    if (successor !== undefined) return { ok: false, error: { status: 409, code: "proposed-again", current: ruleRef(successor.id, successor.version) } };
+    if (successor !== undefined) {
+      if (successor.id === null || successor.version === null) return { ok: false, error: { status: 409, code: "source-version-replaced" } };
+      return { ok: false, error: { status: 409, code: "proposed-again", current: ruleRef(successor.id, successor.version) } };
+    }
     switch (request.decision) {
       case "confirm":
         if (row.status === "confirmed") return conflict("already-decided", row);

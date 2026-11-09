@@ -62,7 +62,7 @@ export interface Restorer {
   identity: string;
 }
 
-export type RestoreResult = { ok: true } | { ok: false; code: "not-expired" } | { ok: false; code: "proposed-again"; current: { id: string; version: number } };
+export type RestoreResult = { ok: true } | { ok: false; code: "not-expired" } | { ok: false; code: "source-version-replaced" } | { ok: false; code: "proposed-again"; current: { id: string; version: number } };
 
 /** The rule a new proposal of the same quote, source and kind filed after the expiry, which took the key over. */
 function proposedAgain(db: Db, ruleId: string, version: number): { id: string; version: number } | null {
@@ -81,6 +81,8 @@ export function restoreProposal(db: Db, ruleId: string, version: number, by: Res
     | number
     | undefined;
   if (expiry === undefined) return { ok: false, code: "not-expired" };
+  // A newer source version retired it without a successor (D410): nothing would be left to decide in the queue.
+  if (db.prepare("SELECT 1 FROM proposal_replaced WHERE rule_id = ? AND by_rule_id IS NULL").get(ruleId) !== undefined) return { ok: false, code: "source-version-replaced" };
   // Two open proposals of one quote would answer each other as duplicates and pass the source limit twice.
   const again = proposedAgain(db, ruleId, version);
   if (again !== null) return { ok: false, code: "proposed-again", current: again };

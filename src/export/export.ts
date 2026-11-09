@@ -25,7 +25,7 @@ export const EXPORTED_TABLES: readonly string[] = [
  */
 export const NOT_EXPORTED_TABLES: readonly string[] = ["search_log", "feedback", "entity_closure", "structure_release", "lex_meta", "lex_doc", "vec_rule", "passage", "lex_passage_meta", "lex_passage_doc", "vec_passage", "source_reading", "schema_applied", "proposal_wait", "proposal_key", "identity_ensure", "relation_hold", "knowledge_page", "knowledge_page_ref", "outbound_log", "extraction_job", "extraction_claim", "extraction_usage", "extraction_entry"];
 
-export const EXPORT_FORMAT = "groundnote-export/2";
+export const EXPORT_FORMAT = "groundnote-export/3";
 
 export interface ExportFile {
   name: string;

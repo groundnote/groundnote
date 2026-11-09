@@ -80,7 +80,7 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   entity_merge_dismissal: ["id", "members", "decided_by", "decided_by_identity", "decided_at"],
   proposal_expiry: ["rule_id", "expired_at"],
   proposal_restore: ["restored_by", "restored_by_identity", "restored_at"],
-  proposal_replaced: ["rule_id", "by_rule_id", "replaced_at"],
+  proposal_replaced: ["rule_id", "by_rule_id", "cause", "replaced_at"],
   knowledge_page: ["entity", "input_hash", "built_at", "body"],
   knowledge_page_ref: ["entity", "rule"],
   outbound_log: ["key", "connector", "system", "entry", "state", "external_ref", "updated_at"],

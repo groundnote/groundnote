@@ -270,7 +270,7 @@ describe("expiry of untouched proposals (D393)", () => {
     const row = s.db.prepare("SELECT source_id, quote, kind FROM rule_version WHERE rule_id = ?").get(old.id) as { source_id: string; quote: string; kind: string };
     // What the port writes when the new filing takes the key over (test/decision/policy/replaced.test.ts).
     s.db.prepare("INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?)").run(row.source_id, quoteKey(row.quote), row.kind, fresh.id);
-    s.db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, replaced_at) VALUES (?, 1, ?, ?)").run(old.id, fresh.id, NOW.toISOString());
+    s.db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, replaced_at) VALUES (?, 1, ?, 'expired', ?)").run(old.id, fresh.id, NOW.toISOString());
     const page = await s.page("/approval/expired?scope=acme");
     expect(page).toContain(`Proposed again as <a href="/approval/rules/${fresh.id}">${fresh.id}</a>`);
     expect(page).not.toContain(`value="${old.id}@1"`);
@@ -283,6 +283,40 @@ describe("expiry of untouched proposals (D393)", () => {
     expect((await s.restore(`${old.id}@1`)).status).toBe(409);
     expect(s.expired(old.id)).toBe(true);
     expect(s.db.prepare("SELECT count(*) FROM decision WHERE rule_id = ?").pluck().get(old.id)).toBe(0);
+  });
+
+  it("a proposal a newer source version retired without successor answers 409 source-version-replaced and shows why (D410)", async () => {
+    const s = await setup();
+    const old = await s.propose(PALLETS);
+    // The surface files from a manual source, which has no source check; the row stands in for the extractor's (D410).
+    s.db.prepare("INSERT INTO rule_source_check (rule_id, rule_version, source_id, source_version, outcome, at) SELECT rule_id, 1, source_id, 1, 'proposed', ? FROM current_version WHERE rule_id = ?").run(NOW.toISOString(), old.id);
+    const newer = 2;
+    s.db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, source_version, replaced_at) VALUES (?, 1, NULL, 'source-version', ?, ?)").run(old.id, newer, NOW.toISOString());
+    for (const decision of [{ decision: "confirm", version: 1 }, { decision: "reject", version: 1, reason: "veraltet" }]) {
+      const response = await s.decide(old.id, decision);
+      expect(response.status, decision.decision).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "source-version-replaced" });
+    }
+    const page = await s.page(`/approval/rules/${old.id}`);
+    expect(page).toContain(`Version ${String(newer)} of its source replaced the version it was proposed from.`);
+    expect(page).toContain("there is nothing left to decide");
+    expect(s.db.prepare("SELECT count(*) FROM decision WHERE rule_id = ?").pluck().get(old.id)).toBe(0);
+  });
+
+  it("an expired proposal a newer source version then retired shows no expiry notice and answers a restore with 409 source-version-replaced (D410)", async () => {
+    const s = await setup();
+    const old = await s.propose(PALLETS);
+    expireProposals(s.db, APPROVAL, s.after(old.id, 14));
+    s.db.prepare("INSERT INTO rule_source_check (rule_id, rule_version, source_id, source_version, outcome, at) SELECT rule_id, 1, source_id, 1, 'proposed', ? FROM current_version WHERE rule_id = ?").run(NOW.toISOString(), old.id);
+    s.db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, source_version, replaced_at) VALUES (?, 1, NULL, 'source-version', 2, ?)").run(old.id, NOW.toISOString());
+    const page = await s.page(`/approval/rules/${old.id}`);
+    expect(page).toContain("Version 2 of its source replaced the version it was proposed from.");
+    // An expiry notice would offer the restore that nothing is left for.
+    expect(page).not.toContain("Nobody decided it in time");
+    const response = await s.restore(`${old.id}@1`);
+    expect(response.status).toBe(409);
+    expect(await response.text()).toContain("source-version-replaced");
+    expect(s.db.prepare("SELECT count(*) FROM proposal_restore").pluck().get()).toBe(0);
   });
 
   it("never expires a commitment with a due date, a waiting proposal or a redacted one", async () => {
