@@ -64,10 +64,18 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
   it spent would count against the next run too. Raising the limit helps versions stored afterwards, and the
   `doctor` line turns ok once the limit in force is above every limit a job of the profile ran into.
 - The list prices in `src/config/memory/prices.ts` are those of 2026-10-06 and do not follow a price change by
-  themselves; `memory.extraction.price` overrides them. The subscription runner reports cache reads and writes
-  inside `input_tokens`, both booked at the input price: reads (about 0.1×) are booked too high, writes (1.25×, 2×
-  for an hour) too low. In practice test 3 reads dominated; a job of one window that mostly writes the cache is
-  booked below its list cost.
+  themselves; `memory.extraction.price` overrides them, and the cache rates it leaves out are those of the model's
+  list price; a model without a list price books cache reads at the input price and cache writes at twice the input
+  price (the one-hour rate), so neither is booked below list cost. Both runners report cache reads and
+  writes inside `input_tokens` and apart in `usage.cache_read_input_tokens` and `usage.cache_creation_input_tokens`;
+  `listCostUsd` books them at the cache rates, so the cap no longer counts a subscription's cache reads at the full
+  input price. Writes are booked at the 5-minute rate: a CLI that writes the one-hour cache (2×) is booked below its
+  list cost for those tokens. A runner that reports no split is booked as before, all input at the input price.
+- The internal runner marks the system prompt as a cache breakpoint (`cache_control: ephemeral`, 5 minutes): the
+  windows of a job and the jobs that follow within those minutes read it at the cache rate instead of paying full
+  input for it each call. The user part has no breakpoint, since it differs from window to window. The prompt bytes,
+  and so `PROMPT_VERSION`, stay the same. A system prompt below the model's minimum cacheable length is not cached;
+  the API then reports no cache tokens and the call costs what it did before.
 - A delivery after an operator switched extraction off, for a model without a price, is booked with cost null.
 - `claim_seconds` (default 900) must cover every window of a job: a long meeting on a slow runner needs a
   larger setting, since a lease is not extended before the delivery.

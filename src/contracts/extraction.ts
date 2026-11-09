@@ -265,14 +265,24 @@ export type ClaimedJob = z.infer<typeof ClaimedJob>;
 export const ClaimResponse = z.object({ jobs: z.array(ClaimedJob).max(10) }).strict();
 export type ClaimResponse = z.infer<typeof ClaimResponse>;
 
-/** Cost is null on a subscription: the server then books the configured or the list price against the monthly cap (Q15). */
+/**
+ * Cost is null on a subscription: the server then books the configured or the list price against the monthly cap (Q15).
+ * `input_tokens` is all input the model read, cache reads and writes included; the two cache fields say how much
+ * of it was which, so the list cost books them at their own rates.
+ */
 export const Usage = z
   .object({
     input_tokens: z.number().int().min(0),
     output_tokens: z.number().int().min(0),
+    cache_read_input_tokens: z.number().int().min(0).optional(),
+    cache_creation_input_tokens: z.number().int().min(0).optional(),
     cost_usd: z.number().min(0).nullable(),
   })
-  .strict();
+  .strict()
+  .refine((u) => (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) <= u.input_tokens, {
+    message: "cached input is part of input_tokens",
+    path: ["input_tokens"],
+  });
 export type Usage = z.infer<typeof Usage>;
 
 /** `POST /v1/extraction/jobs/:id/result`; `windows` holds one output per window of the claim. */
