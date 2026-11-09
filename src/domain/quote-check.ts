@@ -822,8 +822,10 @@ export function hasWording<T extends AttachmentWording>(attachment: T): attachme
 /**
  * The `n` of the first attachment with wording that holds the whole quote in a reading of its own, or null (D414).
  * Each attachment is searched alone, so a quote over the seam of the mail text and an attachment, or of two
- * attachments, stands nowhere. `checkQuote` and the support window ask it both: writer and judge follow one rule.
- * An attachment over what is left of the budget ends the search like a spent budget.
+ * attachments, stands nowhere. `checkQuote` asks it on what is left of the probe's budget after the mail text, the
+ * support window once more on a fresh budget for a quote whose start also stands in the mail text: the same rule, but
+ * the window may find on a budget the check had spent, never the other way round. An attachment over what is left of
+ * the budget ends the search like a spent budget.
  */
 export function attachmentHolding(attachments: readonly AttachmentWording[], quote: string, budget: WorkBudget = { left: MAX_PROBE_CHARS }): number | null {
   const patterns = wantedReadings(quote).map(searchPattern);
