@@ -164,7 +164,7 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
   cause nobody fixed.
 - The quote support judge sees the window package 1 builds, at most 4000 characters with the quote always
   inside (docs/memory.md, "Quote support").
-- Prompt `p3` (D412) frames a window compactly: a speaker shared by every segment (the sender of a mail) stands
+- Prompt `p3` (D413) frames a window compactly: a speaker shared by every segment (the sender of a mail) stands
   once in a block after `SPEAKER of every segment:`, and each segment is `segment <n>:` with its text block; a
   window with more than one speaker keeps `segment <n>, speaker:` and `text:`. Blocks of the extracted source
   carry `source=src`, which the `SOURCE` line names; candidates and previous entries keep their ref. A run of

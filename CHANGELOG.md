@@ -177,7 +177,7 @@ All notable changes to this project are documented here. The format follows
   `source.title` and `source_version.title` be NULL for a mail; a tombstone keeps a NULL title NULL. Extraction still
   reads no attachment text (D313).
 
-- Extraction prompt `p3` (D412): `profile_hash` changes, so every scope with extraction on extracts its sources
+- Extraction prompt `p3` (D413): `profile_hash` changes, so every scope with extraction on extracts its sources
   again under the new profile; open jobs of `p2` end as `failed(profile-replaced)`. The frame names a sender who
   speaks every segment of a window once (`SPEAKER of every segment:`), marks the extracted source's blocks
   `source=src` instead of its message id, and folds a run of three or more equal hidden characters into one

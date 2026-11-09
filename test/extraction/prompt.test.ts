@@ -47,7 +47,7 @@ describe("coupled details fields", () => {
 });
 
 /*
- * Prompt p3 (D412): a mail's sender stands once per window, blocks of the extracted source name it `src`
+ * Prompt p3 (D413): a mail's sender stands once per window, blocks of the extracted source name it `src`
  * instead of its message id, and runs of equal hidden characters are folded. Invariant 11 still holds:
  * every foreign text is inside a block, and no block header carries foreign text.
  */
@@ -73,7 +73,7 @@ function segmentLines(user: string): string[] {
   return lines.slice(lines.indexOf(untrusted(CANDIDATE.statement, CANDIDATE.ref)) + 1);
 }
 
-describe("the frame of prompt p3 (D412)", () => {
+describe("the frame of prompt p3 (D413)", () => {
   it("names a mail's sender once before the segments and each segment by its number only", () => {
     const user = renderPrompt(packOf([{ speaker: "Anna Beispiel", text: "Erster Absatz." }, { speaker: "Anna Beispiel", text: "Zweiter Absatz." }]), B).user;
     expect(segmentLines(user)).toEqual([
