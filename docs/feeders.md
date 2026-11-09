@@ -602,7 +602,8 @@ Query gains `version: positive int`. Without it the current version. `SourceOut`
 source: reads that version. Foreign id with a lane: reads the lane, same shape. An unknown version, a foreign
 id without a lane, an unknown id, another scope's id: the same `404 not-found`. A lane row whose
 `request_json` was redacted is `404` too. A `feeder:*` source is readable by no grant; a person reads it
-through provenance.
+through provenance. A mail without text (D412) answers `text: ""` and `text_chars: 0`, from its own source
+and from a lane alike; `title` is `null` for a mail without a subject.
 
 ### 6.4 Proposals
 
