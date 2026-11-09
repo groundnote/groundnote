@@ -16,7 +16,7 @@ export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 export const RULESET = "r13";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "868eb635639541ec1a2405512090494e839f4a3a5a0fefffc983d8ac6eb0202f";
+export const RULESET_SHA256 = "eeb672ed1f4ac666915ef761d8f14ca3cd0d01c50feb153c931c6801f7a938bf";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -143,11 +143,14 @@ export const SECRET_STEM =
   /passw|kennwort|kennwoert|kennw(?!\p{L})|pwd|zugangsdat|credential|secret|(?:access|auth|bearer|zugangs|api|admin|refresh|session)[\s_]?tokens?|\p{L}tokens?(?!\p{L})|passcode|passphrase|geheimzahl|geheimnummer|(?:tuer|tor|zugangs|alarm|tresor|safe|sicherheits|wlan|wifi|zahlen)code|(?:api|access|private)[\s_]?key|(?:zugangs|sicherheits|netzwerk|wlan|wifi|api|lizenz)schluessel/u;
 /**
  * Short keywords, as a word or a dash-separated part of one (`PIN-Code`, `TAN-Nummer`, `TAN12345678`).
- * r13: `pass` after a letter and a dash (`Benefits-Pass-Konten`, `WLAN-Pass`) is the end of a compound noun,
- * often a product name, and counts only as a weak keyword (`SECRET_KEY_WORD`): an invoice number in the
- * sentence of a `Benefits-Pass` once rejected a whole extraction job as a secret.
+ * r13: `pass` in the middle of a dash compound, with a letter and a dash on both sides (`Benefits-Pass-Konten`),
+ * names what the compound ends in, often a product, and counts only as a weak keyword (`SECRET_KEY_WORD`): an
+ * invoice number in the sentence of such a compound once rejected a whole extraction job as a secret. At the
+ * start or end of a compound (`Pass-Code`, `WLAN-Pass`, `Router-Pass`) it stays strong. The lookarounds stand
+ * after the literal, so they run only where `pass` matched.
  */
-export const SECRET_SHORT = /(?<!\p{L})(?:pin|tan|otp|pw|pass(?<!\p{L}[\p{Pd}\u2212]+pass))s?(?!\p{L})/u;
+export const SECRET_SHORT =
+  /(?<!\p{L})(?:pin|tan|otp|pw|pass(?:(?![\p{Pd}\u2212]+\p{L})|(?<!\p{L}[\p{Pd}\u2212]+pass)))s?(?!\p{L})/u;
 export const INTRA_WORD_DASH = /(?<=\p{L})[\p{Pd}\u2212]+(?=\p{L})/gu;
 /**
  * r7 weak keywords: bare whole words (or dash-separated parts) that name a credential only with a
@@ -156,12 +159,11 @@ export const INTRA_WORD_DASH = /(?<=\p{L})[\p{Pd}\u2212]+(?=\p{L})/gu;
  * verbal operator. They read the next segment only when theirs ends in a label
  * (`SECRET_LABEL_END`: `Token:` and the value on the next line), so `Key points. Revenue 2026 …`
  * is no secret; without a value they are none either (`token` alone is `access-kw`). Compounds
- * such as `Zugangstoken`, `Accesstoken`, `Admin-Token` are strong (`SECRET_STEM`). r13: `pass` after a
- * letter and a dash (`WLAN-Pass lautet …`, but not `Benefits-Pass-Konten`, see `SECRET_SHORT`); the
- * lookbehind stands after the literal, so it runs only where `pass` matched.
+ * such as `Zugangstoken`, `Accesstoken`, `Admin-Token` are strong (`SECRET_STEM`). r13: `pass` in the
+ * middle of a dash compound (`Benefits-Pass-Konten`, see `SECRET_SHORT`).
  */
 export const SECRET_KEY_WORD =
-  /(?<!\p{L})(?:keys?|schluessel(?:n)?|tokens?)(?!\p{L})|(?<!\p{L})codes?(?=\s*[:=]|\s+(?:ist|lautet|is|sind)(?!\p{L}))|pass(?<=\p{L}[\p{Pd}\u2212]+pass)s?(?!\p{L})/u;
+  /(?<!\p{L})(?:keys?|schluessel(?:n)?|tokens?)(?!\p{L})|(?<!\p{L})codes?(?=\s*[:=]|\s+(?:ist|lautet|is|sind)(?!\p{L}))|pass(?<=\p{L}[\p{Pd}\u2212]+pass)(?=[\p{Pd}\u2212]+\p{L})/u;
 /**
  * r5: one-edit typos (`Paswort`, `Pasword`, `Kenwort`) of `SECRET_TYPO_STEMS` inside a word;
  * substitutions only for `SECRET_TYPO_SUBSTITUTE`, so `Kennwert` is no `Kennwort`.

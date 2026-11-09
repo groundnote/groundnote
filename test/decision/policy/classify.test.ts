@@ -531,15 +531,27 @@ describe("credential keywords read structurally (r3)", () => {
 
   it.each([
     "Der Anbieter hat die Prefunding-Rechnung Nr. AB1234567 für die Beladung der Benefits-Pass-Konten gesendet.",
+    "Rechnung AB1234567 für die Beladung der Benefits-Pass-Konten",
     "Die Rechnung RE4711-2026 für die Benefits-Pass-Konten ist eingegangen.",
-    "Rechnung 2026-0815 zum Mobilitäts-Pass liegt vor",
-  ])("keeps pass at the end of a dash compound a product name when no value follows it, no secret (r13): %s", (statement) => {
+  ])("keeps pass in the middle of a dash compound a product name when no value follows it, no secret (r13): %s", (statement) => {
     expect(findSecrets([statement])).toEqual([]);
   });
 
-  it("rejects a value after pass at the end of a dash compound, like any weak keyword (known false positive, fail-safe, r13)", () => {
-    expect(findSecrets(["Der Benefits-Pass gilt ab 01.12.2026 für alle Mitarbeitenden."])).toEqual(["sec-assignment"]);
+  it.each([
+    "Der Benefits-Pass gilt ab 01.12.2026 für alle Mitarbeitenden.",
+    "Rechnung 2026-0815 zum Mobilitäts-Pass liegt vor",
+    "Die Benefits-Pass-Konten werden am 01.12.2026 beladen.",
+  ])("rejects a value beside pass at the end of a compound, or after it in the middle (known false positive, fail-safe, r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual(["sec-assignment"]);
   });
+
+  it.each(["Der WLAN-Pass steht im Tresor.", "Router-Pass bitte beim Empfang erfragen."])(
+    "keeps pass at the end of a compound strong, so without a value it is access (r13): %s",
+    (statement) => {
+      expect(findSecrets([statement])).toEqual([]);
+      expect(facts(statement).exceptions).toContain("access");
+    },
+  );
 
   it.each([
     "Pass: " + "Xy7!kq2",
@@ -553,7 +565,10 @@ describe("credential keywords read structurally (r3)", () => {
     "TAN-Nummer " + "123456",
     "Der Pass für das Büro ist " + "hunter22",
     "Pass-Code: " + "4711",
-  ])("still finds pass, pw, PIN and TAN as a word, a first compound part or a compound end with a value after it (r13): %s", (statement) => {
+    "WLAN-Pass " + "xyz7Q2",
+    "Router-Pass: " + "Xy7!kq2",
+    "Der Router-Pass. Er lautet " + "Xy7!kq2",
+  ])("still finds pass, pw, PIN and TAN as a word or at the start or end of a compound with a value (r13): %s", (statement) => {
     expect(findSecrets([statement])).toEqual(["sec-assignment"]);
   });
 
