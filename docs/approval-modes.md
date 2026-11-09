@@ -199,7 +199,7 @@ test 2, Q1 and Q2, [memory/kinds.md](memory/kinds.md); `r11` adds the mandatory 
 practice test 2, Q6, [memory/integration.md](memory/integration.md); `r12` judges `external-sensitive` on the
 window N around every place of the quote, a meeting too, and reads title and sender into it only for a mail,
 practice test 3, Q1, D391; `r13` reads `pass` in the middle of a dash compound (`Benefits-Pass-Konten`) as a weak
-keyword, D409).
+keyword, D409, and starts a glued arrow `->` only at the first dash of a run, so a dash run scans linearly).
 Every pattern the scans use is a table entry in the hash, including the helper patterns (marks,
 letter and space runs, token, word, digit and letter classes); only control flow is code. `classify()` is a pure function of the request, the stored
 source, `source_auth`, the scope reads of §5.4 and the config; it returns ids only. Code:

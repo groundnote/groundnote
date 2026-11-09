@@ -40,7 +40,9 @@ All notable changes to this project are documented here. The format follows
   so a product name beside an invoice number no longer rejects an extraction job as `rejected_output`. `Pass`, `PW`,
   `PIN`, `TAN`, `OTP` as a word, `pass` at the start or end of a compound (`Pass-Code`, `WLAN-Pass`, `Router-Pass`)
   and in the middle before a credential ending (`WLAN-Pass-Schlüssel`, `Router-Pass-Daten`, `Admin-Pass-Hash`) stay
-  strong, without a value `access` as before (D409). Stored r12 classifications stay valid.
+  strong, without a value `access` as before (D409). Fixed in the same ruleset: a glued arrow operator (`->`) starts
+  only at the first dash of a run, so a long dash run inside a credential token scans in linear time (200 000
+  characters: 55 s before, 6 ms now). Stored r12 classifications stay valid.
 - `memory.extraction.max_tokens_per_job` defaults to 400 000 (was 100 000, which ended 13 of 22 meeting jobs in
   practice test 3). A job at the limit ends as `failed(token-limit:<limit>)`; `extraction status` names the limit in
   force, and `doctor` warns on the new line `extraction-token-limit` while jobs of the current profile ended at a

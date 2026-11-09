@@ -16,7 +16,7 @@ export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 export const RULESET = "r13";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "f9cad6c3d1be844f26e4e24bb4f59ad8ff39184b0c5ceeec1c1434c2cd719ab8";
+export const RULESET_SHA256 = "57d5244b38e27b21516ead4224a8273537a0ad14725952c06d369ec018110aab";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -231,8 +231,12 @@ export const SECRET_VALUE_JOIN = /(?<=[\p{L}\p{N}])[.\p{Pd}\u2212](?=[\p{L}\p{N}
 export const SECRET_VALUE_JOINS_MIN = 2;
 /** The candidate tokens of a segment: runs of non-space characters. */
 export const SECRET_VALUE_TOKEN = /\S+/u;
-/** An operator glued to a token (`passwort:abc!def`, `pwd=Sonne#Mond`): the parts around it are tried as values too. */
-export const SECRET_ATTACHED_OPERATOR = /[:=\u2192\u21d2\u2236]+|-+>/u;
+/**
+ * An operator glued to a token (`passwort:abc!def`, `pwd=Sonne#Mond`): the parts around it are tried as values too.
+ * An arrow starts only at the first dash of a run: a plain `-+>` retried the whole run from every dash, quadratic in
+ * a run without `>` (199 000 dashes took a minute, R4).
+ */
+export const SECRET_ATTACHED_OPERATOR = /[:=\u2192\u21d2\u2236]+|(?<!-)-+>/u;
 /** What `trimmed` keeps at a token's ends; a digit and a letter of the value checks. */
 export const SECRET_WORD_CHAR = /[\p{L}\p{N}]/u;
 export const SECRET_VALUE_DIGIT = /[0-9]/;

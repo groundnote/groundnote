@@ -696,6 +696,7 @@ describe("linear scan time", () => {
     ["country codes and digits", (n) => "de89x".repeat(n / 5)],
     ["digit groups between words", (n) => "1234 und ".repeat(n / 9)],
     ["IBAN groups behind long gaps", (n) => ("DE89" + "\t".repeat(50)).repeat(n / 54)],
+    ["dash run inside a credential token", (n) => "a-pass" + "-".repeat(n - 16) + "schluessel"],
   ])("scans %s in time linear in the text, up to 200 KB", (_name, make) => {
     const small = make(SIZE / SCALE);
     const large = make(SIZE);
