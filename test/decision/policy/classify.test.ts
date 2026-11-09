@@ -69,9 +69,9 @@ const EXTERNAL: SourceFacts = { ...INTERNAL, sender: { kind: "mail", feeder: "se
 const facts = (statement: string, source: SourceFacts = INTERNAL) => classifyFacts(proposal({ statement }), source, [], APPROVAL);
 const patternsOf = (statement: string): string[] => facts(statement).patterns;
 
-describe("ruleset r12", () => {
+describe("ruleset r13", () => {
   it("RULESET_SHA256 is the hash of the canonical tables (bump the ruleset on any change)", () => {
-    expect(RULESET).toBe("r12");
+    expect(RULESET).toBe("r13");
     expect(createHash("sha256").update(rulesetCanonicalJson(), "utf8").digest("hex")).toBe(RULESET_SHA256);
   });
 
@@ -527,6 +527,34 @@ describe("credential keywords read structurally (r3)", () => {
     "Tokenizer v2 nutzt 4096 Tokens",
   ])("keeps a weak keyword without a value after it in the same segment no secret (r7): %s", (statement) => {
     expect(findSecrets([statement])).toEqual([]);
+  });
+
+  it.each([
+    "Der Anbieter hat die Prefunding-Rechnung Nr. AB1234567 für die Beladung der Benefits-Pass-Konten gesendet.",
+    "Die Rechnung RE4711-2026 für die Benefits-Pass-Konten ist eingegangen.",
+    "Rechnung 2026-0815 zum Mobilitäts-Pass liegt vor",
+  ])("keeps pass at the end of a dash compound a product name when no value follows it, no secret (r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual([]);
+  });
+
+  it("rejects a value after pass at the end of a dash compound, like any weak keyword (known false positive, fail-safe, r13)", () => {
+    expect(findSecrets(["Der Benefits-Pass gilt ab 01.12.2026 für alle Mitarbeitenden."])).toEqual(["sec-assignment"]);
+  });
+
+  it.each([
+    "Pass: " + "Xy7!kq2",
+    "PW: " + "Xy7!kq2",
+    "WLAN-Pass lautet " + "Xy7!kq2",
+    "Der WLAN-Pass für Gäste: " + "Xy7!kq2",
+    "WLAN-Pass:\n" + "Xy7!kq2",
+    "WLAN\u2013Pass ist " + "Xy7!kq2",
+    "Pass-wort " + "Xy7!kq2",
+    "PIN " + "4711",
+    "TAN-Nummer " + "123456",
+    "Der Pass für das Büro ist " + "hunter22",
+    "Pass-Code: " + "4711",
+  ])("still finds pass, pw, PIN and TAN as a word, a first compound part or a compound end with a value after it (r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual(["sec-assignment"]);
   });
 
   it.each([
@@ -1028,7 +1056,7 @@ describe("classify over the scope", () => {
   it("turns any error inside classify into classifier-error (uncertain)", () => {
     const broken = { prepare: () => { throw new TypeError("boom"); } } as unknown as Db;
     expect(classify(broken, proposal(), context())).toEqual({
-      ruleset: "r12",
+      ruleset: "r13",
       classes: [],
       exceptions: ["uncertain"],
       patterns: ["classifier-error"],

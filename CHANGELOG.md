@@ -35,6 +35,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Classification ruleset `r13`: `pass` after a letter and a dash (`Benefits-Pass-Konten`, `WLAN-Pass`) is a weak
+  credential keyword, a secret only with a value-like token after it in its segment or, after a label, in the next
+  (`WLAN-Pass lautet …`), so a product name beside an invoice number no longer rejects an extraction job as
+  `rejected_output`. `Pass`, `PW`, `PIN`, `TAN` as a word or first compound part stay strong (D409). Stored r12
+  classifications stay valid.
 - `memory.extraction.max_tokens_per_job` defaults to 400 000 (was 100 000, which ended 13 of 22 meeting jobs in
   practice test 3). A job at the limit ends as `failed(token-limit:<limit>)`; `extraction status` names the limit in
   force, and `doctor` warns on the new line `extraction-token-limit` while jobs of the current profile ended at a

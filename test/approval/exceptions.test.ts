@@ -331,7 +331,7 @@ describe("GET /approval/auto", () => {
     expect(order.every((p) => p >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(page).toContain('data-state="auto"');
-    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r12</code>");
+    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r13</code>");
     expect(page).toContain(`<form method="post" action="/v1/rules/${first.id}/decision"><input type="hidden" name="decision" value="revoke"><input type="hidden" name="version" value="2"><input type="hidden" name="csrf" value="${s.csrf}">`);
     expect(page).toContain(`name="valid_until" value="2026-11-05"`);
     expect(page).toContain("since <time datetime=\"2026-10-29\">");
@@ -443,10 +443,10 @@ describe("mode, counts and classification on the existing pages", () => {
     const adopted = await s.propose();
     const page = await s.page(`/approval/rules/${adopted.id}`);
     const classification = page.slice(page.indexOf('id="classification"'), page.indexOf('id="history"'));
-    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r12</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
+    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r13</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
       expect(classification).toContain(fact);
     }
-    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r12<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
+    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r13<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
   });
 
   it("shows a service token's retract in the rule's audit: a new superseded version and a decision by that grant (§16 decision 6)", async () => {
