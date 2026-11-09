@@ -64,6 +64,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Classification ruleset `r13`: `pass` in the middle of a dash compound (`Benefits-Pass-Konten`) is a weak
+  credential keyword, a secret only with a value-like token after it in its segment or, after a label, in the next,
+  so a product name beside an invoice number no longer rejects an extraction job as `rejected_output`. `Pass`, `PW`,
+  `PIN`, `TAN`, `OTP` as a word, `pass` at the start or end of a compound (`Pass-Code`, `WLAN-Pass`, `Router-Pass`)
+  and in the middle before a credential ending (`WLAN-Pass-Schlüssel`, `Router-Pass-Daten`, `Admin-Pass-Hash`, `-Key`) stay
+  strong, without a value `access` as before (D409). Fixed in the same ruleset: a glued arrow operator (`->`) starts
+  only at the first dash of a run, so a long dash run inside a credential token scans in linear time (200 000
+  characters: from several tens of seconds to a few milliseconds). Stored r12 classifications stay valid.
+  Since D411 the ruleset is not part of `profile_hash`: switching to r13 creates no new extraction job and only
+  requeues the jobs rejected as `secret-detected` under another or an unknown ruleset.
 - Extraction books cache tokens at cache rates: `usage` of `POST /v1/extraction/jobs/:id/result` takes the optional
   `cache_read_input_tokens` and `cache_creation_input_tokens`, both part of `input_tokens` (a split above it answers
   400). Both runners report them; the list cost books reads and 5-minute writes at the new rates of

@@ -69,9 +69,9 @@ const EXTERNAL: SourceFacts = { ...INTERNAL, sender: { kind: "mail", feeder: "se
 const facts = (statement: string, source: SourceFacts = INTERNAL) => classifyFacts(proposal({ statement }), source, [], APPROVAL);
 const patternsOf = (statement: string): string[] => facts(statement).patterns;
 
-describe("ruleset r12", () => {
+describe("ruleset r13", () => {
   it("RULESET_SHA256 is the hash of the canonical tables (bump the ruleset on any change)", () => {
-    expect(RULESET).toBe("r12");
+    expect(RULESET).toBe("r13");
     expect(createHash("sha256").update(rulesetCanonicalJson(), "utf8").digest("hex")).toBe(RULESET_SHA256);
   });
 
@@ -530,6 +530,83 @@ describe("credential keywords read structurally (r3)", () => {
   });
 
   it.each([
+    "Der Anbieter hat die Prefunding-Rechnung Nr. AB1234567 für die Beladung der Benefits-Pass-Konten gesendet.",
+    "Rechnung AB1234567 für die Beladung der Benefits-Pass-Konten",
+    "Die Rechnung RE4711-2026 für die Benefits-Pass-Konten ist eingegangen.",
+    "Rechnung AB1234567 für die Benefits\u2013Pass\u2212Konten",
+  ])("keeps pass in the middle of a dash compound a product name when no value follows it, no secret (r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual([]);
+  });
+
+  it.each([
+    "Der Benefits-Pass gilt ab 01.12.2026 für alle Mitarbeitenden.",
+    "Rechnung 2026-0815 zum Mobilitäts-Pass liegt vor",
+    "Die Benefits-Pass-Konten werden am 01.12.2026 beladen.",
+    "Die Benefits\u2013Pass\u2212Konten werden am 01.12.2026 beladen.",
+  ])("rejects a value beside pass at the end of a compound, or after it in the middle (known false positive, fail-safe, r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual(["sec-assignment"]);
+  });
+
+  it.each([
+    "Der WLAN-Pass steht im Tresor.",
+    "Router-Pass bitte beim Empfang erfragen.",
+    "Die Router-Pass-Daten liegen im Tresor.",
+    "Der Admin-Pass-Hash liegt im Tresor.",
+  ])(
+    "keeps pass at the end of a compound or before a credential ending strong, so without a value it is access (r13): %s",
+    (statement) => {
+      expect(findSecrets([statement])).toEqual([]);
+      expect(facts(statement).exceptions).toContain("access");
+    },
+  );
+
+  it.each([
+    "Pass: " + "Xy7!kq2",
+    "PW: " + "Xy7!kq2",
+    "WLAN-Pass lautet " + "Xy7!kq2",
+    "Der WLAN-Pass für Gäste: " + "Xy7!kq2",
+    "WLAN-Pass:\n" + "Xy7!kq2",
+    "WLAN\u2013Pass ist " + "Xy7!kq2",
+    "Pass-wort " + "Xy7!kq2",
+    "PIN " + "4711",
+    "TAN-Nummer " + "123456",
+    "Der Pass für das Büro ist " + "hunter22",
+    "Pass-Code: " + "4711",
+    "WLAN-Pass " + "xyz7Q2",
+    "Router-Pass: " + "Xy7!kq2",
+    "Der Router-Pass. Er lautet " + "Xy7!kq2",
+    "Gx7!k2pQ" + " ist der neue WLAN-Pass-Schlüssel",
+    "Der WLAN-Pass-Schlüssel steht auf dem Router. Er lautet " + "Gx7k2pQ1",
+    "Router-Pass\u2013Daten: " + "Gx7!k2pQ",
+    "Gx7!k2pQ" + " ist der neue WLAN-Pass-Key",
+    "Der WLAN-Pass-Key " + "Gx7!k2pQ",
+  ])("still finds pass, pw, PIN and TAN as a word or at the start or end of a compound with a value (r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual(["sec-assignment"]);
+  });
+
+  it.each([
+    "Gx7!k2pQ" + " ist der neue Büro-Pass-Schlüssel",
+    "Gx7!k2pQ" + " sind die neuen Router-Pass-Daten",
+    "Gx7!k2pQ" + " ist der neue Admin-Pass-Hash",
+    "Gx7!k2pQ" + " ist der neue Büro-Pass-Key",
+  ])("finds a value before pass in the middle of a compound with a credential ending, through SECRET_SHORT (r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual(["sec-assignment"]);
+  });
+
+  it.each([
+    "Gäste-Pass-Code " + "4711",
+    "Gx7!k2pQ" + " ist das neue Büro-Pass-Wort",
+    "Gx7!k2pQ und Hx8?m3rS" + " sind die Büro-Pass-Wörter",
+    "Gx7!k2pQ" + " ist die neue WLAN-Pass-Phrase",
+  ])("finds pass in the middle before -Code, -Wort and -Phrase, covered by SECRET_STEM on the joined form (r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual(["sec-assignment"]);
+  });
+
+  it("misses a value only before pass in the middle of a compound without a credential ending (residual false negative, D409, r13)", () => {
+    expect(findSecrets(["Gx7!k2pQ" + " für die Gäste-Pass-Karte"])).toEqual([]);
+  });
+
+  it.each([
     "Lieferzeit 3 Wochen",
     "Die Ware kommt in KW45",
     "Die Spinnerei ist 2026 neu",
@@ -633,6 +710,7 @@ describe("linear scan time", () => {
     ["country codes and digits", (n) => "de89x".repeat(n / 5)],
     ["digit groups between words", (n) => "1234 und ".repeat(n / 9)],
     ["IBAN groups behind long gaps", (n) => ("DE89" + "\t".repeat(50)).repeat(n / 54)],
+    ["dash run inside a credential token", (n) => "a-pass" + "-".repeat(n - 16) + "schluessel"],
   ])("scans %s in time linear in the text, up to 200 KB", (_name, make) => {
     const small = make(SIZE / SCALE);
     const large = make(SIZE);
@@ -1028,7 +1106,7 @@ describe("classify over the scope", () => {
   it("turns any error inside classify into classifier-error (uncertain)", () => {
     const broken = { prepare: () => { throw new TypeError("boom"); } } as unknown as Db;
     expect(classify(broken, proposal(), context())).toEqual({
-      ruleset: "r12",
+      ruleset: "r13",
       classes: [],
       exceptions: ["uncertain"],
       patterns: ["classifier-error"],

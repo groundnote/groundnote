@@ -1,5 +1,5 @@
 /**
- * Ruleset `r12` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
+ * Ruleset `r13` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
  * the classification uses, the keyword normalizer and the version hash. A change to any table
  * changes `rulesetCanonicalJson()`; the hash test then fails until `RULESET` is bumped and
  * `RULESET_SHA256` updated. Imports only the folding tables of src/text/skeleton.ts, which it
@@ -13,10 +13,10 @@ export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, LOOKALIKE_SCRIPT_LE
 /** A letter the skeleton left outside ASCII: no Latin base, so the doubt `foreign-letter` (§5.1). */
 export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 
-export const RULESET = "r12";
+export const RULESET = "r13";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "5cada3f0663ba4a00b45d63671706c876d4d8aec7ef6d6c9f9658fee17ccf90b";
+export const RULESET_SHA256 = "33bfb78624fe3507797c3c5a93f05c0791b7036d4d7c7ad7a4ca1944ab465267";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -141,8 +141,19 @@ export const URL_USERINFO = /[^/\s:@]+:[^/\s@]+@/y;
 export const SECRET_SEGMENT_END = /[\n\r\u2028\u2029]+|(?<![.!?;])[.!?;]+(?=\s|$)/u;
 export const SECRET_STEM =
   /passw|kennwort|kennwoert|kennw(?!\p{L})|pwd|zugangsdat|credential|secret|(?:access|auth|bearer|zugangs|api|admin|refresh|session)[\s_]?tokens?|\p{L}tokens?(?!\p{L})|passcode|passphrase|geheimzahl|geheimnummer|(?:tuer|tor|zugangs|alarm|tresor|safe|sicherheits|wlan|wifi|zahlen)code|(?:api|access|private)[\s_]?key|(?:zugangs|sicherheits|netzwerk|wlan|wifi|api|lizenz)schluessel/u;
-/** Short keywords, as a word or a dash-separated part of one (`PIN-Code`, `TAN-Nummer`, `TAN12345678`). */
-export const SECRET_SHORT = /(?<!\p{L})(?:pin|tan|otp|pass|pw)s?(?!\p{L})/u;
+/**
+ * Short keywords, as a word or a dash-separated part of one (`PIN-Code`, `TAN-Nummer`, `TAN12345678`).
+ * r13: `pass` in the middle of a dash compound, with a letter and a dash on both sides (`Benefits-Pass-Konten`),
+ * names what the compound ends in, often a product, and counts only as a weak keyword (`SECRET_KEY_WORD`): an
+ * invoice number in the sentence of such a compound once rejected a whole extraction job as a secret. At the
+ * start or end of a compound (`Pass-Code`, `WLAN-Pass`, `Router-Pass`), and in the middle before a credential
+ * ending (`WLAN-Pass-Schlüssel`, `Router-Pass-Daten`, `Admin-Pass-Hash`, `WLAN-Pass-Key`), it stays strong;
+ * `-Wort`, `-Phrase` and `-Code` need no ending here, `SECRET_STEM` reads them joined (`passw`, `passphrase`,
+ * `passcode`). The lookarounds
+ * stand after the literal, so they run only where `pass` matched.
+ */
+export const SECRET_SHORT =
+  /(?<!\p{L})(?:pin|tan|otp|pw|pass(?:(?![\p{Pd}\u2212]+\p{L})|(?<!\p{L}[\p{Pd}\u2212]+pass)|(?=[\p{Pd}\u2212]+(?:schluessel|daten|hash|key))))s?(?!\p{L})/u;
 export const INTRA_WORD_DASH = /(?<=\p{L})[\p{Pd}\u2212]+(?=\p{L})/gu;
 /**
  * r7 weak keywords: bare whole words (or dash-separated parts) that name a credential only with a
@@ -151,10 +162,11 @@ export const INTRA_WORD_DASH = /(?<=\p{L})[\p{Pd}\u2212]+(?=\p{L})/gu;
  * verbal operator. They read the next segment only when theirs ends in a label
  * (`SECRET_LABEL_END`: `Token:` and the value on the next line), so `Key points. Revenue 2026 …`
  * is no secret; without a value they are none either (`token` alone is `access-kw`). Compounds
- * such as `Zugangstoken`, `Accesstoken`, `Admin-Token` are strong (`SECRET_STEM`).
+ * such as `Zugangstoken`, `Accesstoken`, `Admin-Token` are strong (`SECRET_STEM`). r13: `pass` in the
+ * middle of a dash compound (`Benefits-Pass-Konten`, see `SECRET_SHORT`).
  */
 export const SECRET_KEY_WORD =
-  /(?<!\p{L})(?:keys?|schluessel(?:n)?|tokens?)(?!\p{L})|(?<!\p{L})codes?(?=\s*[:=]|\s+(?:ist|lautet|is|sind)(?!\p{L}))/u;
+  /(?<!\p{L})(?:keys?|schluessel(?:n)?|tokens?)(?!\p{L})|(?<!\p{L})codes?(?=\s*[:=]|\s+(?:ist|lautet|is|sind)(?!\p{L}))|pass(?<=\p{L}[\p{Pd}\u2212]+pass)(?=[\p{Pd}\u2212]+\p{L})/u;
 /**
  * r5: one-edit typos (`Paswort`, `Pasword`, `Kenwort`) of `SECRET_TYPO_STEMS` inside a word;
  * substitutions only for `SECRET_TYPO_SUBSTITUTE`, so `Kennwert` is no `Kennwort`.
@@ -221,8 +233,12 @@ export const SECRET_VALUE_JOIN = /(?<=[\p{L}\p{N}])[.\p{Pd}\u2212](?=[\p{L}\p{N}
 export const SECRET_VALUE_JOINS_MIN = 2;
 /** The candidate tokens of a segment: runs of non-space characters. */
 export const SECRET_VALUE_TOKEN = /\S+/u;
-/** An operator glued to a token (`passwort:abc!def`, `pwd=Sonne#Mond`): the parts around it are tried as values too. */
-export const SECRET_ATTACHED_OPERATOR = /[:=\u2192\u21d2\u2236]+|-+>/u;
+/**
+ * An operator glued to a token (`passwort:abc!def`, `pwd=Sonne#Mond`): the parts around it are tried as values too.
+ * An arrow starts only at the first dash of a run: a plain `-+>` retried the whole run from every dash, quadratic in
+ * a run without `>` (199 000 dashes took a minute, R4).
+ */
+export const SECRET_ATTACHED_OPERATOR = /[:=\u2192\u21d2\u2236]+|(?<!-)-+>/u;
 /** What `trimmed` keeps at a token's ends; a digit and a letter of the value checks. */
 export const SECRET_WORD_CHAR = /[\p{L}\p{N}]/u;
 export const SECRET_VALUE_DIGIT = /[0-9]/;
