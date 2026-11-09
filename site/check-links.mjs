@@ -95,7 +95,11 @@ for (const file of htmlFiles(DIST)) {
 
 for (const [file, { html }] of pages) {
   const page = pageUrl(file);
-  if (/\sstyle="|<style[\s>]|<script[\s>]|\son[a-z]+="/i.test(html)) errors.push(`${page}: inline style or script`);
+  // A script may only be an empty element that loads a file from this site.
+  const inlineScript = /<script(?![^>]*\ssrc="\/[^"]*")[\s>]|<script[^>]*>[^<]/i;
+  if (/\sstyle="|<style[\s>]|\son[a-z]+="/i.test(html) || inlineScript.test(html)) {
+    errors.push(`${page}: inline style or script`);
+  }
   for (const tag of html.match(/<img\s[^>]*>/g) ?? []) {
     if (!/\salt="/.test(tag)) errors.push(`${page}: image without alt: ${tag}`);
   }
@@ -112,6 +116,13 @@ for (const [file, { html }] of pages) {
     if (canonical !== page.slice("/de".length)) errors.push(`${page}: canonical is not the English page`);
     if (!/<html lang="de">/.test(html)) errors.push(`${page}: not marked as German`);
   }
+}
+
+// llms.txt is read on its own, so every link in it must be absolute and resolve.
+const llms = path.join(DIST, "llms.txt");
+for (const [, link] of readFileSync(llms, "utf8").matchAll(/\]\(([^)\s]+)\)/g)) {
+  if (!/^https:\/\//.test(link)) errors.push(`/llms.txt: relative link ${link}`);
+  else checkLink(link, llms);
 }
 
 // The recording must show what the recorded run printed.

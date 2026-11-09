@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "node check-links.mjs",
-    "test": "node --test worker/index.test.js",
+    "test": "node --test worker/index.test.js src/markdown.test.mjs",
     "dev": "wrangler dev --local"
   },
   "dependencies": {

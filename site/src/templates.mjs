@@ -390,19 +390,13 @@ export function notFoundPage(t) {
   });
 }
 
-function docsNavList(nav, currentUrl, headings) {
+function docsNavList(nav, currentUrl) {
   return nav
     .map(({ group, items }) => {
       const links = items
         .map(({ url, label }) => {
-          const current = url === currentUrl;
-          const toc =
-            current && headings.length > 0
-              ? `<ul class="toc" lang="en">${headings
-                  .map((h) => `<li><a href="#${escapeHtml(h.id)}">${escapeHtml(h.text)}</a></li>`)
-                  .join("")}</ul>`
-              : "";
-          return `<li><a href="${url}"${current ? ' aria-current="page"' : ""}>${escapeHtml(label)}</a>${toc}</li>`;
+          const current = url === currentUrl ? ' aria-current="page"' : "";
+          return `<li><a href="${url}"${current}>${escapeHtml(label)}</a></li>`;
         })
         .join("\n");
       return `<h2>${escapeHtml(group)}</h2>\n<ul>\n${links}\n</ul>`;
@@ -410,9 +404,47 @@ function docsNavList(nav, currentUrl, headings) {
     .join("\n");
 }
 
-function docsShell(t, { title, description, url, canonical, switchTo, nav, headings, body, edit, onlyEnglish }) {
-  const list = docsNavList(nav, url, headings);
+// Long pages list only their h2 sections, so the list stays one glance long.
+function tocEntries(headings) {
+  const shown = headings.length > 28 ? headings.filter((h) => h.depth === 2) : headings;
+  return shown
+    .map((h) => `<li class="toc-${h.depth}"><a href="#${escapeHtml(h.id)}">${escapeHtml(h.text)}</a></li>`)
+    .join("");
+}
+
+const SEARCH_ICON = `<svg class="search-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3.75 3.75"/></svg>`;
+
+// Without JavaScript the trigger is a plain link to the list of all pages; docs.js turns it into
+// the search.
+function searchTrigger(t) {
+  return `<a class="search-trigger" href="${t.docsHome}" data-search>${SEARCH_ICON}<span>${t.docs.search}</span><kbd>/</kbd></a>`;
+}
+
+function searchDialog(t) {
+  const d = t.docs;
+  return `<dialog class="search" aria-labelledby="search-title" data-index="/docs/search-index.json" data-base="${t.docsHome}" data-hint="${escapeHtml(d.searchHint)}" data-empty="${escapeHtml(d.searchEmpty)}" data-one="${escapeHtml(d.searchOne)}" data-many="${escapeHtml(d.searchMany)}" data-more="${escapeHtml(d.searchMore)}" data-loading="${escapeHtml(d.searchLoading)}" data-failed="${escapeHtml(d.searchFailed)}">
+<div class="search-box">
+<label id="search-title" for="search-input">${SEARCH_ICON}<span class="visually-hidden">${d.searchTitle}</span></label>
+<input id="search-input" type="search" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(d.searchPlaceholder)}" aria-describedby="search-status" aria-controls="search-results">
+<button type="button" class="search-close" data-close>${d.searchClose}</button>
+</div>
+<p class="search-status" id="search-status" role="status"></p>
+<ul class="search-results" id="search-results" lang="en"></ul>
+</dialog>
+`;
+}
+
+function docsShell(t, { title, description, url, canonical, switchTo, nav, headings, main, onlyEnglish }) {
+  const list = docsNavList(nav, url);
   const notice = onlyEnglish && t.docs.notice ? `<p class="only-english">${t.docs.notice}</p>\n` : "";
+  const toc = tocEntries(headings);
+  const rail = toc
+    ? `<nav class="toc-rail" aria-labelledby="toc-rail-title">
+<p class="toc-title" id="toc-rail-title">${t.docs.onThisPage}</p>
+<ul class="toc" lang="en">${toc}</ul>
+</nav>
+`
+    : "";
   return `${head({
     title: `${title} | Groundnote`,
     description,
@@ -424,51 +456,88 @@ function docsShell(t, { title, description, url, canonical, switchTo, nav, headi
     imageAlt: t.meta.imageAlt,
   })}<body>
 ${topbar(t, switchTo)}
-<div class="wrap docs">
+<div class="wrap docs${rail ? " has-rail" : ""}" data-copy="${escapeHtml(t.docs.copy)}" data-copied="${escapeHtml(t.docs.copied)}" data-copy-failed="${escapeHtml(t.docs.copyFailed)}">
+<div class="docs-tools">
+${searchTrigger(t)}
 <details class="docs-menu">
 <summary>${t.docs.menu}</summary>
 <nav class="docs-nav" aria-label="${t.docs.navAria}">
 ${list}
 </nav>
 </details>
-<nav class="docs-nav docs-side" aria-label="${t.docs.navAria}">
+</div>
+<aside class="docs-side">
+${searchTrigger(t)}
+<nav class="docs-nav" aria-label="${t.docs.navAria}">
 ${list}
 </nav>
+</aside>
 <main id="main" class="prose">
-${notice}${body}
-${edit ? `<p class="edit"><a href="${edit}">${t.docs.edit}</a></p>` : ""}
+${notice}${main(toc)}
 </main>
-</div>
-${band(t, switchTo)}</body>
+${rail}</div>
+${searchDialog(t)}${band(t, switchTo)}<script src="/docs.js" defer></script>
+</body>
 </html>
 `;
+}
+
+function pager(t, prev, next) {
+  if (!prev && !next) return "";
+  const link = (item, rel, dir) =>
+    item
+      ? `<a class="pager-${rel}" href="${item.url}" rel="${rel}"><span class="pager-dir">${dir}</span><span class="pager-title">${escapeHtml(item.label)}</span></a>`
+      : "<span></span>";
+  return `<nav class="pager" aria-label="${t.docs.pagerAria}">
+${link(prev, "prev", t.docs.previous)}
+${link(next, "next", t.docs.next)}
+</nav>`;
 }
 
 export function docPage(t, { doc, file, sourcePath, nav }) {
   const english = docUrl(file);
   const german = docUrl(file, "/de/docs/");
   const isGerman = t.lang === "de";
+  const url = isGerman ? german : english;
+  const pages = nav.flatMap((g) => g.items.map((item) => ({ ...item, group: g.group })));
+  const index = pages.findIndex((p) => p.url === url);
+  const crumbs = `<nav class="crumbs" aria-label="${t.docs.crumbsAria}"><ol><li><a href="${t.docsHome}">${t.docs.indexTitle}</a></li><li>${escapeHtml(pages[index].group)}</li></ol></nav>`;
   return docsShell(t, {
     title: doc.title,
     description: doc.description,
-    url: isGerman ? german : english,
+    url,
     canonical: english,
     switchTo: isGerman ? english : german,
     nav,
     headings: doc.headings,
-    body: `<article lang="en">\n${doc.body}</article>`,
-    edit: `${GH}/edit/main/${sourcePath}`,
+    // The short contents list sits under the title on narrow screens; wide ones show the rail.
+    main: (toc) => {
+      const inline = toc
+        ? `<details class="toc-inline"><summary>${t.docs.onThisPage}</summary><ul class="toc" lang="en">${toc}</ul></details>\n`
+        : "";
+      const body = doc.body.replace(/<\/h1>\n/, (end) => `${end}${inline}`);
+      return `${crumbs}
+<article lang="en">
+${body}</article>
+<footer class="page-end">
+<p class="edit"><a href="${GH}/edit/main/${sourcePath}">${t.docs.edit}</a></p>
+${pager(t, pages[index - 1], pages[index + 1])}
+</footer>`;
+    },
     onlyEnglish: true,
   });
 }
 
 export function docsIndexPage(t, nav) {
+  const slug = createSlugger();
   const groups = nav
     .map(
-      ({ group, items }) => `<h2 id="${createSlugger()(group)}">${escapeHtml(group)}</h2>
+      ({ group, items }) => `<section class="docs-group">
+<h2 id="${slug(group)}">${escapeHtml(group)}</h2>
 <dl class="docs-index">
-${items.map(({ url, label, summary }) => `<dt><a href="${url}">${escapeHtml(label)}</a></dt><dd>${escapeHtml(summary)}</dd>`).join("\n")}
-</dl>`,
+${items.map(({ url, label, summary }) => `<div><dt><a href="${url}">${escapeHtml(label)}</a></dt><dd>${escapeHtml(summary)}</dd></div>`).join("\n")}
+</dl>
+</section>`,
     )
     .join("\n");
   return docsShell(t, {
@@ -479,8 +548,10 @@ ${items.map(({ url, label, summary }) => `<dt><a href="${url}">${escapeHtml(labe
     switchTo: t.lang === "de" ? "/docs/" : "/de/docs/",
     nav,
     headings: [],
-    body: `<h1>${t.docs.indexTitle}</h1>
-<p>${t.docs.indexIntro}</p>
-${groups}`,
+    main: () => `<h1>${t.docs.indexTitle}</h1>
+<p class="docs-intro">${t.docs.indexIntro}</p>
+<div class="docs-groups">
+${groups}
+</div>`,
   });
 }
