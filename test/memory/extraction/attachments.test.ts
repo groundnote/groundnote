@@ -7,7 +7,7 @@ import type { Db } from "../../../src/db/connection.js";
 import { supportWindow } from "../../../src/domain/kinds/support-window.js";
 import { attachmentHolding, checkQuote } from "../../../src/domain/quote-check.js";
 import type { SourceVersion, VersionAttachment } from "../../../src/domain/source-read.js";
-import { SourceRequest } from "../../../src/domain/source-schemas.js";
+import { checkSourceContent, SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { quoteStartsIn } from "../../../src/extraction/check.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
@@ -262,5 +262,36 @@ describe("a job over the attachment limit", () => {
     expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "empty", attachments_not_read: [2, 3] } } });
     const outcome = ExtractionOutcome.parse(JSON.parse(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get() as string));
     expect(outcome).toEqual({ state: "empty", attachments_not_read: [2, 3] });
+  });
+});
+
+/* A G4 mail (D412): no body, no subject, only an attachment with readable text. checkSourceContent stores it. */
+async function claimG4Mail(attachment: Omit<VersionAttachment, "n">): Promise<{ w: World; claimed: unknown[] }> {
+  const w = world();
+  worlds.push(w);
+  const raw = mailRequest({ text: undefined, source: { ...(mailRequest().source as object), title: null }, attachments: [attachment] });
+  const checked = checkSourceContent(SourceRequest.parse(raw));
+  if (!checked.ok) throw new Error(checked.code);
+  const stored = storeSource(w.db, checked.request, { feeder: "service:1", now: NOW });
+  if (!stored.ok) throw new Error(stored.conflict);
+  new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: MAIL, version: 1, extract: true });
+  return { w, claimed: await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 }) };
+}
+const outcomeOf = (w: World): ExtractionOutcome => ExtractionOutcome.parse(JSON.parse(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get() as string));
+
+describe("a mail with attachment text only (D412)", () => {
+  it("is read from its attachment: segments from 1, and a quote from it passes the check", async () => {
+    const { w, claimed } = await claimG4Mail(file(`Die ${QUOTE}.`, "text-layer"));
+    const job = ClaimedJob.parse(claimed[0]);
+    const segments = job.windows.flatMap((window) => window.pack.segments);
+    expect(segments.map((s) => [s.n, s.speaker, s.attachment?.n, s.text])).toEqual([[1, null, 1, `Die ${QUOTE}.`]]);
+    expect(checkQuote(w.db, { kind: "mail", id: MAIL, quote: QUOTE })).toBe("found");
+  });
+
+  it("ends empty when its only readable attachment is an image description: stored, but never extracted", async () => {
+    const { w, claimed } = await claimG4Mail(file(`Ein Bild: ${QUOTE}.`, "description"));
+    expect(claimed).toEqual([]);
+    expect(outcomeOf(w)).toEqual({ state: "empty" });
+    expect(checkQuote(w.db, { kind: "mail", id: MAIL, quote: QUOTE })).toBe("not-found");
   });
 });
