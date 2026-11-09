@@ -8,6 +8,7 @@ import {
   type ClaimRequest,
   type ExtractionError,
   type ExtractionOutcome,
+  type RejectCode,
   type ResultRequest,
   type ResultResponse,
   type Usage,
@@ -35,6 +36,7 @@ import {
   tokensUsed,
   transientFailure,
   type JobRow,
+  type Rejection,
 } from "./jobs.js";
 import { buildPacks, participantSightings, type PackEntrySource, type SightingReader } from "./pack.js";
 import { currentProfileHash, profileOf, providerAllowed, type ExtractionSettings } from "./profile.js";
@@ -245,10 +247,10 @@ export class ExtractionService {
     const segments = segmentsOf(version);
     const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), request.windows.find((w) => w.index === frame.window_index)?.output));
     const issues = checks.flatMap((c) => (c.ok ? [] : c.issues));
-    if (issues.length > 0) return this.refuse(d, issues);
+    if (issues.length > 0) return this.refuse(d, issues, "invalid-output");
     const entries = dedupeAcrossWindows(checks.flatMap((c) => (c.ok ? c.entries : [])));
     if (entries.length === 0) return this.ended(d, { state: "empty" });
-    if (entries.length > MAX_ENTRIES_HARD) return this.refuse(d, [`entries: ${String(entries.length)} over the hard limit of ${String(MAX_ENTRIES_HARD)}`]);
+    if (entries.length > MAX_ENTRIES_HARD) return this.refuse(d, [`entries: ${String(entries.length)} over the hard limit of ${String(MAX_ENTRIES_HARD)}`], "over-hard-limit");
     const overVolume = entries.length > MAX_ENTRIES_PER_SOURCE;
     if (overVolume) this.deps.log.warn("extraction-volume", { scope, job: jobId, entries: entries.length });
     const declared = new Map<number, readonly NewEntity[]>();
@@ -268,8 +270,9 @@ export class ExtractionService {
     const codes = [...new Set(proposed.map((p) => ("code" in p ? p.code : p.outcome)))];
     const refusals = codes.map((code) => `entries: refused by intake (${code})`);
     // Who someone is cannot be fixed by the model: a second attempt would change nothing.
-    if (proposed.every((p) => p.outcome === "held")) return this.ended(d, { state: "rejected_output", issues: refusals });
-    return this.refuse(d, refusals);
+    if (proposed.every((p) => p.outcome === "held")) return this.ended(d, { state: "rejected_output", issues: refusals }, false, this.rejection("identity-held"));
+    // Only the secret scan depends on the ruleset: its code wins, so a new ruleset queues the job again (D411).
+    return this.refuse(d, refusals, codes.includes("secret-detected") ? "secret-detected" : "intake-refused");
   }
 
   /**
@@ -327,8 +330,8 @@ export class ExtractionService {
     })();
   }
 
-  /** One more attempt with the remedy (P5), then `rejected_output`. */
-  private refuse(d: Delivery, issues: readonly string[]): DeliverAnswer {
+  /** One more attempt with the remedy (P5), then `rejected_output` with `code`. */
+  private refuse(d: Delivery, issues: readonly string[], code: RejectCode): DeliverAnswer {
     const list = issues.slice(0, 50).map((i) => i.slice(0, 500));
     const outcome: ExtractionOutcome = { state: "rejected_output", issues: list };
     if (d.row.invalid_attempts < INVALID_OUTPUT_RETRIES) {
@@ -336,11 +339,16 @@ export class ExtractionService {
       const until = holdForRetry(d.db, d.row.id, d.mark, d.token, remedy, this.leaseSeconds, d.now);
       return { ok: true, response: { outcome, retry: { remedy, lease_until: until } } };
     }
-    return this.ended(d, outcome);
+    return this.ended(d, outcome, false, this.rejection(code));
   }
 
-  private ended(d: Delivery, outcome: ExtractionOutcome, overVolume = false): DeliverAnswer {
-    if (!finish(d.db, d.row.id, outcome, d.now, overVolume, d.mark)) return { ok: false, error: "lease-expired" };
+  /** A rejection under the active ruleset, the one a later ruleset compares against (D411). */
+  private rejection(code: RejectCode): Rejection {
+    return { code, ruleset: this.deps.settings.ruleset };
+  }
+
+  private ended(d: Delivery, outcome: ExtractionOutcome, overVolume = false, rejection: Rejection | null = null): DeliverAnswer {
+    if (!finish(d.db, d.row.id, outcome, d.now, overVolume, d.mark, rejection)) return { ok: false, error: "lease-expired" };
     if (outcome.state === "done" || outcome.state === "empty") this.retire(scopeOfJob(d.row.id), d.row);
     return { ok: true, response: { outcome, retry: null } };
   }

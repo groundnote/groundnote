@@ -381,6 +381,7 @@ describe("review fixes", () => {
     const answer = await deliver(w, await claimOne(w), result());
     expect(answer).toEqual({ ok: true, response: { outcome: { state: "rejected_output", issues: ["entries: refused by intake (identity-conflict)"] }, retry: null } });
     expect(w.db.prepare("SELECT outcome, code FROM extraction_entry").all()).toEqual([{ outcome: "held", code: "identity-conflict" }]);
+    expect(w.db.prepare("SELECT rejected_code, rejected_ruleset FROM extraction_job").get()).toEqual({ rejected_code: "identity-held", rejected_ruleset: w.settings.ruleset });
     expect(w.logs.some((l) => l.includes("extraction-identity-held"))).toBe(true);
   });
 
