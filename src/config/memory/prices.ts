@@ -21,6 +21,8 @@ export const LIST_PRICES: Readonly<Record<string, TokenPrice>> = {
 };
 
 /** The configured price, else the list price of the model; undefined when neither is known. */
+export function priceOf(extraction: { model?: string | undefined; price: TokenPrice }): TokenPrice;
+export function priceOf(extraction: { model?: string | undefined; price?: TokenPrice | undefined }): TokenPrice | undefined;
 export function priceOf(extraction: { model?: string | undefined; price?: TokenPrice | undefined }): TokenPrice | undefined {
   if (extraction.price !== undefined) return withListCacheRates(extraction.price, extraction.model);
   return extraction.model === undefined ? undefined : LIST_PRICES[extraction.model];
@@ -30,7 +32,7 @@ export function priceOf(extraction: { model?: string | undefined; price?: TokenP
  * A configured price takes the cache rates it lacks from the model's list price, so a price set without them
  * books cache reads and writes at the model's rates; a model not in the table leaves them absent.
  */
-export function withListCacheRates(price: TokenPrice, model: string | undefined): TokenPrice {
+function withListCacheRates(price: TokenPrice, model: string | undefined): TokenPrice {
   const list = model === undefined ? undefined : LIST_PRICES[model];
   return {
     ...price,
