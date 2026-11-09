@@ -33,6 +33,22 @@
       }
     },
     {
+      "name": "batched",
+      "value": {
+        "id": "acme-j0001",
+        "scope": "acme",
+        "source_id": "mail:<m1@example.org>",
+        "source_version": 1,
+        "profile_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "state": "batched",
+        "attempts": 0,
+        "next_attempt_at": null,
+        "rejected_code": null,
+        "rejected_ruleset": null,
+        "created_at": "2026-03-12T09:00:00.000Z"
+      }
+    },
+    {
       "name": "retry_wait",
       "value": {
         "id": "acme-j0001",

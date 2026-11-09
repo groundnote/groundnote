@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `extraction_job` gains a lane (`live` | `batch`) and the state `batched`, and the scope gains the table
+  `extraction_batch`, as the state of the coming Message Batches lane for backfill and re-extraction (D415). Nothing
+  writes `batch` yet and the single claim behaves as before; `extraction status` may name the state `batched`.
+  **Migration:** scope migration 0037 rebuilds `extraction_job` and puts every stored job on the `live` lane.
 - **Breaking:** the ruleset of the classification is no longer part of the extraction profile (D411). A new ruleset
   creates no extraction job; the first claim of a scope after the start and `extraction backfill` queue again only the
   jobs of the current profile whose output the secret scan of another or an unknown ruleset rejected. `extraction_job`
