@@ -34,7 +34,8 @@ type checker, and do not loosen a schema to make a test pass.
   fixtures, `eval/` or an issue.
 - The contract for data model, API and authentication is [docs/architecture.md](docs/architecture.md).
   A change to it goes into that file and into [docs/abweichungen.md](docs/abweichungen.md) together with
-  the code.
+  the code. German contract terms map to English identifiers in [docs/glossary.md](docs/glossary.md).
+- Open an issue before a change that touches approval, scope isolation or authentication.
 - Configuration is validated by the Zod schemas in `src/config/`. A change there must leave
   `groundnote.json` examples in the docs valid.
 - Security problems go through [SECURITY.md](SECURITY.md), not public issues.
@@ -49,6 +50,11 @@ type checker, and do not loosen a schema to make a test pass.
 | `src/extraction/` | Turning sources into proposals |
 | `src/approval/`, `src/decision/` | Approval page and the code that decides |
 | `src/search/` | Search stages a, b and c |
+| `src/mcp/`, `src/http/` | MCP tools and the HTTP API |
+| `src/auth/` | Authentication and scope checks |
+| `src/db/migrations/` | Schema migrations of the instance and of every scope |
+| `src/memory/` | Wiring of extraction, feeders and connectors at runtime |
+| `test/` | Vitest suites; `test/security/` is the prompt-injection corpus |
 | `src/backup/`, `src/redaction/` | Backups, restore and erasure |
 | `docs/guide/` | Operator guides |
 | `docs/*.md` | Design documents and contracts |

@@ -86,7 +86,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "feeders login": {
     usage: ["groundnote feeders login <feeder-id> [--json]"],
     about: "Signs one person in for a graph-delegated feeder (device code, docs/m365.md). Prints a code and a Microsoft page; the person signs in there with the configured mailbox. The service keeps the refresh token encrypted. Exit 1 when the sign-in was declined, expired or made with another account.",
-    examples: ["groundnote feeders login ruben-mail"],
+    examples: ["groundnote feeders login team-mail"],
   },
   "feeders status": {
     usage: ["groundnote feeders status [--json]"],
@@ -118,8 +118,8 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   },
   "grants add": {
     usage: [
-      "groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide [--label <l>] [--json]",
-      "groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose [--label <l>] [--json]",
+      "groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide,redact [--label <l>] [--json]",
+      "groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose,extract,handoff [--label <l>] [--json]",
     ],
     about: "Adds a grant. A bearer service grant prints its new token on stdout once (--json: inside {id, token}).",
     examples: ['groundnote grants add --kind service --scope acme --rights propose --label "mail feeder" > feeder.token'],

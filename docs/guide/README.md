@@ -1,13 +1,13 @@
 # Operator guides
 
-These pages are for the person who runs a Groundnote instance. Each guide states what you need
-before you start, the exact commands, the output you should see, a check that the step worked and how
-to undo it. The other documents under `docs/` are design documents and contracts: read them when you
-want to know why something works the way it does.
+These pages are for the person who runs a Groundnote instance, ordered by task. A guide states what
+you need before you start, the exact commands, the output you should see, a check that the step worked
+and how to undo it. Where a task has no guide of its own yet, the table points to the reference page
+that covers it. The design documents under `docs/` explain why something works the way it does.
 
 Commands assume the Docker setup of the quickstart, where the container is called `groundnote` and
-the CLI runs as `docker exec groundnote groundnote …`. On a machine without Docker, drop the
-`docker exec groundnote` prefix.
+the CLI runs as `docker exec groundnote groundnote …`. On a machine without Docker, run
+`node dist/ops/cli.js …` from a checkout built with `pnpm install && pnpm build` instead.
 
 ## Start
 

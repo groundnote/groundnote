@@ -6,7 +6,7 @@
 
 Paths below are relative to the repository root (https://github.com/groundnote/groundnote). Operators
 start with the guides; contributors start with AGENTS.md. Commands in the guides assume a Docker
-container called `groundnote`; without Docker, drop the `docker exec groundnote` prefix.
+container called `groundnote`; without Docker, run `node dist/ops/cli.js` from a built checkout instead.
 
 ## Operator guides
 

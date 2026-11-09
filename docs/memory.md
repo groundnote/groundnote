@@ -3,7 +3,7 @@
 **Status: specified 2026-11-06, binding for the code, not built.** This file extends [architecture.md](architecture.md)
 the way [graph.md](graph.md) and [approval-modes.md](approval-modes.md) do; what they say holds unless a section here says
 otherwise. Source of the contract: the German `gedaechtnis.md`,
-its twelve decisions, the operator's answers and the decisions on intelligence of 2026-11-06, worked in below as the current state. Names and shapes are in code (`src/contracts/*.ts`, `src/config/memory/*.ts`); this
+its twelve decisions, the maintainers' answers and the decisions on intelligence of 2026-11-06, worked in below as the current state. Names and shapes are in code (`src/contracts/*.ts`, `src/config/memory/*.ts`); this
 file gives only the rules a type cannot carry. §1–§12 keep the numbering of the German decisions, and code comments cite
 them. Departures are in the last section. Vendor facts were read in the vendors' documentation on 2026-11-06.
 
@@ -465,7 +465,7 @@ an empty budget neither switches the check off nor sends everything to a person.
 Each use is switched per scope in `memory.scopes.<s>.jev_uses` (`support`, `relation`), off by default, and needs the scope's
 `reranker` and `typesafe` in its `providers_allowed`. Attachments never go to JEV.
 
-**Operator's answers of 2026-11-06.** `jev_uses` is its own switch per scope beside the reranker, so widening what leaves the server
+**Maintainer answers of 2026-11-06.** `jev_uses` is its own switch per scope beside the reranker, so widening what leaves the server
 is always a separate step; the operator turns it on per scope. `partial` marks the statement only and holds a proposal, as `unsupported`
 does; the decision named only `unsupported`.
 

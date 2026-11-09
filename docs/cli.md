@@ -356,15 +356,15 @@ refusal as at service start) are exit 1 with that code; the token is not sent.
 
 ```
 groundnote grants list [--scope <s>] [--all] [--json]
-groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide [--label <l>] [--json]
-groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose [--label <l>] [--json]
+groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide,redact [--label <l>] [--json]
+groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose,extract,handoff [--label <l>] [--json]
 groundnote grants disable <grant-id> [--json]
 ```
 
 `grant add|disable` are **renamed** to `grants …` (no alias, D97); `groundnote grant …` exits 2
 with the message `renamed: use groundnote grants …`. `list` shows active grants (`--all` includes
 disabled ones) with id, kind, auth, identity (e-mail or Access common name; a bearer grant shows a
-fingerprint, never a token), scopes, rights, label and dates. `add --kind service` without
+fingerprint, never a token), scopes, rights, label and dates. Pass only the rights the grant needs: a person may hold `read`, `propose`, `decide` and `redact`; a service `read`, `propose`, `extract` (an external extraction runner) and `handoff`. `add --kind service` without
 `--access-common-name` prints the new bearer token on stdout once (`--json`: inside `{id, token}`).
 
 ```sh
