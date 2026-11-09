@@ -1,5 +1,5 @@
 import { MailId } from "../domain/schemas.js";
-import { checkProducedRequest, isBlankLabel, isBlankText, MailAuth, NO_SOURCE_LIMITS, type SourceRefusal, type SourceRequest } from "../domain/source-schemas.js";
+import { checkProducedRequest, isBlankLabel, isBlankText, type MAIL_NO_TEXT, MailAuth, NO_SOURCE_LIMITS, type SourceRefusal, type SourceRequest } from "../domain/source-schemas.js";
 
 /**
  * Pure reading of mail headers (docs/feeders.md §10.3). `auth` comes only from `Authentication-Results`
@@ -93,7 +93,7 @@ export function htmlToText(html: string): string {
 
 // ---------------------------------------------------------------- import of files (§16.3)
 
-export type MailImportCode = "import-unparsable" | "import-no-message-id" | "mail-id-invalid" | "mail-no-text" | "source-invalid" | SourceRefusal;
+export type MailImportCode = "import-unparsable" | "import-no-message-id" | "mail-id-invalid" | typeof MAIL_NO_TEXT | "source-invalid" | SourceRefusal;
 
 interface Structured {
   value: string;
@@ -470,14 +470,14 @@ export function importedMail(bytes: Uint8Array, scope: string): ImportedMail {
   const walked = parseRawMail(bytes);
   const at = occurredAt(entity.headers);
   if (walked === null || at === null) return { ok: false, code: "import-unparsable" };
-  if (walked.text === null || isBlankText(walked.text)) return { ok: false, code: "mail-no-text" };
   const subject = decodeHeaderWords(headerValue(entity.headers, "subject") ?? "").trim();
   const from = decodeHeaderWords(headerValue(entity.headers, "from") ?? "").trim();
   const check = checkProducedRequest(
     {
       scope,
       source: { kind: "mail", id, title: isBlankLabel(subject) ? NO_SUBJECT : subject, occurred_at: at, sender: isBlankLabel(from) ? null : from, thread: threadOf(entity.headers, id), link: null },
-      text: walked.text,
+      // A file's attachments carry no text here, so a mail without readable text stays refused (§16.3).
+      ...(walked.text === null || isBlankText(walked.text) ? {} : { text: walked.text }),
       attachments: walked.attachments.map((attachment) => ({ filename: attachment.filename === null || isBlankLabel(attachment.filename) ? NO_NAME : attachment.filename, media_type: attachment.mediaType, size: attachment.size, external: null, text: null, text_origin: null })),
     },
     NO_SOURCE_LIMITS,

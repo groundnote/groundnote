@@ -284,7 +284,7 @@ describe("POST /v1/sources", () => {
   it("answers 400 validation-failed with issues", async () => {
     const f = await setup();
     const { token } = bearer(f);
-    const invalid = await post(f, token, mailRequest({ text: undefined }));
+    const invalid = await post(f, token, mailRequest({ text: "" }));
     expect(invalid.status).toBe(400);
     const json = await body(invalid);
     expect(json.error).toBe("validation-failed");
@@ -292,6 +292,46 @@ describe("POST /v1/sources", () => {
     const malformed = await post(f, token, "{not json");
     expect(malformed.status).toBe(400);
     expect(await body(malformed)).toMatchObject({ error: "validation-failed" });
+  });
+
+  describe("a mail without text or subject (G4)", () => {
+    const PDF = { filename: "angebot.pdf", media_type: "application/pdf", size: 2048, external: null };
+    const NO_TEXT = { error: "mail-no-text", message: "a mail needs text or an attachment with text" };
+
+    it("stores a mail whose only text is in an attachment, and one without subject", async () => {
+      const f = await setup();
+      const { token } = bearer(f);
+      const attachmentOnly = mailRequest({ text: undefined, attachments: [{ ...PDF, text: "Angebot 4711, gültig bis Mai", text_origin: "text-layer" }] });
+      expect((await post(f, token, attachmentOnly)).status).toBe(201);
+      const untitled = mailRequest({ source: { ...(mailRequest().source as object), id: "mail:<ohne-betreff@example.org>", title: null } });
+      expect((await post(f, token, untitled)).status).toBe(201);
+      const rows = f.stores.scopes.open("acme").prepare("SELECT id, title, excerpt FROM source ORDER BY id").all();
+      expect(rows).toEqual([
+        { id: "mail:<abc@example.org>", title: "Lieferzeit Haken", excerpt: "" },
+        { id: "mail:<ohne-betreff@example.org>", title: null, excerpt: mailRequest().text },
+      ]);
+    });
+
+    it.each([
+      ["an attachment of spaces only", { text: undefined, attachments: [{ ...PDF, text: "  \n\t", text_origin: "ocr" }] }],
+      ["neither text nor attachment text", { text: undefined, attachments: [{ ...PDF, text: null, text_origin: null }] }],
+      ["a text of spaces only", { text: " \r\n ", attachments: [] }],
+    ])("answers 422 mail-no-text for %s, without a field value, and stores nothing", async (_name, overrides) => {
+      const f = await setup();
+      const { token } = bearer(f);
+      const response = await post(f, token, mailRequest(overrides));
+      expect(response.status).toBe(422);
+      expect(await body(response)).toEqual(NO_TEXT);
+      expect(f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM source").get()).toEqual({ n: 0 });
+    });
+
+    it("answers 403 before the rule on text for a caller without the right", async () => {
+      const f = await setup();
+      const { token } = bearer(f, ["acme"], ["read"]);
+      const response = await post(f, token, mailRequest({ text: undefined, attachments: [] }));
+      expect(response.status).toBe(403);
+      expect(await body(response)).toEqual({ error: "channel-not-allowed" });
+    });
   });
 
   it("answers 503 scope-locked for a locked scope", async () => {

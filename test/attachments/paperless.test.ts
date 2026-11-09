@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { paperlessClient, withPaperlessText, type PaperlessClient } from "../../src/attachments/paperless.js";
+import { bearerIdentity } from "../../src/db/ops-store.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
+import { newServiceToken } from "../../src/ops/app.js";
+import { accessApp, body, type AppFixture } from "../http/fixture.js";
 
 const SECRETS = { kind: "paperless" as const, apiToken: "paperless-token-value" };
 const SERVED = { scopes: new Set(["acme"]), grants: new Set(["service:1"]) };
@@ -70,5 +73,40 @@ describe("withPaperlessText", () => {
     const otherScope = await withPaperlessText(request([scan("paperless:42")], "beta"), { grant: "service:1" }, SERVED, counting, (m) => misses.push(m));
     expect([byPerson.attachments[0]?.text, otherScope.attachments[0]?.text, asked]).toEqual([null, null, 0]);
     expect(misses).toEqual(["grant-not-allowed"]);
+  });
+});
+
+describe("POST /v1/sources with a mail whose only text is in Paperless (G4)", () => {
+  const fixtures: AppFixture[] = [];
+  afterEach(() => {
+    for (const f of fixtures.splice(0)) f.close();
+  });
+
+  async function store(text: string): Promise<{ status: number; body: Record<string, unknown>; f: AppFixture }> {
+    const answering: PaperlessClient = { documentText: () => Promise.resolve({ ok: true, text }) };
+    const f = await accessApp(["acme"], {
+      memory: { attachmentText: (request, caller) => withPaperlessText(request, caller, { scopes: new Set(["acme"]), grants: new Set([caller.grant]) }, answering, () => undefined) },
+    });
+    fixtures.push(f);
+    const token = newServiceToken();
+    f.stores.ops.createGrant({ kind: "service", auth: "bearer", identity: bearerIdentity(token), scopes: ["acme"], rights: ["read", "propose"], label: null });
+    const payload = {
+      scope: "acme",
+      source: { kind: "mail", id: "mail:<p2@example.org>", title: null, occurred_at: "2026-11-03T08:00:00.000Z", sender: null, thread: null, link: null },
+      attachments: [scan("paperless:42")],
+    };
+    const response = await f.app.request("/v1/sources", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(payload) });
+    return { status: response.status, body: await body(response), f };
+  }
+
+  it("stores it once Paperless gave the text", async () => {
+    const stored = await store("Rechnung 2026-117, fällig am 30.11.");
+    expect(stored.status).toBe(201);
+    expect(stored.f.stores.scopes.open("acme").prepare("SELECT text, text_origin FROM source_attachment").all()).toEqual([{ text: "Rechnung 2026-117, fällig am 30.11.", text_origin: "ocr" }]);
+  });
+
+  it("answers 422 mail-no-text when Paperless gives no readable text", async () => {
+    const refused = await store("  \n ");
+    expect([refused.status, refused.body]).toEqual([422, { error: "mail-no-text", message: "a mail needs text or an attachment with text" }]);
   });
 });

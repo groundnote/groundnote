@@ -726,17 +726,17 @@ const Segment = z.object({ start_s: z.number().int().nonnegative(),
 const SourceRequest = z.object({
   scope: ScopeName,
   source: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("mail"), id: MailId, title: z.string().min(1).max(500),
+    z.object({ kind: z.literal("mail"), id: MailId, title: z.string().min(1).max(500).nullable(),   // D412
                occurred_at: Instant, sender: z.string().max(500).nullable(),
                thread: MailId.nullable(), link: Link.nullable() }).strict(),
     z.object({ kind: z.literal("jamie"), id: JamieId, title: z.string().min(1).max(500),
                occurred_at: Instant, sender: z.string().max(500).nullable(),
                link: Link }).strict(),
   ]),
-  text: z.string().min(1).max(5_000_000).optional(),               // mail: required
+  text: z.string().min(1).max(5_000_000).optional(),               // mail: text or an attachment with text (D412)
   segments: z.array(Segment).min(1).max(20_000).optional(),         // jamie: required, start_s non-decreasing
   attachments: z.array(AttachmentIn).max(200),                      // complete, incl. unreadable ones
-}).strict();   // superRefine: mail ⇔ text present and no segments; jamie ⇔ segments present and no text
+}).strict();   // superRefine: mail has no segments; jamie ⇔ segments present and no text. After the shape: a mail without readable text or attachment text is 422 mail-no-text (D412)
 
 const SourceStored = z.object({ created: z.boolean(), id: z.string(), version: z.number().int().min(1) });   // id = source id (D66)
 // slice F (feeders.md §6.1): source gains kind "chat" (ChatId, link nullable); participants: Participant[] for jamie and chat

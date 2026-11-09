@@ -62,8 +62,8 @@ export interface PaperlessServed {
 
 /**
  * Fills the text of every attachment that names a Paperless document and has none, for a scope this
- * Paperless serves and a grant it trusts. Never fails the request: a miss is counted and the attachment
- * keeps its name only.
+ * Paperless serves and a grant it trusts. Never fails the request itself: a miss is counted and the attachment
+ * keeps its name only; a mail whose only text would have come from it is then `mail-no-text` (D412).
  */
 export async function withPaperlessText(request: SourceRequest, caller: { grant: string }, served: PaperlessServed, client: PaperlessClient, note: (miss: PaperlessMiss | "grant-not-allowed") => void): Promise<SourceRequest> {
   if (!served.scopes.has(request.scope)) return request;

@@ -838,8 +838,9 @@ function storedUnits(db: Db, sourceId: string, version: number, kind: StoredKind
   const head = db
     .prepare("SELECT substr(CAST(value AS BLOB), 1, ?) FROM source_reading WHERE source_id = ? AND version = ? AND form = 'lines'")
     .pluck()
-    .get(MAX_LOCATING_BYTES, sourceId, version) as Buffer | undefined;
-  if (head === undefined) return [];
+    .get(MAX_LOCATING_BYTES, sourceId, version) as Buffer | null | undefined;
+  // `substr` of an empty blob is NULL in SQLite: a mail without text (D412) has no unit to locate.
+  if (head === undefined || head === null) return [];
   const whole = head.length < MAX_LOCATING_BYTES ? head : head.subarray(0, Math.max(head.lastIndexOf(0x20), head.lastIndexOf(0x0a), 0));
   const startOf = db.prepare("SELECT start_s FROM current_source_segment WHERE source_id = ? AND n = ?").pluck();
   const units: Unit[] = [];

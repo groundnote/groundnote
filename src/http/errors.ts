@@ -35,6 +35,7 @@ export type ErrorCode =
   | "source-conflict"
   | "source-control-char"
   | "source-too-large"
+  | "mail-no-text"
   | "source-rule-limit"
   | "payload-too-large"
   | "read-timeout"

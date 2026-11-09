@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SourceRequest } from "../../src/domain/source-schemas.js";
+import { checkSourceRequest, checkSourceShape, MAIL_NO_TEXT, NO_SOURCE_LIMITS, SourceRequest } from "../../src/domain/source-schemas.js";
 import { canonicalSegments } from "../../src/domain/sources.js";
 import { jamieRequest, mailRequest } from "./sources-fixtures.js";
 
@@ -15,10 +15,32 @@ describe("SourceRequest", () => {
   });
 
   it("ties text to mail and segments to jamie", () => {
-    expect(issuePaths(mailRequest({ text: undefined }))).toEqual(["text"]);
+    expect(issuePaths(mailRequest({ text: undefined }))).toEqual([]);
     expect(issuePaths(mailRequest({ segments: [{ start_s: 0, speaker: null, text: "x" }] }))).toEqual(["segments"]);
     expect(issuePaths(jamieRequest({ segments: undefined }))).toEqual(["segments"]);
     expect(issuePaths(jamieRequest({ text: "transcript" }))).toEqual(["text"]);
+  });
+
+  it("takes a mail without subject, and refuses an empty subject", () => {
+    expect(issuePaths(mailRequest({ source: { ...(mailRequest().source as object), title: null } }))).toEqual([]);
+    expect(issuePaths(mailRequest({ source: { ...(mailRequest().source as object), title: "" } }))).toEqual(["source.title"]);
+    expect(issuePaths(jamieRequest({ source: { ...(jamieRequest().source as object), title: null } }))).toEqual(["source.title"]);
+  });
+
+  it("needs readable text or an attachment with readable text in a mail, and judges it after the form (G4)", () => {
+    const pdf = { filename: "a.pdf", media_type: "application/pdf", size: 1, external: null };
+    const code = (overrides: Record<string, unknown>): string => {
+      const check = checkSourceRequest(mailRequest(overrides), NO_SOURCE_LIMITS);
+      return check.ok ? "ok" : check.code;
+    };
+    expect(code({ text: undefined, attachments: [{ ...pdf, text: "Angebot 42", text_origin: "text-layer" }] })).toBe("ok");
+    expect(code({ text: "  \n ", attachments: [{ ...pdf, text: "Angebot 42", text_origin: "ocr" }] })).toBe("ok");
+    expect(code({ text: undefined, attachments: [{ ...pdf, text: " \t\n", text_origin: "ocr" }] })).toBe(MAIL_NO_TEXT);
+    expect(code({ text: undefined, attachments: [{ ...pdf, text: null, text_origin: null }] })).toBe(MAIL_NO_TEXT);
+    expect(code({ text: " \u0000 ", attachments: [] })).toBe("source-control-char");
+    expect(code({ text: "   ", attachments: [] })).toBe(MAIL_NO_TEXT);
+    expect(checkSourceShape(mailRequest({ text: undefined, attachments: [] }), NO_SOURCE_LIMITS).ok).toBe(true);
+    expect(checkSourceRequest(jamieRequest(), NO_SOURCE_LIMITS).ok).toBe(true);
   });
 
   it("needs non-decreasing start_s", () => {
