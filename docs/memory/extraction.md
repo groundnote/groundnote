@@ -176,8 +176,8 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
   quote `propose` takes (2000 characters): its runs then stay as written and the check refuses the quote, so
   markers in a model's answer cannot make the server build a text of millions of characters. A source that holds the literal text `[U+XXXX×n]` cannot be quoted
   across it, as with `[U+XXXX]` before.
-- Prompt `p3` also states each coupling the details schema refines: a fact or trait value only with a key from
-  `TRAIT KEYS`, else both null and the value in the statement; `stated` sets rationale and rationale_quote,
+- Prompt `p3` also states each coupling the details schema refines, both ways: a fact's or trait's key and value
+  are both set or both null, a value only with a key from `TRAIT KEYS`, else the value goes into the statement; `stated` sets rationale and rationale_quote,
   `not-stated` neither; only a resolution has `motivated_by`; an event's `occurred` fits its `precision`. A
   failed refinement names its fixed message in the remedy (`schema-custom (key and value are set together)`),
   taken only from a list in `check.ts`. Under `p2`, 13 of 24 mails needed a retry, 25 of 26 issues a value

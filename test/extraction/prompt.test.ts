@@ -30,11 +30,12 @@ describe("entity fields name what the statement is about (D385)", () => {
  * was (none). The frame states each coupling the schema refines, so the first answer can hold.
  */
 describe("coupled details fields", () => {
-  it("tells the model that a value needs a key and otherwise goes into statement", () => {
+  it("tells the model that key and value come together, a value needs a key and otherwise goes into statement", () => {
     const { system } = renderPrompt(validFixture("extraction/context-pack", "first-version", ContextPack));
-    expect(system).toMatch(/a value only together with a key from TRAIT KEYS/);
-    expect(system).toMatch(/With TRAIT KEYS \(none\) or no fitting key, key and value are both null and the value goes into statement/);
-    expect(DETAILS_GUIDE).toMatch(/"value": text only with a key, else null/);
+    expect(system).toMatch(/key and value are both set or both null; value only with a key from TRAIT KEYS/);
+    expect(system).toMatch(/With TRAIT KEYS \(none\) or no fitting key, both are null and the value goes into statement/);
+    expect(DETAILS_GUIDE.match(/key and value are both set or both null/g)).toHaveLength(2);
+    expect(DETAILS_GUIDE).toMatch(/"key": key from TRAIT KEYS or null/);
   });
 
   it("states the couplings of resolution and event", () => {
