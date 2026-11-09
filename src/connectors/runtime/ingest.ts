@@ -79,6 +79,17 @@ const TROUBLE_LIMIT_MS = 24 * 60 * MINUTE_MS;
 const SETTLED_MS = 2 * MINUTE_MS;
 const CODE = /^[a-z][a-z0-9-]{1,60}$/;
 
+/**
+ * D322: the item was read at the foreign edit time `upstreamEditedAt` or later, and after that edit's
+ * minute was over, so no later edit of the same minute can be missing. Also the rule of a check before
+ * quoting (D408).
+ */
+export function settledCurrent(item: { edited_at?: string | null; seen_at?: string }, upstreamEditedAt: string): boolean {
+  if (item.edited_at === null || item.edited_at === undefined || item.seen_at === undefined) return false;
+  const stored = Date.parse(item.edited_at);
+  return Date.parse(upstreamEditedAt) <= stored && Date.parse(item.seen_at) >= stored + SETTLED_MS;
+}
+
 /** A failure the connector reported (its own error with a `code`), as against a fault of the runtime. */
 class ConnectorFailure {
   constructor(readonly code: string) {}
@@ -191,8 +202,7 @@ export function ingestRuntime(config: IngestConnectorConfig, connector: IngestCo
     if (known?.state !== "present" || known.edited_at === null || known.edited_at === undefined || known.seen_at === undefined) return false;
     const reread = cursorOf(deps.ops, owner, REREAD);
     if (reread !== null && Date.parse(known.seen_at) < Date.parse(reread)) return false;
-    const stored = Date.parse(known.edited_at);
-    return Date.parse(editedAt) <= stored && Date.parse(known.seen_at) >= stored + SETTLED_MS;
+    return settledCurrent(known, editedAt);
   }
 
   function forget(ref: string): void {

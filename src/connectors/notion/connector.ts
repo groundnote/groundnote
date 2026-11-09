@@ -338,6 +338,15 @@ export function notionConnector(config: IngestConnectorConfig, runtime: Connecto
       return documentOf(id, page);
     },
 
+    /** Gone as `fetch` sees it without a request more: not found, archived or in the trash. */
+    async peek(ref: string, signal: AbortSignal): Promise<{ state: "present"; edited_at: string } | { state: "gone" }> {
+      const id = normalizeNotionId(ref);
+      if (id === null) throw new NotionError("ref-invalid");
+      const page = await client.peekPage(id, signal);
+      if (page === null || page.archived || page.in_trash) return { state: "gone" };
+      return { state: "present", edited_at: isoMs(page.last_edited_time) };
+    },
+
     verifyEvent(raw: { headers: Headers; body: Uint8Array }): Promise<string[]> {
       return new Promise((resolve) => {
         resolve(verifiedRefs(opts.webhookSecret, raw));

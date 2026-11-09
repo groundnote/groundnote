@@ -84,6 +84,11 @@ export interface IngestConnector {
   /** Every change after `cursor`, oldest first; this reconciliation is the truth, webhooks only speed it up. */
   changes(cursor: string | null): AsyncIterable<DocumentChange>;
   fetch(ref: string): Promise<ForeignDocument | GoneDocument>;
+  /**
+   * The foreign edit time of a known ref, for a check before quoting (D408): no content, no retry, and no
+   * wait past `signal`. Throws an error with a `code` when it fails.
+   */
+  peek?(ref: string, signal: AbortSignal): Promise<{ state: "present"; edited_at: string } | { state: "gone" }>;
   /** Checks the signature and returns refs only: an event is never read as content. Throws when it fails. */
   verifyEvent?(raw: { headers: Headers; body: Uint8Array }): Promise<string[]>;
 }
