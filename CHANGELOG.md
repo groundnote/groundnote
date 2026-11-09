@@ -181,7 +181,10 @@ All notable changes to this project are documented here. The format follows
   reads back as the stored text, up to whitespace the quote checks collapse anyway. The system prompt asks to answer
   again every entry of PREVIOUS ENTRIES that the new version still carries. Other prompts (judges, MCP) are
   unchanged. A synthetic newsletter mail of twelve paragraphs with a spaced preheader shrinks from 7 578 to 2 522
-  characters of user prompt.
+  characters of user prompt. The system prompt and the details guide state each coupling of the details fields (a
+  fact or trait value only with a trait key, else both null), and a refused refinement names its fixed message in
+  the remedy (`schema-custom (key and value are set together)`); under `p2`, 13 of 24 mails needed a retry, 25 of
+  26 issues a value without a key.
 - Notion connectors no longer feed the extractor by default (D407): `connectors[].extract` takes `"all"` or `"off"`,
   default `"off"`, read from the connector that fed a page. A boolean is refused at start with a message naming the new
   value. Migration: replace `extract: true` by `"all"` and `extract: false` by `"off"`, or drop the key to stop

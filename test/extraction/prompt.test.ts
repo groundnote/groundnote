@@ -26,6 +26,26 @@ describe("entity fields name what the statement is about (D385)", () => {
 });
 
 /*
+ * Prompt p3: 13 of 24 jobs needed a retry, 25 of 26 issues were a value without a key while TRAIT KEYS
+ * was (none). The frame states each coupling the schema refines, so the first answer can hold.
+ */
+describe("coupled details fields", () => {
+  it("tells the model that a value needs a key and otherwise goes into statement", () => {
+    const { system } = renderPrompt(validFixture("extraction/context-pack", "first-version", ContextPack));
+    expect(system).toMatch(/a value only together with a key from TRAIT KEYS/);
+    expect(system).toMatch(/With TRAIT KEYS \(none\) or no fitting key, key and value are both null and the value goes into statement/);
+    expect(DETAILS_GUIDE).toMatch(/"value": text only with a key, else null/);
+  });
+
+  it("states the couplings of resolution and event", () => {
+    const { system } = renderPrompt(validFixture("extraction/context-pack", "first-version", ContextPack));
+    expect(system).toMatch(/`stated` sets rationale and rationale_quote, `not-stated` sets both to null/);
+    expect(system).toMatch(/Only a resolution has motivated_by/);
+    expect(system).toMatch(/`occurred` fits `precision`/);
+  });
+});
+
+/*
  * Prompt p3 (D412): a mail's sender stands once per window, blocks of the extracted source name it `src`
  * instead of its message id, and runs of equal hidden characters are folded. Invariant 11 still holds:
  * every foreign text is inside a block, and no block header carries foreign text.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkWindow, dedupeAcrossWindows, parseOutput, quoteStartsIn, unframedQuote, type WindowFrame } from "../../../src/extraction/check.js";
+import { checkWindow, dedupeAcrossWindows, parseOutput, quoteStartsIn, schemaIssue, unframedQuote, type WindowFrame } from "../../../src/extraction/check.js";
 import { normalizeQuote } from "../../../src/domain/quote-check.js";
 import { neutralize } from "../../../src/security/untrusted.js";
 import { commitment, result, SEGMENTS } from "./setup.js";
@@ -120,6 +120,19 @@ describe("checkWindow", () => {
     expect(issues(result([commitment()], [{ handle: "new:1", type: "organization", name: "Einkauf", aliases: [], participant: null }]))).toEqual([
       "window 1, new_entities[0].type: entity-type-unknown, use one of organisation, person",
     ]);
+  });
+
+  it("says which coupling failed when a value comes without its key", () => {
+    const unkeyed = commitment({ kind: "trait", details: { person: "entity/acme-e0001", key: null, value: "per Telefon", self_stated: true } });
+    expect(issues(result([unkeyed], []))).toEqual(["window 1, entries[0].details.value: schema-custom (key and value are set together)"]);
+  });
+
+  it("adds only a listed message of the schema, never another one", () => {
+    const at = { path: ["entries", 0, "details", "value"], code: "custom" };
+    expect(schemaIssue("window 1", { ...at, message: "Gehalt von Frau X: 5000 EUR" })).toBe("window 1, entries[0].details.value: schema-custom");
+    expect(schemaIssue("window 1", { ...at, code: "invalid_type", message: "key and value are set together" })).toBe(
+      "window 1, entries[0].details.value: schema-invalid_type",
+    );
   });
 
   it("names paths and codes only, never text of the output", () => {

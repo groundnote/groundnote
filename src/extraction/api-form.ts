@@ -19,11 +19,11 @@ const refs = z.array(z.string());
 /** The fields of `details` per kind, as the model reads them in the schema. */
 export const DETAILS_GUIDE = [
   "JSON text of the details object of this entry's kind, every field set, null where the source says nothing; the text null for rule and note.",
-  'fact: {"subject": the entity the fact is about, never the speaker only for saying it, "key": trait key or null, "value": text or null}.',
+  'fact: {"subject": the entity the fact is about, never the speaker only for saying it, "key": trait key or null, "value": text only with a key, else null}.',
   'resolution: {"subjects": [entity], "decided_by": [entity], "rationale_state": "stated" or "not-stated", "rationale": text or null, "rationale_quote": verbatim text or null, "alternatives": [text]}.',
   'commitment: {"debtor": entity who promised, "creditor": entity promised to, or null, "due": "YYYY-MM-DD" or "none", "due_basis": "stated" or "derived"}.',
   'question: {"asked_by": entity or null, "asked_of": entity or null}.',
-  'trait: {"person": entity, "key": trait key or null, "value": text or null, "self_stated": true or false}.',
+  'trait: {"person": entity, "key": trait key or null, "value": text only with a key, else null, "self_stated": true or false}.',
   'event: {"occurred": date of its precision, "precision": "instant", "day" or "month", "participants": [entity]}.',
   "An entity is entity/<id> from PARTICIPANTS or new:<n> from new_entities.",
 ].join(" ");

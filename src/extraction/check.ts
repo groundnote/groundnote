@@ -162,13 +162,31 @@ function checkEntry(frame: WindowFrame, entry: ExtractedEntry, at: string, issue
 const SCHEMA_KEY = /^[a-z][a-z_]{0,39}$/;
 
 /**
- * Zod's messages can repeat what the output held (an unknown key, a received value), so an issue is
- * built from the path and the issue code alone; that text is stored and goes back into a prompt.
+ * The fixed messages of the refinements `ExtractionResult` runs (src/contracts/kinds.ts, extraction.ts).
+ * A bare `schema-custom` does not say which coupling failed, so the retry repeated the mistake.
  */
-function schemaIssue(label: string, issue: { path: readonly PropertyKey[]; code: string }): string {
+const SCHEMA_REASONS: ReadonlySet<string> = new Set([
+  "key and value are set together",
+  "rationale is set exactly when rationale_state is stated",
+  "rationale_quote is set exactly when rationale_state is stated",
+  "no due date can be derived",
+  "occurred does not fit precision",
+  "only a resolution has motivated_by",
+  "a rule or note states when it applies",
+  "handle-duplicate",
+  "handle-undeclared",
+]);
+
+/**
+ * Zod's messages can repeat what the output held (an unknown key, a received value), so an issue is
+ * built from the path and the issue code alone; that text is stored and goes back into a prompt. Only
+ * a message of `SCHEMA_REASONS` is added, never one from elsewhere.
+ */
+export function schemaIssue(label: string, issue: { path: readonly PropertyKey[]; code: string; message: string }): string {
   const path = issue.path.map((part) => (typeof part === "number" ? `[${String(part)}]` : typeof part === "string" && SCHEMA_KEY.test(part) ? part : "?"));
   const code = SCHEMA_KEY.test(issue.code) ? issue.code : "invalid";
-  return `${label}, ${path.join(".").replaceAll(".[", "[") || "(root)"}: schema-${code}`;
+  const reason = code === "custom" && SCHEMA_REASONS.has(issue.message) ? ` (${issue.message})` : "";
+  return `${label}, ${path.join(".").replaceAll(".[", "[") || "(root)"}: schema-${code}${reason}`;
 }
 
 export function checkWindow(frame: WindowFrame, output: unknown): WindowCheck {
