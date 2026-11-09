@@ -16,7 +16,7 @@ export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 export const RULESET = "r13";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "57d5244b38e27b21516ead4224a8273537a0ad14725952c06d369ec018110aab";
+export const RULESET_SHA256 = "33bfb78624fe3507797c3c5a93f05c0791b7036d4d7c7ad7a4ca1944ab465267";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -147,11 +147,13 @@ export const SECRET_STEM =
  * names what the compound ends in, often a product, and counts only as a weak keyword (`SECRET_KEY_WORD`): an
  * invoice number in the sentence of such a compound once rejected a whole extraction job as a secret. At the
  * start or end of a compound (`Pass-Code`, `WLAN-Pass`, `Router-Pass`), and in the middle before a credential
- * ending (`WLAN-Pass-Schlüssel`, `Router-Pass-Daten`, `Admin-Pass-Hash`), it stays strong. The lookarounds
+ * ending (`WLAN-Pass-Schlüssel`, `Router-Pass-Daten`, `Admin-Pass-Hash`, `WLAN-Pass-Key`), it stays strong;
+ * `-Wort`, `-Phrase` and `-Code` need no ending here, `SECRET_STEM` reads them joined (`passw`, `passphrase`,
+ * `passcode`). The lookarounds
  * stand after the literal, so they run only where `pass` matched.
  */
 export const SECRET_SHORT =
-  /(?<!\p{L})(?:pin|tan|otp|pw|pass(?:(?![\p{Pd}\u2212]+\p{L})|(?<!\p{L}[\p{Pd}\u2212]+pass)|(?=[\p{Pd}\u2212]+(?:schluessel|wort|woert|daten|hash|code|phrase|key))))s?(?!\p{L})/u;
+  /(?<!\p{L})(?:pin|tan|otp|pw|pass(?:(?![\p{Pd}\u2212]+\p{L})|(?<!\p{L}[\p{Pd}\u2212]+pass)|(?=[\p{Pd}\u2212]+(?:schluessel|daten|hash|key))))s?(?!\p{L})/u;
 export const INTRA_WORD_DASH = /(?<=\p{L})[\p{Pd}\u2212]+(?=\p{L})/gu;
 /**
  * r7 weak keywords: bare whole words (or dash-separated parts) that name a credential only with a

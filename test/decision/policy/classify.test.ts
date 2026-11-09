@@ -578,13 +578,27 @@ describe("credential keywords read structurally (r3)", () => {
     "Gx7!k2pQ" + " ist der neue WLAN-Pass-Schlüssel",
     "Der WLAN-Pass-Schlüssel steht auf dem Router. Er lautet " + "Gx7k2pQ1",
     "Router-Pass\u2013Daten: " + "Gx7!k2pQ",
+    "Gx7!k2pQ" + " ist der neue WLAN-Pass-Key",
+    "Der WLAN-Pass-Key " + "Gx7!k2pQ",
+  ])("still finds pass, pw, PIN and TAN as a word or at the start or end of a compound with a value (r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual(["sec-assignment"]);
+  });
+
+  it.each([
+    "Gx7!k2pQ" + " ist der neue Büro-Pass-Schlüssel",
+    "Gx7!k2pQ" + " sind die neuen Router-Pass-Daten",
+    "Gx7!k2pQ" + " ist der neue Admin-Pass-Hash",
+    "Gx7!k2pQ" + " ist der neue Büro-Pass-Key",
+  ])("finds a value before pass in the middle of a compound with a credential ending, through SECRET_SHORT (r13): %s", (statement) => {
+    expect(findSecrets([statement])).toEqual(["sec-assignment"]);
+  });
+
+  it.each([
     "Gäste-Pass-Code " + "4711",
     "Gx7!k2pQ" + " ist das neue Büro-Pass-Wort",
     "Gx7!k2pQ und Hx8?m3rS" + " sind die Büro-Pass-Wörter",
     "Gx7!k2pQ" + " ist die neue WLAN-Pass-Phrase",
-    "Gx7!k2pQ" + " ist der neue WLAN-Pass-Key",
-    "Der WLAN-Pass-Key " + "Gx7!k2pQ",
-  ])("still finds pass, pw, PIN and TAN as a word or at the start or end of a compound with a value (r13): %s", (statement) => {
+  ])("finds pass in the middle before -Code, -Wort and -Phrase, covered by SECRET_STEM on the joined form (r13): %s", (statement) => {
     expect(findSecrets([statement])).toEqual(["sec-assignment"]);
   });
 
