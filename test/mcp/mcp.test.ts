@@ -110,7 +110,7 @@ describe("MCP server", () => {
     expect(tools.map((t) => t.name).sort()).toEqual(TOOLS);
     for (const tool of tools) expect(tool.name).not.toMatch(/confirm|reject|revoke|review|decide|approve/);
     expect(tools.find((t) => t.name === "search_rules")?.description).toBe(SEARCH_RULES_DESCRIPTION);
-    expect(SEARCH_RULES_DESCRIPTION.split(". ")).toHaveLength(5);
+    expect(SEARCH_RULES_DESCRIPTION.split(". ")).toHaveLength(6);
   });
 
   it("accepts the dev MCP bearer in dev-token mode", async () => {

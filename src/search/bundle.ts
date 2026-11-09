@@ -79,7 +79,7 @@ interface AttachmentRow {
 const SOURCE_COLUMNS = "id, kind, title, occurred_at, thread, link, excerpt, fetched_at";
 
 /** The start of a mail or attachment text, so an entry never carries a whole mail. */
-function shorten(text: string | null): string | null {
+export function shorten(text: string | null): string | null {
   if (text === null) return null;
   const chars = Array.from(text);
   if (chars.length <= EXCERPT_CHARS) return text;
@@ -114,7 +114,7 @@ function evidenceOf(db: Db, row: VersionRow, sourceKind: Evidence["channels"][nu
   };
 }
 
-function group(kind: Group["kind"], all: readonly (Entry | Redacted)[]): Group | null {
+export function group(kind: Group["kind"], all: readonly (Entry | Redacted)[]): Group | null {
   if (all.length === 0) return null;
   const entries = all.slice(0, GROUP_ENTRIES);
   return { kind, count: all.length, entries, more: all.length - entries.length };
@@ -135,7 +135,7 @@ function adoptedMark(via: CountedLink): { auto_adopted?: true } {
   return via.link.auto_adopted_at === null ? {} : { auto_adopted: true };
 }
 
-function ruleEntry(db: Db, zone: string, row: VersionRow, via?: CountedLink): Entry | Redacted {
+export function ruleEntry(db: Db, zone: string, row: VersionRow, via?: CountedLink): Entry | Redacted {
   return redactedRead(db, ruleRef(row.rule_id)) ?? {
     ref: ruleRef(row.rule_id, row.version),
     kind: row.kind,

@@ -10,6 +10,16 @@ export interface Candidate {
   score: number;
 }
 
+/** A passage of a Notion page found by a stage (D404); `seq` is the passage row of this answer, never shown. */
+export interface PassageCandidate {
+  scope: string;
+  sourceId: string;
+  version: number;
+  passageNo: number;
+  seq: number;
+  score: number;
+}
+
 export interface StageQuery {
   /** `request.text`; stages b and c need it. */
   text: string | undefined;
@@ -20,13 +30,27 @@ export interface StageQuery {
   proactive: boolean;
 }
 
+/** `passages` only from a stage that was given passages: c scores them with the rules, in the same call. */
 export type StageOutcome =
-  | { state: "ran"; reason: string | null; candidates: Candidate[] }
+  | { state: "ran"; reason: string | null; candidates: Candidate[]; passages?: PassageCandidate[] }
   | { state: "failed" | "budget"; reason: string };
+
+/** Stage b over the passages of one scope: the neighbours by cosine, or why it did not run there. */
+export type PassageOutcome = { state: "ran"; reason: string | null; passages: PassageCandidate[] } | { state: "failed"; reason: string };
+
+export interface StageInput {
+  scope: string;
+  db: Db;
+  candidates: readonly Candidate[];
+  /** Passage heads that go with the rules (D405); absent or empty: the stage sees rules only. */
+  passages?: readonly PassageCandidate[];
+}
 
 /** Per request; b embeds the query once in `start`, `run` is per scope. */
 export interface StageRequest {
-  run(input: { scope: string; db: Db; candidates: readonly Candidate[] }): Promise<StageOutcome>;
+  run(input: StageInput): Promise<StageOutcome>;
+  /** Stage b only: the same query vector against the passage vectors of a scope (D403). */
+  passages?(input: { scope: string; db: Db }): Promise<PassageOutcome>;
 }
 
 /** Stages b (semantic) and c (reranker) of section 7.8 (docs/search/stages-b-c.md §4). */

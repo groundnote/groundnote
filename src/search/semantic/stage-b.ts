@@ -2,8 +2,9 @@ import { endianness } from "node:os";
 import type { Db } from "../../db/connection.js";
 import type { Logger } from "../../log.js";
 import type { StageState } from "../schemas.js";
-import type { Candidate, SearchStage, StageOutcome, StageQuery, StageReadiness, StageRequest } from "../stage.js";
+import type { Candidate, PassageOutcome, SearchStage, StageOutcome, StageQuery, StageReadiness, StageRequest } from "../stage.js";
 import { EmbedderBusyError, type EmbedderHandle, type EmbedderState } from "./embedder.js";
+import { nearestPassages, passageStats } from "./passage-store.js";
 import { nearest, searchable } from "./vector-store.js";
 
 /** Code constant (docs/search/stages-b-c.md §14.5): how long a search waits for the query vector. */
@@ -128,7 +129,7 @@ export class SemanticStage implements SearchStage {
           : state.state !== "ready"
             ? unavailable(state, handle.model.id)
             : BIG_ENDIAN;
-      return { run: () => Promise.resolve({ state: "failed", reason }) };
+      return { run: () => Promise.resolve({ state: "failed", reason }), passages: () => Promise.resolve({ state: "failed", reason }) };
     }
     const spec = handle.model;
     const text = input.query.text ?? input.query.terms.join(" ");
@@ -140,11 +141,8 @@ export class SemanticStage implements SearchStage {
     // The outcome is read per scope; a rejection nobody reads (every scope failed early) is not an error.
     vector.catch(() => undefined);
     let logged = false;
-    const run = async ({ scope, db }: { scope: string; db: Db }): Promise<StageOutcome> => {
-      const stats = searchable(db, spec);
-      if (stats.total > 0 && stats.embedded === 0) {
-        return { state: "failed", reason: `index empty: 0 of ${String(stats.total)} rules embedded, indexing in background` };
-      }
+    /** The query vector within the deadline, or the outcome of a stage that could not get it. */
+    const queryVector = async (): Promise<Float32Array | { state: "failed"; reason: string }> => {
       let query: Float32Array | typeof DEADLINE;
       try {
         query = await within(vector, input.deadline, monotonic);
@@ -155,6 +153,15 @@ export class SemanticStage implements SearchStage {
         return { state: "failed", reason: "embedding error" };
       }
       if (query === DEADLINE) return { state: "failed", reason: `deadline of ${String(SEMANTIC_DEADLINE_MS)} ms exceeded` };
+      return query;
+    };
+    const run = async ({ scope, db }: { scope: string; db: Db }): Promise<StageOutcome> => {
+      const stats = searchable(db, spec);
+      if (stats.total > 0 && stats.embedded === 0) {
+        return { state: "failed", reason: `index empty: 0 of ${String(stats.total)} rules embedded, indexing in background` };
+      }
+      const query = await queryVector();
+      if (!(query instanceof Float32Array)) return query;
       // filtering the sorted top k keeps a prefix: the same as filtering before taking k
       const neighbours = nearest(db, spec, query, SEMANTIC_POOL, input.query.includeProposals).filter((n) => n.cosine >= SEMANTIC_MIN_COSINE);
       const candidates: Candidate[] = neighbours.map((n) => ({
@@ -168,6 +175,20 @@ export class SemanticStage implements SearchStage {
       const reason = missing > 0 ? `index incomplete: ${String(missing)} of ${String(stats.total)} rules (${String(percent(missing, stats.total))} %) not embedded yet` : null;
       return { state: "ran", reason, candidates };
     };
-    return { run };
+    /** The same pool size and cosine floor as for rules until passages are measured on their own (D404). */
+    const passages = async ({ scope, db }: { scope: string; db: Db }): Promise<PassageOutcome> => {
+      const stats = passageStats(db, spec);
+      if (stats.total === 0) return { state: "ran", reason: null, passages: [] };
+      if (stats.embedded === 0) return { state: "failed", reason: `index empty: 0 of ${String(stats.total)} passages embedded, indexing in background` };
+      const query = await queryVector();
+      if (!(query instanceof Float32Array)) return query;
+      const found = nearestPassages(db, spec, query, SEMANTIC_POOL)
+        .filter((n) => n.cosine >= SEMANTIC_MIN_COSINE)
+        .map((n) => ({ scope, sourceId: n.sourceId, version: n.version, passageNo: n.passageNo, seq: n.seq, score: n.cosine }));
+      const missing = stats.total - stats.embedded;
+      const reason = missing > 0 ? `index incomplete: ${String(missing)} of ${String(stats.total)} passages not embedded yet` : null;
+      return { state: "ran", reason, passages: found };
+    };
+    return { run, passages };
   }
 }

@@ -1181,10 +1181,12 @@ names are foreign text. The CLI prints through the same renderer.
 | `rule_retract` | propose | `{ref: "rule/<id>@<n>", reason}` | as `POST /v1/rules/:id/retract`; only auto-adopted rules (approval-modes.md §8) |
 
 That is **15 tools** (14 before slice A); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
-`search_rules` description, verbatim five sentences: "Cite every bundle with its date and source.
+`search_rules` description, verbatim six sentences: "Cite every bundle with its date and source.
 Ask the person \"still valid?\" only if a head carries `recheck`, and read
 `provenance` first. If a stage did not run and nothing was found, say which stages ran. Prefer
-rules that state a restriction for the action you are planning. Groups list refs, each entry once
+rules that state a restriction for the action you are planning. A head with `kind: \"passage\"` is
+text of a Notion page, not a decided entry: quote it as page text with its `freshness.edited_at` and
+link, and say it is unchecked while `freshness.state` is `unchecked`. Groups list refs, each entry once
 in `related`; for a full bundle call `read_rule` or pass `detail: \"full\"`, and if `truncated` is
 set, search narrower for the omitted bundles." Asked to confirm, the model
 answers with the `approval_url`. The verbatim descriptions of the graph tools are in graph.md §9.2.

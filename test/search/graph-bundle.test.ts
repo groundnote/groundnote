@@ -10,6 +10,7 @@ import { ApprovalConfig } from "../../src/config/approval.js";
 import { jsonLogger } from "../../src/log.js";
 import { mergeEntities } from "../../src/structure/merge.js";
 import type { StructureContext } from "../../src/structure/review.js";
+import { ruleHead } from "../support/heads.js";
 
 let ctx: { stores: Stores; acme: Db; beta: Db };
 
@@ -70,7 +71,7 @@ describe("bundles with graph links (G6)", () => {
 
     const bundle = only((await run(stores, BODY)).bundles, rule);
 
-    expect(bundle.head.entities).toEqual([
+    expect(ruleHead(bundle).entities).toEqual([
       {
         ref: `entity/${object}`,
         name: "Halle 3",
@@ -115,13 +116,13 @@ describe("bundles with graph links (G6)", () => {
 
     for (const minimum of [null, 0.8]) {
       const bundle = only((await run(stores, BODY, undefined, { ...SETTINGS, proposedMinConfidence: minimum })).bundles, rule);
-      expect(bundle.head.entities).toEqual([]);
+      expect(ruleHead(bundle).entities).toEqual([]);
       expect(bundle.groups.map((g) => g.kind)).toEqual(["source"]);
       expect(bundle.line).not.toContain("entit");
     }
 
     const counted = only((await run(stores, BODY, undefined, { ...SETTINGS, proposedMinConfidence: 0.5 })).bundles, rule);
-    expect(counted.head.entities.map((e) => [e.ref, e.proposed])).toEqual([[`entity/${object}`, true]]);
+    expect(ruleHead(counted).entities.map((e) => [e.ref, e.proposed])).toEqual([[`entity/${object}`, true]]);
     expect(counted.groups.find((g) => g.kind === "entity")?.entries[0]).toMatchObject({ origin: "proposed", proposed: true });
     expect(counted.line).toContain("— with 1 meeting, 1 entity (of which 1 proposed);");
   });
@@ -134,7 +135,7 @@ describe("bundles with graph links (G6)", () => {
     link(acme, `rule/${rule}`, `entity/${object}`, "concerns", { confidence: 0.95, verdict: "reject" });
 
     const bundle = only((await run(stores, BODY, undefined, { ...SETTINGS, proposedMinConfidence: 0.5 })).bundles, rule);
-    expect(bundle.head.entities).toEqual([]);
+    expect(ruleHead(bundle).entities).toEqual([]);
     expect(bundle.groups.map((g) => g.kind)).toEqual(["source"]);
   });
 

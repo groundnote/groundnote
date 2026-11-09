@@ -126,3 +126,25 @@ export function buildWhy(foundVia: readonly string[], quote: string | null): str
   const clipped = Array.from(piece);
   return `${matched}: "${clipped.length <= WHY_QUOTE_CHARS ? piece : `${clipped.slice(0, WHY_QUOTE_CHARS - 1).join("")}…`}"`;
 }
+
+/** What the line of a passage bundle says (D404); the page title is its only foreign text. */
+export interface PassageLineFacts {
+  editedAt: string;
+  title: string;
+  morePassages: number;
+  entries: number;
+  freshness: "unchecked";
+  ageDays: number;
+}
+
+/**
+ * `Notion passage from <YYYY-MM-DD>: <title>[ — with <parts>]; unchecked, edited <n> days ago`. Nothing
+ * foreign follows the title: the model text renders the rest of the line as server text.
+ */
+export function buildPassageLine(facts: PassageLineFacts, zone: string): string {
+  const parts: string[] = [];
+  if (facts.morePassages > 0) parts.push(count(facts.morePassages, "more passage"));
+  if (facts.entries > 0) parts.push(count(facts.entries, "entry", "entries"));
+  const with_ = parts.length > 0 ? ` — with ${parts.join(", ")}` : "";
+  return `Notion passage from ${dayInZone(new Date(facts.editedAt), zone)}: ${facts.title}${with_}; ${facts.freshness}, edited ${count(facts.ageDays, "day")} ago`;
+}

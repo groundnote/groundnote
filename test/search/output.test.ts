@@ -11,6 +11,7 @@ import type { SearchOutput, SearchStages } from "../../src/search/search.js";
 import { insert, jamieSource, NOW } from "../support/db.js";
 import { API_KEY, answerWith, FakeJev, type Reply } from "./rerank/fake-jev.js";
 import { addRule, run, searchScopes, SETTINGS } from "./support.js";
+import { ruleHead } from "../support/heads.js";
 
 const THRESHOLDS = { relevance_conversation: 0.3, relevance_proactive: 0.5 };
 const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 600_000, threshold: 0.1, threshold_proactive: 0.1 };
@@ -79,7 +80,7 @@ describe("evidence and why_found in the head (evaluation, measure 6)", () => {
     const { stores, acme } = searchScopes();
     addRule(acme, { status: "confirmed" });
     const [bundle] = (await run(stores, { scopes: ["acme"], text: "Lieferzeit" })).bundles;
-    expect(bundle?.head.evidence).toEqual({ sources: 1, channels: ["jamie"], confirmed_by: "person", last_evidence_at: "2026-03-12T09:02:00Z" });
+    expect(ruleHead(bundle).evidence).toEqual({ sources: 1, channels: ["jamie"], confirmed_by: "person", last_evidence_at: "2026-03-12T09:02:00Z" });
     expect(bundle?.head.why_found).toBe('matches delivery time, lieferzeit: "Lieferzeit"');
   });
 
@@ -96,8 +97,8 @@ describe("evidence and why_found in the head (evaluation, measure 6)", () => {
     link(1, other, "human");
     link(2, third, "proposed");
     link(3, rejected, "human");
-    const head = (await run(stores, { scopes: ["acme"], text: "Lieferzeit abfragen" })).bundles.find((b) => b.head.ref.startsWith(`rule/${target}@`))?.head;
-    expect(head?.evidence).toMatchObject({ sources: 2, channels: ["jamie"], last_evidence_at: "2026-04-01T09:05:00Z" });
+    const bundle = (await run(stores, { scopes: ["acme"], text: "Lieferzeit abfragen" })).bundles.find((b) => b.head.ref.startsWith(`rule/${target}@`));
+    expect(ruleHead(bundle).evidence).toMatchObject({ sources: 2, channels: ["jamie"], last_evidence_at: "2026-04-01T09:05:00Z" });
   });
 
   it("names at most WHY_TERMS terms, the stage when no term matched, nothing for a read", () => {
@@ -148,14 +149,14 @@ describe("JEV coverage verdict and ask (evaluation J1, addendum to package outpu
     addRule(acme, { status: "confirmed" });
     addRule(acme, { status: "confirmed", statement: "Black hooks need a delivery date in the order.", keywords: ["lieferzeit"] });
     const message = await run(stores, { scopes: ["acme"], text: "Lieferzeit", purpose: "message" }, NOW, SETTINGS, stages(new FakeJev([answerWith(() => 0.05)]), stores.ops), { output: OUTPUT });
-    expect(message.bundles.map((b) => b.head.weak)).toEqual([true]);
+    expect(message.bundles.map((b) => ruleHead(b).weak)).toEqual([true]);
     expect(message).toMatchObject({ coverage: "partial", abstained: null });
     expect(message.bundles[0]?.head.rank.reranker).toBeNull();
     const lookup = await run(stores, { scopes: ["acme"], text: "Lieferzeit", purpose: "lookup" }, NOW, SETTINGS, stages(new FakeJev([answerWith(() => 0.05)]), stores.ops), { output: OUTPUT });
     expect(lookup.bundles).toEqual([]);
     expect(lookup.abstained?.reason).toBe("below-reranker-threshold");
     const kept = await run(stores, { scopes: ["acme"], text: "Lieferzeit", purpose: "message" }, NOW, SETTINGS, stages(new FakeJev([answerWith(() => 0.9), verdict(0.95)]), stores.ops), { output: OUTPUT });
-    expect(kept.bundles.every((b) => b.head.weak === undefined)).toBe(true);
+    expect(kept.bundles.every((b) => ruleHead(b).weak === undefined)).toBe(true);
   });
 
   it("builds the relevance body exactly as before through the general form", () => {

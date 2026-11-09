@@ -9,6 +9,7 @@ import { accessApp, AUD, PUBLIC_URL, type AppFixture } from "../http/fixture.js"
 import { proposalBody, serviceBearer, storeSources } from "../http/proposal-fixtures.js";
 import { addRule } from "../search/support.js";
 import { insert, jamieSource } from "../support/db.js";
+import { compactRuleHead, ruleHead } from "../support/heads.js";
 
 const fixtures: AppFixture[] = [];
 const clients: Client[] = [];
@@ -123,14 +124,15 @@ describe("search_rules compact answer", () => {
     const [first] = full.bundles;
     const [head] = compact.bundles;
     if (first === undefined || head === undefined) throw new Error("no bundle");
+    const full0 = ruleHead(first);
     expect(head.head).toMatchObject({
-      ref: first.head.ref,
-      title: first.head.title,
-      quote: first.head.source.quote,
-      date: first.head.date,
-      valid_from: first.head.valid_from,
-      recheck: first.head.recheck,
-      source: { kind: "jamie", id: "jamie:m1", timestamp: first.head.source.timestamp, link: first.head.source.link },
+      ref: full0.ref,
+      title: full0.title,
+      quote: full0.source.quote,
+      date: full0.date,
+      valid_from: full0.valid_from,
+      recheck: full0.recheck,
+      source: { kind: "jamie", id: "jamie:m1", timestamp: full0.source.timestamp, link: full0.source.link },
     });
     expect(head.line).toBe(first.line);
     expect(head.groups).toEqual(
@@ -172,7 +174,7 @@ describe("search_rules with include_proposals (P17)", () => {
 
     const words = { scopes: ["acme"], text: "delivery time before ordering black hooks" };
     const withProposals = CompactSearchResponse.parse((await call(mcp, "search_rules", { ...words, include_proposals: true })).structuredContent);
-    expect(withProposals.bundles.map((b) => [b.head.ref, b.head.status])).toEqual([["rule/acme-0001@1", "proposed"]]);
+    expect(withProposals.bundles.map((b) => [b.head.ref, compactRuleHead(b).status])).toEqual([["rule/acme-0001@1", "proposed"]]);
     const without = CompactSearchResponse.parse((await call(mcp, "search_rules", words)).structuredContent);
     expect(without.bundles).toEqual([]);
     expect(without.abstained?.reason).toBe("no-candidate");

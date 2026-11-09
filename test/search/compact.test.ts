@@ -4,6 +4,7 @@ import { compactResponse, RELATED_TITLE_CHARS, SEARCH_COMPACT_MAX_CHARS } from "
 import { CompactSearchResponse, SearchResponse } from "../../src/search/schemas.js";
 import { closeStores, type Stores } from "../support/db.js";
 import { addRule, run, searchScopes } from "./support.js";
+import { compactRuleHead } from "../support/heads.js";
 
 const opened: Stores[] = [];
 afterEach(() => {
@@ -26,7 +27,7 @@ describe("compactResponse", () => {
     expect(compact.bundles.map((b) => b.head.ref)).toEqual([full.bundles[0]?.head.ref]);
     const refs = full.bundles[0]?.groups.filter((g) => g.kind !== "source").reduce((n, g) => n + g.entries.length, 0);
     expect(compact.truncated).toEqual({ omitted: 2, omitted_refs: refs, quote_cut: true });
-    expect(compact.bundles[0]?.head.quote).toBe("");
+    expect(compactRuleHead(compact.bundles[0]).quote).toBe("");
     expect(compact.bundles[0]?.groups.flatMap((g) => g.refs)).toEqual([]);
     expect(compact.related).toEqual([]);
   });
@@ -90,7 +91,7 @@ describe("compactResponse", () => {
     const compact = CompactSearchResponse.parse(compactResponse(full, answerChars));
     expect(answerChars(compact)).toBeLessThanOrEqual(SEARCH_COMPACT_MAX_CHARS);
     expect(compact.truncated).toMatchObject({ omitted: 1, omitted_refs: 5, quote_cut: true });
-    expect(compact.bundles[0]?.head.quote.endsWith("…")).toBe(true);
+    expect(compactRuleHead(compact.bundles[0]).quote.endsWith("…")).toBe(true);
     expect(compact.bundles[0]?.head.title).toBe(full.bundles[0]?.head.title);
     expect(compact.bundles[0]?.line).toBe(full.bundles[0]?.line);
   });

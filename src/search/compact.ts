@@ -1,5 +1,5 @@
 import { buildWhy } from "./line.js";
-import type { Bundle, CompactBundle, CompactGroup, CompactSearchResponse, FullSearchAnswer, RelatedEntry, SearchResponse } from "./schemas.js";
+import { isPassageHead, type AnyHead, type Bundle, type CompactBundle, type CompactGroup, type CompactSearchResponse, type FullSearchAnswer, type RelatedEntry, type SearchResponse } from "./schemas.js";
 
 /**
  * Upper bound for a compact `search_rules` answer, in characters of the larger of its model text
@@ -25,6 +25,11 @@ function cut(text: string, max: number): string {
   const points = Array.from(text);
   if (points.length <= max) return text;
   return max === 0 ? "" : `${points.slice(0, max - 1).join("")}${ELLIPSIS}`;
+}
+
+/** The text the size cap may cut: a rule head's quote, a passage head's text (D404). */
+function headText(head: AnyHead): string {
+  return isPassageHead(head) ? head.text : head.source.quote;
 }
 
 /** How much of the first bundle stays when it alone is over the cap; `Infinity` keeps everything. */
@@ -64,6 +69,26 @@ function compactBundle(bundle: Bundle, related: Map<string, RelatedEntry>, first
     const entry = entries.get(ref);
     if (entry !== undefined && !("redacted" in entry) && !related.has(ref)) related.set(ref, { ref, kind: entry.kind, date: entry.date, title: cut(entry.title, RELATED_TITLE_CHARS) });
   }
+  const text = Number.isFinite(first.quote) ? cut(headText(head), first.quote) : headText(head);
+  if (isPassageHead(head)) {
+    return {
+      head: {
+        ref: head.ref,
+        kind: head.kind,
+        scope: head.scope,
+        title: head.title,
+        heading_path: head.heading_path,
+        text,
+        date: head.date,
+        source: head.source,
+        freshness: head.freshness,
+        coverage: head.coverage,
+        why_found: buildWhy(head.found_via, null),
+      },
+      groups,
+      line: bundle.line,
+    };
+  }
   return {
     head: {
       ref: head.ref,
@@ -72,7 +97,7 @@ function compactBundle(bundle: Bundle, related: Map<string, RelatedEntry>, first
       adoption: head.adoption,
       scope: head.scope,
       title: head.title,
-      quote: Number.isFinite(first.quote) ? cut(head.source.quote, first.quote) : head.source.quote,
+      quote: text,
       date: head.date,
       valid_from: head.valid_from,
       valid_until: head.valid_until,
@@ -106,7 +131,8 @@ function compactOf(full: SearchResponse, keep: number, first: FirstCut = WHOLE):
   const omitted = full.bundles.length - bundles.length;
   const [lead] = full.bundles;
   const omittedRefs = lead === undefined || !Number.isFinite(first.refs) ? 0 : Math.max(0, refCount(lead) - first.refs);
-  const quoteCut = lead !== undefined && bundles[0] !== undefined && bundles[0].head.quote !== lead.head.source.quote;
+  const kept = bundles[0]?.head;
+  const quoteCut = lead !== undefined && kept !== undefined && ("quote" in kept ? kept.quote : kept.text) !== headText(lead.head);
   const truncated =
     omitted === 0 && omittedRefs === 0 && !quoteCut
       ? null
@@ -188,7 +214,7 @@ export function compactResponse(
   let fitted = largestFitting(1, full.bundles.length, (keep) => compactOf(full, keep), fits);
   const refs = refCount(lead);
   if (!fitted.fits && refs > 0) fitted = largestFitting(0, refs - 1, (r) => compactOf(full, 1, { refs: r, quote: Infinity }), fits);
-  const quote = Array.from(lead.head.source.quote).length;
+  const quote = Array.from(headText(lead.head)).length;
   if (!fitted.fits && quote > 0) fitted = largestFitting(0, quote - 1, (q) => compactOf(full, 1, { refs: 0, quote: q }), fits);
   return fitted.value;
 }
