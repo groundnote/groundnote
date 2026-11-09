@@ -18,6 +18,14 @@ export interface PassageVectorRow {
   vector: Float32Array;
 }
 
+export interface PassageNeighbour {
+  seq: number;
+  sourceId: string;
+  version: number;
+  passageNo: number;
+  cosine: number;
+}
+
 interface Matrix {
   key: string;
   data: Float32Array;
@@ -85,6 +93,26 @@ function matrixOf(db: Db, spec: ModelSpec): Matrix {
   const matrix: Matrix = { key, data, seqs: rows.map((r) => r.seq) };
   matrices.set(db, matrix);
   return matrix;
+}
+
+/** Brute-force top `k` passages by cosine, ties by `seq`; the passage of every neighbour is read once. */
+export function nearestPassages(db: Db, spec: ModelSpec, query: Float32Array, k: number): PassageNeighbour[] {
+  if (query.length !== spec.dims) throw new Error(`query vector of ${String(query.length)} values for dims ${String(spec.dims)}`);
+  if (k <= 0) return [];
+  const matrix = matrixOf(db, spec);
+  const scored: { seq: number; cosine: number }[] = [];
+  for (let i = 0; i < matrix.seqs.length; i++) {
+    let dot = 0;
+    const offset = i * spec.dims;
+    for (let d = 0; d < spec.dims; d++) dot += (matrix.data[offset + d] ?? 0) * (query[d] ?? 0);
+    scored.push({ seq: matrix.seqs[i] ?? 0, cosine: dot });
+  }
+  scored.sort((a, b) => b.cosine - a.cosine || a.seq - b.seq);
+  const read = db.prepare("SELECT source_id, version, passage_no FROM passage WHERE seq = ?");
+  return scored.slice(0, k).flatMap(({ seq, cosine }) => {
+    const row = read.get(seq) as { source_id: string; version: number; passage_no: number } | undefined;
+    return row === undefined ? [] : [{ seq, sourceId: row.source_id, version: row.version, passageNo: row.passage_no, cosine }];
+  });
 }
 
 /** Passages of the scope and how many have a fresh vector of this model. */

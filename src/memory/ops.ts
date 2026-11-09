@@ -7,6 +7,7 @@ import type { Db } from "../db/connection.js";
 import { openConnection } from "../db/connection.js";
 import type { ScopeStore } from "../db/scope-store.js";
 import { searchSettings } from "../domain/rules.js";
+import { ENTRY_KINDS } from "../config/memory/kinds.js";
 import { KindsEntryReadPort } from "../domain/kinds/read-port.js";
 import { extractionBackfill, extractionStatus } from "../extraction/ops.js";
 import { currentProfileHash, type ExtractionSettings } from "../extraction/profile.js";
@@ -74,7 +75,8 @@ function searchProbe(deps: MemoryOpsDeps, copy: Db): SearchProbe {
       const answer = await search(
         { scopes: { open: () => copy }, settings: searchSettings(deps.config), stages: deps.stages, now: deps.now, log: deps.log, output: searchOutputOf(deps.config) },
         { grantId: QUALITY_GRANT, channel: mode === "proactive" ? "proactive" : "mcp" },
-        { scopes: [scope], text, limit: TOP, cross_scope: false, as_of: null, include_proposals: false },
+        // entries only: the gate measures what extraction and review keep, not the passages of pages (D404)
+        { scopes: [scope], text, limit: TOP, cross_scope: false, as_of: null, include_proposals: false, kinds: [...ENTRY_KINDS] },
       );
       return answer.bundles.map((b) => b.head.ref);
     },

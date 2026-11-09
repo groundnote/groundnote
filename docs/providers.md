@@ -1,8 +1,9 @@
 # Optional AI providers and data location
 
 > **Status.** Search stages b (local embeddings) and c (reranker, TypeSafe AI JEV) are **built**
-> and **off by default**. Stage b runs only on your server; stage c sends the query and candidate
-> rule statements to TypeSafe AI in the USA. The module cut is in
+> and **off by default**. Stage b runs only on your server; stage c sends the query, candidate
+> rule statements and, in scopes with Notion pages, candidate passages of those pages (D405) to
+> TypeSafe AI in the USA. The module cut is in
 > [search/stages-b-c.md](search/stages-b-c.md); the configuration is at the end of this page.
 
 ## What runs where
@@ -11,7 +12,7 @@
 |---|---|---|
 | a: full-text with variants | on | Fully local (SQLite FTS5 in your process). Nothing leaves your server. |
 | b: embeddings | off | Fully local (`local`): an ONNX model on your disk embeds rule texts and queries in your process. API providers for b are not built. |
-| c: reranker | off | Always an external provider (`typesafe`, TypeSafe AI, model JEV). Search query **and candidate rule texts** are sent to it. |
+| c: reranker | off | Always an external provider (`typesafe`, TypeSafe AI, model JEV). Search query, **candidate rule texts and candidate passages of Notion pages** (page title, heading path, passage text; D405) are sent to it. |
 
 If you do not want any text to leave your server, leave stages b and c off (or use a local model
 for b). Stage a works fully on its own, and the response always reports stage states
@@ -130,7 +131,7 @@ Both stages are off unless you switch them on in `groundnote.json`. Shown with e
 {
   "scopes": [
     // b needs "local"; c needs "typesafe" and "reranker": true for the scope
-    // "reranker": true sends query and rule statements to TypeSafe AI in the USA
+    // "reranker": true sends query, rule statements and Notion passages to TypeSafe AI in the USA
     { "name": "support", "providers_allowed": ["local", "typesafe"], "reranker": true },
     { "name": "hr", "providers_allowed": ["local"] }   // "reranker" defaults to false
   ],
@@ -154,9 +155,11 @@ Both stages are off unless you switch them on in `groundnote.json`. Shown with e
 }
 ```
 
-> **Stage c: the search query and the statements of up to 50 candidate rules are processed by
-> TypeSafe AI in the USA.** No rule ids or scope names are sent. Switch `scopes[].reranker` on
-> only for scopes whose rule texts may leave your server (see the terms above).
+> **Stage c: the search query, the statements of up to 50 candidate rules and up to 20 candidate
+> passages of Notion pages (page title, heading path, passage text, unscanned page text like any
+> source) are processed by TypeSafe AI in the USA.** No rule ids or scope names are sent. Switch
+> `scopes[].reranker` on only for scopes whose rule texts and Notion pages may leave your server
+> (see the terms above).
 
 | Key | Rule |
 |---|---|

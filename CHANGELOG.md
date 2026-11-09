@@ -12,7 +12,6 @@ All notable changes to this project are documented here. The format follows
   `vec_passage`, derived from the current version of every Notion source, cut per heading section near 900
   characters, written with the version and embedded by the vector indexer after the rules. A source
   redaction removes them; they are not exported. `GET /ops/vector-index` reports `passages` per scope.
-  Answers do not show passages yet.
 - A Notion source can be named as a redaction target (`source/notion:<page-id>`); before, the pattern did
   not know the kind.
 
@@ -108,6 +107,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Breaking
 
+- Search answers show passages of Notion pages (D404): a bundle's `head` is either an entry head as before or a
+  passage head with `kind: "passage"`, `ref` `source/notion:<page>@<version>#<passage>`, page `title`,
+  `heading_path`, `text`, `freshness` (`state: "unchecked"`, `edited_at`, `checked_at`, `reason`), page link and
+  ranks; one passage per page heads, further hits of the page are the group `passage`, entries resting on the page
+  the group `source`. The compact form has `CompactPassageHead`, and its size cap cuts a passage's `text` like a
+  quote. `kinds` takes `passage`; no passages with `relation`, `entity`, `as_of`, kinds without `passage`, or a
+  search that serves a message. Feedback on a passage names its scope: `{ref, scope, verdict}`. Stage c scores
+  passage heads in the same call as entries (D405). Migration: a client that reads `head.status`, `head.source.quote`
+  or other entry fields checks `head.kind !== "passage"` first; nothing to do on the server.
 - Notion segments keep their heading path (D402): scope migration 0031 adds `heading_path` to `source_segment` and
   `source_version_segment`, the export format becomes `groundnote-export/2`, and `changes` of a source version knows
   `headings`. Migration: nothing to do; after the update every Notion connector reads each page once more, and a page

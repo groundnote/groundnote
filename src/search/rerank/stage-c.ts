@@ -5,7 +5,8 @@ import type { OpsStore } from "../../db/ops-store.js";
 import { redactedIds } from "../../domain/redacted.js";
 import type { Logger } from "../../log.js";
 import type { StageState } from "../schemas.js";
-import type { Candidate, SearchStage, StageOutcome, StageQuery, StageReadiness, StageRequest } from "../stage.js";
+import { passageEmbeddingText } from "../passages/build.js";
+import type { Candidate, PassageCandidate, SearchStage, StageInput, StageOutcome, StageQuery, StageReadiness, StageRequest } from "../stage.js";
 import { mergeUsage, monthIn, spentByGrantThisMonthUsd, spentThisMonthUsd, unbookedUsd, usageKey, usageRow, writeUsage, type UsageRow } from "./budget.js";
 import { errorFields } from "../stage.js";
 import { coverageAsk, estimatedInputTokens, jevAskBody, jevRequestBody, MAX_REQUESTS_PER_SCORE, type JevAsk, type JevAsker, type JevClient, type JevResult } from "./jev-client.js";
@@ -69,6 +70,20 @@ function statementOf(db: Db, candidate: Candidate): string {
     | undefined;
   if (row === undefined) throw new Error(`no version ${String(candidate.version)} of a reranked head`);
   return row.statement;
+}
+
+/**
+ * What JEV reads of a passage (D405): page title and heading path in front, then the passage, as the
+ * embedding reads it. Null when the passage is gone or its page redacted since the search found it.
+ */
+function passageTextOf(db: Db, candidate: PassageCandidate): string | null {
+  const row = db
+    .prepare(
+      `SELECT title, heading_path, text FROM passage p WHERE source_id = ? AND version = ? AND passage_no = ?
+         AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || p.source_id)`,
+    )
+    .get(candidate.sourceId, candidate.version, candidate.passageNo) as { title: string; heading_path: string | null; text: string } | undefined;
+  return row === undefined ? null : passageEmbeddingText(row.title, row.heading_path === null ? [] : (JSON.parse(row.heading_path) as string[]), row.text);
 }
 
 /**
@@ -202,12 +217,17 @@ export class RerankStage implements SearchStage {
   start(input: { query: StageQuery; grantId: string; deadline: number; signal: AbortSignal }): StageRequest {
     const { reranker, client, log } = this.deps;
     const query = input.query.text ?? input.query.terms.join(" ");
-    const run = async ({ scope, db, candidates }: { scope: string; db: Db; candidates: readonly Candidate[] }): Promise<StageOutcome> => {
+    const run = async ({ scope, db, candidates, passages = [] }: StageInput): Promise<StageOutcome> => {
       if (!reranker.enabled || client === null) return { state: "failed", reason: "disabled in config" };
       const redacted = redactedIds(db, "rule");
       const heads = candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, RERANK_CANDIDATES);
-      if (heads.length === 0) return { state: "ran", reason: "nothing to rerank", candidates: [] };
-      const statements = heads.map((h) => statementOf(db, h));
+      const pieces = passages.flatMap((p) => {
+        const text = passageTextOf(db, p);
+        return text === null ? [] : [{ passage: p, text }];
+      });
+      if (heads.length === 0 && pieces.length === 0) return { state: "ran", reason: "nothing to rerank", candidates: [], ...(passages.length === 0 ? {} : { passages: [] }) };
+      // one call for both: passages follow the rules, so a scope without passages sends what it sent before
+      const statements = [...heads.map((h) => statementOf(db, h)), ...pieces.map((p) => p.text)];
       const metered = await this.#metered(scope, input, () => jevRequestBody(reranker.model, query, statements), () => client.score({ query, statements, deadline: input.deadline, signal: input.signal }));
       if (metered.state === "stopped") return metered.outcome;
       const { result } = metered;
@@ -216,12 +236,15 @@ export class RerankStage implements SearchStage {
         return { state: "failed", reason: failedReason(result, reranker.timeout_ms) };
       }
       const threshold = input.query.proactive ? reranker.threshold_proactive : reranker.threshold;
-      const scored = heads
-        .map((head, i) => ({ head, i, score: result.scores[i] ?? 0 }))
-        .filter((s) => s.score >= threshold)
-        .sort((x, y) => y.score - x.score || x.i - y.i)
-        .map(({ head, score }) => ({ ...head, score }));
-      return { state: "ran", reason: null, candidates: scored };
+      const kept = <T>(items: readonly T[], offset: number): (T & { score: number })[] =>
+        items
+          .map((item, i) => ({ item, i, score: result.scores[offset + i] ?? 0 }))
+          .filter((s) => s.score >= threshold)
+          .sort((x, y) => y.score - x.score || x.i - y.i)
+          .map(({ item, score }) => ({ ...item, score }));
+      const scored = kept(heads, 0);
+      if (passages.length === 0) return { state: "ran", reason: null, candidates: scored };
+      return { state: "ran", reason: null, candidates: scored, passages: kept(pieces.map((p) => p.passage), heads.length) };
     };
     return { run };
   }

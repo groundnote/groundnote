@@ -46,3 +46,13 @@ export function sourceRef(sourceId: string): string {
 export function attachmentRef(sourceId: string, n: number): string {
   return `attachment/${sourceId}#${String(n)}`;
 }
+
+/**
+ * A passage of a Notion page in an answer (D404): `source/<page>@<version>#<passage>`. It names the
+ * source version, so a redaction of the page scrubs it like every ref under `source/<page>@`.
+ */
+export const PASSAGE_REF = /^source\/notion:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@[1-9]\d*#[1-9]\d*$/;
+
+export function passageRef(sourceId: string, version: number, passageNo: number): string {
+  return `${sourceRef(sourceId)}@${String(version)}#${String(passageNo)}`;
+}
