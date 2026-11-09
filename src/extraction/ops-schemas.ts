@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { JOB_STATES } from "../contracts/extraction.js";
 
-/** Answers of the two ops routes the integration registers; the CLI reads them through these alone. */
+/** Answers of the two ops routes the integration registers, and the backfill's body; the CLI reads them through these alone. */
 export const ExtractionStatus = z
   .object({
     scope: z.string(),
@@ -19,6 +19,13 @@ export const ExtractionStatus = z
   })
   .strict();
 export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
+
+/** The code of a job whose lease ran out once more after the last retry delay; `doctor` warns on it. */
+export const LEASE_EXPIRED = "lease-expired";
+
+/** The body of the backfill route; `expired` also queues the jobs that ended as `failed(lease-expired)`. */
+export const BackfillRequest = z.object({ expired: z.boolean().optional() }).strict();
+export type BackfillRequest = z.infer<typeof BackfillRequest>;
 
 export const BackfillAnswer = z.object({ scope: z.string(), created: z.number().int().min(0) }).strict();
 export type BackfillAnswer = z.infer<typeof BackfillAnswer>;

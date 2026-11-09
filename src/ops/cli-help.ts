@@ -162,9 +162,10 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     examples: ["groundnote extraction status acme"],
   },
   "extraction backfill": {
-    usage: ["groundnote extraction backfill <scope> [--json]"],
-    about: "Queues an extraction job for every current source version of the scope that has none for the current profile (ops socket).",
-    examples: ["groundnote extraction backfill acme"],
+    usage: ["groundnote extraction backfill <scope> [--expired] [--json]"],
+    about:
+      "Queues an extraction job for every current source version of the scope that has none for the current profile, and again the jobs a fault of the service ended (ops socket). --expired also queues the jobs whose lease ran out after the last retry (failed lease-expired).",
+    examples: ["groundnote extraction backfill acme", "groundnote extraction backfill acme --expired"],
   },
   "eval run": {
     usage: ["groundnote eval run [--scope <s>] [--json]"],

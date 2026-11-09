@@ -20,7 +20,7 @@ import type { VerifyReport } from "../backup/verify.js";
 import { keyIdOf } from "../keys/age.js";
 import { INSTANCE_KEY, type KeyDirectory } from "../keys/directory.js";
 import type { Logger } from "../log.js";
-import { BackfillAnswer, ExtractionStatus } from "../extraction/ops-schemas.js";
+import { BackfillAnswer, BackfillRequest, ExtractionStatus } from "../extraction/ops-schemas.js";
 import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer } from "./cli-eval.js";
 import { redactionFacts } from "../redaction/residue.js";
 import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
@@ -48,7 +48,8 @@ export interface FeederOps {
 /** The memory phase over the ops socket (docs/memory/extraction.md, docs/memory/quality.md); built by `src/memory/ops.ts`. */
 export interface MemoryOps {
   extractionStatus(scope: string): ExtractionStatus;
-  extractionBackfill(scope: string): BackfillAnswer;
+  /** `expired` also queues the jobs of the current profile that ended as `failed(lease-expired)`. */
+  extractionBackfill(scope: string, expired: boolean): BackfillAnswer;
   /** null when the service has no `GROUNDNOTE_EVAL_DIR`; a request never names a directory. */
   evalRun(scope: string | undefined): Promise<EvalRunAnswer | null>;
   evalStatus(): EvalStatusAnswer;
@@ -573,11 +574,15 @@ function registerMemoryOps(app: Hono, deps: OpsDeps): void {
     if (scope === null) return fail(400, "scope-unknown");
     return c.json(ExtractionStatus.parse(deps.memory.extractionStatus(scope)), 200);
   });
-  app.post("/ops/extraction/:scope/backfill", (c) => {
+  app.post("/ops/extraction/:scope/backfill", async (c) => {
     const scope = scopeOf(c.req.param("scope"));
     if (scope === null) return fail(400, "scope-unknown");
-    const answer = BackfillAnswer.parse(deps.memory.extractionBackfill(scope));
-    deps.log.info("extraction-backfill", { scope, created: answer.created });
+    const body = await readJson(c);
+    const parsed = body.ok ? BackfillRequest.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const expired = parsed.data.expired === true;
+    const answer = BackfillAnswer.parse(deps.memory.extractionBackfill(scope, expired));
+    deps.log.info("extraction-backfill", { scope, created: answer.created, expired });
     return c.json(answer, 200);
   });
   app.post("/ops/eval/run", async (c) => {

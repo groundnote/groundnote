@@ -129,7 +129,7 @@ export function memoryOps(deps: MemoryOpsDeps): MemoryOps {
   };
   return {
     extractionStatus: (scope) => extractionStatus(deps.scopes.open(scope), scope, deps.extraction, deps.now()),
-    extractionBackfill: (scope) => extractionBackfill(deps.scopes.open(scope), scope, deps.extraction, deps.now()),
+    extractionBackfill: (scope, expired) => extractionBackfill(deps.scopes.open(scope), scope, deps.extraction, deps.now(), expired),
     async evalRun(scope): Promise<EvalRunAnswer | null> {
       if (deps.evalDir === undefined) return null;
       const reports = await runNight(nightDeps(deps.evalDir), scope);
