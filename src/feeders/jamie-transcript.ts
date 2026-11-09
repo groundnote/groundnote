@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { asciiLowerCase, checkProducedRequest, isBlankLabel, isBlankText, isParticipantName, Participant, type Segment, type SourceLimits, type SourceRefusal, type SourceRequest } from "../domain/source-schemas.js";
+import { asciiLowerCase, checkProducedRequest, isBlankLabel, isBlankText, isParticipantName, type MAIL_NO_TEXT, Participant, type Segment, type SourceLimits, type SourceRefusal, type SourceRequest } from "../domain/source-schemas.js";
 
 /**
  * Pure: Jamie's meeting answer, its transcript format and the request built from them
@@ -162,7 +162,7 @@ export function linkOf(id: string, template: string | undefined): string | null 
 
 export type JamieRequestResult =
   | { ok: true; request: SourceRequest; replaced: number; dropped: number }
-  | { ok: false; code: TranscriptCode | "meeting-no-title" | "source-invalid" | SourceRefusal };
+  | { ok: false; code: TranscriptCode | "meeting-no-title" | "source-invalid" | SourceRefusal | typeof MAIL_NO_TEXT };
 
 /** `jamie:<id>`, title, UTC start, recorder as sender, participants (§9.4). `event.attendees` proves no presence: it never adds a participant and only vouches for an address. */
 export function buildJamieRequest(meeting: JamieMeeting, target: { scope: string; linkTemplate: string | undefined; limits: SourceLimits }): JamieRequestResult {

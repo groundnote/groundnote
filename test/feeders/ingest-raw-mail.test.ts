@@ -69,6 +69,16 @@ describe("buildRawMailRequest", () => {
       { ok: false, code: "mail-no-text" },
     ]);
   });
+
+  it("takes a blank mail whose attachment has readable text, without text; an attachment of spaces is no text (G4)", () => {
+    const blank = parsed(rawMail(BASE, "   \r\n"));
+    const target = { scope: "acme", limits: NO_SOURCE_LIMITS, auth: undefined, link: null };
+    const pdf = { filename: "angebot.pdf", media_type: "application/pdf", size: 10, external: null };
+    const read = buildRawMailRequest(blank, [{ ...pdf, text: "Angebot 2026-118", text_origin: "text-layer" }], target);
+    expect(read.ok && read.request.text).toBe(undefined);
+    expect(read.ok && read.request.attachments.map((a) => a.text)).toEqual(["Angebot 2026-118"]);
+    expect(buildRawMailRequest(blank, [{ ...pdf, text: " \n ", text_origin: "text-layer" }], target)).toEqual({ ok: false, code: "mail-no-text" });
+  });
 });
 
 describe("storeNotified", () => {

@@ -16,6 +16,8 @@ const CONTROL_MESSAGE = "must not contain control characters other than tab, CR 
 const INVISIBLE_MESSAGE = "must not contain bidirectional controls or zero-width characters";
 export const SOURCE_CONTROL_CHAR = "source-control-char";
 export const SOURCE_TOO_LARGE = "source-too-large";
+/** A mail with neither readable text nor an attachment with readable text (docs/feeders.md §6.1a): nothing in it can be quoted. */
+export const MAIL_NO_TEXT = "mail-no-text";
 
 /**
  * Text of a source (docs/feeders.md §6.1a). SQLite's `length()` stops at a NUL, so a CHECK on stored
@@ -73,7 +75,8 @@ const MailSource = z
   .object({
     kind: z.literal("mail"),
     id: MailId,
-    title: SourceLabel().min(1).max(500),
+    /** A mail may come without a subject (docs/feeders.md §6.1); no stand-in is invented for it. */
+    title: SourceLabel().min(1).max(500).nullable(),
     occurred_at: Instant,
     sender: SourceLabel().max(500).nullable(),
     thread: MailId.nullable(),
@@ -140,7 +143,6 @@ export const SourceRequest = z
   .strict()
   .superRefine((request, ctx) => {
     if (request.source.kind === "mail") {
-      if (request.text === undefined) ctx.addIssue({ code: "custom", path: ["text"], message: "mail needs text" });
       if (request.segments !== undefined) {
         ctx.addIssue({ code: "custom", path: ["segments"], message: "mail has no segments" });
       }
@@ -189,11 +191,13 @@ export function isBlankLabel(text: string): boolean {
   return isBlankText(text.replace(INVISIBLE_FORMATS, ""));
 }
 
-export type SourceCheck =
+export type SourceShapeCheck =
   | { ok: true; request: SourceRequest }
   | { ok: false; code: typeof SOURCE_CONTROL_CHAR; paths: PropertyKey[][] }
   | { ok: false; code: typeof SOURCE_TOO_LARGE }
   | { ok: false; code: "source-invalid"; error: z.ZodError };
+
+export type SourceCheck = SourceShapeCheck | { ok: false; code: typeof MAIL_NO_TEXT };
 
 /** The keys of `SourceRequest` that hold a `SourceLabel`. `name` exists in `participants[]` only; the strict schema refuses it anywhere else. */
 const LABEL_KEYS: ReadonlySet<string> = new Set(["title", "sender", "speaker", "name", "filename", "heading_path"]);
@@ -217,6 +221,15 @@ function scrubControls(value: unknown, count: (replaced: number) => void, key?: 
 }
 
 export type ProducerCheck = { ok: true; request: SourceRequest; replaced: number } | Exclude<SourceCheck, { ok: true }>;
+export type ProducerShapeCheck = { ok: true; request: SourceRequest; replaced: number } | Exclude<SourceShapeCheck, { ok: true }>;
+
+function scrubbed(raw: unknown): { body: unknown; replaced: number } {
+  let replaced = 0;
+  const body = scrubControls(raw, (n) => {
+    replaced += n;
+  });
+  return { body, replaced };
+}
 
 /**
  * For what a provider or a file delivered (docs/feeders.md §6.1a): the sender cannot be asked to correct
@@ -226,13 +239,18 @@ export type ProducerCheck = { ok: true; request: SourceRequest; replaced: number
  * A caller of `POST /v1/sources` can correct its request and stays refused.
  */
 export function checkProducedRequest(raw: unknown, limits: SourceLimits): ProducerCheck {
-  let replaced = 0;
-  const check = checkSourceRequest(
-    scrubControls(raw, (n) => {
-      replaced += n;
-    }),
-    limits,
-  );
+  const { body, replaced } = scrubbed(raw);
+  const check = checkSourceRequest(body, limits);
+  return check.ok ? { ...check, replaced } : check;
+}
+
+/**
+ * `checkProducedRequest` without the rule on readable text, for a mail whose attachment text is read
+ * after it was built (Graph's PDFs): `checkSourceContent` runs once that text is in.
+ */
+export function checkProducedShape(raw: unknown, limits: SourceLimits): ProducerShapeCheck {
+  const { body, replaced } = scrubbed(raw);
+  const check = checkSourceShape(body, limits);
   return check.ok ? { ...check, replaced } : check;
 }
 
@@ -281,11 +299,11 @@ function exceedsNormalizedLimit(body: unknown, limits: SourceLimits): boolean {
 }
 
 /**
- * The one way into `SourceRequest` for a request that may be stored: route, feeders and `sources
- * import` (docs/feeders.md §6.1a). Runs before anything reads a source, so a foreign and an unknown id
- * answer alike (R3). No answer carries a field value. Order: control character, size, the rest.
+ * The form of a request (docs/feeders.md §6.1a): runs before anything reads a source, so a foreign and
+ * an unknown id answer alike (R3). No answer carries a field value. Order: control character, size, the
+ * rest. Not yet storable: `checkSourceContent` decides whether a mail has anything to quote.
  */
-export function checkSourceRequest(body: unknown, limits: SourceLimits): SourceCheck {
+export function checkSourceShape(body: unknown, limits: SourceLimits): SourceShapeCheck {
   const parsed = SourceRequest.safeParse(body);
   if (!parsed.success) {
     const control = parsed.error.issues.filter((issue) => issue.code === "custom" && issue.params?.source_code === SOURCE_CONTROL_CHAR);
@@ -293,6 +311,29 @@ export function checkSourceRequest(body: unknown, limits: SourceLimits): SourceC
   }
   if (exceedsLimits(body, limits) || exceedsNormalizedLimit(body, limits)) return { ok: false, code: SOURCE_TOO_LARGE };
   return parsed.success ? { ok: true, request: parsed.data } : { ok: false, code: "source-invalid", error: parsed.error };
+}
+
+/** Readable: something other than spaces once forbidden controls are spaces; an attachment of spaces only is not. */
+function isReadable(text: string | null | undefined): boolean {
+  return text !== null && text !== undefined && !isBlankText(text);
+}
+
+/**
+ * The rule on content (docs/feeders.md §6.1a): a mail needs readable text or at least one attachment with
+ * readable text, its subject is optional. Runs after attachment text was added (Paperless, Graph's PDFs).
+ */
+export function checkSourceContent(request: SourceRequest): SourceCheck {
+  if (request.source.kind !== "mail" || isReadable(request.text) || request.attachments.some((attachment) => isReadable(attachment.text))) return { ok: true, request };
+  return { ok: false, code: MAIL_NO_TEXT };
+}
+
+/**
+ * The one way into `SourceRequest` for a request that may be stored: route, feeders and `sources
+ * import` (docs/feeders.md §6.1a). The form first (`checkSourceShape`), then the rule on content.
+ */
+export function checkSourceRequest(body: unknown, limits: SourceLimits): SourceCheck {
+  const shaped = checkSourceShape(body, limits);
+  return shaped.ok ? checkSourceContent(shaped.request) : shaped;
 }
 
 /** Answer of `POST /v1/sources` (docs/feeders.md §6.1). */

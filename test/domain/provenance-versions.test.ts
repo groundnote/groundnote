@@ -95,6 +95,16 @@ describe("provenance reads the source version of the rule version (§15)", () =>
     expect(p.thread).toMatchObject([{ excerpt: "Nachbar neu." }]);
   });
 
+  it("a mail without text or subject: its attachment with text, an empty excerpt and no title (G4)", () => {
+    const attachment = { filename: "angebot.pdf", media_type: "application/pdf", size: 2048, external: null, text: QUOTE, text_origin: "text-layer" };
+    storeSource(db, SourceRequest.parse(mailRequest({ text: undefined, attachments: [attachment], source: { ...(mailRequest().source as object), title: null } })), A);
+    ruleOn(MAIL, null);
+    const p = read(null);
+    expect(p.source).toMatchObject({ version: 1, title: null });
+    expect(p.excerpt).toBe("");
+    expect(p.attachments.map((x) => [x.filename, x.text])).toEqual([["angebot.pdf", QUOTE]]);
+  });
+
   it("a jamie source without a link reads with link null", () => {
     storeSource(db, SourceRequest.parse(jamieRequest({ source: { ...(jamieRequest().source as object), link: null }, segments: [{ start_s: 118, speaker: null, text: QUOTE }] })), A);
     ruleOn(JAMIE, 118);

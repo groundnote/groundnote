@@ -54,6 +54,7 @@ function fulltextSha256(request: SourceRequest): string {
   return sha256(canonicalSegments(request.segments ?? []));
 }
 
+/** A mail without text (G4) has the empty text, as its hash says: `excerpt` stays set for every mail. */
 function storedTextOf(request: SourceRequest): StoredText {
   const kind = request.source.kind;
   if (kind === "mail") return { kind, excerpt: request.text ?? "" };
@@ -83,7 +84,7 @@ function insertSource(db: Db, request: SourceRequest, feeder: string, now: Date)
     source.sender,
     source.kind === "mail" ? source.thread : null,
     source.link,
-    source.kind === "mail" ? (request.text ?? null) : null,
+    source.kind === "mail" ? (request.text ?? "") : null,
     fulltextSha256(request),
     now.toISOString(),
     feeder,
@@ -117,7 +118,7 @@ function insertVersion(db: Db, request: SourceRequest, version: number, changes:
     source.occurred_at,
     source.sender,
     source.link,
-    source.kind === "mail" ? (request.text ?? null) : null,
+    source.kind === "mail" ? (request.text ?? "") : null,
     fulltextSha256(request),
     JSON.stringify(changes),
     now.toISOString(),

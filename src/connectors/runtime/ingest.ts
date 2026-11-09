@@ -34,7 +34,8 @@ export const DOCUMENT_FORMAT = "notion-doc/2";
 const FORMAT = "format";
 const REREAD = "reread";
 
-export type DocumentRefusal = "source-invalid" | "source-control-char" | "source-too-large";
+/** `mail-no-text` cannot happen for a Notion page; it stays in the type because the one check of §6.1a names it. */
+export type DocumentRefusal = "source-invalid" | "source-control-char" | "source-too-large" | "mail-no-text";
 
 /** A document as a `notion` source: blocks become segments, authors participants, nothing else is kept. */
 export function documentRequest(doc: ForeignDocument, scope: string, limits: { source_max_bytes: number; segment_max_bytes: number }): { ok: true; request: SourceRequest } | { ok: false; code: DocumentRefusal } {

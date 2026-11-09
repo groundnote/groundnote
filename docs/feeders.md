@@ -515,7 +515,9 @@ export const Participant = z.object({ name: z.string().min(1).max(200), address:
 const ChatSource = z.object({ kind: z.literal("chat"), id: ChatId, title: z.string().min(1).max(500),
   occurred_at: Instant, sender: z.string().max(500).nullable(), link: Link.nullable() }).strict();
 // SourceRequest: source gains ChatSource; participants: z.array(Participant).max(500).optional()
-// superRefine: mail ⇔ text, no segments, no participants; jamie, chat ⇔ segments (start_s non-decreasing), no text
+// MailSource.title: z.string().min(1).max(500).nullable(): a mail may come without a subject (D412)
+// superRefine: mail: text optional, no segments, no participants; jamie, chat ⇔ segments (start_s non-decreasing), no text
+// content rule after the form (§6.1a): a mail has readable text or an attachment with readable text, else mail-no-text
 const SourceStored = z.object({ created: z.boolean(), id: z.string(), version: z.number().int().min(1) });
 ```
 
@@ -551,14 +553,18 @@ sorting. "Other feeder" includes a `feeder:*` source against a grant and the rev
 ### 6.1a Control characters and size
 
 `checkSourceRequest(body, limits)` in `domain/source-schemas.ts` is the one way into `SourceRequest` for a request that may be stored: `POST /v1/sources`, every
-feeder job and watch, `sources import`. It runs before anything reads a source, so a foreign, an own and an unknown id answer alike (R3). Order: control character,
-size, the rest of the schema. **The API stays strict, the producer corrects:** a caller of the route can correct its request. A provider or a file cannot, and a form feed in a real mail must not cost the mail.
+feeder job and watch, `sources import`. It has two stages. `checkSourceShape` runs before anything reads a source, so a foreign, an own and an unknown id answer
+alike (R3). Order: control character, size, the rest of the schema. `checkSourceContent` then holds the rule on content: a mail needs readable `text` or at least
+one attachment with readable `text`, readable meaning something other than spaces once forbidden controls are spaces; an attachment of spaces only is no text.
+The route runs it after the access check and after Paperless filled the attachments (if the store's text breaks the limits, the request as sent is judged); Graph
+runs it after the text layer of its PDFs is read (`checkProducedShape` builds the mail before). `mail-no-text` is no `SourceRefusal`: a feeder job ends `empty`. **The API stays strict, the producer corrects:** a caller of the route can correct its request. A provider or a file cannot, and a form feed in a real mail must not cost the mail.
 So `buildMailRequest`, `buildChatRequest`, `buildJamieRequest` and `importedMail` go through `checkProducedRequest`, which first replaces each forbidden control character, in every string of the request, by one space.
 
 | Rule | Answer of the route | Job of a feeder |
 |---|---|---|
 | A text field holds a Unicode control character (Cc: C0, DEL, C1) other than tab, CR, LF. Text fields: `title`, `sender`, `text`, `segments[].text`, `segments[].speaker`, `participants[].name`, `auth.authentication_results[]`, `attachments[].filename`, `.media_type`, `.external`, `.text` | `422 source-control-char`, fixed message, `issues[].path`; never a value | replaced by a space, stored; log `source-control-replaced` (feeder, kind, number) per source, no content |
 | A label holds a format or default-ignorable character other than a variation selector (bidi controls, zero-width characters, soft hyphen, tag characters, fillers). Labels: `title`, `sender`, `segments[].speaker`, `participants[].name`, `attachments[].filename`. Running text keeps them: joiners are legitimate there | `422 source-control-char`, as above | removed, not replaced, and counted in the same `source-control-replaced`. A label left blank takes the value of a missing one (`NO_SUBJECT` and so on), so nothing is lost |
+| A mail has neither readable `text` nor an attachment with readable `text` (D412) | `422 mail-no-text`, fixed message, no value | `empty`, `mail-no-text`; a blank body is left out, so the attachments alone decide |
 | The UTF-8 bytes of `text`, `segments[].text` and `attachments[].text` together exceed `limits.source_max_bytes` (default 2 MiB), or their characters after NFKC do (D247), or one `segments[].text` exceeds `limits.segment_max_bytes` (default 64 KiB) | `422 source-too-large`, fixed message | `failed`, `source-too-large` |
 
 The body limit of 10 MiB (`413`) and the schema's maxima stay: a segment over 10 000 characters but under `segment_max_bytes` is `400 validation-failed`. The size rule reads the raw body, so
@@ -855,7 +861,7 @@ A link Graph no longer reads (`400`, `404`, `410`) is dropped, `waiting`, `catch
 | `internetMessageId` passes `MailId` | `failed`, `mail-id-invalid`; never an invented id |
 | `/attachments` read through every page | `waiting`, `attachments-pending` |
 | `hasAttachments` true and the list not empty | `waiting`, `attachments-pending`, up to 1 h, then `failed`, `attachments-missing`, **nothing stored** |
-| text not blank | `empty`, `mail-no-text`: nothing to quote, and `SourceRequest.text` stays `min(1)` |
+| text not blank, or a PDF with a text layer (after §10.3 and the PDF read, `checkSourceContent`) | `empty`, `mail-no-text`: nothing to quote; a blank body is left out of the request (D412) |
 
 ### 10.3 Mapping
 
@@ -1112,7 +1118,7 @@ groundnote feeders status [--json]
 It parses locally, then sends one `POST /v1/sources` per message with the caller's credential, waits on `Retry-After`, and goes on after a failed
 message. **An import never makes a new version:** it sends `POST /v1/sources?new_version=refuse`, so an identical repeat counts as `unchanged`, and a differing message under an id already stored for this grant, on its source or its lane, is `409 source-conflict`, that message's failure, nothing stored. Otherwise a mail with a copied `Message-ID` would become version 2 of the real one and run §13 on its rules; the principle of `duplicate-copy` (§10.4). **No `auth` from a file, ever**, so `sender-no-auth`, and a jamie import stays `sender-jamie`. Missing `Message-ID`: `import-no-message-id`, never an
 invented id; a value that is no `msg-id` is `mail-id-invalid`. Attachments as in §10.3 with `external` NULL. Answer per file: `{created, unchanged, failed: [{index, code}], replaced: [{index, count}]}` (`index` from 0; `replaced`: §6.1a); exit 1 if any
-failed. Codes only, no text of the mail. Per message also: `mail-no-text`, `source-invalid` before sending; `source-too-large`, `payload-too-large` or another code from the answer; `rate-limited` after five waits (each at most 300 s). A `.json` also: `meeting-locked`, `meeting-not-ready`, `transcript-blank`, `meeting-no-title`, `transcript-*`. A file that cannot be read is exit 1, `import-unreadable`.
+failed. Codes only, no text of the mail. Per message also: `mail-no-text` (an import reads no attachment text, so a mail without readable text stays refused), `source-invalid` before sending; `source-too-large`, `payload-too-large` or another code from the answer; `rate-limited` after five waits (each at most 300 s). A `.json` also: `meeting-locked`, `meeting-not-ready`, `transcript-blank`, `meeting-no-title`, `transcript-*`. A file that cannot be read is exit 1, `import-unreadable`.
 
 **No new dependency.** `package.json` has no mail library. `mail-parse.ts` covers nested `multipart/*`, `text/plain` before stripped `text/html`, base64, quoted-printable,
 charsets through `TextDecoder`, RFC 2047 words and RFC 2231 filenames; anything else is `import-unparsable` for that message. The project already
@@ -1141,7 +1147,7 @@ builds tar from node built-ins for the same reason (architecture §4.4), and a p
 | 401 | `unauthorized` | events only, no `remedy`, no `WWW-Authenticate` (§8) |
 | 404 | `not-found` | unknown feeder or wrong kind; §6.3 |
 | 409 | `source-conflict` | §6.1 cases 2, 6, 9; the same generic message |
-| 422 | `source-control-char`, `source-too-large` | §6.1a |
+| 422 | `source-control-char`, `source-too-large`, `mail-no-text` | §6.1a |
 | 409 | `not-refreshable` | ops (§16.1) |
 | 408, 413, 429 | `read-timeout`, `payload-too-large`, `rate-limited` | events (§8); `Connection: close`, on 429 `Retry-After` |
 | 400 | `request-aborted` | events, the sender went away during the read; nobody reads it |
