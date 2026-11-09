@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { listCostUsd, type TokenPrice } from "../config/memory/prices.js";
+import { listCostUsd, type PriceMode, type TokenPrice } from "../config/memory/prices.js";
 import type { ExtractionModel, ModelLimits, RenderedPrompt, Usage } from "../contracts/extraction.js";
 import { apiFormSchema, fromApiForm } from "./api-form.js";
 
@@ -12,7 +12,7 @@ import { apiFormSchema, fromApiForm } from "./api-form.js";
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 const VERSION = "2023-06-01";
 /** Largest answer read; an extraction result of 200 entries stays far below. */
-const MAX_ANSWER_BYTES = 2 * 1024 * 1024;
+export const MAX_ANSWER_BYTES = 2 * 1024 * 1024;
 /** Tokens one answer may use at most; the job limit can only lower it. */
 const MAX_OUTPUT_TOKENS = 16_000;
 
@@ -70,6 +70,57 @@ function answerText(text: string): string {
   return JSON.stringify(fromApiForm(value));
 }
 
+/** The headers of every call; the key goes nowhere else. */
+export function apiHeaders(apiKey: string): Record<string, string> {
+  return { "x-api-key": apiKey, "anthropic-version": VERSION, "content-type": "application/json" };
+}
+
+export interface MessageParams {
+  model: string;
+  max_tokens: number;
+  system: { type: "text"; text: string; cache_control: { type: "ephemeral" } }[];
+  messages: { role: "user"; content: string }[];
+  output_config: { format: { type: "json_schema"; schema: unknown } };
+}
+
+/**
+ * The parameters of one extraction call, the body of a Messages call and the `params` of a batch request alike, so
+ * both ways send the same bytes and share the cache prefix (invariant 11). Never a `tools` field.
+ */
+export function messageParams(model: string, prompt: RenderedPrompt, maxTokens: number): MessageParams {
+  return {
+    model,
+    max_tokens: Math.max(1, Math.min(MAX_OUTPUT_TOKENS, maxTokens)),
+    // The system prompt is the same for every window; the user part differs from its first bytes on, so it has no breakpoint.
+    system: [{ type: "text", text: prompt.system, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: prompt.user }],
+    // `ExtractionResult` compiles to a grammar the API refuses; `api-form.ts` says why and what goes instead.
+    output_config: { format: { type: "json_schema", schema: apiSchema(apiFormSchema()) } },
+  };
+}
+
+/** Text and priced usage of a Messages answer; undefined when it has not the answer's shape. */
+export function readAnswer(raw: unknown, price: TokenPrice, mode: PriceMode = "standard"): { text: string; usage: Usage } | undefined {
+  const parsed = Answer.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const u = parsed.data.usage;
+  const usage = {
+    input_tokens: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens,
+    output_tokens: u.output_tokens,
+    cache_read_input_tokens: u.cache_read_input_tokens,
+    cache_creation_input_tokens: u.cache_creation_input_tokens,
+  };
+  return {
+    text: answerText(
+      parsed.data.content
+        .filter((c) => c.type === "text")
+        .map((c) => c.text ?? "")
+        .join(""),
+    ),
+    usage: { ...usage, cost_usd: listCostUsd(usage, price, mode) },
+  };
+}
+
 export interface AnthropicModelDeps {
   apiKey: string;
   model: string;
@@ -81,18 +132,10 @@ export interface AnthropicModelDeps {
 export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
   return {
     async complete(prompt: RenderedPrompt, limits: ModelLimits): Promise<{ text: string; usage: Usage }> {
-      const body = JSON.stringify({
-        model: deps.model,
-        max_tokens: Math.max(1, Math.min(MAX_OUTPUT_TOKENS, limits.maxTokens)),
-        // The system prompt is the same for every window; the user part differs from its first bytes on, so it has no breakpoint.
-        system: [{ type: "text", text: prompt.system, cache_control: { type: "ephemeral" } }],
-        messages: [{ role: "user", content: prompt.user }],
-        // `ExtractionResult` compiles to a grammar the API refuses; `api-form.ts` says why and what goes instead.
-        output_config: { format: { type: "json_schema", schema: apiSchema(apiFormSchema()) } },
-      });
+      const body = JSON.stringify(messageParams(deps.model, prompt, limits.maxTokens));
       const res = await deps.fetch(ANTHROPIC_MESSAGES_URL, {
         method: "POST",
-        headers: { "x-api-key": deps.apiKey, "anthropic-version": VERSION, "content-type": "application/json" },
+        headers: apiHeaders(deps.apiKey),
         body,
         ...(limits.signal === undefined ? {} : { signal: limits.signal }),
       });
@@ -105,24 +148,9 @@ export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
       } catch {
         throw new ModelCallError("invalid", res.status);
       }
-      const parsed = Answer.safeParse(raw);
-      if (!parsed.success) throw new ModelCallError("invalid", res.status);
-      const u = parsed.data.usage;
-      const usage = {
-        input_tokens: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens,
-        output_tokens: u.output_tokens,
-        cache_read_input_tokens: u.cache_read_input_tokens,
-        cache_creation_input_tokens: u.cache_creation_input_tokens,
-      };
-      return {
-        text: answerText(
-          parsed.data.content
-            .filter((c) => c.type === "text")
-            .map((c) => c.text ?? "")
-            .join(""),
-        ),
-        usage: { ...usage, cost_usd: listCostUsd(usage, deps.price) },
-      };
+      const answer = readAnswer(raw, deps.price);
+      if (answer === undefined) throw new ModelCallError("invalid", res.status);
+      return answer;
     },
   };
 }
