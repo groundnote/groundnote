@@ -160,6 +160,21 @@ describe("§13.1 step 1: the quote is gone", () => {
     expect(r.status(id)).toBe("proposed");
   });
 
+  it("mail: the wording of an attachment counts like the excerpt (D414)", () => {
+    const mail = (title: string): SourceRequest =>
+      SourceRequest.parse({
+        scope: "acme",
+        source: { kind: "mail", id: "mail:<a@example.org>", title, occurred_at: "2026-03-12T09:00:00Z", sender: "a@example.org", thread: null, link: null },
+        text: "Hallo, anbei die Liste.",
+        attachments: [{ filename: "liste.pdf", media_type: "application/pdf", size: 10, external: null, text: `Wichtig: ${QUOTE}.`, text_origin: "text-layer" }],
+      });
+    const r = refresher(approval("manual"), mail("Haken"));
+    const id = r.propose({ source: { kind: "mail", id: "mail:<a@example.org>", quote: QUOTE, link: null } });
+    r.person(id, "confirm", 1);
+    expect(actions(r, mail("Haken, neuer Betreff")).map((a) => a.action)).not.toContain("quote-lost");
+    expect(r.status(id)).toBe("confirmed");
+  });
+
   it("chat: every message counts", () => {
     const chat = (segments: { start_s: number; speaker: string | null; text: string }[]): SourceRequest =>
       SourceRequest.parse({ scope: "acme", source: { kind: "chat", id: "chat:19:abc@thread.v2:d1", title: "Einkauf", occurred_at: "2026-03-12T09:00:00Z", sender: null, link: null }, segments, attachments: [] });

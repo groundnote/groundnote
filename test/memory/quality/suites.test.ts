@@ -28,6 +28,18 @@ describe("the suites of the nightly run", () => {
     expect(byMetric.get("capture_precision")).toMatchObject({ status: "green", numerator: 2, denominator: 2 });
   });
 
+  it("reads a quote with the frame's line mark and a revealed hidden character as the stored text", async () => {
+    const text = "Die Preisliste\ngeht bis\u200b Freitag an den Einkauf.";
+    const pack = { ...PACK, segments: [{ n: 1, speaker: "Anna Beispiel", text }] };
+    const framed = { ...COMMITMENT, quote: "Die Preisliste ⏎ geht bis[U+200B] Freitag an den Einkauf" };
+    const { byMetric } = await verdict(
+      { capture: [{ id: "gq-fixture-capture-4", pack, expected: [{ kind: "commitment", quote: text }], acceptable: [] }] },
+      { probe: { extract: () => Promise.resolve({ outcome: { state: "done", entries: 1 }, entries: [framed] }) } },
+    );
+    expect(byMetric.get("quote_rejection_rate")).toMatchObject({ numerator: 0, denominator: 1 });
+    expect(byMetric.get("capture_recall_commitments")).toMatchObject({ numerator: 1, denominator: 1 });
+  });
+
   it("does not let a quote of a whole window match the statement inside it", async () => {
     const window = { ...COMMITMENT, quote: PACK.segments.map((segment) => segment.text).join(" ") };
     const { byMetric } = await verdict(

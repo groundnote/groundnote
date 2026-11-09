@@ -291,8 +291,8 @@ describe("retiring proposals of an older source version (D410)", () => {
   it("known behaviour (D410): a quote the newer version still says but the model did not repeat is retired without successor", async () => {
     const opened: Stores[] = [];
     try {
-      // The model sees the earlier entries in PREVIOUS ENTRIES (src/extraction/prompt.ts:48-50) and is not told to
-      // repeat them; an entry it leaves out is retired, even though its quote is unchanged in the newer version.
+      // The model sees the earlier entries in PREVIOUS ENTRIES (src/extraction/prompt.ts) and is asked to repeat
+      // those its window still carries; an entry it leaves out is retired, even though its quote is unchanged.
       const s = scope(opened);
       const kept = await s.extracted(KEPT, 1);
       const keptId = idOf("ref" in kept ? kept.ref : "");

@@ -29,10 +29,25 @@ export type MemoryException = (typeof MEMORY_EXCEPTIONS)[number];
 
 type Who = z.ZodType<string>;
 
+/**
+ * The fixed messages of the refinements an extracted entry runs; the extractor names them in a retry
+ * (src/extraction/check.ts), so each one stays a constant here.
+ */
+export const ENTRY_REFINE_MESSAGES = {
+  keyValue: "key and value are set together",
+  rationale: "rationale is set exactly when rationale_state is stated",
+  rationaleQuote: "rationale_quote is set exactly when rationale_state is stated",
+  dueBasis: "no due date can be derived",
+  occurred: "occurred does not fit precision",
+  questions: "questions need de and en",
+  motivatedBy: "only a resolution has motivated_by",
+  appliesWhen: "a rule or note states when it applies",
+} as const;
+
 function bothOrNeither(d: { key: string | null; value: string | null }): boolean {
   return (d.key === null) === (d.value === null);
 }
-const BOTH_OR_NEITHER = { message: "key and value are set together", path: ["value"] };
+const BOTH_OR_NEITHER = { message: ENTRY_REFINE_MESSAGES.keyValue, path: ["value"] };
 
 const factDetails = <W extends Who>(who: W) =>
   z
@@ -59,11 +74,11 @@ const resolutionDetails = <W extends Who>(who: W) =>
     })
     .strict()
     .refine((d) => (d.rationale_state === "stated") === (d.rationale !== null), {
-      message: "rationale is set exactly when rationale_state is stated",
+      message: ENTRY_REFINE_MESSAGES.rationale,
       path: ["rationale"],
     })
     .refine((d) => (d.rationale_state === "stated") === (d.rationale_quote !== null), {
-      message: "rationale_quote is set exactly when rationale_state is stated",
+      message: ENTRY_REFINE_MESSAGES.rationaleQuote,
       path: ["rationale_quote"],
     });
 
@@ -79,7 +94,7 @@ const commitmentShape = <W extends Who>(who: W) => ({
 function dueBasisFits(d: { due: string; due_basis: string }): boolean {
   return d.due !== "none" || d.due_basis === "stated";
 }
-const DUE_BASIS_MESSAGE = { message: "no due date can be derived", path: ["due_basis"] };
+const DUE_BASIS_MESSAGE = { message: ENTRY_REFINE_MESSAGES.dueBasis, path: ["due_basis"] };
 /** Who the task went to; the ref is the foreign key of the task. */
 export const HandoffMark = z.object({ system: z.string().min(1).max(32), ref: z.string().min(1).max(200) }).strict();
 
@@ -136,7 +151,7 @@ const eventDetails = <W extends Who>(who: W) =>
     })
     .strict()
     .refine((d) => AT_PRECISION[d.precision].safeParse(d.occurred).success, {
-      message: "occurred does not fit precision",
+      message: ENTRY_REFINE_MESSAGES.occurred,
       path: ["occurred"],
     });
 
@@ -282,7 +297,7 @@ export const Reading = z
     applies_when: ReadingText.nullable(),
   })
   .strict()
-  .refine((r) => new Set(r.questions.map((q) => q.lang)).size === 2, { message: "questions need de and en", path: ["questions"] });
+  .refine((r) => new Set(r.questions.map((q) => q.lang)).size === 2, { message: ENTRY_REFINE_MESSAGES.questions, path: ["questions"] });
 export type Reading = z.infer<typeof Reading>;
 
 export const READING_ORIGINS = ["extractor", "person", "deterministic"] as const;
@@ -343,9 +358,9 @@ const EXTRACTED_HEAD = {
 };
 
 export const ExtractedEntry = variants(EXTRACTED_DETAILS, EXTRACTED_HEAD)
-  .refine((e) => e.kind === "resolution" || e.motivated_by.length === 0, { message: "only a resolution has motivated_by", path: ["motivated_by"] })
+  .refine((e) => e.kind === "resolution" || e.motivated_by.length === 0, { message: ENTRY_REFINE_MESSAGES.motivatedBy, path: ["motivated_by"] })
   .refine((e) => (e.kind !== "rule" && e.kind !== "note") || e.reading.applies_when !== null, {
-    message: "a rule or note states when it applies",
+    message: ENTRY_REFINE_MESSAGES.appliesWhen,
     path: ["reading", "applies_when"],
   });
 export type ExtractedEntry = z.infer<typeof ExtractedEntry>;

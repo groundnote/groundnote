@@ -72,8 +72,9 @@ export class QuoteSupportJudge implements QuoteSupportPort {
   constructor(private readonly deps: QuoteSupportDeps) {}
 
   async judge(request: QuoteSupportRequest): Promise<QuoteSupportVerdict> {
-    if (!jevAllowed(this.deps.memory, request.scope, "support")) return { support: "not-judged", reason: "off" };
+    // First: attachment text goes to a person whether the use is on or off (D414).
     if (request.from === "attachment") return { support: "not-judged", reason: "attachment" };
+    if (!jevAllowed(this.deps.memory, request.scope, "support")) return { support: "not-judged", reason: "off" };
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();

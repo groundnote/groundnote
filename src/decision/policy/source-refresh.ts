@@ -8,7 +8,7 @@ import { adoptionOf } from "../../domain/adoption.js";
 import { ruleRef } from "../../domain/ids.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import type { ProposeContext } from "../../domain/proposals.js";
-import { jamieWindows, quoteInWindow, quoteSearch, quoteSpan, type JamieWindow } from "../../domain/quote-check.js";
+import { jamieWindows, quoteInWindow, quoteSpan, sourceQuoteSearch, type JamieWindow } from "../../domain/quote-check.js";
 import { Relation } from "../../domain/schemas.js";
 import { hasTombstone, readSourceVersion, type VersionSegment } from "../../domain/source-read.js";
 import type { SourceChange, SourceRequest } from "../../domain/source-schemas.js";
@@ -382,7 +382,7 @@ function refreshRules(db: Db, request: SourceRequest, version: number, changes: 
   const windowsAfter = jamieWindows(kind === "jamie" ? after.segments : []);
   const windowsBefore = jamieWindows(kind === "jamie" ? before.segments : []);
   const reads = new SourceReads(db, sourceId, kind === "jamie" ? windowsAfter : undefined);
-  const run: Refresh = { db, scope: request.scope, sourceId, kind, version, changes, before: before.segments, after: after.segments, findQuote: quoteSearch(db, sourceId, version), reads, windowsBefore, windowsAfter, owner: owner.feeder, context };
+  const run: Refresh = { db, scope: request.scope, sourceId, kind, version, changes, before: before.segments, after: after.segments, findQuote: sourceQuoteSearch(db, sourceId, version, kind), reads, windowsBefore, windowsAfter, owner: owner.feeder, context };
   const rows = db
     .prepare("SELECT c.* FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE c.source_id = ? ORDER BY r.seq")
     .all(sourceId) as RuleRow[];

@@ -1,7 +1,7 @@
 import type { SupportWindow } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { findSecrets } from "../../decision/policy/secrets.js";
-import { normalizeQuote, quoteSpan } from "../quote-check.js";
+import { attachmentHolding, normalizeQuote, quoteFromAttachment, quoteSpan } from "../quote-check.js";
 import { latestSourceVersion, readSourceVersion, type SourceVersion, type VersionSegment } from "../source-read.js";
 
 /** Segments, or paragraphs of a source without segments, shown on each side of the quote. */
@@ -32,12 +32,15 @@ export interface WindowQuery {
  * What `ProposalPort.settle` shows the judge (docs/memory.md, "Quote support"), built only from the
  * stored source and never from the caller: a header with sender, title and date, then the quote marked
  * inside its context, with the speaker of each segment, or the paragraphs around it when the mail text
- * holds the whole quote. Nothing for a quote that stands in an attachment; the quote alone for a blind
- * agent or when the window holds a secret.
+ * holds the whole quote. Nothing for a quote that stands in an attachment, also for a blind agent; the quote
+ * alone for a blind agent or when the window holds a secret.
  */
 export function supportWindow(db: Db, query: WindowQuery): SupportWindow {
   const alone: SupportWindow = { from: "quote", window: query.quote };
-  if (!query.canRead || query.sourceId.startsWith("manual:")) return alone;
+  if (query.sourceId.startsWith("manual:")) return alone;
+  // Before the blind exit: the quote alone of an agent without `read` would hand attachment text to the judge.
+  if (quoteFromAttachment(db, query.sourceId, query.quote)) return { from: "attachment" };
+  if (!query.canRead) return alone;
   const version = latestSourceVersion(db, query.sourceId);
   const source = version === undefined ? undefined : readSourceVersion(db, query.sourceId, version);
   if (source === undefined) return alone;
@@ -46,8 +49,7 @@ export function supportWindow(db: Db, query: WindowQuery): SupportWindow {
   if (span !== null) return scanned("segments", header, segmentBlocks(source.segments, span), query.quote);
   const paragraphs = paragraphBlocks(source.excerpt, query.quote);
   if (paragraphs !== null) return scanned("excerpt", header, paragraphs, query.quote);
-  const wanted = normalizeQuote(query.quote);
-  if (source.attachments.some((a) => a.text !== null && normalizeQuote(a.text).includes(wanted))) return { from: "attachment" };
+  if (attachmentHolding(source.attachments, query.quote) !== null) return { from: "attachment" };
   return scanned("quote", header, [{ quote: true, text: query.quote }], query.quote);
 }
 

@@ -57,6 +57,8 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
 - **Context pack.** Built by code: the framed source (invariant 11), participants with their resolved entities (§4), up to
   `MAX_CANDIDATES` entries from search a+b over the source text, from version 2 the entries of this source and the changed
   segments, and the scope's `trait_keys`. A long source is cut into overlapping windows; a quote is checked inside its window.
+  A mail's attachments with wording (`text-layer`, `ocr`) follow its paragraphs as segments without speaker, up to
+  40,000 characters per mail, the rest named in the prompt, the log and the job's outcome (D414).
 - **Output.** `ExtractionModel` has no parameter for tools. A model returns `ExtractionResult`, with `nothing_found: true`
   when there is nothing; silence is no result. `supersedes`, `corroborates` and `answers` come only from the pack; `said_at`,
   the timestamp and the speaker from the cited segment. A new entity is a `new:<n>` handle declared in `new_entities`; `ensure` keys it
@@ -350,6 +352,10 @@ Below a target, in code and with no switch to turn it off:
   personal data of third parties.
 - **Model provider.** The extractor sends full text to a model provider, so `providers_allowed` now also governs capture. A
   subscription runner has other data terms than an API with zero data retention; settle them before switching a scope on.
+  **Since D414 this includes the wording of mail attachments, OCR of scanned documents too** (an identity card or a
+  contract in an attachment goes out like the mail text). Until the vault (sealed vault, detection at intake) exists,
+  `providers_allowed` per scope is the only bound: leave `memory.extraction.provider` out of a scope whose mail carries
+  such documents. A proposal quoting an attachment always goes to a person.
 - **Redaction** covers identifiers, `rule_version.details`, knowledge pages, `outbound_log` and context packs (`RedactionTargets`:
   `tables()` joins the registry, `derived()` the purge). Groundnote cannot delete
   what is already in a foreign system, so the confirmation names handed-off tasks for manual removal.
@@ -443,14 +449,17 @@ never stored.
 `unsupported` with a confidence, or `not-judged`. It runs for every proposal, from an extraction or an agent, where `jev_uses` holds `support`. Package 3 builds the judge;
 `ProposalPort.settle` of package 1 calls it after the commit and acts on the
 verdict through `quoteSupportEffect`: nothing, the state `waiting`, or the new mandatory exception `quote-support`. Without a verdict
-nothing is adopted autonomously, so attachment text, which never goes to JEV, goes to a person where the use is on. `propose` only runs
+nothing is adopted autonomously, so attachment text, which never goes to JEV, goes to a person where the use is on. Where it is off,
+a proposal whose quote or, for a resolution, `rationale_quote` stands in a mail attachment waits for `settle` as well and goes to a
+person (D414). `propose` only runs
 `intake()` and answers `waiting` where the use is on, so no reply and no reply time depends on a verdict (D133) and nothing leaves the
 server before the secret scan. `settle` builds the window from the stored source, so a caller cannot name what is judged: a header with
 sender, title and date, then the quote marked with `>> ` inside its context, two segments on each side with each segment's speaker,
 or for a source without segments the two paragraphs on each side of the one that holds the quote. The window holds at most
 `SUPPORT_WINDOW_CHARS` (4000); context gives way from the outside in, and when the quote's own segment or paragraph does not fit,
 the window is the header and the quote alone. Every line carries its mark, so a `>` from a quoted mail never passes for the quote.
-The paragraph way needs the whole quote in the mail text; a quote from an attachment goes to a person as before. The secret scan runs over the
+The paragraph way needs the whole quote in the mail text; a quote that stands whole in one attachment with wording
+(`attachmentHolding`, the rule of `checkQuote`, D414) goes to a person as before. The secret scan runs over the
 whole window, and a secret anywhere in it sends the quote alone. The question asks whether the quote, read in its context, proves the
 statement; in practice test 3 the quote alone carried 13 of 112 real proposals, with speaker and sender 31, with the context 71. A hand
 check of the 40 the context added found no wrong pick and two only partly backed. An agent

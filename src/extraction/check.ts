@@ -1,7 +1,8 @@
-import { ExtractionResult } from "../contracts/extraction.js";
+import { ExtractionResult, HANDLE_MESSAGES } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
-import { DETAIL_ENTITY_FIELDS, EntityRef, NewEntityHandle, type EntryKind, type ExtractedEntry } from "../contracts/kinds.js";
+import { DETAIL_ENTITY_FIELDS, ENTRY_REFINE_MESSAGES, EntityRef, NewEntityHandle, type EntryKind, type ExtractedEntry } from "../contracts/kinds.js";
 import { normalizeQuote } from "../domain/quote-check.js";
+import { DAY_MESSAGE } from "../domain/schemas.js";
 import type { NumberedSegment, WindowBounds } from "./segments.js";
 
 /**
@@ -36,19 +37,48 @@ export type WindowCheck =
 
 const LINK_FIELDS = ["corroborates", "answers", "motivated_by", "fulfils"] as const;
 
+/** The longest quote `propose` takes (`ProposalRequest`); a longer unframed quote could never be proposed. */
+const QUOTE_MAX_CHARS = 2000;
+
+const HIDDEN_MARK = /\[U\+([0-9A-F]{4,6})(?:\u00D7([1-9][0-9]{0,4})( spaced)?)?\]/g;
+
+function charOf(hex: string): string {
+  const cp = Number.parseInt(hex, 16);
+  return cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+}
+
+/** The text of one mark: a spaced run comes back with one space between its characters. */
+function unfolded(hex: string, times: string | undefined, spaced: string | undefined): string {
+  const count = times === undefined ? 1 : Number(times);
+  return spaced === undefined ? charOf(hex).repeat(count) : Array.from({ length: count }, () => charOf(hex)).join(" ");
+}
+
+/** The length the text has once every mark is unfolded, counted without building it. */
+function unframedLength(text: string): number {
+  let length = text.length;
+  for (const m of text.matchAll(HIDDEN_MARK)) {
+    const count = Number(m[2] ?? 1);
+    length += charOf(m[1] ?? "").length * count + (m[3] === undefined ? 0 : count - 1) - m[0].length;
+  }
+  return length;
+}
+
 /**
- * The framing shows a line break as ` ⏎ ` and a hidden character or a frame bracket as `[U+XXXX]`
- * (`renderForModel`); a model copies them into its quote. This gives the stored text back, so the quote
- * that goes to `propose` is the one the writer's quote check finds in the source.
+ * The framing shows a line break as ` ⏎ `, a hidden character or a frame bracket as `[U+XXXX]` and, in the
+ * extraction prompt, a run of n equal hidden characters as `[U+XXXX×n]`, or `[U+XXXX×n spaced]` when
+ * whitespace stood between them (`renderForModel`); a model copies them into its quote. This gives the
+ * stored text back, a spaced run with one space between its characters, which reads alike since both quote
+ * checks collapse whitespace; so the quote that goes to `propose` is the one the writer's quote check finds
+ * in the source. Runs that would carry the text beyond `QUOTE_MAX_CHARS` stay as
+ * written, so the check refuses the quote instead of building a text a model can blow up with its markers.
  */
 export function unframedQuote(text: string): string {
-  return text
-    .replaceAll(" \u23CE ", "\n")
-    .replaceAll("\u23CE", "\n")
-    .replace(/\[U\+([0-9A-F]{4,6})\]/g, (_m, hex: string) => {
-      const cp = Number.parseInt(hex, 16);
-      return cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-    });
+  const lines = text.replaceAll(" \u23CE ", "\n").replaceAll("\u23CE", "\n");
+  const unfoldRuns = unframedLength(lines) <= QUOTE_MAX_CHARS;
+  return lines.replace(HIDDEN_MARK, (mark, hex: string, times: string | undefined, spaced: string | undefined) => {
+    if (times !== undefined && !unfoldRuns) return mark;
+    return unfolded(hex, times, spaced);
+  });
 }
 
 function normalizedQuote(text: string): string {
@@ -67,11 +97,16 @@ export function parseOutput(output: unknown): unknown {
   }
 }
 
-/** True when the quote is in the window's text from segment `n` on and begins inside segment `n`. */
+/** The mail text (0) or the attachment a segment belongs to; a quote never runs from one into the next (D414). */
+const partOf = (segment: NumberedSegment): number => segment.attachment?.n ?? 0;
+
+/** True when the quote is in the window's text from segment `n` on, inside the same part, and begins inside segment `n`. */
 export function quoteStartsIn(segments: readonly NumberedSegment[], n: number, quote: string): boolean {
   const needle = normalizedQuote(quote);
   if (needle.length === 0) return false;
-  const from = segments.filter((s) => s.n >= n);
+  const start = segments.find((s) => s.n === n);
+  if (start === undefined) return false;
+  const from = segments.filter((s) => s.n >= n && partOf(s) === partOf(start));
   const first = from[0];
   if (first?.n !== n) return false;
   const head = normalizeQuote(first.text);
@@ -133,13 +168,25 @@ function checkEntry(frame: WindowFrame, entry: ExtractedEntry, at: string, issue
 const SCHEMA_KEY = /^[a-z][a-z_]{0,39}$/;
 
 /**
- * Zod's messages can repeat what the output held (an unknown key, a received value), so an issue is
- * built from the path and the issue code alone; that text is stored and goes back into a prompt.
+ * The fixed messages of the refinements `ExtractionResult` runs, taken from where each refinement
+ * lives. A bare `schema-custom` does not say which coupling failed, so the retry repeated the mistake.
  */
-function schemaIssue(label: string, issue: { path: readonly PropertyKey[]; code: string }): string {
+export const SCHEMA_REASONS: ReadonlySet<string> = new Set([
+  ...Object.values(ENTRY_REFINE_MESSAGES),
+  DAY_MESSAGE,
+  ...Object.values(HANDLE_MESSAGES),
+]);
+
+/**
+ * Zod's messages can repeat what the output held (an unknown key, a received value), so an issue is
+ * built from the path and the issue code alone; that text is stored and goes back into a prompt. Only
+ * a message of `SCHEMA_REASONS` is added, never one from elsewhere.
+ */
+export function schemaIssue(label: string, issue: { path: readonly PropertyKey[]; code: string; message: string }): string {
   const path = issue.path.map((part) => (typeof part === "number" ? `[${String(part)}]` : typeof part === "string" && SCHEMA_KEY.test(part) ? part : "?"));
   const code = SCHEMA_KEY.test(issue.code) ? issue.code : "invalid";
-  return `${label}, ${path.join(".").replaceAll(".[", "[") || "(root)"}: schema-${code}`;
+  const reason = code === "custom" && SCHEMA_REASONS.has(issue.message) ? ` (${issue.message})` : "";
+  return `${label}, ${path.join(".").replaceAll(".[", "[") || "(root)"}: schema-${code}${reason}`;
 }
 
 export function checkWindow(frame: WindowFrame, output: unknown): WindowCheck {
