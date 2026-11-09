@@ -234,6 +234,15 @@ describe("mandatory exceptions in mode A (§5.4)", () => {
     expect(s.logs.join("\n")).not.toMatch(/Hund|1234/);
   });
 
+  it("refuses a quote from the attachment of a mail without text as quote-not-found, with a diagnosis (G4)", () => {
+    const s = scope();
+    const id = "mail:<nur-anhang-zitat@example.org>";
+    const attachment = { filename: "hinweis.pdf", media_type: "application/pdf", size: 100, external: null, text: QUOTE, text_origin: "text-layer" };
+    storeSource(s.db, SourceRequest.parse(mailRequest({ text: undefined, attachments: [attachment], source: { ...(mailRequest().source as object), id, thread: id, title: null } })), { feeder: "service:1", now: NOW });
+    expect(run(s, proposal({ source: { kind: "mail", id, quote: QUOTE, link: null } }), A)).toMatchObject({ ok: false, refusal: "quote-not-found" });
+    for (const table of ["rule", "rule_version", "classification"]) expect(count(s.db, table), table).toBe(0);
+  });
+
   it.each([
     ["URL credentials", "https://einkauf:Hund1234!@files.example.org/angebot.pdf", "sec-url-credentials"],
     ["a token in the query", "https://files.example.org/angebot.pdf?token=Zx81kq7PbN4w", "sec-assignment"],
