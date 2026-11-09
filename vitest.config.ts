@@ -3,7 +3,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
-    setupFiles: ["test/setup/no-network.ts"],
+    globalSetup: ["test/setup/tmp-root.ts"],
+    setupFiles: ["test/setup/tmp-per-file.ts", "test/setup/no-network.ts"],
     environment: "node",
     passWithNoTests: true,
     // No test states anything about speed by its timeout, and load spikes on a shared machine reach
