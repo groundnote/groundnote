@@ -64,13 +64,13 @@ const Backup = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("litestream").meta({ description: "Continuous replication with Litestream to S3-compatible storage." }),
-      target: z.url().meta({ description: "URL of the S3-compatible bucket your Litestream setup replicates to." }),
-      prefix: z.string().min(1).meta({ description: "Path prefix inside the bucket under which the replicas of this instance lie." }),
+      target: z.url().meta({ description: "URL of the S3-compatible bucket your Litestream setup replicates to. Groundnote does not read it; it must match the replica in Litestream's own config (`LITESTREAM_CONFIG` or `/etc/litestream.yml`)." }),
+      prefix: z.string().min(1).meta({ description: "Path prefix inside the bucket under which the replicas of this instance lie. Groundnote does not read it; it must match the replica in Litestream's own config (`LITESTREAM_CONFIG` or `/etc/litestream.yml`)." }),
       deadman_url: HttpUrl.meta({ description: "URL that `groundnote backup nightly` pings after a successful run, for your dead-man switch." }),
       export_directory: AbsolutePath.optional().meta({ description: "Absolute directory for the nightly encrypted export archives; without it no export is written." }),
       ...BackupCommon,
       bucket_encryption_attested_at: CalendarDay.optional().meta({
-        description: "Day you last checked that the bucket encrypts at rest, which Groundnote cannot see (`doctor` check `backup-encrypted`).",
+        description: "Day you last checked that the bucket encrypts at rest, which Groundnote cannot see (`doctor` check `backup-encrypted`); format `YYYY-MM-DD`.",
       }),
     })
     .strict(),
@@ -90,7 +90,7 @@ const AtRest = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("volume").meta({ description: "The data directory lies on an encrypted volume; the only kind accepted." }),
-      attested_at: CalendarDay.optional().meta({ description: "Day you last checked the encrypted volume, where `groundnote doctor` cannot see it." }),
+      attested_at: CalendarDay.optional().meta({ description: "Day you last checked the encrypted volume, where `groundnote doctor` cannot see it; format `YYYY-MM-DD`." }),
     })
     .strict(),
 ], { error: 'required: put the data dir on an encrypted volume, then set at_rest {"kind": "volume"} (docs/security/data-at-rest.md)' });
@@ -172,7 +172,7 @@ const Limits = z
       600,
       "Requests per minute per grant on `/mcp`, and proposals per grant over `/v1` and `/mcp` together; handshake and list messages get twice this.",
     ),
-    decisions_per_minute: PerMinute(60, "Approval decisions and structure reviews per minute per grant."),
+    decisions_per_minute: PerMinute(60, "Approval decisions (also in bulk), structure reviews, restores and redactions per minute per grant."),
     login_attempts_per_minute: PerMinute(5, "Login attempts per minute per client address on the approval login."),
     exports_per_hour: z.number().int().min(1).max(10_000).default(6).meta({ description: "Scope exports per hour per grant on `GET /v1/export/:scope`." }),
     trusted_proxy: z.boolean().default(false).meta({

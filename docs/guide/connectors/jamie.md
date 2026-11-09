@@ -52,21 +52,20 @@ The `jamie` feeder stores finished Jamie meetings as sources: title, summary, tr
 4. Put both secrets into the environment of the service. The webhook secret must have at least 16 characters. Docker: recreate the container with your quick-start options plus:
 
    ```sh
-   docker rm -f groundnote
+   docker stop groundnote && docker rm groundnote
    # re-run your docker run command from the quick start, adding:
    #   -e GROUNDNOTE_FEEDER_JAMIE_API_KEY=<API key from Jamie>
    #   -e GROUNDNOTE_FEEDER_JAMIE_WEBHOOK_SECRET=<signing secret from the webhook>
    ```
 
-5. Restart and check:
+5. Check:
 
    ```sh
-   docker restart groundnote
    docker exec groundnote groundnote doctor
    docker exec groundnote groundnote feeders status
    ```
 
-6. Send Jamie's test webhook. A test event matches no real meeting, so it shows as a waiting job, not as a stored source. The first real meeting proves the whole chain.
+6. Do not send Jamie's test webhook to prove the chain. A test event matches no real meeting, so it becomes a job that waits with `meeting-not-listed`, retries every 10 minutes and after 24 hours ends as `failed`. That job stays in the status and makes `doctor` warn on `feeders-failed`. The first real meeting proves the chain.
 
 > [!NOTE]
 > The configuration file is mounted as a single file. If your editor replaces the file instead of writing into it, `docker restart` keeps the old content. Recreate the container then.
@@ -97,13 +96,13 @@ docker exec groundnote groundnote sources refresh "jamie:<meeting-id>" --scope a
 docker exec groundnote groundnote feeders status --json
 ```
 
-After the first real meeting: `last_event_at` is set, `jobs` has no state `failed`, `unrouted` is an empty list. The feeder shows `"silent": true` and `doctor` warns on `feeders-silent` when no event arrived for 48 hours.
+After the first real meeting: `last_event_at` is set, `jobs` has no state `failed`, `unrouted` is an empty list. (A test webhook leaves a `failed` job, see the table below.) The feeder shows `"silent": true` and `doctor` warns on `feeders-silent` when no event arrived for 48 hours.
 
 ## Roll back
 
 1. Delete the webhook in Jamie, so it stops sending.
 2. Remove the feeder from `feeders` in `groundnote.json` and the two `GROUNDNOTE_FEEDER_JAMIE_*` variables from the container.
-3. `docker restart groundnote` (recreate if the variables were removed).
+3. `docker stop groundnote && docker rm groundnote`, then run your `docker run` command again without the removed variables.
 
 Stored meetings stay as sources with their rules. Nothing is deleted; to erase a meeting, use redaction ([security](../security.md)). Meetings held while the feeder was off are not fetched later by themselves; add the feeder again and the 6-hour catch-up lists meetings from one day before its last list, older ones need `groundnote sources import`.
 
@@ -120,7 +119,8 @@ Stored meetings stay as sources with their rules. Nothing is deleted; to erase a
 | Jamie shows `404` | Feeder ID in the URL is wrong or the feeder is not of kind `jamie` | Use `/v1/events/jamie/<feeder id>` |
 | Jamie shows `429` | Too many deliveries or refused requests from one address | Wait for `Retry-After`; behind a proxy set `limits.trusted_proxy` to `true` (`doctor` line `feeders-proxy`) |
 | `doctor` FAIL `feeders-auth`, jobs `auth-failed` | Jamie refused the API key (revoked, wrong `key_scope`) | Create a new key, update the variable, recreate the container |
-| Job `waiting` with `meeting-not-listed` | The meeting is not yet in Jamie's list; the job retries every 10 minutes for up to 24 hours | Wait |
+| Job `waiting` with `meeting-not-listed`, later `failed` | The meeting is not in Jamie's list; the job retries every 10 minutes for up to 24 hours. A webhook test event always ends this way | Wait; for a test event no fix is needed, the job stays listed |
+| `doctor` WARN `feeders-failed` | Jobs in `failed`, `parse-failed`, `ambiguous`, `conflict` or `foreign-copy` | Read the codes in `feeders status`; a failed test-event job is expected |
 | Job `waiting` with `meeting-not-ready` | Summary not finished | Wait; after 24 hours it ends as `empty` or `failed` |
 | Job `failed` with `source-invalid` | The Jamie answer did not match the expected shape | Report it with the job code |
 | Job `ambiguous` | Two meetings share the start time and user | The catch-up stores them by ID |

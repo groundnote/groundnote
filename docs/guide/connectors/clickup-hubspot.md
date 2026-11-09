@@ -7,20 +7,20 @@ Two kinds of connector, both configured under `connectors`:
 - **`link`** (ClickUp, HubSpot). Recognises a foreign record as an identifier of an entity and gives agents a link to the live record. Groundnote never calls the system when answering. An answer touching such an entity carries a `live` hint (URL and, if configured, an MCP tool), and the agent fetches the current state with its own rights.
   - ClickUp: a task, written as the bare ID (5 to 15 lower-case letters and digits) or as `https://app.clickup.com/t/<id>`.
   - HubSpot: a record, written as `contact:<n>`, `company:<n>`, `deal:<n>` or `ticket:<n>`, or as a record link of the configured portal. A link from another portal is not accepted.
-- **`handoff`** (ClickUp only). Describes a ClickUp list that receives confirmed commitments as tasks, and receives status feedback by webhook.
+- **`handoff`** (ClickUp only). Reports status changes of ClickUp tasks that were created outside Groundnote back to the commitments they belong to. A task writer outside Groundnote reads `GET /v1/open?handoff=pending`, creates the tasks, and reports each one with `POST /v1/handoff/report`. ClickUp then sends status and due-date changes to a webhook of Groundnote.
 
 A scope has at most one `link` connector per system and at most one `handoff` connector.
 
 > [!WARNING]
-> In the current code the service has an event route for ClickUp status feedback and an endpoint `POST /v1/handoff/report` for an external task writer. Nothing in the running service calls the step that creates ClickUp tasks (`HandoffService.handoff` is only called from tests). Configuring `handoff` therefore enables status feedback for tasks that were created and reported elsewhere, not automatic task creation. Verify this before you rely on it.
+> Groundnote does not create tasks yet. The `list`, `space`, `list_name`, `key_field`, `fields` and `assignees` settings are required by the schema but no running part of the service uses them to write to ClickUp today.
 
 ## Prerequisites
 
 - A scope. `<scope>` below is the `name` of an entry in `scopes` of `groundnote.json`.
 - For `link` with ClickUp: the workspace ID. For HubSpot: the portal (account) ID, the number in HubSpot URLs. `<workspace>` and `<portal>` below mean these.
 - Optional `mcp` hint: the name of the MCP server your agents use for that system, the tool that reads a record, and the name of the tool argument that takes the record reference. Groundnote does not check these names.
-- For `handoff`: a ClickUp personal token (it sees the whole workspace), the list ID, the space ID, the exact list name, and a custom field on the list that holds a unique key. Create that field once in the ClickUp interface; the API cannot. `<list>`, `<space>` and `<key-field>` below are the IDs from ClickUp.
-- For status feedback: `public_url` reachable from ClickUp, and a webhook secret of at least 16 characters.
+- For `handoff`: a ClickUp personal token, the list ID, the space ID, the exact list name, and a custom field ID for the key. These are required by the schema. `<team_id>` below is the ClickUp Workspace ID.
+- For status feedback: `public_url` reachable from ClickUp over HTTPS. ClickUp creates the webhook secret; you do not choose it.
 
 ## Steps
 
@@ -45,7 +45,6 @@ A scope has at most one `link` connector per system and at most one `handoff` co
 2. No secret is needed. Restart and check:
 
    ```sh
-   docker restart groundnote
    docker exec groundnote groundnote doctor
    ```
 
@@ -78,24 +77,34 @@ A scope has at most one `link` connector per system and at most one `handoff` co
 
    `fields` maps `debtor` and `ref` to custom field IDs. `assignees` maps an entity to a ClickUp user ID. `status_map` maps a ClickUp status name to `open`, `done` or `dropped`; an unmapped status changes nothing. `status_feedback` defaults to `true` and then requires `webhook_secret_env`.
 
-2. In ClickUp create a webhook for the events `taskStatusUpdated` and `taskDueDateUpdated` with the endpoint `<public_url>/v1/events/clickup/acme-tasks` (the last part is the connector ID). Groundnote checks the header `X-Signature` (hex HMAC-SHA256 of the body with the secret). Where ClickUp shows the secret is not covered by this repository; use ClickUp's webhook documentation.
-
-3. Set token and secret, recreate the container (Docker, quick-start options plus the variables):
+2. Create the ClickUp webhook through the ClickUp API. ClickUp has no screen for this. `<token>` is the ClickUp personal token from Prerequisites, `<team_id>` the Workspace ID:
 
    ```sh
-   docker rm -f groundnote
+   curl -s -X POST "https://api.clickup.com/api/v2/team/<team_id>/webhook" \
+     -H "Authorization: <token>" -H "Content-Type: application/json" \
+     -d '{"endpoint": "<public_url>/v1/events/clickup/acme-tasks", "events": ["taskStatusUpdated", "taskDueDateUpdated"]}'
+   ```
+
+   The last part of the endpoint is the connector ID. The answer holds `webhook.secret`. That value is the webhook secret. Groundnote checks it with the header `X-Signature` (hex HMAC-SHA256 of the body).
+
+3. Set the token and the secret from step 2, then recreate the container (Docker, quick-start options plus the variables):
+
+   ```sh
+   docker stop groundnote && docker rm groundnote
    # re-run your docker run command from the quick start, adding:
    #   -e GROUNDNOTE_CONNECTOR_CLICKUP_ACME=<ClickUp personal token>
-   #   -e GROUNDNOTE_CONNECTOR_CLICKUP_ACME_HOOK=<webhook secret, 16 characters or more>
+   #   -e GROUNDNOTE_CONNECTOR_CLICKUP_ACME_HOOK=<webhook.secret from step 2>
    docker exec groundnote groundnote doctor
    ```
+
+   The start refuses a secret shorter than 16 characters. ClickUp's secrets are longer.
 
 > [!NOTE]
 > The configuration file is mounted as a single file. If your editor replaces it instead of writing into it, `docker restart` keeps the old content. Recreate the container then.
 
 ## Expected output
 
-Link connectors have no runner and no `doctor` line of their own. A start with a valid configuration prints no connector message. `doctor` shows only its generic lines, for example a `config-file` line that must not read `FAIL`. A ClickUp event that passes the signature is answered `204` and logged as `clickup-event` with the connector ID.
+Link connectors have no runner and no `doctor` line of their own. A start with a valid configuration prints no connector message. `doctor` shows only its generic lines, for example a `config-file` line that must not read `FAIL`. A ClickUp event that passes the signature is answered `204`. Only an event that names a task that could be read is logged as `clickup-event` with the connector ID; any other signed event gets `204` without a log line.
 
 ## Check
 
@@ -103,31 +112,29 @@ Link connectors have no runner and no `doctor` line of their own. A start with a
 docker exec groundnote groundnote doctor
 ```
 
-No `FAIL` line, in particular `config-file`. For a link connector, ask an agent about an entity that carries a ClickUp or HubSpot identifier and look for the `live` hint in the answer. For status feedback, change the status of a handed-off task in ClickUp and look for the log line `clickup-event`.
+No `FAIL` line, in particular `config-file`. For a link connector, ask an agent about an entity that carries a ClickUp or HubSpot identifier and look for the `live` hint in the answer. For status feedback, change the status of a task that was reported with `POST /v1/handoff/report` and look for the log line `clickup-event`. A status change on any other task produces no line.
 
 ## Roll back
 
 1. Remove the connector objects from `connectors`; remove the two `GROUNDNOTE_CONNECTOR_CLICKUP_ACME*` variables.
 2. Delete the ClickUp webhook.
-3. `docker restart groundnote` (recreate if variables were removed).
+3. `docker stop groundnote && docker rm groundnote`, then run your `docker run` command again without the removed variables.
 
-Identifiers already attached to entities stay. Tasks already created in ClickUp stay; Groundnote never closes or changes a task. The ledger `outbound_log` keeps what was handed off.
+Identifiers already attached to entities stay. Tasks in ClickUp stay; Groundnote never closes or changes a task.
 
 ## Error patterns
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | Start refused: `connector-secret-missing` | Token or webhook secret variable unset | Set it |
-| Start refused: `connector-secret-too-short` | ClickUp webhook secret under 16 characters | Use a longer secret |
+| Start refused: `connector-secret-too-short` | The variable is shorter than 16 characters, so it is not the `webhook.secret` ClickUp returned | Copy the value of `webhook.secret` unchanged |
 | `config-invalid`: `connector-webhook-secret-missing` | `status_feedback` is on without `webhook_secret_env` | Add it or set `status_feedback` to `false` |
 | `config-invalid`: `connector-link-duplicate` | Two links for the same system and scope | Keep one |
 | `config-invalid`: `connector-handoff-duplicate` | Two handoff targets for a scope | Keep one |
 | `config-invalid`: `connector-scope-unknown`, `connector-id-duplicate` | Unknown scope or reused ID | Fix |
 | `config-invalid` on `token_env` | Variable name does not start with `GROUNDNOTE_CONNECTOR_` | Rename it |
 | ClickUp webhook shows `404` | Connector ID unknown, `status_feedback` off, or secret unset or too short | Check ID, setting and variable |
-| ClickUp webhook shows `401` | Wrong secret or malformed `X-Signature` | Set the secret ClickUp signs with |
-| Handoff write stops with `list-lock` | The list's ID, name or space differs from the configuration (list renamed or moved) | Fix `list_name`, `space` or `list` |
-| Handoff error `http` with status 401 | ClickUp refused the token | New token |
+| ClickUp webhook shows `401` | Wrong secret or malformed `X-Signature` | Set the variable to `webhook.secret` of this webhook |
 | A record link is not recognised | HubSpot link of another portal, or ClickUp URL not of the form `https://app.clickup.com/t/<id>` | Use the plain reference (`deal:123`, task ID) |
 
-Background: [feeders and memory](../../memory.md) (sections 7 and 8), [output package](../../memory/output.md).
+Background: [feeders and memory](../../memory.md) (sections 7 and 8), [output package](../../memory/output.md). ClickUp API reference "Create Webhook" (`POST /v2/team/{team_id}/webhook`, request `endpoint` and `events`, response `webhook.secret`), developer.clickup.com, retrieved 2026-11-09.

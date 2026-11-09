@@ -13,8 +13,8 @@ The `gmail` feeder reads one Gmail mailbox over the Gmail API and stores each ma
 ## Prerequisites
 
 - A running Groundnote instance ([Docker](../install-docker.md) or [bare metal](../install-bare-metal.md)) and a scope for the mail. `<scope>` below is the `name` of an entry in `scopes` of `groundnote.json`.
-- A Google Cloud project with the Gmail API enabled, and an OAuth client of type "Desktop app". The client ID ends in `.apps.googleusercontent.com`; Google also shows a client secret.
-- A refresh token for the mailbox owner, granted for the scope `https://www.googleapis.com/auth/gmail.readonly` only. Groundnote does not obtain this token. Get it with any standard OAuth tool and keep it out of version control.
+- A Google Cloud project with the Gmail API enabled, and an OAuth client of type "Web application" (needed for the playground route below; the token refresh works with any client type). The client ID ends in `.apps.googleusercontent.com`; Google also shows a client secret.
+- A refresh token for the mailbox owner, granted for the scope `https://www.googleapis.com/auth/gmail.readonly` only. Groundnote does not obtain this token. One way: the Google OAuth 2.0 Playground (`https://developers.google.com/oauthplayground/`). In its settings tick "Use your own OAuth credentials" and enter your client ID and secret, authorise the scope `https://www.googleapis.com/auth/gmail.readonly` as the mailbox owner, then exchange the code. The playground shows the refresh token. Add `https://developers.google.com/oauthplayground` as an authorised redirect URI of the client first. This route follows Google's documentation of the playground and was not run against Groundnote. Keep the token out of version control.
 - Optional, for push: a Pub/Sub topic that Gmail may publish to, and a service account whose identity signs the push. The topic path looks like `projects/<project>/topics/<topic>`. `<project>` is your Google Cloud project ID.
 - For push, `public_url` must be reachable from Google over HTTPS.
 
@@ -59,7 +59,7 @@ The `gmail` feeder reads one Gmail mailbox over the Gmail API and stores each ma
 4. Put the two secrets into the service's environment. Docker: recreate the container with the same options as in the [Docker guide](../install-docker.md) plus two more `-e` options:
 
    ```sh
-   docker rm -f groundnote
+   docker stop groundnote && docker rm groundnote
    # re-run your docker run command from the quick start, adding:
    #   -e GROUNDNOTE_FEEDER_GMAIL_MAIN_CLIENT_SECRET=<client secret from Google>
    #   -e GROUNDNOTE_FEEDER_GMAIL_MAIN_REFRESH_TOKEN=<refresh token of the mailbox owner>
@@ -67,10 +67,9 @@ The `gmail` feeder reads one Gmail mailbox over the Gmail API and stores each ma
 
    The two values must differ from each other and from every other secret of the service (`feeder-secret-reused`).
 
-5. Restart so the new configuration is read, then run the checks:
+5. Run the checks:
 
    ```sh
-   docker restart groundnote
    docker exec groundnote groundnote doctor
    ```
 
@@ -100,7 +99,7 @@ Look for the entry in `runners` with `"owner": "feeder:gmail-main"`: `failing` i
 
 1. Remove the feeder object from `feeders` in `groundnote.json`.
 2. Remove the two `GROUNDNOTE_FEEDER_GMAIL_MAIN_*` variables (recreate the container without them). If you leave them set with no feeder, they are ignored.
-3. `docker restart groundnote`.
+3. `docker stop groundnote && docker rm groundnote`, then run your `docker run` command again without the removed variables.
 4. Optional: delete the Pub/Sub subscription and revoke the OAuth grant in the Google account.
 
 Mail already stored stays as sources with their rules; stopping the feeder deletes nothing. To erase stored mail, use redaction ([security](../security.md)).

@@ -59,7 +59,7 @@ const LinkClickup = z
     kind: z.literal("link").meta({ description: "Recognises foreign ids on entities and points agents at the live state; never calls the system." }),
     system: z.literal("clickup").meta({ description: "ClickUp tasks." }),
     scope: ScopeKey.meta({ description: "Configured scope the connector belongs to." }),
-    workspace: ExternalId.meta({ description: "Id of the ClickUp workspace this connector stands for." }),
+    workspace: ExternalId.meta({ description: "Id of the ClickUp workspace this connector stands for; recorded only, not checked or read." }),
     mcp: LiveMcp.nullable().default(null).meta({ description: "Where an agent reads the live state over a foreign MCP server; `null`: no hint." }),
   })
   .strict();
