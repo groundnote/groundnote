@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { checkWindow, dedupeAcrossWindows, parseOutput, quoteStartsIn, schemaIssue, unframedQuote, type WindowFrame } from "../../../src/extraction/check.js";
+import { ExtractionResult, HANDLE_MESSAGES } from "../../../src/contracts/extraction.js";
+import { checkWindow, dedupeAcrossWindows, parseOutput, quoteStartsIn, SCHEMA_REASONS, schemaIssue, unframedQuote, type WindowFrame } from "../../../src/extraction/check.js";
 import { normalizeQuote } from "../../../src/domain/quote-check.js";
 import { neutralize } from "../../../src/security/untrusted.js";
-import { commitment, READING, result, SEGMENTS } from "./setup.js";
+import { BERND, commitment, READING, result, SEGMENTS } from "./setup.js";
 
 const segments = SEGMENTS.map((s) => ({ ...s, timed: true }));
 const frame: WindowFrame = {
@@ -144,6 +145,71 @@ describe("checkWindow", () => {
   it("names paths and codes only, never text of the output", () => {
     const all = issues(result([commitment({ quote: "streng geheime Formulierung des Modells hier" })]));
     expect(all.join()).not.toContain("geheime");
+  });
+});
+
+interface Check {
+  _zod: { def: { check?: string; error?: () => unknown } };
+}
+interface Node {
+  _zod: { def: { checks?: Check[] } & Record<string, unknown> };
+}
+function isNode(value: unknown): value is Node {
+  return typeof value === "object" && value !== null && "_zod" in value;
+}
+
+/** Each custom check under a schema: the message of a `.refine`, null for a `.superRefine`, which has none. */
+function refinements(schema: Node, seen = new Set<Node>()): (string | null)[] {
+  if (seen.has(schema)) return [];
+  seen.add(schema);
+  const { checks = [], ...rest } = schema._zod.def;
+  const own = checks
+    .filter((check) => check._zod.def.check === "custom")
+    .map((check) => {
+      const message = check._zod.def.error?.();
+      return typeof message === "string" ? message : null;
+    });
+  const nested = Object.values(rest)
+    .flatMap((value) => (isNode(value) ? [value] : Array.isArray(value) ? value : typeof value === "object" && value !== null ? Object.values(value) : []))
+    .filter(isNode);
+  return [...own, ...nested.flatMap((child) => refinements(child, seen))];
+}
+
+const resolution = (details: Record<string, unknown>) =>
+  commitment({
+    kind: "resolution",
+    details: { subjects: ["entity/acme-e0001"], decided_by: ["entity/acme-e0001"], alternatives: [], ...details },
+  });
+
+/** One output per message of `SCHEMA_REASONS` that fails on exactly that refinement. */
+const FAILING: Readonly<Record<string, string>> = {
+  "key and value are set together": result([commitment({ kind: "trait", details: { person: "entity/acme-e0001", key: null, value: "per Telefon", self_stated: true } })], []),
+  "rationale is set exactly when rationale_state is stated": result([resolution({ rationale_state: "not-stated", rationale: "Weil es billiger ist.", rationale_quote: null })], []),
+  "rationale_quote is set exactly when rationale_state is stated": result([resolution({ rationale_state: "stated", rationale: "Weil es billiger ist.", rationale_quote: null })], []),
+  "no due date can be derived": result([commitment({ details: { debtor: "new:1", creditor: null, due: "none", due_basis: "derived" } })]),
+  "occurred does not fit precision": result([commitment({ kind: "event", details: { occurred: "2026-03", precision: "day", participants: [] } })], []),
+  "questions need de and en": result([commitment({ reading: { ...READING, questions: READING.questions.map((q) => ({ ...q, lang: "en" })) } })]),
+  "only a resolution has motivated_by": result([commitment({ motivated_by: ["rule/acme-0001@2"] })]),
+  "a rule or note states when it applies": result([commitment({ kind: "rule", details: null })], []),
+  "must be a calendar day": result([commitment({ valid_until: "2026-04-31" })]),
+  "handle-duplicate": result([commitment()], [BERND, BERND]),
+  "handle-undeclared": result([commitment()], []),
+};
+
+describe("SCHEMA_REASONS", () => {
+  it("holds the message of every refinement ExtractionResult runs, so a new one without an entry fails here", () => {
+    const found = refinements(ExtractionResult as unknown as Node);
+    const messages = found.filter((message): message is string => message !== null);
+    expect(new Set([...messages, ...Object.values(HANDLE_MESSAGES)])).toEqual(SCHEMA_REASONS);
+    // The one `.superRefine` is the handle check; its messages are HANDLE_MESSAGES.
+    expect(found.filter((message) => message === null)).toHaveLength(1);
+    expect(Object.keys(FAILING).sort()).toEqual([...SCHEMA_REASONS].sort());
+  });
+
+  it.each(Object.entries(FAILING))("names %s in the retry", (message, output) => {
+    const found = issues(output);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.endsWith(`: schema-custom (${message})`)).toBe(true);
   });
 });
 
