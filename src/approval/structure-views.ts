@@ -194,8 +194,14 @@ function confidenceOf(l: PendingLink): string {
   return l.followsProposal || l.confidence === null ? "follows the proposal" : `${String(Math.round(l.confidence * 100))} %`;
 }
 
-/** Whose words reason and evidence are: the quote of the source for a link that follows a proposal (D416). */
-const wordsOf = (l: PendingLink): string => (l.followsProposal ? "quote from the source" : "text the assistant wrote");
+/**
+ * Signals in a link's texts, named by whose words they are: for a link that follows a proposal reason and evidence are
+ * the quote of the source, while the ends (statements, names) stay text the assistant wrote (D416).
+ */
+function linkNotice(l: PendingLink, ends: readonly string[]): Html {
+  if (!l.followsProposal) return injectionNotice("text the assistant wrote", [l.reason, l.evidence ?? "", ...ends]);
+  return html`${injectionNotice("quote from the source", [l.reason, l.evidence ?? ""])}${injectionNotice("text the assistant wrote", ends)}`;
+}
 
 function linkItem(l: PendingLink, viewer: Viewer): Html {
   const target = `link/${l.id}`;
@@ -208,7 +214,7 @@ ${waits(l.waits.reasons)}
 <dt>Reason given</dt><dd lang="">${l.reason}</dd>
 ${l.evidence === null ? "" : html`<dt>Evidence</dt><dd lang="">${l.evidence}</dd>`}
 <dt>Proposed</dt><dd>for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}</dd></dl>
-${injectionNotice(wordsOf(l), [l.reason, l.evidence ?? "", l.from.text, l.to.text])}</div>
+${linkNotice(l, [l.from.text, l.to.text])}</div>
 <div class="decide">
 ${confirmLink(l, html`<form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "confirm" })}
 <button type="submit">Confirm link</button></form>`)}
@@ -238,7 +244,7 @@ ${links.length === 0 ? html`<p class="meta">No proposed links are waiting.</p>` 
     const end = other(l);
     return html`<li id="${l.id}"><p>${end.kind === "entity" ? path(end.text.split(" › ")) : html`<span lang="">${end.text}</span>`}</p>
 <p class="meta">Confidence ${confidenceOf(l)}, proposed for ${viewer.grantLabel(l.createdBy)}, ${when(l.createdAt, viewer.zone)}. Reason given: <span lang="">${l.reason}</span></p>
-${injectionNotice(wordsOf(l), [l.reason, l.evidence ?? "", end.text])}
+${linkNotice(l, [end.text])}
 ${confirmLink(l, html`<form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "confirm", next })}<button type="submit">Confirm link</button></form>`, ruleId)}
 <form method="post" action="/v1/reviews">${hidden(viewer, { target, verdict: "reject", next })}
 <label for="j-${l.id}">Why reject it? <span class="hint">Required</span></label><textarea id="j-${l.id}" name="reason" maxlength="1000" required></textarea>
