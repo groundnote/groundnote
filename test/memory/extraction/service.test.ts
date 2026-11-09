@@ -442,17 +442,31 @@ function jamie(id: string): Record<string, string | number | null> {
 }
 
 describe("connector switch at the claim", () => {
-  it("refuses a Notion source of a scope whose ingest connector has extract: false, also for a job written earlier", async () => {
+  it("refuses a Notion source of a scope whose ingest connector has extract: off, also for a job written earlier", async () => {
     const base = settingsWith();
     const w = world({
       ...base,
-      connectors: [{ id: "acme-notion", kind: "ingest", system: "notion", scope: "acme", roots: ["workspace"], extract: false, poll_minutes: 60, token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME", mcp: null }],
+      connectors: [{ id: "acme-notion", kind: "ingest", system: "notion", scope: "acme", roots: ["workspace"], extract: "off", poll_minutes: 60, token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME", mcp: null }],
     });
     worlds.push(w);
     insert(w.db, "source", jamie("jamie:n1"));
     const { mayExtract } = await import("../../../src/extraction/jobs.js");
     expect(mayExtract(w.db, "acme", "notion:p1", w.settings)).toBe(false);
     expect(mayExtract(w.db, "acme", "jamie:n1", w.settings)).toBe(true);
+  });
+  it("follows the connector that fed the page (D407): all extracts, off and a foreign or orphaned page do not", async () => {
+    const base = settingsWith();
+    const notion = (id: string, extract: "all" | "off") => ({ id, kind: "ingest" as const, system: "notion" as const, scope: "acme", roots: [`page:${id}-root-0001`], extract, poll_minutes: 60, token_env: `GROUNDNOTE_CONNECTOR_${id.toUpperCase().replace("-", "_")}`, webhook_secret_env: undefined, mcp: null });
+    const w = world({ ...base, connectors: [notion("wiki", "all"), notion("ops-pages", "off")] });
+    worlds.push(w);
+    const page = (id: string, feeder: string) => insert(w.db, "source", { ...jamie(id), kind: "notion", feeder });
+    page("notion:00000000-0000-4000-8000-000000000001", "connector:wiki");
+    page("notion:00000000-0000-4000-8000-000000000002", "connector:ops-pages");
+    page("notion:00000000-0000-4000-8000-000000000003", "service:1");
+    page("notion:00000000-0000-4000-8000-000000000004", "connector:removed");
+    const { mayExtract } = await import("../../../src/extraction/jobs.js");
+    expect([1, 2, 3, 4].map((n) => mayExtract(w.db, "acme", `notion:00000000-0000-4000-8000-00000000000${String(n)}`, w.settings))).toEqual([true, false, false, false]);
+    expect(mayExtract(w.db, "beta", "notion:00000000-0000-4000-8000-000000000001", w.settings)).toBe(false);
   });
 });
 

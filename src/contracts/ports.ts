@@ -275,7 +275,7 @@ export interface SourceVersionStored {
   scope: string;
   source_id: string;
   version: number;
-  /** False for a connector with `extract: false`: the job ends as `skipped`, so the result still exists. */
+  /** False for a connector with `extract: "off"`: the job ends as `skipped`, so the result still exists. */
   extract: boolean;
 }
 
