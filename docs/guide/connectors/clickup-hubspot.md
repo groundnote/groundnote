@@ -7,12 +7,12 @@ Two kinds of connector, both configured under `connectors`:
 - **`link`** (ClickUp, HubSpot). Recognises a foreign record as an identifier of an entity and gives agents a link to the live record. Groundnote never calls the system when answering. An answer touching such an entity carries a `live` hint (URL and, if configured, an MCP tool), and the agent fetches the current state with its own rights.
   - ClickUp: a task, written as the bare ID (5 to 15 lower-case letters and digits) or as `https://app.clickup.com/t/<id>`.
   - HubSpot: a record, written as `contact:<n>`, `company:<n>`, `deal:<n>` or `ticket:<n>`, or as a record link of the configured portal. A link from another portal is not accepted.
-- **`handoff`** (ClickUp only). Reports status changes of ClickUp tasks that were created outside Groundnote back to the commitments they belong to. A task writer outside Groundnote reads `GET /v1/open?handoff=pending`, creates the tasks, and reports each one with `POST /v1/handoff/report`. ClickUp then sends status and due-date changes to a webhook of Groundnote.
+- **`handoff`** (ClickUp only). Intended for ClickUp tasks that a task writer outside Groundnote created for commitments: the writer reads `GET /v1/open?handoff=pending` and reports each task with `POST /v1/handoff/report`. ClickUp can send status and due-date changes of tasks of one list to a webhook of Groundnote. Today the webhook is only verified and logged; see the warning.
 
 A scope has at most one `link` connector per system and at most one `handoff` connector.
 
 > [!WARNING]
-> Groundnote does not create tasks yet. The `list`, `space`, `list_name`, `key_field`, `fields` and `assignees` settings are required by the schema but no running part of the service uses them to write to ClickUp today.
+> Groundnote does not create tasks yet, and a status change of a reported task is logged but does not change the commitment. A reported task is stored under the connector `report:clickup`, while the webhook looks only for tasks of the connector's own ID. `status_map` is read by the schema but has no effect today.
 
 ## Prerequisites
 
@@ -45,6 +45,7 @@ A scope has at most one `link` connector per system and at most one `handoff` co
 2. No secret is needed. Restart and check:
 
    ```sh
+   docker restart groundnote
    docker exec groundnote groundnote doctor
    ```
 
@@ -75,17 +76,17 @@ A scope has at most one `link` connector per system and at most one `handoff` co
    }
    ```
 
-   `fields` maps `debtor` and `ref` to custom field IDs. `assignees` maps an entity to a ClickUp user ID. `status_map` maps a ClickUp status name to `open`, `done` or `dropped`; an unmapped status changes nothing. `status_feedback` defaults to `true` and then requires `webhook_secret_env`.
+   `fields` maps `debtor` and `ref` to custom field IDs. `assignees` maps an entity to a ClickUp user ID. `status_map` maps a ClickUp status name to `open`, `done` or `dropped`; it has no effect yet (see the warning). `status_feedback` defaults to `true` and then requires `webhook_secret_env`.
 
 2. Create the ClickUp webhook through the ClickUp API. ClickUp has no screen for this. `<token>` is the ClickUp personal token from Prerequisites, `<team_id>` the Workspace ID:
 
    ```sh
    curl -s -X POST "https://api.clickup.com/api/v2/team/<team_id>/webhook" \
      -H "Authorization: <token>" -H "Content-Type: application/json" \
-     -d '{"endpoint": "<public_url>/v1/events/clickup/acme-tasks", "events": ["taskStatusUpdated", "taskDueDateUpdated"]}'
+     -d '{"endpoint": "<public_url>/v1/events/clickup/acme-tasks", "events": ["taskStatusUpdated", "taskDueDateUpdated"], "list_id": "<list>"}'
    ```
 
-   The last part of the endpoint is the connector ID. The answer holds `webhook.secret`. That value is the webhook secret. Groundnote checks it with the header `X-Signature` (hex HMAC-SHA256 of the body).
+   The last part of the endpoint is the connector ID. `<list>` is the list ID from the connector config. Without `list_id` ClickUp reports events of the whole workspace, and every proven delivery spends the connector's `limits.events_per_minute`. The answer holds `webhook.secret`. That value is the webhook secret. Groundnote checks it with the header `X-Signature` (hex HMAC-SHA256 of the body).
 
 3. Set the token and the secret from step 2, then recreate the container (Docker, quick-start options plus the variables):
 
@@ -104,7 +105,7 @@ A scope has at most one `link` connector per system and at most one `handoff` co
 
 ## Expected output
 
-Link connectors have no runner and no `doctor` line of their own. A start with a valid configuration prints no connector message. `doctor` shows only its generic lines, for example a `config-file` line that must not read `FAIL`. A ClickUp event that passes the signature is answered `204`. Only an event that names a task that could be read is logged as `clickup-event` with the connector ID; any other signed event gets `204` without a log line.
+Link connectors have no runner and no `doctor` line of their own. A start with a valid configuration prints no connector message. `doctor` shows only its generic lines, for example a `config-file` line that must not read `FAIL`. A ClickUp event that passes the signature is answered `204`. An event whose task can be read in the configured list is logged as `clickup-event` with the connector ID, whether or not the task was reported; any other signed event gets `204` without a log line.
 
 ## Check
 
@@ -112,7 +113,7 @@ Link connectors have no runner and no `doctor` line of their own. A start with a
 docker exec groundnote groundnote doctor
 ```
 
-No `FAIL` line, in particular `config-file`. For a link connector, ask an agent about an entity that carries a ClickUp or HubSpot identifier and look for the `live` hint in the answer. For status feedback, change the status of a task that was reported with `POST /v1/handoff/report` and look for the log line `clickup-event`. A status change on any other task produces no line.
+No `FAIL` line, in particular `config-file`. For a link connector, ask an agent about an entity that carries a ClickUp or HubSpot identifier and look for the `live` hint in the answer. For status feedback, change the status of any task in the configured list and look for the log line `clickup-event`. The commitment does not change (see the warning).
 
 ## Roll back
 
