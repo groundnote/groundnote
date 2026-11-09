@@ -184,6 +184,13 @@ function stampOfRef(db: Db, ref: string): ReturnType<typeof stampOf> {
   return stampOf(db, parsed);
 }
 
+/** The required dependents of `primary` the targets leave out (D416): a redaction without them is refused. */
+export function requiredMissing(db: Db, primary: string, targets: readonly string[]): string[] {
+  const parsed = parseTarget(primary);
+  if (parsed === undefined) return [];
+  return dependentsOf(db, parsed).dependents.filter((d) => d.required && !targets.includes(d.ref)).map((d) => d.ref);
+}
+
 export function checkPreview(secret: string, token: string, identity: string, now: Date): VerifiedPreview {
   return verifyPreview(secret, token, identity, now);
 }

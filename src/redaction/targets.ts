@@ -123,6 +123,8 @@ export interface Dependent {
   ref: string;
   kind: "entity" | "link" | "rule";
   preselected: boolean;
+  /** A link that followed the proposal of the redacted rule: its reason and evidence are the quote, so it goes too (D416). */
+  required: boolean;
 }
 
 export interface Dependents {
@@ -143,12 +145,19 @@ function linksTouching(db: Db, target: string, attachmentPrefix: string | null):
   return rows.map((row) => row.ref);
 }
 
+/** The links that followed the proposal of `ref` (D416): they copy its quote. */
+function followingLinks(db: Db, ref: string): Set<string> {
+  const rows = db.prepare("SELECT 'link/' || id FROM link WHERE from_ref = ? AND follows_proposal = 1").pluck().all(ref) as string[];
+  return new Set(rows);
+}
+
 const redacted = (db: Db, ref: string): boolean => db.prepare("SELECT 1 FROM redaction WHERE target = ?").get(ref) !== undefined;
 
 /**
  * What the preview offers next to a target (docs/redaction.md §2): for an entity first the other entities of its
  * merge group (`mergeGroupOf`), preselected, since each holds a spelling of its name; links touching the target or
  * one of them, also through an attachment of a source, preselected; for a source the rules citing it, not preselected.
+ * For a rule the links that followed its proposal are required: they hold a copy of its quote (D416).
  */
 export function dependentsOf(db: Db, target: ParsedTarget): Dependents {
   const ref = `${target.kind}/${target.id}`;
@@ -156,10 +165,11 @@ export function dependentsOf(db: Db, target: ParsedTarget): Dependents {
   const predecessors = target.kind === "entity" ? mergeGroupOf(db, target.id).map((id) => `entity/${id}`).filter((entity) => !redacted(db, entity)) : [];
   const links = [...new Set([ref, ...predecessors].flatMap((end) => linksTouching(db, end, source ? `attachment/${target.id}#` : null)))];
   const rules = source ? citingRules(db, target.id).filter((rule) => !redacted(db, `rule/${rule.id}`)) : [];
+  const following = target.kind === "rule" ? followingLinks(db, ref) : new Set<string>();
   const all: Dependent[] = [
-    ...predecessors.map((entity) => ({ ref: entity, kind: "entity" as const, preselected: true })),
-    ...links.map((link) => ({ ref: link, kind: "link" as const, preselected: true })),
-    ...rules.map((rule) => ({ ref: `rule/${rule.id}`, kind: "rule" as const, preselected: false })),
+    ...predecessors.map((entity) => ({ ref: entity, kind: "entity" as const, preselected: true, required: false })),
+    ...links.map((link) => ({ ref: link, kind: "link" as const, preselected: true, required: following.has(link) })),
+    ...rules.map((rule) => ({ ref: `rule/${rule.id}`, kind: "rule" as const, preselected: false, required: false })),
   ];
   return { dependents: all.slice(0, MAX_DEPENDENTS), truncated: Math.max(0, all.length - MAX_DEPENDENTS) };
 }

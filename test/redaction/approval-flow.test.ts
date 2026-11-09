@@ -315,7 +315,7 @@ describe("the check order of POST /v1/redactions", () => {
     const s = await flow();
     const target = `source/${MAIL}`;
     const shown = await s.preview(target);
-    expect(shown.dependents).toEqual(expect.arrayContaining([{ ref: `rule/${CITING}`, kind: "rule", preselected: false }]));
+    expect(shown.dependents).toEqual(expect.arrayContaining([{ ref: `rule/${CITING}`, kind: "rule", preselected: false, required: false }]));
     const response = await s.post({ preview: shown.preview, targets: [target], category: "erasure-request", confirm: target, rotate_key: true });
     expect(response.status).toBe(200);
     const result = await body(response);
@@ -407,7 +407,7 @@ describe("writes to redacted targets (docs/redaction.md 3.4)", () => {
 
   it("a raw guard reaching the error mapping is 409 redacted: a review of a redacted link", async () => {
     const s = await flow();
-    insert(s.db, "link", { seq: 2, id: "acme-l0002", from_ref: `rule/${RULE}`, to_ref: `entity/${ENTITY}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: "Grund", evidence: null, valid_from: "2026-03-12T10:00:00Z", valid_to: null, created_at: "2026-03-12T10:00:00Z", created_by: "service:1" });
+    insert(s.db, "link", { follows_proposal: 0, seq: 2, id: "acme-l0002", from_ref: `rule/${RULE}`, to_ref: `entity/${ENTITY}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: "Grund", evidence: null, valid_from: "2026-03-12T10:00:00Z", valid_to: null, created_at: "2026-03-12T10:00:00Z", created_by: "service:1" });
     expect((await s.redact("link/acme-l0002")).status).toBe(200);
     const response = await s.f.app.request("/v1/reviews", {
       method: "POST",
@@ -668,7 +668,7 @@ describe("bundles and searches (docs/redaction.md 5.6)", () => {
     const s = await flow();
     const { token, grant } = serviceBearer(s.f, ["acme"], ["read", "propose"]);
     pendingEntity(s);
-    insert(s.db, "link", { seq: 5, id: "acme-l0005", from_ref: `rule/${CITING}`, to_ref: "entity/acme-e0009", type: "concerns", origin: "human", confidence: null, reason: "gehört dazu", evidence: null, valid_from: at, valid_to: null, created_at: at, created_by: grant });
+    insert(s.db, "link", { follows_proposal: 0, seq: 5, id: "acme-l0005", from_ref: `rule/${CITING}`, to_ref: "entity/acme-e0009", type: "concerns", origin: "human", confidence: null, reason: "gehört dazu", evidence: null, valid_from: at, valid_to: null, created_at: at, created_by: grant });
     insert(s.db, "source", { id: "mail:<answer@example.org>", kind: "mail", title: "Antwort", occurred_at: at, sender: null, thread: MAIL, link: null, excerpt: "Danke", fulltext_sha256: "e".repeat(64), fetched_at: at, feeder: "service:1" });
     for (const target of ["entity/acme-e0009", "source/mail:<answer@example.org>", `source/${MAIL}`]) expect((await s.redact(target)).status, target).toBe(200);
     const redacted = { at: NOW.toISOString(), category: "confidential" };
@@ -1254,7 +1254,7 @@ describe("the search log scrub (docs/redaction.md 4.4)", () => {
   it("every kind of target: names from 3 characters, running text from 4, a foreign row stays", async () => {
     const s = await flow();
     const at = "2026-03-12T10:00:00Z";
-    insert(s.db, "link", { seq: 3, id: "acme-l0003", from_ref: `rule/${RULE}`, to_ref: `entity/${ENTITY}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: "abc Begründungswort", evidence: "belegwort", valid_from: at, valid_to: null, created_at: at, created_by: "service:1" });
+    insert(s.db, "link", { follows_proposal: 0, seq: 3, id: "acme-l0003", from_ref: `rule/${RULE}`, to_ref: `entity/${ENTITY}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: "abc Begründungswort", evidence: "belegwort", valid_from: at, valid_to: null, created_at: at, created_by: "service:1" });
     seed(s.db, "link-text", "begründungswort");
     seed(s.db, "link-evidence", "belegwort");
     seed(s.db, "short-text", "abc");
