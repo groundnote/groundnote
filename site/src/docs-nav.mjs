@@ -42,6 +42,13 @@ export const DOCS_NAV = [
         summaryDe: "Die Wege, eine Groundnote-Instanz zu sichern, und wie du sie wiederherstellst und prüfst.",
       },
       {
+        file: "m365.md",
+        label: "Microsoft 365",
+        labelDe: "Microsoft 365",
+        summary: "Three ways to bring Outlook mail and Teams chats in, and what their failures mean.",
+        summaryDe: "Drei Wege, Outlook-Mails und Teams-Chats einzubinden, und was ihre Fehler bedeuten.",
+      },
+      {
         file: "providers.md",
         label: "Providers",
         labelDe: "Anbieter",
@@ -102,6 +109,13 @@ export const DOCS_NAV = [
         labelDe: "Strukturübernahme",
         summary: "How modes A and B adopt entities and links, and when a move waits for a person.",
         summaryDe: "Wie die Modi A und B Entitäten und Verknüpfungen übernehmen und wann ein Umzug auf einen Menschen wartet.",
+      },
+      {
+        file: "memory.md",
+        label: "Memory",
+        labelDe: "Gedächtnis",
+        summary: "How rules, notes and commitments are extracted from sources and reach the approval page.",
+        summaryDe: "Wie Regeln, Notizen und Zusagen aus Quellen gewonnen werden und auf die Freigabeseite kommen.",
       },
       {
         file: "redaction.md",
@@ -195,4 +209,22 @@ export const DOCS_NAV = [
   },
 ];
 
-export const EXCLUDED = ["brand/research.md", "brand/repo-settings.md"];
+// Package reports, proposals and repository administration are for contributors; they stay on GitHub.
+export const EXCLUDED = [
+  "brand/research.md",
+  "brand/repo-settings.md",
+  "github-setup.md",
+  "memory/README.md",
+  "memory/entity-merge.md",
+  "memory/extraction.md",
+  "memory/identity.md",
+  "memory/integration.md",
+  "memory/kinds.md",
+  "memory/output.md",
+  "memory/quality.md",
+  "memory/sources.md",
+  "memory/view.md",
+  "proposals/notion-retrieval.md",
+  "proposals/p3-approval-load.md",
+  "proposals/q17-one-off.md",
+];
