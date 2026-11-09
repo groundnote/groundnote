@@ -21,17 +21,17 @@ export function isIanaZone(zone: string): boolean {
 
 export const ScopeName = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
 const Provider = z.enum(["local", "voyage", "openai", "jina", "typesafe", "anthropic"]);
-const Off = z.object({ enabled: z.literal(false) }).strict();
+const Off = z.object({ enabled: z.literal(false).meta({ description: "`false` switches this search stage off." }) }).strict();
 const HttpUrl = z.url({ protocol: /^https?$/ }).refine((url) => !url.endsWith("/"), {
   message: "must not end with a slash",
 });
 
 const Access = z
   .object({
-    team_domain: HttpUrl,
-    aud_mcp: z.string().min(1),
-    aud_approval: z.string().min(1),
-    aud_api: z.string().min(1),
+    team_domain: HttpUrl.meta({ description: "Your Cloudflare Access team URL; its JWKS and issuer verify the `Cf-Access-Jwt-Assertion` header." }),
+    aud_mcp: z.string().min(1).meta({ description: "Audience tag of the Access application in front of `/mcp`." }),
+    aud_approval: z.string().min(1).meta({ description: "Audience tag of the Access application in front of `/approval`; must differ from the other two." }),
+    aud_api: z.string().min(1).meta({ description: "Audience tag of the Access application in front of the rest of `/v1`; must differ from the other two." }),
   })
   .strict()
   .refine((a) => new Set([a.aud_mcp, a.aud_approval, a.aud_api]).size === 3, {
@@ -54,29 +54,32 @@ export const CalendarDay = z.string().refine(isCalendarDay, { message: "must be 
  * approval page names, and a guessed default would state a false one (docs/redaction.md section 12).
  */
 const BackupCommon = {
-  retention_days: z.number().int().min(1).max(3650),
-  max_plain_bytes: z.number().int().min(1).default(1024 ** 3),
+  retention_days: z.number().int().min(1).max(3650).meta({
+    description: "Days your restic or Litestream keeps old backups; approval pages name it as the erasure deadline, so it has no default.",
+  }),
+  max_plain_bytes: z.number().int().min(1).default(1024 ** 3).meta({ description: "Largest unencrypted size in bytes of one backup or export file; a larger one fails the run." }),
 };
 
 const Backup = z.discriminatedUnion("kind", [
   z
     .object({
-      kind: z.literal("litestream"),
-      target: z.url(),
-      prefix: z.string().min(1),
-      deadman_url: HttpUrl,
-      export_directory: AbsolutePath.optional(),
+      kind: z.literal("litestream").meta({ description: "Continuous replication with Litestream to S3-compatible storage." }),
+      target: z.url().meta({ description: "URL of the S3-compatible bucket your Litestream setup replicates to." }),
+      prefix: z.string().min(1).meta({ description: "Path prefix inside the bucket under which the replicas of this instance lie." }),
+      deadman_url: HttpUrl.meta({ description: "URL that `groundnote backup nightly` pings after a successful run, for your dead-man switch." }),
+      export_directory: AbsolutePath.optional().meta({ description: "Absolute directory for the nightly encrypted export archives; without it no export is written." }),
       ...BackupCommon,
-      /** The operator's statement about the bucket, which Groundnote cannot see (`doctor` check `backup-encrypted`). */
-      bucket_encryption_attested_at: CalendarDay.optional(),
+      bucket_encryption_attested_at: CalendarDay.optional().meta({
+        description: "Day you last checked that the bucket encrypts at rest, which Groundnote cannot see (`doctor` check `backup-encrypted`).",
+      }),
     })
     .strict(),
   z
     .object({
-      kind: z.literal("copy"),
-      directory: z.string().min(1),
-      deadman_url: HttpUrl,
-      export_directory: AbsolutePath.optional(),
+      kind: z.literal("copy").meta({ description: "Consistent copies encrypted with `age` to each scope key, into a directory that restic or similar picks up." }),
+      directory: z.string().min(1).meta({ description: "Directory the encrypted copies are written to; must lie outside the data and key directories." }),
+      deadman_url: HttpUrl.meta({ description: "URL that `groundnote backup nightly` pings after a successful run, for your dead-man switch." }),
+      export_directory: AbsolutePath.optional().meta({ description: "Absolute directory for the nightly encrypted export archives; without it no export is written." }),
       ...BackupCommon,
     })
     .strict(),
@@ -84,19 +87,28 @@ const Backup = z.discriminatedUnion("kind", [
 
 /** The operator's statement that the data dir lies on an encrypted volume (cli.md §6 `at-rest`). */
 const AtRest = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("volume"), attested_at: CalendarDay.optional() }).strict(),
+  z
+    .object({
+      kind: z.literal("volume").meta({ description: "The data directory lies on an encrypted volume; the only kind accepted." }),
+      attested_at: CalendarDay.optional().meta({ description: "Day you last checked the encrypted volume, where `groundnote doctor` cannot see it." }),
+    })
+    .strict(),
 ], { error: 'required: put the data dir on an encrypted volume, then set at_rest {"kind": "volume"} (docs/security/data-at-rest.md)' });
 
 /** Age limits of `groundnote doctor` (cli.md §6); 26 h lets a daily timer slip by two hours. */
 const Doctor = z
   .object({
-    max_backup_age_hours: z.number().int().min(1).max(24 * 14).default(26),
-    max_probe_age_hours: z.number().int().min(1).max(24 * 14).default(26),
+    max_backup_age_hours: z.number().int().min(1).max(24 * 14).default(26).meta({ description: "Hours after which `groundnote doctor` reports the newest backup as too old." }),
+    max_probe_age_hours: z.number().int().min(1).max(24 * 14).default(26).meta({ description: "Hours after which `groundnote doctor` reports the newest restore probe of a scope as too old." }),
   })
   .strict();
 
 /** Age limit of a current backup key; beyond it `doctor` fails `scope-keys` (docs/redaction.md section 12). */
-const Keys = z.object({ rotation_days: z.number().int().min(30).max(3650).default(365) }).strict();
+const Keys = z
+  .object({
+    rotation_days: z.number().int().min(30).max(3650).default(365).meta({ description: "Age in days from which `groundnote doctor` fails a current backup key (`scope-keys`)." }),
+  })
+  .strict();
 
 /** Stage b (docs/search/stages-b-c.md §8); the model id is stored with every rule vector. */
 const SemanticModel = z.enum(["bge-m3", "qwen3-embedding-0.6b"]);
@@ -104,10 +116,11 @@ const Semantic = z.discriminatedUnion("enabled", [
   Off,
   z
     .object({
-      enabled: z.literal(true),
-      model: SemanticModel.default("bge-m3"),
-      /** Absolute or relative to GROUNDNOTE_DATA_DIR; default `<data dir>/models`. */
-      model_dir: z.string().min(1).optional(),
+      enabled: z.literal(true).meta({ description: "`true` switches stage b on for every scope whose `providers_allowed` names `local`." }),
+      model: SemanticModel.default("bge-m3").meta({ description: "Local embedding model of stage b; fetch it with `groundnote model fetch`." }),
+      model_dir: z.string().min(1).optional().meta({
+        description: "Directory of the model files, absolute or relative to `GROUNDNOTE_DATA_DIR`; default `<data dir>/models`.",
+      }),
     })
     .strict(),
 ]);
@@ -117,16 +130,19 @@ const Reranker = z.discriminatedUnion("enabled", [
   Off,
   z
     .object({
-      enabled: z.literal(true),
-      provider: z.literal("typesafe").default("typesafe"),
-      model: z.enum(["jev-1.14.0"]).default("jev-1.14.0"),
-      monthly_cap_usd: z.number().min(0).max(1000).default(5),
-      monthly_cap_usd_per_grant: z.number().min(0).max(1000).default(1),
-      timeout_ms: z.number().int().min(100).max(5000).default(1000),
-      /** For a person looking something up: recall first (real data: Hit@5 0.85 at 0.3). */
-      threshold: z.number().min(0).max(1).default(0.3),
-      /** For a message that nobody asked about: few false alarms first (docs/providers.md). */
-      threshold_proactive: z.number().min(0).max(1).default(0.5),
+      enabled: z.literal(true).meta({
+        description: "`true` switches stage c on for scopes with `reranker: true` and `typesafe` in `providers_allowed`; needs `TYPESAFE_API_KEY`.",
+      }),
+      provider: z.literal("typesafe").default("typesafe").meta({ description: "Reranking service of stage c; only `typesafe` is supported." }),
+      model: z.enum(["jev-1.14.0"]).default("jev-1.14.0").meta({ description: "Pinned reranker model; a new model is a code change with a new measurement." }),
+      monthly_cap_usd: z.number().min(0).max(1000).default(5).meta({ description: "Monthly spending cap in USD for stage c over the whole instance; once reached, searches skip stage c." }),
+      monthly_cap_usd_per_grant: z.number().min(0).max(1000).default(1).meta({ description: "Monthly spending cap in USD for stage c per grant; once reached, that grant's searches skip stage c." }),
+      timeout_ms: z.number().int().min(100).max(5000).default(1000).meta({ description: "Time in milliseconds stage c may take before a search answers without it." }),
+      /** Real data: Hit@5 0.85 at 0.3. */
+      threshold: z.number().min(0).max(1).default(0.3).meta({ description: "Relevance score a hit must reach for a person looking something up; tuned for recall." }),
+      threshold_proactive: z.number().min(0).max(1).default(0.5).meta({
+        description: "Relevance score a hit must reach for a message nobody asked about; tuned for few false alarms (docs/providers.md).",
+      }),
     })
     .strict(),
 ]);
@@ -137,12 +153,12 @@ const Reranker = z.discriminatedUnion("enabled", [
  */
 const PassageCheck = z
   .object({
-    heads: z.number().int().min(0).max(10).default(3),
-    timeout_ms: z.number().int().min(200).max(5000).default(1000),
+    heads: z.number().int().min(0).max(10).default(3).meta({ description: "Number of leading passage heads of an answer checked against Notion before quoting; `0` switches the check off." }),
+    timeout_ms: z.number().int().min(200).max(5000).default(1000).meta({ description: "Time in milliseconds the check before quoting may take; heads not checked in time stay `unchecked`." }),
   })
   .strict();
 
-const PerMinute = (fallback: number) => z.number().int().min(1).max(100_000).default(fallback);
+const PerMinute = (fallback: number, description: string) => z.number().int().min(1).max(100_000).default(fallback).meta({ description });
 
 /** The largest event body, the Jamie path's (docs/feeders.md §8). */
 export const EVENT_BODY_MAX_BYTES = 10 * 1024 * 1024;
@@ -150,79 +166,117 @@ export const EVENT_BODY_MAX_BYTES = 10 * 1024 * 1024;
 /** In-process abuse limits (threat model "Abuse limits", F1); every key has a safe default. */
 const Limits = z
   .object({
-    /** Per grant on `/v1`, and failed quote checks on both channels (D245); `/mcp` counts `grant_requests_per_minute` (D241). */
-    requests_per_minute: PerMinute(60),
-    grant_requests_per_minute: PerMinute(600),
-    decisions_per_minute: PerMinute(60),
-    login_attempts_per_minute: PerMinute(5),
-    exports_per_hour: z.number().int().min(1).max(10_000).default(6),
-    trusted_proxy: z.boolean().default(false),
-    /** Proven deliveries per feeder id (docs/feeders.md §8). */
-    events_per_minute: z.number().int().min(1).default(600),
-    /** Refused event requests per client address, so garbage cannot use up a feeder's budget (docs/feeders.md §8). */
-    event_rejections_per_minute: z.number().int().min(1).default(60),
-    /** Graph validations per client address: two per new subscription, and they prove nothing (docs/feeders.md §8.2). */
-    event_validations_per_minute: z.number().int().min(1).default(30),
-    /** Event bodies one client address may read at once. Providers send from shared addresses, so a quarter of a feeder's places, not one (docs/feeders.md §8). */
-    event_reads_per_address: z.number().int().min(1).default(4),
-    /** Bytes one client address may hold, reserved up front; below the largest body a full delivery could never be read. */
-    event_read_bytes_per_address: z.number().int().min(EVENT_BODY_MAX_BYTES).default(2 * EVENT_BODY_MAX_BYTES),
-    /** Event bodies being read at once, per feeder id and over all event routes (docs/feeders.md §8). */
-    event_reads_per_feeder: z.number().int().min(1).default(16),
-    event_reads_total: z.number().int().min(1).default(32),
-    /** Bytes those reads may hold, reserved up front; below the largest body a full delivery could never be read. */
-    event_read_bytes_per_feeder: z.number().int().min(EVENT_BODY_MAX_BYTES).default(4 * EVENT_BODY_MAX_BYTES),
-    event_read_bytes_total: z.number().int().min(EVENT_BODY_MAX_BYTES).default(6 * EVENT_BODY_MAX_BYTES),
-    /** Time to read one event body; below the 30 s after which Jamie gives up and retries (docs/feeders.md §8). */
-    event_read_timeout_ms: z.number().int().min(1).max(29_000).default(20_000),
-    /** UTF-8 over text, segments and attachment texts of one source (docs/feeders.md §6.1a). */
-    source_max_bytes: z.number().int().min(1).default(2 * 1024 * 1024),
-    /** One segment's text; the schema's 10 000 characters stay beside it (docs/feeders.md §6.1a). */
-    segment_max_bytes: z.number().int().min(1).default(64 * 1024),
+    /** D245: failed quote checks count in a bucket of this size on both channels; `/mcp` counts `grant_requests_per_minute` (D241). */
+    requests_per_minute: PerMinute(60, "Requests per minute per grant on `/v1`; failed quote checks on both channels count in a bucket of the same size."),
+    grant_requests_per_minute: PerMinute(
+      600,
+      "Requests per minute per grant on `/mcp`, and proposals per grant over `/v1` and `/mcp` together; handshake and list messages get twice this.",
+    ),
+    decisions_per_minute: PerMinute(60, "Approval decisions and structure reviews per minute per grant."),
+    login_attempts_per_minute: PerMinute(5, "Login attempts per minute per client address on the approval login."),
+    exports_per_hour: z.number().int().min(1).max(10_000).default(6).meta({ description: "Scope exports per hour per grant on `GET /v1/export/:scope`." }),
+    trusted_proxy: z.boolean().default(false).meta({
+      description: "`true` takes the last `X-Forwarded-For` entry as the client address on the login page and `/v1/events/*`; set it behind a proxy.",
+    }),
+    events_per_minute: z.number().int().min(1).default(600).meta({ description: "Proven event deliveries per minute per feeder id (docs/feeders.md §8)." }),
+    event_rejections_per_minute: z.number().int().min(1).default(60).meta({
+      description: "Refused event requests per minute per client address, so garbage cannot use up a feeder's budget.",
+    }),
+    event_validations_per_minute: z.number().int().min(1).default(30).meta({
+      description: "Microsoft Graph subscription validations per minute per client address (two per new subscription).",
+    }),
+    /** Providers send from shared addresses, so a quarter of a feeder's places, not one (docs/feeders.md §8). */
+    event_reads_per_address: z.number().int().min(1).default(4).meta({ description: "Event bodies one client address may read at once." }),
+    /** Below the largest body a full delivery could never be read. */
+    event_read_bytes_per_address: z.number().int().min(EVENT_BODY_MAX_BYTES).default(2 * EVENT_BODY_MAX_BYTES).meta({
+      description: "Bytes the event reads of one client address may hold at once, reserved up front; at least the largest body (10 MiB).",
+    }),
+    event_reads_per_feeder: z.number().int().min(1).default(16).meta({ description: "Event bodies read at once per feeder id." }),
+    event_reads_total: z.number().int().min(1).default(32).meta({ description: "Event bodies read at once over all event routes." }),
+    event_read_bytes_per_feeder: z.number().int().min(EVENT_BODY_MAX_BYTES).default(4 * EVENT_BODY_MAX_BYTES).meta({
+      description: "Bytes the event reads of one feeder id may hold at once, reserved up front; at least the largest body (10 MiB).",
+    }),
+    event_read_bytes_total: z.number().int().min(EVENT_BODY_MAX_BYTES).default(6 * EVENT_BODY_MAX_BYTES).meta({
+      description: "Bytes all event reads may hold at once, reserved up front; at least the largest body (10 MiB).",
+    }),
+    event_read_timeout_ms: z.number().int().min(1).max(29_000).default(20_000).meta({
+      description: "Time in milliseconds to read one event body; below the 30 s after which Jamie gives up and retries.",
+    }),
+    source_max_bytes: z.number().int().min(1).default(2 * 1024 * 1024).meta({
+      description: "Largest source in UTF-8 bytes over text, segments and attachment texts; a larger one is refused with `source-too-large` (docs/feeders.md §6.1a).",
+    }),
+    /** The schema's 10 000 characters stay beside it (docs/feeders.md §6.1a). */
+    segment_max_bytes: z.number().int().min(1).default(64 * 1024).meta({ description: "Largest text of one segment in UTF-8 bytes." }),
   })
   .strict();
 
 export const ConfigFile = z
   .object({
-    instance: ScopeName,
-    zone: z.string().refine(isIanaZone, { message: "must be an IANA time zone" }),
-    public_url: HttpUrl,
+    instance: ScopeName.meta({ description: "Name of this instance; lower-case letters, digits and hyphens." }),
+    zone: z
+      .string()
+      .refine(isIanaZone, { message: "must be an IANA time zone" })
+      .meta({ description: "IANA time zone of the instance, such as `Europe/Berlin`; days and daily limits are counted in it." }),
+    public_url: HttpUrl.meta({ description: "URL under which clients and providers reach the service, without a trailing slash; `https` in `cloudflare-access` mode." }),
     scopes: z
       .array(
         z
-          .object({ name: ScopeName, providers_allowed: z.array(Provider), reranker: z.boolean().default(false) })
+          .object({
+            name: ScopeName.meta({ description: "Name of the scope; `groundnote scope create <name>` creates its file." }),
+            providers_allowed: z.array(Provider).meta({ description: "Providers that may process this scope's data, such as `local` for stage b, `typesafe` for stage c and the extraction provider; empty allows none." }),
+            reranker: z.boolean().default(false).meta({ description: "`true` lets stage c run in this scope when `search.reranker` is on and `typesafe` is allowed." }),
+          })
           .strict(),
       )
       .min(1)
       .refine((scopes) => new Set(scopes.map((s) => s.name)).size === scopes.length, {
         message: "scope names must be unique",
-      }),
-    access: Access.optional(),
+      })
+      .meta({ description: "The scopes that may exist, each a separate data file; names must be unique." }),
+    access: Access.optional().meta({ description: "Cloudflare Access settings; required in `cloudflare-access` mode, unused otherwise." }),
     search: z
       .object({
-        synonyms: z.array(z.array(z.string().min(1)).min(2)).default([]),
+        synonyms: z
+          .array(z.array(z.string().min(1)).min(2))
+          .default([])
+          .meta({ description: "Extra synonym groups for stage a, each a list of at least two words that find each other." }),
         languages: z
           .array(z.enum(["de", "en"]))
           .min(1)
-          .default(["de", "en"]),
-        lexical: LexicalConfig.prefault({}),
-        min_coverage: z.number().min(0).max(1).default(0),
-        semantic: Semantic.prefault({ enabled: false }),
-        reranker: Reranker.prefault({ enabled: false }),
-        passage_check: PassageCheck.prefault({}),
+          .default(["de", "en"])
+          .meta({ description: "Languages whose stop words stage a ignores." }),
+        lexical: LexicalConfig.prefault({}).meta({ description: "Switches and weights of the lexical stage a; every key falls back to the built-in value." }),
+        min_coverage: z
+          .number()
+          .min(0)
+          .max(1)
+          .default(0)
+          .meta({ description: "Least term coverage a candidate needs to be returned; `0` is off, and where stage c ran in a scope its threshold applies instead." }),
+        semantic: Semantic.prefault({ enabled: false }).meta({ description: "Stage b, semantic search with a local embedding model." }),
+        reranker: Reranker.prefault({ enabled: false }).meta({ description: "Stage c, reranking by an external service." }),
+        passage_check: PassageCheck.prefault({}).meta({ description: "The check before quoting: asks Notion whether the first passage heads changed (D408)." }),
       })
-      .strict(),
-    backup: Backup,
-    at_rest: AtRest,
-    doctor: Doctor.prefault({}),
-    keys: Keys.prefault({}),
-    recheck_after_days: z.number().int().min(30).max(730).default(180),
-    limits: Limits.prefault({}),
-    graph: GraphConfig.prefault({}),
-    approval: ApprovalConfig.optional(),
-    feeders: FeedersConfig.default([]),
-    memory: MemoryConfig.prefault({}),
-    connectors: ConnectorsConfig.default([]),
+      .strict()
+      .meta({ description: "Search settings for all scopes." }),
+    backup: Backup.meta({ description: "How backups are made; the service never schedules them, `groundnote backup nightly` runs from an OS timer." }),
+    at_rest: AtRest.meta({ description: "Your statement that the data directory is encrypted at rest; required." }),
+    doctor: Doctor.prefault({}).meta({ description: "Age limits that `groundnote doctor` checks." }),
+    keys: Keys.prefault({}).meta({ description: "Rotation of the backup keys." }),
+    recheck_after_days: z
+      .number()
+      .int()
+      .min(30)
+      .max(730)
+      .default(180)
+      .meta({ description: "Days after which a rule is shown with \"still valid?\", unless `memory.kinds.rule.recheck_days` is set." }),
+    limits: Limits.prefault({}).meta({ description: "In-process abuse limits (token buckets); every key has a safe default." }),
+    graph: GraphConfig.prefault({}).meta({ description: "Entity types, relation kinds and tree depth of the entity graph." }),
+    approval: ApprovalConfig.optional().meta({
+      description: "Approval modes and their limits; without it every scope runs `manual` and nothing expires.",
+    }),
+    feeders: FeedersConfig.default([]).meta({ description: "Sources that deliver meetings, mail and documents into scopes; at most 20." }),
+    memory: MemoryConfig.prefault({}).meta({ description: "Entry kinds, extraction, budgets and output thresholds of the memory." }),
+    connectors: ConnectorsConfig.default([]).meta({ description: "Connections to Notion, ClickUp and HubSpot, each bound to one scope; at most 100." }),
   })
   .strict()
   .superRefine(checkApproval)

@@ -21,27 +21,46 @@ const UsdMonth = z.number().min(0).max(10_000);
  */
 export const ExtractionConfig = z
   .object({
-    enabled: z.boolean().default(false),
-    runner: z.enum(["external", "internal"]).default("external"),
-    /** Must be in a scope's `providers_allowed`, or the job ends as `skipped(provider-not-allowed)`. */
-    provider: z.enum(["anthropic", "openai", "local"]).default("anthropic"),
+    enabled: z.boolean().default(false).meta({ description: "`true` turns new source versions into extraction jobs; needs `model`." }),
+    runner: z.enum(["external", "internal"]).default("external").meta({
+      description: "`external`: a runner program outside the service claims the jobs (subscription runner); `internal`: the service calls the provider's API itself.",
+    }),
+    provider: z.enum(["anthropic", "openai", "local"]).default("anthropic").meta({
+      description: "Provider the extraction sends sources to; must be in a scope's `providers_allowed`, else the job ends as `skipped(provider-not-allowed)`.",
+    }),
     /** Part of `profile_hash`, so also required for a runner that picks no model of its own. */
-    model: z.string().min(1).max(100).optional(),
+    model: z.string().min(1).max(100).optional().meta({ description: "Model id of the extraction; required once extraction is on." }),
     /** Its own prefix for the same reason as `connectors`: no secret of the service reaches a provider. */
-    api_key_env: z.string().regex(/^GROUNDNOTE_EXTRACTION_[A-Z0-9_]{1,64}$/).optional(),
-    /**
-     * USD per million tokens. The internal runner needs it for every API call; for the subscription runner,
-     * which reports no cost, the server books usage at this price, else at the model's list price (Q15).
-     */
-    price: z.object({ input_usd_per_mtok: z.number().min(0).max(1000), output_usd_per_mtok: z.number().min(0).max(1000) }).strict().optional(),
+    api_key_env: z
+      .string()
+      .regex(/^GROUNDNOTE_EXTRACTION_[A-Z0-9_]{1,64}$/)
+      .optional()
+      .meta({ description: "Name of the environment variable that holds the provider API key; required for the internal runner." }),
+    /** Practice test 3, Q15. */
+    price: z
+      .object({
+        input_usd_per_mtok: z.number().min(0).max(1000).meta({ description: "USD per million input tokens." }),
+        output_usd_per_mtok: z.number().min(0).max(1000).meta({ description: "USD per million output tokens." }),
+      })
+      .strict()
+      .optional()
+      .meta({
+        description:
+          "Price the usage is booked at against the monthly cap; required for the internal runner and for a model without a built-in list price.",
+      }),
     kinds: z
       .array(z.enum(ENTRY_KINDS))
       .min(1)
       .refine((kinds) => new Set(kinds).size === kinds.length, { message: "kinds must be unique" })
-      .default([...ENTRY_KINDS]),
-    /** Input, cached input included, and output of every model call of one job (practice test 3, Q14: 100 000 ended 13 of 22 meetings). */
-    max_tokens_per_job: z.number().int().min(1000).max(2_000_000).default(400_000),
-    claim_seconds: z.number().int().min(60).max(3600).default(900),
+      .default([...ENTRY_KINDS])
+      .meta({ description: "Entry kinds the extraction may propose; unique." }),
+    /** Practice test 3, Q14: 100 000 ended 13 of 22 meetings. */
+    max_tokens_per_job: z.number().int().min(1000).max(2_000_000).default(400_000).meta({
+      description: "Tokens of all model calls of one job together, cached input included; a job reaching it ends as `failed(token-limit:<limit>)`.",
+    }),
+    claim_seconds: z.number().int().min(60).max(3600).default(900).meta({
+      description: "Seconds a runner holds a claimed job; must cover every window of a long source, else the job fails with `lease-expired`.",
+    }),
   })
   .strict()
   .refine((e) => !e.enabled || e.model !== undefined, { message: "extraction-needs-model", path: ["model"] })
@@ -70,37 +89,55 @@ const JEV_PROVIDER = "typesafe";
 
 const ScopeMemory = z
   .object({
-    budgets: z.object({ extraction_usd_month: UsdMonth.optional() }).strict().prefault({}),
-    jev_uses: z.array(z.enum(JEV_USES)).max(JEV_USES.length).default([]),
-    /** The vocabulary of `key` for facts and traits in this scope. */
-    trait_keys: z.array(TraitKey).max(500).default([]),
+    budgets: z
+      .object({
+        extraction_usd_month: UsdMonth.optional().meta({ description: "Monthly extraction cap in USD for this scope; overrides `memory.budgets.extraction_usd_month`." }),
+      })
+      .strict()
+      .prefault({})
+      .meta({ description: "Cost caps of this scope." }),
+    jev_uses: z.array(z.enum(JEV_USES)).max(JEV_USES.length).default([]).meta({
+      description: "Uses beyond reranking that may send data to JEV: `support` sends quote windows, `relation` unconfirmed proposals; needs the scope's reranker.",
+    }),
+    trait_keys: z.array(TraitKey).max(500).default([]).meta({ description: "The vocabulary of `key` for facts and traits in this scope." }),
   })
   .strict();
 
 /** Key `memory.output`; the thresholds come from the real measurement of 2026-11-06 and will move. */
 const OutputConfig = z
   .object({
-    relevance_conversation: z.number().min(0).max(1).default(0.3),
-    relevance_proactive: z.number().min(0).max(1).default(0.5),
+    relevance_conversation: z.number().min(0).max(1).default(0.3).meta({
+      description: "Stage c score from which an answer to a person's question counts as `covered`, not `partial`.",
+    }),
+    relevance_proactive: z.number().min(0).max(1).default(0.5).meta({
+      description: "Stage c score from which an unasked message counts as `covered`, not `partial`.",
+    }),
   })
   .strict();
 
 /** Key `memory` of `groundnote.json`; every key has a default, so a phase 1 config stays valid. */
 export const MemoryConfig = z
   .object({
-    kinds: KindsConfig.prefault({}),
-    extraction: ExtractionConfig.prefault({}),
-    budgets: z.object({ extraction_usd_month: UsdMonth.default(DEFAULT_EXTRACTION_USD_MONTH) }).strict().prefault({}),
-    scopes: z.record(z.string(), ScopeMemory).default({}),
-    identity: IdentityConfig.prefault({}),
-    knowledge_page: z
+    kinds: KindsConfig.prefault({}).meta({ description: "Recheck interval per entry kind." }),
+    extraction: ExtractionConfig.prefault({}).meta({ description: "Turning sources into proposals with a model; off until switched on." }),
+    budgets: z
       .object({
-        summary: z.boolean().default(false),
-        section_limit: z.number().int().min(1).max(200).default(20),
+        extraction_usd_month: UsdMonth.default(DEFAULT_EXTRACTION_USD_MONTH).meta({ description: "Monthly extraction cap in USD per scope, unless the scope sets its own." }),
       })
       .strict()
-      .prefault({}),
-    output: OutputConfig.prefault({}),
+      .prefault({})
+      .meta({ description: "Default cost caps of every scope." }),
+    scopes: z.record(z.string(), ScopeMemory).default({}).meta({ description: "Memory settings per scope, keyed by a configured scope name." }),
+    identity: IdentityConfig.prefault({}).meta({ description: "Additions to the built-in lists that decide what an address says about a person or an organisation." }),
+    knowledge_page: z
+      .object({
+        summary: z.boolean().default(false).meta({ description: "`true` adds a short model-written summary with refs to an entity's knowledge page." }),
+        section_limit: z.number().int().min(1).max(200).default(20).meta({ description: "Entries per section of a knowledge page." }),
+      })
+      .strict()
+      .prefault({})
+      .meta({ description: "The knowledge page of an entity." }),
+    output: OutputConfig.prefault({}).meta({ description: "Relevance thresholds of answers." }),
   })
   .strict();
 export type MemoryConfig = z.infer<typeof MemoryConfig>;

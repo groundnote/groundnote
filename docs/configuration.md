@@ -1,5 +1,8 @@
 # Configuration
 
+Every key of `groundnote.json` with its type, default and limits is listed in the
+[configuration reference](guide/configuration-reference.md), generated from the schema.
+
 Groundnote is configured by one JSON file without secrets and by environment variables for
 everything secret.
 

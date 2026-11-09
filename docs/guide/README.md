@@ -20,6 +20,7 @@ the CLI runs as `docker exec groundnote groundnote …`. On a machine without Do
 
 | Task | Page |
 |---|---|
+| Look up every key of `groundnote.json` | [Configuration reference](configuration-reference.md) |
 | Write `groundnote.json` and set the environment | [Configuration](../configuration.md) |
 | Look up a CLI command or a `doctor` line | [CLI](../cli.md) |
 | Decide which text may go to which provider | [Providers](../providers.md) |

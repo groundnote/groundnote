@@ -14,6 +14,13 @@ export const DOCS_NAV = [
         summary: "Every task of running an instance and the guide for it, with commands, expected output, a check and a way back.",
         summaryDe: "Jede Aufgabe im Betrieb einer Instanz und die Anleitung dazu, mit Befehlen, erwarteter Ausgabe, Prüfschritt und Rückweg.",
       },
+      {
+        file: "guide/configuration-reference.md",
+        label: "Configuration reference",
+        labelDe: "Konfigurationsreferenz",
+        summary: "Every key of groundnote.json with type, default and limits, generated from the schema.",
+        summaryDe: "Jeder Schlüssel von groundnote.json mit Typ, Standardwert und Grenzen, aus dem Schema erzeugt.",
+      },
     ],
   },
   {
