@@ -73,7 +73,7 @@ All notable changes to this project are documented here. The format follows
   only at the first dash of a run, so a long dash run inside a credential token scans in linear time (200 000
   characters: from several tens of seconds to a few milliseconds). Stored r12 classifications stay valid.
   Since D411 the ruleset is not part of `profile_hash`: switching to r13 creates no new extraction job and only
-  requeues the jobs rejected as `secret-detected` under r12.
+  requeues the jobs rejected as `secret-detected` under another or an unknown ruleset.
 - Extraction books cache tokens at cache rates: `usage` of `POST /v1/extraction/jobs/:id/result` takes the optional
   `cache_read_input_tokens` and `cache_creation_input_tokens`, both part of `input_tokens` (a split above it answers
   400). Both runners report them; the list cost books reads and 5-minute writes at the new rates of
