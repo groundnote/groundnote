@@ -24,6 +24,8 @@ policy allows `script-src 'self'` and `connect-src 'self'` (the search loads
 | `src/docs-nav.mjs` | Documentation menu with summaries, English and German; every file in `docs/` must be listed or excluded here |
 | `src/markdown.mjs` | Markdown to HTML: GitHub-style heading ids, link rewriting, GitHub alerts (`> [!NOTE]` …), numbered steps and labelled code blocks |
 | `src/markdown.test.mjs` | Tests of the Markdown rendering |
+| `src/search-index.mjs` | Splits a rendered page into the sections of the search index |
+| `src/page-rules.mjs` | The inline style and script rule that `check-links.mjs` applies |
 | `src/docs.js` | The only browser script: copy buttons, search, current section |
 | `src/content/svg-de.mjs` | German text of the diagrams; the build makes `/img/de/` from `assets/readme/` and stops on a missing text |
 | `src/img/` | German recording, phone versions of the recording and the raw run behind them (`demo-search-de.source.md`) |

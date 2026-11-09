@@ -80,3 +80,11 @@ test("inline code breaks before a dot or a single slash and after //, and stays 
   assert.match(body, /<code>https:\/\/<wbr>&lt;team&gt;<wbr>\.example<wbr>\.com<wbr>\/x<\/code>/);
   assert.match(body, /<code>\/v1<wbr>\/\*<\/code>/);
 });
+
+test("raw HTML stays text inside an alert and inside a link label", () => {
+  const { body } = render('> [!WARNING]\n> Do not paste <script>alert(1)</script> or <img src=x onerror=y>.\n\nSee [<b onclick="x()">here</b>](quickstart.md).\n');
+  assert.doesNotMatch(body, /<script|<img|<b /);
+  assert.match(body, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(body, /&lt;img src=x onerror=y&gt;/);
+  assert.match(body, /<a href="\/docs\/guide\/quickstart\/">&lt;b onclick=&quot;x\(\)&quot;&gt;here&lt;\/b&gt;<\/a>/);
+});

@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { hasInlineStyleOrScript } from "./src/page-rules.mjs";
+
 const SITE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.dirname(SITE);
 const DIST = path.join(SITE, "dist");
@@ -95,11 +97,7 @@ for (const file of htmlFiles(DIST)) {
 
 for (const [file, { html }] of pages) {
   const page = pageUrl(file);
-  // A script may only be an empty element that loads a file from this site.
-  const inlineScript = /<script(?![^>]*\ssrc="\/[^"]*")[\s>]|<script[^>]*>[^<]/i;
-  if (/\sstyle="|<style[\s>]|\son[a-z]+="/i.test(html) || inlineScript.test(html)) {
-    errors.push(`${page}: inline style or script`);
-  }
+  if (hasInlineStyleOrScript(html)) errors.push(`${page}: inline style or script`);
   for (const tag of html.match(/<img\s[^>]*>/g) ?? []) {
     if (!/\salt="/.test(tag)) errors.push(`${page}: image without alt: ${tag}`);
   }
