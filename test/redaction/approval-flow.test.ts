@@ -270,6 +270,43 @@ describe("the check order of POST /v1/redactions", () => {
     expect(s.db.prepare("SELECT count(*) AS n FROM redaction").get()).toEqual({ n: 0 });
   });
 
+  /** A link that followed the proposal of `from` (D416): reason and evidence copy its quote. */
+  function followLink(db: Db, from: string, to: string): string {
+    const { seq } = db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM link").get() as { seq: number };
+    const id = `acme-l${String(seq).padStart(4, "0")}`;
+    const at = NOW.toISOString();
+    insert(db, "link", {
+      follows_proposal: 1, seq, id, from_ref: from, to_ref: to, type: "corroborates", origin: "proposed", confidence: null,
+      reason: "das Zitat der Regel", evidence: "das Zitat der Regel", valid_from: at, valid_to: null, created_at: at, created_by: "service:extraction",
+    });
+    return `link/${id}`;
+  }
+
+  it("a rule's follow link is required: without it 400, with it the redaction passes (D416)", async () => {
+    const s = await flow();
+    const target = `rule/${RULE}`;
+    const follow = followLink(s.db, target, `rule/${CITING}`);
+    const shown = await s.preview(target);
+    const without = await s.post({ preview: shown.preview, targets: [target], category: "other", confirm: target });
+    expect(without.status).toBe(400);
+    expect(await body(without)).toMatchObject({ error: "validation-failed" });
+    expect(s.db.prepare("SELECT count(*) AS n FROM redaction").get()).toEqual({ n: 0 });
+    const done = await s.post({ preview: shown.preview, targets: [target, follow], category: "other", confirm: target });
+    expect(done.status).toBe(200);
+    expect(s.db.prepare("SELECT reason, evidence FROM link WHERE 'link/' || id = ?").get(follow)).toEqual({ reason: REDACTED_TEXT, evidence: null });
+  });
+
+  it("a follow link filed after the preview makes it outdated: 409, nothing is removed (D416)", async () => {
+    const s = await flow();
+    const target = `rule/${RULE}`;
+    const shown = await s.preview(target);
+    followLink(s.db, target, `rule/${CITING}`);
+    const response = await s.post({ preview: shown.preview, targets: [target], category: "other", confirm: target });
+    expect(response.status).toBe(409);
+    expect(await body(response)).toEqual({ error: "preview-outdated" });
+    expect(s.db.prepare("SELECT count(*) AS n FROM redaction").get()).toEqual({ n: 0 });
+  });
+
   it("a Notion page is a target of the preview route; a malformed Notion id is not (D403)", async () => {
     const s = await flow();
     const shown = await s.preview(`source/${PAGE}`);
