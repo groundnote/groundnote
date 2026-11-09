@@ -181,9 +181,13 @@ All notable changes to this project are documented here. The format follows
 - Part of prompt `p3`: a mail's attachments are extracted (D414, lifts D313). The paragraphs of each attachment
   with wording (`text-layer`, `ocr`; never a `description`) follow the mail text as segments without speaker, up to
   40,000 characters per mail; what lies beyond is named in the prompt (`ATTACHMENTS NOT READ IN FULL`), the log line
-  `extraction-attachments-cut` and the job outcome (`attachments_not_read`). A quote that stands whole in one such
-  attachment passes the quote check, also from an agent, and always goes to a person, whether quote support is on or
-  off and in every mode (also `autonomous`); a quote over the seam of mail text and attachment does not. Attachment
+  `extraction-attachments-cut` and the job outcome (`attachments_not_read`). The system prompt explains both frame
+  lines: the segments under `ATTACHMENT <n>` have no speaker, so neither sender nor participant said them, and are
+  quoted like any other; about an attachment named under `ATTACHMENTS NOT READ IN FULL` nothing is claimed. A quote
+  that stands whole in one such attachment passes the quote check, also from an agent, and always goes to a person,
+  whether quote support is on or off and in every mode (also `autonomous`), and so does a resolution whose
+  `rationale_quote` stands in one; a quote over the seam of mail text and attachment does not. This state is released
+  only together with #61: both carry `p3` and its `profile_hash`. Attachment
   text, OCR of scanned documents included (for example an identity card in an attachment), now goes to the extraction
   provider, bounded only by `providers_allowed` per scope until the vault (sealed vault, detection at intake) exists. Contract: `ContextPack.segments[]` gains the optional `attachment`,
   `ContextPack` the optional `attachments_not_read`, `ExtractionOutcome` `done`/`empty` the optional
