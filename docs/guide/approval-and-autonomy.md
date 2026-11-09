@@ -1,0 +1,233 @@
+# Approval and autonomy: decide how much Groundnote adopts by itself
+
+A **proposal** is a rule, note or other entry that an agent or the extraction filed with a quote as evidence.
+It becomes valid only when it is **adopted**. The approval mode decides who adopts: a person, or a fixed program
+that classifies the proposal with patterns. **No model decides.** No MCP tool, API route or CLI command can change
+the mode: it is set only in `groundnote.json` and read at start.
+
+## The three modes
+
+| Mode (`approval.mode`) | Name | A proposal without a mandatory exception is... | The approval page shows |
+|---|---|---|---|
+| `manual` | C | held for a person. | everything |
+| `classified` | B | adopted if it touches no sensitive class, or only classes you set to `auto`. | sensitive classes and exceptions |
+| `autonomous` | A | adopted, unless you set a sensitive class to `review`. | exceptions only |
+
+Without an `approval` block every scope runs `manual`. This is deliberate: an upgrade never starts adopting by
+itself. The mode can be set globally (`approval.mode`) and per scope (`approval.scopes.<scope>.mode`).
+
+## How a proposal is classified
+
+Classification runs in every mode, so the logs and the exceptions page are complete. The first matching rule wins:
+
+1. A secret in the proposal (API key, password and similar): refused with `422 secret-detected`. Nothing is stored.
+2. A **mandatory exception**: held for a person, in every mode.
+3. Mode `manual`: held.
+4. A touched sensitive class set to `review`: held.
+5. The scope reached `max_auto_per_day` today: held, reason `daily-limit`.
+6. Otherwise: adopted automatically and marked as auto-adopted in every answer.
+
+**Sensitive classes** you can set per scope: `personal-data`, `legal`, `pricing`, `access`.
+In `classified` and `manual` they default to `review`. In `autonomous` they default to `auto`.
+`access` is also a mandatory exception, so it cannot be set.
+
+**Mandatory exceptions** cannot be configured. A config that names one in `classes` is refused at start
+(`mandatory-exception-not-configurable`). They include: `payment` (IBAN and payment words, amounts at or above
+`amount_threshold_eur`), `secret`, `contradiction` (the proposal replaces or overlaps a confirmed rule),
+`external-sensitive` (an external sender and a sensitive class), `injection` (signs of prompt injection),
+`unchecked-quote` (manual sources), `uncertain` (the scan could not decide), `access`, `large-subtree`, `volume`
+(too many entries from one source), `quality-gate`, `quote-support` and `one-off` (a rule that names a near date).
+The full list and triggers: [Approval modes](../approval-modes.md) section 5.4.
+
+A proposal that was held is never adopted later by the program, not the next day and not after a config change.
+Only a person decides it.
+
+## Settings
+
+All keys sit under `approval` in `groundnote.json`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mode` | required in the block | `manual`, `classified` or `autonomous`. |
+| `scopes.<scope>.mode` | block's mode | Mode for one scope. |
+| `scopes.<scope>.classes` | none | `{"pricing": "auto"}`; keys from the four sensitive classes. Refused in a `manual` scope. |
+| `scopes.<scope>.internal_participants` | `[]` | Exact e-mail addresses of your own people, no domains. See below. |
+| `max_auto_per_day` | `20` | Automatic adoptions per scope and day (in your `zone`). `0` means never adopt. |
+| `amount_threshold_eur` | `1000` | An amount at or above is `payment`, below is `pricing`. |
+| `proposal_ttl_days` | `14` | Days an untouched proposal stays in the queues. `null`: never. |
+| `internal_senders` | `[]` | Domains or addresses counted as internal for mail. Needs `authserv_ids`. |
+| `authserv_ids` | `[]` | Domains of the mail servers whose `Authentication-Results` you trust. |
+
+Other keys (`subtree_max_nodes`, `max_auto_structure_per_day`, `max_auto_structure_per_grant_per_day`) govern
+structure changes; see [Configuration reference](configuration-reference.md).
+
+### `internal_participants`
+
+For meeting transcripts, nothing proves who spoke. A speaker counts as internal only if the speaker's address is
+listed here and the meeting's calendar entry vouches for it. Internal speakers lift the `external-sensitive`
+exception and skip the text scan.
+
+> [!WARNING]
+> In a scope that lists `internal_participants` and runs `autonomous`, or sets a class to `auto`, a prepared
+> invitation and a guest using an absent colleague's name are enough to get a rule about personal data, legal
+> terms or prices adopted without a person. Keep `personal-data`, `legal` and `pricing` on `review` in such
+> scopes. `groundnote doctor` warns with `approval-participants`.
+
+### `proposal_ttl_days`
+
+A proposal nobody touched for this many days **expires** from the queues. Nothing is adopted and no decision is
+written. Commitments with a due date, contradictions, waiting and redacted proposals never expire. Expired
+proposals are listed at `/approval/expired`, where a person can put one back. Search with `include_proposals` still
+finds them.
+
+> [!CAUTION]
+> An instance that already has an `approval` block lets its backlog older than 14 days expire at the first tick
+> after the update that introduced this setting. Before that tick, `groundnote doctor` warns on `approval-expiry`
+> with the number. Set `proposal_ttl_days` to `null` to keep proposals indefinitely.
+
+## The approval page
+
+People decide at `/approval` on your instance, for example `https://groundnote.example.org/approval`. It needs
+a person grant with the right `decide`. In production it sits behind its own Cloudflare Access application
+([Security checklist](security.md)).
+
+| Page | Shows |
+|---|---|
+| `/approval` | Open proposals, per scope its mode and counts of exceptions and auto-adopted rules. |
+| `/approval/exceptions?scope=<scope>` | Proposals with a mandatory exception, grouped by kind, with the reason. |
+| `/approval/auto?scope=<scope>&since=<day>` | Rules adopted automatically in a period, with a form to revoke each. |
+| `/approval/expired?scope=<scope>` | Expired proposals, with a button to put one back. |
+
+`groundnote approvals open` prints the link; it makes no request.
+
+## Retract and revoke
+
+- **Retract** an auto-adopted rule: the rule gets a `superseded` version and stops being valid. The history stays.
+  A service or person with the right `propose` can do it, with MCP `rule_retract`, `POST /v1/rules/:id/retract` or
+  the CLI. It works only while the newest decision of the rule is the program's. For a rule a person confirmed, it
+  answers `not-auto-adopted`.
+- **Revoke** on the approval page: a person ends any rule, with a reason. Use `/approval/auto` for auto-adopted
+  rules.
+- Retracts do not refill the daily limit.
+
+## Prerequisites
+
+- A running instance, a scope and a person grant with `decide` ([Quickstart](quickstart.md)).
+- Access to `groundnote.json` and the ability to restart the service.
+- For retract from the command line: `GROUNDNOTE_URL` and a bearer token in `GROUNDNOTE_API_TOKEN`, or the same
+  keys in the CLI config ([CLI](../cli.md)).
+- Time: run each stage below for at least a week before the next.
+
+## Steps
+
+Give autonomy in stages. Change one scope at a time, and start with the scope that has the least sensitive content.
+`<scope>` stands for a scope name, for example `sales`.
+
+1. **Stage 0, everything manual.** This is the default. Work through the approval page for a week and note which
+   proposals you confirm without changes.
+
+2. **Stage 1, `classified` with all classes on `review`.** Proposals without any sensitive pattern are adopted.
+   Everything else waits. Keep the daily limit low.
+
+   ```json
+   {
+     "approval": {
+       "mode": "classified",
+       "max_auto_per_day": 5,
+       "scopes": {
+         "sales": { "mode": "classified" }
+       }
+     }
+   }
+   ```
+
+3. Restart the service.
+
+   ```sh
+   docker restart groundnote
+   ```
+
+4. **Review what was adopted, daily at first.** Open the list and revoke what is wrong.
+
+   ```sh
+   docker exec groundnote groundnote approvals open
+   ```
+
+   Append `/auto?scope=sales` to the printed `…/approval` link. Do the same for the exceptions page.
+
+5. **Stage 2, one class on `auto`.** Pick the class that proved harmless in your scope, for example `pricing`
+   without amounts above the threshold. Do not set `personal-data` or `legal` to `auto` in a scope that lists
+   `internal_participants`.
+
+   ```json
+   {
+     "approval": {
+       "mode": "classified",
+       "max_auto_per_day": 20,
+       "scopes": {
+         "sales": { "mode": "classified", "classes": { "pricing": "auto" } }
+       }
+     }
+   }
+   ```
+
+6. Restart again with `docker restart groundnote` and repeat step 4.
+
+7. **Stage 3, `autonomous`.** Only for scopes where a wrong rule costs little. Mandatory exceptions still hold.
+
+   ```json
+   {
+     "approval": {
+       "mode": "autonomous",
+       "scopes": {
+         "sales": { "mode": "autonomous", "classes": { "legal": "review", "personal-data": "review" } }
+       }
+     }
+   }
+   ```
+
+8. Restart with `docker restart groundnote`.
+
+## Expected output
+
+- After a restart with a valid block, `groundnote doctor` shows no refusal for the `approval` block. An invalid
+  block refuses the start with the config path and a message such as `approval-scope-unknown`,
+  `approval-classes-in-manual` or `mandatory-exception-not-configurable`.
+- A new proposal arrives with `adoption` set to `auto` (adopted, marked "auto-adopted") or `review` (waits,
+  with `reasons`).
+- `/approval` shows, per scope, its mode and the number of exceptions and of rules adopted today.
+
+## Check
+
+1. Run the doctor and read the lines `approval-participants` and `approval-expiry`.
+
+   ```sh
+   docker exec groundnote groundnote doctor
+   ```
+
+2. File a test proposal that must be held, for example a rule that mentions an IBAN, and confirm it appears under
+   `payment` on `/approval/exceptions?scope=sales`. If it was adopted, stop and go back one stage.
+3. File a harmless test rule with a real quote and confirm it is auto-adopted as intended at your stage.
+
+## Roll back
+
+1. Set the scope's mode to `manual`, or remove the `approval` block (every scope is then `manual`), and restart.
+
+   ```sh
+   docker restart groundnote
+   ```
+
+2. List what was adopted automatically since the stage began. Open `/approval/auto?scope=sales&since=<day>`,
+   where `<day>` is a date in the form `2026-11-01`.
+3. Retract each rule that is wrong. `<rule>` is a rule reference with its version, for example `rule/sales-0012@2`.
+
+   ```sh
+   groundnote rule retract <rule> --reason "adopted at an autonomy stage we left"
+   ```
+
+   The command is a thin client of the API. Run it where `GROUNDNOTE_URL` and an API token are set. A person can
+   instead revoke on the approval page.
+
+Rules already adopted stay valid until retracted or revoked. A mode change does not touch them.
+
+Related: [Extraction](extraction.md), [Security checklist](security.md), [Approval modes](../approval-modes.md).

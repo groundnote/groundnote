@@ -1,9 +1,8 @@
 # Operator guides
 
-These pages are for the person who runs a Groundnote instance, ordered by task. A guide states what
+These pages are for the person who runs a Groundnote instance, ordered by task. Each guide states what
 you need before you start, the exact commands, the output you should see, a check that the step worked
-and how to undo it. Where a task has no guide of its own yet, the table points to the reference page
-that covers it. The design documents under `docs/` explain why something works the way it does.
+and how to undo it. The design documents under `docs/` explain why something works the way it does.
 
 Commands assume the Docker setup of the quickstart, where the container is called `groundnote` and
 the CLI runs as `docker exec groundnote groundnote …`. On a machine without Docker, run
@@ -11,26 +10,19 @@ the CLI runs as `docker exec groundnote groundnote …`. On a machine without Do
 
 ## Start
 
-| Task | Page |
+| Task | Guide |
 |---|---|
-| Try Groundnote on your own machine | [Quickstart](../../README.md#quickstart) |
-| Connect Claude, Cursor or VS Code | [Connect your MCP client](../../README.md#connect-your-mcp-client) |
+| Try Groundnote on your own machine | [Quickstart](quickstart.md) |
+| Run it in production with Docker | [Install with Docker](install-docker.md) |
+| Run it without Docker, choose hardware, encrypt the disk | [Install without Docker](install-bare-metal.md) |
+| Connect Claude, Cursor or VS Code | [Connect MCP clients](mcp-clients.md) |
 
-## Configure
+## Connect sources
 
-| Task | Page |
-|---|---|
-| Look up every key of `groundnote.json` | [Configuration reference](configuration-reference.md) |
-| Write `groundnote.json` and set the environment | [Configuration](../configuration.md) |
-| Look up a CLI command or a `doctor` line | [CLI](../cli.md) |
-| Decide which text may go to which provider | [Providers](../providers.md) |
-
-## Sources
-
-| Task | Page |
+| Task | Guide |
 |---|---|
 | See which source comes in how | [Sources overview](connectors/README.md) |
-| Bring Outlook mail and Teams chats in | [Microsoft 365](../m365.md) |
+| Outlook mail and Teams chats | [Microsoft 365](../m365.md) |
 | Gmail | [Gmail](connectors/gmail.md) |
 | Proton Mail Bridge or another local IMAP server | [IMAP](connectors/imap.md) |
 | Jamie meetings | [Jamie](connectors/jamie.md) |
@@ -38,10 +30,26 @@ the CLI runs as `docker exec groundnote groundnote …`. On a machine without Do
 | Scanned documents from Paperless-ngx | [Paperless](connectors/paperless.md) |
 | Links to ClickUp and HubSpot records | [ClickUp and HubSpot](connectors/clickup-hubspot.md) |
 
-## Keep it safe
+## Run it
+
+| Task | Guide |
+|---|---|
+| Turn sources into proposals, choose a model, cap the cost | [Extraction](extraction.md) |
+| Decide what a person approves and what the code adopts | [Approval and autonomy](approval-and-autonomy.md) |
+| Check that tokens, keys and data are protected | [Security checklist](security.md) |
+| Back up, restore, move and upgrade | [Backup, restore, upgrade](backup-restore-upgrade.md) |
+| Read `doctor`, the nightly runs and the common failures | [Operations](operations.md) |
+| Extraction profiles and stored tokens | [Profiles and vault](profiles-and-vault.md) |
+| Quick answers | [FAQ](faq.md) |
+
+## Reference
 
 | Task | Page |
 |---|---|
-| Back up, verify and restore | [Backup](../backup.md) |
-| Understand what is protected and how | [Threat model](../security/threat-model.md), [data at rest](../security/data-at-rest.md) |
-| Report a vulnerability | [SECURITY.md](../../SECURITY.md) |
+| Every key of `groundnote.json` | [Configuration reference](configuration-reference.md) |
+| Environment variables, Cloudflare Access, explanations | [Configuration](../configuration.md) |
+| Every CLI command and `doctor` line | [CLI](../cli.md) |
+| Which text goes to which provider | [Providers](../providers.md) |
+| Backup in depth, Litestream | [Backup](../backup.md) |
+| What is protected and how | [Threat model](../security/threat-model.md), [data at rest](../security/data-at-rest.md) |
+| Report a vulnerability | [security policy](../../SECURITY.md) |

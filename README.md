@@ -57,7 +57,7 @@ and when.
    the rest, never a model. Mandatory exceptions (payment data, access data, contradictions,
    injection signals, unchecked quotes, external senders with sensitive content, uncertain cases)
    wait for a person in every mode; a proposal that carries a password or key is refused. An
-   auto-adopted rule is marked as such in every answer and can be retracted. None of the 15 MCP
+   auto-adopted rule is marked as such in every answer and can be retracted. None of the 18 MCP
    tools can confirm anything. Details: [docs/approval-modes.md](docs/approval-modes.md).
 4. **Answer.** `search_rules` returns bundles: the rule, its quote and source, earlier and later
    versions, contradicting and related rules, and where it sits in your structure.
@@ -290,7 +290,7 @@ Groundnote is early and unreleased; the API may still change.
 page with approval modes A, B and C for rules and for structure
 ([docs/structure-adoption.md](docs/structure-adoption.md)), the knowledge graph with its review page,
 the feeders for Jamie and Microsoft Graph ([docs/feeders.md](docs/feeders.md)), the MCP server
-(15 tools, 6 prompts), the HTTP API, Markdown export, the `groundnote` CLI as a thin API client with
+(18 tools, 7 prompts), the HTTP API, Markdown export, the `groundnote` CLI as a thin API client with
 `doctor`, and backup runs, restore probes and `backup nightly` for an OS timer, plus `backup verify`
 and `restore --to`; erasure with a tombstone from the approval page
 ([docs/redaction.md](docs/redaction.md)), and backups and exports encrypted to a key per scope.

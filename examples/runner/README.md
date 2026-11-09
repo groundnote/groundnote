@@ -1,6 +1,7 @@
 # External extraction runner
 
-`run.sh` starts the external runner (`dist/extraction/external-main.js`, built by `pnpm build`) of [docs/memory.md](../../docs/memory.md) §2. It claims jobs with
+`run.sh` starts the external runner (`dist/extraction/external-main.js`, built by `pnpm build`) of
+[docs/memory.md](../../docs/memory.md) §2. It claims jobs with
 `POST /v1/extraction/jobs/claim`, sends every window to `claude -p` with all tools, MCP servers and
 settings switched off, and delivers one output per window with `POST /v1/extraction/jobs/:id/result`.
 A refused first output comes back with a remedy; the runner tries once more with it, as the internal
