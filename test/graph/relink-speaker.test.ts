@@ -21,6 +21,7 @@ function link(f: Fixture, entity: string, type: string, origin: "deterministic" 
   const { seq } = f.r.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM link").get() as { seq: number };
   const id = `acme-l${String(seq).padStart(4, "0")}`;
   insert(f.r.db, "link", {
+    follows_proposal: 0,
     seq,
     id,
     from_ref: from,

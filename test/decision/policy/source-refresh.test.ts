@@ -222,7 +222,7 @@ describe("§13.1 step 2: the name at the quote changed", () => {
   it("the label may be removed: speaker null, the person links end", () => {
     const { r, id } = personConfirmed();
     const bob = seedEntity(r.db, { name: BOB.name, type: "person", status: "active" });
-    insert(r.db, "link", { seq: 1, id: "acme-l0001", from_ref: `rule/${id}`, to_ref: `entity/${bob}`, type: "concerns", origin: "human", confidence: null, reason: "genannt", evidence: null, valid_from: "2026-11-01T10:00:00.000Z", valid_to: null, created_at: "2026-11-01T10:00:00.000Z", created_by: "person:1" });
+    insert(r.db, "link", { follows_proposal: 0, seq: 1, id: "acme-l0001", from_ref: `rule/${id}`, to_ref: `entity/${bob}`, type: "concerns", origin: "human", confidence: null, reason: "genannt", evidence: null, valid_from: "2026-11-01T10:00:00.000Z", valid_to: null, created_at: "2026-11-01T10:00:00.000Z", created_by: "person:1" });
     expect(actions(r, jamieSource(meeting(null)))).toEqual([{ ref: `rule/${id}@3`, action: "speaker-updated", links: [{ entity: bob, action: "closed" }] }]);
     expect(r.versions(id).at(-1)?.speaker).toBeNull();
   });
@@ -232,7 +232,7 @@ describe("§13.1 step 2: the name at the quote changed", () => {
     const bob = seedEntity(r.db, { name: BOB.name, type: "person", status: "active" });
     const anna = seedEntity(r.db, { name: ANNA.name, type: "person", status: "active" });
     const link = (seq: number, type: string): void => {
-      insert(r.db, "link", { seq, id: `acme-l000${String(seq)}`, from_ref: `rule/${id}`, to_ref: `entity/${bob}`, type, origin: "human", confidence: null, reason: "genannt", evidence: null, valid_from: "2026-11-01T10:00:00.000Z", valid_to: null, created_at: "2026-11-01T10:00:00.000Z", created_by: "person:1" });
+      insert(r.db, "link", { follows_proposal: 0, seq, id: `acme-l000${String(seq)}`, from_ref: `rule/${id}`, to_ref: `entity/${bob}`, type, origin: "human", confidence: null, reason: "genannt", evidence: null, valid_from: "2026-11-01T10:00:00.000Z", valid_to: null, created_at: "2026-11-01T10:00:00.000Z", created_by: "person:1" });
     };
     link(1, "concerns");
     expect(actions(r, CORRECTED)[0]?.links).toEqual([
@@ -246,7 +246,7 @@ describe("§13.1 step 2: the name at the quote changed", () => {
     const rule = unknown.propose();
     unknown.person(rule, "confirm", 1);
     const other = seedEntity(unknown.db, { name: BOB.name, type: "person", status: "active" });
-    insert(unknown.db, "link", { seq: 1, id: "acme-l0001", from_ref: `rule/${rule}`, to_ref: `entity/${other}`, type: "mentions", origin: "human", confidence: null, reason: "genannt", evidence: null, valid_from: "2026-11-01T10:00:00.000Z", valid_to: null, created_at: "2026-11-01T10:00:00.000Z", created_by: "person:1" });
+    insert(unknown.db, "link", { follows_proposal: 0, seq: 1, id: "acme-l0001", from_ref: `rule/${rule}`, to_ref: `entity/${other}`, type: "mentions", origin: "human", confidence: null, reason: "genannt", evidence: null, valid_from: "2026-11-01T10:00:00.000Z", valid_to: null, created_at: "2026-11-01T10:00:00.000Z", created_by: "person:1" });
     expect(actions(unknown, CORRECTED)[0]?.links).toEqual([
       { entity: other, action: "closed" },
       { entity: other, action: "unresolved" },
@@ -269,7 +269,7 @@ describe("a proposed link after a feeder's correction, on the approval page", ()
     expect(proposed.status).toBe(201);
     const bob = seedEntity(db, { name: BOB.name, type: "person", status: "active" });
     const anna = seedEntity(db, { name: ANNA.name, type: "person", status: "active" });
-    insert(db, "link", { seq: 1, id: "acme-l0001", from_ref: "rule/acme-0001", to_ref: `entity/${bob}`, type: "concerns", origin: "proposed", confidence: 0.8, reason: "genannt", evidence: null, valid_from: "2026-11-01T10:00:00.000Z", valid_to: null, created_at: "2026-11-01T10:00:00.000Z", created_by: "service:1" });
+    insert(db, "link", { follows_proposal: 0, seq: 1, id: "acme-l0001", from_ref: "rule/acme-0001", to_ref: `entity/${bob}`, type: "concerns", origin: "proposed", confidence: 0.8, reason: "genannt", evidence: null, valid_from: "2026-11-01T10:00:00.000Z", valid_to: null, created_at: "2026-11-01T10:00:00.000Z", created_by: "service:1" });
 
     expect(storeAndRefresh(db, CORRECTED, context).ok).toBe(true);
 
