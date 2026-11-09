@@ -268,7 +268,7 @@ function laneVersion(id: string, row: LaneRow, previous: LaneRow | undefined): S
     sender: source.sender,
     thread: laneFixed(row).thread,
     link: source.link,
-    excerpt: row.request.text ?? null,
+    excerpt: source.kind === "mail" ? (row.request.text ?? "") : null,
     fulltext_sha256: row.fulltextSha256,
     fetched_at: row.storedAt,
     changes: previous === undefined ? null : changesBetween(identityOfRequest(previous.request, previous.fulltextSha256), identity),
