@@ -1,4 +1,4 @@
-import { extractionBudgetUsd } from "../config/memory/index.js";
+import { extractionBudgetUsd, reservationUsd } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import type { Logger } from "../log.js";
 import { backfill, health, rehashProfiles } from "./jobs.js";
@@ -20,6 +20,7 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
     spent_usd_month: h.spent_usd_month,
     cap_usd_month: extractionBudgetUsd(settings.memory, scope),
     max_tokens_per_job: settings.memory.extraction.max_tokens_per_job,
+    reserve_usd_job: reservationUsd(settings.memory.extraction) ?? null,
   };
 }
 

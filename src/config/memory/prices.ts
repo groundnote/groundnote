@@ -55,6 +55,12 @@ export function maxCostUsd(tokens: number, price: TokenPrice): number {
   return (tokens * Math.max(...rates)) / 1_000_000;
 }
 
+/** What a claim reserves of the monthly cap: `max_tokens_per_job` at `maxCostUsd`; undefined without a price. */
+export function reservationUsd(extraction: { model?: string | undefined; price?: TokenPrice | undefined; max_tokens_per_job: number }): number | undefined {
+  const price = priceOf(extraction);
+  return price === undefined ? undefined : maxCostUsd(extraction.max_tokens_per_job, price);
+}
+
 /**
  * The list cost of a usage. `input_tokens` holds cache reads and writes too (`Usage`), so they are taken out
  * of it and booked at their own rates; a usage without the split books all input at the input price. A rate the

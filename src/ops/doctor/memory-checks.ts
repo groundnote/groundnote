@@ -8,7 +8,7 @@ import { fail, ok, skip, warn } from "./checks.js";
 
 /**
  * The checks of `groundnote doctor` for the memory phase, from the ops socket: the memory runners, overdue
- * extraction jobs, jobs ended by a fault, by lost leases or at the token limit, the quality gate and a waiting Notion verification. Ids, counts and codes only; a
+ * extraction jobs, jobs ended by a fault, by lost leases or at the token limit, a cap below one reservation, the quality gate and a waiting Notion verification. Ids, counts and codes only; a
  * verification token is never printed here (`groundnote notion verification` shows it).
  */
 
@@ -16,7 +16,7 @@ const NOT_ANSWERED = "the service did not answer over the ops socket";
 /** The run is nightly: one missed night warns. */
 export const QUALITY_MAX_HOURS = 26;
 
-export const MEMORY_CHECKS = ["memory-runners", "extraction-overdue", "extraction-failed", "extraction-token-limit", "quality", "notion-verification"] as const;
+export const MEMORY_CHECKS = ["memory-runners", "extraction-overdue", "extraction-failed", "extraction-token-limit", "extraction-cap", "quality", "notion-verification"] as const;
 
 export interface MemoryFacts {
   /** False without a host or without an answer of the ops status route. */
@@ -98,6 +98,23 @@ function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding 
   return ok("extraction-token-limit", "no job ended at the token limit");
 }
 
+/**
+ * A claim reserves the most one job can cost and is refused while that passes the cap, so a scope whose cap is
+ * below one reservation never starts a job. A cap of 0 is the operator's pause and stays ok.
+ */
+function checkCap(statuses: readonly ExtractionStatus[] | null): Finding {
+  if (statuses === null) return skip("extraction-cap", NOT_ANSWERED);
+  const blocked = statuses.flatMap((s) =>
+    s.enabled && s.reserve_usd_job !== null && s.cap_usd_month > 0 && s.reserve_usd_job > s.cap_usd_month
+      ? [`${s.scope}: one job reserves ${s.reserve_usd_job.toFixed(2)} USD, the cap is ${s.cap_usd_month.toFixed(2)} USD`]
+      : [],
+  );
+  if (blocked.length > 0) {
+    return fail("extraction-cap", blocked.join("; "), "raise the scope's budgets.extraction_usd_month or lower memory.extraction.max_tokens_per_job until one job fits");
+  }
+  return ok("extraction-cap", "one job's reservation fits under every cap");
+}
+
 function checkQuality(answer: EvalStatusAnswer | null, now: Date): Finding {
   if (answer === null) return skip("quality", NOT_ANSWERED);
   const finding = qualityFinding({
@@ -120,5 +137,5 @@ function checkVerification(answer: NotionVerification | null): Finding {
 
 export function checkMemory(facts: MemoryFacts): Finding[] {
   if (!facts.asked) return MEMORY_CHECKS.map((id) => skip(id, NOT_ANSWERED));
-  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
+  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkCap(facts.extraction), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
 }
