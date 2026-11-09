@@ -4,16 +4,16 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeExtractionModel } from "../../../src/contracts/fakes/index.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
-import { ContextPack, ExtractionResult } from "../../../src/contracts/extraction.js";
+import { ClaimedJob, ContextPack, ExtractionResult } from "../../../src/contracts/extraction.js";
 import { ApiResult, apiFormSchema, DETAILS_GUIDE, fromApiForm } from "../../../src/extraction/api-form.js";
 import { anthropicModel, apiSchema } from "../../../src/extraction/anthropic.js";
 import { CLAUDE_ARGS, claudeCliModel, parseCliAnswer } from "../../../src/extraction/claude-cli.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
-import { ModelExtractionProbe, ModelRunner } from "../../../src/extraction/runner.js";
+import { ModelExtractionProbe, ModelRunner, type JobSource } from "../../../src/extraction/runner.js";
 import { jsonLogger } from "../../../src/log.js";
 import { commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, world, type World } from "./setup.js";
-import { outputSchema, unwrapAnswer, withRemedy, wrappedSchema } from "../../../src/extraction/prompt.js";
-import type { ExtractionModel, ModelLimits, RenderedPrompt } from "../../../src/contracts/extraction.js";
+import { outputSchema, renderPrompt, unwrapAnswer, withRemedy, wrappedSchema } from "../../../src/extraction/prompt.js";
+import type { ExtractionModel, ModelLimits, RenderedPrompt, Usage } from "../../../src/contracts/extraction.js";
 
 const worlds: World[] = [];
 afterEach(() => {
@@ -29,6 +29,30 @@ function setup(): World {
 }
 
 const log = jsonLogger(() => undefined, () => new Date(0));
+
+interface RetryLog {
+  level: string;
+  job: string;
+  attempt: number;
+  issues: Record<string, number>;
+}
+
+function retryLogs(lines: readonly string[]): RetryLog[] {
+  return lines.map((line) => JSON.parse(line) as RetryLog & { event: string }).filter((entry) => entry.event === "extraction-output-retry");
+}
+
+/** The service as job source, but its first answer refuses the output with the given issues. */
+function refusingOnce(w: World, issues: string[]): JobSource {
+  let refused = false;
+  return {
+    claim: (request) => w.service.claim(request),
+    deliver: (job, request) => {
+      if (refused) return w.service.deliver(job, request);
+      refused = true;
+      return Promise.resolve({ ok: true, response: { outcome: { state: "rejected_output", issues }, retry: { remedy: "fix it", lease_until: "1970-01-01T00:10:00.000Z" } } });
+    },
+  };
+}
 
 /**
  * A model that answers within the schema only when it was given one, as a real model does: without it,
@@ -92,6 +116,28 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(w.db.prepare("SELECT sum(cost_usd) AS usd FROM extraction_usage").get()).toEqual({ usd: 0.01 });
   });
 
+  it("sums the cache split over the windows of a job, a window without it counting as 0", async () => {
+    const one = validFixture("extraction/claimed-job", "one-window", ClaimedJob);
+    const first = one.windows[0];
+    if (first === undefined) throw new Error("fixture without a window");
+    const job: ClaimedJob = { ...one, windows: [first, { ...first, pack: { ...first.pack, window: { ...first.pack.window, index: 2 } } }] };
+    const delivered: Usage[] = [];
+    const jobs: JobSource = {
+      claim: () => Promise.resolve([job]),
+      deliver: (_job, request) => {
+        delivered.push(request.usage);
+        return Promise.resolve({ ok: false, error: "lease-expired" });
+      },
+    };
+    const answers: Usage[] = [
+      { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 60, cache_creation_input_tokens: 30, cost_usd: null },
+      { input_tokens: 50, output_tokens: 5, cost_usd: null },
+    ];
+    const model = { complete: () => Promise.resolve({ text: result(), usage: answers.shift() ?? { input_tokens: 0, output_tokens: 0, cost_usd: null } }) };
+    await new ModelRunner({ jobs, model, scopes: ["acme"], name: "internal", log }).tick(1);
+    expect(delivered).toEqual([{ input_tokens: 150, output_tokens: 15, cache_read_input_tokens: 60, cache_creation_input_tokens: 30, cost_usd: null }]);
+  });
+
   it("replaces an older remedy instead of stacking a second one", () => {
     const once = withRemedy({ system: "S", user: "PACK" }, "first");
     expect(withRemedy(once, "second").user).toBe(withRemedy({ system: "S", user: "PACK" }, "second").user);
@@ -104,6 +150,72 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(model.schemas[0]).toEqual(outputSchema());
     expect(w.db.prepare("SELECT state FROM extraction_job").get()).toEqual({ state: "done" });
     expect(w.proposals.proposals).toHaveLength(1);
+  });
+
+  it("logs the normalized codes of a refused output once before the retry", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const model = new FakeExtractionModel([result([commitment({ segment: 1 }), commitment({ segment: 1 })]), result()]);
+    const runner = new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    const retries = retryLogs(lines);
+    expect(retries).toHaveLength(1);
+    expect(retries[0]).toMatchObject({ level: "warn", attempt: 0, issues: { "entries[].quote: quote-not-found-in-segment": 2 } });
+    expect(typeof retries[0]?.job).toBe("string");
+  });
+
+  it("logs no retry when the first output is accepted", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const runner = new ModelRunner({ jobs: w.service, model: new FakeExtractionModel([result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    expect(retryLogs(lines)).toEqual([]);
+  });
+
+  it("logs only issues of a known form and counts any other as unrecognized", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const issues = [
+      'window 2, entries[3].quote: Zitat "geheim"\nzweite Zeile <b>€</b>',
+      "window 2, entries[3].quote: Quote-Not-Found",
+      "entries: refused by intake (secret-detected)",
+      "window 1, new_entities[0].type: entity-type-unknown, use one of person, organization",
+      "window 1, entries[0].details.value: schema-custom (key and value are set together)",
+      "window 1, entries[0].details.value: schema-custom (Key and value)",
+      "window 1, entries[2].links[1]: ref-not-in-pack",
+      "window 1, (root): schema-invalid_type",
+      "window 1: output-not-json",
+      `window 1, entries[0].details: ${"x".repeat(200)}`,
+    ];
+    const runner = new ModelRunner({ jobs: refusingOnce(w, issues), model: new FakeExtractionModel([result(), result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    expect(retryLogs(lines)[0]?.issues).toEqual({
+      unrecognized: 4,
+      "entries: refused by intake (secret-detected)": 1,
+      "new_entities[].type: entity-type-unknown": 1,
+      "entries[].details.value: schema-custom (key and value are set together)": 1,
+      "entries[].links[]: ref-not-in-pack": 1,
+      "(root): schema-invalid_type": 1,
+      "output-not-json": 1,
+    });
+  });
+
+  it("counts codes that name a prototype key like any other", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const issues = ["window 1: constructor", "window 2: constructor", "window 1: tostring"];
+    const runner = new ModelRunner({ jobs: refusingOnce(w, issues), model: new FakeExtractionModel([result(), result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    expect(retryLogs(lines)[0]?.issues).toEqual({ constructor: 2, tostring: 1 });
+  });
+
+  it("logs at most 30 codes", async () => {
+    const w = setup();
+    const lines: string[] = [];
+    const issues = Array.from({ length: 40 }, (_, i) => `window 1, entries[${String(i)}].quote: code-${String(i)}`);
+    const runner = new ModelRunner({ jobs: refusingOnce(w, issues), model: new FakeExtractionModel([result(), result()]), scopes: ["acme"], name: "internal", log: jsonLogger((line) => lines.push(line), () => new Date(0)) });
+    expect(await runner.tick(1)).toBe(1);
+    expect(Object.keys(retryLogs(lines)[0]?.issues ?? {})).toHaveLength(30);
   });
 
   it("leaves the lease to run out when the model fails", async () => {
@@ -148,7 +260,10 @@ describe("ModelExtractionProbe", () => {
 describe("claudeCliModel", () => {
   it("counts cached input and never a cost", () => {
     const stdout = JSON.stringify({ result: "{}", usage: { input_tokens: 10, cache_read_input_tokens: 5, cache_creation_input_tokens: 1, output_tokens: 3 } });
-    expect(parseCliAnswer(stdout)).toEqual({ text: "{}", usage: { input_tokens: 16, output_tokens: 3, cost_usd: null } });
+    expect(parseCliAnswer(stdout)).toEqual({
+      text: "{}",
+      usage: { input_tokens: 16, output_tokens: 3, cache_read_input_tokens: 5, cache_creation_input_tokens: 1, cost_usd: null },
+    });
     expect(() => parseCliAnswer(JSON.stringify({ result: "x", is_error: true }))).toThrow();
   });
 
@@ -190,10 +305,10 @@ describe("anthropicModel", () => {
       const text = JSON.stringify({ nothing_found: true, entries: [], new_entities: [] });
       return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 1_000_000, output_tokens: 0 } }), { status: 200 }));
     }) as typeof fetch;
-    const model = anthropicModel({ apiKey: "sk-test", model: "claude-sonnet-5-5", fetch: fetchFn, price: { input: 3, output: 15 } });
+    const model = anthropicModel({ apiKey: "sk-test", model: "claude-sonnet-5-5", fetch: fetchFn, price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } });
     expect(await model.complete({ system: "S", user: "U" }, { maxTokens: 500, schema: outputSchema() })).toEqual({
       text: '{"nothing_found":true}',
-      usage: { input_tokens: 1_000_000, output_tokens: 0, cost_usd: 3 },
+      usage: { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, cost_usd: 3 },
     });
     expect(seen[0]?.body).not.toHaveProperty("tools");
     expect(seen[0]?.body.output_config).toEqual({ format: { type: "json_schema", schema: apiSchema(apiFormSchema()) } });
@@ -201,9 +316,31 @@ describe("anthropicModel", () => {
     expect(seen[0]?.headers["x-api-key"]).toBe("sk-test");
   });
 
+  it("caches the rendered system prompt as it is, with no breakpoint in the user part", async () => {
+    const prompt = renderPrompt(validFixture("extraction/context-pack", "first-version", ContextPack));
+    let body: Record<string, unknown> = {};
+    const fetchFn = ((_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string) as Record<string, unknown>;
+      return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: "{}" }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 }));
+    }) as typeof fetch;
+    await anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input_usd_per_mtok: 1, output_usd_per_mtok: 1 } }).complete(prompt, { maxTokens: 1, schema: outputSchema() });
+    expect(body.system).toEqual([{ type: "text", text: prompt.system, cache_control: { type: "ephemeral" } }]);
+    expect(body.messages).toEqual([{ role: "user", content: prompt.user }]);
+  });
+
+  it("counts cache reads and writes as input and books them at their own rates", async () => {
+    const usage = { input_tokens: 100_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 200_000, output_tokens: 10_000 };
+    const fetchFn = (() => Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: "{}" }], usage }), { status: 200 }))) as unknown as typeof fetch;
+    const opus = { input_usd_per_mtok: 4, output_usd_per_mtok: 20, cache_read_usd_per_mtok: 0.2, cache_write_usd_per_mtok: 5 };
+    const answer = await anthropicModel({ apiKey: "k", model: "claude-opus-5-5", fetch: fetchFn, price: opus }).complete({ system: "S", user: "U" }, { maxTokens: 1, schema: outputSchema() });
+    expect(answer.usage).toMatchObject({ input_tokens: 1_300_000, output_tokens: 10_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 200_000 });
+    // 100 000 × 4 + 1 000 000 × 0.2 + 200 000 × 5 + 10 000 × 20, per million.
+    expect(answer.usage.cost_usd).toBeCloseTo(1.8, 10);
+  });
+
   it("throws without the key in the message on an HTTP error", async () => {
     const fetchFn = (() => Promise.resolve(new Response("{}", { status: 529 }))) as unknown as typeof fetch;
-    const model = anthropicModel({ apiKey: "sk-secret", model: "m", fetch: fetchFn, price: { input: 1, output: 1 } });
+    const model = anthropicModel({ apiKey: "sk-secret", model: "m", fetch: fetchFn, price: { input_usd_per_mtok: 1, output_usd_per_mtok: 1 } });
     await expect(model.complete({ system: "S", user: "U" }, { maxTokens: 1, schema: outputSchema() })).rejects.toThrow(/^model call failed: http 529$/);
   });
 });
@@ -237,7 +374,7 @@ describe("the schema of the API runner", () => {
       sent = (JSON.parse(init.body as string) as { output_config: { format: { schema: unknown } } }).output_config.format.schema;
       return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: "{}" }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 }));
     }) as typeof fetch;
-    await anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input: 1, output: 1 } }).complete({ system: "S", user: "U" }, { maxTokens: 1, schema: outputSchema() });
+    await anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input_usd_per_mtok: 1, output_usd_per_mtok: 1 } }).complete({ system: "S", user: "U" }, { maxTokens: 1, schema: outputSchema() });
     return sent;
   }
 
@@ -294,11 +431,11 @@ describe("the schema of the API runner", () => {
     };
     const prompts: RenderedPrompt[] = [];
     const fetchFn = ((_url: string, init: RequestInit) => {
-      const body = JSON.parse(init.body as string) as { system: string; messages: { content: string }[] };
-      prompts.push({ system: body.system, user: body.messages[0]?.content ?? "" });
+      const body = JSON.parse(init.body as string) as { system: { text: string }[]; messages: { content: string }[] };
+      prompts.push({ system: body.system[0]?.text ?? "", user: body.messages[0]?.content ?? "" });
       return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(answer) }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 }));
     }) as typeof fetch;
-    const probe = new ModelExtractionProbe(anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input: 1, output: 1 } }), 1000);
+    const probe = new ModelExtractionProbe(anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input_usd_per_mtok: 1, output_usd_per_mtok: 1 } }), 1000);
     const outcome = (await probe.extract(pack)).outcome;
     expect(outcome.state).toBe("rejected_output");
     expect(outcome.state === "rejected_output" ? outcome.issues.some((i) => i.includes("entries[0].details")) : false).toBe(true);

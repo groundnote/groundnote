@@ -249,6 +249,7 @@ describe("GET /v1/provenance/:id", () => {
       attachments: [
         { ref: "attachment/jamie:m1#1", filename: "plan.pdf", media_type: "application/pdf", size: 10, external: null, text_origin: "none", text: null },
       ],
+      replaced: null,
     });
     expect(logRows(s.acme)).toEqual([{ operation: "provenance", outcome: 200, refs: JSON.stringify([`rule/${id}@2`]) }]);
   });

@@ -52,6 +52,46 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
    million tokens, since an API call counts against the cap; `memory.extraction` has no key for it yet
    (open point for package 0).
 
+## Retiring proposals of an older version (D410)
+
+When the job of the newest own version of a source ends `done` or `empty`, `ExtractionService` calls
+`ProposalPort.retireOutdated(scope, source, version, job)`: the open extraction proposals filed from an older version
+(their `rule_source_check` row `proposed`) that nobody ever confirmed are replaced without successor. A quote the job
+extracts again takes over the old proposal's key already in its filing. A proposal replaced without successor gives
+its `proposal_key` up, so the same quote said again in a later version is filed as a new open proposal rather than
+answering `duplicate` with one nobody can decide; an expired proposal is retired the same way. A job of a version a newer own one overtook ends
+`skipped(version-replaced)` at the claim or at delivery and files nothing. A heading-only version (D402) and a lane copy
+make no version outdated. The model sees the earlier entries of the source in `PREVIOUS ENTRIES`; an entry it does not
+repeat is retired.
+
+## Requeue after a ruleset change (D411)
+
+`profile_hash` covers prompt version, model and kinds; the ruleset of the classification is no part of it. Only its
+secret scan can end a job, so a new ruleset creates no job and re-extracts nothing else:
+
+- A job that ends `rejected_output` stores `rejected_code` (`secret-detected`, `intake-refused`, `identity-held`,
+  `over-hard-limit`, `invalid-output`; `secret-detected` wins when the refused entries carry several codes) and the
+  active ruleset as `rejected_ruleset`.
+- The backfill of the first claim of a scope in a process and `extraction backfill` queue again the jobs of the current
+  profile that ended `secret-detected` under another or an unknown ruleset (`requeueSecretRejected`), and nothing else.
+  Their `extraction_entry` rows go, their usage stays; attempts, remedy and both columns start over. A rerun stamps the
+  active ruleset, so the next start finds nothing. Unlike a `deliver-failed` fault the start does this unasked: the
+  cause, the ruleset, has changed by definition.
+- A requeued job of a version a newer own one overtook ends `skipped(version-replaced)` at the claim (D410).
+- Scope migration 0034 derives the code of stored rejections from their issues (ruleset unknown) and sets the marker
+  `extraction_rehash`. Every open of a scope file rewrites right after the migrations (`ScopeStore` option
+  `afterMigrate`, wired by `main` with `rehashOnOpen`), once per file and only while extraction has a profile,
+  the stored hashes of the current prompt, model and kinds under every ruleset `r1` up to the active one to the new
+  formula: per version the row of the newest ruleset, unless the version already has a row of the new hash; a
+  rewritten rejection learns its ruleset. Rows beside it keep their old hash and stay inert like any replaced profile.
+  So `extraction status` and `doctor` count nothing overdue after the deploy, and the claim and the backfill find the
+  new formula. The log line `extraction-profile-rehash {scope, jobs, rulesets}` names what moved. No loop of its own at
+  start: opening every scope file there would cache its handle ahead of the first request and skip its open check.
+- The quality fingerprint keeps the ruleset and its value (`rulesetProfileHash`, D347): stored green runs stay valid,
+  and a new ruleset still needs a green run before it goes live.
+- Not yet: a job that ended `done` while some of its entries were refused as `secret-detected` is not queued again;
+  see the follow-up in `docs/proposals/decouple-secret-ruleset.md`.
+
 ## Known limits
 
 - A leaked `extract` grant can report any `usage.cost_usd` for the jobs it holds and so send its scopes
@@ -64,10 +104,18 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
   it spent would count against the next run too. Raising the limit helps versions stored afterwards, and the
   `doctor` line turns ok once the limit in force is above every limit a job of the profile ran into.
 - The list prices in `src/config/memory/prices.ts` are those of 2026-10-06 and do not follow a price change by
-  themselves; `memory.extraction.price` overrides them. The subscription runner reports cache reads and writes
-  inside `input_tokens`, both booked at the input price: reads (about 0.1×) are booked too high, writes (1.25×, 2×
-  for an hour) too low. In practice test 3 reads dominated; a job of one window that mostly writes the cache is
-  booked below its list cost.
+  themselves; `memory.extraction.price` overrides them, and the cache rates it leaves out are those of the model's
+  list price; a model without a list price books cache reads at the input price and cache writes at twice the input
+  price (the one-hour rate), so neither is booked below list cost. Both runners report cache reads and
+  writes inside `input_tokens` and apart in `usage.cache_read_input_tokens` and `usage.cache_creation_input_tokens`;
+  `listCostUsd` books them at the cache rates, so the cap no longer counts a subscription's cache reads at the full
+  input price. Writes are booked at the 5-minute rate: a CLI that writes the one-hour cache (2×) is booked below its
+  list cost for those tokens. A runner that reports no split is booked as before, all input at the input price.
+- The internal runner marks the system prompt as a cache breakpoint (`cache_control: ephemeral`, 5 minutes): the
+  windows of a job and the jobs that follow within those minutes read it at the cache rate instead of paying full
+  input for it each call. The user part has no breakpoint, since it differs from window to window. The prompt bytes,
+  and so `PROMPT_VERSION`, stay the same. A system prompt below the model's minimum cacheable length is not cached;
+  the API then reports no cache tokens and the call costs what it did before.
 - A delivery after an operator switched extraction off, for a model without a price, is booked with cost null.
 - `claim_seconds` (default 900) must cover every window of a job: a long meeting on a slow runner needs a
   larger setting, since a lease is not extended before the delivery.
@@ -100,6 +148,13 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
 - The pack names the scope's entity types (`graph.entity_types`) and the check refuses any other type
   of a new entity with them as remedy (`entity-type-unknown`); before, `organization` for `organisation`
   failed the delivery with a 500.
+- Before the attempt with the remedy the runner logs `extraction-output-retry` with job, attempt and the
+  refused issues counted per code. Only known forms pass: `<path>: <code>` (path of `[a-z_]` segments
+  with `.` and `[]`, or `(root)`; code `[a-z][a-z0-9_-]*`), optionally followed by a fixed reason
+  ` (<[a-z ]{1,80}>)`, a bare code, and `entries: refused by intake (<code>)`. The window number and
+  everything after a comma (the allowed values of `entity-type-unknown`) go, indexes become `[]`; any
+  other issue, or one over 200 characters, counts as `unrecognized`; at most 30 codes. The server drops
+  the remedy once the retry succeeds, so this line is what stays of why it was needed.
 - An unexpected error inside a delivery counts as an attempt at once (`retry_wait` per `RETRY_DELAYS_S`)
   and after the last one ends the job as `failed(deliver-failed:<error class>)`; the route still answers
   500. The log line `extraction-deliver-failed` and the code carry the class (`TypeError`), never the
@@ -129,7 +184,7 @@ the pack's versioned ref when a model drops the version.
 | D314 | The pack holds participants with their resolved entities; `conflict` goes to a person (§2, §4). | The default sighting reader vouches only for a meeting's participant list; every mail address is a claimed one and links no one by itself. The reader is injectable. An entry whose new entity `ensure` answers `conflict` or `pending` is not proposed: it is `held` in `extraction_entry` and logged as `extraction-identity-held`, and a job with only such entries ends as `rejected_output` without a second attempt. | Reading `Authentication-Results` per address is package 2's knowledge; guessing it here could link a forged sender. No port hands an unproposed entry to a person, so the held entries wait for one (gap for the coordinator). |
 | D315 | Above `MAX_ENTRIES_PER_SOURCE` the exception `volume` (§2). | The extractor proposes up to `MAX_ENTRIES_HARD`, sets `over_volume` on the job and logs `extraction-volume`; intake counts per source and applies `volume`. | Coordinator's decision of 2026-11-07: a field set by the sender would be a question of trust. |
 | D316 | Transient failures follow `RETRY_DELAYS_S` (§2). | A transient failure is a lease that ran out, or an error inside the delivery (counted at once); there is no failure route. Both runners leave the lease to expire. | No route beyond the two of the contract, and an aborted runner looks the same as a failed call. |
-| D317 | A changed profile means a new job per version; the profile holds the ruleset of the classification. | Open jobs of a replaced profile end as `failed(profile-replaced)`. The first claim of a scope under a profile, and `extraction backfill`, create the missing jobs and requeue that profile's own `profile-replaced` jobs (A, B, A); `extraction backfill` alone also requeues its `deliver-failed:*` jobs, and with `--expired` its `lease-expired` jobs. A Notion source (`source.kind`) is skipped unless the ingest connector of the scope that fed it (`source.feeder` `connector:<id>`) has `extract: "all"` (D407), at the backfill and again at every claim, under the switch as it stands then. The ruleset version is a setting (`ExtractionSettings.ruleset`) the composition root passes in. | A job of an old profile cannot be rendered with its old prompt; `src/decision/policy/**`, which holds `RULESET`, may be imported only by the proposal surfaces (AT2c). |
+| D317 | A changed profile means a new job per version; the profile holds the ruleset of the classification (replaced by D411: the ruleset left the profile). | Open jobs of a replaced profile end as `failed(profile-replaced)`. The first claim of a scope under a profile, and `extraction backfill`, create the missing jobs and requeue that profile's own `profile-replaced` jobs (A, B, A); `extraction backfill` alone also requeues its `deliver-failed:*` jobs, and with `--expired` its `lease-expired` jobs. A Notion source (`source.kind`) is skipped unless the ingest connector of the scope that fed it (`source.feeder` `connector:<id>`) has `extract: "all"` (D407), at the backfill and again at every claim, under the switch as it stands then. The ruleset version is a setting (`ExtractionSettings.ruleset`) the composition root passes in. | A job of an old profile cannot be rendered with its old prompt; `src/decision/policy/**`, which holds `RULESET`, may be imported only by the proposal surfaces (AT2c). |
 | D318 | `EXTRACTION_ERRORS` as error codes. | The result route answers `{error, message}` with 404, 409 or 422 directly, outside `ApiError`. | `ErrorCode` in `src/http/errors.ts` belongs to another package. |
 | D319 | `QuoteSupportPort` judges the quote. | Scores from `SUPPORTED_FROM` 0.7 are `supported`, from `PARTIAL_FROM` 0.4 `partial`, below `unsupported`; a non-finite score, a failure or an exception is `not-judged/failed`. The call goes through `SupportAsk` to the JEV client's `ask`. | AT6 keeps `api.typesafe.ai` in the JEV client; the thresholds are a first setting until package 8 measures them. |
 | D320 | `src/ops/cli-extraction.ts`, `examples/runner/**`. | The CLI takes the two route names from the integration; the runner program is `src/extraction/external-main.ts`, and `examples/runner` holds the start script, a launchd job and the README. | The CLI route table is the only place that names a path (AT6); the runner is typed and tested in `src`, and ESLint reaches no plain script under `examples`. |

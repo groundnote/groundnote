@@ -27,6 +27,7 @@ export type ErrorCode =
   | "already-decided"
   | "not-expired"
   | "proposed-again"
+  | "source-version-replaced"
   | "mandatory-exception"
   | "hold-mismatch"
   | "commitment-due"

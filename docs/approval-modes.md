@@ -535,7 +535,12 @@ replaces it in the same transaction. A replaced proposal stays in `expired_propo
 instead of offering "Back to the queue"), is never in `open_proposal`, counts no more towards the limit per source,
 is terminal for a source refresh and answers a decision or a restore with `409 proposed-again` naming the successor.
 Triggers refuse an expiry of anything but an open proposal, a restore of anything but an expired one that nothing
-replaced, and a replacement of anything but an expired one. The age is `now − changed_at` of the current proposed version
+replaced, and a replacement of anything but an expired one. Migration 0033 (D410) adds `cause` (`expired` |
+`source-version`) and `source_version`, and lets `by_rule_id` be NULL for `source-version`: a new own source version
+replaces the never-confirmed extraction proposals of older versions, a re-extracted quote with its successor, the rest
+without one once the newest version's job ended `done` or `empty`; such a proposal answers a decision or a restore with
+`409 source-version-replaced`. The trigger of 0030 is split by cause; `source-version` needs a current proposed version
+whose `proposed` check names an older source version. The age is `now − changed_at` of the current proposed version
 or of its latest restore, so only a new version (`writeVersion` in `src/decision/policy/source-refresh.ts`) and a
 restore start the clock again; a source refresh that writes no new version leaves it running. A scope whose tick
 fails is logged (`expiry-tick-failed`) and the other scopes still run.

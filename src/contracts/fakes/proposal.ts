@@ -75,6 +75,14 @@ export class FakeProposalPort implements ProposalPort {
     return this.waiting.has(ref);
   }
 
+  /** The retirements asked for (D410); the fake keeps no versions, so it retires nothing. */
+  readonly retirements: { scope: string; source: string; version: number; job: string }[] = [];
+
+  retireOutdated(scope: string, source: string, version: number, job: string): number {
+    this.retirements.push({ scope, source, version, job });
+    return 0;
+  }
+
   private windowOf(proposal: EntryProposal): SupportWindow {
     const { id, quote } = proposal.source;
     if (this.attachments.has(id)) return { from: "attachment" };

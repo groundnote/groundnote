@@ -101,6 +101,8 @@ export interface ProposeContext {
   readingOrigin?: ReadingOrigin;
   /** The expired proposal of the same quote whose `proposal_key` this one takes over (D393). */
   takesOverExpired?: string;
+  /** A never-confirmed extraction proposal of an older source version whose key this filing takes over (D410). */
+  takesOverOutdated?: string;
 }
 
 /** `<public_url>/approval/rules/<id>`. */
@@ -219,13 +221,31 @@ function openProposalsAt(db: Db, source: string): number {
  * The one exception to the limit (D393): a new proposal of a quote whose proposal of that source expired takes its
  * key over. The key then names the new one, which is open, and the expired one is replaced (`proposal_replaced`), so
  * per quote and kind the source carries one counted proposal; a second filing of the quote is a `duplicate` until
- * the new one expires too.
+ * the new one expires too. One already replaced lets nothing past: it counts no more, and a second replacement would
+ * fail on the primary key of `proposal_replaced` (D410).
  */
 function takesOverExpired(db: Db, ruleId: string | undefined, source: string): boolean {
   if (ruleId === undefined) return false;
   return (
-    db.prepare("SELECT 1 FROM expired_proposal x JOIN current_version c ON c.rule_id = x.rule_id AND c.version = x.version WHERE x.rule_id = ? AND c.source_id = ?").get(ruleId, source) !==
-    undefined
+    db
+      .prepare(
+        `SELECT 1 FROM expired_proposal x JOIN current_version c ON c.rule_id = x.rule_id AND c.version = x.version
+          WHERE x.rule_id = ? AND c.source_id = ? AND NOT EXISTS (SELECT 1 FROM proposal_replaced p WHERE p.rule_id = x.rule_id)`,
+      )
+      .get(ruleId, source) !== undefined
+  );
+}
+
+/**
+ * The second filing let past the limit (D410): a quote extracted again from a newer own version takes over the key of
+ * the outdated proposal, which is replaced in the same transaction, so the source still carries one proposal per quote.
+ */
+function takesOverOutdated(db: Db, ruleId: string | undefined, source: string): boolean {
+  if (ruleId === undefined) return false;
+  return (
+    db
+      .prepare("SELECT 1 FROM current_version c WHERE c.rule_id = ? AND c.source_id = ? AND c.status = 'proposed' AND NOT EXISTS (SELECT 1 FROM proposal_replaced x WHERE x.rule_id = c.rule_id)")
+      .get(ruleId, source) !== undefined
   );
 }
 
@@ -257,7 +277,7 @@ export function propose(db: Db, request: ProposalRequest, context: ProposeContex
     const details = storedDetails(request.kind, checked.details);
     const reading = storedReading(request.reading ?? null, context.readingOrigin ?? "extractor");
     // A manual source has no quote to probe and no new version that would walk its rules.
-    if (source.kind !== "manual" && !takesOverExpired(db, context.takesOverExpired, source.id) && openProposalsAt(db, source.id) >= MAX_OPEN_PROPOSALS_PER_SOURCE) {
+    if (source.kind !== "manual" && !takesOverExpired(db, context.takesOverExpired, source.id) && !takesOverOutdated(db, context.takesOverOutdated, source.id) && openProposalsAt(db, source.id) >= MAX_OPEN_PROPOSALS_PER_SOURCE) {
       return SOURCE_RULE_LIMIT;
     }
     const seq = nextSeq(db, "rule");

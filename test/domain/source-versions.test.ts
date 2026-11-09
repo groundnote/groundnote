@@ -322,11 +322,11 @@ describe("the heading path of a Notion segment (D402)", () => {
     expect(db.prepare("SELECT heading_path FROM source_segment WHERE source_id = ?").all(NOTION)).toEqual([{ heading_path: null }, { heading_path: null }]);
   });
 
-  it("the export names format 2 and carries the column", () => {
+  it("the export names format 3 and carries the column", () => {
     ok(storeSource(db, notion([undefined, ["Lieferanten"]]), A));
     const out = buildExport(db, { zone: "UTC", now: NOW });
     const files = out.files.map((file) => file.content.toString()).join("\n");
-    expect(files).toContain("groundnote-export/2");
+    expect(files).toContain("groundnote-export/3");
     expect(files).toContain('"heading_path":"[\\"Lieferanten\\"]"');
   });
 });

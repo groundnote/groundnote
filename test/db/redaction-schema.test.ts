@@ -80,12 +80,14 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   entity_merge_dismissal: ["id", "members", "decided_by", "decided_by_identity", "decided_at"],
   proposal_expiry: ["rule_id", "expired_at"],
   proposal_restore: ["restored_by", "restored_by_identity", "restored_at"],
-  proposal_replaced: ["rule_id", "by_rule_id", "replaced_at"],
+  proposal_replaced: ["rule_id", "by_rule_id", "cause", "replaced_at"],
   knowledge_page: ["entity", "input_hash", "built_at", "body"],
   knowledge_page_ref: ["entity", "rule"],
   outbound_log: ["key", "connector", "system", "entry", "state", "external_ref", "updated_at"],
   // Package extraction (D312): ids, enums, counts and code-written remedies; no source or model text.
-  extraction_job: ["id", "source_id", "profile_hash", "state", "next_attempt_at", "runner", "lease_sha256", "lease_until", "remedy", "outcome", "created_at", "updated_at"],
+  extraction_job: ["id", "source_id", "profile_hash", "state", "next_attempt_at", "runner", "lease_sha256", "lease_until", "remedy", "outcome", "created_at", "updated_at", "rejected_code", "rejected_ruleset"],
+  // D411: the one-row marker that the start still has to rewrite the profile hashes; no text.
+  extraction_rehash: [],
   extraction_claim: ["job_id", "source_id", "refs", "participants"],
   extraction_usage: ["job_id", "month", "at"],
   extraction_entry: ["job_id", "kind", "outcome", "ref", "code", "at"],

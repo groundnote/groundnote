@@ -3,33 +3,18 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openConnection, type Db } from "../../src/db/connection.js";
 import { latestVersion, migrate, schemaVersion } from "../../src/db/migrate.js";
 import { scopeMigrations } from "../../src/db/migrations/scope/index.js";
-import { insert, jamieSource, tempDir } from "../support/db.js";
-import { tombstone } from "../support/redaction.js";
+import { insert, jamieSource, ruleRow, tempDir, version } from "../support/db.js";
 
 const AT = "2026-11-06T00:00:00Z";
-const M = "[redacted, see tombstone]";
-const MAIL = "mail:<m1@example.org>";
+const REPLACED = "SELECT * FROM proposal_replaced ORDER BY rule_id";
+const TRIGGERS = "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name IN ('proposal_replaced', 'proposal_expiry', 'proposal_restore') ORDER BY name";
 
 let db: Db;
 
-const mailSource = (overrides: Record<string, unknown> = {}) =>
-  jamieSource({ id: MAIL, kind: "mail", title: "Lieferzeit", thread: MAIL, excerpt: "Bitte erst die Lieferzeit abfragen.", ...overrides });
-const mailVersion = (overrides: Record<string, unknown> = {}) => ({
-  source_id: MAIL,
-  version: 2,
-  title: "Lieferzeit neu",
-  occurred_at: "2026-03-12T09:00:00Z",
-  sender: null,
-  link: null,
-  excerpt: "Bitte immer erst die Lieferzeit abfragen.",
-  fulltext_sha256: "c".repeat(64),
-  changes: '["text"]',
-  fetched_at: AT,
-  feeder: "service:1",
-  ...overrides,
-});
-
-/** A file as version 32 left it, with a mail and its second version and a meeting. Invented data. */
+/**
+ * A file as version 32 left it: four proposals of one meeting, two of them expired and replaced by a new proposal of
+ * the same quote (D393), one more expired and restored. Invented data.
+ */
 beforeEach(() => {
   db = openConnection(join(tempDir(), "scope.sqlite"), { mustExist: false });
   migrate(
@@ -40,45 +25,64 @@ beforeEach(() => {
     },
   );
   insert(db, "source", jamieSource());
-  insert(db, "source", mailSource());
-  insert(db, "source_version", mailVersion());
+  for (const seq of [1, 2, 3, 4, 5]) {
+    insert(db, "rule", ruleRow(seq));
+    insert(db, "rule_version", version({ rule_id: `acme-000${String(seq)}` }));
+  }
+  insert(db, "proposal_expiry", { seq: 1, rule_id: "acme-0001", version: 1, expired_at: AT, ttl_days: 14 });
+  insert(db, "proposal_expiry", { seq: 2, rule_id: "acme-0003", version: 1, expired_at: AT, ttl_days: 14 });
+  insert(db, "proposal_expiry", { seq: 3, rule_id: "acme-0005", version: 1, expired_at: AT, ttl_days: 14 });
+  insert(db, "proposal_restore", { expiry_seq: 3, restored_by: "person:1", restored_by_identity: "anna@example.org", restored_at: AT });
+  insert(db, "proposal_replaced", { rule_id: "acme-0001", version: 1, by_rule_id: "acme-0002", replaced_at: AT });
+  insert(db, "proposal_replaced", { rule_id: "acme-0003", version: 1, by_rule_id: "acme-0004", replaced_at: "2026-11-07T08:30:00Z" });
 });
 afterEach(() => {
   db.close();
 });
 
-function toLatest(): void {
+function migrateAll(): void {
   migrate(db, scopeMigrations, () => {
     throw new Error("meta exists");
   });
 }
 
-describe("migration 0033 on a version-32 file with data (G4, D412)", () => {
-  it("keeps every row and lets a mail, and only a mail, come without a title", () => {
-    expect(() => insert(db, "source", mailSource({ id: "mail:<m2@example.org>", thread: null, title: null }))).toThrow(/CHECK/);
-    const sources = db.prepare("SELECT * FROM source ORDER BY id").all();
-    const versions = db.prepare("SELECT * FROM source_version ORDER BY source_id, version").all();
-    toLatest();
+describe("migration 0033 on a version-32 file with replaced proposals (D410)", () => {
+  it("keeps every stored replacement as cause expired, without source version", () => {
+    expect(schemaVersion(db)).toBe(32);
+    const before = db.prepare(REPLACED).all() as Record<string, unknown>[];
+    expect(before).toHaveLength(2);
+    migrateAll();
     expect(schemaVersion(db)).toBe(latestVersion(scopeMigrations));
-    expect(db.prepare("SELECT * FROM source ORDER BY id").all()).toEqual(sources);
-    expect(db.prepare("SELECT * FROM source_version ORDER BY source_id, version").all()).toEqual(versions);
-    insert(db, "source", mailSource({ id: "mail:<m2@example.org>", thread: null, title: null }));
-    insert(db, "source_version", mailVersion({ version: 3, title: null }));
-    expect(() => insert(db, "source", jamieSource({ id: "jamie:m2", title: null }))).toThrow(/CHECK/);
-    expect(() => insert(db, "source_version", { ...mailVersion({ source_id: "jamie:m1", title: null, excerpt: null }) })).toThrow("source-shape");
+    expect(db.prepare(REPLACED).all()).toEqual(before.map((row) => ({ ...row, cause: "expired", source_version: null })));
+    expect(db.prepare("SELECT rule_id FROM open_proposal ORDER BY rule_id").pluck().all()).toEqual(["acme-0002", "acme-0004", "acme-0005"]);
   });
 
-  it("keeps the guards of the rebuilt tables, and a tombstone keeps a missing title missing", () => {
-    toLatest();
-    insert(db, "source_version", mailVersion({ version: 3, title: null }));
-    expect(() => db.prepare("UPDATE source SET title = 'x' WHERE id = ?").run(MAIL)).toThrow("append-only");
-    expect(() => db.prepare("DELETE FROM source_version WHERE source_id = ?").run(MAIL)).toThrow("append-only");
-    expect(() => insert(db, "source_version", mailVersion({ version: 5 }))).toThrow("version-gap");
-    tombstone(db, `source/${MAIL}`);
-    expect(db.prepare("SELECT version, title, excerpt FROM source_version WHERE source_id = ? ORDER BY version").all(MAIL)).toEqual([
-      { version: 2, title: M, excerpt: M },
-      { version: 3, title: null, excerpt: M },
+  it("leaves foreign keys and integrity intact and every trigger in place", () => {
+    const triggers = db.prepare(TRIGGERS).pluck().all() as string[];
+    migrateAll();
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+    expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
+    expect(db.prepare(TRIGGERS).pluck().all()).toEqual([...triggers, "proposal_replaced_source_version"].sort());
+    const fk = db.prepare("SELECT \"from\", \"table\", \"to\" FROM pragma_foreign_key_list('proposal_replaced') ORDER BY \"from\"").all();
+    expect(fk).toEqual([
+      { from: "by_rule_id", table: "rule", to: "id" },
+      { from: "rule_id", table: "rule", to: "id" },
     ]);
-    expect(db.prepare("SELECT title FROM source WHERE id = ?").get(MAIL)).toEqual({ title: M });
+  });
+
+  it("the rebuilt table still refuses what 0030 refused", () => {
+    migrateAll();
+    const replace = (ruleId: string, by: string | null) =>
+      db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, source_version, replaced_at) VALUES (?, 1, ?, 'expired', NULL, ?)").run(ruleId, by, AT);
+    expect(() => db.prepare("UPDATE proposal_replaced SET replaced_at = ? WHERE rule_id = 'acme-0001'").run(AT)).toThrow(/append-only/);
+    expect(() => db.prepare("DELETE FROM proposal_replaced WHERE rule_id = 'acme-0001'").run()).toThrow(/append-only/);
+    expect(() => insert(db, "proposal_restore", { expiry_seq: 1, restored_by: "person:1", restored_by_identity: "anna@example.org", restored_at: AT })).toThrow(/proposal-replaced/);
+    expect(() => replace("acme-0002", "acme-0004")).toThrow(/proposal-not-expired/);
+    expect(() => insert(db, "proposal_expiry", { seq: 4, rule_id: "acme-0001", version: 1, expired_at: AT, ttl_days: 14 })).toThrow(/proposal-not-open/);
+    insert(db, "proposal_expiry", { seq: 4, rule_id: "acme-0002", version: 1, expired_at: AT, ttl_days: 14 });
+    expect(() => replace("acme-0002", "acme-9999")).toThrow(/FOREIGN KEY/);
+    expect(() => replace("acme-0002", null)).toThrow(/CHECK/);
+    replace("acme-0002", "acme-0005");
+    expect(db.prepare("SELECT cause, by_rule_id FROM proposal_replaced WHERE rule_id = 'acme-0002'").get()).toEqual({ cause: "expired", by_rule_id: "acme-0005" });
   });
 });

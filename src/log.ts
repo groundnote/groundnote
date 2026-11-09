@@ -1,4 +1,4 @@
-export type LogFields = Readonly<Record<string, string | number | boolean | null>>;
+export type LogFields = Readonly<Record<string, string | number | boolean | null | Readonly<Record<string, number>>>>;
 
 /** JSON-lines logger. Callers pass ids, codes and counts only — never tokens, bodies or source text. */
 export interface Logger {

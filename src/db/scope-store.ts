@@ -48,6 +48,11 @@ export interface ScopeStoreOptions {
   onWrite?: (scope: string) => void;
   /** After the open check, before the scope answers (docs/redaction.md §7). A throw locks the scope. */
   afterOpen?: (scope: string, db: Db) => void;
+  /**
+   * Right after the migrations of an open, in their path: what a migration cannot do in SQL (D411, the rehash of
+   * migration 0034). A throw fails this open without a lock; the next open tries again.
+   */
+  afterMigrate?: (scope: string, db: Db) => void;
 }
 
 const SUFFIX = ".sqlite";
@@ -219,6 +224,7 @@ export class ScopeStore {
       if (error instanceof MigrationGapError) this.lock(scope, "schema-gap");
       throw error;
     }
+    this.options.afterMigrate?.(scope, db);
 
     if (countVersions(db) < rememberedVersions) this.lock(scope, "versions-missing");
     this.runAfterOpen(scope, db);

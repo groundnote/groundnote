@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import { rejectedSimilar } from "../decision/rejected-similar.js";
 import { parseRuleRef, ruleRef } from "../domain/ids.js";
-import { WINDOW_S } from "../domain/provenance.js";
+import { replacedOf, WINDOW_S, type ReplacedView } from "../domain/provenance.js";
 import { chatContext } from "../domain/quote-check.js";
 import { RULE_NOT_REDACTED } from "../domain/redacted.js";
 import { VALUE_ORDER } from "../domain/value-order.js";
@@ -115,6 +115,8 @@ export interface RulePage {
   classification: ClassificationView | null;
   /** When the current version expired untouched (D393), `null` while it is open or decided. */
   expiredAt: string | null;
+  /** Why and by what this proposal was replaced (D393, D410), `null` while nothing replaced it. */
+  replaced: ReplacedView | null;
 }
 
 function view(row: VersionRow): VersionView {
@@ -294,6 +296,7 @@ export function rulePage(db: Db, scope: string, id: string, settings: SearchSett
     }),
     nextProposal: nextProposal(db, id),
     expiredAt: (db.prepare("SELECT expired_at FROM expired_proposal WHERE rule_id = ? AND version = ?").pluck().get(id, row.version) as string | undefined) ?? null,
+    replaced: replacedOf(db, id),
     proposedBy: firstVersion(db, id),
     versions: versions.map((v) => ({ version: v.version, status: v.status, statement: v.statement, reason: v.reason, changedAt: v.changed_at })),
     sourceChecks: sourceChecksOf(db, id),

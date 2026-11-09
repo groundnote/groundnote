@@ -34,9 +34,9 @@ function toLatest(db: Db): void {
   });
 }
 
-/** Up to 0032: 0033 makes `source_version.title` nullable (D412); from there `redaction-columns.ts` holds the rule (test/db/redaction-schema.test.ts). */
+/** Up to 0034: 0035 makes `source_version.title` nullable (D412); from there `redaction-columns.ts` holds the rule (test/db/redaction-schema.test.ts). */
 function toBeforeMailTitle(db: Db): void {
-  migrate(db, scopeMigrations.filter((m) => m.version < 33), () => {
+  migrate(db, scopeMigrations.filter((m) => m.version < 35), () => {
     throw new Error("meta exists");
   });
 }

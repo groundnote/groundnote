@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { listCostUsd, type TokenPrice } from "../config/memory/prices.js";
 import type { ExtractionModel, ModelLimits, RenderedPrompt, Usage } from "../contracts/extraction.js";
 import { apiFormSchema, fromApiForm } from "./api-form.js";
 
@@ -17,7 +18,13 @@ const MAX_OUTPUT_TOKENS = 16_000;
 
 const Answer = z.object({
   content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
-  usage: z.object({ input_tokens: z.number().int().min(0), output_tokens: z.number().int().min(0) }),
+  /** Cached input is not in `input_tokens`: the API reports it apart. */
+  usage: z.object({
+    input_tokens: z.number().int().min(0),
+    output_tokens: z.number().int().min(0),
+    cache_read_input_tokens: z.number().int().min(0).default(0),
+    cache_creation_input_tokens: z.number().int().min(0).default(0),
+  }),
 });
 
 export class ModelCallError extends Error {
@@ -67,8 +74,8 @@ export interface AnthropicModelDeps {
   apiKey: string;
   model: string;
   fetch: typeof fetch;
-  /** USD per million input and output tokens: an API call always counts against the monthly cap (§2). */
-  price: { input: number; output: number };
+  /** USD per million tokens, cache rates included: an API call always counts against the monthly cap (§2). */
+  price: TokenPrice;
 }
 
 export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
@@ -77,7 +84,8 @@ export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
       const body = JSON.stringify({
         model: deps.model,
         max_tokens: Math.max(1, Math.min(MAX_OUTPUT_TOKENS, limits.maxTokens)),
-        system: prompt.system,
+        // The system prompt is the same for every window; the user part differs from its first bytes on, so it has no breakpoint.
+        system: [{ type: "text", text: prompt.system, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: prompt.user }],
         // `ExtractionResult` compiles to a grammar the API refuses; `api-form.ts` says why and what goes instead.
         output_config: { format: { type: "json_schema", schema: apiSchema(apiFormSchema()) } },
@@ -99,8 +107,13 @@ export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
       }
       const parsed = Answer.safeParse(raw);
       if (!parsed.success) throw new ModelCallError("invalid", res.status);
-      const { input_tokens, output_tokens } = parsed.data.usage;
-      const cost = (input_tokens * deps.price.input + output_tokens * deps.price.output) / 1_000_000;
+      const u = parsed.data.usage;
+      const usage = {
+        input_tokens: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens,
+        output_tokens: u.output_tokens,
+        cache_read_input_tokens: u.cache_read_input_tokens,
+        cache_creation_input_tokens: u.cache_creation_input_tokens,
+      };
       return {
         text: answerText(
           parsed.data.content
@@ -108,7 +121,7 @@ export function anthropicModel(deps: AnthropicModelDeps): ExtractionModel {
             .map((c) => c.text ?? "")
             .join(""),
         ),
-        usage: { input_tokens, output_tokens, cost_usd: cost },
+        usage: { ...usage, cost_usd: listCostUsd(usage, deps.price) },
       };
     },
   };

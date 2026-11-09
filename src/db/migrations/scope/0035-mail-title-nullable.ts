@@ -13,13 +13,13 @@ const MARK = "'[redacted, see tombstone]'";
 
 function replaceOnce(sql: string, needle: string, replacement: string, what: string): string {
   const parts = sql.split(needle);
-  if (parts.length !== 2) throw new Error(`0033: ${what}: found ${String(parts.length - 1)} times, expected once`);
+  if (parts.length !== 2) throw new Error(`0035: ${what}: found ${String(parts.length - 1)} times, expected once`);
   return parts.join(replacement);
 }
 
 function storedSql(db: Db, type: "table" | "trigger", name: string): string {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = ? AND name = ?").get(type, name) as { sql: string } | undefined;
-  if (row === undefined) throw new Error(`0033: ${type} ${name} is not in sqlite_master`);
+  if (row === undefined) throw new Error(`0035: ${type} ${name} is not in sqlite_master`);
   return row.sql;
 }
 
@@ -82,4 +82,4 @@ function build(db: Db): string {
   ].join("\n");
 }
 
-export const migration: Migration = { version: 33, build, sql: "" };
+export const migration: Migration = { version: 35, build, sql: "" };

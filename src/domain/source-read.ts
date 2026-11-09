@@ -147,6 +147,18 @@ export function latestSourceVersion(db: Db, id: string): number | undefined {
   return row?.version;
 }
 
+/**
+ * A newer own version of the source than `version` that changed more than its headings (D410): a heading-only version
+ * starts no extraction (D402) and a lane copy is no version of the source, so neither makes an older one outdated.
+ */
+export function hasNewerOwnVersion(db: Db, id: string, version: number): boolean {
+  return (
+    db
+      .prepare("SELECT 1 FROM source_version v WHERE v.source_id = ? AND v.version > ? AND EXISTS (SELECT 1 FROM json_each(v.changes) j WHERE j.value <> 'headings')")
+      .get(id, version) !== undefined
+  );
+}
+
 const HEAD_COLUMNS = "title, occurred_at, sender, link, excerpt, fulltext_sha256, fetched_at";
 const ATTACHMENT_COLUMNS = "n, filename, media_type, size, external, text, text_origin";
 const SEGMENT_COLUMNS = "n, start_s, speaker, text, heading_path";
