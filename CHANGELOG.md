@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   `extraction-profile-rehash`) and stamps a rewritten rejection with the ruleset its old hash was built from, so a
   stored `secret-detected` rejection runs again only once the active ruleset differs from that one (with `r13`);
   while extraction is off this waits for an open with a model. Deploy this before any change of `RULESET`.
+- The capture cases of the quality suite read a model quote back with `unframedQuote` before scoring it, as `propose`
+  receives it: a quote across a line break (`⏎`) or a hidden character (`[U+XXXX]`, folded runs) no longer counts as a
+  quote rejection. `quote_rejection_rate`, `capture_recall_*` and `capture_precision` of runs before and after this
+  change are not comparable; compare only runs of the same side.
 
 ### Added
 
