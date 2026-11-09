@@ -32,7 +32,6 @@ import { kindRenderers } from "../domain/kinds/render.js";
 import { KindsEntryStatePort } from "../domain/kinds/state-port.js";
 import { searchSettings } from "../domain/rules.js";
 import { ExtractionListener } from "../extraction/listener.js";
-import { rehashAtStart } from "../extraction/ops.js";
 import type { PackEntry, PackEntrySource } from "../extraction/pack.js";
 import type { ExtractionSettings } from "../extraction/profile.js";
 import { ExtractionService } from "../extraction/service.js";
@@ -337,7 +336,6 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const knowledge = new KnowledgeService({ entries, identity, links, scopes: { open }, config, now });
   const handoff = new HandoffService({ scopes: { open }, entries, state, target: handoffTargets(config, { secret: deps.secret, fetch: deps.fetch, now }), now });
   const extractionSettings: ExtractionSettings = { memory: config.memory, scopes: config.scopes, zone: config.zone, connectors: config.connectors, graph: config.graph, ruleset: RULESET };
-  rehashAtStart(scopes, config.scopes.map((s) => s.name), extractionSettings, log);
   const extraction = new ExtractionService({ settings: extractionSettings, scopes: { open }, identity, proposals, entries: packEntries(scopes, config, now), log, now });
   const listener = new ExtractionListener(extractionSettings, now);
   const connectorEnv = connectorEnvOf(config, deps.secret);

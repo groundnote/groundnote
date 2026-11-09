@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaimedJob, profileHash, rulesetProfileHash } from "../../../src/contracts/extraction.js";
-import { rehashProfiles, requeueSecretRejected } from "../../../src/extraction/jobs.js";
-import { extractionBackfill, rehashAtStart } from "../../../src/extraction/ops.js";
+import { backfill, rehashProfiles, requeueSecretRejected } from "../../../src/extraction/jobs.js";
+import { extractionBackfill } from "../../../src/extraction/ops.js";
 import { currentProfileHash, profileOf, type ExtractionSettings } from "../../../src/extraction/profile.js";
 import { ExtractionService } from "../../../src/extraction/service.js";
 import { jsonLogger } from "../../../src/log.js";
@@ -210,20 +210,28 @@ describe("rehashProfiles at start", () => {
     expect(w.db.prepare("SELECT count(*) FROM extraction_rehash").pluck().get()).toBe(1);
   });
 
-  it("an extraction backfill right after the start creates no job for versions stored under the old hash", () => {
-    const stored = (w: World): void => {
-      SOURCES.forEach((source, i) => job(w, i + 1, { source, hash: old("r12"), state: "done", outcome: { state: "done", entries: 1 } }));
-    };
+  const stored = (w: World, state = "done"): void => {
+    SOURCES.forEach((source, i) => job(w, i + 1, { source, hash: old("r12"), state, outcome: state === "done" ? { state: "done", entries: 1 } : null }));
+  };
+
+  it("an extraction backfill on a file not yet rewritten creates no job for versions stored under the old hash", () => {
     const before = setup();
     stored(before);
-    expect(extractionBackfill(before.db, "acme", R12, before.now.at).created).toBe(4);
+    expect(backfill(before.db, "acme", R12, before.now.at)).toBe(4);
     const w = setup();
     stored(w);
-    rehashAtStart(w.stores.scopes, ["acme", "beta", "gone"], R12, jsonLogger((line) => w.logs.push(line), () => w.now.at));
     expect(extractionBackfill(w.db, "acme", R12, w.now.at).created).toBe(0);
+    expect(w.db.prepare("SELECT count(*) FROM extraction_rehash").pluck().get()).toBe(0);
+  });
+
+  it("the first claim rewrites before its sweep: open jobs of the old hash run on, not failed(profile-replaced)", async () => {
+    const w = setup();
+    stored(w, "queued");
+    const claimed = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 10 });
+    expect(claimed).toHaveLength(4);
+    expect(w.db.prepare("SELECT count(*) FROM extraction_job").pluck().get()).toBe(4);
     expect(w.logs.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === "extraction-profile-rehash")).toEqual([
       expect.objectContaining({ scope: "acme", jobs: 4, rulesets: "r12" }),
-      expect.objectContaining({ scope: "beta", jobs: 0, rulesets: "" }),
     ]);
   });
 });

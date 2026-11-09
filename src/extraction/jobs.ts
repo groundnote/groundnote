@@ -302,7 +302,9 @@ export interface Rehash {
 
 /**
  * Rewrites the stored `profile_hash` of the current prompt, model and kinds from the formula with the ruleset to
- * the one without (D411), once per scope file while the marker of migration 0034 stands. Per version only the row
+ * the one without (D411), once per scope file while the marker of migration 0034 stands. The claim calls it before
+ * its sweep and `extraction backfill` before the backfill, the first writers of jobs of a stored version; not the
+ * start, which would open every scope file ahead of its first request and skip the open check then. Per version only the row
  * of the newest ruleset `r1` up to the active one is rewritten, and only when the version has no row of the new
  * hash: the unique key holds one row per hash. A rewritten rejection learns its ruleset. Other rows keep their
  * hash and stay inert like any replaced profile. Null while extraction has no profile: the marker stays.

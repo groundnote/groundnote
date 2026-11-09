@@ -46,8 +46,7 @@ quote support judge only reaches the proposal through `quoteSupportEffect` in pa
 6. Ops routes `GET /ops/extraction/:scope` (`extractionStatus`) and `POST /ops/extraction/:scope/backfill`
    (`extractionBackfill`), two entries in `CLI_ROUTES`, and `extractionCommands({ status, backfill })` in
    the CLI command table; `doctor` turns red on `overdue > 0` (D320).
-7. Pass `RULESET` as `ExtractionSettings.ruleset` from a file AT2c lets import the policy (D317), and call
-   `rehashAtStart` for every configured scope before the listener, the ops routes and the runners write a job (D411).
+7. Pass `RULESET` as `ExtractionSettings.ruleset` from a file AT2c lets import the policy (D317).
 8. For the internal runner: `ModelRunner({ jobs: service, model: anthropicModel(…), name: "internal" })`
    on a timer, with the key from `memory.extraction.api_key_env`. `anthropicModel` needs a price per
    million tokens, since an API call counts against the cap; `memory.extraction` has no key for it yet
@@ -78,11 +77,13 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
   cause, the ruleset, has changed by definition.
 - A requeued job of a version a newer own one overtook ends `skipped(version-replaced)` at the claim (D410).
 - Scope migration 0034 derives the code of stored rejections from their issues (ruleset unknown) and sets the marker
-  `extraction_rehash`. At start `rehashAtStart` rewrites, once per scope file and only while extraction has a profile,
+  `extraction_rehash`. The first claim of a scope (before its sweep) and `extraction backfill` (before the backfill)
+  rewrite with `rehashProfiles`, once per scope file and only while extraction has a profile,
   the stored hashes of the current prompt, model and kinds under every ruleset `r1` up to the active one to the new
   formula: per version the row of the newest ruleset, unless the version already has a row of the new hash; a
   rewritten rejection learns its ruleset. Rows beside it keep their old hash and stay inert like any replaced profile.
-  The log line `extraction-profile-rehash {scope, jobs, rulesets}` names what moved.
+  The claim logs `extraction-profile-rehash {scope, jobs, rulesets}`. Not at start: opening every scope file there
+  would cache its handle ahead of the first request and skip the open check of that request.
 - The quality fingerprint keeps the ruleset and its value (`rulesetProfileHash`, D347): stored green runs stay valid,
   and a new ruleset still needs a green run before it goes live.
 - Not yet: a job that ended `done` while some of its entries were refused as `secret-detected` is not queued again;
