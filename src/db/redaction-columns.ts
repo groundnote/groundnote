@@ -268,7 +268,7 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
     covers: { source: coversSource("source_id") },
     columns: [
       ...frame("source_id", "version"),
-      { name: "title", removedBy: { source: "MARK" }, token: "name", show: "title" },
+      { name: "title", removedBy: { source: "MARK" }, nullable: true, token: "name", show: "title" },
       { name: "occurred_at" },
       { name: "sender", removedBy: { source: "NULLIFY" }, token: "name", show: "sender" },
       { name: "link", removedBy: { source: "NULLIFY" }, token: "text", show: "link" },

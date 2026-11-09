@@ -34,6 +34,13 @@ function toLatest(db: Db): void {
   });
 }
 
+/** Up to 0032: 0033 makes `source_version.title` nullable (D412); from there `redaction-columns.ts` holds the rule (test/db/redaction-schema.test.ts). */
+function toBeforeMailTitle(db: Db): void {
+  migrate(db, scopeMigrations.filter((m) => m.version < 33), () => {
+    throw new Error("meta exists");
+  });
+}
+
 /** Real data at version 5, with a hole in the rowids and rows in every child of `source`. */
 function seed(db: Db): void {
   insert(db, "source", jamieSource());
@@ -244,7 +251,7 @@ describe("0008: redaction reaches the versions and the lane (§5.6)", () => {
 
   it("registry: nullable exactly where a removed column may be NULL, so MARK and EMPTY keep it", () => {
     const db = open();
-    toLatest(db);
+    toBeforeMailTitle(db);
     for (const entry of FEEDER_REDACTION_COLUMNS) {
       const info = db.prepare(`SELECT name, "notnull" AS required FROM pragma_table_info('${entry.table}')`).all() as { name: string; required: number }[];
       for (const column of entry.columns) {
@@ -258,7 +265,7 @@ describe("0008: redaction reaches the versions and the lane (§5.6)", () => {
   it("the printed literals of redactionSql: CASE only on a nullable column", () => {
     const db = open();
     seed(db);
-    toLatest(db);
+    toBeforeMailTitle(db);
     const apply = storedTrigger(db, "redaction_apply");
     expect(apply).toContain(`UPDATE source_version_attachment SET filename = '${M}', external = NULL, text = CASE WHEN text IS NULL THEN NULL ELSE '${M}' END WHERE NEW.target = 'source/' || source_id;`);
     expect(apply).toContain(`UPDATE source_version SET title = '${M}', sender = NULL, link = NULL, excerpt = CASE WHEN excerpt IS NULL THEN NULL ELSE '${M}' END, fulltext_sha256 = '' WHERE NEW.target = 'source/' || source_id;`);
