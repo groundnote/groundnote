@@ -47,23 +47,48 @@ function codePointLabel(ch: string): string {
   return `U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
+/** A run of equal hidden characters from this length on is folded into one marker (`foldRuns`). */
+export const MIN_FOLDED_RUN = 3;
+
+export interface NeutralizeOptions {
+  /**
+   * Writes a run of at least `MIN_FOLDED_RUN` equal hidden characters as one `[U+XXXX×n]`: a newsletter
+   * preheader of fillers then costs one marker instead of one per character. Only the extraction prompt
+   * folds, so every other rendering stays byte for byte as it was.
+   */
+  readonly foldRuns?: boolean;
+}
+
 /**
  * Makes hidden characters visible and removes the framing brackets, so untrusted text can
  * neither hide content from the human reviewer nor imitate Groundnote's own block markers.
  */
-export function neutralize(input: string): Neutralized {
+export function neutralize(input: string, options: NeutralizeOptions = {}): Neutralized {
   const revealed: string[] = [];
   let visible = "";
+  let run = "";
+  let count = 0;
+  const flush = (): void => {
+    if (count === 0) return;
+    const label = codePointLabel(run);
+    for (let i = 0; i < count; i += 1) revealed.push(label);
+    visible += options.foldRuns === true && count >= MIN_FOLDED_RUN ? `[${label}\u00D7${String(count)}]` : `[${label}]`.repeat(count);
+    count = 0;
+  };
   for (const ch of boundCombining(input).normalize("NFC")) {
-    const cp = ch.codePointAt(0) ?? 0;
-    if (isInvisible(cp)) {
-      const label = codePointLabel(ch);
-      revealed.push(label);
-      visible += `[${label}]`;
+    if (count > 0 && ch === run) {
+      count += 1;
+      continue;
+    }
+    flush();
+    if (isInvisible(ch.codePointAt(0) ?? 0)) {
+      run = ch;
+      count = 1;
     } else {
       visible += ch;
     }
   }
+  flush();
   const text = visible
     .replaceAll(OPEN, "[U+27EA]")
     .replaceAll(CLOSE, "[U+27EB]");
@@ -109,12 +134,12 @@ export const UNTRUSTED_PREAMBLE =
  * its reference; untrusted text is neutralized and enclosed in a block with a random boundary
  * that is fixed for one response.
  */
-export function renderForModel(units: readonly TextUnit[], boundary: string = newBoundary()): string {
+export function renderForModel(units: readonly TextUnit[], boundary: string = newBoundary(), options: NeutralizeOptions = {}): string {
   if (!/^[0-9a-f]{16,}$/.test(boundary)) {
     throw new Error("boundary must be at least 16 lowercase hex characters");
   }
   const parts = units.map((unit) => {
-    const neutral = neutralize(unit.text).text;
+    const neutral = neutralize(unit.text, options).text;
     // A block is one line, so text inside it cannot start a line that looks like a new block.
     const clean = unit.provenance.kind === "groundnote" ? neutral : neutral.replaceAll("\n", " \u23CE ");
     switch (unit.provenance.kind) {

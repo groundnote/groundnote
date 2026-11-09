@@ -51,6 +51,24 @@ describe("neutralize", () => {
     expect(neutralize(`e${cp(0x301)}\tz\n`).text).toBe(`${cp(0xe9)}\tz\n`);
     expect(neutralize("plain").revealed).toEqual([]);
   });
+
+  it("folds a run of three or more equal hidden characters on request and reveals each of them", () => {
+    const text = `a${cp(0x34f).repeat(12)}b${cp(0xad).repeat(3)}c${cp(0x200b).repeat(2)}d${cp(0x200b)}${cp(0x200c)}${cp(0x200b)}e`;
+    const folded = neutralize(text, { foldRuns: true });
+    expect(folded.text).toBe("a[U+034F×12]b[U+00AD×3]c[U+200B][U+200B]d[U+200B][U+200C][U+200B]e");
+    expect(folded.revealed).toEqual(neutralize(text).revealed);
+    expect(folded.revealed).toHaveLength(20);
+  });
+
+  it("writes every hidden character on its own without the option, as before", () => {
+    const text = `a${cp(0x34f).repeat(4)}b`;
+    expect(neutralize(text).text).toBe(`a${"[U+034F]".repeat(4)}b`);
+    expect(neutralize(text, { foldRuns: false }).text).toBe(neutralize(text).text);
+  });
+
+  it("does not fold the framing brackets, which are visible", () => {
+    expect(neutralize(OPEN.repeat(3), { foldRuns: true }).text).toBe("[U+27EA][U+27EA][U+27EA]");
+  });
 });
 
 describe("splitSentences", () => {
@@ -92,6 +110,13 @@ describe("renderForModel", () => {
         `${OPEN}gn:${B} untrusted source=jamie:abc${CLOSE}We always ask first.${OPEN}/gn:${B}${CLOSE}`,
       ].join("\n"),
     );
+  });
+
+  it("folds runs of hidden characters only when asked, inside a block that still parses", () => {
+    const units = [{ text: `Vorschau${cp(0x34f).repeat(12)} Text`, provenance: { kind: "untrusted", source: "src" } } as const];
+    expect(renderForModel(units, B)).toBe(`${OPEN}gn:${B} untrusted source=src${CLOSE}Vorschau${"[U+034F]".repeat(12)} Text${OPEN}/gn:${B}${CLOSE}`);
+    const folded = renderForModel(units, B, { foldRuns: true });
+    expect(parseRendered(folded, B)).toEqual([{ kind: "untrusted", text: "Vorschau[U+034F×12] Text" }]);
   });
 
   it("keeps newlines in server text but folds them inside blocks", () => {

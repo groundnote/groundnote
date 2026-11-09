@@ -15,6 +15,7 @@ const SYSTEM = [
   "- quote: copy the words verbatim from the segment named in `segment`; at least 20 characters. Never paraphrase a quote.",
   "- statement: one plain sentence in the language of the source that the quote carries; never more than the quote says.",
   "- supersedes, corroborates, answers, motivated_by, fulfils: only refs listed under CANDIDATES or PREVIOUS ENTRIES, else leave them empty.",
+  "- PREVIOUS ENTRIES: answer again every entry the new version still carries, with a quote from the new version, so the rerun does not retire it; leave out only what no longer holds.",
   "- entity fields: an entity of a participant listed under PARTICIPANTS, or a handle new:<n> declared in new_entities. A new entity carries no identifier; set `participant` when it is one of the listed participants.",
   "- A subject field (fact.subject, resolution.subjects, trait.person) names who or what the statement is about; a role field (debtor, creditor, asked_by, asked_of, decided_by) names who holds that role. Take a participant only when the statement is about them or they hold the role, never the speaker only because they said it. A system, product, company, project or topic that is no participant: declare it in new_entities.",
   "- fact and trait `key`: only from TRAIT KEYS; without a fitting key set key and value to null.",
@@ -29,19 +30,42 @@ const SYSTEM = [
 const plain = (text: string): TextUnit => ({ text, provenance: { kind: "groundnote" } });
 const foreign = (text: string, source: string): TextUnit => ({ text, provenance: { kind: "untrusted", source } });
 
+/**
+ * The source attribute of every block from the extracted source, which the SOURCE line names. The message id
+ * would repeat in each block header and is chosen by the sender; the server-written name carries no foreign text.
+ */
+const SRC = "src";
+
+/**
+ * A mail's sender speaks every paragraph: one block before the segments says so once, instead of once per
+ * segment. A window with more than one speaker keeps the speaker at each segment.
+ */
+function segmentUnits(segments: ContextPack["segments"]): TextUnit[] {
+  const speakers = new Set(segments.map((s) => s.speaker));
+  if (speakers.size === 1) {
+    const units = [plain("SPEAKER of every segment:"), foreign(segments[0]?.speaker ?? "(unknown)", SRC), plain("SEGMENTS")];
+    for (const s of segments) units.push(plain(`segment ${String(s.n)}:`), foreign(s.text, SRC));
+    return units;
+  }
+  const units = [plain("SEGMENTS")];
+  for (const s of segments) {
+    units.push(plain(`segment ${String(s.n)}, speaker:`), foreign(s.speaker ?? "(unknown)", SRC), plain("text:"), foreign(s.text, SRC));
+  }
+  return units;
+}
+
 function packUnits(pack: ContextPack): TextUnit[] {
-  const src = `source/${pack.source.id}`;
   const units: TextUnit[] = [
-    plain(`SOURCE ${pack.source.kind}, version ${String(pack.source.version)}, at ${pack.source.occurred_at}; window ${String(pack.window.index)} of ${String(pack.window.count)}`),
+    plain(`SOURCE ${pack.source.kind}, version ${String(pack.source.version)}, at ${pack.source.occurred_at}; window ${String(pack.window.index)} of ${String(pack.window.count)}; quoted below as source=${SRC}`),
     plain(`TODAY ${pack.today}`),
     plain(`KINDS ${pack.kinds.join(", ")}`),
     plain(`TRAIT KEYS ${pack.trait_keys.length === 0 ? "(none)" : pack.trait_keys.join(", ")}`),
     plain(`ENTITY TYPES ${pack.entity_types.join(", ")}`),
   ];
-  if (pack.source.title !== null) units.push(plain("TITLE"), foreign(pack.source.title, src));
+  if (pack.source.title !== null) units.push(plain("TITLE"), foreign(pack.source.title, SRC));
   units.push(plain("PARTICIPANTS"));
   for (const p of pack.participants) {
-    units.push(plain(`participant ${String(p.n)}, entity ${p.entity ?? "unresolved"}, name:`), foreign(p.name, src));
+    units.push(plain(`participant ${String(p.n)}, entity ${p.entity ?? "unresolved"}, name:`), foreign(p.name, SRC));
   }
   units.push(plain("CANDIDATES"));
   for (const c of pack.candidates) units.push(plain(`${c.ref} (${c.kind}, said ${c.said_at}):`), foreign(c.statement, c.ref));
@@ -49,15 +73,12 @@ function packUnits(pack: ContextPack): TextUnit[] {
     units.push(plain(`PREVIOUS ENTRIES of this source; changed segments: ${pack.previous.changed_segments.join(", ") || "(none)"}`));
     for (const e of pack.previous.entries) units.push(plain(`${e.ref} (${e.kind}, said ${e.said_at}):`), foreign(e.statement, e.ref));
   }
-  units.push(plain("SEGMENTS"));
-  for (const s of pack.segments) {
-    units.push(plain(`segment ${String(s.n)}, speaker:`), foreign(s.speaker ?? "(unknown)", src), plain("text:"), foreign(s.text, src));
-  }
+  units.push(...segmentUnits(pack.segments));
   return units;
 }
 
 export function renderPrompt(pack: ContextPack, boundary: string = newBoundary()): RenderedPrompt {
-  return { system: SYSTEM, user: renderForModel(packUnits(pack), boundary) };
+  return { system: SYSTEM, user: renderForModel(packUnits(pack), boundary, { foldRuns: true }) };
 }
 
 const REMEDY_MARK = "\nYOUR PREVIOUS ANSWER WAS REFUSED. Fix exactly these points and answer again:\n";

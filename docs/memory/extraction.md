@@ -164,6 +164,14 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
   cause nobody fixed.
 - The quote support judge sees the window package 1 builds, at most 4000 characters with the quote always
   inside (docs/memory.md, "Quote support").
+- Prompt `p3` (D412) frames a window compactly: a speaker shared by every segment (the sender of a mail) stands
+  once in a block after `SPEAKER of every segment:`, and each segment is `segment <n>:` with its text block; a
+  window with more than one speaker keeps `segment <n>, speaker:` and `text:`. Blocks of the extracted source
+  carry `source=src`, which the `SOURCE` line names; candidates and previous entries keep their ref. A run of
+  three or more equal hidden characters is one `[U+XXXX×n]` (`renderForModel` option `foldRuns`, used by this
+  prompt only). `unframedQuote` reads it back as n characters; a count beyond five digits stays as written, so
+  such a quote is refused rather than built. A source that holds the literal text `[U+XXXX×n]` cannot be quoted
+  across it, as with `[U+XXXX]` before.
 
 ## Autonomy rate
 
@@ -179,7 +187,7 @@ the pack's versioned ref when a model drops the version.
 | Number | Contract | This package | Why |
 |---|---|---|---|
 | D311 | Scope 0017–0019, ops 0014–0016. | Only scope 0017; no ops migration. Not registered in the index on this branch; tests run it through `test/helpers/migrate-with.ts`. | The job, its usage and its cap belong to the scope file; the ownership check refuses the index. |
-| D312 | Redaction covers context packs (§11). | No pack is stored: a claim keeps refs and participant entities per window, and no column holds source or model text: `remedy` and `outcome` are schema paths and codes, never Zod's messages, which can repeat a key or value of the output. A quote copied with the frame's marks (` ⏎ `, `[U+XXXX]`) goes to `propose` as the stored text. `RedactionTargets` is empty; a result for a source with a tombstone ends as `skipped(source-redacted)`. | What is not stored needs no redaction, and a pack is rebuilt from the stored version. |
+| D312 | Redaction covers context packs (§11). | No pack is stored: a claim keeps refs and participant entities per window, and no column holds source or model text: `remedy` and `outcome` are schema paths and codes, never Zod's messages, which can repeat a key or value of the output. A quote copied with the frame's marks (` ⏎ `, `[U+XXXX]`, `[U+XXXX×n]`) goes to `propose` as the stored text. `RedactionTargets` is empty; a result for a source with a tombstone ends as `skipped(source-redacted)`. | What is not stored needs no redaction, and a pack is rebuilt from the stored version. |
 | D313 | "Every source", attachments included. | Segments of a meeting or chat, else the paragraphs of the text; attachment text is not in the pack. | Attachment text never goes to JEV and package 4 reads PDFs; extracting them without quote support would send them to a person anyway. |
 | D314 | The pack holds participants with their resolved entities; `conflict` goes to a person (§2, §4). | The default sighting reader vouches only for a meeting's participant list; every mail address is a claimed one and links no one by itself. The reader is injectable. An entry whose new entity `ensure` answers `conflict` or `pending` is not proposed: it is `held` in `extraction_entry` and logged as `extraction-identity-held`, and a job with only such entries ends as `rejected_output` without a second attempt. | Reading `Authentication-Results` per address is package 2's knowledge; guessing it here could link a forged sender. No port hands an unproposed entry to a person, so the held entries wait for one (gap for the coordinator). |
 | D315 | Above `MAX_ENTRIES_PER_SOURCE` the exception `volume` (§2). | The extractor proposes up to `MAX_ENTRIES_HARD`, sets `over_volume` on the job and logs `extraction-volume`; intake counts per source and applies `volume`. | Coordinator's decision of 2026-11-07: a field set by the sender would be a question of trust. |

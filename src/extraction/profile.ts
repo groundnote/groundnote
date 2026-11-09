@@ -2,7 +2,7 @@ import type { Config } from "../config/file.js";
 import { profileHash, type ExtractionProfile } from "../contracts/extraction.js";
 
 /** Version of the rendered prompt; a change here is a change of `profile_hash` and a new job per version. */
-export const PROMPT_VERSION = "p2";
+export const PROMPT_VERSION = "p3";
 
 /**
  * What of the config the extractor reads, and the version of the classification ruleset. The ruleset is no

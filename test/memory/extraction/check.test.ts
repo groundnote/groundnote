@@ -45,6 +45,20 @@ describe("checkWindow", () => {
     expect(unframedQuote("Die Preisliste ⏎ geht bis[U+200B] Freitag [U+27EA]x")).toBe("Die Preisliste\ngeht bis\u200b Freitag \u27EAx");
   });
 
+  it("reads a folded run of hidden characters back as that many characters, also when a quote holds part of it", () => {
+    const cgj = String.fromCodePoint(0x34f);
+    expect(unframedQuote("a[U+034F×12]b")).toBe(`a${cgj.repeat(12)}b`);
+    const stored = [{ n: 1, speaker: null, start_s: 0, timed: false, text: `Vorschau${cgj.repeat(12)}Die Rechnung geht bis Freitag raus.` }];
+    expect(quoteStartsIn(stored, 1, "Vorschau[U+034F×12]Die Rechnung geht bis Freitag")).toBe(true);
+    expect(quoteStartsIn(stored, 1, "[U+034F×4]Die Rechnung geht bis Freitag")).toBe(true);
+    expect(quoteStartsIn(stored, 1, "Vorschau[U+034F×13]Die Rechnung geht bis Freitag")).toBe(false);
+  });
+
+  it("leaves a count beyond any segment as written instead of building that text", () => {
+    expect(unframedQuote("[U+034F×100000]")).toBe("[U+034F×100000]");
+    expect(unframedQuote("[U+034F×0]")).toBe("[U+034F×0]");
+  });
+
   it("builds schema issues from path and code only, never from a key or value of the output", () => {
     const output = JSON.parse(result()) as { entries: Record<string, unknown>[] };
     const first = output.entries[0] ?? {};
