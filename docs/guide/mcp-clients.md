@@ -95,7 +95,6 @@ Put this in `.vscode/mcp.json`. VS Code asks for the token once and stores it.
 
 Any client that supports Streamable HTTP and a custom `Authorization` header works the same way:
 URL `…/mcp`, header `Authorization: Bearer <token>`. Clients that only speak stdio are not supported.
-(The server has no stdio mode in `src/main.ts`; this follows from the code, not from a test with such a client.)
 
 ## Expected output
 

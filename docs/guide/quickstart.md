@@ -132,11 +132,11 @@ For a real installation use [Install with Docker](install-docker.md).
 
 ### Without a browser
 
-Optional. This route was used in a real run of this guide; it signs in like the approval page does. It needs `curl` and a
-cookie file. `workshop-0001` is the rule id from the `ref` of the proposal.
+Optional. This signs in the way the approval page does. It needs `curl` and a cookie file; the token is read from
+standard input, so it does not appear in the process list. `workshop-0001` is the rule id from the `ref` of the proposal.
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' -c cookies.txt --data-urlencode "token=$GN_APPROVAL_TOKEN" http://127.0.0.1:8794/approval/login
+printf %s "$GN_APPROVAL_TOKEN" | curl -s -o /dev/null -w '%{http_code}\n' -c cookies.txt --data-urlencode token@- http://127.0.0.1:8794/approval/login
 CSRF="$(curl -s -b cookies.txt http://127.0.0.1:8794/approval/rules/workshop-0001 | grep -o 'name="csrf" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"//')"
 curl -s -o /dev/null -w '%{http_code}\n' -b cookies.txt -H "Origin: http://127.0.0.1:8794" \
   --data-urlencode decision=confirm --data-urlencode version=1 --data-urlencode "csrf=$CSRF" \
@@ -146,7 +146,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -b cookies.txt -H "Origin: http://127.0
 
 Both calls print `303`. The login sets the session cookie `gn_session`. The form fields are the ones of the page's
 **Confirm rule** form: `decision`, `version`, `csrf`, `change.keywords` (the rule's keywords) and `change.valid_from`. Without the `Origin`
-header the decision answers `403`. A `401` on the login means a wrong token.
+header the decision answers `403`. A `401` on the login means a wrong token. Delete the session cookie afterwards: `rm cookies.txt`.
 
 ## Expected output
 

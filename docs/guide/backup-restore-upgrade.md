@@ -152,8 +152,8 @@ service and is often run while the container is stopped; then use the throw-away
     Then run the `docker run` command of your install again with the same volumes. Bare metal:
     `git pull --ff-only && pnpm install --frozen-lockfile && pnpm build && sudo systemctl restart groundnote`.
 
-14. Migrations run by themselves. At start the service migrates `ops.sqlite`; each scope file is migrated when the service first opens it
-   . Each migration runs in its own transaction. There is no separate migrate command.
+14. Migrations run by themselves. At start the service migrates `ops.sqlite`; each scope file is migrated when the service first opens it.
+    Each migration runs in its own transaction. There is no separate migrate command.
     Run `groundnote doctor`; its `version` line should be `ok`. If the upgrade is good, start the timer again (`systemctl start groundnote-nightly.timer`).
 
 ## Expected output
@@ -164,7 +164,7 @@ service and is often run while the container is stopped; then use the throw-away
   (The quickstart's placeholder `https://example.org/ping` answers 404 and therefore gives exit 1.)
 - After an upgrade: `doctor` shows no new `fail`.
 
-A `backup verify` run prints these checks per scope (real run, shortened): `fetch-copy`, `copy-current`, `schema-expected`, `integrity`, `meta-scope`, `sample-query`, `tombstones-subset`, `not-ahead-of-live`, `export-hashes`.
+A `backup verify` run prints these checks per scope (shortened): `fetch-copy`, `copy-current`, `schema-expected`, `integrity`, `meta-scope`, `sample-query`, `tombstones-subset`, `not-ahead-of-live`, `export-hashes`.
 
 ## Check
 
@@ -185,5 +185,6 @@ the old service refuses to start on a newer `ops.sqlite` (`schema_version … is
 2. Put the old program back: Docker `docker tag groundnote:previous groundnote` (or check out the old commit and build); bare metal `git checkout <old commit>`, `pnpm install --frozen-lockfile`, `pnpm build`. `<old commit>` is the commit you ran before.
 3. Restore `ops.sqlite` and every scope from the copy you set aside in step 12 (put its files back into `backup.directory` first, because later nightly runs overwrote it), as in steps 6 to 8. Rules written after that backup are lost; export or note them first if needed.
 4. Start the service and run `doctor`.
+5. Start the backup timer again (`systemctl start groundnote-nightly.timer`, or the timer you set up), so nightly backups resume.
 
 An interrupted start does not leave half a migration in a file: each migration is one transaction. If a start fails midway, fix the cause and start again.

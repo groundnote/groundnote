@@ -157,8 +157,9 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
 
 `docker ps` shows the container as `healthy` after about 20 seconds. Before the first nightly run `doctor`
 ends with exit code 3: `backup-age` and `restore-probe` fail until that run has happened. `at-rest` also fails
-until you set `at_rest.attested_at` (step 4): in a container `doctor` cannot see the host's disk encryption.
-After the first run and the attestation `doctor` ends with exit code 0.
+until you set `at_rest.attested_at` (step 3): in a container `doctor` cannot see the host's disk encryption.
+After the first run and the attestation `doctor` ends with exit code 0; `at-rest` then stays `warn`, because
+the attestation is your statement, not a measurement.
 
 ## Check
 
