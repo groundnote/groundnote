@@ -1,10 +1,17 @@
 # D411: the classification ruleset leaves the extraction profile (2026-11-09)
 
-Status: **proposed** (architect draft, no code). Base `origin/main` @ 804e03f. Fixed beforehand by the
-coordinator and Ruben: **E1 = A**, a scope migration rewrites the stored `profile_hash` of existing jobs to the
-new formula, no double validity of old and new hashes; **E2**, a fixed rejection code and the ruleset of the
-rejection become columns of the job, and the requeue selects by them; own PR, not merged into #41; breaking
-allowed, with a migration note in the CHANGELOG.
+Status: **accepted**, built in `feat/decouple-secret-ruleset-from-profile` on top of D410. Decisions of the
+coordinator and Ruben:
+
+- **E1 = A:** at start the server rewrites the stored `profile_hash` of existing jobs to the new formula (migration 0034
+  sets the marker, `rehashAtStart` does the rewrite); no double validity of old and new hashes.
+- **E2:** a fixed rejection code and the ruleset of the rejection are columns of the job (`rejected_code`,
+  `rejected_ruleset`); the requeue selects `secret-detected` under another or an unknown ruleset. Own PR, not merged
+  into #41; breaking allowed, with a migration note in the CHANGELOG.
+- **F1:** jobs that ended `done` with single entries refused as `secret-detected` are queued again too, without
+  duplicates. Not in this PR: it needs a new replacement cause, see "Follow-up".
+- **F2:** the quality fingerprint keeps its value (`rulesetProfileHash`).
+- **F3:** five codes.
 
 ## Why
 
@@ -127,9 +134,32 @@ and the start step; 5 requeue in `backfill` and its count; 6 fingerprint; 7 docs
 
 ## Open questions
 
-1. Hold #41 until this PR is merged (otherwise its deploy re-extracts everything)?
-2. Jobs that ended `done` with some entries refused as `secret-detected`: requeue them too (a full rerun of the
-   job, duplicates answer by key), or accept the loss?
-3. Fingerprint: keep its value (recommended) or a new formula, with `eval check` red per scope until the next
-   night run?
-4. Five codes (recommended, the CHECK needs a total set) or only `secret-detected` and `other`?
+1. Hold #41 until this PR is merged (otherwise its deploy re-extracts everything)? Still open for the coordinator.
+2. Answered: F1, see "Follow-up". 3. Answered: F2, value kept. 4. Answered: F3, five codes.
+
+Not built from the cut: `health` by code (optional), and test 13, the dry run against copies of the production scope
+files, which runs before the deploy and not in CI.
+
+## Follow-up: requeue `done` jobs with secret-refused entries (F1)
+
+A job that ended `done` while some of its entries were refused as `secret-detected` keeps the accepted entries; the
+refused ones would be filed under a ruleset whose scan lets them pass. F1 queues such jobs again, and a rerun of the same
+source version then counts like a replacement after D410. Why its own PR: D410 only knows two causes in
+`proposal_replaced` (`expired`, `source-version`, CHECK of migration 0033, and the export `groundnote-export/3` carries
+the cause), so the rerun needs a third cause and with it a new contract question (export format, rule page, provenance,
+`409` code), beyond what this PR may change.
+
+Cut:
+
+| File | Change |
+|---|---|
+| `src/db/migrations/scope/0035-replaced-by-rerun.ts` | Rebuild `proposal_replaced` (pattern 0033) with `cause IN ('expired','source-version','rerun')`; `rerun` carries `source_version` like `source-version` (the version run again), its trigger checks a proposed, never-confirmed rule whose `rule_source_check` names this version and an extraction job. |
+| `src/extraction/jobs.ts` | `requeueSecretRejected` also selects `state = 'done'` jobs of the current profile with an `extraction_entry` row `outcome = 'refused' AND code = 'secret-detected'` and a ruleset other than the active one; `done` jobs need the ruleset they ran under, so `finish` stamps `rejected_ruleset` (renamed `ruleset`) on every result of a delivery, and 0035 widens the CHECK accordingly. |
+| `src/domain/kinds/proposal-port.ts`, `src/contracts/ports.ts` | `retireOutdated` gets the rerun case: within the same version, a re-extracted quote takes the `proposal_key` over (as D410 does across versions), and on `done`/`empty` of the rerun the open, never-confirmed proposals of the earlier run that the rerun did not file again are replaced with cause `rerun`; confirmed proposals stay untouched. |
+| `src/export/export.ts` | Export `groundnote-export/4` with the new cause. |
+| `src/approval/*`, `src/http/errors.ts` | Rule page and provenance show `replaced {cause: rerun}`; deciding such a proposal answers `409 source-version-replaced` (or a new code, the contract question). |
+| Docs | D412, `docs/memory/extraction.md`, CHANGELOG with migration note. |
+
+Tests: a `done` job with one secret-refused entry under `r12` is queued under `r13`, a `done` job without one is not;
+the rerun files the formerly refused entry, answers `duplicate` for none (the key moves), replaces the leftovers of the
+first run with cause `rerun` and leaves confirmed ones alone; a second start queues nothing.

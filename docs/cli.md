@@ -471,7 +471,8 @@ groundnote extraction backfill <scope> [--expired] [--json]
 `status` prints the extraction jobs of the scope by state, overdue and over-volume jobs, the failed jobs of the
 current profile by error code and the month's spending; exit 1 while a job is overdue. `backfill` queues a job for
 every stored version without one under the current profile, and again the profile's jobs that ended as
-`profile-replaced` or by a fault of the service (`deliver-failed:*`). `--expired` also queues the jobs whose lease ran
+`profile-replaced` or by a fault of the service (`deliver-failed:*`), and the jobs a secret scan of another or an
+unknown ruleset rejected (`rejected_code` `secret-detected`, D411; the first claim after a start does this too). `--expired` also queues the jobs whose lease ran
 out after the last retry (`lease-expired`), e.g. after a subscription runner was at its limit; attempts, invalid
 attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. The body is `{expired?: boolean}`; the answer is `{scope, created}`, where `created`
 counts new and requeued jobs ([memory/extraction.md](memory/extraction.md), "Known limits").
