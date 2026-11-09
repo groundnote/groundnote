@@ -128,9 +128,10 @@ describe("the frame of prompt p3 (D412)", () => {
     expect(user).toContain(untrusted("Vorschau[U+034F×12][U+00AD×5] Rechnung[U+200B][U+200B] bis Freitag."));
   });
 
-  it("asks to answer again what PREVIOUS ENTRIES still hold, so a rerun does not retire it", () => {
+  it("asks to answer again what PREVIOUS ENTRIES still hold in this window only, so a rerun does not retire it", () => {
     const { system } = renderPrompt(PACK, B);
-    expect(system).toMatch(/PREVIOUS ENTRIES: answer again every entry the new version still carries, with a quote from the new version/);
-    expect(system).toMatch(/leave out only what no longer holds/);
+    expect(system).toMatch(/PREVIOUS ENTRIES lists the earlier entries of the whole source, also of segments outside this window/);
+    expect(system).toMatch(/answer again only an entry a segment of THIS window still carries, with a quote from that segment/);
+    expect(system).toMatch(/leave out what no longer holds and what this window does not hold/);
   });
 });

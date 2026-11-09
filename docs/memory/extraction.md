@@ -61,8 +61,8 @@ extracts again takes over the old proposal's key already in its filing. A propos
 its `proposal_key` up, so the same quote said again in a later version is filed as a new open proposal rather than
 answering `duplicate` with one nobody can decide; an expired proposal is retired the same way. A job of a version a newer own one overtook ends
 `skipped(version-replaced)` at the claim or at delivery and files nothing. A heading-only version (D402) and a lane copy
-make no version outdated. The model sees the earlier entries of the source in `PREVIOUS ENTRIES`; an entry it does not
-repeat is retired.
+make no version outdated. The model sees the earlier entries of the source in `PREVIOUS ENTRIES`, in every window of the source, and
+repeats in each window only those a segment of that window still carries; an entry no window repeats is retired.
 
 ## Requeue after a ruleset change (D411)
 

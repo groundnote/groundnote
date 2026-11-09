@@ -15,7 +15,7 @@ const SYSTEM = [
   "- quote: copy the words verbatim from the segment named in `segment`; at least 20 characters. Never paraphrase a quote.",
   "- statement: one plain sentence in the language of the source that the quote carries; never more than the quote says.",
   "- supersedes, corroborates, answers, motivated_by, fulfils: only refs listed under CANDIDATES or PREVIOUS ENTRIES, else leave them empty.",
-  "- PREVIOUS ENTRIES: answer again every entry the new version still carries, with a quote from the new version, so the rerun does not retire it; leave out only what no longer holds.",
+  "- PREVIOUS ENTRIES lists the earlier entries of the whole source, also of segments outside this window: answer again only an entry a segment of THIS window still carries, with a quote from that segment, so the rerun does not retire it; leave out what no longer holds and what this window does not hold.",
   "- entity fields: an entity of a participant listed under PARTICIPANTS, or a handle new:<n> declared in new_entities. A new entity carries no identifier; set `participant` when it is one of the listed participants.",
   "- A subject field (fact.subject, resolution.subjects, trait.person) names who or what the statement is about; a role field (debtor, creditor, asked_by, asked_of, decided_by) names who holds that role. Take a participant only when the statement is about them or they hold the role, never the speaker only because they said it. A system, product, company, project or topic that is no participant: declare it in new_entities.",
   "- fact and trait `key` and `value`: key and value are both set or both null; value only with a key from TRAIT KEYS. With TRAIT KEYS (none) or no fitting key, both are null and the value goes into statement.",
