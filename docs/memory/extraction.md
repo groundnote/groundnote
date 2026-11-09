@@ -103,9 +103,10 @@ single claim of the subscription runner. This first step stores the state and ch
   becomes `live`. The new table `extraction_batch` is one submission of the scope (`submitting`, `in_progress`,
   `canceling`, `ended`, `collected`, `deleted`, `lost`): provider id, request count, reserved dollars and times, no
   text (D312); it is not exported.
-- `listener.stored` always writes `live`, so a fresh mail never waits for a batch, also during a backfill. Reviving
-  (A, B, A, `--faults`, `--expired`) and the secret requeue set `live` and clear `batch_id` for now; they write `batch`
-  once the switch per scope exists.
+- A freshly stored version goes on the `live` lane, so a fresh mail never waits for a batch, also during a backfill.
+  The jobs `backfill` creates (through `listener.stored`, the bulk of a backfill after a profile change), the revived
+  ones (A, B, A, `--faults`, `--expired`) and the secret requeue write `live` and clear `batch_id` for now; from the
+  third step on they follow the switch per scope, for which the path through `listener.stored` gets a lane parameter.
 - `claimDue` never takes a `batched` job, and with `skipBatchLane` (batch on for the scope) none of the `batch` lane.
   With batch off the single claim takes both lanes, so switching batch off strands no job and needs no rewrite. Until
   the switch exists nothing passes it and no job is on the `batch` lane.
