@@ -303,6 +303,25 @@ describe("files that exist (review 2c-2, R2)", () => {
   });
 });
 
+describe("answer and finish messages (review 2c-2, R6)", () => {
+  it("answer refuses a terminal on stdin, and finish says it sent nothing", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    const started = await start(f, "h-terminal");
+    const c = cli(f, await nonceOf(started));
+    const file = join(c.io.cwd, "h-terminal-enroll.json");
+    writeFileSync(file, started.statement);
+    const terminal: Cli = { ...c, io: { ...c.io, stdin: { ...c.io.stdin, isTTY: true } } };
+    await expect(run(terminal, "keyholder enroll", ["answer", file])).rejects.toThrow(/from a pipe/);
+    expect(existsSync(join(c.io.cwd, "h-terminal-enroll.nonce"))).toBe(false);
+    writeFileSync(`${file}.sig`, sshSign(auth, NS, Buffer.from(started.statement, "utf8")));
+    const wrong = join(c.io.cwd, "wrong.nonce");
+    writeFileSync(wrong, "0".repeat(64));
+    const refusal = run(c, "keyholder enroll", ["finish", file, "--nonce", wrong]);
+    await expect(refusal).rejects.toThrow(/nothing was sent; remove .*wrong\.nonce/);
+    await expect(refusal).rejects.not.toThrow(/written/);
+  });
+});
+
 describe("pruning (review 2c-2, R4)", () => {
   it("a start removes challenges a day past their expiry and keeps younger ones", async () => {
     const time = clock();

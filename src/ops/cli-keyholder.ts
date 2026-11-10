@@ -155,9 +155,9 @@ function challengeFacts(challenge: ChallengeFile): { holder: string; instance: s
  * Only a plaintext of the nonce's exact form whose SHA-256 the signed challenge names passes. A blob root swapped for a
  * sealed one decrypts to anything else, which is dropped here unseen: the error names neither length nor content.
  */
-function checkedNonce(plain: string, challenge: ChallengeFile): string {
+function checkedNonce(plain: string, challenge: ChallengeFile, refused: string): string {
   const fits = NONCE.test(plain) && createHash("sha256").update(plain, "utf8").digest("hex") === challenge.nonce_sha256;
-  if (!fits) throw new CommandError("sealed-enroll-blob-mismatch", "the decrypted blob is not the nonce of this challenge; nothing was written or sent");
+  if (!fits) throw new CommandError("sealed-enroll-blob-mismatch", `the decrypted blob is not the nonce of this challenge; ${refused}`);
   return plain;
 }
 
@@ -165,9 +165,11 @@ function checkedNonce(plain: string, challenge: ChallengeFile): string {
 async function answerChallenge(args: string[], io: CommandIo): Promise<number> {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, out: { type: "string" } } });
   if (positionals.length !== 1) throw new CommandUsageError("keyholder enroll answer needs the challenge file");
+  // A blob typed or pasted at a terminal would sit in its scrollback; answer takes it only from a pipe.
+  if (io.stdin.isTTY) throw new CommandUsageError("keyholder enroll answer reads the decrypted blob from a pipe: age -d -i <identity> <h-id>-enroll.age | groundnote keyholder enroll answer <challenge.json>");
   const file = resolve(io.cwd, positionals[0] ?? "");
   const challenge = challengeOf(file);
-  const nonce = checkedNonce(await io.stdin.readAll(), challenge);
+  const nonce = checkedNonce(await io.stdin.readAll(), challenge, "nothing was written");
   const facts = challengeFacts(challenge);
   io.stderr(`challenge ${challenge.challenge} of instance ${facts.instance} for ${facts.kind} holder ${facts.holder}\n`);
   io.stderr(`  recipient ${facts.recipient_fingerprint}\n  auth key  ${facts.auth_key_fingerprint}\n`);
@@ -192,7 +194,7 @@ async function finish(args: string[], io: CommandIo, ops: () => OpsCall): Promis
   const file = resolve(io.cwd, positionals[0] ?? "");
   const challenge = challengeOf(file);
   const signature = readText(resolve(io.cwd, values.signature ?? `${file}.sig`), "signature");
-  const nonce = checkedNonce(readText(resolve(io.cwd, values.nonce), "nonce"), challenge);
+  const nonce = checkedNonce(readText(resolve(io.cwd, values.nonce), "nonce"), challenge, `nothing was sent; remove ${values.nonce} and answer again from the blob`);
   const answer = answerOf(Holder, await callOps(ops, "keyholderEnrollFinish", { body: { challenge: challenge.challenge, signature, nonce } }), "enroll finish");
   emit(io, values.json, answer, () => {
     io.stderr(`enrolled ${answer.kind} holder ${answer.id}: recipient ${answer.recipient_fingerprint}, auth key ${answer.auth_key_fingerprint}\n`);
