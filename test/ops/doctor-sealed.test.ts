@@ -136,6 +136,11 @@ describe("doctor sealed-recipients", () => {
     expect(config).toMatchObject({ status: "fail", message: "acme: the service answers for instance inst-a, groundnote.json names inst-b" });
   });
 
+  it("fails when the service runs the scope with another tier than groundnote.json says", async () => {
+    const finding = await checkSealedRecipients(facts(answerOf(await confirmed(), "standard")));
+    expect(finding).toMatchObject({ status: "fail", message: "acme: the service runs tier standard, groundnote.json says strict", remedy: "restart the service with this groundnote.json" });
+  });
+
   it("fails when the service lists an epoch under another tier or number than its signed statement", async () => {
     for (const change of [{ tier: "standard" as const }, { epoch: 2 }]) {
       const answer = answerOf(await confirmed());

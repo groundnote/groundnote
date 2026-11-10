@@ -192,6 +192,9 @@ async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed
       },
     ];
   }
+  if (answer.tier !== tier) {
+    return [{ status: "fail", message: `${scope}: the service runs tier ${answer.tier}, groundnote.json says ${tier}`, remedy: "restart the service with this groundnote.json" }];
+  }
   const strict = chainOf(answer, "strict");
   const standard = chainOf(answer, "standard");
   const broken = [strict, standard].flatMap((c) => (c.ok ? [] : [c.problem]));
