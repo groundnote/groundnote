@@ -5,11 +5,13 @@ import { z } from "zod";
 import { ScopeName } from "../config/file.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
+import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "./cli-sealed-pin.js";
 import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
 
 /**
  * `groundnote sealed chain draft|submit|show|export` (architecture.md §16.5, D421) over the ops socket. The service drafts
- * and stores; the person signs the drafted file with `ssh-keygen -Y sign` in between, on their own machine.
+ * and stores; the person signs the drafted file with `ssh-keygen -Y sign` in between, on their own machine. `pin` and
+ * `verify` run locally on the operator's machine without the socket (`cli-sealed-pin.ts`, D424).
  */
 
 const Signer = z.object({ role: z.enum(["online", "recovery"]), ssh_fingerprint: z.string(), key: z.string() }).strict();
@@ -33,9 +35,6 @@ const Epoch = z
 const ChainAnswer = z.object({ instance: z.string(), scope: z.string(), tier: z.enum(["standard", "strict"]), epochs: z.array(Epoch) }).strict();
 const DraftAnswer = z.object({ scope: z.string(), tier: z.enum(["standard", "strict"]), epoch: z.number().int(), statement: z.string(), namespace: z.literal("groundnote-sealed-set") }).strict();
 const SubmitAnswer = z.object({ scope: z.string(), tier: z.enum(["standard", "strict"]), epoch: z.number().int(), signer_fingerprint: z.string(), signer_role: z.enum(["online", "recovery"]) }).strict();
-
-/** The file `export` writes and the CLI and holders pin from (PR 2c): every epoch as signed, nothing the host derived. */
-export const CHAIN_EXPORT_FORMAT = "groundnote-sealed-chain/1";
 
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -145,10 +144,10 @@ async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<
 }
 
 async function exportChain(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
-  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, out: { type: "string" } } });
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, out: { type: "string" }, stdout: { type: "boolean" } } });
   const scope = scopeOf(positionals, 1, "sealed chain export needs exactly one scope");
+  if (values.stdout === true && (values.out !== undefined || values.json === true)) throw new CommandUsageError("--stdout takes neither --out nor --json");
   const answer = answerOf(ChainAnswer, await callOps(ops, "sealedChain", { params: { scope } }), "chain");
-  const out = resolve(io.cwd, values.out ?? `${scope}-sealed-chain.json`);
   const epochs = answer.epochs.map((e) => ({
     tier: e.tier,
     epoch: e.epoch,
@@ -156,20 +155,35 @@ async function exportChain(args: string[], io: CommandIo, ops: () => OpsCall): P
     signature: e.signature,
     confirmations: e.confirmations.map((confirm) => ({ statement: confirm.statement, signature: confirm.signature })),
   }));
-  writeNew(out, `${JSON.stringify({ format: CHAIN_EXPORT_FORMAT, instance: answer.instance, scope, epochs }, null, 2)}\n`);
+  const content = `${JSON.stringify({ format: CHAIN_EXPORT_FORMAT, instance: answer.instance, scope, epochs }, null, 2)}\n`;
+  // `sealed chain pin --remote` reads the export from stdout over ssh, so nothing else goes there.
+  if (values.stdout === true) {
+    io.stdout(content);
+    return EXIT.ok;
+  }
+  const out = resolve(io.cwd, values.out ?? `${scope}-sealed-chain.json`);
+  writeNew(out, content);
   emit(io, values.json, { scope, file: out, epochs: epochs.length }, () => {
     io.stderr(`exported ${String(epochs.length)} epochs of ${scope} to ${out}\n`);
   });
   return EXIT.ok;
 }
 
-const SUBCOMMANDS: Readonly<Record<string, (args: string[], io: CommandIo, ops: () => OpsCall) => Promise<number>>> = { draft, submit, show, export: exportChain };
+const local = chainPinCommands();
+const SUBCOMMANDS: Readonly<Record<string, (args: string[], io: CommandIo, ops: () => OpsCall) => Promise<number>>> = {
+  draft,
+  submit,
+  show,
+  export: exportChain,
+  pin: (args, io) => local.pin(args, io),
+  verify: (args, io) => local.verify(args, io),
+};
 
 export const SEALED_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "sealed chain": (args, io, ops) => {
     const [name = "", ...rest] = args;
     const run = Object.hasOwn(SUBCOMMANDS, name) ? SUBCOMMANDS[name] : undefined;
-    if (run === undefined) throw new CommandUsageError("sealed chain needs draft, submit, show or export");
+    if (run === undefined) throw new CommandUsageError("sealed chain needs draft, submit, show, export, pin or verify");
     return run(rest, io, ops);
   },
 };

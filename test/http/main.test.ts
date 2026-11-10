@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -147,6 +147,7 @@ describe("groundnote serve", () => {
     const missing = join(dir, "no-ssh-keygen");
     await expect(startService({ ...env, GROUNDNOTE_PORT: String(await freePort()) }, missing)).rejects.toMatchObject({ reason: "sealed-ssh-keygen-missing" });
     expect(readdirSync(join(dir, "data"))).not.toContain("ops.sock");
+    expect(existsSync(join(dir, "data", "ops.sqlite"))).toBe(false);
 
     const service = await startService({ ...env, GROUNDNOTE_PORT: String(await freePort()) }, KEYGEN);
     running.push(service);

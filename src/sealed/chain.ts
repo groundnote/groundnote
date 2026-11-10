@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { HolderId, RecipientSet, SealedNamespace, SealedSigner, SealedStatementOf, SignerRole, SshFingerprint, SshPublicKey, StandardRecipientSet, StrictRecipientSet } from "./statements.js";
+import type { HolderId, Recipient, RecipientSet, SealedNamespace, SealedSigner, SealedStatementOf, SignerRole, SshFingerprint, SshPublicKey, StandardRecipientSet, StrictRecipientSet } from "./statements.js";
 import { SEALED_STATEMENTS, sshKeyBlob } from "./statements.js";
 import type { SshSignatureCode } from "./ssh-signature.js";
 import { verifySshSignature } from "./ssh-signature.js";
@@ -302,7 +302,7 @@ export async function verifyPinConfirm(ctx: SealedContext, epoch: VerifiedEpoch,
 
 export type PinDecision =
   | { action: "pin"; ground: "first-use-confirmed" | "recovery-signer" | "holder-confirmed" | "person-confirmed-here" }
-  | { action: "ask-person"; ground: "first-use" | "interactive-window"; signers: SignerView }
+  | { action: "ask-person"; ground: "first-use" | "interactive-window" }
   | { action: "wait-for-confirm" }
   | { action: "refuse"; code: "sealed-interactive-removal-needs-recovery" | "sealed-signer-change-needs-recovery" };
 
@@ -312,10 +312,23 @@ export interface SignerView {
   after: SealedSigner[];
 }
 
-/** Strict: the previous epoch's signers (none at epoch 1) and the new ones; standard: the strict signers it was checked against. */
-export function signerView(epoch: VerifiedEpoch): SignerView {
-  if (epoch.set.tier === "standard") return { before: epoch.checkedAgainst, after: epoch.checkedAgainst };
-  return { before: epoch.previous?.tier === "strict" ? epoch.previous.signers : [], after: epoch.set.signers };
+/**
+ * Strict: the previous epoch's signers (none at epoch 1) and the new ones. Standard: before, the signers of the strict
+ * epoch its predecessor was checked against (none without a predecessor), after, the strict signers it is checked
+ * against; `strictAt` gives a pinned strict epoch by number, since `PinnedChains` holds only the current one.
+ */
+export function signerView(epoch: VerifiedEpoch, strictAt: (epoch: number) => StrictRecipientSet | undefined): SignerView {
+  const previous = epoch.previous;
+  if (epoch.set.tier === "strict") return { before: previous?.tier === "strict" ? previous.signers : [], after: epoch.set.signers };
+  if (previous?.tier !== "standard") return { before: [], after: epoch.checkedAgainst };
+  const before = strictAt(previous.strict_epoch);
+  if (before === undefined) throw new Error("sealed: the strict epoch of a pinned standard epoch is not pinned");
+  return { before: before.signers, after: epoch.checkedAgainst };
+}
+
+/** Whom the CLI and a holder encrypt to: the recipients of the pinned epoch only, so a holder no signed epoch lists gets nothing (16.5). */
+export function encryptionRecipients(pinned: PinnedEpoch): Recipient[] {
+  return pinned.set.recipients;
 }
 
 function signerId(signer: SealedSigner): string {
@@ -361,7 +374,7 @@ export function pinDecision(
   evidence: { personConfirmed: boolean; confirm?: VerifiedPinConfirm },
 ): PinDecision {
   if (epoch.bootstrap) {
-    return evidence.personConfirmed ? { action: "pin", ground: "first-use-confirmed" } : { action: "ask-person", ground: "first-use", signers: signerView(epoch) };
+    return evidence.personConfirmed ? { action: "pin", ground: "first-use-confirmed" } : { action: "ask-person", ground: "first-use" };
   }
   if (epoch.signer.role === "recovery") return { action: "pin", ground: "recovery-signer" };
   if (epoch.previous !== null && removesInteractive(epoch.previous, epoch.set)) {
@@ -377,7 +390,7 @@ export function pinDecision(
   }
   const interactiveHere = epoch.confirmers.recipients.some((recipient) => recipient.kind === "interactive" && recipient.holder === holder);
   if (!interactiveHere) return { action: "wait-for-confirm" };
-  return evidence.personConfirmed ? { action: "pin", ground: "person-confirmed-here" } : { action: "ask-person", ground: "interactive-window", signers: signerView(epoch) };
+  return evidence.personConfirmed ? { action: "pin", ground: "person-confirmed-here" } : { action: "ask-person", ground: "interactive-window" };
 }
 
 export type Tier = RecipientSet["tier"];

@@ -461,8 +461,9 @@ function confirmationsOf(db: Db, entry: Entry): ConfirmOut[] {
 
 /**
  * Every stored epoch, strict first, with old and new signers (role and `SshFingerprint`) and old and new recipients
- * (holder, kind, fingerprint) against the epoch it builds on (for a rebase its `base`); for a standard epoch the signers
- * are the strict ones it was checked against, before and after. Voided epochs stay listed with `voided_by`.
+ * (holder, kind, fingerprint) against the epoch it builds on (for a rebase its `base`); for a standard epoch the old
+ * signers are those of the strict epoch its predecessor was checked against (none without one), the new ones those it
+ * was checked against (`signerView`). Voided epochs stay listed with `voided_by`.
  */
 export function listEpochs(db: Db): EpochOut[] {
   const chains = readChains(db);
@@ -470,7 +471,8 @@ export function listEpochs(db: Db): EpochOut[] {
     const { row, set } = entry;
     const previous = chains[set.tier][baseOf(set) - 1]?.set;
     const against = checkedAgainst(entry, chains);
-    const before = set.tier === "strict" ? (previous?.tier === "strict" ? previous.signers : []) : against;
+    const previousStrict = previous?.tier === "standard" ? chains.strict[previous.strict_epoch - 1]?.set : previous;
+    const before = previousStrict?.tier === "strict" ? previousStrict.signers : [];
     const after = set.tier === "strict" ? set.signers : against;
     return {
       tier: row.tier,
