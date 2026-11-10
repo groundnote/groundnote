@@ -1,0 +1,179 @@
+import type { SealedConfig } from "../../config/sealed.js";
+import { baseOf, effectiveChain, epochSha256, parseSignedStatement, verifyNextEpoch, type ChainEntry, type PinnedChains, type PinnedEpoch, type SealedContext, type Tier } from "../../sealed/chain.js";
+import { resolveSshKeygen } from "../../sealed/ssh-signature.js";
+import type { RecipientSet, StrictRecipientSet } from "../../sealed/statements.js";
+import type { ChainAnswer } from "../cli-sealed.js";
+import type { Finding } from "../schemas.js";
+import { fail, NO_HOST, ok, skip, warn, worst } from "./checks.js";
+
+/**
+ * `sealed-recipients` (architecture.md §16.3, §16.5, D426): the `sealed` block of `groundnote.json` against the signed
+ * chains the service stores. Every chain is checked again from epoch 1 with the pure functions of `chain.ts` and the
+ * host's `ssh-keygen`. This guards against a wrong config or a damaged store, not against whoever controls the host: a
+ * root host can forge this check, only the pins on the holders and on the operator's machine protect (D424).
+ */
+
+const ID = "sealed-recipients";
+
+/** One scope of `sealed.scopes` and what `GET /ops/sealed/:scope/chain` answered; null when it gave no chain. */
+export interface SealedScopeChain {
+  scope: string;
+  tier: Tier;
+  chain: ChainAnswer | null;
+}
+
+export interface SealedRecipientsFacts {
+  host: boolean;
+  /** The parsed config; undefined when groundnote.json is unreadable. */
+  config: { sealed?: SealedConfig | undefined } | undefined;
+  /** The `ssh-keygen` to check with; `gather` passes `IMAGE_SSH_KEYGEN`, the only path the service uses (D420, D421). */
+  keygen: string;
+  /** Null when the service did not answer `GET /ops/status`. */
+  chains: SealedScopeChain[] | null;
+}
+
+interface Line {
+  status: "warn" | "fail";
+  message: string;
+  remedy: string;
+}
+
+type Verified = ChainEntry<PinnedEpoch> & { statement: string; signature: string };
+
+function keygenUsable(path: string): boolean {
+  try {
+    resolveSshKeygen(path);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("sealed-ssh-keygen-missing")) return false;
+    throw error;
+  }
+}
+
+/** One chain as stored, parsed and with what voids it (D423); a text naming the problem when it is not consistent. */
+function chainOf(answer: ChainAnswer, tier: Tier): { ok: true; epochs: Verified[] } | { ok: false; problem: string } {
+  const rows = answer.epochs.filter((e) => e.tier === tier).sort((a, b) => a.epoch - b.epoch);
+  const parsed: (PinnedEpoch & { statement: string; signature: string })[] = [];
+  for (const row of rows) {
+    const set = parseSignedStatement("groundnote-sealed-set", Buffer.from(row.statement, "utf8"));
+    if (!set.ok) return { ok: false, problem: `${tier} epoch ${String(row.epoch)} does not parse (${set.code})` };
+    parsed.push({ set: set.statement, sha256: epochSha256(row.statement), statement: row.statement, signature: row.signature });
+  }
+  const chain = effectiveChain(parsed);
+  if (!chain.ok) return { ok: false, problem: `the ${tier} chain is not consistent (${chain.code})` };
+  return { ok: true, epochs: chain.epochs };
+}
+
+function pinnedOf(entry: Verified | undefined): PinnedEpoch | undefined {
+  return entry === undefined ? undefined : { set: entry.set, sha256: entry.sha256 };
+}
+
+/** What an epoch was checked against at its insert: its own chain at its base, for standard the strict epoch it names. */
+function pinnedFor(set: RecipientSet, strict: readonly Verified[], standard: readonly Verified[]): PinnedChains {
+  const own = pinnedOf((set.tier === "strict" ? strict : standard)[baseOf(set) - 1]);
+  const named = set.tier === "standard" ? pinnedOf(strict[set.strict_epoch - 1]) : undefined;
+  const pinned: PinnedChains = {};
+  for (const epoch of [own, named]) {
+    if (epoch === undefined) continue;
+    if (epoch.set.tier === "strict") pinned.strict = { set: epoch.set, sha256: epoch.sha256 };
+    else pinned.standard = { set: epoch.set, sha256: epoch.sha256 };
+  }
+  return pinned;
+}
+
+/** Every epoch that counts, strict first, against what it builds on; a voided epoch is skipped, nothing builds on it. */
+async function recheck(ctx: SealedContext, strict: readonly Verified[], standard: readonly Verified[]): Promise<string | null> {
+  for (const entry of [...strict, ...standard]) {
+    if (entry.voidedBy !== null) continue;
+    const verified = await verifyNextEpoch(ctx, pinnedFor(entry.set, strict, standard), { bytes: Buffer.from(entry.statement, "utf8"), signature: entry.signature });
+    if (!verified.ok) return `${entry.set.tier} epoch ${String(entry.set.epoch)} fails the check from epoch 1 (${verified.code})`;
+  }
+  return null;
+}
+
+function floorLines(scope: string, sealed: SealedConfig, head: StrictRecipientSet): Line[] {
+  const configured = Object.entries(sealed.kinds).filter(([, kind]) => kind.min_tier === "strict").map(([name]) => name);
+  const signed = Object.keys(head.kind_floors);
+  const missing = configured.filter((kind) => !signed.includes(kind));
+  const extra = signed.filter((kind) => !configured.includes(kind));
+  if (missing.length === 0 && extra.length === 0) return [];
+  const parts = [...(missing.length === 0 ? [] : [`min_tier strict without a floor: ${missing.join(", ")}`]), ...(extra.length === 0 ? [] : [`floor without min_tier strict: ${extra.join(", ")}`])];
+  return [
+    {
+      status: "fail",
+      message: `${scope}: kind_floors of strict epoch ${String(head.epoch)} differ from sealed.kinds (${parts.join("; ")})`,
+      remedy: `draft, sign and submit a new strict epoch of ${scope} (\`groundnote sealed chain draft ${scope} --tier strict\` takes kind_floors from min_tier), or set min_tier back to what the chain signs`,
+    },
+  ];
+}
+
+function tierLines(scope: string, tier: Tier, hasStandard: boolean): Line[] {
+  if (tier === "strict" && hasStandard) {
+    return [{ status: "fail", message: `${scope}: tier strict, but a standard chain is stored`, remedy: `set sealed.scopes.${scope}.tier to standard; a stored chain is never removed` }];
+  }
+  if (tier === "standard" && !hasStandard) {
+    return [
+      {
+        status: "fail",
+        message: `${scope}: tier standard, but no standard chain is stored`,
+        remedy: `draft, sign and submit standard epoch 1 of ${scope} with an always-on holder (\`groundnote sealed chain draft ${scope} --tier standard\`), or set the tier to strict`,
+      },
+    ];
+  }
+  return [];
+}
+
+function headLines(scope: string, answer: ChainAnswer, tiers: readonly Tier[]): Line[] {
+  return tiers
+    .filter((tier) => answer.sealing_head[tier] === null)
+    .map((tier) => ({
+      status: "warn" as const,
+      message: `${scope}: no ${tier} epoch has pin evidence, so nothing can be sealed to the ${tier} chain`,
+      remedy: `let the interactive holder compare the fingerprints of the newest ${tier} epoch of ${scope} and confirm it in its window (SealedPinConfirm); \`groundnote sealed chain show ${scope}\` names who confirmed`,
+    }));
+}
+
+async function scopeLines(facts: SealedRecipientsFacts, sealed: SealedConfig, item: SealedScopeChain, keygenOk: boolean): Promise<Line[]> {
+  const { scope, tier, chain: answer } = item;
+  if (answer === null) {
+    return [{ status: "fail", message: `${scope}: the service gave no chain`, remedy: `create the scope with \`groundnote scope create ${scope}\` and check \`groundnote sealed chain show ${scope}\`` }];
+  }
+  const strict = chainOf(answer, "strict");
+  const standard = chainOf(answer, "standard");
+  const broken = [strict, standard].flatMap((c) => (c.ok ? [] : [c.problem]));
+  const rebase = `compare the chain with \`groundnote sealed chain verify\` on the operator's machine; a wrong epoch is left behind by a rebase (\`groundnote sealed chain draft ${scope} --tier <tier> --rebase <base>\`)`;
+  if (!strict.ok || !standard.ok) return broken.map((problem) => ({ status: "fail", message: `${scope}: ${problem}`, remedy: rebase }));
+  const strictHead = strict.epochs.findLast((e) => e.voidedBy === null)?.set;
+  const hasStandard = standard.epochs.some((e) => e.voidedBy === null);
+  if (strictHead?.tier !== "strict") {
+    return [{ status: "fail", message: `${scope}: sealed, but no strict chain is stored`, remedy: `draft, sign and submit strict epoch 1 of ${scope} (\`groundnote sealed chain draft ${scope} --tier strict\`, then \`sealed chain submit\`)` }];
+  }
+  const lines = [...tierLines(scope, tier, hasStandard), ...floorLines(scope, sealed, strictHead)];
+  if (keygenOk) {
+    const problem = await recheck({ keygen: facts.keygen, instance: answer.instance, scope }, strict.epochs, standard.epochs);
+    if (problem !== null) lines.push({ status: "fail", message: `${scope}: ${problem}`, remedy: rebase });
+  }
+  return [...lines, ...headLines(scope, answer, hasStandard ? ["strict", "standard"] : ["strict"])];
+}
+
+/** One finding over every scope of `sealed.scopes`: the worst line decides, every red line names its own fix. */
+export async function checkSealedRecipients(facts: SealedRecipientsFacts): Promise<Finding> {
+  if (!facts.host) return skip(ID, NO_HOST);
+  if (facts.config === undefined) return skip(ID, "groundnote.json unreadable (see config-file)");
+  const sealed = facts.config.sealed;
+  if (sealed === undefined) return skip(ID, "no sealed block in groundnote.json");
+  const keygenOk = keygenUsable(facts.keygen);
+  const lines: Line[] = keygenOk
+    ? []
+    : [{ status: "fail", message: `no executable ssh-keygen at ${facts.keygen}; no chain can be checked`, remedy: `install OpenSSH so that ${facts.keygen} is an executable file; the service does not start with the sealed block without it` }];
+  if (facts.chains === null) {
+    if (lines.length > 0) return fail(ID, lines.map((l) => l.message).join("; "), lines.map((l) => l.remedy).join("; "));
+    return skip(ID, "the service did not answer (see ops-socket)");
+  }
+  for (const item of facts.chains) lines.push(...(await scopeLines(facts, sealed, item, keygenOk)));
+  const status = worst(lines.map((l) => l.status));
+  if (status === "skip") return ok(ID, `${String(facts.chains.length)} sealed scopes match their signed chains`);
+  const message = lines.map((l) => l.message).join("; ");
+  const remedy = lines.map((l) => l.remedy).join("; ");
+  return status === "fail" ? fail(ID, message, remedy) : warn(ID, message, remedy);
+}

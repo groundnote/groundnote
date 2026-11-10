@@ -61,6 +61,9 @@ import {
 } from "./checks-redaction.js";
 import { MODELS } from "../../search/semantic/models.js";
 import { checkStageBModel, checkStageCBudget, type SemanticStage } from "./stage-checks.js";
+import { IMAGE_SSH_KEYGEN } from "../../sealed/ssh-signature.js";
+import { ChainAnswer } from "../cli-sealed.js";
+import { checkSealedRecipients, type SealedScopeChain } from "./sealed-checks.js";
 import type { DoctorSystem } from "./system.js";
 
 /**
@@ -78,6 +81,8 @@ export interface DoctorRemote {
   evalStatus(): Promise<unknown>;
   /** `GET /ops/notion/verification` over the ops socket; the token stays in the answer, never in a finding. */
   notionVerification(): Promise<unknown>;
+  /** `GET /ops/sealed/:scope/chain` over the ops socket, per scope of `sealed.scopes`. */
+  sealedChain(scope: string): Promise<unknown>;
   /** `GET /health` at the credential's url. */
   health(credential: Credential): Promise<unknown>;
   /** `GET /v1/status` with the api credential. */
@@ -391,6 +396,12 @@ async function redactionFindings(io: GatherIo, host: boolean, dataDir: string, c
   ];
 }
 
+/** `sealed-recipients`: the chain of every scope of `sealed.scopes`, asked only after `opsStatus` answered. */
+async function sealedChains(io: GatherIo, config: Config | undefined, status: OpsStatus | undefined): Promise<SealedScopeChain[] | null> {
+  if (status === undefined || config?.sealed === undefined) return null;
+  return Promise.all(Object.entries(config.sealed.scopes).map(async ([scope, { tier }]) => ({ scope, tier, chain: await askParsed(() => io.remote.sealedChain(scope), ChainAnswer) })));
+}
+
 /** Gathers the facts and runs every check of cli.md §6, in table order. */
 export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
   const sys = io.system;
@@ -465,5 +476,6 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
     host ? checkInternalParticipants(config) : skip("approval-participants", NO_HOST),
     host ? checkProposalExpiry(ops.status) : skip("approval-expiry", NO_HOST),
     ...checkMemory(await memoryFacts(io, ops.status, feederStatus)),
+    await checkSealedRecipients({ host, config, keygen: IMAGE_SSH_KEYGEN, chains: await sealedChains(io, config, ops.status) }),
   ];
 }

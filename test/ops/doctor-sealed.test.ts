@@ -1,0 +1,137 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import type { SealedConfig } from "../../src/config/sealed.js";
+import type { Db } from "../../src/db/connection.js";
+import { checkSealedRecipients, type SealedRecipientsFacts } from "../../src/ops/doctor/sealed-checks.js";
+import { ChainAnswer } from "../../src/ops/cli-sealed.js";
+import { canonicalJson, epochSha256, type SealedContext, type Tier } from "../../src/sealed/chain.js";
+import { listEpochs, sealingHead, submitEpoch, submitPinConfirm } from "../../src/sealed/chain-store.js";
+import type { Recipient, StrictRecipientSet } from "../../src/sealed/statements.js";
+import { KEYGEN, recipientEntry, signStatement, sshKey, tagRecipient, x25519Recipient, type SshTestKey } from "../helpers/sealed-keys.js";
+import { emptyScope } from "../support/redaction.js";
+
+// doctor `sealed-recipients` (D426) over chains stored by the real chain store. Keys are made by ssh-keygen in a tmpdir;
+// every value is invented.
+
+const SET = "groundnote-sealed-set";
+const ctx: SealedContext = { keygen: KEYGEN, instance: "inst-a", scope: "acme" };
+const AT = "2026-11-10T10:00:00Z";
+const NOW = new Date("2026-11-10T10:01:00Z");
+const SEALED: SealedConfig = { scopes: { acme: { tier: "strict", detection: "off" } }, kinds: { "tax-id": { form: "value", min_tier: "strict" }, "date-of-birth": { form: "value" } } };
+
+let online: SshTestKey;
+let recovery: SshTestKey;
+let holderKey: SshTestKey;
+let interactive: Recipient;
+let recoveryHolder: Recipient;
+
+beforeAll(async () => {
+  online = sshKey("ecdsa");
+  recovery = sshKey("ed25519");
+  holderKey = sshKey("ecdsa");
+  interactive = recipientEntry("interactive", tagRecipient(), holderKey.publicKey);
+  recoveryHolder = recipientEntry("recovery", await x25519Recipient());
+});
+
+function strictSet(epoch: number, change: Partial<StrictRecipientSet> = {}): StrictRecipientSet {
+  return {
+    v: 1, instance: "inst-a", scope: "acme", tier: "strict", epoch, created_at: AT,
+    recipients: [interactive, recoveryHolder],
+    signers: [{ key: online.publicKey, role: "online" }, { key: recovery.publicKey, role: "recovery" }],
+    kind_floors: { "tax-id": "strict" },
+    ...change,
+  };
+}
+
+async function submit(db: Db, set: StrictRecipientSet): Promise<void> {
+  expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(online, SET, set), now: NOW })).toMatchObject({ ok: true });
+}
+
+/** Strict epoch 1, confirmed by its own interactive holder after the first-use comparison: it has pin evidence. */
+async function confirmed(): Promise<Db> {
+  const db = emptyScope();
+  await submit(db, strictSet(1));
+  const confirm = { v: 1, instance: "inst-a", scope: "acme", tier: "strict", epoch: 1, set_sha256: epochSha256(canonicalJson(strictSet(1))), holder: interactive.holder, at: AT };
+  expect(await submitPinConfirm({ db, ctx, tier: "strict", epoch: 1, signed: signStatement(holderKey, "groundnote-sealed-pin", confirm), now: NOW })).toMatchObject({ ok: true });
+  return db;
+}
+
+/** What `GET /ops/sealed/acme/chain` answers for `db`. */
+function answerOf(db: Db, tier: Tier = "strict"): ChainAnswer {
+  const head = sealingHead(db);
+  return ChainAnswer.parse({ instance: "inst-a", scope: "acme", tier, epochs: listEpochs(db), sealing_head: { strict: head.strict?.set.epoch ?? null, standard: head.standard?.set.epoch ?? null } });
+}
+
+function facts(chain: ChainAnswer | null, sealed: SealedConfig = SEALED, change: Partial<SealedRecipientsFacts> = {}): SealedRecipientsFacts {
+  return { host: true, config: { sealed }, keygen: KEYGEN, chains: [{ scope: "acme", tier: sealed.scopes.acme?.tier ?? "strict", chain }], ...change };
+}
+
+describe("doctor sealed-recipients", () => {
+  it("skips without the sealed block, away from the host and while the service does not answer", async () => {
+    expect(await checkSealedRecipients({ host: true, config: {}, keygen: KEYGEN, chains: null })).toMatchObject({ status: "skip", message: "no sealed block in groundnote.json" });
+    expect(await checkSealedRecipients({ ...facts(null), host: false })).toMatchObject({ status: "skip" });
+    expect(await checkSealedRecipients({ ...facts(null), chains: null })).toMatchObject({ status: "skip", message: "the service did not answer (see ops-socket)" });
+  });
+
+  it("is ok for a clean chain whose epoch has pin evidence", async () => {
+    expect(await checkSealedRecipients(facts(answerOf(await confirmed())))).toMatchObject({ status: "ok", remedy: null });
+  });
+
+  it("warns for a chain without a sealing head, naming the confirmation as the fix", async () => {
+    const db = emptyScope();
+    await submit(db, strictSet(1));
+    const finding = await checkSealedRecipients(facts(answerOf(db)));
+    expect(finding).toMatchObject({ status: "warn", message: "acme: no strict epoch has pin evidence, so nothing can be sealed to the strict chain" });
+    expect(finding.remedy).toContain("SealedPinConfirm");
+  });
+
+  it("fails when min_tier and the signed kind_floors differ", async () => {
+    const sealed: SealedConfig = { ...SEALED, kinds: { ...SEALED.kinds, "id-card-no": { form: "value", min_tier: "strict" } } };
+    const finding = await checkSealedRecipients(facts(answerOf(await confirmed()), sealed));
+    expect(finding).toMatchObject({ status: "fail", message: "acme: kind_floors of strict epoch 1 differ from sealed.kinds (min_tier strict without a floor: id-card-no)" });
+    expect(finding.remedy).toContain("groundnote sealed chain draft acme --tier strict");
+  });
+
+  it("fails when the scope's tier differs from the stored chains", async () => {
+    const sealed: SealedConfig = { ...SEALED, scopes: { acme: { tier: "standard", detection: "off" } } };
+    const finding = await checkSealedRecipients(facts(answerOf(await confirmed(), "standard"), sealed));
+    expect(finding).toMatchObject({ status: "fail", message: "acme: tier standard, but no standard chain is stored" });
+    expect(finding.remedy).toContain("--tier standard");
+  });
+
+  it("fails for a sealed scope without a strict chain and for one the service gave no chain for", async () => {
+    expect(await checkSealedRecipients(facts(answerOf(emptyScope())))).toMatchObject({ status: "fail", message: "acme: sealed, but no strict chain is stored" });
+    expect(await checkSealedRecipients(facts(null))).toMatchObject({ status: "fail", message: "acme: the service gave no chain" });
+  });
+
+  it("fails when an epoch does not pass the check from epoch 1", async () => {
+    const db = await confirmed();
+    await submit(db, strictSet(2, { created_at: "2026-11-10T10:00:30Z" }));
+    const answer = answerOf(db);
+    const [one, two] = answer.epochs;
+    if (one === undefined || two === undefined) throw new Error("two epochs expected");
+    two.signature = one.signature;
+    const finding = await checkSealedRecipients(facts(answer));
+    expect(finding.status).toBe("fail");
+    expect(finding.message).toMatch(/^acme: strict epoch 2 fails the check from epoch 1 \(sealed-/);
+    expect(finding.remedy).toContain("--rebase");
+  });
+
+  it("checks the effective chain: an epoch a rebase voided does not count", async () => {
+    const db = await confirmed();
+    const two = strictSet(2, { created_at: "2026-11-10T10:00:30Z" });
+    await submit(db, two);
+    const supersedes = { base: 1, base_sha256: epochSha256(canonicalJson(strictSet(1))), voided: [epochSha256(canonicalJson(two))] };
+    await submit(db, strictSet(3, { supersedes }));
+    const answer = answerOf(db);
+    expect(answer.epochs.map((e) => e.voided_by)).toEqual([null, 3, null]);
+    expect(await checkSealedRecipients(facts(answer))).toMatchObject({ status: "ok" });
+  });
+
+  it("fails without an executable ssh-keygen and names the path", async () => {
+    const missing = "/nonexistent/ssh-keygen";
+    const finding = await checkSealedRecipients(facts(answerOf(await confirmed()), SEALED, { keygen: missing }));
+    expect(finding).toMatchObject({ status: "fail", message: `no executable ssh-keygen at ${missing}; no chain can be checked` });
+    expect(finding.remedy).toContain("install OpenSSH");
+    expect(await checkSealedRecipients({ ...facts(null), keygen: missing, chains: null })).toMatchObject({ status: "fail" });
+  });
+});
