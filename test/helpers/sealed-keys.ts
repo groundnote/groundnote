@@ -94,9 +94,6 @@ export async function x25519Recipient(): Promise<string> {
   return (await generateKey()).recipient;
 }
 
-let holderSeq = 0;
-
-/** A holder id that no other call of this test file returns. */
 /** An invented ed25519 key line built from `seed`, for schema tests that sign nothing. */
 export function fakeEd25519(seed: number): SshPublicKey {
   const type = Buffer.from("ssh-ed25519", "latin1");
@@ -107,6 +104,9 @@ export function fakeEd25519(seed: number): SshPublicKey {
   return `ssh-ed25519 ${blob.toString("base64")}`;
 }
 
+let holderSeq = 0;
+
+/** A holder id that no other call of this test file returns. */
 export function holderId(): string {
   holderSeq += 1;
   return `h-${holderSeq.toString(36).padStart(8, "0")}`;

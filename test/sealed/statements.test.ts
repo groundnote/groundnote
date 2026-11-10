@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { AgeRecipient, RecipientSet, SealedConfirm, SealedPinConfirm, SshPublicKey } from "../../src/sealed/statements.js";
-import { fakeEd25519 } from "../helpers/sealed-keys.js";
+import { fakeEd25519, sshKey } from "../helpers/sealed-keys.js";
 import type { Recipient } from "../../src/sealed/statements.js";
 
 const KEY = fakeEd25519(1);
@@ -79,6 +79,18 @@ describe("sealed statements", () => {
     const i = entry("interactive", "h-aaaaaaaa", 1);
     const twice = set("strict", [i, entry("recovery", "h-bbbbbbbb", 2), { ...i, holder: "h-cccccccc" }]);
     expect(RecipientSet.safeParse(twice).error?.issues.map((issue) => issue.message)).toContain("sealed-chain-recipient-twice");
+  });
+
+  it("takes a key blob only with every field at its length and no byte after the last one", () => {
+    expect(SshPublicKey.safeParse(sshKey("ed25519").publicKey).success).toBe(true);
+    expect(SshPublicKey.safeParse(sshKey("ecdsa").publicKey).success).toBe(true);
+    const blob = Buffer.from(KEY.slice(KEY.indexOf(" ") + 1), "base64");
+    const line = (bytes: Buffer): string => `ssh-ed25519 ${bytes.toString("base64")}`;
+    expect(SshPublicKey.safeParse(line(Buffer.concat([blob, Buffer.from([0])]))).success).toBe(false);
+    expect(SshPublicKey.safeParse(line(blob.subarray(0, blob.length - 1))).success).toBe(false);
+    const shortField = Buffer.from(blob);
+    shortField.writeUInt32BE(31, blob.length - 36);
+    expect(SshPublicKey.safeParse(line(shortField.subarray(0, blob.length - 1))).success).toBe(false);
   });
 
   it("SealedConfirm carries a label exactly for an entity subject", () => {

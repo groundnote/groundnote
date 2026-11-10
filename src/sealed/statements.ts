@@ -23,18 +23,37 @@ export function sshKeyBlob(line: string): Buffer {
   return Buffer.from(line.slice(line.indexOf(" ") + 1), "base64");
 }
 
+/** The SSH wire fields of each key type: a string field is its text, a number is the exact length of an opaque field. */
+const KEY_FIELDS: Record<string, readonly (string | number)[]> = {
+  "ssh-ed25519": ["ssh-ed25519", 32],
+  "ecdsa-sha2-nistp256": ["ecdsa-sha2-nistp256", "nistp256", 65],
+};
+
+/** Every field at its exact length and no byte after the last one: a blob with trailing bytes is a second spelling. */
+function blobMatches(blob: Buffer, fields: readonly (string | number)[]): boolean {
+  let at = 0;
+  for (const field of fields) {
+    if (at + 4 > blob.length) return false;
+    const length = blob.readUInt32BE(at);
+    const value = blob.subarray(at + 4, at + 4 + length);
+    at += 4 + length;
+    if (at > blob.length) return false;
+    if (typeof field === "number" ? length !== field : value.toString("latin1") !== field) return false;
+  }
+  return at === blob.length;
+}
+
 /**
  * Only canonical base64 (re-encoding the blob gives the input back, so `K`, `K=` and `K==` are not three spellings of one
- * key) whose blob names the same key type as the line.
+ * key) whose blob is exactly one key of the type the line names.
  */
 function canonicalKeyLine(line: string): boolean {
   const match = SSH_KEY_LINE.exec(line);
   const [, type, base64] = match ?? [];
-  if (type === undefined || base64 === undefined) return false;
+  const fields = type === undefined ? undefined : KEY_FIELDS[type];
+  if (fields === undefined || base64 === undefined) return false;
   const blob = Buffer.from(base64, "base64");
-  if (blob.toString("base64") !== base64 || blob.length < 4) return false;
-  const length = blob.readUInt32BE(0);
-  return 4 + length <= blob.length && blob.subarray(4, 4 + length).toString("latin1") === type;
+  return blob.toString("base64") === base64 && blobMatches(blob, fields);
 }
 
 /** One OpenSSH public key line without a comment; only the two key types Secretive and `ssh-keygen -t ed25519` make. */
