@@ -1760,7 +1760,7 @@ chains (`kind_floors` of the newest strict epoch that counts), when a scope has 
 counts fails the check again from epoch 1 (`effectiveChain`, `verifyNextEpoch` with `/usr/bin/ssh-keygen` and `instance` of the config;
 an epoch that does not count, voided or standard with a voided `strict_epoch`, is skipped) or when `/usr/bin/ssh-keygen` is not executable, and warns for a chain without a sealing head
 (`sealing_head` of `GET /ops/sealed/:scope/chain`). It guards against a wrong config or a damaged store, not against a
-root host, which can forge it; the warning for a registered holder that no epoch names follows after PR 2c-2; `sealed-plausibility-config` (PR 10) fails for a document kind in an `autonomous` scope without
+root host, which can forge it; it also warns for a holder registered and not revoked in `key_holder` (`GET /ops/keyholders`) that the epoch at the sealing head of no chain of any scope names (a chain without a sealing head does not count here, it has its own warning), the first 20 by id and the rest counted (fix: name it in the next epoch, or `keyholder disable`); `sealed-plausibility-config` (PR 10) fails for a document kind in an `autonomous` scope without
 `dms`; `graph.profile_fields` (PR 13) refuses a key that names a sealed kind.
 
 ### 16.4 Storage and single writer (scope file, O2 decided)
@@ -2136,7 +2136,7 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   with holder null. The host is assumed to be under an active root that writes the export, so the CLI trusts only its
   pin and values from the operator's side. The instance is the operator's `--instance`, never the export's: an export
   naming another instance is the alarm `sealed-instance-mismatch`, and the first pin run over `--remote` binds that
-  target to the instance in `remotes.json` of the pin root (0600, written like a pin), so a known remote that is run
+  target to the instance in `remotes.json` of the pin root (0600, written like a pin, before its first epoch is pinned, so an alarm or a stop after pins leaves it bound), so a known remote that is run
   with another instance is the alarm `sealed-remote-instance-mismatch`; either pins nothing. A bootstrap (strict epoch
   1 or a strict rebase on base 0) is pinned after the CLI showed every signer with role and `SshFingerprint` and every
   recipient with holder, kind, fingerprint and signing key, and the kind floors, and every one of them matched a value
@@ -2428,7 +2428,7 @@ once (`sealed-holder-unknown` 404, `sealed-holder-revoked`); `GET /ops/keyholder
 status, times and the fingerprints of recipient (16.5) and `auth_key` (`SshFingerprint`), no key. Without the
 `sealed` block every route answers `409 sealed-off`. A registered holder receives nothing until a signed epoch names
 it (16.5); the chain does not read `key_holder`. Tested with X25519 only: an `age1tag1…` holder has no key in CI, so
-its round trip is a manual proof on the MacBook (open, 16.12). **Required for PR 4** (security review 2c-2, S3): the
+its round trip is a manual proof on the MacBook, passed on 2026-11-10 (16.12). **Required for PR 4** (security review 2c-2, S3): the
 channel signs under a namespace of its own, never `groundnote-sealed-enroll`, so an enrollment signature is never a
 channel message and the reverse; and the channel resolves a holder by the id the message names and checks the signature
 against that holder's `auth_key`, never by looking a holder up by the key a signature names.
@@ -2524,7 +2524,7 @@ is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spi
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
 ID, S3 key form, S5 one prompt per file (16.5). **Open spike points:** S2b from another macOS user, S3 reboot,
 S6 plaintext lifetime in Node, S7 document round trip and MCP blobs (cap in 16.10), S8 Secretive signing
-from the signed bytes (16.5), enrollment of an `age1tag1…` holder with `age-plugin-se` on the MacBook (16.9, D425). **Open contract points:** Q16 how a
+from the signed bytes (16.5). **Proven on the MacBook:** enrollment of an `age1tag1…` holder with `age-plugin-se` (16.9, D425), run by the operator on 2026-11-10 at 22:47 UTC with `enroll-macbook.sh` (hq): passed, 12 of 12 steps, 30 s, one Touch ID; Groundnote `main` at `c54e04b`, age 1.3.2, age-plugin-se 0.2.1, macOS 27.2. **Open contract points:** Q16 how a
 tombstone of an entity reaches the copies of its name in signed operations and confirmations (16.4; PR 8;
 proposed: a tombstone of target kind `entity` takes in the operations naming it, which then release
 nothing more).

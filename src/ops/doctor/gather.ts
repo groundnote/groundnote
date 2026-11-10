@@ -63,7 +63,8 @@ import { MODELS } from "../../search/semantic/models.js";
 import { checkStageBModel, checkStageCBudget, type SemanticStage } from "./stage-checks.js";
 import { IMAGE_SSH_KEYGEN } from "../../sealed/ssh-signature.js";
 import { ChainAnswer } from "../cli-sealed.js";
-import { checkSealedRecipients, UNKNOWN_SHAPE, type ChainFetch, type SealedScopeChain } from "./sealed-checks.js";
+import { KeyholderList } from "../cli-keyholder.js";
+import { checkSealedRecipients, HOLDERS_UNKNOWN_SHAPE, UNKNOWN_SHAPE, type ChainFetch, type HoldersFetch, type SealedScopeChain } from "./sealed-checks.js";
 import type { DoctorSystem } from "./system.js";
 
 /**
@@ -83,6 +84,8 @@ export interface DoctorRemote {
   notionVerification(): Promise<unknown>;
   /** `GET /ops/sealed/:scope/chain` over the ops socket, per scope of `sealed.scopes`. */
   sealedChain(scope: string): Promise<unknown>;
+  /** `GET /ops/keyholders` over the ops socket, once with the sealed block. */
+  keyholders(): Promise<unknown>;
   /** `GET /health` at the credential's url. */
   health(credential: Credential): Promise<unknown>;
   /** `GET /v1/status` with the api credential. */
@@ -413,6 +416,18 @@ async function askChain(io: GatherIo, scope: string): Promise<ChainFetch> {
   }
 }
 
+/** The registered key holders, asked only when the chains were; else the code of the refusal. */
+async function askHolders(io: GatherIo, chains: SealedScopeChain[] | null): Promise<HoldersFetch | null> {
+  if (chains === null) return null;
+  try {
+    const parsed = KeyholderList.safeParse(await io.remote.keyholders());
+    return parsed.success ? { ok: true, holders: parsed.data.holders } : { ok: false, code: HOLDERS_UNKNOWN_SHAPE };
+  } catch (error) {
+    if (error instanceof CommandError) return { ok: false, code: error.code };
+    throw error;
+  }
+}
+
 /** Gathers the facts and runs every check of cli.md §6, in table order. */
 export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
   const sys = io.system;
@@ -487,6 +502,11 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
     host ? checkInternalParticipants(config) : skip("approval-participants", NO_HOST),
     host ? checkProposalExpiry(ops.status) : skip("approval-expiry", NO_HOST),
     ...checkMemory(await memoryFacts(io, ops.status, feederStatus)),
-    await checkSealedRecipients({ host, config, keygen: IMAGE_SSH_KEYGEN, chains: await sealedChains(io, config, ops.status) }),
+    await sealedFinding(io, host, config, ops.status),
   ];
+}
+
+async function sealedFinding(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding> {
+  const chains = await sealedChains(io, config, status);
+  return checkSealedRecipients({ host, config, keygen: IMAGE_SSH_KEYGEN, chains, holders: await askHolders(io, chains) });
 }

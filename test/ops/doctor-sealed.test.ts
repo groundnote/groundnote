@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { SealedConfig } from "../../src/config/sealed.js";
 import type { Db } from "../../src/db/connection.js";
-import { checkSealedRecipients, type SealedRecipientsFacts } from "../../src/ops/doctor/sealed-checks.js";
+import { checkSealedRecipients, HOLDERS_UNKNOWN_SHAPE, UNKNOWN_SHAPE, type SealedRecipientsFacts } from "../../src/ops/doctor/sealed-checks.js";
+import { failure } from "../../src/ops/cli-http.js";
 import { ChainAnswer } from "../../src/ops/cli-sealed.js";
 import { canonicalJson, epochSha256, type SealedContext, type Tier } from "../../src/sealed/chain.js";
 import { listEpochs, sealingHead, submitEpoch, submitPinConfirm } from "../../src/sealed/chain-store.js";
@@ -62,12 +63,12 @@ function answerOf(db: Db, tier: Tier = "strict"): ChainAnswer {
 }
 
 function facts(answer: ChainAnswer | null, sealed: SealedConfig = SEALED, change: Partial<SealedRecipientsFacts> = {}): SealedRecipientsFacts {
-  return { host: true, config: { instance: "inst-a", sealed }, keygen: KEYGEN, chains: [{ scope: "acme", tier: sealed.scopes.acme?.tier ?? "strict", chain: answer === null ? { ok: false, code: "scope-unknown" } : { ok: true, answer } }], ...change };
+  return { host: true, config: { instance: "inst-a", sealed }, keygen: KEYGEN, chains: [{ scope: "acme", tier: sealed.scopes.acme?.tier ?? "strict", chain: answer === null ? { ok: false, code: "scope-unknown" } : { ok: true, answer } }], holders: null, ...change };
 }
 
 describe("doctor sealed-recipients", () => {
   it("skips without the sealed block, away from the host and while the service does not answer", async () => {
-    expect(await checkSealedRecipients({ host: true, config: { instance: "inst-a" }, keygen: KEYGEN, chains: null })).toMatchObject({ status: "skip", message: "no sealed block in groundnote.json" });
+    expect(await checkSealedRecipients({ host: true, config: { instance: "inst-a" }, keygen: KEYGEN, chains: null, holders: null })).toMatchObject({ status: "skip", message: "no sealed block in groundnote.json" });
     expect(await checkSealedRecipients({ ...facts(null), host: false })).toMatchObject({ status: "skip" });
     expect(await checkSealedRecipients({ ...facts(null), chains: null })).toMatchObject({ status: "skip", message: "the service did not answer (see ops-socket)" });
   });
@@ -125,10 +126,59 @@ describe("doctor sealed-recipients", () => {
     expect(await refused("sealed-scope-off")).toContain("restart it with this groundnote.json");
     expect(await refused("sealed-off")).toContain("restart it with this groundnote.json");
     expect(await refused("internal")).toContain("groundnote restore");
-    expect(await refused("unexpected-response")).toContain("run the CLI of the service's version");
+    expect(await refused(UNKNOWN_SHAPE)).toContain("run the CLI of the service's version");
     expect(await refused("ops-unreachable")).toContain("groundnote sealed chain show acme");
     const odd = await checkSealedRecipients({ ...facts(null), chains: [{ scope: "acme", tier: "strict", chain: { ok: false, code: "x y; rm" } }] });
     expect(odd.message).toBe("acme: the service gave no chain (unexpected value)");
+  });
+
+  it("a 5xx without an error body names the service log, not the CLI version, and differs from an unreadable answer (R7)", async () => {
+    const crashed = failure(500, undefined).code;
+    expect(crashed).not.toBe(UNKNOWN_SHAPE);
+    const finding = await checkSealedRecipients({ ...facts(null), chains: [{ scope: "acme", tier: "strict", chain: { ok: false, code: crashed } }] });
+    expect(finding.remedy).toContain("read the service log");
+    expect(finding.remedy).not.toContain("CLI of the service's version");
+  });
+
+  it("warns for a registered, not revoked holder that no epoch that counts names, with its fix (D426)", async () => {
+    const answer = answerOf(await confirmed());
+    const holder = (id: string, status: "active" | "revoked" = "active") => ({ id, kind: "interactive", status });
+    const listed = (holders: ReturnType<typeof holder>[]) => checkSealedRecipients(facts(answer, SEALED, { holders: { ok: true, holders } }));
+    expect(await listed([holder(interactive.holder), holder("h-revoked1", "revoked")])).toMatchObject({ status: "ok" });
+    const stray = await listed([holder(interactive.holder), holder("h-strayaa1")]);
+    expect(stray).toMatchObject({ status: "warn", message: "key holder h-strayaa1 is registered, but the sealing head of no sealed chain names it" });
+    expect(stray.remedy).toContain("groundnote keyholder disable h-strayaa1");
+    expect(stray.remedy).toContain("groundnote sealed chain draft <scope>");
+    const unknownScope = await checkSealedRecipients({ ...facts(null), holders: { ok: true, holders: [holder("h-strayaa1")] } });
+    expect(unknownScope.message).not.toContain("h-strayaa1");
+    const refused = await checkSealedRecipients(facts(answer, SEALED, { holders: { ok: false, code: "sealed-off" } }));
+    expect(refused).toMatchObject({ status: "warn", message: "the service gave no key holder list (sealed-off)" });
+    const unreadable = await checkSealedRecipients(facts(answer, SEALED, { holders: { ok: false, code: HOLDERS_UNKNOWN_SHAPE } }));
+    expect(unreadable.remedy).toContain("run the CLI of the service's version");
+  });
+
+  it("compares with the epoch at the sealing head: a waiting epoch neither names a holder it adds nor drops one (S4)", async () => {
+    const successor = recipientEntry("interactive", tagRecipient(), sshKey("ecdsa").publicKey);
+    const holders = [interactive.holder, successor.holder].map((id) => ({ id, kind: "interactive", status: "active" as const }));
+    const atHead = async (waiting: StrictRecipientSet): Promise<string> => {
+      const db = await confirmed();
+      expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(recovery, SET, waiting), now: NOW })).toMatchObject({ ok: true });
+      const answer = { ...answerOf(db), sealing_head: { strict: 1, standard: null } };
+      return (await checkSealedRecipients(facts(answer, SEALED, { holders: { ok: true, holders } }))).message;
+    };
+    const adds = await atHead(strictSet(2, { recipients: [interactive, successor, recoveryHolder] }));
+    expect(adds).toContain(`key holder ${successor.holder} is registered, but the sealing head of no sealed chain names it`);
+    expect(adds).not.toContain(`key holder ${interactive.holder}`);
+    const drops = await atHead(strictSet(2, { recipients: [successor, recoveryHolder] }));
+    expect(drops).not.toContain(`key holder ${interactive.holder}`);
+    expect(drops).toContain(`key holder ${successor.holder} is registered`);
+  });
+
+  it("names at most 20 unnamed holders one by one and counts the rest (S2)", async () => {
+    const holders = Array.from({ length: 23 }, (_, i) => ({ id: `h-many${String(i).padStart(4, "0")}`, kind: "interactive", status: "active" as const }));
+    const finding = await checkSealedRecipients(facts(answerOf(await confirmed()), SEALED, { holders: { ok: true, holders } }));
+    expect(finding.message.match(/key holder h-many\d{4} is registered/g)).toHaveLength(20);
+    expect(finding.message).toContain("… and 3 more key holders that the sealing head of no sealed chain names");
   });
 
   it("fails when an epoch does not pass the check from epoch 1", async () => {

@@ -16,8 +16,11 @@ import { shownCode } from "./service-checks.js";
 
 const ID = "sealed-recipients";
 
-/** An answer of `GET /ops/sealed/:scope/chain` that doctor cannot read: CLI and service differ in version. */
-export const UNKNOWN_SHAPE = "unexpected-response";
+/**
+ * A 2xx answer of `GET /ops/sealed/:scope/chain` that doctor cannot read: CLI and service differ in version. Its own
+ * code, since `failure()` gives `unexpected-response` to an error answer without an error body, which a crash causes.
+ */
+export const UNKNOWN_SHAPE = "chain-answer-unknown";
 
 /** What `GET /ops/sealed/:scope/chain` gave: the chain, or the error code of the service (or `UNKNOWN_SHAPE`). */
 export type ChainFetch = { ok: true; answer: ChainAnswer } | { ok: false; code: string };
@@ -37,7 +40,15 @@ export interface SealedRecipientsFacts {
   keygen: string;
   /** Null when the service did not answer `GET /ops/status`. */
   chains: SealedScopeChain[] | null;
+  /** `GET /ops/keyholders`, the only reader of `key_holder` (D425); null when the chains are null. */
+  holders: HoldersFetch | null;
 }
+
+/** An answer of `GET /ops/keyholders` that doctor cannot read; its own code, like `UNKNOWN_SHAPE` for the chain. */
+export const HOLDERS_UNKNOWN_SHAPE = "keyholder-answer-unknown";
+
+/** The registered key holders as `keyholder list` gives them, or the error code of the service (or `HOLDERS_UNKNOWN_SHAPE`). */
+export type HoldersFetch = { ok: true; holders: { id: string; kind: string; status: "active" | "revoked" }[] } | { ok: false; code: string };
 
 interface Line {
   status: "warn" | "fail";
@@ -174,6 +185,8 @@ function noChainRemedy(scope: string, code: string): string {
       return `the service could not read the chains of ${scope}, its scope file may be damaged: read the service log, then restore the scope from the newest good backup (\`groundnote restore\`)`;
     case UNKNOWN_SHAPE:
       return "the service answers in a form this CLI does not read: run the CLI of the service's version (see version)";
+    case "unexpected-response":
+      return `the service failed on the chain of ${scope} without an error body: read the service log for the cause, then run doctor again`;
     default:
       return `see \`groundnote sealed chain show ${scope}\` and the service log`;
   }
@@ -215,6 +228,61 @@ async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed
   return [...lines, ...headLines(scope, answer, hasStandard ? ["strict", "standard"] : ["strict"])];
 }
 
+/**
+ * The holders the epoch at the sealing head of each chain names in this scope: that is what is sealed to. An epoch that
+ * waits for its confirmation does not count yet, neither for a holder it adds nor for one it drops; a chain without a
+ * sealing head does not count either, it has its own warning. Null when the service gave no consistent chain to read
+ * them from, or a sealing head that names no stored epoch.
+ */
+function namedHolders(item: SealedScopeChain): string[] | null {
+  if (!item.chain.ok) return null;
+  const { answer } = item.chain;
+  const named: string[] = [];
+  for (const tier of ["strict", "standard"] as const) {
+    const chain = chainOf(answer, tier);
+    if (!chain.ok) return null;
+    const head = answer.sealing_head[tier];
+    if (head === null) continue;
+    const entry = chain.epochs.find((e) => e.set.epoch === head);
+    if (entry === undefined) return null;
+    named.push(...entry.set.recipients.map((r) => r.holder));
+  }
+  return named;
+}
+
+/** At most this many holders are named one by one; the rest are counted, so a long list cannot flood the report. */
+const SHOWN_HOLDERS = 20;
+
+function holderRefused(code: string): Line {
+  const remedy = code === HOLDERS_UNKNOWN_SHAPE ? "the service answers the key holder list in a form this CLI does not read: run the CLI of the service's version (see version)" : "see `groundnote keyholder list` and the service log";
+  return { status: "warn", message: `the service gave no key holder list (${shownCode(code)})`, remedy };
+}
+
+/**
+ * A holder registered and not revoked that the epoch at the sealing head of no chain of any scope names: nothing new is
+ * sealed to it, and it can still sign in. Only when every scope gave a consistent chain, else a holder might stand in the
+ * one that did not.
+ */
+function holderLines(holders: HoldersFetch | null, chains: readonly SealedScopeChain[]): Line[] {
+  if (holders === null) return [];
+  if (!holders.ok) return [holderRefused(holders.code)];
+  const named = chains.map(namedHolders);
+  if (named.some((list) => list === null)) return [];
+  const seen = new Set(named.flatMap((list) => list ?? []));
+  const unnamed = holders.holders.filter((holder) => holder.status === "active" && !seen.has(holder.id));
+  const lines: Line[] = unnamed.slice(0, SHOWN_HOLDERS).map((holder) => {
+    const id = shownCode(holder.id);
+    return {
+      status: "warn",
+      message: `key holder ${id} is registered, but the sealing head of no sealed chain names it`,
+      remedy: `add ${id} to the recipients of the next epoch of its scope (\`groundnote sealed chain draft <scope> --tier <tier> --from <recipients.json>\`), or revoke it with \`groundnote keyholder disable ${id}\``,
+    };
+  });
+  const rest = unnamed.length - SHOWN_HOLDERS;
+  if (rest > 0) lines.push({ status: "warn", message: `… and ${String(rest)} more key holders that the sealing head of no sealed chain names`, remedy: "see `groundnote keyholder list`, then add or disable each as above" });
+  return lines;
+}
+
 /** One finding over every scope of `sealed.scopes`: the worst line decides, every red line names its own fix. */
 export async function checkSealedRecipients(facts: SealedRecipientsFacts): Promise<Finding> {
   if (!facts.host) return skip(ID, NO_HOST);
@@ -230,6 +298,7 @@ export async function checkSealedRecipients(facts: SealedRecipientsFacts): Promi
     return skip(ID, "the service did not answer (see ops-socket)");
   }
   for (const item of facts.chains) lines.push(...(await scopeLines(facts, facts.config.instance, sealed, item, keygenOk)));
+  lines.push(...holderLines(facts.holders, facts.chains));
   const status = worst(lines.map((l) => l.status));
   if (status === "skip") return ok(ID, `${String(facts.chains.length)} sealed scopes match their signed chains`);
   const message = lines.map((l) => l.message).join("; ");

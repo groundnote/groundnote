@@ -21,7 +21,7 @@ const HOLDER_ID = /^h-[a-z0-9]{8}$/;
 
 const Holder = z
   .object({
-    id: z.string(),
+    id: HolderId,
     kind: z.enum(["always-on", "interactive"]),
     recipient_fingerprint: z.string(),
     auth_key_fingerprint: z.string(),
@@ -31,7 +31,8 @@ const Holder = z
   })
   .strict();
 const Started = z.object({ challenge: z.string(), holder: z.string(), statement: z.string(), namespace: z.literal("groundnote-sealed-enroll"), blob: z.string(), expires_at: z.string() }).strict();
-const Listed = z.object({ holders: z.array(Holder) }).strict();
+/** The answer of `GET /ops/keyholders`; doctor reads it as well. */
+export const KeyholderList = z.object({ holders: z.array(Holder) }).strict();
 /** Exactly what `keyholder-app.ts` signs as the challenge (D425); a key it does not name makes the file no challenge. */
 const ChallengeFile = z
   .object({
@@ -219,7 +220,7 @@ async function disable(args: string[], io: CommandIo, ops: () => OpsCall): Promi
 async function list(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: JSON_FLAG });
   if (positionals.length !== 0) throw new CommandUsageError("keyholder list takes no arguments");
-  const answer = answerOf(Listed, await callOps(ops, "keyholderList"), "list");
+  const answer = answerOf(KeyholderList, await callOps(ops, "keyholderList"), "list");
   emit(io, values.json, answer, () => {
     io.stderr(`${String(answer.holders.length)} key holders\n`);
     for (const h of answer.holders) {
