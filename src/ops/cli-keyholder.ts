@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -102,11 +102,14 @@ async function start(args: string[], io: CommandIo, ops: () => OpsCall): Promise
   if (values.recipient === undefined) throw new CommandUsageError("--recipient <age1…> is required");
   if (values["auth-key"] === undefined) throw new CommandUsageError("--auth-key <file.pub> is required");
   const authKey = authKeyOf(resolve(io.cwd, values["auth-key"]));
-  const body = { holder, kind: values.kind, recipient: values.recipient, auth_key: authKey };
-  const answer = answerOf(Started, await callOps(ops, "keyholderEnrollStart", { body }), "enroll start");
   const dir = resolve(io.cwd, values.out ?? ".");
   const challengeFile = resolve(dir, `${holder}-enroll.json`);
   const blobFile = resolve(dir, `${holder}-enroll.age`);
+  // Checked before the POST: a refusal after it would leave a challenge on the host that nobody can answer.
+  const taken = [challengeFile, blobFile, resolve(dir, `${holder}-enroll.nonce`)].filter((path) => existsSync(path));
+  if (taken.length > 0) throw new CommandError("target-exists", `${taken.join(", ")} already exist; keyholder enroll never overwrites, choose another --out <dir>`);
+  const body = { holder, kind: values.kind, recipient: values.recipient, auth_key: authKey };
+  const answer = answerOf(Started, await callOps(ops, "keyholderEnrollStart", { body }), "enroll start");
   writeNew(challengeFile, answer.statement);
   writeNew(blobFile, Buffer.from(answer.blob, "base64"));
   emit(io, values.json, { challenge: answer.challenge, holder, namespace: answer.namespace, expires_at: answer.expires_at, challenge_file: challengeFile, blob_file: blobFile }, () => {

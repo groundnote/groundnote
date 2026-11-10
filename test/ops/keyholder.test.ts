@@ -277,6 +277,30 @@ describe("keyholder enroll answer on the holder's machine (security review 2c-2,
   });
 });
 
+describe("files that exist (review 2c-2, R2)", () => {
+  it("start names every taken file before it asks the host, so no challenge is left behind; answer never overwrites", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    const c = cli(f);
+    const pub = join(c.io.cwd, "auth.pub");
+    writeFileSync(pub, auth.publicKey);
+    writeFileSync(join(c.io.cwd, "h-taken001-enroll.age"), "erfunden");
+    writeFileSync(join(c.io.cwd, "h-taken001-enroll.nonce"), "erfunden");
+    const args = ["start", "--holder", "h-taken001", "--kind", "always-on", "--recipient", identity.recipient, "--auth-key", pub];
+    const refusal = run(c, "keyholder enroll", args);
+    await expect(refusal).rejects.toMatchObject({ code: "target-exists" });
+    await expect(refusal).rejects.toThrow(/h-taken001-enroll\.age, .*h-taken001-enroll\.nonce already exist.*--out/);
+    expect(f.stores.ops.db.prepare("SELECT count(*) AS n FROM sealed_enroll_challenge").get()).toEqual({ n: 0 });
+
+    expect(await run(c, "keyholder enroll", [...args, "--out", tempDir("groundnote-keyholder-out-"), "--json"])).toBe(0);
+    const started = JSON.parse(c.out.pop() ?? "") as { challenge_file: string; blob_file: string };
+    const holderSide = cli(f, (await decryptBuffer(readFileSync(started.blob_file), [identity])).plain.toString("utf8"));
+    const nonce = join(holderSide.io.cwd, "taken.nonce");
+    writeFileSync(nonce, "erfunden");
+    await expect(run(holderSide, "keyholder enroll", ["answer", started.challenge_file, "--out", nonce])).rejects.toMatchObject({ code: "target-exists" });
+    expect(readFileSync(nonce, "utf8")).toBe("erfunden");
+  });
+});
+
 describe("the challenge file (review 2c-2, R1)", () => {
   it("answer takes only the strict, canonical challenge and shows holder, instance and fingerprints", async () => {
     const f = opsFixture({ sealed: SEALED });
