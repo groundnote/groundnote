@@ -1758,8 +1758,9 @@ const Sealed = z.object({
 **Which kinds** (operator decision 2026-11-11, D427): a sealed kind is a non-public identifier or document
 of a person, such as the tax ID, the pension insurance number, the ID card number and scan, the driving
 licence and the date of birth. A public identifier, such as a VAT ID or a commercial register number, is
-never a sealed kind: it stays a normal profile field (`entity_field`, PR 13). `SealedKind` admits any name,
-so the rule binds the configuration and the examples; no check refuses a public identifier by its name.
+never a sealed kind: it stays a normal profile field (`entity_field`, PR 13). `SealedKind` admits any name;
+**binding for PR 6**: the configuration check (schema or doctor, chosen in PR 6) refuses a key of
+`sealed.kinds` that names a known public identifier, from a list PR 6 fixes.
 
 Doctor `sealed-recipients` (PR 2e, D426) fails per scope when `tier` or a `min_tier` differs from the signed
 chains (`kind_floors` of the newest strict epoch that counts), when a scope has no strict chain, when an epoch that
@@ -1950,7 +1951,7 @@ restore, onto `sealed_revocation`, a content-free event to the DMS side).
 
 | Holder kind | Key (spike results: `spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`; not on `main`, not a fixed choice) | Recipient |
 |---|---|---|
-| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked Mini (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Reboot probe open. Operator decision 2026-11-11 (D427): the Mini keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed); a reboot raises an alarm to the operator by Signal (sender open, 16.12). Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
+| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked Mini (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Reboot probe open. Operator decision 2026-11-11 (D427): the Mini keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed); the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises an alarm to the operator by Signal. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
 | `interactive` | operator decision 2026-11-10: the stock `age-plugin-se` with a `current-biometry` key under a dedicated holder user, no own app (PR 6). Measured (S2b 12:26 UTC, S5 12:37 UTC): the prompt is the plugin's generic text; one prompt per file, no reuse window (0.04–0.08 s without Touch ID, ≥ 0.58 s with); two immediate failures without prompt, fail-closed, cause open. S2b from another macOS user open; if it fails, plan B is the companion of proposal §4.2 | `age1tag1…` |
 | `recovery` | X25519 identity generated offline, printed | `age1…` |
 
@@ -2349,12 +2350,18 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   daily, meets this rule: Q15 decided (D420), the rule counts only the strict chain's `online` signers; a
   revocation the recovery signer signed is enforced once received, without a 24-hour limit on its head. Revocations relayed by the
   host are enforced, but they and any head relayed by the host never renew that freshness (Q8, PR 4).
-  Open, question to the operator 2026-11-11 (D427; benefit and alternatives in 16.12): the signer tool signs
-  a head at least daily, one Touch ID a day; the 24-hour rule rests on it.
+  **Planning assumption, open until the operator answers** (D427, 16.12): the head and the 24-hour
+  freshness of this paragraph and of 16.9 are not built, and nothing rests on a daily Touch ID. Instead a
+  holder answers every revocation it receives over the direct path with a receipt signed with its
+  `signing_key` (statement and namespace fixed by PR 4), and the signer tool warns loudly until every holder
+  of the scope's pinned chains has sent one, which covers a direct path that fails unnoticed;
+  `release.operation_max_days` gets a short default (value open, proposal 30 days). The holder stop and the
+  caps stay as they are.
 - **Host order** (first failure answers): `sealed-release`; operation in the scope, signed, open, not
   revoked or exhausted; ref in it; requester; sink; host cap per grant; only then the entry and version
   state. Entry-level codes go only to a grant with `read`; without it the answer is `release-denied`.
-- **Holder:** the checks of proposal §5.6 step 3 on its own state, plus the revocations and their freshness,
+- **Holder:** the checks of proposal §5.6 step 3 on its own state, plus the revocations (their freshness
+  only under the head rule, which the planning assumption of D427 leaves unbuilt),
   the scope binding, the signed ref entry, for every sink but `display` a signer's `SealedConfirm` (`unconfirmed`
   otherwise, also for a policy confirmation) whose label, of the confirmation with the greatest `at`, equals
   the ref's signed label (`label-mismatch`, above), the hash pin (16.6) and, before every release, the integrity
@@ -2405,7 +2412,9 @@ the last the holder accepted from that signer is refused. A scope's entry counts
 freshness of 16.8 only when its `digest` matches the holder's own list of that signer's revocations of the
 scope; otherwise the holder asks the signer tool for the missing statements over the same path and stays
 not fresh until it matches. A scope is fresh only with such an entry of every `online` signer of its strict chain
-(Q15 decided, D420). Only a head received here renews freshness.
+(Q15 decided, D420). Only a head received here renews freshness. Under the planning assumption of D427
+(16.8) the head is not built: on this path the holder takes `SealedRevoke` only and answers each with its
+signed receipt to the signer tool.
 
 **Enrollment** (PR 2c-2, D425). `src/ops/keyholder-app.ts` is the only writer of `key_holder` and of ops
 `sealed_enroll_challenge` (ops migration 0041), over the ops socket: `POST /ops/keyholders/enroll` (`holder`, `kind`,
@@ -2550,7 +2559,7 @@ of this design · Q1 transitive · Q2 no column set after the insert; the append
 Q3 the next free export format number when the schema PR lands (16.4) · Q4 `operation-revoked` · Q5 (16.11)
 · Q6 approval channel with a signer signature only (16.6) · Q8 revocations and one signed instance-wide head
 per signer over the direct path, `seq` per signer, an entry counted for a scope only if that signer is in
-its strict chain and its digest matches the holder's list, freshness only from there (16.8, 16.9) · Q9 at
+its strict chain and its digest matches the holder's list, freshness only from there (16.8, 16.9; head and freshness unbuilt under the planning assumption of D427) · Q9 at
 most one always-on holder per chain, stated in the signed `RecipientSet`; caps bound unattended releases,
 the signer tool shows the bound of all releasing holders (16.5, 16.8) · Q10 `max_document_bytes` on
 `POST /v1/sealed` and `…/versions` · Q11 `subject_label` in the operation's ref and in the `SealedConfirm`,
@@ -2558,7 +2567,7 @@ equal to the confirmation with the greatest `at` or refused (`label-mismatch`); 
 a confirmed name, a rename reaches one only after a person confirmed it (`sealed-subject`) and a release
 only with a confirmation of exactly that label as the one with the greatest `at`, an older one
 counting again (A, B, A without a confirmation of B); both labels shown with who gave the label when (16.4, 16.6, 16.8) · Q15 (D420) the strict chain names each signer `online` or `recovery`, at least one
-of each; freshness needs every online signer's head; the recovery exception of pinning holds only for an
+of each; freshness needs every online signer's head (unbuilt under the planning assumption of D427); the recovery exception of pinning holds only for an
 epoch a recovery signer signed, and only it may remove an interactive holder (16.5, 16.8, 16.9) · Q12 a policy confirmation makes a
 version `active` for sealing, masking and the DMS clean-up but is never a reason to release; every sink
 but `display` needs a signer's `SealedConfirm` (16.6) · Q13 holder-signed hash mapping, checked with the
@@ -2581,11 +2590,12 @@ operator; public identifiers (VAT ID, commercial register number and the like) a
 stay profile fields, only non-public identifiers and documents are sealed (16.3) · O15 sink `caller` only
 where the signed operation names it (16.8) · a value sealed autonomously is seen and confirmed once by a
 person in `display` before its first release outside it (16.6, 16.11) · the always-on Mini keeps FileVault
-on without automatic login, offline after a reboot until a person logs in, and a reboot raises an alarm to
-the operator by Signal (16.5).
+on without automatic login, offline after a reboot until a person logs in; its holder sends a heartbeat to
+a service outside the machine, and a gap of more than 15 minutes raises an alarm to the operator by Signal
+(16.5).
 
-**Open, question to the operator (2026-11-11):** the signer tool signs one instance-wide revocation head at
-least daily, one Touch ID a day (16.8); the 24-hour freshness rests on it. Benefit: revocations
+**Open, question to the operator (2026-11-11):** whether the signer tool signs one instance-wide revocation
+head at least daily, one Touch ID a day, for the 24-hour freshness of 16.8. Benefit: revocations
 (`revoke-op`, `lock`, `delete`) reach a holder through the host and over the direct path; when a host under
 active root withholds them and the direct path fails unnoticed, the head makes the holder stop releasing
 for the scope after at most 24 hours, where without it the holder keeps releasing under a closed operation
@@ -2593,8 +2603,9 @@ until its `not_after` (at most `operation_max_days`) or until a person sets the 
 the caps. The price is one Touch ID a day, and a day without it pauses the releases until the next head.
 Alternatives: a longer window (fewer prompts, a longer gap), a head key without Touch ID (a stolen one keeps
 a holder fresh while revocations are withheld) or no freshness rule (only expiry, caps and the holder stop
-bind). Also open: who sends the Mini's reboot alarm, since the Mini runs nothing while it waits at the
-FileVault login, so the alarm has to come from outside it.
+bind). **Planning assumption, open until the operator answers:** no freshness rule and no head; a signed
+receipt of the holder for every revocation, the signer tool warning loudly until it arrived, and a short
+`operation_max_days` (16.8, 16.9). Nothing in this section rests on a daily Touch ID.
 
 **Assumed until the operator decides** (built with the recommendation, marked where code rests on it):
 O1's machine path to the version-level tombstone only under the agreement rule, for documents in addition
