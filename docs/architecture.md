@@ -2428,7 +2428,7 @@ once (`sealed-holder-unknown` 404, `sealed-holder-revoked`); `GET /ops/keyholder
 status, times and the fingerprints of recipient (16.5) and `auth_key` (`SshFingerprint`), no key. Without the
 `sealed` block every route answers `409 sealed-off`. A registered holder receives nothing until a signed epoch names
 it (16.5); the chain does not read `key_holder`. Tested with X25519 only: an `age1tag1…` holder has no key in CI, so
-its round trip is a manual proof on the MacBook (open, 16.12). **Required for PR 4** (security review 2c-2, S3): the
+its round trip is a manual proof on the MacBook, passed on 2026-11-10 (16.12). **Required for PR 4** (security review 2c-2, S3): the
 channel signs under a namespace of its own, never `groundnote-sealed-enroll`, so an enrollment signature is never a
 channel message and the reverse; and the channel resolves a holder by the id the message names and checks the signature
 against that holder's `auth_key`, never by looking a holder up by the key a signature names.
@@ -2524,7 +2524,7 @@ is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spi
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
 ID, S3 key form, S5 one prompt per file (16.5). **Open spike points:** S2b from another macOS user, S3 reboot,
 S6 plaintext lifetime in Node, S7 document round trip and MCP blobs (cap in 16.10), S8 Secretive signing
-from the signed bytes (16.5), enrollment of an `age1tag1…` holder with `age-plugin-se` on the MacBook (16.9, D425). **Open contract points:** Q16 how a
+from the signed bytes (16.5). **Proven on the MacBook:** enrollment of an `age1tag1…` holder with `age-plugin-se` (16.9, D425), run by the operator on 2026-11-10 at 22:47 UTC with `enroll-macbook.sh` (hq): passed, 12 of 12 steps, 30 s, one Touch ID; Groundnote `main` at `c54e04b`, age 1.3.2, age-plugin-se 0.2.1, macOS 27.2. **Open contract points:** Q16 how a
 tombstone of an entity reaches the copies of its name in signed operations and confirmations (16.4; PR 8;
 proposed: a tombstone of target kind `entity` takes in the operations naming it, which then release
 nothing more).
