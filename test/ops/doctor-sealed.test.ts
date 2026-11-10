@@ -62,12 +62,12 @@ function answerOf(db: Db, tier: Tier = "strict"): ChainAnswer {
 }
 
 function facts(chain: ChainAnswer | null, sealed: SealedConfig = SEALED, change: Partial<SealedRecipientsFacts> = {}): SealedRecipientsFacts {
-  return { host: true, config: { sealed }, keygen: KEYGEN, chains: [{ scope: "acme", tier: sealed.scopes.acme?.tier ?? "strict", chain }], ...change };
+  return { host: true, config: { instance: "inst-a", sealed }, keygen: KEYGEN, chains: [{ scope: "acme", tier: sealed.scopes.acme?.tier ?? "strict", chain }], ...change };
 }
 
 describe("doctor sealed-recipients", () => {
   it("skips without the sealed block, away from the host and while the service does not answer", async () => {
-    expect(await checkSealedRecipients({ host: true, config: {}, keygen: KEYGEN, chains: null })).toMatchObject({ status: "skip", message: "no sealed block in groundnote.json" });
+    expect(await checkSealedRecipients({ host: true, config: { instance: "inst-a" }, keygen: KEYGEN, chains: null })).toMatchObject({ status: "skip", message: "no sealed block in groundnote.json" });
     expect(await checkSealedRecipients({ ...facts(null), host: false })).toMatchObject({ status: "skip" });
     expect(await checkSealedRecipients({ ...facts(null), chains: null })).toMatchObject({ status: "skip", message: "the service did not answer (see ops-socket)" });
   });
@@ -114,6 +114,15 @@ describe("doctor sealed-recipients", () => {
     expect(finding.status).toBe("fail");
     expect(finding.message).toMatch(/^acme: strict epoch 2 fails the check from epoch 1 \(sealed-/);
     expect(finding.remedy).toContain("--rebase");
+  });
+
+  it("binds every statement to the instance of groundnote.json, not to the service's answer", async () => {
+    const answer = answerOf(await confirmed());
+    const finding = await checkSealedRecipients(facts({ ...answer, instance: "inst-b" }));
+    expect(finding).toMatchObject({ status: "fail", message: "acme: the service answers for instance inst-b, groundnote.json names inst-a" });
+    expect(finding.remedy).toContain("GROUNDNOTE_CONFIG");
+    const config = await checkSealedRecipients({ ...facts(answer), config: { instance: "inst-b", sealed: SEALED } });
+    expect(config).toMatchObject({ status: "fail", message: "acme: the service answers for instance inst-a, groundnote.json names inst-b" });
   });
 
   it("fails when the service lists an epoch under another tier or number than its signed statement", async () => {

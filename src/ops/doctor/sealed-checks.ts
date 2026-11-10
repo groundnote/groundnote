@@ -24,8 +24,8 @@ export interface SealedScopeChain {
 
 export interface SealedRecipientsFacts {
   host: boolean;
-  /** The parsed config; undefined when groundnote.json is unreadable. */
-  config: { sealed?: SealedConfig | undefined } | undefined;
+  /** The parsed config; undefined when groundnote.json is unreadable. Its `instance` binds every statement, never the answer's. */
+  config: { instance: string; sealed?: SealedConfig | undefined } | undefined;
   /** The `ssh-keygen` to check with; `gather` passes `IMAGE_SSH_KEYGEN`, the only path the service uses (D420, D421). */
   keygen: string;
   /** Null when the service did not answer `GET /ops/status`. */
@@ -136,10 +136,19 @@ function headLines(scope: string, answer: ChainAnswer, tiers: readonly Tier[]): 
     }));
 }
 
-async function scopeLines(facts: SealedRecipientsFacts, sealed: SealedConfig, item: SealedScopeChain, keygenOk: boolean): Promise<Line[]> {
+async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed: SealedConfig, item: SealedScopeChain, keygenOk: boolean): Promise<Line[]> {
   const { scope, tier, chain: answer } = item;
   if (answer === null) {
     return [{ status: "fail", message: `${scope}: the service gave no chain`, remedy: `create the scope with \`groundnote scope create ${scope}\` and check \`groundnote sealed chain show ${scope}\`` }];
+  }
+  if (answer.instance !== instance) {
+    return [
+      {
+        status: "fail",
+        message: `${scope}: the service answers for instance ${answer.instance}, groundnote.json names ${instance}`,
+        remedy: "run doctor with the groundnote.json of the service it asks (GROUNDNOTE_CONFIG, GROUNDNOTE_DATA_DIR), or set `instance` back to the name the chains were signed for",
+      },
+    ];
   }
   const strict = chainOf(answer, "strict");
   const standard = chainOf(answer, "standard");
@@ -153,7 +162,7 @@ async function scopeLines(facts: SealedRecipientsFacts, sealed: SealedConfig, it
   }
   const lines = [...tierLines(scope, tier, hasStandard), ...floorLines(scope, sealed, strictHead)];
   if (keygenOk) {
-    const problem = await recheck({ keygen: facts.keygen, instance: answer.instance, scope }, strict.epochs, standard.epochs);
+    const problem = await recheck({ keygen: facts.keygen, instance, scope }, strict.epochs, standard.epochs);
     if (problem !== null) lines.push({ status: "fail", message: `${scope}: ${problem}`, remedy: rebase });
   }
   return [...lines, ...headLines(scope, answer, hasStandard ? ["strict", "standard"] : ["strict"])];
@@ -173,7 +182,7 @@ export async function checkSealedRecipients(facts: SealedRecipientsFacts): Promi
     if (lines.length > 0) return fail(ID, lines.map((l) => l.message).join("; "), lines.map((l) => l.remedy).join("; "));
     return skip(ID, "the service did not answer (see ops-socket)");
   }
-  for (const item of facts.chains) lines.push(...(await scopeLines(facts, sealed, item, keygenOk)));
+  for (const item of facts.chains) lines.push(...(await scopeLines(facts, facts.config.instance, sealed, item, keygenOk)));
   const status = worst(lines.map((l) => l.status));
   if (status === "skip") return ok(ID, `${String(facts.chains.length)} sealed scopes match their signed chains`);
   const message = lines.map((l) => l.message).join("; ");
