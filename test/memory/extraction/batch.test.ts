@@ -74,6 +74,8 @@ class FakeApi {
   listFailStatus = 500;
   /** State calls of a batch answered with a 529 (overloaded) before they work again, a pure transport outage. */
   statusFailures = 0;
+  /** Every call is answered with a 529, as during an outage of the provider or the network. */
+  outage = false;
   /** Batches whose results answer 404, as one deleted between list and read. */
   readonly goneResults = new Set<string>();
   /** Runs after the provider made the batch, before it answers. */
@@ -99,6 +101,7 @@ class FakeApi {
     const method = init.method ?? "GET";
     const [, id, action] = url.slice(ANTHROPIC_BATCHES_URL.length).split("/");
     this.calls.push(`${method} ${action ?? (id === undefined ? "batches" : "batch")}`);
+    if (this.outage) return new Response("{}", { status: 529 });
     if (id === undefined && method === "GET") {
       if (this.listFailures > 0) {
         this.listFailures -= 1;
@@ -239,7 +242,7 @@ describe("the batch runner (D415)", () => {
     expect(jobOf(w.db)).toMatchObject({ state: "done" });
   });
 
-  it("gives a batch up after 60 failed steps in a row: deletes it at the provider first, books its reservation, queues its job on the live lane, which then delivers", async () => {
+  it("gives a batch up when its step fails once more after 60 in a row: deletes it at the provider first, books its reservation, queues its job on the live lane, which then delivers", async () => {
     const api = setup();
     const runner = runnerOf(api);
     await runner.tick();
@@ -248,16 +251,9 @@ describe("the batch runner (D415)", () => {
     for (let i = 0; i < 60; i += 1) await runner.tick();
     expect(w.db.prepare("SELECT state, failures FROM extraction_batch").get()).toEqual({ state: "in_progress", failures: 60 });
     expect(api.count("DELETE batch")).toBe(0);
-    // The step fails once more, and every state write of the give-up fails as the step did: the DELETE at the provider still holds.
-    w.db.exec("CREATE TRIGGER fail_all BEFORE UPDATE OF state ON extraction_batch BEGIN SELECT RAISE(ABORT, 'stuck'); END");
     await runner.tick();
-    expect(api.count("DELETE batch")).toBe(1);
-    expect([...api.batches.values()][0]?.deleted).toBe(true);
-    expect(jobOf(w.db)).toMatchObject({ state: "batched" });
-    expect(w.logs.some((l) => l.includes("extraction-batch-give-up-failed"))).toBe(true);
-    w.db.exec("DROP TRIGGER fail_all");
-    await runner.tick();
-    // The provider no longer knows the batch: its DELETE counts as done, the row is given up locally.
+    expect(api.calls.slice(-3)).toEqual(["GET batch", "POST cancel", "DELETE batch"]);
+    expect(api.count("GET results")).toBe(0);
     expect(w.db.prepare("SELECT state FROM extraction_batch").pluck().get()).toBe("deleted");
     expect(jobOf(w.db)).toMatchObject({ state: "queued", lane: "live", batch_id: null, attempts: 0 });
     expect(usageOf(w.db).usd).toBe(3);
@@ -268,6 +264,49 @@ describe("the batch runner (D415)", () => {
     expect(job.job).toBe("acme-j0001");
     const answer = await w.service.deliver(job.job, { lease: job.lease, windows: job.windows.map((win) => ({ index: win.pack.window.index, output: result() })), usage: USAGE });
     expect(answer.ok).toBe(true);
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(w.proposals.proposals).toHaveLength(1);
+  });
+
+  it("deletes at the provider even when the local give-up fails, and the next tick ends the row lost so its job runs again", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    w.db.exec("CREATE TRIGGER fail_end BEFORE UPDATE OF state ON extraction_batch WHEN NEW.state = 'ended' BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    api.end();
+    for (let i = 0; i < 60; i += 1) await runner.tick();
+    // Every state write of the give-up fails as the step did: the DELETE at the provider still holds, and the failure is counted once.
+    w.db.exec("CREATE TRIGGER fail_all BEFORE UPDATE OF state ON extraction_batch BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    await runner.tick();
+    expect(api.count("DELETE batch")).toBe(1);
+    expect([...api.batches.values()][0]?.deleted).toBe(true);
+    expect(jobOf(w.db)).toMatchObject({ state: "batched" });
+    expect(w.logs.some((l) => l.includes("extraction-batch-give-up-failed"))).toBe(true);
+    expect(w.db.prepare("SELECT failures FROM extraction_batch").pluck().get()).toBe(61);
+    w.db.exec("DROP TRIGGER fail_all");
+    w.db.exec("DROP TRIGGER fail_end");
+    await runner.tick();
+    // The provider no longer knows the batch: the row is lost, its reservation booked, its job in the next batch.
+    expect(w.db.prepare("SELECT state FROM extraction_batch WHERE provider_id = 'msgbatch_1'").pluck().get()).toBe("lost");
+    expect(usageOf(w.db).usd).toBe(3);
+    expect(jobOf(w.db)).toMatchObject({ state: "batched", attempts: 0 });
+    api.end();
+    await runner.tick();
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+  });
+
+  it("tries the step first after a transport outage of 70 ticks and collects a healthy batch normally, never deleting it unread", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.outage = true;
+    for (let i = 0; i < 70; i += 1) await runner.tick();
+    expect(w.db.prepare("SELECT state, failures FROM extraction_batch").get()).toEqual({ state: "in_progress", failures: 70 });
+    api.outage = false;
+    api.end();
+    const before = api.calls.length;
+    await runner.tick();
+    expect(api.calls.slice(before)).toEqual(["GET batch", "GET results", "DELETE batch"]);
     expect(jobOf(w.db)).toMatchObject({ state: "done" });
     expect(w.proposals.proposals).toHaveLength(1);
   });

@@ -177,9 +177,9 @@ export class BatchRunner {
    * One step per open row, every tick, also for a row with many failures: a transport outage of an hour must not delete
    * a healthy batch unread. A step that fails counts in the row (`failures`, `last_error`, in a statement of its own,
    * so a failed write of the step leaves the count intact), a step that holds sets the count back. A row with a provider
-   * id whose step fails once more after `BATCH_STEP_FAILURES_GIVE_UP` failures in a row is given up; one already past
-   * that count, whose give-up did not finish, repeats the give-up instead of the step. A row without a provider id is
-   * never given up on a count: the batch the provider may have made is known only by the search, so the row keeps
+   * id is given up only right after its step failed in the same tick with the count past `BATCH_STEP_FAILURES_GIVE_UP`;
+   * a give-up that did not finish is not repeated blindly, the next tick tries the step again. A row without a provider
+   * id is never given up on a count: the batch the provider may have made is known only by the search, so the row keeps
    * searching every tick and only `findSubmitted` ends it, after a search that completed (`doctor` still turns red on
    * its count); a 404 of that search is a failed step too. A failure of the bookkeeping itself counts in the row, so it
    * never stops the other rows or the tick's submission.
@@ -195,10 +195,6 @@ export class BatchRunner {
   }
 
   private async advanceRow(scope: string, db: Db, row: BatchRow): Promise<void> {
-    if (row.provider_id !== null && row.failures > BATCH_STEP_FAILURES_GIVE_UP) {
-      await this.giveUp(scope, db, row, row.provider_id);
-      return;
-    }
     try {
       if (row.provider_id === null) await this.findSubmitted(scope, db, row);
       else if (row.state === "collected") await this.remove(db, row, row.provider_id);
@@ -231,13 +227,13 @@ export class BatchRunner {
 
   /**
    * A row with a provider id whose step failed once more after `BATCH_STEP_FAILURES_GIVE_UP` failures in a row. The
-   * provider first, so no
-   * local write that may fail itself stands before the DELETE: a cancel (refused for a batch that has ended, logged and
-   * passed over), then the DELETE (a
-   * batch the provider no longer knows counts as deleted). A DELETE refused, as for a batch still canceling, is tried
-   * again next tick. Then locally as for a batch that ends without its results read: its whole reservation is booked
-   * as spent, and since its results are gone its jobs go back to `queued` on the live lane without an attempt counted
-   * (a replaced profile's end `failed(profile-replaced)`), so no source drops out of the extraction.
+   * provider first, so no local write that may fail itself stands before the DELETE: a cancel (refused for a batch that
+   * has ended, logged and passed over), then the DELETE (a batch the provider no longer knows counts as deleted). A
+   * refused DELETE ends the give-up; the next tick tries the step again. Then locally as for a batch that ends without
+   * its results read: its whole reservation is booked as spent, and since its results are gone its jobs go back to
+   * `queued` on the live lane without an attempt counted (a replaced profile's end `failed(profile-replaced)`), so no
+   * source drops out of the extraction. Every failure is logged here and never thrown, so it is not counted twice; a
+   * local failure after the DELETE leaves the row to the next tick, whose step meets the 404 and ends it `lost`.
    */
   private async giveUp(scope: string, db: Db, row: BatchRow, providerId: string): Promise<void> {
     try {
@@ -251,10 +247,11 @@ export class BatchRunner {
       this.deps.log.warn("extraction-batch-delete-failed", { scope, batch: row.id, ...failureFields(error) });
       return;
     }
-    const now = this.deps.now();
-    const jobs = jobsOfBatch(db, row.id);
-    const hash = currentProfileHash(this.deps.settings);
+    let jobs: JobRow[];
     try {
+      const now = this.deps.now();
+      jobs = jobsOfBatch(db, row.id);
+      const hash = currentProfileHash(this.deps.settings);
       db.transaction(() => {
         this.bookReserved(db, row, jobs);
         for (const job of jobs) {
