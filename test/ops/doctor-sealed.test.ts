@@ -146,7 +146,7 @@ describe("doctor sealed-recipients", () => {
     const listed = (holders: ReturnType<typeof holder>[]) => checkSealedRecipients(facts(answer, SEALED, { holders: { ok: true, holders } }));
     expect(await listed([holder(interactive.holder), holder("h-revoked1", "revoked")])).toMatchObject({ status: "ok" });
     const stray = await listed([holder(interactive.holder), holder("h-strayaa1")]);
-    expect(stray).toMatchObject({ status: "warn", message: "key holder h-strayaa1 is registered, but the newest epoch of no sealed chain names it" });
+    expect(stray).toMatchObject({ status: "warn", message: "key holder h-strayaa1 is registered, but the sealing head of no sealed chain names it" });
     expect(stray.remedy).toContain("groundnote keyholder disable h-strayaa1");
     expect(stray.remedy).toContain("groundnote sealed chain draft <scope>");
     const unknownScope = await checkSealedRecipients({ ...facts(null), holders: { ok: true, holders: [holder("h-strayaa1")] } });
@@ -157,23 +157,28 @@ describe("doctor sealed-recipients", () => {
     expect(unreadable.remedy).toContain("run the CLI of the service's version");
   });
 
-  it("counts a holder as named only by the newest epoch that counts, so one a later epoch dropped is warned for", async () => {
-    const db = await confirmed();
+  it("compares with the epoch at the sealing head: a waiting epoch neither names a holder it adds nor drops one (S4)", async () => {
     const successor = recipientEntry("interactive", tagRecipient(), sshKey("ecdsa").publicKey);
-    const dropped = strictSet(2, { recipients: [successor, recoveryHolder] });
-    expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(recovery, SET, dropped), now: NOW })).toMatchObject({ ok: true });
     const holders = [interactive.holder, successor.holder].map((id) => ({ id, kind: "interactive", status: "active" as const }));
-    const finding = await checkSealedRecipients(facts(answerOf(db), SEALED, { holders: { ok: true, holders } }));
-    expect(finding.status).toBe("warn");
-    expect(finding.message).toContain(`key holder ${interactive.holder} is registered, but the newest epoch of no sealed chain names it`);
-    expect(finding.message).not.toContain(`key holder ${successor.holder}`);
+    const atHead = async (waiting: StrictRecipientSet): Promise<string> => {
+      const db = await confirmed();
+      expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(recovery, SET, waiting), now: NOW })).toMatchObject({ ok: true });
+      const answer = { ...answerOf(db), sealing_head: { strict: 1, standard: null } };
+      return (await checkSealedRecipients(facts(answer, SEALED, { holders: { ok: true, holders } }))).message;
+    };
+    const adds = await atHead(strictSet(2, { recipients: [interactive, successor, recoveryHolder] }));
+    expect(adds).toContain(`key holder ${successor.holder} is registered, but the sealing head of no sealed chain names it`);
+    expect(adds).not.toContain(`key holder ${interactive.holder}`);
+    const drops = await atHead(strictSet(2, { recipients: [successor, recoveryHolder] }));
+    expect(drops).not.toContain(`key holder ${interactive.holder}`);
+    expect(drops).toContain(`key holder ${successor.holder} is registered`);
   });
 
   it("names at most 20 unnamed holders one by one and counts the rest (S2)", async () => {
     const holders = Array.from({ length: 23 }, (_, i) => ({ id: `h-many${String(i).padStart(4, "0")}`, kind: "interactive", status: "active" as const }));
     const finding = await checkSealedRecipients(facts(answerOf(await confirmed()), SEALED, { holders: { ok: true, holders } }));
     expect(finding.message.match(/key holder h-many\d{4} is registered/g)).toHaveLength(20);
-    expect(finding.message).toContain("… and 3 more key holders that the newest epoch of no sealed chain names");
+    expect(finding.message).toContain("… and 3 more key holders that the sealing head of no sealed chain names");
   });
 
   it("fails when an epoch does not pass the check from epoch 1", async () => {

@@ -229,16 +229,25 @@ async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed
 }
 
 /**
- * The holders the newest epoch that counts of each chain names in this scope; an older epoch does not count, since a later
- * one may have dropped the holder. Null when the service gave no consistent chain to read them from.
+ * The holders the epoch at the sealing head of each chain names in this scope: that is what is sealed to. An epoch that
+ * waits for its confirmation does not count yet, neither for a holder it adds nor for one it drops; a chain without a
+ * sealing head does not count either, it has its own warning. Null when the service gave no consistent chain to read
+ * them from, or a sealing head that names no stored epoch.
  */
 function namedHolders(item: SealedScopeChain): string[] | null {
   if (!item.chain.ok) return null;
-  const strict = chainOf(item.chain.answer, "strict");
-  const standard = chainOf(item.chain.answer, "standard");
-  if (!strict.ok || !standard.ok) return null;
-  const newest = [strict.epochs, standard.epochs].flatMap((chain) => chain.findLast((entry) => counts(entry, strict.epochs)) ?? []);
-  return newest.flatMap((entry) => entry.set.recipients.map((r) => r.holder));
+  const { answer } = item.chain;
+  const named: string[] = [];
+  for (const tier of ["strict", "standard"] as const) {
+    const chain = chainOf(answer, tier);
+    if (!chain.ok) return null;
+    const head = answer.sealing_head[tier];
+    if (head === null) continue;
+    const entry = chain.epochs.find((e) => e.set.epoch === head);
+    if (entry === undefined) return null;
+    named.push(...entry.set.recipients.map((r) => r.holder));
+  }
+  return named;
 }
 
 /** At most this many holders are named one by one; the rest are counted, so a long list cannot flood the report. */
@@ -250,7 +259,7 @@ function holderRefused(code: string): Line {
 }
 
 /**
- * A holder registered and not revoked that the newest epoch that counts of no chain of any scope names: nothing new is
+ * A holder registered and not revoked that the epoch at the sealing head of no chain of any scope names: nothing new is
  * sealed to it, and it can still sign in. Only when every scope gave a consistent chain, else a holder might stand in the
  * one that did not.
  */
@@ -265,12 +274,12 @@ function holderLines(holders: HoldersFetch | null, chains: readonly SealedScopeC
     const id = shownCode(holder.id);
     return {
       status: "warn",
-      message: `key holder ${id} is registered, but the newest epoch of no sealed chain names it`,
+      message: `key holder ${id} is registered, but the sealing head of no sealed chain names it`,
       remedy: `add ${id} to the recipients of the next epoch of its scope (\`groundnote sealed chain draft <scope> --tier <tier> --from <recipients.json>\`), or revoke it with \`groundnote keyholder disable ${id}\``,
     };
   });
   const rest = unnamed.length - SHOWN_HOLDERS;
-  if (rest > 0) lines.push({ status: "warn", message: `… and ${String(rest)} more key holders that the newest epoch of no sealed chain names`, remedy: "see `groundnote keyholder list`, then add or disable each as above" });
+  if (rest > 0) lines.push({ status: "warn", message: `… and ${String(rest)} more key holders that the sealing head of no sealed chain names`, remedy: "see `groundnote keyholder list`, then add or disable each as above" });
   return lines;
 }
 

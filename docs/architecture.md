@@ -1760,7 +1760,7 @@ chains (`kind_floors` of the newest strict epoch that counts), when a scope has 
 counts fails the check again from epoch 1 (`effectiveChain`, `verifyNextEpoch` with `/usr/bin/ssh-keygen` and `instance` of the config;
 an epoch that does not count, voided or standard with a voided `strict_epoch`, is skipped) or when `/usr/bin/ssh-keygen` is not executable, and warns for a chain without a sealing head
 (`sealing_head` of `GET /ops/sealed/:scope/chain`). It guards against a wrong config or a damaged store, not against a
-root host, which can forge it; it also warns for a holder registered and not revoked in `key_holder` (`GET /ops/keyholders`) that the newest epoch that counts of no chain of any scope names, the first 20 by id and the rest counted (fix: name it in the next epoch, or `keyholder disable`); `sealed-plausibility-config` (PR 10) fails for a document kind in an `autonomous` scope without
+root host, which can forge it; it also warns for a holder registered and not revoked in `key_holder` (`GET /ops/keyholders`) that the epoch at the sealing head of no chain of any scope names (a chain without a sealing head does not count here, it has its own warning), the first 20 by id and the rest counted (fix: name it in the next epoch, or `keyholder disable`); `sealed-plausibility-config` (PR 10) fails for a document kind in an `autonomous` scope without
 `dms`; `graph.profile_fields` (PR 13) refuses a key that names a sealed kind.
 
 ### 16.4 Storage and single writer (scope file, O2 decided)
