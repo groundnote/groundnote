@@ -134,7 +134,9 @@ describe("draftEpoch and listEpochs", () => {
     const db = await withEpoch1();
     const stored = db.prepare("SELECT statement, signature, signer_fingerprint, received_at FROM sealed_recipient_set").get() as Record<string, string>;
     for (const row of [{ tier: "standard", epoch: 1 }, { tier: "strict", epoch: 2 }]) {
-      expect(() => sealedInsert(db, "sealed_recipient_set", { ...row, ...stored }), JSON.stringify(row)).toThrow(/CHECK constraint failed: json_extract\(statement, '\$\.tier'\) IS tier/);
+      expect(() => {
+        sealedInsert(db, "sealed_recipient_set", { ...row, ...stored });
+      }, JSON.stringify(row)).toThrow(/CHECK constraint failed: json_extract\(statement, '\$\.tier'\) IS tier/);
     }
   });
 
