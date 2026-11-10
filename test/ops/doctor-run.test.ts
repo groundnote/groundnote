@@ -11,7 +11,7 @@ import { runDoctor, type DoctorIo } from "../../src/ops/doctor/run.js";
 import { nodeSystem, type DoctorSystem } from "../../src/ops/doctor/system.js";
 import { generateKey } from "../../src/keys/age.js";
 import { INSTANCE_KEY, KeyDirectory, writeIdentity } from "../../src/keys/directory.js";
-import { DoctorReport, type OpsStatus, type RedactionFacts } from "../../src/ops/schemas.js";
+import { DoctorReport, type Finding, type OpsStatus, type RedactionFacts } from "../../src/ops/schemas.js";
 import { MODELS } from "../../src/search/semantic/models.js";
 import { validConfig } from "../support/config.js";
 
@@ -295,6 +295,23 @@ describe("groundnote doctor", () => {
     const r = await doctor(["--json"], h.env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)) });
     expect(r.code).toBe(0);
     expect(byId(r)["approval-participants"]).toBe("warn");
+  });
+
+  it("with a sealed block asks every sealed scope's chain and reads a refusal by its code", async () => {
+    const h = await host();
+    const written = JSON.parse(readFileSync(join(h.base, "groundnote.json"), "utf8")) as { instance: string };
+    const sealed = { scopes: { acme: { tier: "strict" } }, kinds: {} };
+    writeFileSync(join(h.base, "groundnote.json"), JSON.stringify({ ...written, sealed }), { mode: 0o600 });
+    const status = { opsStatus: () => Promise.resolve(opsStatus(h)) };
+    const asked: string[] = [];
+    const empty = { instance: written.instance, scope: "acme", tier: "strict", epochs: [], sealing_head: { strict: null, standard: null } };
+    const stubbed = await doctor(["--json"], h.env, h.base, { ...status, sealedChain: (scope) => (asked.push(scope), Promise.resolve(empty)) });
+    const finding = (r: Result): Finding | undefined => DoctorReport.parse(JSON.parse(r.out)).checks.find((f) => f.id === "sealed-recipients");
+    expect(asked).toEqual(["acme"]);
+    expect(stubbed.code).toBe(3);
+    expect(finding(stubbed)).toMatchObject({ status: "fail", message: "acme: sealed, but no strict chain is stored" });
+    const refused = await doctor(["--json"], h.env, h.base, { ...status, sealedChain: () => Promise.reject(new CommandError("sealed-scope-off", "409")) });
+    expect(finding(refused)).toMatchObject({ status: "fail", message: "acme: the service gave no chain (sealed-scope-off)", remedy: "the service runs without acme in its sealed block: restart it with this groundnote.json" });
   });
 
   it("a broken groundnote.json is a fail finding (exit 3), not exit 1", async () => {
