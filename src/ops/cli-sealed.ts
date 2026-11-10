@@ -36,7 +36,12 @@ const Epoch = z
     confirmations: z.array(Confirmation),
   })
   .strict();
-const ChainAnswer = z.object({ instance: z.string(), scope: z.string(), tier: z.enum(["standard", "strict"]), epochs: z.array(Epoch) }).strict();
+const SealingHead = z.object({ strict: z.number().int().positive().nullable(), standard: z.number().int().positive().nullable() }).strict();
+/** `GET /ops/sealed/:scope/chain`; `doctor` reads it too (`sealed-recipients`, D426). */
+export const ChainAnswer = z
+  .object({ instance: z.string(), scope: z.string(), tier: z.enum(["standard", "strict"]), epochs: z.array(Epoch), sealing_head: SealingHead })
+  .strict();
+export type ChainAnswer = z.infer<typeof ChainAnswer>;
 const DraftAnswer = z.object({ scope: z.string(), tier: z.enum(["standard", "strict"]), epoch: z.number().int(), statement: z.string(), namespace: z.literal("groundnote-sealed-set") }).strict();
 const SubmitAnswer = z.object({ scope: z.string(), tier: z.enum(["standard", "strict"]), epoch: z.number().int(), signer_fingerprint: z.string(), signer_role: z.enum(["online", "recovery"]) }).strict();
 
@@ -157,6 +162,8 @@ async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<
   const answer = answerOf(ChainAnswer, await callOps(ops, "sealedChain", { params: { scope } }), "chain");
   emit(io, values.json, answer, () => {
     io.stderr(`${scope} (tier ${answer.tier}, instance ${answer.instance}): ${String(answer.epochs.length)} epochs\n`);
+    const head = (epoch: number | null): string => (epoch === null ? "none" : `epoch ${String(epoch)}`);
+    io.stderr(`sealing head: strict ${head(answer.sealing_head.strict)}, standard ${head(answer.sealing_head.standard)}\n`);
     const sets = answer.epochs.flatMap((e) => setOf(e.statement) ?? []);
     for (const e of answer.epochs) {
       io.stderr(`${e.tier} epoch ${String(e.epoch)}, signed by ${e.signer_role} signer ${e.signer_fingerprint}, received ${e.received_at}\n`);

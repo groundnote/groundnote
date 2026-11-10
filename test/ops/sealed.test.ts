@@ -135,6 +135,7 @@ describe("with the sealed block", () => {
     const shown = c.err.join("");
     expect(shown).toContain(`signed by online signer ${sshFingerprint(online.publicKey)}`);
     expect(shown).toContain(`recovery ${sshFingerprint(recovery.publicKey)}`);
+    expect(shown).toContain("sealing head: strict none, standard none");
     c.err.length = 0;
     expect(await chain(c, ["export", "acme", "--stdout"])).toBe(0);
     expect(JSON.parse(c.out.join("")) as unknown).toMatchObject({ format: CHAIN_EXPORT_FORMAT, instance: "example", scope: "acme" });
@@ -245,6 +246,8 @@ describe("confirm and rebase over the ops socket (D423)", () => {
     expect(shown).toContain("voided by epoch 3");
     expect(shown).toContain("confirmed by: h-inter001");
     expect(shown).toContain("confirmed by: none");
+    expect(shown).toContain("sealing head: strict epoch 3, standard none");
+    expect(((await (await f.get("/ops/sealed/acme/chain")).json()) as { sealing_head: unknown }).sealing_head).toEqual({ strict: 3, standard: null });
     expect(await chain(c, ["export", "acme"])).toBe(0);
     const exported = JSON.parse(readFileSync(join(c.io.cwd, "acme-sealed-chain.json"), "utf8")) as { epochs: { confirmations: { statement: string; signature: string }[] }[] };
     expect(exported.epochs.map((e) => e.confirmations.length)).toEqual([1, 0, 0]);

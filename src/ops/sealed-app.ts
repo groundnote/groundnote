@@ -4,7 +4,7 @@ import type { SealedConfig } from "../config/sealed.js";
 import type { ScopeStore } from "../db/scope-store.js";
 import type { Logger } from "../log.js";
 import type { SealedContext } from "../sealed/chain.js";
-import { draftEpoch, DraftRequest, listEpochs, submitEpoch, submitPinConfirm, type EpochOut } from "../sealed/chain-store.js";
+import { draftEpoch, DraftRequest, listEpochs, sealingHead, submitEpoch, submitPinConfirm, type EpochOut } from "../sealed/chain-store.js";
 
 /** The `sealed` block as the service runs it; null when the block is absent, and then every route answers `sealed-off`. */
 export interface SealedOps {
@@ -27,6 +27,8 @@ export interface ChainAnswer {
   scope: string;
   tier: "standard" | "strict";
   epochs: EpochOut[];
+  /** Per chain the newest epoch with pin evidence (`sealingHead`, D423): the only one a blob may go to; null without one. */
+  sealing_head: { strict: number | null; standard: number | null };
 }
 
 const Submit = z.object({ statement: z.string().min(1), signature: z.string().min(1) }).strict();
@@ -65,7 +67,10 @@ export function registerSealed(app: Hono, deps: SealedRouteDeps): void {
   app.get("/ops/sealed/:scope/chain", (c) => {
     const resolved = resolveScope(deps, c.req.param("scope"));
     if (!resolved.ok) return resolved.response;
-    const answer: ChainAnswer = { instance: resolved.sealed.instance, scope: resolved.scope, tier: resolved.tier, epochs: listEpochs(deps.scopes.open(resolved.scope)) };
+    const db = deps.scopes.open(resolved.scope);
+    const head = sealingHead(db);
+    const sealing = { strict: head.strict?.set.epoch ?? null, standard: head.standard?.set.epoch ?? null };
+    const answer: ChainAnswer = { instance: resolved.sealed.instance, scope: resolved.scope, tier: resolved.tier, epochs: listEpochs(db), sealing_head: sealing };
     return c.json(answer, 200);
   });
 
