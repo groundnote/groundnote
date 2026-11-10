@@ -207,7 +207,7 @@ scope changes back. Every other exception stays with the person.
 | `LinkOut` | `auto_adopted_at: Instant \| null`; `status: "confirmed"` while adopted and no person rejected it, so it counts in bundles (G5) |
 | bundle | an entry or head entity reached over an adopted link has `auto_adopted: true`; compact groups list them in `auto_adopted_refs` |
 | version history | `VersionOut.auto_adopted: boolean` |
-| `GET /approval/auto` | a second list, "Adopted structure", since the same day: path or both link ends, mode, basis, state (`auto` · `person-confirmed` · `reverted` · `rejected`) and, while `auto`, the form to take it back |
+| `GET /approval/auto` | a second list, "Adopted structure", since the same day: path or both link ends, mode, basis, state (`auto` · `person-confirmed` · `reverted` · `rejected`) and, while `auto`, the form to take it back; no `confirm` form (§8) |
 | `GET /approval/structure` | waiting reasons per item; requests first; bulk confirm per source (§9) |
 | `GET /approval/exceptions` | open move requests in the `large-subtree` section, with the older pending large moves |
 | `GET /approval` | "exceptions" counts open requests; next to "auto-adopted today" (rules) the count of structure |
@@ -232,10 +232,14 @@ say: adopted structure is marked, say "auto-adopted"; a request waits for a pers
   request say so before the yes, with the number of adoptions it takes over.
 - `/approval/auto` shows each adopted entity version with its number and change, and the form that works: `revert` on that
   version, saying how many later adoptions go with it; with something pending, or once a person's yes owns it, `Archive` on the
-  live entity. The state comes from the row of `review` or from the entity's archive: `person-confirmed`, `reverted`, `rejected`,
+  live entity; never a `confirm` form. The state comes from the row of `review` or from the entity's archive: `person-confirmed`, `reverted`, `rejected`,
   `archived`, `auto`.
 - `entity/<id>@<current>`, `confirm`, with no pending version: `review` rows on the adopted versions and,
   if `unconfirmed`, the version `confirm`, `active`. This also works after a revert while earlier adoptions are open.
+  From PR 3 this `confirm` writes `via = 'single'` and sets the confirmed name (architecture.md §16.4), so every page
+  that offers it shows the name, the aliases and the `changed_by` of each version it confirms; it is accepted also
+  when the current version has a `confirm` with `via` `bulk`, `move` or null (from before PR 3). Every other second
+  review of the same target is 409 `already-decided`.
 
 While a machine keeps writing, each write can answer a person's step (a new pending version, a new child): the person then
 revokes the grant, which is the answer to a machine working against them (threat model).

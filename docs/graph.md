@@ -213,7 +213,8 @@ CREATE TRIGGER link_end_once BEFORE UPDATE ON link WHEN NOT (OLD.valid_to IS NUL
   AND NEW.created_at IS OLD.created_at AND NEW.created_by IS OLD.created_by)
 BEGIN SELECT RAISE(ABORT, 'append-only'); END;       -- contract: valid_to set once; no route sets it in this phase
 
-CREATE TABLE review (                                  -- person verdicts on agent versions and proposed links
+CREATE TABLE review (                                  -- person verdicts on agent versions and proposed links;
+                                                       -- PR 3 adds via (single · bulk · move), architecture.md §16.4
   seq INTEGER PRIMARY KEY,
   id TEXT NOT NULL UNIQUE,                             -- <scope>-r<nnnn>; same id-in-scope trigger as link
   target TEXT NOT NULL,                                -- entity/<id>@<n> | link/<id>
@@ -227,7 +228,8 @@ CREATE TABLE review (                                  -- person verdicts on age
   CHECK (verdict <> 'reject' OR target GLOB 'link/*'),
   CHECK (verdict <> 'revert' OR target GLOB 'entity/*'),
   CHECK (verdict = 'confirm' OR length(trim(coalesce(reason, ''))) > 0));
-CREATE UNIQUE INDEX review_once ON review(target);    -- one verdict per entity version or link
+CREATE UNIQUE INDEX review_once ON review(target);    -- one verdict per entity version or link;
+                                                       -- PR 3: review_once per (target, via), architecture.md §16.4
 
 -- append-only pairs (BEFORE UPDATE / BEFORE DELETE → RAISE(ABORT, 'append-only')) on entity,
 -- entity_version, review; on link only BEFORE DELETE (updates go through link_end_once).
@@ -620,7 +622,9 @@ section **Structure changes** per scope (counts, newest five, link to the full p
 after (create: "new under …"; move: old → new path, subtree size), who (grant, channel), reason,
 evidence, the duplicate candidates the create overrode, and for links both ends (entity path, rule
 statement, source title) with type, confidence and reason; plus forms with `target` = the current
-version, `csrf`, and (archive) `version`. The rule page (`/approval/rules/:id`) lists the rule's
+version, `csrf`, and (archive) `version`; an entity's `confirm` form shows, for each version it confirms,
+the name, the aliases and the `changed_by`, since from PR 3 it sets the confirmed name (architecture.md
+§16.4). The rule page (`/approval/rules/:id`) lists the rule's
 pending `concerns` links with their own confirm/reject forms (G8).
 
 | Verdict | On | Effect (one transaction; `search_log` operation `review_structure`) |
@@ -632,7 +636,8 @@ pending `concerns` links with their own confirm/reject forms (G8).
 
 In modes that adopt, `revert` also names an older adopted version, and adoptions after a revert stay open
 ([structure-adoption.md](structure-adoption.md) §8). Any other review whose target is not the current version → 409 `version-outdated` (`current: entity/<id>@<n>`);
-a second review → 409 `already-decided`. Pages escape all output; no client JavaScript (D34).
+a second review → 409 `already-decided`, except, from PR 3, a single `confirm` on the current version after
+a `confirm` with `via` `bulk`, `move` or null (architecture.md §16.4). Pages escape all output; no client JavaScript (D34).
 
 ## 13. Architecture tests (extend `test/arch/architecture.test.ts`)
 

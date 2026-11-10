@@ -1806,22 +1806,25 @@ new version, so a version sealed at intake stays `n = 1`.
 
 **Confirmed name** (PR 3, B8). An entity's confirmed name and confirmed aliases are those of its newest
 version (highest version number) that a `review` `confirm` with `via = 'single'` targets, and only that
-version's: an older confirmed name never counts again. Who confirmed and when are that review's
+version's: an older confirmed name never counts again (a person who confirms A, then B, then A again
+has confirmed the third version; the first one's review, its aliases included, never counts again). Who
+confirmed and when are that review's
 `decided_by` and `decided_at`. A version the policy adopted (`structure_adoption`), a pending version, a
 `revert` version and an `archive` version are never a confirmation; an `entity_update` is effective at once
 and adopted in modes A and B (graph.md §4, structure-adoption.md §2), so the current name proves nothing.
 
 - **`review.via`** (`single` · `bulk` · `move`): a column of the graph's `review` table, added by a graph
   migration of PR 3 (not 0040) and set by the path that writes the row. `src/structure/review.ts`
-  (`POST /v1/reviews`, also from `/approval/auto`; [graph.md](graph.md) §12,
-  [structure-adoption.md](structure-adoption.md) §8), whose form shows the name, the aliases and the
-  `changed_by` of each agent version, writes `single`; `src/structure/bulk.ts` (`POST /v1/reviews/bulk`,
+  (`POST /v1/reviews` from the `confirm` form of `/approval/structure`, which by its page contract shows
+  the name, the aliases and the `changed_by` of each agent version, [graph.md](graph.md) §12,
+  [structure-adoption.md](structure-adoption.md) §8; `/approval/auto` has no `confirm` form) writes
+  `single`; `src/structure/bulk.ts` (`POST /v1/reviews/bulk`,
   structure-adoption.md §9) writes `bulk`; `src/structure/move-requests.ts` (the apply, §5) writes `move`.
   Rows from before PR 3 keep `via` null, which is no `single` confirmation: their path is unknown, so an
-  entity confirmed only before PR 3 has no confirmed name (fail-closed). Nothing is sealed before PR 3, so
+  entity confirmed only before PR 3 has no confirmed name (fail-closed) until a person confirms its current
+  version singly, which the migration admits after such a row (below). Nothing is sealed before PR 3, so
   no sealed entry is affected. No entity needs a `single` confirmation in advance: only a subject that
-  actually gets a sealed value needs one, and the sealing flow offers it there, once per person, showing
-  the name, the aliases and `changed_by` (assumption until the operator decides, §16.12).
+  actually gets a sealed value needs one, and the sealing flow offers it there (below).
 - **Bulk confirm and the apply of a move request** stay possible, also for new entities in mode C, but never
   set a confirmed name. They refuse with `409 name-unconfirmed` (remedy "Confirm the entity on its own
   first.") only an entity that has a confirmed name its current name or aliases differ from, and every
@@ -1829,9 +1832,22 @@ and adopted in modes A and B (graph.md §4, structure-adoption.md §2), so the c
   never preselects such an item.
 - **Confirming a name.** For an entity whose current version has no `single` `confirm`, `confirm` on
   `entity/<id>@<current>` in `review.ts` writes one `review` `confirm` with `via = 'single'` on the current
-  version, also when nothing is pending or the version already has a `bulk` or `move` one; it changes no
-  status and writes no version. The PR 3 graph migration makes `review_once` unique per (`target`, `via`)
-  and admits a second row on a target only as such a `single` `confirm` after a `bulk` or `move` `confirm`.
+  version, also when nothing is pending or the version already has a `confirm` with `via` `bulk`, `move` or
+  null (from before PR 3); it changes no status and writes no version. The PR 3 graph migration adds `via`
+  (`CHECK (via IS NULL OR via IN ('single','bulk','move'))`), makes `review_once` unique per (`target`,
+  `via`) and, since SQLite treats nulls in a unique index as distinct, adds two `BEFORE INSERT` triggers:
+  `review_via_set` refuses a row with `via` null, so every row from PR 3 carries its path and only rows
+  from before it are null; `review_via_admit` admits at most one verdict per (`target`, `via`) and a second
+  row on a target only as a `single` `confirm` after a `confirm` with `via` `bulk`, `move` or null. Every
+  other second review of a target is `409 already-decided` (graph.md §12), checked in `review.ts` first.
+- **Sealing flow** (assumption until the operator decides, §16.12). Where a seal or a resolution raises
+  `sealed-subject`, the flow offers the single confirmation once per person, through the listing on
+  `/approval/structure` (below): its `confirm` form posts to `POST /v1/reviews` on the approval channel
+  (person, right `decide`, CSRF) and shows the name, the aliases and `changed_by`; `review.ts` writes the
+  row. Confirming the name is a step of its own, never joined with the `SealedConfirm` a person gives by
+  Touch ID in `display` (16.6): the signer tool writes no `review`, and no `review` yields a
+  `SealedConfirm`. The flow offers the name before `display`, since a `SealedConfirm` given before a
+  single confirmation that changes the label no longer matches the current label (16.8).
 - **Confirmed label**, derived at every check and never stored: the current subject row's label is
   confirmed when it equals the entity's confirmed name at that moment. No instant is compared (newest is
   the highest version number, since one confirmation gives every pending version the same `decided_at`).
@@ -1871,7 +1887,7 @@ version's `SealedConfirm` with the greatest `at` (16.6, 16.8). Every path that c
 
 | Path (who; when effective) | Changes | Sealed entries |
 |---|---|---|
-| `entity_update` name (`propose`; at once, adopted in modes A/B, else pending) | current name | before a seal: none, the seal copies the confirmed name; for a sealed subject (between seal and first confirmation, after it, between two versions): `sealed-subject`, pending, the confirmed label unchanged; a row only on a person's single `confirm`, which outdates every confirmation with the old label (16.8) |
+| `entity_update` name (`propose`; at once, adopted in modes A/B, else pending) | current name | before a seal: none, the seal copies the confirmed name; for a sealed subject (between seal and first confirmation, after it, between two versions): `sealed-subject`, pending, the confirmed label unchanged; a row only on a person's single `confirm`; a release then needs the label of the version's `SealedConfirm` with the greatest `at` to equal the new one (16.6, 16.8), and the confirmed name is always the newest single confirmation's (A, then B, then A again: the third, never the first) |
 | `entity_update` aliases (`propose`; as above) | aliases | no row; used at sealing only once confirmed |
 | `entity_move` (`propose`; at once or a move request) | parent | none: the label is the name, not the path |
 | type | — | no path changes it, by the input schema alone: `entity_update` has no `type` (graph.md §9.2); the trigger `state-changed` (graph.md §3.2) blocks a change of type, name, aliases or parent only on a `confirm` or `archive` version; a new path is a contract change |
