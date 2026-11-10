@@ -73,7 +73,7 @@ LABEL org.opencontainers.image.title="Groundnote" \
       org.opencontainers.image.licenses="Apache-2.0" \
       io.modelcontextprotocol.server.name="dev.groundnote/groundnote"
 
-RUN apk add --no-cache libstdc++ sqlite age \
+RUN apk add --no-cache libstdc++ sqlite age openssh-keygen \
  && addgroup -S -g 10001 groundnote \
  && adduser -S -D -H -u 10001 -G groundnote -h /nonexistent -s /sbin/nologin groundnote \
  && mkdir -p /data /backups /keys \

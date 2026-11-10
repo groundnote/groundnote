@@ -7,6 +7,10 @@ import { StartupError } from "./errors.js";
 import { checkFeeders, FeedersConfig } from "./feeders.js";
 import { LexicalConfig } from "./lexical.js";
 import { checkMemory, ConnectorsConfig, MemoryConfig } from "./memory/index.js";
+import { ScopeName } from "./scope-name.js";
+import { checkSealed, SealedConfig } from "./sealed.js";
+
+export { ScopeName };
 
 export function isIanaZone(zone: string): boolean {
   if (!/^[A-Za-z]/.test(zone)) return false;
@@ -19,7 +23,6 @@ export function isIanaZone(zone: string): boolean {
   }
 }
 
-export const ScopeName = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
 const Provider = z.enum(["local", "voyage", "openai", "jina", "typesafe", "anthropic"]);
 const Off = z.object({ enabled: z.literal(false).meta({ description: "`false` switches this search stage off." }) }).strict();
 const HttpUrl = z.url({ protocol: /^https?$/ }).refine((url) => !url.endsWith("/"), {
@@ -277,11 +280,15 @@ export const ConfigFile = z
     feeders: FeedersConfig.default([]).meta({ description: "Sources that deliver meetings, mail and documents into scopes; at most 20." }),
     memory: MemoryConfig.prefault({}).meta({ description: "Entry kinds, extraction, budgets and output thresholds of the memory." }),
     connectors: ConnectorsConfig.default([]).meta({ description: "Connections to Notion, ClickUp and HubSpot, each bound to one scope; at most 100." }),
+    sealed: SealedConfig.optional().meta({
+      description: "Sealed entries: tiers per scope and kinds (architecture.md §16.3); without it nothing is sealed. Keep it absent in production for now.",
+    }),
   })
   .strict()
   .superRefine(checkApproval)
   .superRefine(checkFeeders)
-  .superRefine(checkMemory);
+  .superRefine(checkMemory)
+  .superRefine(checkSealed);
 
 export type Config = z.infer<typeof ConfigFile>;
 export type SemanticConfig = Config["search"]["semantic"];

@@ -319,6 +319,16 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
       { name: "stored_at" },
     ],
   },
+  {
+    // architecture.md §16.4: the entity's name as of the row goes with the entity; `subject_ref` is `entity/<id>` for an entity subject.
+    table: "sealed_version_subject",
+    covers: { entity: (t, row) => `${t} = ${row}subject_ref` },
+    columns: [
+      ...frame("entry_id", "n", "seq", "subject_type", "subject_ref"),
+      { name: "subject_label", removedBy: { entity: "MARK" }, nullable: true, token: "name", show: "name" },
+      ...frame("by", "at"),
+    ],
+  },
 ];
 
 function sqlString(value: string): string {

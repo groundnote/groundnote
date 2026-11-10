@@ -160,7 +160,7 @@ Cut:
 | `src/db/migrations/scope/<next free scope number>-replaced-by-rerun.ts` (number taken when F1 is implemented) | Rebuild `proposal_replaced` (pattern 0033) with `cause IN ('expired','source-version','rerun')`; `rerun` carries `source_version` like `source-version` (the version run again), its trigger checks a proposed, never-confirmed rule whose `rule_source_check` names this version and an extraction job. |
 | `src/extraction/jobs.ts` | `requeueSecretRejected` also selects `state = 'done'` jobs of the current profile with an `extraction_entry` row `outcome = 'refused' AND code = 'secret-detected'` and a ruleset other than the active one; `done` jobs need the ruleset they ran under, so `finish` stamps `rejected_ruleset` (renamed `ruleset`) on every result of a delivery, and the `replaced-by-rerun` migration widens the CHECK accordingly. |
 | `src/domain/kinds/proposal-port.ts`, `src/contracts/ports.ts` | `retireOutdated` gets the rerun case: within the same version, a re-extracted quote takes the `proposal_key` over (as D410 does across versions), and on `done`/`empty` of the rerun the open, never-confirmed proposals of the earlier run that the rerun did not file again are replaced with cause `rerun`; confirmed proposals stay untouched. |
-| `src/export/export.ts` | Export `groundnote-export/4` with the new cause. |
+| `src/export/export.ts` | Export `groundnote-export/5` with the new cause (`/4` went to the sealed tables, D419). |
 | `src/approval/*`, `src/http/errors.ts` | Rule page and provenance show `replaced {cause: rerun}`; deciding such a proposal answers `409 source-version-replaced` (or a new code, the contract question). |
 | Docs | D412, `docs/memory/extraction.md`, CHANGELOG with migration note. |
 

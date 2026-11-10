@@ -217,6 +217,21 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     about: "Destroys a rotated key: every copy and export encrypted before its rotation becomes unreadable for good. Needs a passed probe of a copy under the new key (ops socket).",
     examples: ["groundnote key discard --scope acme --key k0123456789ab --confirm k0123456789ab"],
   },
+  "sealed chain": {
+    usage: [
+      "groundnote sealed chain draft <scope> --tier strict|standard --from <recipients.json> [--out <file>] [--json]",
+      "groundnote sealed chain submit <scope> <file> [--signature <file.sig>] [--json]",
+      "groundnote sealed chain show <scope> [--json]",
+      "groundnote sealed chain export <scope> [--out <file>] [--json]",
+    ],
+    about:
+      "Signed recipient chains of a scope (ops socket): draft writes the next epoch to sign with ssh-keygen -Y sign, submit stores it after the signature check, show lists old and new signers with role and fingerprint, export writes the chain as signed. Answers sealed-off without the sealed block.",
+    examples: [
+      "groundnote sealed chain draft acme --tier strict --from recipients.json",
+      "groundnote sealed chain submit acme acme-strict-1.json",
+      "groundnote sealed chain show acme",
+    ],
+  },
   restore: {
     usage: ["groundnote restore --to <path> --scope <s> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]", "groundnote restore --ops --to <path> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]"],
     about: "Restores a scope from its backup into a new file, with checks and the journal's tombstones; needs no service. Without a journal newer than the restored state it refuses, unless --accept-lost-tombstones. --ops brings ops.sqlite back the same way, with its schema compared.",

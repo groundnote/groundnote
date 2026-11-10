@@ -12,6 +12,7 @@ import type { Config } from "../../src/config/file.js";
 import { jsonLogger } from "../../src/log.js";
 import { KeyDirectory } from "../../src/keys/directory.js";
 import { createOpsApp, type FeederOps, type MemoryOps, type OpsDeps, type VectorIndexOps } from "../../src/ops/app.js";
+import type { SealedOps } from "../../src/ops/sealed-app.js";
 import { openStores, tempDir, type Stores } from "./db.js";
 import { randomSecret } from "./secrets.js";
 
@@ -35,6 +36,7 @@ export interface OpsFixtureOptions {
   now?: () => Date;
   feeders?: FeederOps;
   memory?: MemoryOps;
+  sealed?: SealedOps | null;
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -70,6 +72,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
     keyDir,
     feeders: options.feeders ?? NO_FEEDERS,
     memory: options.memory ?? NO_MEMORY,
+    sealed: options.sealed ?? null,
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),
     probe: options.probe ?? ((scopes) => probeBackups({ ...base, snapshot: vacuumInto }, scopes)),

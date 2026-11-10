@@ -11,6 +11,7 @@ import { writeVectors } from "../../src/search/semantic/vector-store.js";
 import { reindexPassages } from "../../src/db/passages.js";
 import { writePassageVectors } from "../../src/search/semantic/passage-store.js";
 import { insert, jamieSource, ruleRow, version } from "./db.js";
+import { entry as sealedEntry, sealedInsert, sealedVersion, subject } from "./sealed.js";
 
 // The canary of docs/redaction.md §13: in every content column of section 2, all data invented.
 
@@ -264,5 +265,8 @@ export function seedColumnWords(db: Db): { words: Map<string, ColumnWord>; contr
     decided_by: null, decided_by_identity: null, decided_at: null, decision_reason: null, new_version: null,
   });
   db.prepare("UPDATE move_request SET status = 'declined', decided_by = 'person:1', decided_by_identity = 'anna@example.org', decided_at = ?, decision_reason = ? WHERE id = 'acme-q0001'").run(AT, put("move_request.decision_reason/entity", entity));
+  sealedInsert(db, "sealed_entry", sealedEntry(1));
+  sealedInsert(db, "sealed_version", sealedVersion("acme-s0001", 1));
+  sealedInsert(db, "sealed_version_subject", subject("acme-s0001", 1, 1, { subject_type: "entity", subject_ref: entity, subject_label: put("sealed_version_subject.subject_label/entity", entity) }));
   return { words, control, targets: [source, mail, rule, entity, link] };
 }

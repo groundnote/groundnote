@@ -59,6 +59,7 @@ Those were scratch runs; the tests of section 13 now hold this (`test/db/redacti
 | `entity/<id>` | every `entity_version` | `name`, `aliases`, `evidence`, `reason` | `id`, `version`, `type`, `parent_id`, `status`, validity, `change`, `channel`, `changed_by`, `changed_at`; `entity_closure` |
 | | every `review` with target `entity/<id>@<n>` | `reason` | all other columns |
 | | every `move_request` with the entity as `entity_id`, `from_parent` or `to_parent` | `reason`, `decision_reason` | all other columns; a request on a redacted entity leaves the list, one to a redacted parent can only be declined, and a person's words on a request whose end is already redacted are stored as the marker, also in the `review` and `entity_version` the decision writes |
+| | every `sealed_version_subject` with `subject_ref` `entity/<id>` (scope 0040, D419) | `subject_label` | all other columns; the copies of the name inside signed statements (`sealed_operation.statement`, `sealed_event.statement`) stay until PR 8 (architecture.md §16.4, Q16) |
 | `link/<id>` | the `link` row | `reason`, `evidence` | `id`, ends, `type`, `origin`, `confidence`, validity, `created_*` |
 | | every `review` with target `link/<id>` | `reason` | all other columns |
 
@@ -514,13 +515,14 @@ the registry.
 
 | Group | Table | Column treatment |
 |---|---|---|
-| 1 content | `source`, `source_segment`, `source_attachment`, `source_auth`, `rule_version`, `decision`, `entity_version`, `link`, `review` | Registry. Frame columns as in section 2; content columns as in the rule table. |
+| 1 content | `source`, `source_segment`, `source_attachment`, `source_auth`, `rule_version`, `decision`, `entity_version`, `link`, `review`, `sealed_version_subject` (scope 0040, D419) | Registry. Frame columns as in section 2; content columns as in the rule table. |
 | 2 frame (no content of a target) | `meta` (`scope`, `created_at`) | ids, times |
 | | `rule` (`id`, `created_at`, `created_by`), `entity` (`id`, `scope`, `created_at`, `created_by`), `entity_closure` (`ancestor_id`, `descendant_id`) | ids, times, grant ids |
 | | `classification` (`rule_id`, `ruleset`, `mode`, `classes`, `exceptions`, `patterns`, `detector`, `sender`, `sender_basis`, `model`, `outcome`, `reasons`, `basis`, `classified_at`) | ids from the ruleset only: `patterns` and `classes` are pattern and class ids, `detector` is `<signal-id>@<field>`, `sender_basis` an enum, `basis` is `exception:<id>`, `class-review:<id>` and the like (`src/decision/policy/classify.ts`, `resolve.ts`, `sender.ts`); no text of the rule |
 | | `secret_finding` (`source_id`, `ruleset`, `patterns`, `grant_id`, `channel`, `found_at`) | ids, no text (D78) |
 | | `redaction` (`id`, `target`, `category`, `decided_by`, `decided_by_identity`, `redacted_at`), `redaction_seal` | the tombstone itself |
 | | `feedback` (`search_id`, `ref`, `verdict`, `given_by`, `given_at`) | refs only |
+| | sealed entries until PR 8 (scope 0040, D419, architecture.md §16.4): `sealed_recipient_set` (`tier`, `statement`, `signature`, `signer_fingerprint`, `received_at`), `sealed_entry` (`id`, `kind`, `form`, `origin`, `created_at`, `created_by`), `sealed_version` (`entry_id`, `valid_until`, `document_date`, `media_type`, `created_at`, `created_by`), `sealed_blob` (`entry_id`, `tier`, `blob`, `blob_sha256`), `sealed_blob_check` (`entry_id`, `blob_sha256`, `verify_kind`, `holder_id`, `statement`, `signature`, `checked_at`) | ids, enums, times, signed statements about ciphertext and the age file; never a value or a hash over one (S2); plain `_no_update` and `_no_delete` |
 | 3 log | `search_log` (`id`, `at`, `grant_id`, `channel`, `operation`, `outcome`, `cross_scope`, `refs`, `input_sha256` frame; `terms`, `variants`, `stages` scrubbed by `src/redaction/purge.ts`, section 4.4) | |
 | 4 derived, with a hook in `DERIVED_PURGES` | `vec_rule` (`model`, `text_sha256`, `embedded_at`, `vector`), `rule_fts`, `rejected_fts` (`keywords`, `statement`, `relations`, `quote`), `lex_word`, `lex_stem` (same columns), `lex_tri` (`body`), `lex_doc` (`status`, `valid_from`, `valid_until`), `lex_meta` (`key`, `value`: a build fingerprint), `lex_word_vocab`, `lex_stem_vocab` (fts5vocab views of `lex_word`, `lex_stem`), `entity_fts` (`name`, `aliases`), `source_reading` (`source_id`, `form`, `value`), the passage index (D403): `passage` (`source_id`, `title`, `heading_path`, `text`, `text_sha256`, `edited_at`), `lex_passage_word`, `lex_passage_stem`, `lex_passage_tri`, `lex_passage_doc`, `lex_passage_meta`, `lex_passage_word_vocab`, `lex_passage_stem_vocab`, `vec_passage` | rows deleted or re-derived |
 
@@ -529,7 +531,7 @@ lists them too. `meta`; `grant` (`id`, `kind`, `auth`, `identity`, `scopes`, `ri
 operator data); `backup_state` (`scope`, times, `verify_result`, `probe_result`: check names, rule ids
 and codes, no text; `verified_counts`, `export_sha256`); `backup_run` (`result`: same); `ai_usage`
 (`month`, `provider`, `model`, `scope`, `grant_id`, `updated_at`); new `redaction_log` (`target` is a ref, the
-rest ids and enums), `redaction_purge`, `redaction_foreign_scrub` (random ids of search-log rows), `scope_key` (public recipients only).
+rest ids and enums), `redaction_purge`, `redaction_foreign_scrub` (random ids of search-log rows), `scope_key` (public recipients only), `key_holder` (ops 0040, D419: holder id, kind, public age recipient, the channel's public `auth_key`, times).
 
 ### 3.3 The single exemption
 
