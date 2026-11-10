@@ -68,6 +68,8 @@ class FakeApi {
   /** A cancel is refused with this HTTP status. */
   cancelStatus: number | null = null;
   resultsFailures = 0;
+  /** List calls answered with a 500 before the list works again. */
+  listFailures = 0;
   /** Batches whose results answer 404, as one deleted between list and read. */
   readonly goneResults = new Set<string>();
   /** Runs after the provider made the batch, before it answers. */
@@ -94,6 +96,10 @@ class FakeApi {
     const [, id, action] = url.slice(ANTHROPIC_BATCHES_URL.length).split("/");
     this.calls.push(`${method} ${action ?? (id === undefined ? "batches" : "batch")}`);
     if (id === undefined && method === "GET") {
+      if (this.listFailures > 0) {
+        this.listFailures -= 1;
+        return new Response("{}", { status: 500 });
+      }
       const live = [...this.batches].filter(([, b]) => !b.deleted).reverse();
       const data = live.map(([bid, b]) => ({ id: bid, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: EXPIRES_AT, ended_at: null }));
       return Response.json({ data, has_more: false, last_id: data.at(-1)?.id ?? null });
@@ -256,6 +262,27 @@ describe("the batch runner (D415)", () => {
     expect(answer.ok).toBe(true);
     expect(jobOf(w.db)).toMatchObject({ state: "done" });
     expect(w.proposals.proposals).toHaveLength(1);
+  });
+
+  it("never gives up a row without a provider id on failed searches: it counts them, keeps searching and takes the batch over once the list works", async () => {
+    const api = setup();
+    api.lostAnswer = true;
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.lostAnswer = false;
+    api.listFailures = 70;
+    api.end();
+    later(11);
+    for (let i = 0; i < 65; i += 1) await runner.tick();
+    expect(w.db.prepare("SELECT provider_id, state, failures FROM extraction_batch").get()).toEqual({ provider_id: null, state: "submitting", failures: 65 });
+    expect(batchHealth(w.db, w.now.at).failing[0]?.failures).toBe(65);
+    expect(api.count("DELETE batch")).toBe(0);
+    api.listFailures = 0;
+    await runner.tick();
+    expect(w.db.prepare("SELECT provider_id, state, failures FROM extraction_batch").get()).toEqual({ provider_id: "msgbatch_1", state: "in_progress", failures: 0 });
+    await runner.tick();
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(api.count("DELETE batch")).toBe(1);
   });
 
   it("names the links a batch delivery's proposals dropped in the done outcome, as the single claim does (D416)", async () => {

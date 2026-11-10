@@ -174,13 +174,15 @@ export class BatchRunner {
 
   /**
    * One step per open row. A step that fails counts in the row (`failures`, `last_error`, in a statement of its own, so a
-   * failed write of the step leaves the count intact), a step that holds sets the count back; a row at
-   * `BATCH_STEP_FAILURES_GIVE_UP` is given up instead of stepped.
+   * failed write of the step leaves the count intact), a step that holds sets the count back; a row with a provider id at
+   * `BATCH_STEP_FAILURES_GIVE_UP` is given up instead of stepped. A row without one is never given up on a count: the
+   * batch the provider may have made is known only by the search, so the row keeps searching every tick and only
+   * `findSubmitted` ends it, after a search that completed (`doctor` still turns red on its count).
    */
   private async advance(scope: string, db: Db): Promise<void> {
     for (const row of openBatches(db)) {
-      if (row.failures >= BATCH_STEP_FAILURES_GIVE_UP) {
-        await this.giveUp(scope, db, row);
+      if (row.provider_id !== null && row.failures >= BATCH_STEP_FAILURES_GIVE_UP) {
+        await this.giveUp(scope, db, row, row.provider_id);
         continue;
       }
       try {
@@ -207,22 +209,25 @@ export class BatchRunner {
   }
 
   /**
-   * A row whose steps failed `BATCH_STEP_FAILURES_GIVE_UP` times in a row. The provider first, so no local write that
-   * may fail itself stands before the DELETE: a cancel (refused for a batch that has ended, ignored), then the DELETE (a
+   * A row with a provider id whose steps failed `BATCH_STEP_FAILURES_GIVE_UP` times in a row. The provider first, so no
+   * local write that may fail itself stands before the DELETE: a cancel (refused for a batch that has ended, logged and
+   * passed over), then the DELETE (a
    * batch the provider no longer knows counts as deleted). A DELETE refused, as for a batch still canceling, is tried
    * again next tick. Then locally as for a batch that ends without its results read: its whole reservation is booked
    * as spent, and since its results are gone its jobs go back to `queued` on the live lane without an attempt counted
    * (a replaced profile's end `failed(profile-replaced)`), so no source drops out of the extraction.
    */
-  private async giveUp(scope: string, db: Db, row: BatchRow): Promise<void> {
-    if (row.provider_id !== null) {
-      await this.deps.client.cancel(row.provider_id).catch(() => undefined);
-      try {
-        await this.deps.client.remove(row.provider_id);
-      } catch (error) {
-        this.deps.log.warn("extraction-batch-delete-failed", { scope, batch: row.id, ...failureFields(error) });
-        return;
-      }
+  private async giveUp(scope: string, db: Db, row: BatchRow, providerId: string): Promise<void> {
+    try {
+      await this.deps.client.cancel(providerId);
+    } catch (error) {
+      this.deps.log.warn("extraction-batch-cancel-refused", { scope, batch: row.id, reason: "given-up", ...failureFields(error) });
+    }
+    try {
+      await this.deps.client.remove(providerId);
+    } catch (error) {
+      this.deps.log.warn("extraction-batch-delete-failed", { scope, batch: row.id, ...failureFields(error) });
+      return;
     }
     const now = this.deps.now();
     const jobs = jobsOfBatch(db, row.id);
@@ -234,8 +239,7 @@ export class BatchRunner {
           if (job.profile_hash !== hash) replaceBatched(db, job.id, row.id, now);
           else releaseBatched(db, job.id, row.id, now, "live");
         }
-        // A row without a provider id never reached a batch that could be deleted.
-        setState(db, row.id, row.provider_id === null ? "lost" : "deleted", now.toISOString());
+        setState(db, row.id, "deleted", now.toISOString());
       })();
     } catch (error) {
       this.deps.log.error("extraction-batch-give-up-failed", { scope, batch: row.id, ...failureFields(error) });
