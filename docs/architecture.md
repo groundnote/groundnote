@@ -2015,7 +2015,12 @@ newer `pending` version does not displace it, and an operation keeps releasing t
   scope, sid, `n`, blob hash, subject and label; the only state a holder releases into a sink other than
   `display`. The host lets a release there pass only while the current subject row's label is confirmed
   (16.4) and equals the label of that version's confirmation with the greatest `at` (a rename a person
-  confirmed needs a new confirmation from `display`; until then `409 sealed-unconfirmed`, fail-closed). This
+  confirmed needs a new confirmation from `display` only where the new label differs from that one's; until
+  then `409 sealed-unconfirmed`, fail-closed). An existing `SealedConfirm` counts again (decided
+  2026-11-10) once the confirmed label again equals its label exactly, with subject id and blob hash
+  unchanged, while it is the version's one with the greatest `at`: after A, B and A again without a
+  confirmation of B the confirmation of A counts, with one of B a new one of A is needed. Its id, content
+  and label are those a person confirmed, so such a release carries nothing unconfirmed. This
   comparison is the host's, and the signer tool's when it signs an operation (16.8); the holder has no
   subject rows and compares only the operation's signed label with the confirmation (16.8). The bytes are
   built only by the signing side: `n`, blob hash and subject id by the CLI from the blob it encrypted
@@ -2114,7 +2119,8 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   differs from that confirmation's (16.6), and the signer tool refuses to sign an operation whose ref label
   differs from the label of its own newest confirmation of that version (for an unversioned ref, of that
   sid), where its list (16.6) holds one. A label reaches a subject row only as a confirmed name (16.4) and a
-  release only after a new confirmation from `display`, so neither a rename before the seal nor one after
+  release only with a confirmation from `display` of exactly that label as the one with the greatest `at`
+  (an older one counts again only so, 16.6), so neither a rename before the seal nor one after
   it passes silently. Signer tool and holder window show beside the label the label sealed into row `seq`
   1 (`sealed_label`, present iff it differs), marked, and always, when the label comes from an agent version,
   who gave it and when (`named`, set by the host exactly then: the `changed_by` of that entity version and
@@ -2319,7 +2325,8 @@ the signer tool shows the bound of all releasing holders (16.5, 16.8) · Q10 `ma
 `POST /v1/sealed` and `…/versions` · Q11 `subject_label` in the operation's ref and in the `SealedConfirm`,
 equal to the confirmation with the greatest `at` or refused (`label-mismatch`); a subject row takes only
 a confirmed name, a rename reaches one only after a person confirmed it (`sealed-subject`) and a release
-only after a new confirmation; both labels shown with who gave the label when (16.4, 16.6, 16.8) · Q12 a policy confirmation makes a
+only with a confirmation of exactly that label as the one with the greatest `at`, an older one
+counting again (A, B, A without a confirmation of B); both labels shown with who gave the label when (16.4, 16.6, 16.8) · Q12 a policy confirmation makes a
 version `active` for sealing, masking and the DMS clean-up but is never a reason to release; every sink
 but `display` needs a signer's `SealedConfirm` (16.6) · Q13 holder-signed hash mapping, checked with the
 holder's `signing_key` · Q14 per served scope a signature of a signer of that scope's strict chain on the
@@ -2367,7 +2374,7 @@ advance (16.4).
   (proposal §6.2, §6.3).
 - B7 label binding: the operation's signed `subject_label` must equal the one of the signer's
   `SealedConfirm`; a rename of the subject entity raises `sealed-subject` and reaches a subject row only
-  after a person confirmed it, and a release only after a new confirmation from `display`; signer tool and
+  after a person confirmed it, and a release only after a confirmation of that label from `display` (16.6); signer tool and
   holder window show the sealed label beside it (proposal §5.4, §8: an agent's rename via `entity_update`
   made the signer sign another person's name beside the right id).
 - B8 confirmed names: a subject row, row `seq` 1 and a resolution included, takes only the entity's
