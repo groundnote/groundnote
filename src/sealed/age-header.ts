@@ -20,7 +20,7 @@ export interface AgeHeader {
   length: number;
 }
 
-export type AgeHeaderCode = "age-header-version" | "age-header-line" | "age-header-stanza" | "age-header-body" | "age-header-mac" | "age-header-payload";
+export type AgeHeaderCode = "sealed-age-header-version" | "sealed-age-header-line" | "sealed-age-header-stanza" | "sealed-age-header-body" | "sealed-age-header-mac" | "sealed-age-header-payload";
 
 const VERSION_LINE = "age-encryption.org/v1";
 const BODY_LINE = 64;
@@ -47,9 +47,9 @@ class Lines {
   /** The next line without its `\n`; every byte printable ASCII. */
   next(): string {
     const end = this.blob.indexOf(0x0a, this.at);
-    if (end < 0) throw new HeaderError("age-header-line");
+    if (end < 0) throw new HeaderError("sealed-age-header-line");
     const line = this.blob.subarray(this.at, end);
-    if (line.some((byte) => byte < 0x20 || byte > 0x7e)) throw new HeaderError("age-header-line");
+    if (line.some((byte) => byte < 0x20 || byte > 0x7e)) throw new HeaderError("sealed-age-header-line");
     this.at = end + 1;
     return Buffer.from(line).toString("latin1");
   }
@@ -60,7 +60,7 @@ function readBody(lines: Lines): Buffer {
   for (;;) {
     const line = lines.next();
     const part = line.length <= BODY_LINE ? decodeBase64NoPad(line) : undefined;
-    if (part === undefined) throw new HeaderError("age-header-body");
+    if (part === undefined) throw new HeaderError("sealed-age-header-body");
     parts.push(part);
     if (line.length < BODY_LINE) return Buffer.concat(parts);
   }
@@ -68,13 +68,13 @@ function readBody(lines: Lines): Buffer {
 
 function readStanza(line: string, lines: Lines): AgeStanza {
   const [type, ...args] = line.slice(3).split(" ");
-  if (type === undefined || [type, ...args].some((arg) => !/^[\x21-\x7e]+$/.test(arg))) throw new HeaderError("age-header-stanza");
+  if (type === undefined || [type, ...args].some((arg) => !/^[\x21-\x7e]+$/.test(arg))) throw new HeaderError("sealed-age-header-stanza");
   return { type, args, body: readBody(lines) };
 }
 
 function parse(blob: Uint8Array): AgeHeader {
   const lines = new Lines(blob);
-  if (lines.next() !== VERSION_LINE) throw new HeaderError("age-header-version");
+  if (lines.next() !== VERSION_LINE) throw new HeaderError("sealed-age-header-version");
   const stanzas: AgeStanza[] = [];
   for (;;) {
     const line = lines.next();
@@ -83,9 +83,9 @@ function parse(blob: Uint8Array): AgeHeader {
       continue;
     }
     const mac = line.startsWith("--- ") ? decodeBase64NoPad(line.slice(4)) : undefined;
-    if (mac?.length !== 32) throw new HeaderError(line.startsWith("---") ? "age-header-mac" : "age-header-stanza");
-    if (stanzas.length === 0) throw new HeaderError("age-header-stanza");
-    if (blob.length - lines.at < MIN_PAYLOAD) throw new HeaderError("age-header-payload");
+    if (mac?.length !== 32) throw new HeaderError(line.startsWith("---") ? "sealed-age-header-mac" : "sealed-age-header-stanza");
+    if (stanzas.length === 0) throw new HeaderError("sealed-age-header-stanza");
+    if (blob.length - lines.at < MIN_PAYLOAD) throw new HeaderError("sealed-age-header-payload");
     return { stanzas, mac, length: lines.at };
   }
 }

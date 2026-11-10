@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ScopeName } from "../config/file.js";
 import { EntityRef } from "../contracts/kinds.js";
 import { Instant } from "../domain/schemas.js";
-import { decodeAgeRecipient } from "../keys/age-recipient.js";
+import { decodeAgeRecipient } from "./age-recipient.js";
 
 /**
  * The signed statements of the sealed store (docs/architecture.md §16.5). Every schema is `.strict()`: a key the

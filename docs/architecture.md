@@ -87,7 +87,7 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
 | `src/approval/` | server-rendered pages (`hono/html`, no client JS), dev login, "Structure changes" | auth, domain, search, graph, decision, structure |
 | `src/ops/` listener | ops listener on a Unix socket (`app.ts`): scopes, grants, backup run/probe/verify, `GET /ops/status`, `GET /ops/feeders`, source refresh (section 11); runs inside the service | config, db, backup, export, ops/doctor (pure checks), feeders |
 | `src/redaction/` | ([redaction.md](redaction.md) section 6) `redact.ts` (only writer of new tombstones outside replay), `replay.ts`, `purge.ts`, `derived.ts`, `residue.ts`, `targets.ts`, `preview.ts`, `schemas.ts` | db, domain, graph, search/lexical; imported only as AT2e says |
-| `src/keys/` | `age.ts` (the only importer of `age-encryption`), `directory.ts` (`GROUNDNOTE_KEY_DIR`), `age-header.ts` and `age-recipient.ts` (age header and recipients read without the cipher, D422) | node | backup, `src/http/routes/export.ts`, ops, doctor, `src/main.ts`; `src/sealed/**` only `age.ts`, `age-header.ts`, `age-recipient.ts` (16.2) |
+| `src/keys/` | `age.ts` (the only importer of `age-encryption`), `directory.ts` (`GROUNDNOTE_KEY_DIR`) | node | backup, `src/http/routes/export.ts`, ops, doctor, `src/main.ts` |
 | `src/ops/` CLI | `groundnote` (`cli.ts` bin entry, `cli-run.ts`, `cli-*.ts`, [cli.md](cli.md)) and `doctor/` (`checks.ts`, `service-checks.ts`, `stage-checks.ts`, `checks-redaction.ts` pure check functions, gatherers); `cli.ts` loads `main.ts` by dynamic `import()` for `serve`, the rest of `ops` never imports it | config, backup (local restore), export (archive format), security/model-output, ops/doctor, the pure parsers `feeders/jamie-transcript.ts` and `feeders/mail-parse.ts`, and from domain/search/graph **only the schema modules**: `domain/schemas.ts`, `domain/ids.ts`, `domain/source-schemas.ts`, `domain/proposal-schemas.ts`, `search/schemas.ts`, `graph/schemas.ts`, `graph/ids.ts`, `graph/page.ts`, `graph/config.ts`, `graph/link-types.ts` — **never** decision, structure, approval, redaction, mcp, http, auth or a writer module |
 | `src/sealed/` | (section 16, not built) `store.ts`, the only writer of `sealed_entry`, `sealed_version` and generation 1 of `sealed_blob` (PR 3); `intake.ts` (PR 9); `mask.ts` (PR 11) | fixed in PR 3 |
 | `src/main.ts` | wiring for `groundnote serve` | all |
@@ -1711,8 +1711,10 @@ imports `src/sealed/store.ts` (transitive closure as AT1, Q1 decided). **AT-S2**
 source writer (feeders, the lane path, `/v1/sources`, the Notion connector, attachment text including OCR
 text from a DMS) passes `intake.ts`. `age-encryption` stays imported only by `src/keys/age.ts`; host-side
 encryption to `age1tag1…` uses typage's `TagRecipient`, no plugin, no native code (`encryptToRecipients`, PR 2d).
-`src/sealed/**` imports from `src/keys/**` only `age.ts`, `age-header.ts` and `age-recipient.ts`, never the key
-directory or `mac.ts` (architecture test, D422).
+The import closure of `src/sealed/**` holds no file of `src/keys/**` (architecture test, D422), so MCP may import
+`statements.ts` under AT1; the age header and recipients are read by `src/sealed/age-header.ts` and
+`src/sealed/age-recipient.ts`, plain parsing without key material. A later need of `src/keys` is decided by the cut of
+that PR.
 
 ### 16.3 Configuration `sealed` (PR 2 and later)
 
@@ -1920,18 +1922,18 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   one recovery recipient; the signed `RecipientSet` states this (`chainShape`), so holders, CLI and
   enrolment refuse a chain that breaks it. Epochs count per chain (exactly previous + 1); a host-registered holder is inert
   until a signed epoch names it.
-- **Recipients** (PR 2d, D422; `decodeAgeRecipient`, `src/keys/age-recipient.ts`): plain bech32 (BIP 173) in lower
+- **Recipients** (PR 2d, D422; `decodeAgeRecipient`, `src/sealed/age-recipient.ts`): plain bech32 (BIP 173) in lower
   case with a valid checksum and zero padding; HRP `age` carries 32 X25519 bytes, HRP `age1tag` a compressed
   P-256 point of 33 bytes on the curve (typage's `TagRecipient`); every other HRP (`age1pq`, `age1tagpq`, plugins) is
-  refused (`age-recipient-not-bech32`, `-checksum`, `-hrp`, `-length`, `-point`).
+  refused (`sealed-recipient-not-bech32`, `-checksum`, `-hrp`, `-length`, `-point`).
 - **Structural blob check** (PR 2d, D422; `checkBlobStructure(blob, set)`, `src/sealed/blob-structure.ts`, proposal
   §4.6), against the set of the chain and epoch the blob names, without a key. The header is read by an own strict
-  parser (`src/keys/age-header.ts`: version line, stanzas, MAC line; printable lines, canonical unpadded base64,
+  parser (`src/sealed/age-header.ts`: version line, stanzas, MAC line; printable lines, canonical unpadded base64,
   64-character body lines and a shorter last one, a 32-byte MAC, at least 32 payload bytes; the MAC is not checked).
   Only `X25519` (one 32-byte argument) and `p256tag` (a 4-byte tag and a 65-byte share) stanzas with a 32-byte body;
   one stanza per recipient; as many `p256tag` stanzas as the set has `age1tag1…` recipients; every tag equal to
   `HMAC-SHA256(key "age-encryption.org/p256tag", share ‖ SHA-256(point)[0:4])[0:4]` of a distinct recipient. Alarm
-  codes: `sealed-blob-header` (with the parser's `age-header-*` code), `sealed-blob-stanza-type` (scrypt, grease,
+  codes: `sealed-blob-header` (with the parser's `sealed-age-header-*` code), `sealed-blob-stanza-type` (scrypt, grease,
   plugin, post-quantum), `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`, `sealed-blob-recipient-types`,
   `sealed-blob-unknown-tag`, `sealed-blob-tag-twice`; success counts `x25519` and `p256tag` and names the tag
   holders. **Limit:** X25519 stanzas name no recipient, so a swapped X25519 recipient passes, and a tag binds no

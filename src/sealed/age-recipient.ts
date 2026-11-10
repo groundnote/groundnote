@@ -7,7 +7,7 @@ import { ECDH } from "node:crypto";
  */
 
 export type AgeRecipientType = "X25519" | "p256tag";
-export type AgeRecipientCode = "age-recipient-not-bech32" | "age-recipient-checksum" | "age-recipient-hrp" | "age-recipient-length" | "age-recipient-point";
+export type AgeRecipientCode = "sealed-recipient-not-bech32" | "sealed-recipient-checksum" | "sealed-recipient-hrp" | "sealed-recipient-length" | "sealed-recipient-point";
 
 /** `key`: the 32 X25519 bytes or the 33 bytes of the compressed P-256 point, as the recipient string carries them. */
 export interface AgeRecipientKey {
@@ -71,14 +71,14 @@ export function decodeAgeRecipient(recipient: string): { ok: true; recipient: Ag
   const separator = recipient.lastIndexOf("1");
   const hrp = recipient.slice(0, separator);
   const data = recipient.slice(separator + 1);
-  if (separator < 1 || data.length < 6 || !/^[a-z0-9]+$/.test(hrp)) return { ok: false, code: "age-recipient-not-bech32" };
+  if (separator < 1 || data.length < 6 || !/^[a-z0-9]+$/.test(hrp)) return { ok: false, code: "sealed-recipient-not-bech32" };
   const words = Array.from(data, (c) => CHARSET.indexOf(c));
-  if (words.includes(-1)) return { ok: false, code: "age-recipient-not-bech32" };
-  if (polymod([...hrpExpand(hrp), ...words]) !== 1) return { ok: false, code: "age-recipient-checksum" };
+  if (words.includes(-1)) return { ok: false, code: "sealed-recipient-not-bech32" };
+  if (polymod([...hrpExpand(hrp), ...words]) !== 1) return { ok: false, code: "sealed-recipient-checksum" };
   const form = KEY_BYTES.get(hrp);
-  if (form === undefined) return { ok: false, code: "age-recipient-hrp" };
+  if (form === undefined) return { ok: false, code: "sealed-recipient-hrp" };
   const key = wordsToBytes(words.slice(0, -6));
-  if (key?.length !== form.bytes) return { ok: false, code: "age-recipient-length" };
-  if (form.type === "p256tag" && !isCompressedP256(key)) return { ok: false, code: "age-recipient-point" };
+  if (key?.length !== form.bytes) return { ok: false, code: "sealed-recipient-length" };
+  if (form.type === "p256tag" && !isCompressedP256(key)) return { ok: false, code: "sealed-recipient-point" };
   return { ok: true, recipient: { type: form.type, key } };
 }

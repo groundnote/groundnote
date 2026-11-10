@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeAgeRecipient } from "../../src/keys/age-recipient.js";
+import { decodeAgeRecipient } from "../../src/sealed/age-recipient.js";
 import { AgeRecipient } from "../../src/sealed/statements.js";
 import { bech32, bech32Words, tagRecipient, toWords, x25519Recipient } from "../helpers/sealed-keys.js";
 
@@ -26,38 +26,38 @@ describe("age recipients", () => {
 
   it("refuses a wrong checksum, in the schema too", async () => {
     for (const recipient of [await x25519Recipient(), tagRecipient()]) {
-      expect(code(brokenChecksum(recipient))).toBe("age-recipient-checksum");
-      expect(AgeRecipient.safeParse(brokenChecksum(recipient)).error?.issues.map((issue) => issue.message)).toContain("age-recipient-checksum");
+      expect(code(brokenChecksum(recipient))).toBe("sealed-recipient-checksum");
+      expect(AgeRecipient.safeParse(brokenChecksum(recipient)).error?.issues.map((issue) => issue.message)).toContain("sealed-recipient-checksum");
     }
   });
 
   it("refuses a wrong length for each form", () => {
-    expect(code(bech32("age", Buffer.alloc(31, 1)))).toBe("age-recipient-length");
-    expect(code(bech32("age", Buffer.alloc(33, 1)))).toBe("age-recipient-length");
-    expect(code(bech32("age1tag", Buffer.concat([Buffer.from([2]), Buffer.alloc(31, 1)])))).toBe("age-recipient-length");
-    expect(code(bech32("age1tag", Buffer.concat([Buffer.from([2]), Buffer.alloc(33, 1)])))).toBe("age-recipient-length");
+    expect(code(bech32("age", Buffer.alloc(31, 1)))).toBe("sealed-recipient-length");
+    expect(code(bech32("age", Buffer.alloc(33, 1)))).toBe("sealed-recipient-length");
+    expect(code(bech32("age1tag", Buffer.concat([Buffer.from([2]), Buffer.alloc(31, 1)])))).toBe("sealed-recipient-length");
+    expect(code(bech32("age1tag", Buffer.concat([Buffer.from([2]), Buffer.alloc(33, 1)])))).toBe("sealed-recipient-length");
     expect(AgeRecipient.safeParse(bech32("age", Buffer.alloc(31, 1))).success).toBe(false);
   });
 
   it("refuses another HRP, among them the post-quantum forms the sealed store does not take", () => {
     for (const hrp of ["age1pq", "age1tagpq", "agf", "age1se"]) {
-      expect(code(bech32(hrp, Buffer.alloc(32, 1)))).toBe("age-recipient-hrp");
+      expect(code(bech32(hrp, Buffer.alloc(32, 1)))).toBe("sealed-recipient-hrp");
     }
     expect(AgeRecipient.safeParse(bech32("age1tagpq", Buffer.alloc(32, 1))).success).toBe(false);
   });
 
   it("refuses a tag recipient that is no point on P-256", () => {
-    expect(code(bech32("age1tag", Buffer.concat([Buffer.from([4]), Buffer.alloc(32, 1)])))).toBe("age-recipient-point");
-    expect(code(bech32("age1tag", Buffer.concat([Buffer.from([2]), Buffer.alloc(32, 0xff)])))).toBe("age-recipient-point");
+    expect(code(bech32("age1tag", Buffer.concat([Buffer.from([4]), Buffer.alloc(32, 1)])))).toBe("sealed-recipient-point");
+    expect(code(bech32("age1tag", Buffer.concat([Buffer.from([2]), Buffer.alloc(32, 0xff)])))).toBe("sealed-recipient-point");
   });
 
   it("refuses non-zero padding bits and upper case, so a key has one spelling", async () => {
     const words = toWords(Buffer.alloc(32, 1));
     words[words.length - 1] = (words[words.length - 1] ?? 0) | 1;
-    expect(code(bech32Words("age", words))).toBe("age-recipient-length");
+    expect(code(bech32Words("age", words))).toBe("sealed-recipient-length");
     const recipient = await x25519Recipient();
-    expect(code(recipient.toUpperCase())).toBe("age-recipient-not-bech32");
-    expect(code("age1")).toBe("age-recipient-not-bech32");
-    expect(code(`${recipient.slice(0, -1)}b`)).toBe("age-recipient-not-bech32");
+    expect(code(recipient.toUpperCase())).toBe("sealed-recipient-not-bech32");
+    expect(code("age1")).toBe("sealed-recipient-not-bech32");
+    expect(code(`${recipient.slice(0, -1)}b`)).toBe("sealed-recipient-not-bech32");
   });
 });

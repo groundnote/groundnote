@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encryptToRecipients } from "../../src/keys/age.js";
-import { parseAgeHeader } from "../../src/keys/age-header.js";
-import type { AgeStanza } from "../../src/keys/age-header.js";
+import { parseAgeHeader } from "../../src/sealed/age-header.js";
+import type { AgeStanza } from "../../src/sealed/age-header.js";
 import { checkBlobStructure } from "../../src/sealed/blob-structure.js";
 import { RecipientSet } from "../../src/sealed/statements.js";
 import type { Recipient } from "../../src/sealed/statements.js";
@@ -104,7 +104,7 @@ describe("structural blob check", () => {
 
   it("raises the alarm for a broken header and keeps the parser's code", () => {
     const checked = checkBlobStructure(Buffer.from("age-encryption.org/v1\n--- x\n"), SET);
-    expect(checked).toEqual({ ok: false, code: "sealed-blob-header", header: "age-header-mac" });
+    expect(checked).toEqual({ ok: false, code: "sealed-blob-header", header: "sealed-age-header-mac" });
     expect(code(Buffer.from("not an age file"))).toBe("sealed-blob-header");
   });
 

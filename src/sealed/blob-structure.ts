@@ -1,7 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
-import { decodeBase64NoPad, parseAgeHeader } from "../keys/age-header.js";
-import type { AgeHeaderCode, AgeStanza } from "../keys/age-header.js";
-import { decodeAgeRecipient } from "../keys/age-recipient.js";
+import { decodeBase64NoPad, parseAgeHeader } from "./age-header.js";
+import type { AgeHeaderCode, AgeStanza } from "./age-header.js";
+import { decodeAgeRecipient } from "./age-recipient.js";
 import type { Failure } from "./chain.js";
 import type { HolderId, RecipientSet } from "./statements.js";
 
