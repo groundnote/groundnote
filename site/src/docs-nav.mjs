@@ -369,7 +369,10 @@ export const EXCLUDED = [
   "memory/quality.md",
   "memory/sources.md",
   "memory/view.md",
+  "proposals/decouple-secret-ruleset.md",
   "proposals/notion-retrieval.md",
   "proposals/p3-approval-load.md",
   "proposals/q17-one-off.md",
+  "proposals/same-statement-corroboration.md",
+  "proposals/sealed-vault.md",
 ];

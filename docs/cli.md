@@ -570,6 +570,7 @@ would tell a `read` grant that something was erased. An identity never enters a 
 | `extraction-overdue` | no overdue extraction job in any scope with `memory.extraction` on | — | a scope has overdue jobs | `memory.extraction` off, or the service did not answer |
 | `extraction-failed` | no job ended by a fault of the service (`deliver-failed:*`) or a lost lease (`lease-expired`) | such jobs exist; remedy: `groundnote extraction backfill <scope> --expired` | — | the service did not answer |
 | `extraction-token-limit` | no job ended at the current `memory.extraction.max_tokens_per_job` | a job ended at that limit; remedy: raise the limit | — | the service did not answer |
+| `extraction-batch` | no Message Batch of any scope is open, undeleted or lost, or the open ones are younger than 25 h | a batch is open longer than 25 h, its DELETE failed or the provider lost it; remedy: see the service log (`extraction-batch-*`) | — | the service did not answer |
 | `quality` | the newest quality run of every scope is younger than 26 h and no metric is red | the run is older than 26 h or measured too little | a metric is red | no quality run yet, or the service did not answer |
 | `notion-verification` | no Notion verification token waits | a token waits for a connector; remedy: enter it in Notion, then set the connector's webhook secret | — | the service did not answer |
 

@@ -45,6 +45,9 @@ Which model names have a built-in list price: `claude-fable-5-1`, `claude-opus-5
 > The code accepts `provider` values `anthropic`, `openai` and `local`, but both runners shipped today call
 > Anthropic models (API or the `claude` command line tool).
 
+What is sent: the text of the source in windows, and for a mail also the readable text of its attachments (text layer
+or OCR). A proposal that quotes an attachment always goes to a person, in every approval mode.
+
 ## Settings
 
 All keys sit under `memory` in `groundnote.json`. Every key has a default.
@@ -56,12 +59,13 @@ All keys sit under `memory` in `groundnote.json`. Every key has a default.
 | `extraction.provider` | `"anthropic"` | Must be in the scope's `providers_allowed`. |
 | `extraction.model` | none | **Required** when enabled. Part of the profile. |
 | `extraction.api_key_env` | none | Internal only, required there. Name of an environment variable; must start with `GROUNDNOTE_EXTRACTION_`. |
-| `extraction.price` | none | `{"input_usd_per_mtok": …, "output_usd_per_mtok": …}`, US dollars per million tokens. Required for `internal`. |
+| `extraction.price` | none | `{"input_usd_per_mtok": …, "output_usd_per_mtok": …}`, US dollars per million tokens; optional `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok` (default: the model's list rate, else the input price). Required for `internal`. |
 | `extraction.kinds` | all eight | Which entry kinds to extract: `rule`, `note`, `fact`, `resolution`, `commitment`, `question`, `trait`, `event`. |
-| `extraction.max_tokens_per_job` | `400000` | Input (cached input included) plus output of all model calls of one job. 1000 to 2000000. |
+| `extraction.max_tokens_per_job` | `jamie` 400000, `mail` 100000, `chat` 400000, `notion` 400000 | Input (cached input included) plus output of all model calls of one job, per kind of source: `{"mail": 150000}` changes one kind, a single number sets all four. 1000 to 2000000 each. |
 | `extraction.claim_seconds` | `900` | Lease of a claimed job; must cover all windows of the longest source. 60 to 3600. |
 | `budgets.extraction_usd_month` | `10` | Monthly cap in US dollars **per scope**. |
 | `scopes.<scope>.budgets.extraction_usd_month` | none | Overrides the cap for one scope. |
+| `scopes.<scope>.extraction_batch` | `false` | Backfill and re-extraction of this scope over the batch API, see below. |
 
 At the cap, jobs wait in state `budget` and are released later. Nothing is dropped. The cap bounds what an honest
 runner spends. It does not police a runner that reports a wrong cost
@@ -96,6 +100,20 @@ extraction is enabled. See [Sources overview](connectors/README.md).
 ```
 
 A job for a page of a connector with `extract: "off"` ends as `skipped` with reason `connector-extract-off`.
+
+### Backfill over the batch API: `extraction_batch`
+
+With `memory.scopes.<scope>.extraction_batch: true` the service runs backfill and re-extraction of that scope over
+Anthropic's Message Batches API at half the price. Fresh source versions still take the normal claim of your runner.
+
+- It needs `memory.extraction.api_key_env` and `provider: "anthropic"`, also beside the external runner: the batch
+  runs inside the service with that key. Without the key the start is refused (`extraction-secret-missing`).
+- Batches are not eligible for zero data retention. The provider keeps a batch until the service deletes it right
+  after collecting, at most 29 days. Decide this per scope, as for the runner.
+- A batch reserves its cost at the cap like single jobs. A job that fails twice in a batch moves to the normal claim.
+- `doctor` shows the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`.
+- Turn it off with `false` and a restart. A start without the key while a scope still holds an open batch fails with
+  `extraction-batch-key-missing`: keep the key until `extraction status` shows no open batch.
 
 ## Prerequisites
 
@@ -224,13 +242,16 @@ per scope:
 `groundnote extraction status sales --json` prints one line like this (values are illustrative):
 
 ```json
-{"scope":"sales","enabled":true,"profile_hash":"…","states":{"queued":3,"done":41,"empty":12},"overdue":0,"over_volume":0,"failed":{},"spent_usd_month":0.84,"cap_usd_month":10,"max_tokens_per_job":400000}
+{"scope":"sales","enabled":true,"profile_hash":"…","states":{"queued":3,"done":41,"empty":12},"overdue":0,"reextraction":{"open":0,"done":0},"batches":{"open":0,"oldest_submitted_at":null,"undeleted":0,"lost":0},"over_volume":0,"failed":{},"spent_usd_month":0.84,"cap_usd_month":10,"max_tokens_per_job":400000,"reserve_usd_job":1.2,"source_kinds":{"mail":{"max_tokens_per_job":100000,"reserve_usd_job":0.3,"open":3,"token_limit":{}},"jamie":{"max_tokens_per_job":400000,"reserve_usd_job":1.2,"open":0,"token_limit":{}}}}
 ```
 
 - `enabled: true` means the profile is complete and extraction runs for this scope.
 - `states` counts jobs by state: `queued`, `claimed`, `retry_wait`, `budget`, `done`, `empty`, `skipped`,
   `failed`, `rejected_output`.
 - `spent_usd_month` and `cap_usd_month` show the month's spending against the cap.
+- `max_tokens_per_job` and `reserve_usd_job` are the largest limit and reservation over the kinds of source;
+  `source_kinds` shows them per kind, with open jobs and failed jobs by the token limit they ran into.
+- `reextraction` counts versions an older profile extracted, `batches` the scope's batches (see the batch section).
 - `groundnote extraction backfill sales --json` prints `{"scope":"sales","created":<number>}`.
 
 ## Check

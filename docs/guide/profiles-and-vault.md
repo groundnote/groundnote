@@ -1,8 +1,8 @@
 # Profiles and vault
 
 > [!NOTE]
-> This page is a placeholder. A "sealed vault" for secrets and a user-facing "profile" feature do **not exist**
-> in Groundnote today. No command or setting for them exists. The page will be written together with the feature.
+> A sealed vault for sensitive values and a user-facing profile feature do **not exist** in Groundnote today; no
+> command or setting for them exists. This page says what exists now and what is planned, and grows with the feature.
 
 ## What exists today
 
@@ -24,7 +24,10 @@ where `<feeder-id>` is the `id` of the feeder in `groundnote.json`. The command 
 
 ## What is planned
 
-A sealed vault and profiles are planned. There is no design in this repository to document yet, so this page
-names no commands. Check the [roadmap](../../ROADMAP.md) and the changelog for news.
+Sealed entries are planned: values and documents such as a tax ID or the scan of an ID card that the host, its
+backups and its exports cannot read, released only for one operation a person signed, by a key holder outside the
+host. The design is the [sealed vault proposal](../proposals/sealed-vault.md); it is not built, so this page names no
+commands yet. Until it exists, keep such values out of the sources Groundnote reads. Check the
+[roadmap](../../ROADMAP.md) and the changelog for news.
 
 Related: [Security checklist](security.md), [Configuration reference](configuration-reference.md).
