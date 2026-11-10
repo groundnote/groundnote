@@ -349,12 +349,18 @@ keys you choose (a scope name, a status name).
 | `memory.extraction.runner` | string | no | `"external"` | one of `"external"`, `"internal"` | `external`: a runner program outside the service claims the jobs (subscription runner); `internal`: the service calls the provider's API itself. |
 | `memory.extraction.provider` | string | no | `"anthropic"` | one of `"anthropic"`, `"openai"`, `"local"` | Provider the extraction sends sources to; must be in a scope's `providers_allowed`, else the job ends as `skipped(provider-not-allowed)`. |
 | `memory.extraction.model` | string | no |  | 1 to 100 characters | Model id of the extraction; required once extraction is on. |
-| `memory.extraction.api_key_env` | string | no |  | pattern `^GROUNDNOTE_EXTRACTION_[A-Z0-9_]{1,64}$` | Name of the environment variable that holds the provider API key; required for the internal runner. |
+| `memory.extraction.api_key_env` | string | no |  | pattern `^GROUNDNOTE_EXTRACTION_[A-Z0-9_]{1,64}$` | Name of the environment variable that holds the provider API key; required for the internal runner and for batch extraction. |
 | `memory.extraction.price` | object | no |  |  | Price the usage is booked at against the monthly cap; required for the internal runner and for a model without a built-in list price. |
 | `memory.extraction.price.input_usd_per_mtok` | number | yes |  | 0 to 1000 | USD per million input tokens. |
 | `memory.extraction.price.output_usd_per_mtok` | number | yes |  | 0 to 1000 | USD per million output tokens. |
+| `memory.extraction.price.cache_read_usd_per_mtok` | number | no |  | 0 to 1000 | USD per million cached input tokens read; default: the model's list rate, else the input price. |
+| `memory.extraction.price.cache_write_usd_per_mtok` | number | no |  | 0 to 1000 | USD per million input tokens written to the cache; default: the model's list rate, else the input price. |
 | `memory.extraction.kinds` | array of string | no | `["rule","note","fact","resolution","commitment","question","trait","event"]` | at least 1 item, each: one of `"rule"`, `"note"`, `"fact"`, `"resolution"`, `"commitment"`, `"question"`, `"trait"`, `"event"` | Entry kinds the extraction may propose; unique. |
-| `memory.extraction.max_tokens_per_job` | integer | no | `400000` | 1000 to 2000000 | Tokens of all model calls of one job together, cached input included; a job reaching it ends as `failed(token-limit:<limit>)`. |
+| `memory.extraction.max_tokens_per_job` | integer or object | no | `{}` | 1000 to 2000000 | Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job reaching it ends as `failed(token-limit:<limit>)`. |
+| `memory.extraction.max_tokens_per_job.jamie` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a Jamie meeting. |
+| `memory.extraction.max_tokens_per_job.mail` | integer | no | `100000` | 1000 to 2000000 | Token limit of a job for a mail, attachments included. |
+| `memory.extraction.max_tokens_per_job.chat` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a chat day. |
+| `memory.extraction.max_tokens_per_job.notion` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a Notion page. |
 | `memory.extraction.claim_seconds` | integer | no | `900` | 60 to 3600 | Seconds a runner holds a claimed job; must cover every window of a long source, else the job fails with `lease-expired`. |
 | `memory.budgets` | object | no | `{}` |  | Default cost caps of every scope. |
 | `memory.budgets.extraction_usd_month` | number | no | `10` | 0 to 10000 | Monthly extraction cap in USD per scope, unless the scope sets its own. |
@@ -363,6 +369,7 @@ keys you choose (a scope name, a status name).
 | `memory.scopes.<key>.budgets.extraction_usd_month` | number | no |  | 0 to 10000 | Monthly extraction cap in USD for this scope; overrides `memory.budgets.extraction_usd_month`. |
 | `memory.scopes.<key>.jev_uses` | array of string | no | `[]` | at most 2 items, each: one of `"support"`, `"relation"` | Uses beyond reranking that may send data to JEV: `support` sends quote windows, `relation` unconfirmed proposals; needs the scope's reranker. |
 | `memory.scopes.<key>.trait_keys` | array of string | no | `[]` | at most 500 items, each: pattern `^[a-z][a-z0-9_.]{1,63}$` | The vocabulary of `key` for facts and traits in this scope. |
+| `memory.scopes.<key>.extraction_batch` | boolean | no | `false` |  | `true` runs backfill and re-extraction of this scope over the Message Batches API at half the price. A batch is not eligible for zero data retention and the provider keeps it until it is deleted after collecting, at most 29 days. Needs `memory.extraction.api_key_env` and `provider: anthropic`. |
 | `memory.identity` | object | no | `{}` |  | Additions to the built-in lists that decide what an address says about a person or an organisation. |
 | `memory.identity.freemail_domains` | array of string | no | `[]` | at most 200 items, each: pattern `^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$` | Domains added to the built-in freemail list; an address there never identifies an organisation. |
 | `memory.identity.role_local_parts` | array of string | no | `[]` | at most 200 items, each: pattern `^[a-z0-9._-]{1,64}$` | Local parts added to the built-in role list (`info`, `support` …); such an address identifies only the organisation. |

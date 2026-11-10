@@ -206,6 +206,11 @@ function descend(node: Node, path: string, table: Table, variants: Table[], miss
     descend(options[0], path, table, variants, missing);
     return;
   }
+  // A shorthand next to an object (`max_tokens_per_job`: one number or one per kind): the object's keys stay in this table.
+  if (options.length > 1) {
+    for (const option of options) if (option.properties !== undefined) descend(option, path, table, variants, missing);
+    return;
+  }
   if (node.properties !== undefined) {
     const required = new Set(node.required ?? []);
     for (const [key, child] of Object.entries(node.properties)) {
