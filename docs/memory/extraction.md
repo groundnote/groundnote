@@ -138,9 +138,15 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   an answer for a row given up meanwhile takes the batch over without jobs, which cancels and deletes it unread. Only a
   4xx of the provider, or a refusal before the call, deletes the row and counts each job a failure; any other failure
   (no answer, timeout, 5xx), or a crash after the POST, leaves the row without an id. After 10 minutes the runner
-  lists the provider's batches created in the row's window and reads each ended one for a `custom_id` of the row,
-  which only that submission can carry; a match is taken over, a candidate not yet ended is waited for (up to 25
-  hours), and without one the row is `lost`. A batch the provider made but no longer lists stays with it until it is
+  lists the provider's batches created in the row's window (from its `submitted_at`, written right before the POST, to
+  the 10 minutes after which the client aborts the POST, 5 minutes of clock skew on either side). A candidate whose
+  `request_counts` differ from the row's request count is not ours and is never downloaded; one whose results are gone
+  when read is not ours either; an ended one with a matching count is read for a `custom_id` of the row, which only
+  that submission can carry. A match is taken over, a matching candidate not yet ended is waited for (up to 25 hours),
+  and without one the row is `lost`. Its reservation is then booked as spent although no batch was found: a deliberate,
+  cautious choice, since a batch the provider made but no longer lists may still have run, so the cap is never
+  underestimated. A scope file the start cannot read for this check stops only its scope, which its first open refuses
+  as before (log `extraction-batch-peek-failed` with scope and code only). A batch the provider made but no longer lists stays with it until it is
   deleted in the Console or after 29 days.
 - **Delivery.** A job is delivered once every window `succeeded`, through the unchanged `deliver` with every check
   (tombstone, newer version, token limit, output checks, quota). A `custom_id` (`<batch>_j0001_w1`: the random local
