@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AGE_HEADER, encryptFile } from "../../src/keys/age.js";
 import type { PinnedChains, PinnedEpoch, SealedContext, SignedBytes, VerifiedEpoch } from "../../src/sealed/chain.js";
-import { blobTierAllowed, canonicalJson, encryptionRecipients, epochSha256,chainFor, parseSignedStatement, pinDecision, recipientFingerprint, signerChanges, signerView, verifyNextEpoch, verifyPinConfirm, verifyScopeStatement } from "../../src/sealed/chain.js";
+import { blobTierAllowed, canonicalJson, epochSha256,chainFor, parseSignedStatement, pinDecision, recipientFingerprint, signerChanges, signerView, verifyNextEpoch, verifyPinConfirm, verifyScopeStatement } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import type { Recipient, StandardRecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, x25519Recipient } from "../helpers/sealed-keys.js";
@@ -152,7 +152,7 @@ describe("sealed chains: scope and holder statements", () => {
   });
 });
 
-describe("sealed chains: signerView and encryption recipients (D424)", () => {
+describe("sealed chains: signerView (D424)", () => {
   it("a standard epoch shows before the signers of the strict epoch its predecessor was checked against", async () => {
     const two = strictSet(2, { signers: [{ key: online.publicKey, role: "online" }, { key: newSigner.publicKey, role: "recovery" }] });
     const pinned: PinnedChains = { strict: pin(two), standard: pin(standardSet(1)) };
@@ -161,13 +161,6 @@ describe("sealed chains: signerView and encryption recipients (D424)", () => {
     expect(signerView(epoch, strictAt)).toEqual({ before: strictSet(1).signers, after: two.signers });
     const first = await verified(pinnedStrict(), signStatement(online, SET, standardSet(1)));
     expect(signerView(first, strictAt)).toEqual({ before: [], after: strictSet(1).signers });
-  });
-
-  it("encrypts only to the pinned epoch's recipients, never to a holder without a signed epoch", () => {
-    const registeredOnly = recipientEntry("always-on", tagRecipient(), outsider.publicKey);
-    const recipients = encryptionRecipients(pin(standardSet(1))).map((r) => r.holder);
-    expect(recipients).toEqual([interactive.holder, alwaysOn.holder, recoveryHolder.holder]);
-    expect(recipients).not.toContain(registeredOnly.holder);
   });
 });
 

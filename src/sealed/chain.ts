@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { HolderId, Recipient, RecipientSet, SealedNamespace, SealedSigner, SealedStatementOf, SignerRole, SshFingerprint, SshPublicKey, StandardRecipientSet, StrictRecipientSet } from "./statements.js";
+import type { HolderId, RecipientSet, SealedNamespace, SealedSigner, SealedStatementOf, SignerRole, SshFingerprint, SshPublicKey, StandardRecipientSet, StrictRecipientSet } from "./statements.js";
 import { SEALED_STATEMENTS, sshKeyBlob } from "./statements.js";
 import type { SshSignatureCode } from "./ssh-signature.js";
 import { verifySshSignature } from "./ssh-signature.js";
@@ -324,11 +324,6 @@ export function signerView(epoch: VerifiedEpoch, strictAt: (epoch: number) => St
   const before = strictAt(previous.strict_epoch);
   if (before === undefined) throw new Error("sealed: the strict epoch of a pinned standard epoch is not pinned");
   return { before: before.signers, after: epoch.checkedAgainst };
-}
-
-/** Whom the CLI and a holder encrypt to: the recipients of the pinned epoch only, so a holder no signed epoch lists gets nothing (16.5). */
-export function encryptionRecipients(pinned: PinnedEpoch): Recipient[] {
-  return pinned.set.recipients;
 }
 
 function signerId(signer: SealedSigner): string {
