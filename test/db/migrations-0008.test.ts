@@ -61,7 +61,7 @@ function seed(db: Db): void {
 
 const SNAPSHOT_TABLES = ["source", "source_segment", "source_attachment", "source_auth", "rule_version", "link"];
 
-const LATER_COLUMNS = new Set(["expires_on", "details", "reading", "heading_path"]);
+const LATER_COLUMNS = new Set(["expires_on", "details", "reading", "heading_path", "follows_proposal"]);
 
 function snapshot(db: Db): Record<string, unknown[]> {
   const out: Record<string, unknown[]> = { source_rowids: db.prepare("SELECT rowid AS r, id FROM source ORDER BY rowid").all() };

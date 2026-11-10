@@ -13,7 +13,7 @@ import { derivedRowsOf } from "./derived.js";
 import { PREVIEW_LIFETIME_S, signPreview, verifyPreview, type PreviewPayload, type VerifiedPreview } from "./preview.js";
 import { archiveCount, clearForeignLog, describeTarget, failureCode, finishPurge, purgeInTransaction, removeWorkLeftovers, type FinishedPurge, scrubbedLogRows, type PurgeTarget } from "./purge.js";
 import type { FollowUpBackup, OldBackups, RedactionPreview } from "./schemas.js";
-import { belongsToScope, contentOf, coveredRows, dependentsOf, parseTarget, stampOf, targetExists, type ContentLine, type ParsedTarget } from "./targets.js";
+import { belongsToScope, contentOf, coveredRows, dependentsOf, parseTarget, requiredLinks, stampOf, targetExists, type ContentLine, type ParsedTarget } from "./targets.js";
 
 export type { ContentLine, ContentField } from "./targets.js";
 
@@ -29,7 +29,7 @@ export interface RedactDeps {
   mountGuard?: MountGuard;
 }
 
-export type RedactionRefusal = "invalid-target" | "not-found" | "already-redacted";
+export type RedactionRefusal = "invalid-target" | "not-found" | "already-redacted" | "required-missing";
 
 /** Nothing was written (docs/redaction.md 5.5, step 7). */
 export class RedactionRefused extends Error {
@@ -184,19 +184,27 @@ function stampOfRef(db: Db, ref: string): ReturnType<typeof stampOf> {
   return stampOf(db, parsed);
 }
 
+/** The required dependents of `primary` the targets leave out (D416): a redaction without them is refused. */
+export function requiredMissing(db: Db, primary: string, targets: readonly string[]): string[] {
+  const parsed = parseTarget(primary);
+  if (parsed === undefined) return [];
+  return requiredLinks(db, parsed).filter((link) => !targets.includes(link));
+}
+
 export function checkPreview(secret: string, token: string, identity: string, now: Date): VerifiedPreview {
   return verifyPreview(secret, token, identity, now);
 }
 
 /**
  * Step 7: append-only means any change of a target shows up in its stamp. A merge confirmed after the preview changes
- * no stamp, so the entities offered now must all have been offered then: else a duplicate would escape (D233).
+ * no stamp, so the entities offered now must all have been offered then: else a duplicate would escape (D233). The
+ * same holds for a link that copies a removed quote and was filed after the preview (D416).
  */
 export function stampUnchanged(db: Db, payload: PreviewPayload): boolean {
   const primary = parseTarget(payload.primary);
   if (primary === undefined) return false;
   const offered = new Set(payload.offered);
-  if (dependentsOf(db, primary).dependents.some((d) => d.kind === "entity" && !offered.has(d.ref))) return false;
+  if (dependentsOf(db, primary).dependents.some((d) => (d.kind === "entity" || d.required) && !offered.has(d.ref))) return false;
   return Object.entries(payload.stamp).every(([ref, stamp]) => {
     const now = stampOfRef(db, ref);
     return now.rows === stamp.rows && now.max_version === stamp.max_version && now.max_decision === stamp.max_decision;
@@ -348,6 +356,8 @@ async function settleAfterCommit(deps: RedactDeps, scope: string, db: Db, ids: r
 export async function redact(deps: RedactDeps, request: RedactRequest): Promise<RedactOutcome> {
   const db = deps.scopes.open(request.scope);
   const targets = checkedTargets(db, request.targets);
+  // Checked here as well as in the route, for every caller; before the journal, so a refusal leaves nothing to replay (D416).
+  if (targets.some((target) => requiredLinks(db, target).some((link) => !request.targets.includes(link)))) throw new RedactionRefused("required-missing");
   const entries = journalEntries(db, targets, request, deps.now().toISOString());
   const purgeTargets: PurgeTarget[] = entries.map((entry) => describeTarget(db, entry.target));
   const rows = sumCounts(targets.map((target) => coveredRows(db, target)));

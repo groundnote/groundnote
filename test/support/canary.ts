@@ -100,7 +100,7 @@ function seedGraph(db: Db, word: string): void {
   });
   insert(db, "entity_closure", { ancestor_id: ENTITY, descendant_id: ENTITY, depth: 0 });
   writeEntityFts(db, 1, `Abteilung ${word}`, [`Kurz ${word}`]);
-  insert(db, "link", { seq: 1, id: LINK, from_ref: `rule/${CITING}`, to_ref: `entity/${ENTITY}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: `Bezug ${word}`, evidence: `Beleg ${word}`, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
+  insert(db, "link", { follows_proposal: 0, seq: 1, id: LINK, from_ref: `rule/${CITING}`, to_ref: `entity/${ENTITY}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: `Bezug ${word}`, evidence: `Beleg ${word}`, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
   const review = { decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
   insert(db, "review", { ...review, seq: 1, id: "acme-r0001", target: `entity/${ENTITY}@1`, verdict: "confirm", reason: `Passt ${word}`, new_version: 2 });
   insert(db, "review", { ...review, seq: 2, id: "acme-r0002", target: `link/${LINK}`, verdict: "reject", reason: `Falsch ${word}`, new_version: null });
@@ -238,7 +238,7 @@ export function seedColumnWords(db: Db): { words: Map<string, ColumnWord>; contr
     valid_from: "2026-03-12", valid_to: null, evidence: put("entity_version.evidence/entity", entity), change: "create", channel: "mcp", changed_by: "service:1", changed_at: AT, reason: put("entity_version.reason/entity", entity),
   });
   insert(db, "entity_closure", { ancestor_id: COLUMN_ENTITY, descendant_id: COLUMN_ENTITY, depth: 0 });
-  insert(db, "link", { seq: 1, id: COLUMN_LINK, from_ref: `rule/${COLUMN_CITING}`, to_ref: entity, type: "concerns", origin: "proposed", confidence: 0.7, reason: put("link.reason/link", link), evidence: put("link.evidence/link", link), valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
+  insert(db, "link", { follows_proposal: 0, seq: 1, id: COLUMN_LINK, from_ref: `rule/${COLUMN_CITING}`, to_ref: entity, type: "concerns", origin: "proposed", confidence: 0.7, reason: put("link.reason/link", link), evidence: put("link.evidence/link", link), valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
   const review = { decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
   insert(db, "review", { ...review, seq: 1, id: "acme-r0001", target: `${entity}@1`, verdict: "confirm", reason: put("review.reason/entity", entity), new_version: 2 });
   insert(db, "review", { ...review, seq: 2, id: "acme-r0002", target: link, verdict: "reject", reason: put("review.reason/link", link), new_version: null });

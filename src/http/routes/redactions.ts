@@ -14,6 +14,7 @@ import {
   previewRedaction,
   redact,
   RedactionRefused,
+  requiredMissing,
   stampUnchanged,
   scrubOtherScopes,
   startFollowUpBackup,
@@ -36,6 +37,8 @@ function refused(error: unknown): unknown {
       return new ApiError(404, "not-found");
     case "already-redacted":
       return new ApiError(409, "already-redacted");
+    case "required-missing":
+      return new ApiError(400, "validation-failed", { message: "targets must hold every link that copies the quote of the rule" });
   }
 }
 
@@ -169,6 +172,9 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
     let outcome;
     try {
       if (!stampUnchanged(db, payload)) throw new ApiError(409, "preview-outdated");
+      if (requiredMissing(db, payload.primary, request.targets).length > 0) {
+        throw new ApiError(400, "validation-failed", { message: "targets must hold every link that copies the quote of the rule" });
+      }
       outcome = await redact(
         { ops: deps.ops, scopes: deps.scopes, lexical: searchSettings(deps.config).lexical, backup: deps.config.backup, log: deps.log, now: deps.now, ...(deps.backup.mountGuard === undefined ? {} : { mountGuard: deps.backup.mountGuard }) },
         {

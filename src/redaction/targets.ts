@@ -123,6 +123,8 @@ export interface Dependent {
   ref: string;
   kind: "entity" | "link" | "rule";
   preselected: boolean;
+  /** A link that followed the proposal of the redacted rule: its reason and evidence are the quote, so it goes too (D416). */
+  required: boolean;
 }
 
 export interface Dependents {
@@ -143,12 +145,30 @@ function linksTouching(db: Db, target: string, attachmentPrefix: string | null):
   return rows.map((row) => row.ref);
 }
 
+/**
+ * The links whose reason and evidence copy a quote this target removes (D416): those that followed the proposal of the
+ * rule, or of each rule citing the source, since the source's tombstone takes their quote too. Never cut by
+ * `MAX_DEPENDENTS`: the preview always offers them and a redaction without them is refused.
+ */
+export function requiredLinks(db: Db, target: ParsedTarget): string[] {
+  if (target.kind !== "rule" && target.kind !== "source") return [];
+  const rules = target.kind === "rule" ? [`rule/${target.id}`] : citingRules(db, target.id).map((rule) => `rule/${rule.id}`);
+  const following = db
+    .prepare(
+      `SELECT 'link/' || l.id FROM link l WHERE l.from_ref = ? AND l.follows_proposal = 1
+         AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'link/' || l.id) ORDER BY l.seq`,
+    )
+    .pluck();
+  return rules.flatMap((rule) => following.all(rule) as string[]);
+}
+
 const redacted = (db: Db, ref: string): boolean => db.prepare("SELECT 1 FROM redaction WHERE target = ?").get(ref) !== undefined;
 
 /**
  * What the preview offers next to a target (docs/redaction.md §2): for an entity first the other entities of its
  * merge group (`mergeGroupOf`), preselected, since each holds a spelling of its name; links touching the target or
  * one of them, also through an attachment of a source, preselected; for a source the rules citing it, not preselected.
+ * The links that hold a copy of a quote the target removes come first and are required, whatever the limit (D416).
  */
 export function dependentsOf(db: Db, target: ParsedTarget): Dependents {
   const ref = `${target.kind}/${target.id}`;
@@ -156,12 +176,16 @@ export function dependentsOf(db: Db, target: ParsedTarget): Dependents {
   const predecessors = target.kind === "entity" ? mergeGroupOf(db, target.id).map((id) => `entity/${id}`).filter((entity) => !redacted(db, entity)) : [];
   const links = [...new Set([ref, ...predecessors].flatMap((end) => linksTouching(db, end, source ? `attachment/${target.id}#` : null)))];
   const rules = source ? citingRules(db, target.id).filter((rule) => !redacted(db, `rule/${rule.id}`)) : [];
-  const all: Dependent[] = [
-    ...predecessors.map((entity) => ({ ref: entity, kind: "entity" as const, preselected: true })),
-    ...links.map((link) => ({ ref: link, kind: "link" as const, preselected: true })),
-    ...rules.map((rule) => ({ ref: `rule/${rule.id}`, kind: "rule" as const, preselected: false })),
+  const required = requiredLinks(db, target);
+  const must = new Set(required);
+  const rest: Dependent[] = [
+    ...predecessors.map((entity) => ({ ref: entity, kind: "entity" as const, preselected: true, required: false })),
+    ...links.filter((link) => !must.has(link)).map((link) => ({ ref: link, kind: "link" as const, preselected: true, required: false })),
+    ...rules.map((rule) => ({ ref: `rule/${rule.id}`, kind: "rule" as const, preselected: false, required: false })),
   ];
-  return { dependents: all.slice(0, MAX_DEPENDENTS), truncated: Math.max(0, all.length - MAX_DEPENDENTS) };
+  const room = Math.max(0, MAX_DEPENDENTS - required.length);
+  const shown = required.map((link) => ({ ref: link, kind: "link" as const, preselected: true, required: true }));
+  return { dependents: [...shown, ...rest.slice(0, room)], truncated: Math.max(0, rest.length - room) };
 }
 
 /** Rows a tombstone of this target covers, per table of the registry. */

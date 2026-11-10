@@ -81,6 +81,12 @@ export function addEntity(db: Db, seq: number, parent: string | null, overrides:
   return id;
 }
 
+/** A file before migration 0038 has no `follows_proposal`; `seed` fills both, so the migration test starts from the same rows. */
+function insertLink(db: Db, row: Row): void {
+  const marked = db.prepare("SELECT 1 FROM pragma_table_info('link') WHERE name = 'follows_proposal'").get() !== undefined;
+  insert(db, "link", marked ? { follows_proposal: 0, ...row } : row);
+}
+
 function seedGraph(db: Db): void {
   const root = addEntity(db, 1, null);
   const child = addEntity(db, 2, root, { evidence: null });
@@ -89,9 +95,9 @@ function seedGraph(db: Db): void {
   const confirm = { version: 2, status: "active", change: "confirm", channel: "approval", changed_by: "person:1", reason: "bestätigt" };
   insert(db, "entity_version", entityVersion(root, confirm));
   insert(db, "entity_version", entityVersion(child, { ...confirm, parent_id: root, evidence: null }));
-  insert(db, "link", { seq: 1, id: "acme-l0001", from_ref: "rule/acme-0001", to_ref: `entity/${root}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: "nennt die Abteilung", evidence: "aus der Mail", valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
-  insert(db, "link", { seq: 2, id: "acme-l0002", from_ref: "source/jamie:m1", to_ref: `entity/${root}`, type: "belongs_to", origin: "deterministic", confidence: null, reason: null, evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "code" });
-  insert(db, "link", { seq: 3, id: "acme-l0003", from_ref: `attachment/${MAIL}#1`, to_ref: `entity/${child}`, type: "mentions", origin: "human", confidence: null, reason: "steht im Anhang", evidence: null, valid_from: AT, valid_to: "2026-04-01T00:00:00Z", created_at: AT, created_by: "person:1" });
+  insertLink(db, { seq: 1, id: "acme-l0001", from_ref: "rule/acme-0001", to_ref: `entity/${root}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: "nennt die Abteilung", evidence: "aus der Mail", valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
+  insertLink(db, { seq: 2, id: "acme-l0002", from_ref: "source/jamie:m1", to_ref: `entity/${root}`, type: "belongs_to", origin: "deterministic", confidence: null, reason: null, evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "code" });
+  insertLink(db, { seq: 3, id: "acme-l0003", from_ref: `attachment/${MAIL}#1`, to_ref: `entity/${child}`, type: "mentions", origin: "human", confidence: null, reason: "steht im Anhang", evidence: null, valid_from: AT, valid_to: "2026-04-01T00:00:00Z", created_at: AT, created_by: "person:1" });
   const review = { verdict: "confirm", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
   insert(db, "review", { ...review, seq: 1, id: "acme-r0001", target: `entity/${child}@1`, reason: "passt", new_version: 2 });
   insert(db, "review", { ...review, seq: 2, id: "acme-r0002", target: `entity/${root}@1`, reason: null, new_version: 2 });
@@ -100,7 +106,7 @@ function seedGraph(db: Db): void {
 
 function seedStructure(db: Db): void {
   const classified = { ruleset: "s2", mode: "autonomous", exceptions: "[]", detector: "[]", outcome: "auto", reasons: "[]", basis: "mode-autonomous", classified_at: AT };
-  insert(db, "link", { seq: 4, id: "acme-l0004", from_ref: "rule/acme-0002", to_ref: "entity/acme-e0003", type: "concerns", origin: "proposed", confidence: 0.9, reason: "nennt die Abteilung", evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
+  insertLink(db, { seq: 4, id: "acme-l0004", from_ref: "rule/acme-0002", to_ref: "entity/acme-e0003", type: "concerns", origin: "proposed", confidence: 0.9, reason: "nennt die Abteilung", evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
   insert(db, "structure_classification", { ...classified, id: 1, target: "link/acme-l0004" });
   insert(db, "structure_adoption", { id: 1, target: "link/acme-l0004", classification_id: 1, mode: "autonomous", decided_by: "policy@s2", decided_at: AT });
   const request = { base_version: 1, from_parent: "acme-e0003", subtree_size: 1, holds_below: 1, channel: "mcp", requested_by: "service:1", requested_at: AT, status: "open", decided_by: null, decided_by_identity: null, decided_at: null, decision_reason: null, new_version: null };

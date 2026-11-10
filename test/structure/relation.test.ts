@@ -3,7 +3,8 @@ import { FakeQualityGate, FakeRelationJudge } from "../../src/contracts/fakes/in
 import type { Db } from "../../src/db/connection.js";
 import type { GraphError } from "../../src/graph/errors.js";
 import type { ProposableType } from "../../src/graph/link-types.js";
-import { intakeLink, type IntakeDeps } from "../../src/structure/policy/intake.js";
+import { releaseLinksAt } from "../../src/structure/policy/adopt.js";
+import { intakeLink, intakeProposalLink, type IntakeDeps } from "../../src/structure/policy/intake.js";
 import { askHeld, RelationSettler, type RelationDeps } from "../../src/structure/policy/relation.js";
 import { insert, jamieSource, NOW, ruleRow, version } from "../support/db.js";
 import { linkSettlePortContract } from "../fixtures/contracts/conformance.js";
@@ -67,7 +68,7 @@ describe("LinkSettlePort over the real settler", () => {
         const other = w.db.prepare("SELECT to_ref FROM link WHERE id = ?").get(held.link) as { to_ref: string };
         const { n } = w.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS n FROM link").get() as { n: number };
         const id = `acme-l${String(n).padStart(4, "0")}`;
-        insert(w.db, "link", { seq: n, id, from_ref: held.from, to_ref: other.to_ref, type: "related", origin: "proposed", confidence: 0.6, reason: "x", evidence: null, valid_from: NOW.toISOString(), valid_to: null, created_at: NOW.toISOString(), created_by: "service:1" });
+        insert(w.db, "link", { follows_proposal: 0, seq: n, id, from_ref: held.from, to_ref: other.to_ref, type: "related", origin: "proposed", confidence: 0.6, reason: "x", evidence: null, valid_from: NOW.toISOString(), valid_to: null, created_at: NOW.toISOString(), created_by: "service:1" });
         insert(w.db, "review", { seq: n, id: `acme-r${String(n).padStart(4, "0")}`, target: `link/${id}`, verdict: "reject", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: NOW.toISOString(), reason: "no", new_version: null });
       },
       endWaits: (scope, name) => {
@@ -82,6 +83,23 @@ describe("LinkSettlePort over the real settler", () => {
         w.paused.on = true;
       },
     };
+  });
+});
+
+describe("a link that followed a proposal (D416, as D309)", () => {
+  it("waits for its rule, and once a person confirmed the rule, the release hands it to the judge", () => {
+    const w = world();
+    const { n } = w.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS n FROM rule").get() as { n: number };
+    insert(w.db, "rule", ruleRow(n));
+    const id = `acme-${String(n).padStart(4, "0")}`;
+    insert(w.db, "rule_version", version({ rule_id: id, statement: "Lieferzeit erst erfragen (Vorschlag)" }));
+    const answer = intakeProposalLink({ ...w.f.deps, db: w.db }, { from_ref: `rule/${id}`, to_ref: rule(w, "Lieferzeit immer erfragen"), type: "corroborates", reason: "Bitte die Lieferzeit erst abfragen." }, w.intake);
+    expect(answer.reasons).toEqual(["end-unconfirmed"]);
+    expect(w.db.prepare("SELECT count(*) AS n FROM relation_hold").get()).toEqual({ n: 0 });
+    insert(w.db, "rule_version", version({ rule_id: id, statement: "Lieferzeit erst erfragen (Vorschlag)", version: 2, status: "confirmed", reason: "confirmed", changed_by: "person:1" }));
+    releaseLinksAt(w.db, { approval: w.intake.approval, scope: "acme", now: NOW, zone: "Europe/Berlin", log: w.intake.log }, `rule/${id}`);
+    expect(w.db.prepare("SELECT link_id, settled_at FROM relation_hold").all()).toEqual([{ link_id: answer.link.id, settled_at: null }]);
+    expect(w.db.prepare("SELECT confidence, follows_proposal FROM link WHERE id = ?").get(answer.link.id)).toEqual({ confidence: null, follows_proposal: 1 });
   });
 });
 

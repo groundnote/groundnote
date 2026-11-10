@@ -19,7 +19,7 @@ export const RedactionPreview = z
     scope: ScopeName,
     target: RedactionTarget,
     affected: RedactionCounts,
-    dependents: z.array(z.object({ ref: RedactionTarget, kind: z.enum(["entity", "link", "rule"]), preselected: z.boolean() }).strict()),
+    dependents: z.array(z.object({ ref: RedactionTarget, kind: z.enum(["entity", "link", "rule"]), preselected: z.boolean(), required: z.boolean() }).strict()),
     dependents_truncated: z.number().int().nonnegative(),
     old_backups: OldBackups,
   })

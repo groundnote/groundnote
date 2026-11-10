@@ -13,7 +13,7 @@ import {
   type UpdateResult,
 } from "../../graph/entities.js";
 import { entityRef, linkRef } from "../../graph/ids.js";
-import { proposeLink, type ProposeLinkInput, type ProposeLinkResult } from "../../graph/links.js";
+import { proposeLink, type LinkIntake, type ProposeLinkInput, type ProposeLinkResult } from "../../graph/links.js";
 import { aliasesOf, loadEntity, pathOf, toEntityOut, type EntityRow } from "../../graph/read.js";
 import type { Logger } from "../../log.js";
 import { holdForVerdict, settle, type PolicyContext, type StructureOutcome } from "./adopt.js";
@@ -144,6 +144,18 @@ export function intakeUpdate(deps: GraphWriteDeps, input: UpdateInput, intake: I
 export type LinkAnswer = ProposeLinkResult & Partial<StructureOutcome>;
 
 export function intakeLink(deps: GraphWriteDeps, input: ProposeLinkInput, intake: IntakeDeps): LinkAnswer {
+  return fileLink(deps, input, intake);
+}
+
+/**
+ * A link the proposal of an entry names (D416): it has no confidence, so null is set here and is no parameter of any
+ * surface. Only the memory runtime imports it (AT2g).
+ */
+export function intakeProposalLink(deps: GraphWriteDeps, input: Omit<ProposeLinkInput, "confidence">, intake: IntakeDeps): LinkAnswer {
+  return fileLink(deps, { ...input, confidence: null }, intake);
+}
+
+function fileLink(deps: GraphWriteDeps, input: LinkIntake, intake: IntakeDeps): LinkAnswer {
   return deps.db.transaction((): LinkAnswer => {
     const proposed = proposeLink(deps, input);
     if (!proposed.created || proposed.link.id === null) return proposed;

@@ -24,7 +24,7 @@ function linkRow(seq: number, overrides: Record<string, string | number | null> 
   return {
     seq, id: `acme-l${String(seq).padStart(4, "0")}`, from_ref: "source/jamie:m1", to_ref: "entity/acme-e0001",
     type: "belongs_to", origin: "proposed", confidence: 0.8, reason: "named in the mail", evidence: null,
-    valid_from: AT, valid_to: null, created_at: AT, created_by: "person:1", ...overrides,
+    valid_from: AT, valid_to: null, created_at: AT, created_by: "person:1", follows_proposal: 0, ...overrides,
   };
 }
 

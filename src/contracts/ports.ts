@@ -32,18 +32,23 @@ export interface EntryProposal {
   body: EntryProposalBody;
   source: ProposalSourceRef;
   origin: ProposalOrigin;
-  /** Links created together with the proposal; they stay `proposed` until a person or a rule confirms. */
+  /**
+   * Links filed together with the proposal from its rule, `confidence` null (D416); a link the graph refuses falls away
+   * alone (`links_dropped`). They wait for the proposal, then for the relation judge, and end with it when it is replaced
+   * or expires.
+   */
   corroborates: readonly EntryRef[];
   answers: readonly EntryRef[];
   motivated_by: readonly EntryRef[];
   fulfils: readonly EntryRef[];
 }
 
+/** `links_dropped`: the named links that fell away (D416), present only when one did. */
 export type ProposalResult =
   /** `exception` is what sent it to a person, null when the mode adopted it or simply queued it. */
-  | { outcome: "created"; ref: EntryRef; status: "proposed" | "confirmed"; exception: string | null }
+  | { outcome: "created"; ref: EntryRef; status: "proposed" | "confirmed"; exception: string | null; links_dropped?: number }
   /** Written and not adopted: the judge has yet to answer, and package 1 goes on through `settle`. */
-  | { outcome: "waiting"; ref: EntryRef }
+  | { outcome: "waiting"; ref: EntryRef; links_dropped?: number }
   /** Same source, same normalized quote, same kind: nothing was written. */
   | { outcome: "duplicate"; ref: EntryRef }
   | { outcome: "refused"; code: string; remedy: string };

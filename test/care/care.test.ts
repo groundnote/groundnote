@@ -58,7 +58,7 @@ let links = 0;
 function link(db: Db, from: string, to: string, type: string): void {
   links += 1;
   const seq = links;
-  insert(db, "link", { seq, id: `acme-l${String(seq).padStart(4, "0")}`, from_ref: from, to_ref: to, type, origin: "deterministic", confidence: null, reason: null, evidence: null, valid_from: "2026-09-01T00:00:00Z", valid_to: null, created_at: "2026-09-01T00:00:00Z", created_by: "code" });
+  insert(db, "link", { follows_proposal: 0, seq, id: `acme-l${String(seq).padStart(4, "0")}`, from_ref: from, to_ref: to, type, origin: "deterministic", confidence: null, reason: null, evidence: null, valid_from: "2026-09-01T00:00:00Z", valid_to: null, created_at: "2026-09-01T00:00:00Z", created_by: "code" });
 }
 
 afterEach(() => {

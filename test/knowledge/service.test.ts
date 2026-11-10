@@ -158,7 +158,7 @@ describe("timeline (docs/memory.md §9)", () => {
   it("orders linked sources and entries by time, events at their precision, within from and to", async () => {
     const w = world();
     insert(w.db, "source", jamieSource({ id: "jamie:m1", occurred_at: "2026-04-01T08:00:00Z", title: "Kick-off" }));
-    insert(w.db, "link", { seq: 1, id: "acme-l0001", from_ref: "source/jamie:m1", to_ref: `entity/${w.bernd}`, type: "mentions", origin: "human", confidence: null, reason: "named", evidence: null, valid_from: "2026-04-01T10:00:00Z", valid_to: null, created_at: "2026-04-01T10:00:00Z", created_by: "person:1" });
+    insert(w.db, "link", { follows_proposal: 0, seq: 1, id: "acme-l0001", from_ref: "source/jamie:m1", to_ref: `entity/${w.bernd}`, type: "mentions", origin: "human", confidence: null, reason: "named", evidence: null, valid_from: "2026-04-01T10:00:00Z", valid_to: null, created_at: "2026-04-01T10:00:00Z", created_by: "person:1" });
     w.entries.add(SCOPE, entry(line(1, "rule", "2026-04-02T09:00:00Z")), { entities: [`entity/${w.org}`] });
     w.entries.add(SCOPE, entry(line(2, "event", "2026-04-03T09:00:00Z"), { occurred: "2026-03", precision: "month", participants: [] }), { entities: [`entity/${w.org}`] });
     w.entries.add(SCOPE, entry(line(3, "rule", "2026-05-02T09:00:00Z")), { entities: [`entity/${w.org}`] });

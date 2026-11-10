@@ -471,7 +471,7 @@ describe("P4 tombstones", () => {
   });
 });
 
-const NEW_LINK: Row = { seq: 9, id: "acme-l0009", type: "concerns", origin: "human", confidence: null, reason: "nennt es", evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "person:1" };
+const NEW_LINK: Row = { follows_proposal: 0, seq: 9, id: "acme-l0009", type: "concerns", origin: "human", confidence: null, reason: "nennt es", evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "person:1" };
 
 /** Every insert of section 3.4 with the target that must stop it; each also passes without the tombstone. */
 const GUARDED_INSERTS: readonly { name: string; target: string; write: (db: Db) => void }[] = [
@@ -485,11 +485,11 @@ const GUARDED_INSERTS: readonly { name: string; target: string; write: (db: Db) 
   { name: "a new entity under a redacted parent", target: "entity/acme-e0003", write: (db) => { addEntity(db, 9, "acme-e0003"); } },
   { name: "a review of a redacted entity", target: "entity/acme-e0004", write: (db) => insert(db, "review", { seq: 9, id: "acme-r0009", target: "entity/acme-e0004@1", verdict: "confirm", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: null, new_version: null }) },
   { name: "a review of a redacted link", target: "link/acme-l0002", write: (db) => insert(db, "review", { seq: 9, id: "acme-r0009", target: "link/acme-l0002", verdict: "confirm", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: null, new_version: null }) },
-  { name: "a link from a redacted rule", target: "rule/acme-0003", write: (db) => insert(db, "link", { ...NEW_LINK, from_ref: "rule/acme-0003", to_ref: "entity/acme-e0001" }) },
-  { name: "a link to a redacted entity", target: "entity/acme-e0002", write: (db) => insert(db, "link", { ...NEW_LINK, from_ref: "rule/acme-0003", to_ref: "entity/acme-e0002" }) },
-  { name: "a link from a redacted source", target: "source/jamie:m2", write: (db) => insert(db, "link", { ...NEW_LINK, from_ref: "source/jamie:m2", to_ref: "entity/acme-e0001" }) },
-  { name: "a link from an attachment of a redacted source", target: `source/${MAIL}`, write: (db) => insert(db, "link", { ...NEW_LINK, from_ref: `attachment/${MAIL}#1`, to_ref: "entity/acme-e0001" }) },
-  { name: "a link to an attachment of a redacted source", target: "source/jamie:m1", write: (db) => insert(db, "link", { ...NEW_LINK, from_ref: "entity/acme-e0001", to_ref: "attachment/jamie:m1#2" }) },
+  { name: "a link from a redacted rule", target: "rule/acme-0003", write: (db) => insert(db, "link", { follows_proposal: 0, ...NEW_LINK, from_ref: "rule/acme-0003", to_ref: "entity/acme-e0001" }) },
+  { name: "a link to a redacted entity", target: "entity/acme-e0002", write: (db) => insert(db, "link", { follows_proposal: 0, ...NEW_LINK, from_ref: "rule/acme-0003", to_ref: "entity/acme-e0002" }) },
+  { name: "a link from a redacted source", target: "source/jamie:m2", write: (db) => insert(db, "link", { follows_proposal: 0, ...NEW_LINK, from_ref: "source/jamie:m2", to_ref: "entity/acme-e0001" }) },
+  { name: "a link from an attachment of a redacted source", target: `source/${MAIL}`, write: (db) => insert(db, "link", { follows_proposal: 0, ...NEW_LINK, from_ref: `attachment/${MAIL}#1`, to_ref: "entity/acme-e0001" }) },
+  { name: "a link to an attachment of a redacted source", target: "source/jamie:m1", write: (db) => insert(db, "link", { follows_proposal: 0, ...NEW_LINK, from_ref: "entity/acme-e0001", to_ref: "attachment/jamie:m1#2" }) },
   { name: "a redacted source delivered again", target: "source/jamie:m9", write: (db) => insert(db, "source", jamieSource({ id: "jamie:m9" })) },
   { name: "a segment of a redacted source", target: "source/jamie:m2", write: (db) => insert(db, "source_segment", { source_id: "jamie:m2", n: 1, start_s: 0, speaker: null, text: "Text" }) },
   { name: "an attachment of a redacted source", target: "source/jamie:m2", write: (db) => insert(db, "source_attachment", { source_id: "jamie:m2", n: 1, filename: "a.pdf", media_type: "application/pdf", size: null, external: null, text: null, text_origin: "none" }) },
