@@ -1681,7 +1681,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418.
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D420.
 
 ### 16.1 Invariants of the sealed store
 
@@ -1765,12 +1765,12 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | Table | Columns | Writer | PR |
 |---|---|---|---|
 | `sealed_recipient_set` | `tier`, `epoch`, `statement` (`RecipientSet`), `signature`, `signer_fingerprint`, `received_at` | service stores what a signer signed; the copy pinned on the holders is authoritative | schema |
-| `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 2 |
-| `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 2 |
+| `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 4 (D420) |
+| `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 4 (D420) |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version` | `entry_id`, `n`, `valid_until`, `document_date` (`Day`), `media_type`, `size_bucket`, `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version_subject` | `entry_id`, `n`, `seq`, `subject_type`, `subject_ref` (encoding below), `subject_label`, `by`, `at` | `src/sealed/store.ts`: `seq` 1 in the version's transaction (the subject sealed into the envelope), later rows on a resolution by a person on the approval channel (PR 10) or on a rename of the entity (service) | schema; 3, 10 |
-| `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: service, on a signed holder re-seal upload | schema; 3, 2 |
+| `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: service, on a signed holder re-seal upload | schema; 3, 4 |
 | `sealed_blob_check` | `entry_id`, `n`, `gen`, `blob_sha256`, `verify_kind` (`structural`, `full`), `ok`, `holder_id`, `statement` (`SealedAttest`), `signature` (the holder's, 16.6), `checked_at` | service, storing what a holder signed | schema; 2, 4, 6 |
 | `sealed_event` | `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 5, 6, 8, 10, 12 |
 | `sealed_operation` | `op`, `statement` (`SealedOperation`), `drafted_by`, `drafted_at` | service: draft from `sealed-release` | 4 |
@@ -1850,7 +1850,15 @@ reports) the same way with the `signing_key` of their entry in the signed chain,
 itself (decided 2026-11-10, so that no key the host wrote can make a holder statement); the host-written
 `auth_key` authenticates the channel only. Every signed statement has its own namespace
 `groundnote-sealed-<name>` and starts with `Signed`, except the instance-wide `SealedManifest` and
-`SealedRevocationHead` (S4):
+`SealedRevocationHead` (S4). **Signed bytes** (PR 2, D420) are the canonical JSON of the statement: UTF-8
+without byte-order mark, no whitespace, object keys sorted by UTF-16 code units, strings and numbers as
+`JSON.stringify` writes them; host, holders and CLI refuse bytes that differ from the canonical text of what
+they parse (`sealed-statement-not-canonical`: a duplicate key, whitespace, another key order or number form),
+before the signature is checked. The host checks a signature by spawning `ssh-keygen -Y verify` by absolute
+path (configured, else looked up on `PATH` at start), without a shell, with an `allowed_signers` file of
+the one key the signature names, `0600` in a directory of its own that goes afterwards; the image carries
+Alpine's `openssh-keygen` (`src/sealed/ssh-signature.ts`). The schemas and checks below are
+`src/sealed/statements.ts` and `src/sealed/chain.ts`:
 
 ```ts
 const Signed = { v: z.literal(1), instance: ScopeName, scope: ScopeName };  // config `instance`; S4
@@ -1867,12 +1875,16 @@ const Recipient = z.discriminatedUnion("kind", [
   z.object({ ...HolderKey, kind: z.literal("recovery") }).strict(),        // offline, signs nothing
 ]);
 const ChainHead = { ...Signed, epoch: z.number().int().min(1), recipients: z.array(Recipient).min(2), created_at: Instant };
+const SealedSigner = z.object({ key: SshPublicKey, role: z.enum(["online", "recovery"]) }).strict(); // Q15 decided (D420)
 const RecipientSet = z.discriminatedUnion("tier", [                     // -set; one chain per (scope, tier)
-  z.object({ ...ChainHead, tier: z.literal("strict"), signers: z.array(SshPublicKey).min(2),
+  z.object({ ...ChainHead, tier: z.literal("strict"), signers: z.array(SealedSigner).min(2),
     kind_floors: z.partialRecord(SealedKind, z.literal("strict")) }).strict(), // every scope: the trust root
-  z.object({ ...ChainHead, tier: z.literal("standard") }).strict(),            // scopes of tier standard only
-]).superRefine(chainShape); // signed by a signer of the strict chain's current epoch (strict: previous epoch)
-// chainShape: holders unique; strict: no always-on; standard: exactly one always-on (Q9), at least one interactive and one recovery
+  z.object({ ...ChainHead, tier: z.literal("standard"),                        // scopes of tier standard only
+    strict_epoch: z.number().int().min(1) }).strict(),                         // the strict epoch it is checked against
+]).superRefine(chainShape); // signed by a signer of the strict chain's current epoch (strict: previous epoch; epoch 1: one of its own)
+// chainShape: holders and recipients unique; at least one interactive and one recovery; strict: no always-on, signer keys
+// unique, at least one online and one recovery signer; standard: exactly one always-on (Q9)
+// fingerprint: the first 16 hex characters of SHA-256 of the recipient string; a set whose fingerprint differs is refused
 const SealedConfirm = z.object({ ...Signed, sid: Sid, n: N, blob_sha256: Sha256, subject: Subject,     // -confirm, by a signer
   subject_label: z.string().min(1).max(200).optional(), at: Instant }).strict()
   .superRefine(labelOnlyForEntity); // subject and label: what the person confirmed; the operation's signed label must equal it (16.8)
@@ -1889,6 +1901,11 @@ const SealedRevocationHead = z.object({ v: z.literal(1), instance: ScopeName, si
   scopes: z.array(z.object({ scope: ScopeName, digest: Sha256 }).strict()).min(1) }).strict();
   // -revocation-head: instance-wide, one signature; per scope the digest of the revocations THIS signer signed, built by the
   // signer tool from its own list; counts only for a scope whose pinned strict chain lists this signer; only over the direct path (16.9, Q8)
+const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1),
+  set_sha256: Sha256, holder: HolderId, at: Instant }).strict();             // -pin, by the interactive holder (D420)
+  // SHA-256 of the set's signed bytes; signed with the signing_key of an interactive holder of the previous epoch of the same
+  // chain (standard epoch 1: of the pinned strict epoch), after the person confirmed old and new fingerprints in its window;
+  // stored from PR 2b (scope migration 0041)
 // SealedOperation: -op (16.8). SealedManifest: -manifest, instance-wide with a `seq` (PR 4); a holder accepts it only with, for
 // every scope it serves, a signature of a signer of that scope's strict chain over the same bytes, and only with a seq above the last it accepted (Q14)
 ```
@@ -1896,8 +1913,16 @@ const SealedRevocationHead = z.object({ v: z.literal(1), instance: ScopeName, si
 - `strict` lists no always-on recipient; `standard` exactly one always-on (Q9), at least one interactive and
   one recovery recipient; the signed `RecipientSet` states this (`chainShape`), so holders, CLI and
   enrolment refuse a chain that breaks it. Epochs count per chain (exactly previous + 1); a host-registered holder is inert
-  until a signed epoch names it. Pinning (epoch 1 locally, later epochs only after confirmation on the
-  interactive holder, the recovery-ceremony exception of PR 7) and the structural blob check: proposal §4.6.
+  until a signed epoch names it. The structural blob check: proposal §4.6.
+- **Pinning** (PR 2, D420; `pinDecision`). Strict epoch 1 is signed by one of its own signers and pinned on
+  every holder and in the CLI only after a person compared its fingerprints there (trust on first use). A
+  later strict epoch needs a signer of the previous strict epoch; a standard epoch a signer of the strict
+  epoch its `strict_epoch` names, which must be the pinned current one. An epoch a `recovery` signer signed
+  is pinned at once (the recovery-ceremony exception, PR 7). An epoch an `online` signer signed that no
+  longer lists an interactive holder of the previous epoch with the same recipient and `signing_key` is
+  refused (`sealed-interactive-removal-needs-recovery`). Every other epoch: the interactive holder pins after
+  the person confirmed in its window and signs a `SealedPinConfirm`; every other holder and the CLI pin only
+  with that confirmation.
 - **Scope binding.** A holder may sit in the chains of several scopes; it pins the chains per scope and
   verifies every statement only for its `instance` and against the strict chain of exactly its `scope`.
 - A blob goes to the chain `max(scope tier, kind min_tier)` and records `tier` and `epoch`; holders refuse
@@ -2029,7 +2054,8 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   most 24 hours old, whose `digest` for X matches the holder's own list of that signer's revocations of X
   (a signer of B cannot refresh A; on a mismatch the holder fetches the missing statements over the direct
   path and stays not fresh until the digest matches). How the offline recovery signer, which cannot sign
-  daily, meets this rule is open (16.12 Q15). Revocations relayed by the
+  daily, meets this rule: Q15 decided (D420), the rule counts only the strict chain's `online` signers; a
+  revocation the recovery signer signed is enforced once received, without a 24-hour limit on its head. Revocations relayed by the
   host are enforced, but they and any head relayed by the host never renew that freshness (Q8, PR 4).
   Assumed until the operator agrees: the signer tool signs a head at least daily, one Touch ID a day.
 - **Host order** (first failure answers): `sealed-release`; operation in the scope, signed, open, not
@@ -2084,8 +2110,8 @@ other scopes it ignores. `seq` counts per signer (key: its `SshFingerprint`); a 
 the last the holder accepted from that signer is refused. A scope's entry counts toward the 24-hour
 freshness of 16.8 only when its `digest` matches the holder's own list of that signer's revocations of the
 scope; otherwise the holder asks the signer tool for the missing statements over the same path and stays
-not fresh until it matches. A scope is fresh only with such an entry of every signer of its strict chain
-(Q15 open for the recovery signer). Only a head received here renews freshness.
+not fresh until it matches. A scope is fresh only with such an entry of every `online` signer of its strict chain
+(Q15 decided, D420). Only a head received here renews freshness.
 
 ### 16.10 Reference contract `groundnote-sealed/1`, HTTP routes, MCP tools, errors (PR 5)
 
@@ -2177,10 +2203,7 @@ is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spi
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
 ID, S3 key form, S5 one prompt per file (16.5). **Open spike points:** S2b from another macOS user, S3 reboot,
 S6 plaintext lifetime in Node, S7 document round trip and MCP blobs (cap in 16.10), S8 Secretive signing
-from the signed bytes (16.5). **Open contract points:** Q15 how the offline recovery signer meets the
-freshness rule that needs a matching head of every signer of the strict chain (16.8, 16.9); proposed: the
-strict chain marks each signer `online` or `offline`, freshness needs every online signer's head, and an
-offline signer's revocation is enforced once received, without a 24-hour limit on its head · Q16 how a
+from the signed bytes (16.5). **Open contract points:** Q16 how a
 tombstone of an entity reaches the copies of its name in signed operations and confirmations (16.4; PR 8;
 proposed: a tombstone of target kind `entity` takes in the operations naming it, which then release
 nothing more).
@@ -2202,7 +2225,9 @@ the signer tool shows the bound of all releasing holders (16.5, 16.8) · Q10 `ma
 `POST /v1/sealed` and `…/versions` · Q11 `subject_label` in the operation's ref and in the `SealedConfirm`,
 equal or refused (`label-mismatch`); a rename reaches a subject row only after a person adopted it
 (`sealed-subject`) and a release only after a new confirmation; both labels shown with who renamed when
-(16.4, 16.6, 16.8) · Q12 a policy confirmation makes a
+(16.4, 16.6, 16.8) · Q15 (D420) the strict chain names each signer `online` or `recovery`, at least one
+of each; freshness needs every online signer's head; the recovery exception of pinning holds only for an
+epoch a recovery signer signed, and only it may remove an interactive holder (16.5, 16.8, 16.9) · Q12 a policy confirmation makes a
 version `active` for sealing, masking and the DMS clean-up but is never a reason to release; every sink
 but `display` needs a signer's `SealedConfirm` (16.6) · Q13 holder-signed hash mapping, checked with the
 holder's `signing_key` · Q14 per served scope a signature of a signer of that scope's strict chain on the

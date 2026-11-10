@@ -1,0 +1,185 @@
+import { z } from "zod";
+import { ScopeName } from "../config/file.js";
+import { EntityRef } from "../contracts/kinds.js";
+import { Instant } from "../domain/schemas.js";
+
+/**
+ * The signed statements of the sealed store (docs/architecture.md §16.5). Every schema is `.strict()`: a key the
+ * contract does not name makes the statement invalid, because a signer signed bytes, not a subset of them.
+ */
+
+export const SealedKind = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
+export const Sid = z.string().regex(/^s\d{4,}$/);
+export const N = z.number().int().min(1);
+export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+export const OpId = z.string().regex(/^op-[a-z0-9]{12}$/);
+export const CandidateId = z.string().regex(/^[a-z][a-z0-9-]{1,39}-c\d{4,}$/);
+export const HolderId = z.string().regex(/^h-[a-z0-9]{8}$/);
+export type HolderId = z.infer<typeof HolderId>;
+/** One OpenSSH public key line without a comment; only the two key types Secretive and `ssh-keygen -t ed25519` make. */
+export const SshPublicKey = z.string().regex(/^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+={0,2}$/);
+export type SshPublicKey = z.infer<typeof SshPublicKey>;
+/** As `ssh-keygen -lf` prints it: `SHA256:` and the unpadded base64 of the key blob's SHA-256. */
+export const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);
+export type SshFingerprint = z.infer<typeof SshFingerprint>;
+
+const Signed = { v: z.literal(1), instance: ScopeName, scope: ScopeName };
+
+export const Subject = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("entity"), ref: EntityRef }).strict(),
+  z.object({
+    type: z.literal("external"),
+    system: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/),
+    key: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
+  }).strict(),
+  z.object({ type: z.literal("unresolved") }).strict(),
+]);
+
+const HolderKey = { holder: HolderId, recipient: z.string(), fingerprint: z.string().regex(/^[0-9a-f]{16}$/) };
+export const Recipient = z.discriminatedUnion("kind", [
+  z.object({ ...HolderKey, kind: z.literal("always-on"), signing_key: SshPublicKey }).strict(),
+  z.object({ ...HolderKey, kind: z.literal("interactive"), signing_key: SshPublicKey }).strict(),
+  z.object({ ...HolderKey, kind: z.literal("recovery") }).strict(),
+]);
+export type Recipient = z.infer<typeof Recipient>;
+
+/** Q15 decided (D420): an online signer is reachable through the signer tool, the recovery signer only offline. */
+export const SealedSigner = z.object({ key: SshPublicKey, role: z.enum(["online", "recovery"]) }).strict();
+export type SealedSigner = z.infer<typeof SealedSigner>;
+export type SignerRole = SealedSigner["role"];
+
+const ChainHead = { ...Signed, epoch: z.number().int().min(1), recipients: z.array(Recipient).min(2), created_at: Instant };
+
+export const StrictRecipientSet = z.object({
+  ...ChainHead,
+  tier: z.literal("strict"),
+  signers: z.array(SealedSigner).min(2),
+  kind_floors: z.partialRecord(SealedKind, z.literal("strict")),
+}).strict();
+export type StrictRecipientSet = z.infer<typeof StrictRecipientSet>;
+
+/** `strict_epoch`: the strict epoch whose signers this epoch is checked against (D420). */
+export const StandardRecipientSet = z.object({
+  ...ChainHead,
+  tier: z.literal("standard"),
+  strict_epoch: z.number().int().min(1),
+}).strict();
+export type StandardRecipientSet = z.infer<typeof StandardRecipientSet>;
+
+type RecipientSetShape = StrictRecipientSet | StandardRecipientSet;
+
+function countOf(set: RecipientSetShape, kind: Recipient["kind"]): number {
+  return set.recipients.filter((recipient) => recipient.kind === kind).length;
+}
+
+function duplicated(values: readonly string[]): boolean {
+  return new Set(values).size !== values.length;
+}
+
+/**
+ * Holders and recipients unique; strict: no always-on, at least one online and one recovery signer, signers unique;
+ * standard: exactly one always-on (Q9); both: at least one interactive and one recovery recipient.
+ */
+export function chainShape(set: RecipientSetShape, ctx: z.core.$RefinementCtx): void {
+  const issue = (message: string): void => {
+    ctx.addIssue({ code: "custom", message });
+  };
+  if (duplicated(set.recipients.map((recipient) => recipient.holder))) issue("sealed-chain-holder-twice");
+  if (duplicated(set.recipients.map((recipient) => recipient.recipient))) issue("sealed-chain-recipient-twice");
+  if (countOf(set, "interactive") < 1) issue("sealed-chain-without-interactive");
+  if (countOf(set, "recovery") < 1) issue("sealed-chain-without-recovery");
+  if (set.tier === "standard") {
+    if (countOf(set, "always-on") !== 1) issue("sealed-chain-always-on-count");
+    return;
+  }
+  if (countOf(set, "always-on") !== 0) issue("sealed-chain-always-on-in-strict");
+  if (duplicated(set.signers.map((signer) => signer.key))) issue("sealed-chain-signer-twice");
+  if (!set.signers.some((signer) => signer.role === "online")) issue("sealed-chain-without-online-signer");
+  if (!set.signers.some((signer) => signer.role === "recovery")) issue("sealed-chain-without-recovery-signer");
+}
+
+/** One chain per (scope, tier); namespace `groundnote-sealed-set`. */
+export const RecipientSet = z.discriminatedUnion("tier", [StrictRecipientSet, StandardRecipientSet]).superRefine(chainShape);
+export type RecipientSet = z.infer<typeof RecipientSet>;
+
+function labelOnlyForEntity(confirm: { subject: z.infer<typeof Subject>; subject_label?: string | undefined }, ctx: z.core.$RefinementCtx): void {
+  const entity = confirm.subject.type === "entity";
+  if (entity === (confirm.subject_label !== undefined)) return;
+  ctx.addIssue({ code: "custom", message: entity ? "sealed-label-missing" : "sealed-label-without-entity" });
+}
+
+export const SealedConfirm = z.object({
+  ...Signed,
+  sid: Sid,
+  n: N,
+  blob_sha256: Sha256,
+  subject: Subject,
+  subject_label: z.string().min(1).max(200).optional(),
+  at: Instant,
+}).strict().superRefine(labelOnlyForEntity);
+
+export const SealedAttest = z.object({
+  ...Signed,
+  sid: Sid,
+  n: N,
+  blob_sha256: Sha256,
+  holder: HolderId,
+  verify_kind: z.enum(["structural", "full"]),
+  ok: z.boolean(),
+  at: Instant,
+}).strict();
+
+export const SealedSeal = z.object({
+  ...Signed,
+  candidate: CandidateId,
+  kind: SealedKind,
+  subject: Subject,
+  target: z.enum(["document", "span"]),
+  at: Instant,
+}).strict();
+
+export const SealedDismiss = z.object({ ...Signed, candidate: CandidateId, sid: Sid, at: Instant }).strict();
+
+export const SealedRevoke = z.object({
+  ...Signed,
+  action: z.enum(["revoke-op", "lock", "unlock", "delete"]),
+  target: z.union([OpId, Sid]),
+  at: Instant,
+}).strict();
+
+/** Instance-wide: no `scope`, one entry per scope whose strict chain lists the signer (16.9, Q8). */
+export const SealedRevocationHead = z.object({
+  v: z.literal(1),
+  instance: ScopeName,
+  signer: SshFingerprint,
+  seq: z.number().int().min(1),
+  at: Instant,
+  scopes: z.array(z.object({ scope: ScopeName, digest: Sha256 }).strict()).min(1),
+}).strict();
+
+/**
+ * The interactive holder's confirmation that a person compared old and new fingerprints in its window (D420): signed
+ * with its `signing_key` from the previous epoch of the same chain, over the SHA-256 of the canonical set bytes.
+ */
+export const SealedPinConfirm = z.object({
+  ...Signed,
+  tier: z.enum(["standard", "strict"]),
+  epoch: z.number().int().min(1),
+  set_sha256: Sha256,
+  holder: HolderId,
+  at: Instant,
+}).strict();
+
+/** Namespace → schema; `ssh-keygen -Y verify -n` binds a signature to exactly one of them. */
+export const SEALED_STATEMENTS = {
+  "groundnote-sealed-set": RecipientSet,
+  "groundnote-sealed-confirm": SealedConfirm,
+  "groundnote-sealed-attest": SealedAttest,
+  "groundnote-sealed-seal": SealedSeal,
+  "groundnote-sealed-dismiss": SealedDismiss,
+  "groundnote-sealed-revoke": SealedRevoke,
+  "groundnote-sealed-revocation-head": SealedRevocationHead,
+  "groundnote-sealed-pin": SealedPinConfirm,
+} as const;
+export type SealedNamespace = keyof typeof SEALED_STATEMENTS;
+export type SealedStatementOf<N extends SealedNamespace> = z.infer<(typeof SEALED_STATEMENTS)[N]>;
