@@ -20,6 +20,19 @@ All notable changes to this project are documented here. The format follows
   batch key while a scope file holds an open batch fails with `extraction-batch-key-missing`. `doctor`
   gains the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`.
 
+### Fixed
+
+- The batch lane (D415) stored no time of the provider: the API writes RFC 3339 with an offset (`+00:00`, microseconds),
+  which the CHECK of `extraction_batch` (`…Z`) refused, so a submitted batch got no `expires_at` and an ended one was
+  never marked ended, collected or deleted. The client now validates these times and turns them into UTC with `Z`.
+- A batch step that keeps failing is no longer only a warning each minute: scope migration 0039 adds
+  `extraction_batch.failures` and `last_error` (class and SQLite code, no message); `doctor` fails `extraction-batch`
+  once a batch has failed 10 steps in a row, `extraction status` lists it under `batches.failing`, and after 60 the
+  service cancels and deletes the batch at the provider, books its reservation as spent and queues its jobs again on
+  the live lane. Logs of a database error name its `code` (such as `SQLITE_CONSTRAINT_CHECK`). **Deploy:**
+  `batches.failing` is a new required field of the strict `extraction status`: the CLI and the service must run the
+  same version.
+
 ### Changed
 
 - `doctor` no longer fails `extraction-overdue` right after a profile change: the re-extraction of the stored versions

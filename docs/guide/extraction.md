@@ -113,7 +113,10 @@ Anthropic's Message Batches API at half the price. Fresh source versions still t
 - Batches are not eligible for zero data retention. The provider keeps a batch until the service deletes it right
   after collecting, at most 29 days. Decide this per scope, as for the runner.
 - A batch reserves its cost at the cap like single jobs. A job that fails twice in a batch moves to the normal claim.
-- `doctor` shows the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`.
+- `doctor` shows the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`. The line
+  fails once a batch's steps have failed 10 times in a row (`batches.failing` names it with its last error); fix the
+  cause from the service log (`extraction-batch-call-failed`). After 60 failed steps the service deletes the batch at
+  the provider, books its reservation as spent and queues its jobs again for the normal claim.
 - Turn it off with `false` and a restart. A start without the key while a scope still holds an open batch fails with
   `extraction-batch-key-missing`: keep the key until `extraction status` shows no open batch.
 
@@ -262,7 +265,8 @@ per scope:
     "open": 0,
     "oldest_submitted_at": null,
     "undeleted": 0,
-    "lost": 0
+    "lost": 0,
+    "failing": []
   },
   "over_volume": 0,
   "failed": {},
