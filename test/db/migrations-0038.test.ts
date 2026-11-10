@@ -27,8 +27,8 @@ afterEach(() => {
   db.close();
 });
 
-function toLatest(target: Db = db): void {
-  migrate(target, scopeMigrations, () => {
+function toLatest(target: Db = db, through = latestVersion(scopeMigrations)): void {
+  migrate(target, scopeMigrations.filter((m) => m.version <= through), () => {
     throw new Error("meta exists");
   });
 }
@@ -48,8 +48,9 @@ describe("migration 0038 on a version-37 file with data (D416)", () => {
   it("keeps every row, rowid, id, end and evidence, marks them 0 and leaves the keys intact", () => {
     const before = rows(db);
     const others = objects(db).filter((o) => o.tbl_name !== "link" && o.name !== "link_update_guard");
-    toLatest();
-    expect(schemaVersion(db)).toBe(latestVersion(scopeMigrations));
+    // Through 0038 only: a later migration may change other tables (0039 adds columns to extraction_batch).
+    toLatest(db, 38);
+    expect(schemaVersion(db)).toBe(38);
     const after = rows(db);
     expect(after.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "follows_proposal")))).toEqual(before);
     expect(after.every((r) => r.follows_proposal === 0)).toBe(true);

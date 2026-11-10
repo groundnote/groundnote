@@ -111,7 +111,8 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
 - **State.** Scope migration 0037: `extraction_job.lane` (`live` | `batch`), `batch_id` and the state `batched` (lane
   `batch`, a batch, no lease, no outcome); the table `extraction_batch` (`submitting`, `in_progress`, `canceling`,
   `ended`, `collected`, `deleted`, `lost`; provider id, request count, reserved dollars, times; no text, D312; not
-  exported).
+  exported). Scope migration 0039 adds `failures` (failed steps in a row) and `last_error` (the last failure's class and
+  SQLite code, at most 100 characters, never a message).
 - **Lanes.** A freshly stored version is always `live`, also while a backfill batch runs. The jobs `backfill` creates
   (through `listener.stored` with its lane parameter), the revived ones (A, B, A, `--faults`, `--expired`) and the
   secret requeue take `batch` while the switch of the scope is on, else `live`. While the switch is on the single claim
@@ -150,6 +151,29 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   with scope and code only); a file only busy or locked stops the start (`extraction-batch-scope-unreadable`), since
   it may hold an open batch. A batch the provider made but no longer lists stays with it until it is
   deleted in the Console or after 29 days.
+- **Failing steps.** Every step of an open row (search, state, cancel, collect, DELETE) that throws, other than the
+  provider's 404 (`lost`), counts in the row: `failures` plus one and `last_error`, in a statement of its own, and the
+  log `extraction-batch-call-failed` names the class and, for a database error, its `code`
+  (`SQLITE_CONSTRAINT_CHECK`), never the message, which may carry values. A step that holds sets the count back to 0;
+  a failed read keeps its own count of three (`COLLECT_FAILURES_MAX`, in memory) and a failed DELETE counts. A
+  failure of the bookkeeping itself (marking a row lost, resetting the count) counts in its row too, so it never stops
+  the other rows or the tick's submission.
+  Every tick tries the step first, however high the count, so an outage of the transport alone never deletes a
+  healthy batch unread. Only when the step of a row with a provider id fails in that tick with the count past
+  `BATCH_STEP_FAILURES_GIVE_UP` (60, about an hour of the minute tick) does the runner give the row up, in the same
+  tick. First the provider, so no local write that may fail itself stands before the DELETE: a cancel (a refusal, as
+  for a batch that has ended, is logged with class and code and passed over), then the DELETE (404 counts as deleted).
+  A refused DELETE ends the give-up for this tick; the next tick tries the step again. Then, as for a batch that ends
+  without its results read, its whole reservation is booked as spent, and since its results are gone its jobs go back
+  to `queued` on the `live` lane without an attempt counted (a replaced profile's end `failed(profile-replaced)`), so
+  no source drops out of the extraction; the row ends `deleted`. Log `extraction-batch-given-up` with the count and
+  the last error. Should that local part fail after the DELETE, the next tick's step meets the provider's 404 and ends
+  the row `lost`: the reservation is booked once, and its jobs go back to `queued` on their lane `batch` (not `live`)
+  without an attempt counted. The reservation is booked whole on top of whatever the provider may already have billed
+  for the batch: a deliberate overestimate, so the cap is never underestimated. A row without a provider id (a submit
+  never answered) is never given up on its count, since only the search knows the batch the provider may have made:
+  it counts its failed searches, a 404 of the list too (`doctor` turns red from 10), keeps searching every tick, and
+  only `findSubmitted` ends it, after a search that completed, as before.
 - **Delivery.** A job is delivered once every window `succeeded`, through the unchanged `deliver` with every check
   (tombstone, newer version, token limit, output checks, quota). A `custom_id` (`<batch>_j0001_w1`: the random local
   batch id, the job's number and the window, ids only) counts only for a job of that batch in that scope file; a foreign or missing id's paid usage, and the summed usage of lines without one,
@@ -167,8 +191,10 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   A batch of a replaced profile, or one still open after extraction was disabled, is canceled; once ended its results
   are read only to book what ran on its jobs, nothing is delivered, the batch is deleted and its jobs end
   `failed(profile-replaced)` as the sweep ends open ones (revivable by A, B, A).
-- **doctor.** `extraction-batch` names open batches with the oldest one's age, batches read but not deleted and lost
-  ones (lost within the provider's 29 days only); it warns past 25 hours, on an undeleted or a lost batch. After a profile change `extraction-overdue` warns with
+- **doctor.** `extraction-batch` fails once an open batch has failed 10 steps in a row (`BATCH_STEP_FAILURES_FAIL`),
+  naming scope, batch, count and last error; else it names open batches with the oldest one's age, batches read but not
+  deleted and lost ones (lost within the provider's 29 days only), and warns past 25 hours, on an undeleted or a lost
+  batch. `extraction status` lists such batches under `batches.failing` (id, `failures`, `last_error`). After a profile change `extraction-overdue` warns with
   the re-extraction's open and done counts and fails only once it stands still: no job of the current profile ended
   for two days (`STALL_HOURS`) while the oldest is older. A first extraction keeps its 24 hours.
 
@@ -185,7 +211,10 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   runner and goes into the header only; every call, the single one included, refuses redirects (`redirect: "error"`),
   so the key never follows one to another host. Each batch call takes the caller's signal and its own timeout (60 s,
   10 min for submit and results); the runner's limit of 500 requests keeps the results far below what 10 minutes move,
-  so the timeout only ends a stalled transfer. A `custom_id` holds ids only (`^[a-zA-Z0-9_-]{1,64}$`) and must be unique in a
+  so the timeout only ends a stalled transfer. The provider writes its times (`created_at`, `expires_at`, `ended_at`) in
+  RFC 3339 with an offset (`+00:00`) and microseconds; the client accepts only such a date-time (`z.iso.datetime`
+  with an offset) and returns it in `toISOString` form (UTC, milliseconds, `Z`), the form the batch table's CHECK
+  takes; anything else is an `invalid` answer. A `custom_id` holds ids only (`^[a-zA-Z0-9_-]{1,64}$`) and must be unique in a
   batch; both are checked before the call.
 - **Results by `custom_id`.** They come back in any order as JSONL; `collect` returns a `Map` by `custom_id` (an id
   such as `__proto__` is a key like any other): `succeeded` with text and usage, `errored` with the API's error type,

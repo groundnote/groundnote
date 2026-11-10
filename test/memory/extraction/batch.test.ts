@@ -9,7 +9,7 @@ import { currentProfileHash, type ExtractionSettings } from "../../../src/extrac
 import { ExtractionService } from "../../../src/extraction/service.js";
 import { jsonLogger } from "../../../src/log.js";
 import { insert } from "../../support/db.js";
-import { commitment, MODEL, result, seedMeeting, settingsWith, world, type World } from "./setup.js";
+import { commitment, MODEL, result, seedMeeting, settingsWith, USAGE, world, type World } from "./setup.js";
 
 // D415, third step: the batch runner submits the batch lane, collects, delivers through `deliver` and deletes.
 const PRICE = { input_usd_per_mtok: 3, output_usd_per_mtok: 15 };
@@ -44,6 +44,11 @@ interface FakeBatch {
   created_at: string;
 }
 
+/** Times as the provider writes them: RFC 3339 with an offset and microseconds, never with `Z` (paid probe, 2026-11-10). */
+const EXPIRES_AT = "2026-03-13T12:00:00.123456+00:00";
+const ENDED_AT = "2026-03-12T13:00:00.654321+00:00";
+const providerTime = (d: Date): string => d.toISOString().replace("Z", "123+00:00");
+
 const counts = (b: FakeBatch): Record<string, number> => ({ processing: b.status === "ended" ? 0 : b.requests.length, succeeded: b.status === "ended" ? b.requests.length : 0, errored: 0, canceled: 0, expired: 0 });
 
 /** The Message Batches API in memory: answers by method and path, records every call; nothing leaves the process. */
@@ -63,6 +68,14 @@ class FakeApi {
   /** A cancel is refused with this HTTP status. */
   cancelStatus: number | null = null;
   resultsFailures = 0;
+  /** List calls answered with a 500 before the list works again. */
+  listFailures = 0;
+  /** The status a failing list call answers. */
+  listFailStatus = 500;
+  /** State calls of a batch answered with a 529 (overloaded) before they work again, a pure transport outage. */
+  statusFailures = 0;
+  /** Every call is answered with a 529, as during an outage of the provider or the network. */
+  outage = false;
   /** Batches whose results answer 404, as one deleted between list and read. */
   readonly goneResults = new Set<string>();
   /** Runs after the provider made the batch, before it answers. */
@@ -81,16 +94,21 @@ class FakeApi {
   }
 
   private status(id: string, b: FakeBatch): Response {
-    return Response.json({ id, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: "2026-03-13T12:00:00Z", ended_at: b.status === "ended" ? "2026-03-12T13:00:00Z" : null });
+    return Response.json({ id, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: EXPIRES_AT, ended_at: b.status === "ended" ? ENDED_AT : null });
   }
 
   private route(url: string, init: RequestInit): Response {
     const method = init.method ?? "GET";
     const [, id, action] = url.slice(ANTHROPIC_BATCHES_URL.length).split("/");
     this.calls.push(`${method} ${action ?? (id === undefined ? "batches" : "batch")}`);
+    if (this.outage) return new Response("{}", { status: 529 });
     if (id === undefined && method === "GET") {
+      if (this.listFailures > 0) {
+        this.listFailures -= 1;
+        return new Response("{}", { status: this.listFailStatus });
+      }
       const live = [...this.batches].filter(([, b]) => !b.deleted).reverse();
-      const data = live.map(([bid, b]) => ({ id: bid, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: "2026-03-13T12:00:00Z", ended_at: null }));
+      const data = live.map(([bid, b]) => ({ id: bid, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: EXPIRES_AT, ended_at: null }));
       return Response.json({ data, has_more: false, last_id: data.at(-1)?.id ?? null });
     }
     if (id === undefined) {
@@ -98,10 +116,10 @@ class FakeApi {
       if (this.submitStatus !== null) return new Response("{}", { status: this.submitStatus });
       const body = JSON.parse(init.body as string) as { requests: FakeBatch["requests"] };
       const made = `msgbatch_${String(this.batches.size + 1)}`;
-      this.batches.set(made, { requests: body.requests, status: "in_progress", canceled: false, deleted: false, created_at: this.clock().toISOString() });
+      this.batches.set(made, { requests: body.requests, status: "in_progress", canceled: false, deleted: false, created_at: providerTime(this.clock()) });
       this.onSubmit?.();
       if (this.lostAnswer) throw new TypeError("fetch failed");
-      return Response.json({ id: made, expires_at: "2026-03-13T12:00:00Z" });
+      return Response.json({ id: made, expires_at: EXPIRES_AT });
     }
     const b = this.batches.get(id);
     if (b === undefined || b.deleted) return new Response("{}", { status: 404 });
@@ -118,6 +136,10 @@ class FakeApi {
       b.canceled = true;
       b.status = "ended";
       return this.status(id, b);
+    }
+    if (action === undefined && this.statusFailures > 0) {
+      this.statusFailures -= 1;
+      return new Response("{}", { status: 529 });
     }
     if (action !== "results") return this.status(id, b);
     if (this.goneResults.has(id)) return new Response("{}", { status: 404 });
@@ -182,6 +204,173 @@ describe("the batch runner (D415)", () => {
     expect(api.calls.slice(-2)).toEqual(["GET results", "DELETE batch"]);
     expect(batchRow(w.db)).toMatchObject({ state: "deleted" });
     expect(w.logs.join("\n")).not.toContain("Preisliste");
+  });
+
+  it("stores the provider's offset times as UTC with Z, so a batch goes from submit through ended and collect to the DELETE", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    const times = (): unknown => w.db.prepare("SELECT state, expires_at, ended_at FROM extraction_batch").get();
+    expect(times()).toEqual({ state: "in_progress", expires_at: "2026-03-13T12:00:00.123Z", ended_at: null });
+    api.end();
+    await runner.tick();
+    expect(times()).toEqual({ state: "deleted", expires_at: "2026-03-13T12:00:00.123Z", ended_at: "2026-03-12T13:00:00.654Z" });
+    expect(jobOf(w.db)).toMatchObject({ state: "done", batch_id: null });
+    expect(api.calls).toEqual(["POST batches", "GET batch", "GET results", "DELETE batch"]);
+    expect(w.logs.join("\n")).not.toContain("SqliteError");
+  });
+
+  it("counts a failing step in the batch row with the database code, never the message, and sets the count back once a step holds", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    // The write of the ended state fails as the CHECK did in the paid probe; the message carries a value that must not leak.
+    w.db.exec("CREATE TRIGGER fail_end BEFORE UPDATE OF state ON extraction_batch WHEN NEW.state = 'ended' BEGIN SELECT RAISE(ABORT, 'value 2026-03-12T13:00:00+00:00'); END");
+    api.end();
+    await runner.tick();
+    await runner.tick();
+    const failing = (): unknown => w.db.prepare("SELECT state, failures, last_error FROM extraction_batch").get();
+    expect(failing()).toEqual({ state: "in_progress", failures: 2, last_error: "SqliteError:SQLITE_CONSTRAINT_TRIGGER" });
+    expect(batchHealth(w.db, w.now.at).failing).toEqual([{ id: expect.stringMatching(/^b[0-9a-f]{16}$/) as unknown, failures: 2, last_error: "SqliteError:SQLITE_CONSTRAINT_TRIGGER" }]);
+    const logged = w.logs.filter((l) => l.includes("extraction-batch-call-failed"));
+    expect(logged).toHaveLength(2);
+    expect(logged[1]).toContain('"code":"SQLITE_CONSTRAINT_TRIGGER"');
+    expect(w.logs.join("\n")).not.toContain("2026-03-12T13:00:00+00:00");
+    w.db.exec("DROP TRIGGER fail_end");
+    await runner.tick();
+    expect(failing()).toEqual({ state: "deleted", failures: 0, last_error: null });
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+  });
+
+  it("gives a batch up when its step fails once more after 60 in a row: deletes it at the provider first, books its reservation, queues its job on the live lane, which then delivers", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    w.db.exec("CREATE TRIGGER fail_end BEFORE UPDATE OF state ON extraction_batch WHEN NEW.state = 'ended' BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    api.end();
+    for (let i = 0; i < 60; i += 1) await runner.tick();
+    expect(w.db.prepare("SELECT state, failures FROM extraction_batch").get()).toEqual({ state: "in_progress", failures: 60 });
+    expect(api.count("DELETE batch")).toBe(0);
+    await runner.tick();
+    expect(api.calls.slice(-3)).toEqual(["GET batch", "POST cancel", "DELETE batch"]);
+    expect(api.count("GET results")).toBe(0);
+    expect(w.db.prepare("SELECT state FROM extraction_batch").pluck().get()).toBe("deleted");
+    expect(jobOf(w.db)).toMatchObject({ state: "queued", lane: "live", batch_id: null, attempts: 0 });
+    expect(usageOf(w.db).usd).toBe(3);
+    expect(w.logs.some((l) => l.includes("extraction-batch-given-up") && l.includes("SqliteError:SQLITE_CONSTRAINT_TRIGGER"))).toBe(true);
+    // A later run of the single claim extracts the source after all.
+    const [job] = await w.service.claim({ runner: "internal", scopes: ["acme"], limit: 5 });
+    if (job === undefined) throw new Error("the job was not queued again");
+    expect(job.job).toBe("acme-j0001");
+    const answer = await w.service.deliver(job.job, { lease: job.lease, windows: job.windows.map((win) => ({ index: win.pack.window.index, output: result() })), usage: USAGE });
+    expect(answer.ok).toBe(true);
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(w.proposals.proposals).toHaveLength(1);
+  });
+
+  it("deletes at the provider even when the local give-up fails, and the next tick ends the row lost so its job runs again", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    w.db.exec("CREATE TRIGGER fail_end BEFORE UPDATE OF state ON extraction_batch WHEN NEW.state = 'ended' BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    api.end();
+    for (let i = 0; i < 60; i += 1) await runner.tick();
+    // Every state write of the give-up fails as the step did: the DELETE at the provider still holds, and the failure is counted once.
+    w.db.exec("CREATE TRIGGER fail_all BEFORE UPDATE OF state ON extraction_batch BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    await runner.tick();
+    expect(api.count("DELETE batch")).toBe(1);
+    expect([...api.batches.values()][0]?.deleted).toBe(true);
+    expect(jobOf(w.db)).toMatchObject({ state: "batched" });
+    expect(w.logs.some((l) => l.includes("extraction-batch-give-up-failed"))).toBe(true);
+    expect(w.db.prepare("SELECT failures FROM extraction_batch").pluck().get()).toBe(61);
+    w.db.exec("DROP TRIGGER fail_all");
+    w.db.exec("DROP TRIGGER fail_end");
+    await runner.tick();
+    // The provider no longer knows the batch: the row is lost, its reservation booked, its job in the next batch.
+    expect(w.db.prepare("SELECT state FROM extraction_batch WHERE provider_id = 'msgbatch_1'").pluck().get()).toBe("lost");
+    expect(usageOf(w.db).usd).toBe(3);
+    expect(jobOf(w.db)).toMatchObject({ state: "batched", attempts: 0 });
+    api.end();
+    await runner.tick();
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+  });
+
+  it("tries the step first after a transport outage of 70 ticks and collects a healthy batch normally, never deleting it unread", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.outage = true;
+    for (let i = 0; i < 70; i += 1) await runner.tick();
+    expect(w.db.prepare("SELECT state, failures FROM extraction_batch").get()).toEqual({ state: "in_progress", failures: 70 });
+    api.outage = false;
+    api.end();
+    const before = api.calls.length;
+    await runner.tick();
+    expect(api.calls.slice(before)).toEqual(["GET batch", "GET results", "DELETE batch"]);
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(w.proposals.proposals).toHaveLength(1);
+  });
+
+  it("tries the step again after 60 transport failures in a row and collects a healthy batch normally, never deleting it unread", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.statusFailures = 60;
+    for (let i = 0; i < 60; i += 1) await runner.tick();
+    expect(w.db.prepare("SELECT state, failures, last_error FROM extraction_batch").get()).toEqual({ state: "in_progress", failures: 60, last_error: "batch call failed: http 529" });
+    api.end();
+    await runner.tick();
+    expect(api.calls.filter((c) => c !== "GET batch")).toEqual(["POST batches", "GET results", "DELETE batch"]);
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(w.db.prepare("SELECT state, failures FROM extraction_batch").get()).toEqual({ state: "deleted", failures: 0 });
+  });
+
+  it("counts a 404 of the search for a row without a provider id as a failed step instead of losing the row", async () => {
+    const api = setup();
+    api.lostAnswer = true;
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.lostAnswer = false;
+    api.listFailures = 1;
+    api.listFailStatus = 404;
+    api.end();
+    later(11);
+    await runner.tick();
+    expect(w.db.prepare("SELECT provider_id, state, failures FROM extraction_batch").get()).toEqual({ provider_id: null, state: "submitting", failures: 1 });
+    await runner.tick();
+    expect(w.db.prepare("SELECT provider_id, state, failures FROM extraction_batch").get()).toEqual({ provider_id: "msgbatch_1", state: "in_progress", failures: 0 });
+  });
+
+  it("counts a failure of the bookkeeping in its row instead of stopping the tick", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    w.db.exec("CREATE TRIGGER fail_lost BEFORE UPDATE OF state ON extraction_batch WHEN NEW.state = 'lost' BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    api.batches.clear();
+    await runner.tick();
+    expect(w.db.prepare("SELECT state, failures, last_error FROM extraction_batch").get()).toEqual({ state: "in_progress", failures: 1, last_error: "SqliteError:SQLITE_CONSTRAINT_TRIGGER" });
+    expect(w.logs.some((l) => l.includes("extraction-batch-failed"))).toBe(false);
+  });
+
+  it("never gives up a row without a provider id on failed searches: it counts them, keeps searching and takes the batch over once the list works", async () => {
+    const api = setup();
+    api.lostAnswer = true;
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.lostAnswer = false;
+    api.listFailures = 70;
+    api.end();
+    later(11);
+    for (let i = 0; i < 65; i += 1) await runner.tick();
+    expect(w.db.prepare("SELECT provider_id, state, failures FROM extraction_batch").get()).toEqual({ provider_id: null, state: "submitting", failures: 65 });
+    expect(batchHealth(w.db, w.now.at).failing[0]?.failures).toBe(65);
+    expect(api.count("DELETE batch")).toBe(0);
+    api.listFailures = 0;
+    await runner.tick();
+    expect(w.db.prepare("SELECT provider_id, state, failures FROM extraction_batch").get()).toEqual({ provider_id: "msgbatch_1", state: "in_progress", failures: 0 });
+    await runner.tick();
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(api.count("DELETE batch")).toBe(1);
   });
 
   it("names the links a batch delivery's proposals dropped in the done outcome, as the single claim does (D416)", async () => {

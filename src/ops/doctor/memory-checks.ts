@@ -28,6 +28,11 @@ export const MEMORY_CHECKS = [
 ] as const;
 /** The provider ends a batch within 24 hours; an open batch older than this has stalled. */
 export const BATCH_WARN_HOURS = 25;
+/**
+ * Failed steps of one batch in a row from which the line is red: some ten minutes of the minute tick, well before the
+ * runner gives the batch up after one more failed step past `BATCH_STEP_FAILURES_GIVE_UP` (60).
+ */
+export const BATCH_STEP_FAILURES_FAIL = 10;
 
 export interface MemoryFacts {
   /** False without a host or without an answer of the ops status route. */
@@ -141,11 +146,24 @@ function checkCap(statuses: readonly ExtractionStatus[] | null): Finding {
 }
 
 /**
- * The Message Batches of the scopes (D415): an open batch past the provider's 24 hours, a batch read whose DELETE still
- * fails (its results stay with the provider, up to 29 days) and a batch the provider lost. Ids and counts only.
+ * The Message Batches of the scopes (D415): a batch whose steps keep failing fails the line, since the runner neither
+ * moves it on nor deletes it; an open batch past the provider's 24 hours, a batch read whose DELETE still fails (its
+ * results stay with the provider, up to 29 days) and a batch the provider lost warn. Ids, counts and error codes only.
  */
 function checkBatches(statuses: readonly ExtractionStatus[] | null, now: Date): Finding {
   if (statuses === null) return skip("extraction-batch", NOT_ANSWERED);
+  const failing = statuses.flatMap((s) =>
+    s.batches.failing
+      .filter((b) => b.failures >= BATCH_STEP_FAILURES_FAIL)
+      .map((b) => `${s.scope}: batch ${b.id} failed ${String(b.failures)} steps in a row (last ${b.last_error ?? "unknown"})`),
+  );
+  if (failing.length > 0) {
+    return fail(
+      "extraction-batch",
+      failing.join("; "),
+      "see the service log (extraction-batch-call-failed) and fix the cause; every tick tries the step first, and only a step that fails in that tick after 60 in a row makes the service cancel and delete the batch at the provider, book its reservation as spent and queue its jobs again (on the live lane, or on the batch lane when the row ends lost after a failed local give-up); a batch whose submit never answered is never given up and keeps searching",
+    );
+  }
   const used = statuses.filter((s) => s.batches.open + s.batches.undeleted + s.batches.lost > 0);
   if (used.length === 0) return ok("extraction-batch", "no batch open, undeleted or lost");
   const hours = (at: string | null): number => (at === null ? 0 : Math.floor((now.getTime() - Date.parse(at)) / 3_600_000));
