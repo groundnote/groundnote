@@ -113,10 +113,14 @@ async function start(args: string[], io: CommandIo, ops: () => OpsCall): Promise
   writeNew(challengeFile, answer.statement);
   writeNew(blobFile, Buffer.from(answer.blob, "base64"));
   emit(io, values.json, { challenge: answer.challenge, holder, namespace: answer.namespace, expires_at: answer.expires_at, challenge_file: challengeFile, blob_file: blobFile }, () => {
+    const json = `${holder}-enroll.json`;
     io.stderr(`enrollment of ${holder} started, valid until ${answer.expires_at}\n`);
-    io.stderr(`on the holder's machine, with a fresh identity: age -d -i <identity> ${holder}-enroll.age | groundnote keyholder enroll answer ${holder}-enroll.json\n`);
-    io.stderr(`and sign with its auth key: ssh-keygen -Y sign -n ${answer.namespace} -f <auth key> ${holder}-enroll.json\n`);
-    io.stderr(`then: groundnote keyholder enroll finish ${challengeFile} --nonce ${holder}-enroll.nonce\n`);
+    io.stderr(`1. copy ${challengeFile} and ${blobFile} to the holder's machine, into one directory\n`);
+    io.stderr(`2. there, with a fresh identity: age -d -i <identity> ${holder}-enroll.age | groundnote keyholder enroll answer ${json}\n`);
+    io.stderr(`   (writes ${holder}-enroll.nonce beside ${json}, or where answer --out <file> says)\n`);
+    io.stderr(`3. there, with its auth key: ssh-keygen -Y sign -n ${answer.namespace} -f <auth key> ${json}   (writes ${json}.sig)\n`);
+    io.stderr(`4. copy ${holder}-enroll.nonce and ${json}.sig back into ${dir}\n`);
+    io.stderr(`5. here: groundnote keyholder enroll finish ${challengeFile} --nonce ${resolve(dir, `${holder}-enroll.nonce`)}\n`);
   });
   return EXIT.ok;
 }

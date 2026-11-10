@@ -62,11 +62,13 @@ async function finish(f: OpsFixture, started: Started, overrides: { signature?: 
 interface Cli {
   io: CommandIo;
   out: string[];
+  err: string[];
   ops: () => OpsCall;
 }
 
 function cli(f: OpsFixture, input = ""): Cli {
   const out: string[] = [];
+  const err: string[] = [];
   const call: OpsCall = async (method, target, body) => {
     const response = await f.app.request(target, {
       method,
@@ -78,14 +80,14 @@ function cli(f: OpsFixture, input = ""): Cli {
   const io: CommandIo = {
     env: {},
     stdout: (t) => out.push(t),
-    stderr: () => undefined,
+    stderr: (t) => err.push(t),
     fetch: () => Promise.reject(new Error("no fetch in this test")),
     runner: () => ({ status: 127, stderr: "" }),
     cwd: tempDir("groundnote-keyholder-cli-"),
     home: "/nonexistent",
     stdin: { isTTY: false, readAll: () => Promise.resolve(input), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
   };
-  return { io, out, ops: () => call };
+  return { io, out, err, ops: () => call };
 }
 
 const run = (c: Cli, name: string, args: string[]): Promise<number> => Promise.resolve((KEYHOLDER_COMMANDS[name] ?? (() => { throw new Error(name); }))(args, c.io, c.ops));
@@ -298,6 +300,24 @@ describe("files that exist (review 2c-2, R2)", () => {
     writeFileSync(nonce, "erfunden");
     await expect(run(holderSide, "keyholder enroll", ["answer", started.challenge_file, "--out", nonce])).rejects.toMatchObject({ code: "target-exists" });
     expect(readFileSync(nonce, "utf8")).toBe("erfunden");
+  });
+});
+
+describe("the steps start prints (review 2c-2, R3)", () => {
+  it("names both transfers and one path for every file", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    const c = cli(f);
+    const pub = join(c.io.cwd, "auth.pub");
+    writeFileSync(pub, auth.publicKey);
+    const out = tempDir("groundnote-keyholder-steps-");
+    expect(await run(c, "keyholder enroll", ["start", "--holder", "h-steps001", "--kind", "always-on", "--recipient", identity.recipient, "--auth-key", pub, "--out", out])).toBe(0);
+    const text = c.err.join("");
+    expect(text).toContain(`1. copy ${join(out, "h-steps001-enroll.json")} and ${join(out, "h-steps001-enroll.age")} to the holder's machine`);
+    expect(text).toContain("| groundnote keyholder enroll answer h-steps001-enroll.json");
+    expect(text).toContain("answer --out <file>");
+    expect(text).toContain("(writes h-steps001-enroll.json.sig)");
+    expect(text).toContain(`4. copy h-steps001-enroll.nonce and h-steps001-enroll.json.sig back into ${out}`);
+    expect(text).toContain(`finish ${join(out, "h-steps001-enroll.json")} --nonce ${join(out, "h-steps001-enroll.nonce")}`);
   });
 });
 
