@@ -37,13 +37,16 @@ function signatureKeyBlob(signature: string): Buffer | null {
   return raw.subarray(start, start + length);
 }
 
-/** The image path, the default of `sealed.ssh_keygen` (D420, D421). */
-export { IMAGE_SSH_KEYGEN } from "../config/sealed.js";
+/**
+ * Where Alpine's `openssh-keygen` puts it in the image, and where macOS and Debian keep it. The host uses only this path
+ * (D420): a configurable one would let whoever can swap the file there decide which signature is good (D421).
+ */
+export const IMAGE_SSH_KEYGEN = "/usr/bin/ssh-keygen";
 
 /**
- * Checks the one absolute path of `ssh-keygen` a party is configured with, once at start. No `PATH` lookup: on a holder
- * or the CLI a directory earlier on `PATH` would decide which program says "good signature" (D420). Throws when the
- * path is relative or no executable file, because no sealed statement can be checked without it.
+ * Checks the one absolute path of `ssh-keygen` a party uses, once at start. No `PATH` lookup: a directory earlier on
+ * `PATH` would decide which program says "good signature" (D420). Throws when the path is relative or no executable
+ * file, because no sealed statement can be checked without it.
  */
 export function resolveSshKeygen(configured: string): string {
   if (!isAbsolute(configured)) throw new Error("sealed-ssh-keygen-missing: the path of ssh-keygen must be absolute");

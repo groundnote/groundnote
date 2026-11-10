@@ -16,7 +16,7 @@ const SET = "groundnote-sealed-set";
 const ctx: SealedContext = { keygen: KEYGEN, instance: "inst-a", scope: "acme" };
 const AT = "2026-11-10T10:00:00Z";
 const NOW = new Date("2026-11-10T10:01:00Z");
-const CONFIG: SealedConfig = { scopes: { acme: { tier: "strict", detection: "off" } }, kinds: { "tax-id": { form: "value", min_tier: "strict" }, "date-of-birth": { form: "value" } }, ssh_keygen: KEYGEN };
+const CONFIG: SealedConfig = { scopes: { acme: { tier: "strict", detection: "off" } }, kinds: { "tax-id": { form: "value", min_tier: "strict" }, "date-of-birth": { form: "value" } } };
 
 let online: SshTestKey;
 let recovery: SshTestKey;

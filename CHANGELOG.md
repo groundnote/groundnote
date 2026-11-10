@@ -9,7 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Signed recipient chains of sealed entries (architecture.md §16.5, D421): the config admits a `sealed` block with tiers
-  per scope, kinds and the path of `ssh-keygen`; `groundnote sealed chain draft|submit|show|export` drafts an epoch, stores
+  per scope and kinds, and checks signatures with the image's `/usr/bin/ssh-keygen`; `groundnote sealed chain draft|submit|show|export` drafts an epoch, stores
   it only after its signature and number were checked, shows old and new signers with role and fingerprint and exports
   the chain as signed. Scope migration 0041 adds `sealed_pin_confirm`. Without the block every `sealed` command answers
   `sealed-off`; keep it absent in production.

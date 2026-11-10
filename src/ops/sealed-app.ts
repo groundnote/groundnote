@@ -10,7 +10,7 @@ import { draftEpoch, DraftRequest, listEpochs, submitEpoch, type EpochOut } from
 export interface SealedOps {
   config: SealedConfig;
   instance: string;
-  /** `sealed.ssh_keygen`, checked once at start (`resolveSshKeygen`). */
+  /** The image path `IMAGE_SSH_KEYGEN`, checked once at start (`resolveSshKeygen`). */
   keygen: string;
 }
 

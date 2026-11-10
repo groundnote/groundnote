@@ -1,18 +1,15 @@
-import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { ScopeName } from "./scope-name.js";
 
 /**
  * The `sealed` block of `groundnote.json` (architecture.md §16.3, D421), with the keys PR 2b needs: the tier of each
- * scope, the form and floor of each kind and the path of `ssh-keygen`. Without the block nothing is sealed, no scope has a
- * tier and every `sealed` route answers `sealed-off`. Detection stays `off` until PR 9 brings a detector.
+ * scope and the form and floor of each kind. The host's `ssh-keygen` is the image path and has no key (D420, D421).
+ * Without the block nothing is sealed, no scope has a tier and every `sealed` route answers `sealed-off`. Detection stays
+ * `off` until PR 9 brings a detector.
  */
 
 /** The kind of a sealed entry: a key of `sealed.kinds`, named in envelopes and in the strict chain's `kind_floors`. */
 export const SealedKind = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
-
-/** Where Alpine's `openssh-keygen` puts it in the image, and where macOS and Debian keep it. */
-export const IMAGE_SSH_KEYGEN = "/usr/bin/ssh-keygen";
 
 const SealedScope = z
   .object({
@@ -36,11 +33,6 @@ export const SealedConfig = z
   .object({
     scopes: z.record(ScopeName, SealedScope).meta({ description: "Scopes with sealed entries and their tier; a scope not listed has none." }),
     kinds: z.record(SealedKind, SealedKindConfig).meta({ description: "Kinds of sealed entries by name, such as `tax-id`, with their form and floor." }),
-    ssh_keygen: z
-      .string()
-      .refine(isAbsolute, { message: "must be an absolute path" })
-      .default(IMAGE_SSH_KEYGEN)
-      .meta({ description: "Absolute path of the `ssh-keygen` that checks signatures; never looked up on `PATH`. The image has it at the default." }),
   })
   .strict();
 export type SealedConfig = z.infer<typeof SealedConfig>;

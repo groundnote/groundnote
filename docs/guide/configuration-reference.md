@@ -462,4 +462,3 @@ keys you choose (a scope name, a status name).
 | `sealed.kinds` | map of object | yes |  | keys: pattern `^[a-z][a-z0-9-]{1,39}$` | Kinds of sealed entries by name, such as `tax-id`, with their form and floor. |
 | `sealed.kinds.<key>.form` | string | yes |  | one of `"value"`, `"document"` | `value` for a short value such as a tax ID, `document` for a file such as an ID card scan. |
 | `sealed.kinds.<key>.min_tier` | string | no |  | `"strict"` | `strict` keeps the kind off the standard chain in every scope; drafts of the strict chain carry it as `kind_floors`. |
-| `sealed.ssh_keygen` | string | no | `"/usr/bin/ssh-keygen"` |  | Absolute path of the `ssh-keygen` that checks signatures; never looked up on `PATH`. The image has it at the default. |

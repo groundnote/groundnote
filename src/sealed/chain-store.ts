@@ -1,4 +1,3 @@
-import Database from "better-sqlite3";
 import { z } from "zod";
 import type { SealedConfig } from "../config/sealed.js";
 import type { Db } from "../db/connection.js";
@@ -70,34 +69,46 @@ export interface StoredEpoch {
 }
 
 /**
- * Checks `signed` as the next epoch of its chain and stores it. A second submission of the same epoch that won the race
- * meanwhile fails the gap trigger and answers `sealed-epoch-not-next`, as if it had come later.
+ * The heads an epoch of `tier` was checked against: the previous epoch of its chain and, for standard, the strict head
+ * whose signers signed it and whose number it names as `strict_epoch`.
+ */
+function sameHeads(tier: Tier, checked: PinnedChains, now: PinnedChains): boolean {
+  if (checked.strict?.epoch !== now.strict?.epoch) return false;
+  return tier === "strict" || checked.standard?.epoch === now.standard?.epoch;
+}
+
+/**
+ * Checks `signed` as the next epoch of its chain and stores it. The signature check awaits `ssh-keygen`, so another
+ * submission may store an epoch meanwhile: the insert rereads the heads in one write transaction and answers
+ * `sealed-epoch-not-next` when they moved, as if this epoch had come later. Without that a standard epoch checked
+ * against strict N could land after strict N+1 with a `strict_epoch` and a signer that N+1 had replaced.
  */
 export async function submitEpoch(input: { db: Db; ctx: SealedContext; scopeTier: Tier; signed: SignedBytes; now: Date }): Promise<{ ok: true; stored: StoredEpoch } | Failure<ChainStoreCode>> {
   const { db, ctx, signed } = input;
   const parsed = parseSignedStatement("groundnote-sealed-set", signed.bytes);
   if (!parsed.ok) return parsed;
   if (!tierAllows(input.scopeTier, parsed.statement.tier)) return failure("sealed-chain-not-for-tier");
-  const verified = await verifyNextEpoch(ctx, storedChains(db), signed);
+  const checked = storedChains(db);
+  const verified = await verifyNextEpoch(ctx, checked, signed);
   if (!verified.ok) return verified;
   const { epoch } = verified;
   const decision = pinDecision(epoch, null, { personConfirmed: false });
   if (decision.action === "refuse") return failure(decision.code);
-  try {
-    db.prepare("INSERT INTO sealed_recipient_set (tier, epoch, statement, signature, signer_fingerprint, received_at) VALUES (?, ?, ?, ?, ?, ?)").run(
-      epoch.set.tier,
-      epoch.set.epoch,
-      epoch.text,
-      signed.signature,
-      epoch.signer.fingerprint,
-      input.now.toISOString(),
-    );
-  } catch (error) {
-    if (error instanceof Database.SqliteError && (error.message === "sealed-epoch-gap" || error.code === "SQLITE_CONSTRAINT_PRIMARYKEY")) {
-      return failure("sealed-epoch-not-next");
-    }
-    throw error;
-  }
+  const stored = db
+    .transaction(() => {
+      if (!sameHeads(epoch.set.tier, checked, storedChains(db))) return false;
+      db.prepare("INSERT INTO sealed_recipient_set (tier, epoch, statement, signature, signer_fingerprint, received_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+        epoch.set.tier,
+        epoch.set.epoch,
+        epoch.text,
+        signed.signature,
+        epoch.signer.fingerprint,
+        input.now.toISOString(),
+      );
+      return true;
+    })
+    .immediate();
+  if (!stored) return failure("sealed-epoch-not-next");
   return { ok: true, stored: { tier: epoch.set.tier, epoch: epoch.set.epoch, signerFingerprint: epoch.signer.fingerprint, signerRole: epoch.signer.role } };
 }
 

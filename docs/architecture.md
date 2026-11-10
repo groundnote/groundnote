@@ -1716,9 +1716,9 @@ encryption to `age1tag1…` uses typage's `TagRecipient`, no plugin, no native c
 
 Off by default (operator decision 2026-11-10): without the block no scope has a tier, nothing is sealed and
 sources are stored as today; a scope not under `sealed.scopes` has detection `off`. Section 3 gains the key
-with PR 2b (D421): `scopes.*.tier`, `scopes.*.detection` (only `off` until PR 9), `kinds.*.form`, `kinds.*.min_tier` and
-`ssh_keygen` (absolute path, default the image path `/usr/bin/ssh-keygen`, checked once at start,
-`sealed-ssh-keygen-missing`); every other key below is refused until its PR. A key of `sealed.scopes` must name a
+with PR 2b (D421): `scopes.*.tier`, `scopes.*.detection` (only `off` until PR 9), `kinds.*.form` and `kinds.*.min_tier`;
+every other key below is refused until its PR. The host has no key for `ssh-keygen`: with the block it checks the
+image path `/usr/bin/ssh-keygen` once at start (`sealed-ssh-keygen-missing`). A key of `sealed.scopes` must name a
 configured scope. **In production the block stays absent until PR 8 has merged:**
 before it no sealed entry, version or blob can be shredded or deleted, so an erasure request could not be
 met (16.4). Caps, sink endpoints, the pre-release check and the notifier
@@ -1938,7 +1938,9 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   every epoch with `verifyNextEpoch` against the epochs stored before it and stores none that `pinDecision` refuses
   for every holder (an online signer changing signers or removing an interactive holder), since epochs count without a
   gap and such an epoch would block its chain; a standard epoch for a scope of tier `strict` is refused
-  (`sealed-chain-not-for-tier`). `groundnote sealed chain draft|submit|show|export` (ops socket, cli.md) drafts the
+  (`sealed-chain-not-for-tier`). The signature check runs outside a transaction; the insert rereads the heads it was
+  checked against (the previous epoch of its chain, for standard also the strict head) in one write transaction and
+  answers `sealed-epoch-not-next` without writing when one moved meanwhile. `groundnote sealed chain draft|submit|show|export` (ops socket, cli.md) drafts the
   next epoch as canonical text (fingerprints computed by the host, `kind_floors` from `min_tier`, a strict epoch's
   signers taken over unless given), stores it after the check, shows every epoch with old and new signers (role,
   `SshFingerprint`) and recipients (holder, kind, fingerprint), and exports the chain as signed
