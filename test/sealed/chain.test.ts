@@ -231,7 +231,8 @@ describe("sealed test recipients", () => {
     const plain = join(tmpdir(), "plain.txt");
     writeFileSync(plain, "invented");
     for (const [i, recipient] of [interactive.recipient, recoveryHolder.recipient].entries()) {
-      expect(recipient).toMatch(i === 0 ? /^age1tag1/ : /^age1[^t]/);
+      // The bech32 data part never holds a "1", so only a tag recipient has a second one.
+      expect(recipient).toMatch(i === 0 ? /^age1tag1/ : /^age1[^1]+$/);
       const out = join(tmpdir(), `out-${String(i)}.age`);
       await encryptFile(plain, out, recipient);
       expect(readFileSync(out, "utf8").startsWith(AGE_HEADER)).toBe(true);
