@@ -8,6 +8,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `groundnote sealed chain pin` and `verify` (architecture.md §16.5, D424): the operator pins a scope's recipient chains
+  on their own machine, from `--remote <host>` over ssh or from `--file`, into a pin store under
+  `~/.config/groundnote/sealed-pins` (0700/0600). The instance is the operator's `--instance`, and a remote stays bound
+  to the instance of its first pin. Strict epoch 1 needs every signer, recipient, holder signing key and kind floor from
+  `--expect <file>` or typed, from the own key, the holders' devices and paper; ssh runs without any forwarding; an
+  online signer's epoch a holder's confirmation and a typed `ja`; a fork is an alarm and keeps the pin. A configurable
+  `ssh-keygen` must be owned by root or the own user in directories nobody else can write. `sealed chain export --stdout`.
+
+### Fixed
+
+- `sealed chain show` names for a standard epoch the signers before it as those of its predecessor's strict epoch, and a
+  start that fails on `ssh-keygen` no longer leaves an `ops.sqlite` behind (D424).
+
+### Added
+
 - Rebase of a sealed recipient chain (architecture.md §16.5, D423): an epoch with `supersedes` builds on an earlier
   epoch and voids the stored epochs after it, so a refused epoch no longer blocks its chain. The host stores a rebase
   only while no voided epoch is taken by a holder (a blob, pin evidence, or a confirmation by a holder of an earlier

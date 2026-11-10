@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AGE_HEADER, encryptFile } from "../../src/keys/age.js";
 import type { PinnedChains, PinnedEpoch, SealedContext, SignedBytes, VerifiedEpoch } from "../../src/sealed/chain.js";
-import { blobTierAllowed, canonicalJson, epochSha256,chainFor, parseSignedStatement, pinDecision, recipientFingerprint, signerChanges, verifyNextEpoch, verifyPinConfirm, verifyScopeStatement } from "../../src/sealed/chain.js";
+import { blobTierAllowed, canonicalJson, epochSha256,chainFor, parseSignedStatement, pinDecision, recipientFingerprint, signerChanges, signerView, verifyNextEpoch, verifyPinConfirm, verifyScopeStatement } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import type { Recipient, StandardRecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, x25519Recipient } from "../helpers/sealed-keys.js";
@@ -152,10 +152,23 @@ describe("sealed chains: scope and holder statements", () => {
   });
 });
 
+describe("sealed chains: signerView (D424)", () => {
+  it("a standard epoch shows before the signers of the strict epoch its predecessor was checked against", async () => {
+    const two = strictSet(2, { signers: [{ key: online.publicKey, role: "online" }, { key: newSigner.publicKey, role: "recovery" }] });
+    const pinned: PinnedChains = { strict: pin(two), standard: pin(standardSet(1)) };
+    const epoch = await verified(pinned, signStatement(online, SET, standardSet(2, { strict_epoch: 2 })));
+    const strictAt = (n: number): StrictRecipientSet | undefined => [strictSet(1), two].find((set) => set.epoch === n);
+    expect(signerView(epoch, strictAt)).toEqual({ before: strictSet(1).signers, after: two.signers });
+    const first = await verified(pinnedStrict(), signStatement(online, SET, standardSet(1)));
+    expect(signerView(first, strictAt)).toEqual({ before: [], after: strictSet(1).signers });
+  });
+});
+
 describe("sealed chains: pinDecision", () => {
   it("strict epoch 1 is pinned only after a person compared the fingerprints", async () => {
     const epoch = await verified({}, signStatement(online, SET, strictSet(1)));
-    expect(pinDecision(epoch, alwaysOn.holder, { personConfirmed: false })).toEqual({ action: "ask-person", ground: "first-use", signers: { before: [], after: strictSet(1).signers } });
+    expect(pinDecision(epoch, alwaysOn.holder, { personConfirmed: false })).toEqual({ action: "ask-person", ground: "first-use" });
+    expect(signerView(epoch, () => undefined)).toEqual({ before: [], after: strictSet(1).signers });
     expect(pinDecision(epoch, null, { personConfirmed: true })).toEqual({ action: "pin", ground: "first-use-confirmed" });
   });
 
@@ -163,7 +176,8 @@ describe("sealed chains: pinDecision", () => {
     const epoch = await verified(pinnedStrict(), signStatement(online, SET, strictSet(2, { recipients: [interactive, interactive2, recoveryHolder] })));
     expect(pinDecision(epoch, alwaysOn.holder, { personConfirmed: true })).toEqual({ action: "wait-for-confirm" });
     expect(pinDecision(epoch, interactive2.holder, { personConfirmed: true })).toEqual({ action: "wait-for-confirm" });
-    expect(pinDecision(epoch, interactive.holder, { personConfirmed: false })).toEqual({ action: "ask-person", ground: "interactive-window", signers: { before: strictSet(1).signers, after: strictSet(1).signers } });
+    expect(pinDecision(epoch, interactive.holder, { personConfirmed: false })).toEqual({ action: "ask-person", ground: "interactive-window" });
+    expect(signerView(epoch, () => undefined)).toEqual({ before: strictSet(1).signers, after: strictSet(1).signers });
     expect(pinDecision(epoch, interactive.holder, { personConfirmed: true })).toEqual({ action: "pin", ground: "person-confirmed-here" });
     const pin = { v: 1, instance: "inst-a", scope: "acme", tier: "strict", epoch: 2, set_sha256: epoch.setSha256, holder: interactive.holder, at: AT };
     const confirmed = await verifyPinConfirm(ctx, epoch, signStatement(interactiveKey, "groundnote-sealed-pin", pin));

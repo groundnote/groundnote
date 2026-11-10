@@ -1,8 +1,64 @@
+import { createInterface, type Interface } from "node:readline";
 import { CommandError, type Stdin } from "./cli-io.js";
 
-/** The process's stdin: piped text up to EOF, or one terminal line with echo off (secrets never in argv). */
+export interface LineReader {
+  /** The next line; lines that came in one block (pasted) wait their turn instead of being dropped. */
+  next(): Promise<string>;
+  /** Detaches from the input, so a later raw read (a secret) never lands in the line queue. */
+  release(): void;
+}
+
+/**
+ * One readline interface per run, not per prompt: a block of pasted lines arrives in one chunk, and an interface closed
+ * after its first line drops the rest. Between prompts the input is paused, so it never keeps the process alive.
+ */
+export function lineReader(input: NodeJS.ReadableStream): LineReader {
+  const queued: string[] = [];
+  let lines: Interface | undefined;
+  let waiting: { done: (line: string) => void; fail: (error: Error) => void } | undefined;
+  let closed = false;
+  const open = (): Interface => {
+    const opened = createInterface({ input, terminal: false });
+    opened.on("line", (line) => {
+      const taker = waiting;
+      if (taker === undefined) {
+        queued.push(line);
+        return;
+      }
+      waiting = undefined;
+      opened.pause();
+      taker.done(line);
+    });
+    opened.on("close", () => {
+      closed = true;
+      waiting?.fail(new CommandError("aborted", "input aborted"));
+      waiting = undefined;
+    });
+    return opened;
+  };
+  return {
+    next() {
+      const line = queued.shift();
+      if (line !== undefined) return Promise.resolve(line);
+      if (closed) return Promise.reject(new CommandError("aborted", "input aborted"));
+      const reader = (lines ??= open());
+      return new Promise((done, fail) => {
+        waiting = { done, fail };
+        reader.resume();
+      });
+    },
+    release() {
+      lines?.removeAllListeners("close");
+      lines?.close();
+      lines = undefined;
+    },
+  };
+}
+
+/** The process's stdin: piped text up to EOF, one terminal line with echo off (secrets never in argv), or one with echo. */
 export function processStdin(writePrompt: (text: string) => void): Stdin {
   const stdin = process.stdin;
+  const lines = lineReader(stdin);
   return {
     isTTY: stdin.isTTY,
     async readAll() {
@@ -11,6 +67,7 @@ export function processStdin(writePrompt: (text: string) => void): Stdin {
       return Buffer.concat(chunks).toString("utf8");
     },
     readSecret(prompt) {
+      lines.release();
       writePrompt(prompt);
       return new Promise((done, reject) => {
         let value = "";
@@ -40,6 +97,10 @@ export function processStdin(writePrompt: (text: string) => void): Stdin {
         stdin.resume();
         stdin.on("data", onData);
       });
+    },
+    readLine(prompt) {
+      writePrompt(prompt);
+      return lines.next();
     },
   };
 }

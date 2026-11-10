@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
 import type { CommandIo, OpsCall } from "../../src/ops/cli-io.js";
-import { CHAIN_EXPORT_FORMAT, SEALED_COMMANDS } from "../../src/ops/cli-sealed.js";
+import { SEALED_COMMANDS } from "../../src/ops/cli-sealed.js";
+import { CHAIN_EXPORT_FORMAT } from "../../src/ops/cli-sealed-pin.js";
 import type { SealedOps } from "../../src/ops/sealed-app.js";
-import { epochSha256 } from "../../src/sealed/chain.js";
+import { epochSha256, recipientFingerprint } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, x25519Recipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { validConfig } from "../support/config.js";
@@ -40,7 +41,7 @@ function cli(f: OpsFixture): Cli {
     runner: () => ({ status: 127, stderr: "" }),
     cwd: tempDir("groundnote-sealed-cli-"),
     home: "/nonexistent",
-    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve("") },
+    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
   };
   return { io, out, err, ops: () => call };
 }
@@ -134,6 +135,14 @@ describe("with the sealed block", () => {
     const shown = c.err.join("");
     expect(shown).toContain(`signed by online signer ${sshFingerprint(online.publicKey)}`);
     expect(shown).toContain(`recovery ${sshFingerprint(recovery.publicKey)}`);
+    c.err.length = 0;
+    expect(await chain(c, ["export", "acme", "--stdout"])).toBe(0);
+    expect(JSON.parse(c.out.join("")) as unknown).toMatchObject({ format: CHAIN_EXPORT_FORMAT, instance: "example", scope: "acme" });
+    expect(c.err).toEqual([]);
+    expect(readdirSync(c.io.cwd)).not.toContain("acme-sealed-chain.json");
+    for (const extra of [["--out", "x.json"], ["--json"]]) {
+      await expect(chain(c, ["export", "acme", "--stdout", ...extra]), extra[0]).rejects.toThrow("--stdout takes neither --out nor --json");
+    }
     expect(await chain(c, ["export", "acme"])).toBe(0);
     const exported = JSON.parse(readFileSync(join(c.io.cwd, "acme-sealed-chain.json"), "utf8")) as { format: string; epochs: { statement: string }[] };
     expect(exported.format).toBe(CHAIN_EXPORT_FORMAT);
@@ -242,3 +251,50 @@ describe("confirm and rebase over the ops socket (D423)", () => {
     expect(Object.keys(exported.epochs[0]?.confirmations[0] ?? {}).sort()).toEqual(["signature", "statement"]);
   });
 });
+
+describe("sealed chain show (D424)", () => {
+  /** Drafts the next epoch of `tier` from `recipients` (and `signers` for strict), signs it with `key` and submits it. */
+  async function store(c: Cli, tier: "strict" | "standard", epoch: number, key: SshTestKey, body: Record<string, unknown>): Promise<void> {
+    const from = join(c.io.cwd, `from-${tier}-${String(epoch)}.json`);
+    writeFileSync(from, JSON.stringify(body));
+    expect(await chain(c, ["draft", "acme", "--tier", tier, "--from", from])).toBe(0);
+    const drafted = join(c.io.cwd, `acme-${tier}-${String(epoch)}.json`);
+    writeFileSync(`${drafted}.sig`, sshSign(key, "groundnote-sealed-set", readFileSync(drafted)));
+    expect(await chain(c, ["submit", "acme", `acme-${tier}-${String(epoch)}.json`])).toBe(0);
+  }
+
+  it("shows every holder's signing key, a swapped key under CHANGES, a standard epoch's old signers and an unreadable statement", async () => {
+    const f = opsFixture({ sealed: { ...SEALED, config: { ...SEALED.config, scopes: { acme: { tier: "standard", detection: "off" } } } } });
+    f.stores.scopes.create("acme");
+    const c = cli(f);
+    const online2 = sshKey("ecdsa");
+    const swappedKey = sshKey("ecdsa");
+    const [holder, offline] = recipients as [{ signing_key: string; recipient: string }, unknown];
+    await store(c, "strict", 1, online, { recipients, signers: [{ key: online.publicKey, role: "online" }, { key: recovery.publicKey, role: "recovery" }] });
+    const always = recipientEntry("always-on", tagRecipient(), sshKey("ed25519").publicKey);
+    const alwaysOn = { holder: always.holder, kind: always.kind, recipient: always.recipient, signing_key: always.signing_key };
+    await store(c, "standard", 1, online, { recipients: [...recipients, alwaysOn] });
+    await store(c, "strict", 2, recovery, { recipients, signers: [{ key: online2.publicKey, role: "online" }, { key: recovery.publicKey, role: "recovery" }] });
+    await store(c, "standard", 2, recovery, { recipients: [{ ...holder, signing_key: swappedKey.publicKey }, offline, alwaysOn] });
+    c.err.length = 0;
+    expect(await chain(c, ["show", "acme"])).toBe(0);
+    const shown = c.err.join("");
+    expect(shown).toContain(`h-inter001 ${recipientFingerprint(holder.recipient)} signing key ${sshFingerprint(interactiveKey.publicKey)}`);
+    const standard2 = shown.slice(shown.indexOf("standard epoch 2,"));
+    expect(standard2).toContain(`  old signers:\n    online   ${sshFingerprint(online.publicKey)}\n`);
+    expect(standard2).toContain(`  new signers:\n    online   ${sshFingerprint(online2.publicKey)}\n`);
+    expect(standard2).toContain(`  CHANGES:\n    ! changed signing key of h-inter001 ${sshFingerprint(interactiveKey.publicKey)} -> ${sshFingerprint(swappedKey.publicKey)}\n`);
+    const broken: Cli = {
+      ...c,
+      ops: () => async (method, target, body) => {
+        const answer = await c.ops()(method, target, body);
+        for (const epoch of (answer.body as { epochs: { statement: string }[] }).epochs) epoch.statement = "not a statement";
+        return answer;
+      },
+    };
+    c.err.length = 0;
+    expect(await chain(broken, ["show", "acme"])).toBe(0);
+    expect(c.err.join("")).toContain("  the stored statement does not parse: compare nothing from it\n");
+  });
+});
+
