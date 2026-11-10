@@ -31,6 +31,12 @@ All notable changes to this project are documented here. The format follows
 
 - `sealed chain show` names for a standard epoch the signers before it as those of its predecessor's strict epoch, and a
   start that fails on `ssh-keygen` no longer leaves an `ops.sqlite` behind (D424).
+- `sealed chain pin --remote` binds the remote to the instance before the first epoch, so a run that pins and then
+  raises an alarm leaves it bound. `verify` without `--expect` reports the unchecked bootstrap in its own field
+  `unchecked` and no longer stops the standard chain like a declined `ja`. `--json` prints one complete report after a
+  stop as well, with `stopped: {code, message, tier, epoch}`; the field `declined` is gone (D424).
+- `doctor` `sealed-recipients` names the service log, not the CLI version, for a chain answer without an error body;
+  an answer it cannot read has its own code `chain-answer-unknown` (D426).
 
 ### Added
 

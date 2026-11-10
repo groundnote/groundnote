@@ -16,8 +16,11 @@ import { shownCode } from "./service-checks.js";
 
 const ID = "sealed-recipients";
 
-/** An answer of `GET /ops/sealed/:scope/chain` that doctor cannot read: CLI and service differ in version. */
-export const UNKNOWN_SHAPE = "unexpected-response";
+/**
+ * A 2xx answer of `GET /ops/sealed/:scope/chain` that doctor cannot read: CLI and service differ in version. Its own
+ * code, since `failure()` gives `unexpected-response` to an error answer without an error body, which a crash causes.
+ */
+export const UNKNOWN_SHAPE = "chain-answer-unknown";
 
 /** What `GET /ops/sealed/:scope/chain` gave: the chain, or the error code of the service (or `UNKNOWN_SHAPE`). */
 export type ChainFetch = { ok: true; answer: ChainAnswer } | { ok: false; code: string };
@@ -174,6 +177,8 @@ function noChainRemedy(scope: string, code: string): string {
       return `the service could not read the chains of ${scope}, its scope file may be damaged: read the service log, then restore the scope from the newest good backup (\`groundnote restore\`)`;
     case UNKNOWN_SHAPE:
       return "the service answers in a form this CLI does not read: run the CLI of the service's version (see version)";
+    case "unexpected-response":
+      return `the service failed on the chain of ${scope} without an error body: read the service log for the cause, then run doctor again`;
     default:
       return `see \`groundnote sealed chain show ${scope}\` and the service log`;
   }

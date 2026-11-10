@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { SealedConfig } from "../../src/config/sealed.js";
 import type { Db } from "../../src/db/connection.js";
-import { checkSealedRecipients, type SealedRecipientsFacts } from "../../src/ops/doctor/sealed-checks.js";
+import { checkSealedRecipients, UNKNOWN_SHAPE, type SealedRecipientsFacts } from "../../src/ops/doctor/sealed-checks.js";
+import { failure } from "../../src/ops/cli-http.js";
 import { ChainAnswer } from "../../src/ops/cli-sealed.js";
 import { canonicalJson, epochSha256, type SealedContext, type Tier } from "../../src/sealed/chain.js";
 import { listEpochs, sealingHead, submitEpoch, submitPinConfirm } from "../../src/sealed/chain-store.js";
@@ -125,10 +126,18 @@ describe("doctor sealed-recipients", () => {
     expect(await refused("sealed-scope-off")).toContain("restart it with this groundnote.json");
     expect(await refused("sealed-off")).toContain("restart it with this groundnote.json");
     expect(await refused("internal")).toContain("groundnote restore");
-    expect(await refused("unexpected-response")).toContain("run the CLI of the service's version");
+    expect(await refused(UNKNOWN_SHAPE)).toContain("run the CLI of the service's version");
     expect(await refused("ops-unreachable")).toContain("groundnote sealed chain show acme");
     const odd = await checkSealedRecipients({ ...facts(null), chains: [{ scope: "acme", tier: "strict", chain: { ok: false, code: "x y; rm" } }] });
     expect(odd.message).toBe("acme: the service gave no chain (unexpected value)");
+  });
+
+  it("a 5xx without an error body names the service log, not the CLI version, and differs from an unreadable answer (R7)", async () => {
+    const crashed = failure(500, undefined).code;
+    expect(crashed).not.toBe(UNKNOWN_SHAPE);
+    const finding = await checkSealedRecipients({ ...facts(null), chains: [{ scope: "acme", tier: "strict", chain: { ok: false, code: crashed } }] });
+    expect(finding.remedy).toContain("read the service log");
+    expect(finding.remedy).not.toContain("CLI of the service's version");
   });
 
   it("fails when an epoch does not pass the check from epoch 1", async () => {

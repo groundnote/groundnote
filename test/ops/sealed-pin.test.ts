@@ -9,7 +9,7 @@ import { EXPECT_FORMAT } from "../../src/ops/cli-sealed-first-use.js";
 import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "../../src/ops/cli-sealed-pin.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { epochChanges } from "../../src/sealed/epoch-changes.js";
-import { openPinStore } from "../../src/sealed/pin-store.js";
+import { openPinStore, rememberedInstance } from "../../src/sealed/pin-store.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import type { Recipient, RecipientSet, StandardRecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
 import { recipientEntry, signStatement, sshKey, tagRecipient, x25519Recipient } from "../helpers/sealed-keys.js";
@@ -303,6 +303,42 @@ describe("sealed chain pin", () => {
     expect(served2.err()).toContain("ALARM sealed-instance-mismatch");
     expect(existsSync(join(dir, "pins", "inst-b"))).toBe(false);
   });
+
+  it("a first pin run over a remote that pins epochs and then ends in an alarm still binds the remote (R8)", async () => {
+    const dir = tempDir("groundnote-pin-");
+    const served = join(dir, "served.json");
+    const ssh = join(dir, "fake-ssh");
+    writeFileSync(ssh, `#!/bin/sh\ncat '${served}'\n`);
+    chmodSync(ssh, 0o755);
+    const remote = (instance: string): string[] => ["--scope", "acme", "--instance", instance, "--remote", "ops@host.example.org", "--pin-dir", join(dir, "pins")];
+    writeFileSync(served, readFileSync(exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: rootOnline }])));
+    const first = harness(dir, typed());
+    expect(await chainPinCommands(ssh).pin(remote("inst-a"), first.io)).toBe(EXIT.verifyFailed);
+    expect(first.err()).toContain("pinned strict epoch 1 (first-use-confirmed)");
+    expect(first.err()).toContain("ALARM sealed-not-a-signer at strict epoch 2");
+    expect(pinned(dir)).toEqual([1]);
+    expect(rememberedInstance(join(dir, "pins"), "ops@host.example.org")).toBe("inst-a");
+    writeFileSync(served, readFileSync(exportFile(dir, [{ set: strictSet(1, { instance: "inst-b" }), by: online }], "inst-b")));
+    const moved = harness(dir, typed());
+    expect(await chainPinCommands(ssh).pin(remote("inst-b"), moved.io)).toBe(EXIT.verifyFailed);
+    expect(moved.err()).toContain("ALARM sealed-remote-instance-mismatch");
+    expect(moved.prompts).toEqual([]);
+  });
+
+  it("verify without --expect reports the unchecked bootstrap on its own and walks on like pin, not as declined (R10)", async () => {
+    const dir = tempDir("groundnote-pin-");
+    let out = "";
+    const run = harness(dir);
+    const io: CommandIo = { ...run.io, stdout: (text) => (out += text) };
+    const file = exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: online }, { set: standardSet(1, 2), by: recovery }]);
+    expect(await verify([...args(dir, file), "--json"], io)).toBe(EXIT.failed);
+    const report = JSON.parse(out) as Record<string, unknown>;
+    expect(report).toMatchObject({ mode: "verify", unchecked: { tier: "strict", epoch: 1, code: "sealed-first-use-unchecked" }, stopped: null, alarm: null });
+    expect(report.skipped).toEqual([
+      { tier: "strict", epoch: 2, reason: "waits for a holder's SealedPinConfirm" },
+      { tier: "standard", epoch: 1, reason: "waits for strict epoch 2" },
+    ]);
+  });
   it("a holder whose signing key root swapped is an alarm at first use, so root never confirms for that holder (S1)", async () => {
     const dir = tempDir("groundnote-pin-");
     const rootKey = sshKey("ecdsa");
@@ -450,8 +486,33 @@ describe("sealed chain pin", () => {
     const busy = await run(exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: recovery }, { set: standardSet(1, 2), by: recovery }]));
     expect(busy.code).toBe(EXIT.failed);
     expect(busy.err).toContain("pinned strict epoch 2 (recovery-signer)\n");
-    expect(busy.err).toMatch(/sealed-pin-store-busy: \S+standard\.lock exists/);
+    expect(busy.err).toMatch(/sealed-pin-store-busy: \S+standard\.lock exists.* at standard epoch 1, nothing after it pinned/);
     expect(pinned(dir)).toEqual([1, 2]);
+  });
+
+  it("--json after a stop prints one complete report: what is pinned, where it stopped and the code (R11)", async () => {
+    const dir = tempDir("groundnote-pin-");
+    expect(await pin(args(dir, exportFile(dir, [{ set: strictSet(1), by: online }])), harness(dir, typed()).io)).toBe(EXIT.ok);
+    writeFileSync(join(dir, "pins", "inst-a", "acme", "standard.lock"), "");
+    let out = "";
+    const run = harness(dir);
+    const io: CommandIo = { ...run.io, stdout: (text) => (out += text) };
+    const file = exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: recovery }, { set: standardSet(1, 2), by: recovery }]);
+    expect(await runCommand(["sealed", "chain", "pin", ...args(dir, file), "--json"], io, () => () => Promise.reject(new Error("no ops")))).toBe(EXIT.failed);
+    expect(out.trimEnd().split("\n")).toHaveLength(1);
+    expect(JSON.parse(out)).toEqual({
+      mode: "pin",
+      pinned: [{ tier: "strict", epoch: 2, ground: "recovery-signer" }],
+      skipped: [],
+      unchecked: null,
+      stopped: { code: "sealed-pin-store-busy", message: expect.stringMatching(/standard\.lock exists/) as unknown, tier: "standard", epoch: 1 },
+      alarm: null,
+    });
+    const declined = harness(dir, ["nein"]);
+    let answer = "";
+    const confirmed = exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: recovery }, { set: strictSet(3), by: online, confirmed: true }]);
+    expect(await pin([...args(dir, confirmed), "--json"], { ...declined.io, stdout: (text) => (answer += text) })).toBe(EXIT.failed);
+    expect(JSON.parse(answer)).toMatchObject({ pinned: [], stopped: { code: "sealed-pin-declined", tier: "strict", epoch: 3 }, alarm: null });
   });
 
   it("CHANGES name a holder whose kind changed under the same holder id", () => {

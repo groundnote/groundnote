@@ -2136,7 +2136,7 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   with holder null. The host is assumed to be under an active root that writes the export, so the CLI trusts only its
   pin and values from the operator's side. The instance is the operator's `--instance`, never the export's: an export
   naming another instance is the alarm `sealed-instance-mismatch`, and the first pin run over `--remote` binds that
-  target to the instance in `remotes.json` of the pin root (0600, written like a pin), so a known remote that is run
+  target to the instance in `remotes.json` of the pin root (0600, written like a pin, before its first epoch is pinned, so an alarm or a stop after pins leaves it bound), so a known remote that is run
   with another instance is the alarm `sealed-remote-instance-mismatch`; either pins nothing. A bootstrap (strict epoch
   1 or a strict rebase on base 0) is pinned after the CLI showed every signer with role and `SshFingerprint` and every
   recipient with holder, kind, fingerprint and signing key, and the kind floors, and every one of them matched a value
