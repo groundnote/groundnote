@@ -238,7 +238,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "keyholder enroll": {
     usage: [
       "groundnote keyholder enroll start --holder <h-id> --kind always-on|interactive --recipient <age1…> --auth-key <file.pub> [--out <dir>] [--json]",
-      "age -d -i <identity> <h-id>-enroll.age | groundnote keyholder enroll answer <challenge.json> [--out <file>] [--json]",
+      "groundnote keyholder enroll answer <challenge.json> [--out <file>] [--json]   (stdin: age -d -i <identity> <h-id>-enroll.age)",
       "groundnote keyholder enroll finish <challenge.json> --nonce <file> [--signature <file.sig>] [--json]",
     ],
     about:
