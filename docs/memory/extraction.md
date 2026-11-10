@@ -160,8 +160,8 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   the other rows or the tick's submission.
   Every tick tries the step first, however high the count, so an outage of the transport alone never deletes a healthy
   batch unread. When the step of a row with a provider id fails once more after `BATCH_STEP_FAILURES_GIVE_UP` (60,
-  about an hour of the minute tick) failures in a row, the runner gives the row up (a row past that count whose
-  give-up did not finish repeats only the give-up): first the provider, cancel (a refusal, as for a batch that has ended, is logged with class
+  about an hour of the minute tick) failures in a row, the runner gives the row up in that tick; a give-up that did
+  not finish is not repeated blindly, the next tick tries the step again: first the provider, cancel (a refusal, as for a batch that has ended, is logged with class
   and code and passed over) and DELETE (404 counts
   as deleted; a refusal, as for a batch still canceling, waits for the next tick), so no local write that may fail
   itself stands before the DELETE; then, as for a batch that ends without its results read, its whole reservation is

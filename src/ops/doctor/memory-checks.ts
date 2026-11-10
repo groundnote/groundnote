@@ -30,7 +30,7 @@ export const MEMORY_CHECKS = [
 export const BATCH_WARN_HOURS = 25;
 /**
  * Failed steps of one batch in a row from which the line is red: some ten minutes of the minute tick, well before the
- * runner gives the batch up at `BATCH_STEP_FAILURES_GIVE_UP` (60).
+ * runner gives the batch up after one more failed step past `BATCH_STEP_FAILURES_GIVE_UP` (60).
  */
 export const BATCH_STEP_FAILURES_FAIL = 10;
 
