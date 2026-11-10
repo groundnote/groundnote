@@ -61,8 +61,8 @@ function answerOf(db: Db, tier: Tier = "strict"): ChainAnswer {
   return ChainAnswer.parse({ instance: "inst-a", scope: "acme", tier, epochs: listEpochs(db), sealing_head: { strict: head.strict?.set.epoch ?? null, standard: head.standard?.set.epoch ?? null } });
 }
 
-function facts(chain: ChainAnswer | null, sealed: SealedConfig = SEALED, change: Partial<SealedRecipientsFacts> = {}): SealedRecipientsFacts {
-  return { host: true, config: { instance: "inst-a", sealed }, keygen: KEYGEN, chains: [{ scope: "acme", tier: sealed.scopes.acme?.tier ?? "strict", chain }], ...change };
+function facts(answer: ChainAnswer | null, sealed: SealedConfig = SEALED, change: Partial<SealedRecipientsFacts> = {}): SealedRecipientsFacts {
+  return { host: true, config: { instance: "inst-a", sealed }, keygen: KEYGEN, chains: [{ scope: "acme", tier: sealed.scopes.acme?.tier ?? "strict", chain: answer === null ? { ok: false, code: "scope-unknown" } : { ok: true, answer } }], ...change };
 }
 
 describe("doctor sealed-recipients", () => {
@@ -100,7 +100,18 @@ describe("doctor sealed-recipients", () => {
 
   it("fails for a sealed scope without a strict chain and for one the service gave no chain for", async () => {
     expect(await checkSealedRecipients(facts(answerOf(emptyScope())))).toMatchObject({ status: "fail", message: "acme: sealed, but no strict chain is stored" });
-    expect(await checkSealedRecipients(facts(null))).toMatchObject({ status: "fail", message: "acme: the service gave no chain" });
+    expect(await checkSealedRecipients(facts(null))).toMatchObject({ status: "fail", message: "acme: the service gave no chain (scope-unknown)", remedy: "create the scope with `groundnote scope create acme`" });
+  });
+
+  it("names the fix that fits the code the service refused the chain with", async () => {
+    const refused = async (code: string): Promise<string | null> => (await checkSealedRecipients({ ...facts(null), chains: [{ scope: "acme", tier: "strict", chain: { ok: false, code } }] })).remedy;
+    expect(await refused("sealed-scope-off")).toContain("restart it with this groundnote.json");
+    expect(await refused("sealed-off")).toContain("restart it with this groundnote.json");
+    expect(await refused("internal")).toContain("groundnote restore");
+    expect(await refused("unexpected-response")).toContain("run the CLI of the service's version");
+    expect(await refused("ops-unreachable")).toContain("groundnote sealed chain show acme");
+    const odd = await checkSealedRecipients({ ...facts(null), chains: [{ scope: "acme", tier: "strict", chain: { ok: false, code: "x y; rm" } }] });
+    expect(odd.message).toBe("acme: the service gave no chain (unexpected value)");
   });
 
   it("fails when an epoch does not pass the check from epoch 1", async () => {

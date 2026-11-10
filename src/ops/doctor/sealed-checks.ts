@@ -5,6 +5,7 @@ import type { RecipientSet, StrictRecipientSet } from "../../sealed/statements.j
 import type { ChainAnswer } from "../cli-sealed.js";
 import type { Finding } from "../schemas.js";
 import { fail, NO_HOST, ok, skip, warn, worst } from "./checks.js";
+import { shownCode } from "./service-checks.js";
 
 /**
  * `sealed-recipients` (architecture.md §16.3, §16.5, D426): the `sealed` block of `groundnote.json` against the signed
@@ -15,11 +16,17 @@ import { fail, NO_HOST, ok, skip, warn, worst } from "./checks.js";
 
 const ID = "sealed-recipients";
 
-/** One scope of `sealed.scopes` and what `GET /ops/sealed/:scope/chain` answered; null when it gave no chain. */
+/** An answer of `GET /ops/sealed/:scope/chain` that doctor cannot read: CLI and service differ in version. */
+export const UNKNOWN_SHAPE = "unexpected-response";
+
+/** What `GET /ops/sealed/:scope/chain` gave: the chain, or the error code of the service (or `UNKNOWN_SHAPE`). */
+export type ChainFetch = { ok: true; answer: ChainAnswer } | { ok: false; code: string };
+
+/** One scope of `sealed.scopes` with its configured tier and what the service gave for it. */
 export interface SealedScopeChain {
   scope: string;
   tier: Tier;
-  chain: ChainAnswer | null;
+  chain: ChainFetch;
 }
 
 export interface SealedRecipientsFacts {
@@ -145,11 +152,27 @@ function headLines(scope: string, answer: ChainAnswer, tiers: readonly Tier[]): 
     }));
 }
 
-async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed: SealedConfig, item: SealedScopeChain, keygenOk: boolean): Promise<Line[]> {
-  const { scope, tier, chain: answer } = item;
-  if (answer === null) {
-    return [{ status: "fail", message: `${scope}: the service gave no chain`, remedy: `create the scope with \`groundnote scope create ${scope}\` and check \`groundnote sealed chain show ${scope}\`` }];
+/** The fix for a chain the service did not give, by its code; the code is shown only in its allowed form. */
+function noChainRemedy(scope: string, code: string): string {
+  switch (code) {
+    case "sealed-off":
+    case "sealed-scope-off":
+      return `the service runs without ${scope} in its sealed block: restart it with this groundnote.json`;
+    case "scope-unknown":
+      return `create the scope with \`groundnote scope create ${scope}\``;
+    case "internal":
+      return `the service could not read the chains of ${scope}, its scope file may be damaged: read the service log, then restore the scope from the newest good backup (\`groundnote restore\`)`;
+    case UNKNOWN_SHAPE:
+      return "the service answers in a form this CLI does not read: run the CLI of the service's version (see version)";
+    default:
+      return `see \`groundnote sealed chain show ${scope}\` and the service log`;
   }
+}
+
+async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed: SealedConfig, item: SealedScopeChain, keygenOk: boolean): Promise<Line[]> {
+  const { scope, tier, chain } = item;
+  if (!chain.ok) return [{ status: "fail", message: `${scope}: the service gave no chain (${shownCode(chain.code)})`, remedy: noChainRemedy(scope, chain.code) }];
+  const { answer } = chain;
   if (answer.instance !== instance) {
     return [
       {

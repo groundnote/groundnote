@@ -63,7 +63,7 @@ import { MODELS } from "../../search/semantic/models.js";
 import { checkStageBModel, checkStageCBudget, type SemanticStage } from "./stage-checks.js";
 import { IMAGE_SSH_KEYGEN } from "../../sealed/ssh-signature.js";
 import { ChainAnswer } from "../cli-sealed.js";
-import { checkSealedRecipients, type SealedScopeChain } from "./sealed-checks.js";
+import { checkSealedRecipients, UNKNOWN_SHAPE, type ChainFetch, type SealedScopeChain } from "./sealed-checks.js";
 import type { DoctorSystem } from "./system.js";
 
 /**
@@ -399,7 +399,18 @@ async function redactionFindings(io: GatherIo, host: boolean, dataDir: string, c
 /** `sealed-recipients`: the chain of every scope of `sealed.scopes`, asked only after `opsStatus` answered. */
 async function sealedChains(io: GatherIo, config: Config | undefined, status: OpsStatus | undefined): Promise<SealedScopeChain[] | null> {
   if (status === undefined || config?.sealed === undefined) return null;
-  return Promise.all(Object.entries(config.sealed.scopes).map(async ([scope, { tier }]) => ({ scope, tier, chain: await askParsed(() => io.remote.sealedChain(scope), ChainAnswer) })));
+  return Promise.all(Object.entries(config.sealed.scopes).map(async ([scope, { tier }]) => ({ scope, tier, chain: await askChain(io, scope) })));
+}
+
+/** One scope's chain, or the code of the refusal, so the finding can name the fix that fits it. */
+async function askChain(io: GatherIo, scope: string): Promise<ChainFetch> {
+  try {
+    const parsed = ChainAnswer.safeParse(await io.remote.sealedChain(scope));
+    return parsed.success ? { ok: true, answer: parsed.data } : { ok: false, code: UNKNOWN_SHAPE };
+  } catch (error) {
+    if (error instanceof CommandError) return { ok: false, code: error.code };
+    throw error;
+  }
 }
 
 /** Gathers the facts and runs every check of cli.md §6, in table order. */
