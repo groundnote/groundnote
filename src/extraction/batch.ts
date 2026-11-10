@@ -56,8 +56,9 @@ export const COLLECT_FAILURES_MAX = 3;
 /** The provider keeps a batch this long; a lost one older than that can no longer hold anything (`doctor`). */
 export const PROVIDER_RETENTION_DAYS = 29;
 /**
- * Failed steps of one batch in a row after which the runner gives it up, about an hour of the minute tick: it cancels and
- * deletes the batch at the provider, books its reservation as spent and queues its jobs again on the live lane.
+ * Failed steps of one batch in a row, about an hour of the minute tick, after which the next step that fails as well
+ * gives the batch up: the runner cancels and deletes it at the provider, books its reservation as spent and queues its
+ * jobs again on the live lane. A step that holds before that resets the count.
  */
 export const BATCH_STEP_FAILURES_GIVE_UP = 60;
 
@@ -173,32 +174,51 @@ export class BatchRunner {
   }
 
   /**
-   * One step per open row. A step that fails counts in the row (`failures`, `last_error`, in a statement of its own, so a
-   * failed write of the step leaves the count intact), a step that holds sets the count back; a row with a provider id at
-   * `BATCH_STEP_FAILURES_GIVE_UP` is given up instead of stepped. A row without one is never given up on a count: the
-   * batch the provider may have made is known only by the search, so the row keeps searching every tick and only
-   * `findSubmitted` ends it, after a search that completed (`doctor` still turns red on its count).
+   * One step per open row, every tick, also for a row with many failures: a transport outage of an hour must not delete
+   * a healthy batch unread. A step that fails counts in the row (`failures`, `last_error`, in a statement of its own,
+   * so a failed write of the step leaves the count intact), a step that holds sets the count back. A row with a provider
+   * id whose step fails once more after `BATCH_STEP_FAILURES_GIVE_UP` failures in a row is given up; one already past
+   * that count, whose give-up did not finish, repeats the give-up instead of the step. A row without a provider id is
+   * never given up on a count: the batch the provider may have made is known only by the search, so the row keeps
+   * searching every tick and only `findSubmitted` ends it, after a search that completed (`doctor` still turns red on
+   * its count); a 404 of that search is a failed step too. A failure of the bookkeeping itself counts in the row, so it
+   * never stops the other rows or the tick's submission.
    */
   private async advance(scope: string, db: Db): Promise<void> {
     for (const row of openBatches(db)) {
-      if (row.provider_id !== null && row.failures >= BATCH_STEP_FAILURES_GIVE_UP) {
-        await this.giveUp(scope, db, row, row.provider_id);
-        continue;
-      }
       try {
-        if (row.provider_id === null) await this.findSubmitted(scope, db, row);
-        else if (row.state === "collected") await this.remove(db, row, row.provider_id);
-        else await this.poll(scope, db, row, row.provider_id);
+        await this.advanceRow(scope, db, row);
       } catch (error) {
-        if (error instanceof BatchCallError && error.reason === "not-found") this.lost(scope, db, row, "not-found");
-        else this.stepFailed(scope, db, row, error);
-        continue;
+        this.stepFailed(scope, db, row, error);
       }
-      if (row.failures > 0) db.prepare("UPDATE extraction_batch SET failures = 0, last_error = NULL WHERE id = ?").run(row.id);
     }
   }
 
-  private stepFailed(scope: string, db: Db, row: BatchRow, error: unknown): void {
+  private async advanceRow(scope: string, db: Db, row: BatchRow): Promise<void> {
+    if (row.provider_id !== null && row.failures > BATCH_STEP_FAILURES_GIVE_UP) {
+      await this.giveUp(scope, db, row, row.provider_id);
+      return;
+    }
+    try {
+      if (row.provider_id === null) await this.findSubmitted(scope, db, row);
+      else if (row.state === "collected") await this.remove(db, row, row.provider_id);
+      else await this.poll(scope, db, row, row.provider_id);
+    } catch (error) {
+      if (row.provider_id !== null && error instanceof BatchCallError && error.reason === "not-found") {
+        this.lost(scope, db, row, "not-found");
+        return;
+      }
+      const failures = this.stepFailed(scope, db, row, error);
+      if (row.provider_id !== null && failures > BATCH_STEP_FAILURES_GIVE_UP) {
+        await this.giveUp(scope, db, { ...row, failures, last_error: lastErrorOf(error) }, row.provider_id);
+      }
+      return;
+    }
+    if (row.failures > 0) db.prepare("UPDATE extraction_batch SET failures = 0, last_error = NULL WHERE id = ?").run(row.id);
+  }
+
+  /** Counts a failed step in the row and answers the new count. */
+  private stepFailed(scope: string, db: Db, row: BatchRow, error: unknown): number {
     const failures = row.failures + 1;
     try {
       db.prepare("UPDATE extraction_batch SET failures = ?, last_error = ? WHERE id = ?").run(failures, lastErrorOf(error), row.id);
@@ -206,10 +226,12 @@ export class BatchRunner {
       this.deps.log.error("extraction-batch-count-failed", { scope, batch: row.id, ...failureFields(counting) });
     }
     this.deps.log.warn("extraction-batch-call-failed", { scope, batch: row.id, failures, ...failureFields(error) });
+    return failures;
   }
 
   /**
-   * A row with a provider id whose steps failed `BATCH_STEP_FAILURES_GIVE_UP` times in a row. The provider first, so no
+   * A row with a provider id whose step failed once more after `BATCH_STEP_FAILURES_GIVE_UP` failures in a row. The
+   * provider first, so no
    * local write that may fail itself stands before the DELETE: a cancel (refused for a batch that has ended, logged and
    * passed over), then the DELETE (a
    * batch the provider no longer knows counts as deleted). A DELETE refused, as for a batch still canceling, is tried
@@ -258,7 +280,9 @@ export class BatchRunner {
     if (age < SUBMIT_GRACE_MS) return;
     const found = await this.searchOrphan(row);
     if (typeof found === "object") {
-      db.prepare("UPDATE extraction_batch SET provider_id = ?, state = 'in_progress' WHERE id = ? AND state = 'submitting'").run(found.id, row.id);
+      db
+        .prepare("UPDATE extraction_batch SET provider_id = ?, state = 'in_progress', failures = 0, last_error = NULL WHERE id = ? AND state = 'submitting'")
+        .run(found.id, row.id);
       this.deps.log.info("extraction-batch-adopted", { scope, batch: row.id });
       return;
     }
@@ -554,7 +578,8 @@ export class BatchRunner {
       .prepare("UPDATE extraction_batch SET provider_id = ?, state = 'in_progress', expires_at = ? WHERE id = ? AND state = 'submitting'")
       .run(created.id, created.expires_at, id).changes;
     if (changed === 0) {
-      // The row was given up meanwhile (its reservation booked, its jobs back): the batch is taken over without jobs,
+      // The row is no longer `submitting`: a search of `findSubmitted` ended it `lost` while the POST ran (its reservation
+      // booked, its jobs back). The batch is taken over without jobs,
       // which cancels and deletes it unread.
       db.prepare("UPDATE extraction_batch SET provider_id = ?, state = 'canceling', expires_at = ? WHERE id = ?").run(created.id, created.expires_at, id);
       this.deps.log.warn("extraction-batch-late", { scope, batch: id });
