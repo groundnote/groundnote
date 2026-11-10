@@ -135,4 +135,41 @@ describe("with the sealed block", () => {
     expect(exported.format).toBe(CHAIN_EXPORT_FORMAT);
     expect(exported.epochs.map((e) => e.statement)).toEqual([bytes.toString("utf8")]);
   });
+
+  it("overwrites no drafted or exported file: target-exists", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    f.stores.scopes.create("acme");
+    const c = cli(f);
+    const drafted = join(c.io.cwd, "acme-strict-1.json");
+    const exported = join(c.io.cwd, "acme-sealed-chain.json");
+    writeFileSync(drafted, "being signed");
+    writeFileSync(exported, "being compared");
+    await expect(chain(c, ["draft", "acme", "--tier", "strict", "--from", writeRecipients(c)])).rejects.toMatchObject({ code: "target-exists" });
+    await expect(chain(c, ["export", "acme"])).rejects.toMatchObject({ code: "target-exists" });
+    expect(readFileSync(drafted, "utf8")).toBe("being signed");
+    expect(readFileSync(exported, "utf8")).toBe("being compared");
+  });
+
+  it("answers scope-unknown for a scope under sealed.scopes without a file, and writes no file", async () => {
+    const c = cli(opsFixture({ sealed: SEALED }));
+    const file = writeRecipients(c);
+    const before = readdirSync(c.io.cwd).sort();
+    for (const args of [["draft", "acme", "--tier", "strict", "--from", file], ["show", "acme"], ["export", "acme"]]) {
+      await expect(chain(c, args), args[0]).rejects.toMatchObject({ code: "scope-unknown" });
+    }
+    expect(readdirSync(c.io.cwd).sort()).toEqual(before);
+  });
+
+  it("answers validation-failed for a draft without recipients and a submit without a signature, and stores nothing", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    f.stores.scopes.create("acme");
+    const c = cli(f);
+    const empty = join(c.io.cwd, "empty.json");
+    writeFileSync(empty, JSON.stringify({ signers: [] }));
+    await expect(chain(c, ["draft", "acme", "--tier", "strict", "--from", "empty.json"])).rejects.toMatchObject({ code: "validation-failed" });
+    writeFileSync(join(c.io.cwd, "acme-strict-1.json"), "{}");
+    writeFileSync(join(c.io.cwd, "acme-strict-1.json.sig"), "");
+    await expect(chain(c, ["submit", "acme", "acme-strict-1.json"])).rejects.toMatchObject({ code: "validation-failed" });
+    expect((f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_recipient_set").get() as { n: number }).n).toBe(0);
+  });
 });

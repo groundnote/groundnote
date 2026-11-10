@@ -425,6 +425,9 @@ that choice. `groundnote.json` names the tier and the detection level per scope 
 checks `sealed-recipients` **per chain** and fails when the config and the current signed chain disagree,
 or when a `min_tier` differs from the strict chain's signed `kind_floors`, which holders enforce (4.6).
 
+The block below is the proposal's sketch, not the accepted schema: `docs/architecture.md` §16.3 and
+`docs/guide/configuration-reference.md` are authoritative, and the keys beyond those come with later PRs.
+
 ```jsonc
 "sealed": {
   "max_document_bytes": 20971520,

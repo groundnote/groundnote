@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseConfig } from "../../src/config/file.js";
 import { startService, type Running } from "../../src/main.js";
 import { RerankStage } from "../../src/search/rerank/stage-c.js";
 import { validConfig } from "../support/config.js";
@@ -10,6 +11,7 @@ import { OpsStore } from "../../src/db/ops-store.js";
 import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
 import { canaryWord, RULE, seedCanary } from "../support/canary.js";
 import { closeStores, NOW, openStores, tempDir } from "../support/db.js";
+import { KEYGEN } from "../helpers/sealed-keys.js";
 import { CHALLENGE, devEnv } from "./fixture.js";
 
 const running: Running[] = [];
@@ -133,5 +135,21 @@ describe("groundnote serve", () => {
     expect(mcp.headers.get("www-authenticate")).toBe(CHALLENGE);
     const ops = await fetch(`http://127.0.0.1:${String(port)}/ops/scopes`, { method: "POST" });
     expect(ops.status).toBe(404);
+  });
+
+  it("refuses to start with the sealed block when ssh-keygen is missing, and starts with it present", async () => {
+    const dir = tempDir("groundnote-main-");
+    const configPath = join(dir, "groundnote.json");
+    const base = validConfig();
+    writeFileSync(configPath, JSON.stringify({ ...base, sealed: { scopes: { [parseConfig(base).scopes[0]?.name ?? ""]: { tier: "strict" } }, kinds: {} } }));
+    const dev = devEnv();
+    const env = { ...dev, GROUNDNOTE_CONFIG: configPath, GROUNDNOTE_DATA_DIR: join(dir, "data") };
+    const missing = join(dir, "no-ssh-keygen");
+    await expect(startService({ ...env, GROUNDNOTE_PORT: String(await freePort()) }, missing)).rejects.toMatchObject({ reason: "sealed-ssh-keygen-missing" });
+    expect(readdirSync(join(dir, "data"))).not.toContain("ops.sock");
+
+    const service = await startService({ ...env, GROUNDNOTE_PORT: String(await freePort()) }, KEYGEN);
+    running.push(service);
+    expect(await opsStatus(service.opsSocket, dev.GROUNDNOTE_OPS_TOKEN ?? "")).toBe(200);
   });
 });

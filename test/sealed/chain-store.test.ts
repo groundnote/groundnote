@@ -109,6 +109,16 @@ describe("submitEpoch", () => {
     expect(count(db)).toBe(1);
   });
 
+  it("refuses an epoch no holder would pin: an online signer removing an interactive holder", async () => {
+    const db = emptyScope();
+    const second = recipientEntry("interactive", tagRecipient(), sshKey("ed25519").publicKey);
+    const both = strictSet(1, { recipients: [interactive, second, recoveryHolder] });
+    expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(online, SET, both), now: NOW })).toMatchObject({ ok: true });
+    const removed = strictSet(2, { recipients: [interactive, recoveryHolder] });
+    expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(online, SET, removed), now: NOW })).toEqual({ ok: false, code: "sealed-interactive-removal-needs-recovery" });
+    expect(count(db)).toBe(1);
+  });
+
   it("refuses an epoch of another instance or scope", async () => {
     const db = emptyScope();
     expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(online, SET, strictSet(1, { scope: "beta" })), now: NOW })).toEqual({ ok: false, code: "sealed-wrong-scope" });

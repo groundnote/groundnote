@@ -204,8 +204,11 @@ function startMemoryTimer(memory: MemoryRuntime, log: Logger): () => Promise<voi
   };
 }
 
-/** Wiring for `groundnote serve`: public listener on HOST:PORT, ops listener on `<data dir>/ops.sock`. */
-export async function startService(raw: RawEnv): Promise<Running> {
+/**
+ * Wiring for `groundnote serve`: public listener on HOST:PORT, ops listener on `<data dir>/ops.sock`. `sshKeygen` is
+ * the image path (D420); no config or environment variable reaches it, only a test passes another one.
+ */
+export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KEYGEN): Promise<Running> {
   const { env, config, warnings, typesafeApiKey, feederSecrets } = loadStartup(raw);
   const now = (): Date => new Date();
   const startedAt = now().toISOString();
@@ -264,7 +267,7 @@ export async function startService(raw: RawEnv): Promise<Running> {
       vectorIndex: semantic.vectorIndex,
       keyDir,
       feeders,
-      sealed: sealedOps(config),
+      sealed: sealedOps(config, sshKeygen),
       memory: memoryOps({
         config,
         ops: ops.db,
@@ -337,21 +340,21 @@ export async function startService(raw: RawEnv): Promise<Running> {
   };
 }
 
-/** The age cipher of the token vault (docs/m365.md): encrypts to the current instance key, decrypts with its identities. */
 /**
- * The `sealed` block as the ops routes run it, null without it (architecture.md §16.3). The image's `ssh-keygen` is
- * checked once here: without it no epoch can be checked, so the start fails instead of every submission.
+ * The `sealed` block as the ops routes run it, null without it (architecture.md §16.3). `ssh-keygen` is checked once
+ * here: without it no epoch can be checked, so the start fails instead of every submission.
  */
-function sealedOps(config: Config): SealedOps | null {
+function sealedOps(config: Config, sshKeygen: string): SealedOps | null {
   const sealed = config.sealed;
   if (sealed === undefined) return null;
   try {
-    return { config: sealed, instance: config.instance, keygen: resolveSshKeygen(IMAGE_SSH_KEYGEN) };
+    return { config: sealed, instance: config.instance, keygen: resolveSshKeygen(sshKeygen) };
   } catch (error) {
-    throw new StartupError("sealed-ssh-keygen-missing", `sealed: no executable ssh-keygen at ${IMAGE_SSH_KEYGEN}`, { cause: error });
+    throw new StartupError("sealed-ssh-keygen-missing", `sealed: no executable ssh-keygen at ${sshKeygen}`, { cause: error });
   }
 }
 
+/** The age cipher of the token vault (docs/m365.md): encrypts to the current instance key, decrypts with its identities. */
 function instanceCipher(ops: OpsStore, keyDir: KeyDirectory): VaultCipher {
   return {
     async encrypt(plain) {

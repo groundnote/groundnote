@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ScopeName } from "../config/file.js";
+import { ScopeName } from "../config/scope-name.js";
 import { SealedKind } from "../config/sealed.js";
 import { EntityRef } from "../contracts/kinds.js";
 import { Instant } from "../domain/schemas.js";
