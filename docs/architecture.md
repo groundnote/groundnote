@@ -1757,8 +1757,8 @@ const Sealed = z.object({
 
 Doctor `sealed-recipients` (PR 2e, D426) fails per scope when `tier` or a `min_tier` differs from the signed
 chains (`kind_floors` of the newest strict epoch that counts), when a scope has no strict chain, when an epoch that
-counts fails the check again from epoch 1 (`effectiveChain`, `verifyNextEpoch` with `/usr/bin/ssh-keygen`; voided
-epochs are skipped) or when `/usr/bin/ssh-keygen` is not executable, and warns for a chain without a sealing head
+counts fails the check again from epoch 1 (`effectiveChain`, `verifyNextEpoch` with `/usr/bin/ssh-keygen` and `instance` of the config;
+an epoch that does not count, voided or standard with a voided `strict_epoch`, is skipped) or when `/usr/bin/ssh-keygen` is not executable, and warns for a chain without a sealing head
 (`sealing_head` of `GET /ops/sealed/:scope/chain`). It guards against a wrong config or a damaged store, not against a
 root host, which can forge it; the warning for a registered holder that no epoch names follows after PR 2c-2; `sealed-plausibility-config` (PR 10) fails for a document kind in an `autonomous` scope without
 `dms`; `graph.profile_fields` (PR 13) refuses a key that names a sealed kind.

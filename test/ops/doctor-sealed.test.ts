@@ -42,8 +42,8 @@ function strictSet(epoch: number, change: Partial<StrictRecipientSet> = {}): Str
   };
 }
 
-async function submit(db: Db, set: StrictRecipientSet): Promise<void> {
-  expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(online, SET, set), now: NOW })).toMatchObject({ ok: true });
+async function submit(db: Db, set: StrictRecipientSet, scopeTier: Tier = "strict"): Promise<void> {
+  expect(await submitEpoch({ db, ctx, scopeTier, signed: signStatement(online, SET, set), now: NOW })).toMatchObject({ ok: true });
 }
 
 /** Strict epoch 1, confirmed by its own interactive holder after the first-use comparison: it has pin evidence. */
@@ -146,6 +146,22 @@ describe("doctor sealed-recipients", () => {
     const answer = answerOf(db);
     expect(answer.epochs.map((e) => e.voided_by)).toEqual([null, 3, null]);
     expect(await checkSealedRecipients(facts(answer))).toMatchObject({ status: "ok" });
+  });
+
+  it("a standard epoch whose strict epoch a rebase voided does not count", async () => {
+    const db = emptyScope();
+    const alwaysOn = recipientEntry("always-on", tagRecipient(), sshKey("ed25519").publicKey);
+    await submit(db, strictSet(1), "standard");
+    const standard = { v: 1, instance: "inst-a", scope: "acme", tier: "standard", epoch: 1, strict_epoch: 1, created_at: AT, recipients: [interactive, alwaysOn, recoveryHolder] };
+    expect(await submitEpoch({ db, ctx, scopeTier: "standard", signed: signStatement(online, SET, standard), now: NOW })).toMatchObject({ ok: true });
+    const fresh = strictSet(2, { created_at: "2026-11-10T10:00:30Z", supersedes: { base: 0, base_sha256: null, voided: [epochSha256(canonicalJson(strictSet(1)))] } });
+    expect(await submitEpoch({ db, ctx, scopeTier: "standard", signed: signStatement(recovery, SET, fresh), now: NOW })).toMatchObject({ ok: true });
+    const answer = answerOf(db, "standard");
+    expect(answer.epochs.map((e) => [e.tier, e.voided_by])).toEqual([["strict", 2], ["strict", null], ["standard", null]]);
+    const sealed: SealedConfig = { ...SEALED, scopes: { acme: { tier: "standard", detection: "off" } } };
+    const finding = await checkSealedRecipients(facts(answer, sealed));
+    expect(finding.status).toBe("fail");
+    expect(finding.message).toContain("acme: tier standard, but no standard chain is stored");
   });
 
   it("fails without an executable ssh-keygen and names the path", async () => {

@@ -84,10 +84,19 @@ function pinnedFor(set: RecipientSet, strict: readonly Verified[], standard: rea
   return pinned;
 }
 
-/** Every epoch that counts, strict first, against what it builds on; a voided epoch is skipped, nothing builds on it. */
+/**
+ * Whether an epoch still counts, as `voided()` in `chain-store.ts` (D423): not when a rebase voided it or, for standard,
+ * the strict epoch it was checked against. The host takes no confirmation for such an epoch and gives it no pin evidence.
+ */
+function counts(entry: Verified, strict: readonly Verified[]): boolean {
+  if (entry.voidedBy !== null) return false;
+  return entry.set.tier === "strict" || strict[entry.set.strict_epoch - 1]?.voidedBy === null;
+}
+
+/** Every epoch that counts, strict first, against what it builds on; one that does not count is skipped. */
 async function recheck(ctx: SealedContext, strict: readonly Verified[], standard: readonly Verified[]): Promise<string | null> {
   for (const entry of [...strict, ...standard]) {
-    if (entry.voidedBy !== null) continue;
+    if (!counts(entry, strict)) continue;
     const verified = await verifyNextEpoch(ctx, pinnedFor(entry.set, strict, standard), { bytes: Buffer.from(entry.statement, "utf8"), signature: entry.signature });
     if (!verified.ok) return `${entry.set.tier} epoch ${String(entry.set.epoch)} fails the check from epoch 1 (${verified.code})`;
   }
@@ -156,7 +165,7 @@ async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed
   const rebase = `compare the chain with \`groundnote sealed chain verify\` on the operator's machine; a wrong epoch is left behind by a rebase (\`groundnote sealed chain draft ${scope} --tier <tier> --rebase <base>\`)`;
   if (!strict.ok || !standard.ok) return broken.map((problem) => ({ status: "fail", message: `${scope}: ${problem}`, remedy: rebase }));
   const strictHead = strict.epochs.findLast((e) => e.voidedBy === null)?.set;
-  const hasStandard = standard.epochs.some((e) => e.voidedBy === null);
+  const hasStandard = standard.epochs.some((e) => counts(e, strict.epochs));
   if (strictHead?.tier !== "strict") {
     return [{ status: "fail", message: `${scope}: sealed, but no strict chain is stored`, remedy: `draft, sign and submit strict epoch 1 of ${scope} (\`groundnote sealed chain draft ${scope} --tier strict\`, then \`sealed chain submit\`)` }];
   }
