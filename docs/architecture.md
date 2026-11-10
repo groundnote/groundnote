@@ -1747,7 +1747,7 @@ const Sealed = z.object({
   purposes: z.record(PurposeCode, z.object({                             // PR 4; a configurable map: O7
     basis: z.enum(["art-6-1-b", "art-6-1-c", "art-6-1-f", "art-2-2-c"]),
     scopes: z.array(ScopeName).optional() }).strict()),                  // set: usable only where op.scope is listed
-  release: z.object({ auto_wait_s, interactive_ttl_s, operation_max_days, // proposal 20 s, 900 s (PR 6); 7 days (D427, proposal 30)
+  release: z.object({ auto_wait_s, interactive_ttl_s, operation_max_days, // proposal 20 s, 900 s (PR 6); 7 days (D427, proposal 30), only lowers the bound signer tool and holder hold (16.8)
     delivery_ttl_s: z.number().int().max(120).default(30) }).strict(),   // PR 4
   scrub_pending_max_days: z.number().int().default(14),                  // PR 11
   recovery_attested_at: Day.optional(),                                  // PR 7
@@ -2022,6 +2022,8 @@ const SealedSeal = z.object({ ...Signed, candidate: CandidateId, kind: SealedKin
 const SealedDismiss = z.object({ ...Signed, candidate: CandidateId, sid: Sid, at: Instant }).strict();      // -dismiss
 const SealedRevoke = z.object({ ...Signed, action: z.enum(["revoke-op", "lock", "unlock", "delete"]),
   target: z.union([OpId, Sid]), at: Instant }).strict();                        // -revoke
+const SealedRevokeReceipt = z.object({ ...Signed, holder: HolderId, revoke_sha256: Sha256, // PR 4, D427
+  at: Instant }).strict();  // -revoke-receipt, by an always-on or interactive holder with its signing_key; revoke_sha256 over the revocation's signed bytes (16.8)
 const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1),
   set_sha256: Sha256, holder: HolderId, at: Instant }).strict();             // -pin, by the interactive holder (D420)
   // SHA-256 of the set's signed bytes; signed with the signing_key of an interactive holder of the epoch it builds on (the
@@ -2337,16 +2339,43 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   through the host, so an active root can withhold them: against it only the **holder stop** works, set by
   a person on the holder itself without the host (PR 4: refuses every release until lifted there), or
   switching the host off at the provider. In addition the signer tool sends every revocation straight to the
-  holders over the direct path of 16.9, past the host, and a holder answers every revocation it receives
-  there with a receipt signed with its `signing_key` (statement and namespace fixed by PR 4); the signer
-  tool warns loudly until every holder of the scope's pinned chains has sent one, which shows a direct path
-  that fails unnoticed (decided by the operator 2026-11-11, D427). Revocations relayed by the host are
-  enforced as well (Q8, PR 4). There is no freshness rule: a holder never stops releasing for lack of news
-  from a signer, and nothing rests on a daily Touch ID. A revocation the host withholds and the direct path
-  does not deliver binds at the latest when the operation expires: `release.operation_max_days` defaults to
-  7 days (fixed by the maintainers 2026-11-11, technical, confirmed by the operator; proposal 30 days), and
-  an operation for a test release into `display` lasts at most 1 day (maintainers; PR 11 fixes how host and
-  holder recognise such an operation). The holder stop and the caps stay as they are.
+  holders over the direct path of 16.9, past the host, and every holder answers it with a receipt, which
+  shows a direct path that fails unnoticed (decided by the operator 2026-11-11, D427). Revocations relayed by
+  the host are enforced as well (Q8, PR 4). There is no freshness rule: a holder never stops releasing for
+  lack of news from a signer, and nothing rests on a daily Touch ID. The holder stop and the caps stay.
+  - **Receipt** (PR 4). Every holder with a `signing_key` (`always-on`, `interactive`; a `recovery`
+    recipient has none and sends none) answers every revocation it receives over the direct path with a
+    `SealedRevokeReceipt` (16.5): `instance`, `scope`, its `holder` id and `revoke_sha256`, the SHA-256 of the
+    revocation's signed bytes, in its own namespace `groundnote-sealed-revoke-receipt`, apart from
+    attestation, pin confirmation and release outcome; the dropped head's name and its literal
+    `groundnote-sealed-revocation-head` are never used again. The signer tool checks a receipt with that
+    holder's `signing_key` from the pinned chain and clears the warning for one revocation and one holder only
+    with a receipt whose `instance`, `scope`, `holder` and `revoke_sha256` equal theirs, so a receipt of
+    another revocation clears nothing. Until every such holder of the scope's pinned chains has sent one, the
+    signer tool warns loudly, names the holders missing and names the holder stop (above) as the remedy.
+  - **Lifetime** (PR 4; test release PR 11). Signer tool and holder each refuse an operation whose
+    `not_after` lies more than 7 days after their own clock, or more than 7 days after its signed
+    `created_at`; for an operation for a test release into `display` the bound is 1 day (PR 11 fixes how both
+    recognise such an operation). Both hold the bound themselves: it never comes from the host's config, and
+    `release.operation_max_days` (16.3; default 7 days, fixed by the maintainers 2026-11-11, technical,
+    confirmed by the operator; proposal 30 days) may only lower it. The signer tool shows `not_after` as an
+    absolute instant with its zone before it signs. So a `revoke-op` the host withholds and the direct path
+    does not deliver binds at the latest when its operation expires, at most 7 days after signing.
+  - **`lock` and `delete`** (PR 4, PR 8). Expiry ends only the operations signed before; a `lock` or
+    `delete` a holder never got would not bind an operation signed later. So the signer tool refuses to sign an
+    operation naming a sid it has itself locked (without a later `unlock`) or deleted, and it sends every
+    holder a newly pinned epoch adds its whole list of revocations over the direct path and warns until that
+    holder has sent a receipt for each. Residual: a holder that never got a `lock` or `delete` keeps releasing
+    that sid under operations signed before it until they expire, and another signer whose tool does not know
+    the revocation, or a signer tool that lost its list, may sign a new operation naming the sid; against
+    both only the holder stop and the caps work.
+  - **Residual: host and always-on holder on one machine.** In the operator's deployment the host and the
+    always-on holder run on the same Mini. Root there is root over that holder too: an always-on holder's
+    keys work without a person (S3), and a dedicated holder user, as for the interactive holder (S2b), does
+    not keep root from acting as that user. So root can withhold a revocation from that holder and sign its
+    receipt, and the warning stays silent; only the receipt of a holder on another machine (the interactive
+    holder) then shows delivery. S1 (no holder key on the host) holds only with the always-on holder on a
+    machine of its own (D427).
 - **Host order** (first failure answers): `sealed-release`; operation in the scope, signed, open, not
   revoked or exhausted; ref in it; requester; sink; host cap per grant; only then the entry and version
   state. Entry-level codes go only to a grant with `read`; without it the answer is `release-denied`.
@@ -2391,9 +2420,10 @@ proposal §5.6, fixed in PR 4.
 signer tool reaches every holder of the chains its signer serves without passing the host: the holder
 listens on a private interface (on the interactive holder's machine a local socket) and the signer tool
 pins it by the holder's `signing_key` from the signed chain. On this path a holder accepts only a
-`SealedRevoke` signed by a signer of the strict chain of its `scope`; anything else is refused. It answers
-each with its signed receipt (16.8), and the signer tool keeps per revocation the holders whose receipt is
-missing and warns until none is.
+`SealedRevoke` signed by a signer of the strict chain of its `scope`; anything else is refused. A holder
+with a `signing_key` answers each with its `SealedRevokeReceipt` (16.8); the signer tool keeps per
+revocation the holders whose receipt is missing, warns until none is, and sends a holder that a newly
+pinned epoch adds its whole list of revocations (16.8).
 
 **Enrollment** (PR 2c-2, D425). `src/ops/keyholder-app.ts` is the only writer of `key_holder` and of ops
 `sealed_enroll_challenge` (ops migration 0041), over the ops socket: `POST /ops/keyholders/enroll` (`holder`, `kind`,
@@ -2581,7 +2611,12 @@ since the Mini runs nothing at the FileVault login and a watcher on a laptop is 
 PR 6 the configuration check refuses known public identifiers as a sealed kind (16.3) ·
 `release.operation_max_days` defaults to 7 days (proposal 30; confirmed by the operator), and an operation
 for a test release into `display` lasts at most 1 day; PR 11 fixes how host and holder recognise such an
-operation (16.3, 16.8).
+operation (16.3, 16.8) · after the security review of 2026-11-11: signer tool and holder hold that bound
+themselves and refuse a longer `not_after`, the host's config only lowering it; the receipt
+`SealedRevokeReceipt` with its content and namespace, sent by holders with a `signing_key` only; the
+signer tool refuses an operation naming a sid it locked or deleted and sends every holder a newly pinned
+epoch adds its whole list; the residuals of `lock` and `delete` and of host and always-on holder on one
+machine are named (16.8).
 
 **Assumed until the operator decides** (built with the recommendation, marked where code rests on it):
 O1's scrub by a person through a version-level tombstone (the recommendation; the operator's answer names
