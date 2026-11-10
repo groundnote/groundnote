@@ -217,12 +217,23 @@ describe("rebase: host store", () => {
 describe("rebase: evidence across epochs and chains", () => {
   const two = (): StrictRecipientSet => strictSet(2, { created_at: "2026-11-10T10:00:01Z" });
 
-  it("a recovery signer of an unconfirmed bootstrap is no evidence, so base 0 still voids both", async () => {
+  it("a recovery signer on an unconfirmed bootstrap is no evidence, so base 0 still voids both", async () => {
     const db = emptyScope();
-    expect(await store(db, recovery, strictSet(1))).toBe("stored");
+    expect(await store(db, online, strictSet(1))).toBe("stored");
     expect(await store(db, recovery, two())).toBe("stored");
     expect(sealingHead(db)).toEqual({});
     expect(await store(db, online, rebase(null, [strictSet(1), two()]))).toBe("stored");
+  });
+
+  it("a standard rebase does not void a confirmed standard epoch, even while its strict epoch has no evidence", async () => {
+    const db = emptyScope();
+    expect(await store(db, online, strictSet(1))).toBe("stored");
+    const one = standardSet(1, 1);
+    expect(await store(db, online, one)).toBe("stored");
+    expect(await confirm(db, one)).toBe("stored");
+    expect(sealingHead(db)).toEqual({});
+    const again: StandardRecipientSet = { ...standardSet(2, 1), created_at: "2026-11-10T10:00:02Z", supersedes: { base: 0, base_sha256: null, voided: [sha(one)] } };
+    expect(await store(db, online, again)).toBe("sealed-void-pinned");
   });
 
   it("a standard epoch counts only on a strict epoch with evidence, then a recovery signer seals it at once", async () => {
@@ -244,7 +255,7 @@ describe("rebase: evidence across epochs and chains", () => {
   }
   const fresh = (): StrictRecipientSet => rebase(null, [strictSet(1)], { created_at: "2026-11-10T10:00:02Z" });
 
-  it("a strict rebase does not void a strict epoch a confirmed, sealed-to or recovery-signed standard epoch builds on", async () => {
+  it("a strict rebase does not void a strict epoch a confirmed or sealed-to standard epoch builds on, but a recovery-signed one does not hold it", async () => {
     const confirmed = await onBootstrap(online);
     expect(await confirm(confirmed, standardSet(1, 1))).toBe("stored");
     expect(sealingHead(confirmed)).toEqual({});
@@ -256,7 +267,7 @@ describe("rebase: evidence across epochs and chains", () => {
     sealedInsert(sealed, "sealed_blob", blob("acme-s0001", 1, 1, ageBlob("erfundener Wert"), { tier: "standard", epoch: 1 }));
     expect(await store(sealed, online, fresh())).toBe("sealed-void-pinned");
 
-    expect(await store(await onBootstrap(recovery), online, fresh())).toBe("sealed-void-pinned");
+    expect(await store(await onBootstrap(recovery), online, fresh())).toBe("stored");
   });
 
   it("a standard epoch on a voided strict epoch takes no confirmation and no blob and never seals", async () => {

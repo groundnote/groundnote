@@ -1961,17 +1961,19 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   epoch and its hash (`PinnedChains`: `{set, sha256}`) and take a rebase only when `base` and `base_sha256` are their own
   pin; a voided range over their pin, or another hash under a pinned epoch number, is `sealed-chain-fork`: alarm, the pin
   stays (`chainFork`; holder and CLI side PR 2c-1). The host stores a rebase only when its `voided` are exactly the stored
-  hashes after `base` and `base` itself counts (`sealed-void-mismatch`, `effectiveChain`), no voided epoch has pin
-  evidence or a blob and, for a strict rebase, no standard epoch whose `strict_epoch` lies after `base` has a
-  confirmation, a blob or a recovery signer (`sealed-void-pinned`; a standard confirmation shows that its holder pinned
-  that strict epoch), checked and inserted in one write transaction; it refuses a confirmation of a voided epoch and of a
-  standard epoch whose `strict_epoch` is voided (`sealed-epoch-voided`, also trigger of scope migration 0042, which
-  refuses a blob of such an epoch the same way). `submitPinConfirm` is the only writer of
-  `sealed_pin_confirm` (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`; `sealed-epoch-unknown` 404,
-  `sealed-pin-confirm-time`, `sealed-pin-confirm-exists`). Pin evidence holds only for an epoch that counts: a stored
-  `SealedPinConfirm`, or a recovery signer of a strict basis (its `base`, for standard its `strict_epoch`) that counts
-  and has pin evidence itself; a standard epoch has none while its `strict_epoch` has none. `sealingHead()` gives per
-  chain the newest epoch with pin evidence; strict epoch 1 and a strict rebase on base 0 count only after a
+  hashes after `base` and `base` itself counts (`sealed-void-mismatch`, `effectiveChain`) and no voided epoch is taken
+  and, for a strict rebase, no standard epoch whose `strict_epoch` lies after `base` (`sealed-void-pinned`; a standard
+  confirmation shows that its holder pinned that strict epoch), checked and inserted in one write transaction; it refuses
+  a confirmation of a voided epoch and of a standard epoch whose `strict_epoch` is voided (`sealed-epoch-voided`, also
+  trigger of scope migration 0042, which refuses a blob of such an epoch the same way). `submitPinConfirm` is the only
+  writer of `sealed_pin_confirm` (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`; `sealed-epoch-unknown` 404,
+  `sealed-pin-confirm-time`, `sealed-pin-confirm-exists`). Two terms apply to an epoch that counts. **Pin evidence**
+  (where the host may seal): a stored `SealedPinConfirm`, or a recovery signer of a strict basis (its `base`, for
+  standard its `strict_epoch`) that counts and has pin evidence itself; a standard epoch has none while its
+  `strict_epoch` has none. **Taken** (what a rebase may not void): a stored `SealedPinConfirm` or a blob, each whatever
+  its basis has, or pin evidence. A recovery signer is the host's inference, not a holder's signature, so it counts only
+  through pin evidence; counted on its own, a wrong bootstrap could block its chain for good with a recovery-signed
+  epoch. `sealingHead()` gives per chain the newest epoch with pin evidence; strict epoch 1 and a strict rebase on base 0 count only after a
   `SealedPinConfirm` that one of their own interactive holders signs after the first-use comparison, which is evidence
   for the host, not a trust anchor: whoever can submit a bootstrap can also submit its confirmation by an interactive
   holder of their own. So while no strict epoch has evidence beyond such a confirmation, whoever controls the host can
