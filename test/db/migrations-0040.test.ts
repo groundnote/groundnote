@@ -253,9 +253,15 @@ describe("the guards of 0040", () => {
     const bytes = Buffer.from("person:1", "utf8");
     expect(probe("sealed_entry", entry(3, { created_by: bytes }))).toMatch(/CHECK/);
     expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { created_by: bytes }))).toMatch(/CHECK/);
-    expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { media_type: Buffer.from("text/plain") }))).toMatch(/CHECK|sealed-version-form/);
-    expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { size_bucket: 256.5 }))).toMatch(/CHECK|sealed-version-form/);
-    expect(probe("sealed_version_subject", subject("acme-s0002", 1, 3, { by: bytes }))).toMatch(/CHECK|sealed-subject-transition/);
+    // Rows every BEFORE trigger lets through, so only the type CHECK can refuse them.
+    expect(probe("sealed_version", sealedVersion("acme-s0002", 2, { media_type: Buffer.from("application/pdf"), size_bucket: 65536 }))).toMatch(/CHECK/);
+    expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { size_bucket: 256.5 }))).toMatch(/CHECK/);
+    const rename = { subject_type: "entity", subject_ref: "entity/acme-e0001", subject_label: "Neuer Name" };
+    expect(probe("sealed_version_subject", subject("acme-s0001", 1, 2, rename))).toBeNull();
+    expect(probe("sealed_version_subject", subject("acme-s0001", 1, 2, { ...rename, by: bytes }))).toMatch(/CHECK/);
+    expect(probe("sealed_entry", entry(3, { created_at: "2026-11-10T09:00:00xZ" }))).toMatch(/CHECK/);
+    expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { valid_until: "2026-02-30" }))).toMatch(/CHECK/);
+    expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { document_date: "2026-13-01" }))).toMatch(/CHECK/);
     expect(probe("sealed_recipient_set", recipientSet("strict", 2, { received_at: Buffer.from(AT) }))).toMatch(/CHECK/);
     expect(probe("sealed_blob", blob("acme-s0001", 1, 2, ageBlob("x"), { tier: Buffer.from("standard") }))).toMatch(/CHECK|FOREIGN KEY/);
     expect(probe("sealed_entry", entry(3, { created_by: 7 }))).toBeNull();
@@ -314,6 +320,11 @@ describe("ops migration 0040: key_holder", () => {
     insert(db, "key_holder", holder({ id: "h-00000009" }));
     expect(failure(() => db.prepare("UPDATE key_holder SET revoked_at = '2099-01-01T00:00:00Z' WHERE id = 'h-00000009'").run())).toBe("key-holder-revoked-ahead");
     expect(failure(() => insert(db, "key_holder", holder({ id: "h-0000000a", revoked_at: "2099-01-01T00:00:00Z" })))).toBe("key-holder-revoked-ahead");
+    // A time that matches the GLOB but no calendar: julianday is NULL, so neither guard nor CHECK may let it pass.
+    expect(failure(() => db.prepare("UPDATE key_holder SET revoked_at = '2099-01-01T00:00:00xZ' WHERE id = 'h-00000009'").run())).toMatch(/key-holder-revoked-ahead|CHECK/);
+    expect(failure(() => insert(db, "key_holder", holder({ id: "h-0000000b", revoked_at: "2026-11-10T09:00:00xZ" })))).toMatch(/key-holder-revoked-ahead|CHECK/);
+    expect(failure(() => insert(db, "key_holder", holder({ id: "h-0000000c", enrolled_at: "2026-11-10T09:00:00xZ" })))).toMatch(/CHECK/);
+    expect(db.prepare("SELECT count(*) AS n FROM key_holder WHERE revoked_at GLOB '*xZ'").get()).toEqual({ n: 0 });
     const soon = new Date(Date.now() + 60_000).toISOString();
     db.prepare("UPDATE key_holder SET revoked_at = ? WHERE id = 'h-00000009'").run(soon);
     db.close();

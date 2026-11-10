@@ -17,8 +17,9 @@ function redactionApply(db: Db): string {
   return `DROP TRIGGER redaction_apply;\n${patched};`;
 }
 
-const INSTANT = (column: string): string => `${column} GLOB '????-??-??T??:??:??*Z'`;
-const DAY = (column: string): string => `${column} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`;
+/** The shape alone lets `…00xZ` or month 13 through; `julianday` and `date` read the value, so it must be a real time or day. */
+const INSTANT = (column: string): string => `${column} GLOB '????-??-??T??:??:??*Z' AND julianday(${column}) IS NOT NULL`;
+const DAY = (column: string): string => `${column} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(${column}) IS ${column}`;
 const SHA256 = (column: string): string => `length(${column}) = 64 AND ${column} NOT GLOB '*[^0-9a-f]*'`;
 const SSH_SIGNATURE = (column: string): string => `${column} GLOB '-----BEGIN SSH SIGNATURE-----*-----END SSH SIGNATURE-----*'`;
 /** `SshFingerprint` of architecture.md §16.5: `SHA256:` and 43 characters of unpadded base64. */
