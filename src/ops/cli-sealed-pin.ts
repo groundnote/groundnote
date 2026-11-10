@@ -98,6 +98,8 @@ class Stop extends Error {
     readonly code: string,
     readonly detail: string,
     readonly at?: At,
+    /** For `internal` only: the error itself, whose message and stack go to stderr, never into the report. */
+    readonly failure?: unknown,
   ) {
     super(code);
   }
@@ -108,12 +110,18 @@ function stopAt(error: unknown, at?: At): Alarm | Stop {
   if (error instanceof Alarm || error instanceof Stop) return error;
   if (error instanceof PinStoreError) return new Stop(error.code, error.detail, at);
   if (error instanceof CommandError) return new Stop(error.code, error.message, at);
-  return new Stop("internal", unexpected(error), at);
+  return new Stop("internal", unexpected(error), at, error);
+}
+
+/** Message and stack of an unexpected error on the operator's own terminal, every line without control characters. */
+function showFailure(io: CommandIo, failure: unknown): void {
+  const text = failure instanceof Error ? (failure.stack ?? `${failure.name}: ${failure.message}`) : typeof failure === "string" ? failure : "a value that is no Error was thrown";
+  for (const line of text.split("\n")) io.stderr(`  ${printable(line)}\n`);
 }
 
 /**
  * Any other error, such as a file system error outside the pin store's checks, still ends with the report of what is
- * pinned. Only the error's code goes into it: its message may name a path and its stack is no answer for a person.
+ * pinned. Only the error's code goes into it: its message may name a path and its stack is no answer for a script.
  */
 function unexpected(error: unknown): string {
   const code = error instanceof Error && "code" in error && typeof error.code === "string" && /^E[A-Z]{1,15}$/.test(error.code) ? error.code : null;
@@ -538,7 +546,10 @@ async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): P
   } catch (caught) {
     const error = stopAt(caught);
     if (error instanceof Alarm) report.alarm = { code: error.code, ...error.at };
-    else report.stopped = { code: error.code, message: error.detail, ...error.at };
+    else {
+      report.stopped = { code: error.code, message: error.detail, ...error.at };
+      if (error.failure !== undefined) showFailure(io, error.failure);
+    }
   }
   printReport(io, values.json, mode, report);
   if (report.alarm !== null) return EXIT.verifyFailed;

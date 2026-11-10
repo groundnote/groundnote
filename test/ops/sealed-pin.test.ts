@@ -335,6 +335,7 @@ describe("sealed chain pin", () => {
     expect(await pin([...args(dir, chain), "--json"], { ...run.io, stdout: (text) => (out += text) })).toBe(EXIT.failed);
     expect(JSON.parse(out)).toMatchObject({ pinned: [{ tier: "strict", epoch: 2 }], stopped: { code: "internal", message: "unexpected error", tier: "strict", epoch: 3 }, alarm: null });
     expect(out).not.toContain("unexpected prompt");
+    expect(run.err()).toMatch(/\n {2}Error: unexpected prompt: pin strict epoch 3\? type ja:\n {2}at /);
     expect(pinned(dir)).toEqual([1, 2]);
   });
 
