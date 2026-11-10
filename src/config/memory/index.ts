@@ -8,7 +8,7 @@ export { ConnectorConfig, ConnectorsConfig, HANDOFF_FIELDS, checkConnectors } fr
 export type { HandoffConnectorConfig, IngestConnectorConfig, LinkConnectorConfig } from "./connectors.js";
 export { FREEMAIL_DOMAINS, IdentityConfig, ROLE_LOCAL_PARTS, isFreemailDomain, isRoleAddress } from "./identity.js";
 export { ENTRY_KINDS, KindsConfig, recheckDaysOf } from "./kinds.js";
-export { listCostUsd, maxCostUsd, priceOf, reservationsUsd } from "./prices.js";
+export { BATCH_PRICE_FACTOR, listCostUsd, maxCostUsd, priceOf, reservationsUsd } from "./prices.js";
 export type { EntryKindName } from "./kinds.js";
 
 const DEFAULT_EXTRACTION_USD_MONTH = 10;
@@ -102,6 +102,12 @@ const ScopeMemory = z
     jev_uses: z.array(z.enum(JEV_USES)).max(JEV_USES.length).default([]),
     /** The vocabulary of `key` for facts and traits in this scope. */
     trait_keys: z.array(TraitKey).max(500).default([]),
+    /**
+     * Backfill and re-extraction of this scope over the Message Batches API at half the price (D415). Off by default:
+     * a batch is not eligible for zero data retention and the provider keeps it until the delete after collecting, at
+     * most 29 days. Fresh versions always take the single claim. Needs `runner: internal` and `provider: anthropic`.
+     */
+    extraction_batch: z.boolean().default(false),
   })
   .strict();
 
@@ -149,12 +155,23 @@ export function checkMemory(config: MemoryOwner, ctx: z.RefinementCtx): void {
     else if (settings.jev_uses.length > 0 && !(owner.reranker && owner.providers_allowed.includes(JEV_PROVIDER))) {
       ctx.addIssue({ code: "custom", path: [...path, "jev_uses"], message: "memory-jev-needs-reranker" });
     }
+    if (settings.extraction_batch && config.memory.extraction.provider !== "anthropic") {
+      ctx.addIssue({ code: "custom", path: [...path, "extraction_batch"], message: "extraction-batch-needs-anthropic" });
+    }
+    if (settings.extraction_batch && config.memory.extraction.runner !== "internal") {
+      ctx.addIssue({ code: "custom", path: [...path, "extraction_batch"], message: "extraction-batch-needs-internal" });
+    }
   }
   checkConnectors(config.connectors, config.scopes, ctx);
 }
 
 export function extractionBudgetUsd(memory: MemoryConfig, scope: string): number {
   return memory.scopes[scope]?.budgets.extraction_usd_month ?? memory.budgets.extraction_usd_month;
+}
+
+/** Whether backfill and re-extraction of `scope` go on the `batch` lane (D415); off unless the scope switches it on. */
+export function extractionBatchOn(memory: MemoryConfig, scope: string): boolean {
+  return memory.scopes[scope]?.extraction_batch ?? false;
 }
 
 export function jevAllowed(memory: MemoryConfig, scope: string, use: JevUse): boolean {

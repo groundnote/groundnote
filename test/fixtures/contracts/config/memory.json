@@ -18,6 +18,23 @@
       }
     },
     {
+      "name": "batch-per-scope",
+      "value": {
+        "extraction": {
+          "enabled": true,
+          "runner": "internal",
+          "model": "claude-sonnet-5-5",
+          "api_key_env": "GROUNDNOTE_EXTRACTION_MODEL_KEY",
+          "price": { "input_usd_per_mtok": 3, "output_usd_per_mtok": 15 }
+        },
+        "scopes": {
+          "acme": {
+            "extraction_batch": true
+          }
+        }
+      }
+    },
+    {
       "name": "external-runner-with-model",
       "value": {
         "extraction": {
@@ -85,6 +102,32 @@
     }
   ],
   "invalid": [
+    {
+      "name": "batch-with-the-subscription-runner",
+      "issue": "extraction-batch-needs-internal",
+      "value": {
+        "scopes": {
+          "acme": {
+            "extraction_batch": true
+          }
+        }
+      }
+    },
+    {
+      "name": "batch-with-another-provider",
+      "issue": "extraction-batch-needs-anthropic",
+      "value": {
+        "extraction": {
+          "runner": "internal",
+          "provider": "openai"
+        },
+        "scopes": {
+          "acme": {
+            "extraction_batch": true
+          }
+        }
+      }
+    },
     {
       "name": "unknown-scope",
       "issue": "memory-scope-unknown",
