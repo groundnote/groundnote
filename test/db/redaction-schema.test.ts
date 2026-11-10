@@ -93,6 +93,15 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   extraction_claim: ["job_id", "source_id", "refs", "participants"],
   extraction_usage: ["job_id", "month", "at"],
   extraction_entry: ["job_id", "kind", "outcome", "ref", "code", "at"],
+  // D419, architecture.md §16.4: sealed entries until PR 8; ids, enums, times, signed statements about ciphertext and the
+  // age file itself, never a value or a hash over one (S2).
+  sealed_recipient_set: ["tier", "statement", "signature", "signer_fingerprint", "received_at"],
+  sealed_entry: ["id", "kind", "form", "origin", "created_at", "created_by"],
+  sealed_version: ["entry_id", "valid_until", "document_date", "media_type", "created_at", "created_by"],
+  sealed_blob: ["entry_id", "tier", "blob", "blob_sha256"],
+  sealed_blob_check: ["entry_id", "blob_sha256", "verify_kind", "holder_id", "statement", "signature", "checked_at"],
+  // D421: the interactive holder's signed pin confirmation; ids, hashes of signed sets, times.
+  sealed_pin_confirm: ["tier", "holder_id", "set_sha256", "statement", "signature", "received_at"],
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */
@@ -119,6 +128,7 @@ const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {
   quality_run: ["scope", "fingerprint", "outcome", "started_at", "finished_at"],
   quality_metric: ["metric", "kind", "status"],
   quality_gate: ["scope", "metric", "kind", "effect", "since"],
+  key_holder: ["id", "kind", "recipient", "auth_key", "enrolled_at", "revoked_at"],
   schema_applied: ["applied_at"],
 };
 
@@ -231,7 +241,7 @@ describe("P6 classification of the scope file", () => {
       "source_version.sender": "NULLIFY", "source_version.link": "NULLIFY", "source_version_segment.speaker": "NULLIFY", "source_version_segment.heading_path": "NULLIFY", "source_version_attachment.external": "NULLIFY", "source_participant.address": "NULLIFY",
       "source_version.title": "MARK", "source_version.excerpt": "MARK", "source_version_segment.text": "MARK", "source_version_attachment.filename": "MARK", "source_version_attachment.text": "MARK", "source_participant.name": "MARK", "source_lane.request_json": "MARK",
       "source_version.fulltext_sha256": "EMPTY", "source_lane.fulltext_sha256": "EMPTY",
-      "rule_version.relations": "EMPTY_ARRAY", "rule_version.keywords": "EMPTY_ARRAY", "entity_version.aliases": "EMPTY_ARRAY",
+      "rule_version.relations": "EMPTY_ARRAY", "rule_version.keywords": "EMPTY_ARRAY", "entity_version.aliases": "EMPTY_ARRAY", "sealed_version_subject.subject_label": "MARK",
       "source.fulltext_sha256": "EMPTY", "source_auth.from_address": "ADDRESS", "source_auth.authentication_results": "RESULTS",
     });
   });

@@ -9,6 +9,7 @@ export type StartupRefusal =
   | "non-loopback-host"
   | "config-unreadable"
   | "config-invalid"
+  | "sealed-ssh-keygen-missing"
   | "access-missing"
   | "public-url-not-https"
   | "team-domain-not-https"

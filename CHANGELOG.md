@@ -8,6 +8,29 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Rebase of a sealed recipient chain (architecture.md §16.5, D423): an epoch with `supersedes` builds on an earlier
+  epoch and voids the stored epochs after it, so a refused epoch no longer blocks its chain. The host stores a rebase
+  only while no voided epoch is taken by a holder (a blob, pin evidence, or a confirmation by a holder of an earlier
+  taken epoch or bootstrap) and, for a strict rebase, no taken standard epoch builds on a voided strict epoch; it takes
+  the interactive holder's confirmation at `POST /ops/sealed/:scope/chain/:tier/:epoch/confirm` (also for strict epoch
+  1) and seals only to the newest epoch with pin evidence, which every epoch it builds on and is confirmed from must
+  have too. `groundnote sealed chain draft --rebase <base>` drafts one; `show` names voided epochs and confirming
+  holders; `export` adds the confirmations. Scope migration 0042 refuses a confirmation or a blob of a voided epoch
+  and of a standard epoch whose strict epoch is voided.
+- Signed recipient chains of sealed entries (architecture.md §16.5, D421): the config admits a `sealed` block with tiers
+  per scope and kinds, and checks signatures with the image's `/usr/bin/ssh-keygen`; `groundnote sealed chain draft|submit|show|export` drafts an epoch, stores
+  it only after its signature and number were checked, shows old and new signers with role and fingerprint and exports
+  the chain as signed. Scope migration 0041 adds `sealed_pin_confirm`. Without the block every `sealed` command answers
+  `sealed-off`; keep it absent in production.
+- The structural blob check of sealed entries (architecture.md §16.5, D422), not wired yet: an own strict reader of the
+  age header, `checkBlobStructure` against a signed recipient set (one `X25519` or `p256tag` stanza per recipient,
+  each tag of a distinct recipient; a swapped X25519 recipient passes, as documented) and `encryptToRecipients` for
+  one file to a whole chain. A recipient in a signed set must now decode as bech32 with checksum: 32 X25519 bytes or a
+  compressed P-256 point of 33 bytes.
+- The schema of sealed entries (architecture.md §16.4, D419): scope migration 0040 adds `sealed_recipient_set`,
+  `sealed_entry`, `sealed_version`, `sealed_version_subject`, `sealed_blob` and `sealed_blob_check`, ops migration 0040
+  `key_holder`, all append-only (`key_holder` revoked once). Nothing writes them yet. An entity tombstone marks the entity's name in `sealed_version_subject.subject_label`.
+
 - Backfill and re-extraction over the Message Batches API at half the price (D415), switched per scope with
   `memory.scopes.<scope>.extraction_batch` (default off; needs `memory.extraction.api_key_env` and `provider: anthropic`,
   whichever runner takes the fresh versions: the batch runner runs in the service also beside the subscription runner,
@@ -30,6 +53,9 @@ All notable changes to this project are documented here. The format follows
   `SQLITE_CONSTRAINT_CHECK`).
 
 ### Changed
+
+- The export format is now `groundnote-export/4`: `history.jsonl` carries the six sealed tables, `sealed_blob` without its
+  `blob` column (the ciphertext never leaves through an export). A consumer of `/3` must accept the new tables.
 
 - `doctor` no longer fails `extraction-overdue` right after a profile change: the re-extraction of the stored versions
   warns with its open and done counts and fails only once no job of the current profile has ended for two days.

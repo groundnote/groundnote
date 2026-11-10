@@ -1,0 +1,60 @@
+import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { beforeAll, describe, expect, it } from "vitest";
+import { resolveSshKeygen, sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import { KEYGEN, sshKey, sshSign } from "../helpers/sealed-keys.js";
+import type { SshTestKey } from "../helpers/sealed-keys.js";
+
+const NS = "groundnote-sealed-confirm";
+const message = Buffer.from('{"v":1}', "utf8");
+let ed: SshTestKey;
+let ec: SshTestKey;
+let outsider: SshTestKey;
+
+beforeAll(() => {
+  ed = sshKey("ed25519");
+  ec = sshKey("ecdsa");
+  outsider = sshKey("ed25519");
+});
+
+function verify(signature: string, signers = [ed.publicKey, ec.publicKey], body: Uint8Array = message, namespace: typeof NS | "groundnote-sealed-set" = NS) {
+  return verifySshSignature({ keygen: KEYGEN, namespace, message: body, signature, signers });
+}
+
+describe("sealed SSH signatures", () => {
+  it("sshFingerprint prints what ssh-keygen -lf prints", () => {
+    for (const key of [ed, ec]) {
+      const printed = spawnSync(KEYGEN, ["-lf", `${key.path}.pub`]).stdout.toString("utf8").split(" ")[1];
+      expect(sshFingerprint(key.publicKey)).toBe(printed);
+    }
+  });
+
+  it("accepts an ed25519 and an ecdsa P-256 signature and names the signer's fingerprint", async () => {
+    for (const key of [ed, ec]) {
+      expect(await verify(sshSign(key, NS, message))).toEqual({ ok: true, fingerprint: sshFingerprint(key.publicKey), key: key.publicKey });
+    }
+  });
+
+  it("refuses a key that is not a signer, a flipped byte, another namespace and a malformed block", async () => {
+    expect(await verify(sshSign(outsider, NS, message))).toEqual({ ok: false, code: "sealed-not-a-signer" });
+    const flipped = Buffer.from(message);
+    flipped[2] = (flipped[2] ?? 0) ^ 1;
+    expect(await verify(sshSign(ed, NS, message), undefined, flipped)).toEqual({ ok: false, code: "sealed-signature-invalid" });
+    expect(await verify(sshSign(ed, NS, message), undefined, message, "groundnote-sealed-set")).toEqual({ ok: false, code: "sealed-signature-invalid" });
+    expect(await verify("not a signature")).toEqual({ ok: false, code: "sealed-signature-malformed" });
+  });
+
+  it("leaves no allowed_signers directory behind", async () => {
+    await verify(sshSign(ed, NS, message));
+    await verify(sshSign(ed, NS, message), undefined, Buffer.from("other"));
+    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("groundnote-sshsig-"))).toEqual([]);
+  });
+
+  it("resolves ssh-keygen only at an absolute path", () => {
+    expect(resolveSshKeygen(KEYGEN)).toBe(KEYGEN);
+    expect(() => resolveSshKeygen("ssh-keygen")).toThrow(/sealed-ssh-keygen-missing/);
+    expect(() => resolveSshKeygen("/usr/bin")).toThrow(/sealed-ssh-keygen-missing/);
+    expect(() => resolveSshKeygen("/nonexistent/ssh-keygen")).toThrow(/sealed-ssh-keygen-missing/);
+  });
+});

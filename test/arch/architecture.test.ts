@@ -190,6 +190,12 @@ describe("architecture", () => {
     expect(importers).toContain("src/http/routes/export.ts");
   });
 
+  it("the import closure of src/sealed/** holds no file of src/keys/**, so MCP may import it under AT1 (§16.2, D422)", () => {
+    const sealed = files.filter(inDir("src/sealed"));
+    expect(sealed).toContain("src/sealed/blob-structure.ts");
+    expect([...closure(graph, sealed)].filter(inDir("src/keys"))).toEqual([]);
+  });
+
   it("AT1c: the closure of src/structure/policy/** stays out of the person path, approval, http and mcp", () => {
     const reached = [...closure(graph, files.filter(isStructurePolicy))];
     const allowedDecision = new Set(["src/decision/policy/secrets.ts", "src/decision/policy/ruleset.ts"]);
@@ -486,7 +492,7 @@ describe("architecture", () => {
     const reached = [...closure(staticGraph, cliRoots)];
     expect(reached.filter(inDir("src/feeders")).sort()).toEqual(["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"]);
     const parsers = [...closure(staticGraph, ["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"])].filter((file) => !file.startsWith("src/feeders/"));
-    const schemaModules = /^src\/(?:config\/(?:approval|errors|feeders|file|lexical|memory\/\w+)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
+    const schemaModules = /^src\/(?:config\/(?:approval|errors|feeders|file|lexical|memory\/\w+|scope-name|sealed)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
     expect(parsers.filter((file) => !schemaModules.test(file))).toEqual([]);
     expect(CLI_ROUTES.feedersStatus).toEqual({ method: "GET", path: "/ops/feeders", channel: "ops" });
     expect(CLI_ROUTES.sourceRefresh).toEqual({ method: "POST", path: "/ops/sources/:scope/:id/refresh", channel: "ops" });
