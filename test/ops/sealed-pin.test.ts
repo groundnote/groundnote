@@ -322,7 +322,20 @@ describe("sealed chain pin", () => {
     const moved = harness(dir, typed());
     expect(await chainPinCommands(ssh).pin(remote("inst-b"), moved.io)).toBe(EXIT.verifyFailed);
     expect(moved.err()).toContain("ALARM sealed-remote-instance-mismatch");
+    expect(moved.err()).toContain(`then remove its entry from ${join(dir, "pins", "remotes.json")} by hand`);
     expect(moved.prompts).toEqual([]);
+  });
+
+  it("any other error still reports what is pinned, under --json as stopped internal without its message (R2)", async () => {
+    const dir = tempDir("groundnote-pin-");
+    expect(await pin(args(dir, exportFile(dir, [{ set: strictSet(1), by: online }])), harness(dir, typed()).io)).toBe(EXIT.ok);
+    const chain = exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: recovery }, { set: strictSet(3), by: online, confirmed: true }]);
+    let out = "";
+    const run = harness(dir);
+    expect(await pin([...args(dir, chain), "--json"], { ...run.io, stdout: (text) => (out += text) })).toBe(EXIT.failed);
+    expect(JSON.parse(out)).toMatchObject({ pinned: [{ tier: "strict", epoch: 2 }], stopped: { code: "internal", message: "unexpected error", tier: "strict", epoch: 3 }, alarm: null });
+    expect(out).not.toContain("unexpected prompt");
+    expect(pinned(dir)).toEqual([1, 2]);
   });
 
   it("verify without --expect reports the unchecked bootstrap on its own and walks on like pin, not as declined (R10)", async () => {

@@ -103,11 +103,21 @@ class Stop extends Error {
   }
 }
 
-/** A pin store or terminal error as `Stop` at `at`; any other error unchanged. */
-function stopAt(error: unknown, at?: At): unknown {
+/** An alarm unchanged; a pin store, terminal or any other error as `Stop` at `at`. */
+function stopAt(error: unknown, at?: At): Alarm | Stop {
+  if (error instanceof Alarm || error instanceof Stop) return error;
   if (error instanceof PinStoreError) return new Stop(error.code, error.detail, at);
   if (error instanceof CommandError) return new Stop(error.code, error.message, at);
-  return error;
+  return new Stop("internal", unexpected(error), at);
+}
+
+/**
+ * Any other error, such as a file system error outside the pin store's checks, still ends with the report of what is
+ * pinned. Only the error's code goes into it: its message may name a path and its stack is no answer for a person.
+ */
+function unexpected(error: unknown): string {
+  const code = error instanceof Error && "code" in error && typeof error.code === "string" && /^E[A-Z]{1,15}$/.test(error.code) ? error.code : null;
+  return code === null ? "unexpected error" : `unexpected error (${code})`;
 }
 
 /**
@@ -473,6 +483,7 @@ function checkInstance(io: CommandIo, root: string, remote: string | undefined, 
   const known = remote === undefined ? undefined : rememberedInstance(root, remote);
   if (known !== undefined && known !== instance) {
     io.stderr(`  ${String(remote)} was first pinned for instance ${known}\n`);
+    io.stderr(`  if that binding is wrong: check which instance ${String(remote)} serves, then remove its entry from ${join(root, "remotes.json")} by hand\n`);
     throw new Alarm("sealed-remote-instance-mismatch");
   }
 }
@@ -527,8 +538,7 @@ async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): P
   } catch (caught) {
     const error = stopAt(caught);
     if (error instanceof Alarm) report.alarm = { code: error.code, ...error.at };
-    else if (error instanceof Stop) report.stopped = { code: error.code, message: error.detail, ...error.at };
-    else throw error;
+    else report.stopped = { code: error.code, message: error.detail, ...error.at };
   }
   printReport(io, values.json, mode, report);
   if (report.alarm !== null) return EXIT.verifyFailed;
