@@ -7,6 +7,7 @@ import en from "./src/content/en.mjs";
 import { DOCS_NAV, EXCLUDED } from "./src/docs-nav.mjs";
 import { SVG_DE } from "./src/content/svg-de.mjs";
 import { docUrl, renderDoc } from "./src/markdown.mjs";
+import { searchSections } from "./src/search-index.mjs";
 import {
   README_COMMANDS,
   docPage,
@@ -94,6 +95,7 @@ async function copyAssets() {
     await cp(path.join(SITE, "src/img", name), path.join(DIST, "img", name));
   }
   await cp(path.join(SITE, "src/site.css"), path.join(DIST, "site.css"));
+  await cp(path.join(SITE, "src/docs.js"), path.join(DIST, "docs.js"));
 }
 
 async function svgSize(file) {
@@ -124,19 +126,24 @@ async function buildDocsFor(t) {
   const items = DOCS_NAV.flatMap((g) => g.items);
   const nav = navFor(t, base);
   const pagesByRepoPath = new Map(items.map((i) => [`docs/${i.file}`, docUrl(i.file, base)]));
+  const labelsByRepoPath = new Map(items.map((i) => [`docs/${i.file}`, i.label]));
   await write(base, docsIndexPage(t, nav));
+  const index = [];
   for (const item of items) {
     const sourcePath = `docs/${item.file}`;
     const markdown = await readFile(path.join(REPO, sourcePath), "utf8");
     const rendered = renderDoc(markdown, sourcePath, {
       repoRoot: REPO,
       pagesByRepoPath,
+      labelsByRepoPath,
       anchorLabel: t.docs.anchorLabel,
       tableLabel: t.docs.tableLabel,
     });
     const doc = { ...rendered, description: t.lang === "de" ? item.summaryDe : item.summary };
     await write(docUrl(item.file, base), docPage(t, { doc, file: item.file, sourcePath, nav }));
+    index.push(...searchSections(item, rendered));
   }
+  if (t.lang === "en") await writeFile(path.join(DIST, "docs/search-index.json"), JSON.stringify(index));
   return [base, ...items.map((i) => docUrl(i.file, base))];
 }
 
@@ -178,6 +185,21 @@ async function buildGermanGraphics() {
   }
 }
 
+// llms.txt is read outside the repository, so its links become absolute: a document with a page
+// here points at that page, every other file at GitHub.
+async function writeLlmsTxt() {
+  const pages = new Map(DOCS_NAV.flatMap((g) => g.items).map((i) => [`docs/${i.file}`, docUrl(i.file)]));
+  const source = await readFile(path.join(REPO, "llms.txt"), "utf8");
+  const text = source.replace(/\]\(([^)\s]+)\)/g, (match, href) => {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return match;
+    const [target, anchor] = href.split("#");
+    const suffix = anchor ? `#${anchor}` : "";
+    const page = pages.get(path.posix.normalize(target));
+    return `](${page ? `${ORIGIN}${page}` : `https://github.com/groundnote/groundnote/blob/main/${target}`}${suffix})`;
+  });
+  await writeFile(path.join(DIST, "llms.txt"), text);
+}
+
 const legal = JSON.parse(await readFile(path.join(SITE, "src/legal.json"), "utf8"));
 
 await checkQuickstart();
@@ -197,6 +219,7 @@ await write("/de/404.html", notFoundPage(de));
 urls.push(...(await buildDocsFor(en)));
 await buildDocsFor(de);
 
+await writeLlmsTxt();
 await writeFile(path.join(DIST, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${ORIGIN}/sitemap.xml\n`);
 await writeFile(
   path.join(DIST, "sitemap.xml"),

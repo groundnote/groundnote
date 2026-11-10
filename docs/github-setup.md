@@ -30,7 +30,7 @@ sign-off is checked by `dco.yml` instead. Release tags are signed.
 
 | Setting                                  | Before                                                                       | After (private)                                                 | After (public)                      |
 | ---------------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------- |
-| Visibility                               | private                                                                      | private                                                         | public (Ruben's decision)           |
+| Visibility                               | private                                                                      | private                                                         | public (maintainer decision)           |
 | Description, homepage                    | set, `https://groundnote.dev`                                                | unchanged                                                       | unchanged                           |
 | Topics                                   | 12                                                                           | 12                                                              | 12                                  |
 | Merge methods                            | merge, squash, rebase                                                        | squash only, title/body from the PR                             | same                                |
@@ -114,7 +114,7 @@ read on 2026-11-07. Files kept in an organisation's `.github` repository count f
 
 ## Checklist
 
-Going public (Ruben's decision):
+Going public (maintainer decision):
 
 1. Merge `integrate/phase1` into `main`.
 2. Make the repository public.
@@ -141,8 +141,8 @@ Before the first release:
 | 3   | high     | No ruleset, private vulnerability reporting or secret scanning while private                                            | run `apply-public-settings.sh` right after going public; or upgrade to GitHub Team                                                              |
 | 4   | medium   | Org 2FA requirement off                                                                                                 | enable in the org settings after checking that every member uses 2FA (members without it are removed); not readable via the API                 |
 | 5   | medium   | Required status checks                                                                                                  | add `ci`, `dco`, `analyze` to the `main` ruleset after the first green run                                                                      |
-| 6   | medium   | Signed tags need a signing key on Ruben's GitHub account                                                                | add a GPG or SSH signing key before the first tag                                                                                               |
+| 6   | medium   | Signed tags need a signing key on the lead maintainer's GitHub account                                                                | add a GPG or SSH signing key before the first tag                                                                                               |
 | 7   | low      | Social preview is the org avatar                                                                                        | upload `assets/brand/social-preview.png` in Settings → General (no API)                                                                         |
 | 8   | low      | GHCR package visibility                                                                                                 | set public after the first release, see `releasing.md`                                                                                          |
 | 9   | low      | OpenSSF Best Practices badge                                                                                            | register after going public                                                                                                                     |
-| 10  | low      | Members may create public repositories                                                                                  | turn off in the org settings if only Ruben should publish                                                                                       |
+| 10  | low      | Members may create public repositories                                                                                  | turn off in the org settings if only the lead maintainer should publish                                                                                       |

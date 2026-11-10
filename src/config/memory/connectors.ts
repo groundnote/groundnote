@@ -14,15 +14,23 @@ const EntityTarget = z.string().regex(/^entity\/[a-z][a-z0-9-]{1,39}-e\d{4,}$/);
 /** A place in Notion by its id, or `workspace`: everything the integration was shared with. */
 const NotionRoot = z.string().regex(/^(?:workspace|(?:data_source|page):[0-9A-Za-z-]{8,64})$/);
 /** Where an agent fetches the live state. Optional: tool names of a foreign MCP are not ours to guess. */
-const LiveMcp = z.object({ server: ExternalId, tool: ExternalId, ref_arg: ExternalId }).strict();
+const LiveMcp = z
+  .object({
+    server: ExternalId.meta({ description: "Name of the MCP server the agent uses for this system." }),
+    tool: ExternalId.meta({ description: "Tool on that server that reads one item." }),
+    ref_arg: ExternalId.meta({ description: "Argument of that tool that takes the foreign id." }),
+  })
+  .strict();
 
 const IngestNotion = z
   .object({
-    id: ConnectorId,
-    kind: z.literal("ingest"),
-    system: z.literal("notion"),
-    scope: ScopeKey,
-    roots: z.array(NotionRoot).min(1).max(100),
+    id: ConnectorId.meta({ description: "Unique id of the connector." }),
+    kind: z.literal("ingest").meta({ description: "Reads pages into the scope as sources." }),
+    system: z.literal("notion").meta({ description: "Notion, over an internal connection of your own workspace." }),
+    scope: ScopeKey.meta({ description: "Configured scope the connector belongs to." }),
+    roots: z.array(NotionRoot).min(1).max(100).meta({
+      description: "Pages and data sources read (`page:<id>`, `data_source:<id>`), or `workspace` alone for everything shared with the connection.",
+    }),
     /**
      * Whether pages of this connector go to the extractor (D407). `off` by default: a page is found and
      * quoted from its passages (D403, D404), and extraction would only restate it.
@@ -34,34 +42,36 @@ const IngestNotion = z
             ? `extract takes "all" or "off" since D407 (was a boolean): true is now "all", false "off"`
             : undefined,
       })
-      .default("off"),
-    poll_minutes: z.number().int().min(5).max(1440).default(60),
-    token_env: EnvName,
-    /** The `verification_token` of the webhook; without it the connector only polls. */
-    webhook_secret_env: EnvName.optional(),
-    mcp: LiveMcp.nullable().default(null),
+      .default("off")
+      .meta({ description: "`all` sends every new page version to the extractor; `off` only finds and quotes pages from their passages (D407)." }),
+    poll_minutes: z.number().int().min(5).max(1440).default(60).meta({ description: "Minutes between two reconciliation runs over the roots." }),
+    token_env: EnvName.meta({ description: "Name of the environment variable holding the connection's token; one token per connector." }),
+    webhook_secret_env: EnvName.optional().meta({
+      description: "Name of the environment variable holding the webhook's `verification_token`; without it the connector only polls.",
+    }),
+    mcp: LiveMcp.nullable().default(null).meta({ description: "Where an agent reads the live state over a foreign MCP server; `null`: no hint." }),
   })
   .strict();
 
 const LinkClickup = z
   .object({
-    id: ConnectorId,
-    kind: z.literal("link"),
-    system: z.literal("clickup"),
-    scope: ScopeKey,
-    workspace: ExternalId,
-    mcp: LiveMcp.nullable().default(null),
+    id: ConnectorId.meta({ description: "Unique id of the connector." }),
+    kind: z.literal("link").meta({ description: "Recognises foreign ids on entities and points agents at the live state; never calls the system." }),
+    system: z.literal("clickup").meta({ description: "ClickUp tasks." }),
+    scope: ScopeKey.meta({ description: "Configured scope the connector belongs to." }),
+    workspace: ExternalId.meta({ description: "Id of the ClickUp workspace this connector stands for; recorded only, not checked or read." }),
+    mcp: LiveMcp.nullable().default(null).meta({ description: "Where an agent reads the live state over a foreign MCP server; `null`: no hint." }),
   })
   .strict();
 
 const LinkHubspot = z
   .object({
-    id: ConnectorId,
-    kind: z.literal("link"),
-    system: z.literal("hubspot"),
-    scope: ScopeKey,
-    portal: ExternalId,
-    mcp: LiveMcp.nullable().default(null),
+    id: ConnectorId.meta({ description: "Unique id of the connector." }),
+    kind: z.literal("link").meta({ description: "Recognises foreign ids on entities and points agents at the live state; never calls the system." }),
+    system: z.literal("hubspot").meta({ description: "HubSpot records." }),
+    scope: ScopeKey.meta({ description: "Configured scope the connector belongs to." }),
+    portal: ExternalId.meta({ description: "HubSpot portal id; links of another portal are not this connector's." }),
+    mcp: LiveMcp.nullable().default(null).meta({ description: "Where an agent reads the live state over a foreign MCP server; `null`: no hint." }),
   })
   .strict();
 
@@ -74,22 +84,31 @@ const MappedState = z.enum(["open", "done", "dropped"]);
 /** Decision 1 of 2026-11-06: adapted through config only (list, field map, assignees, status feedback). */
 const HandoffClickup = z
   .object({
-    id: ConnectorId,
-    kind: z.literal("handoff"),
-    system: z.literal("clickup"),
-    scope: ScopeKey,
-    list: ExternalId,
-    /** Compared with the list before every write: a token sees the whole workspace (docs/memory.md §11). */
-    space: ExternalId,
-    list_name: z.string().min(1).max(200),
-    key_field: ExternalId,
-    token_env: EnvName,
-    fields: z.partialRecord(HandoffField, ExternalId).default({}),
-    assignees: z.record(EntityTarget, ExternalId).default({}),
-    status_feedback: z.boolean().default(true),
-    status_map: z.record(z.string().min(1).max(100), MappedState).default({}),
-    /** `X-Signature` secret; required once `status_feedback` is on, checked by `checkConnectors`. */
-    webhook_secret_env: EnvName.optional(),
+    id: ConnectorId.meta({ description: "Unique id of the connector." }),
+    kind: z.literal("handoff").meta({ description: "Hands confirmed open commitments with a due date over as tasks." }),
+    system: z.literal("clickup").meta({ description: "ClickUp tasks." }),
+    scope: ScopeKey.meta({ description: "Configured scope the connector belongs to." }),
+    list: ExternalId.meta({ description: "Id of the ClickUp list the tasks are created in." }),
+    /** A token sees the whole workspace (docs/memory.md §11). */
+    space: ExternalId.meta({ description: "Id of the space the list must lie in; checked before every write." }),
+    list_name: z.string().min(1).max(200).meta({ description: "Name the list must have; checked before every write." }),
+    key_field: ExternalId.meta({ description: "Id of the custom field that holds Groundnote's key, so a retry finds the task instead of creating a second." }),
+    token_env: EnvName.meta({ description: "Name of the environment variable holding the ClickUp token." }),
+    fields: z.partialRecord(HandoffField, ExternalId).default({}).meta({
+      description: "Custom field ids for what a task carries beyond name and due date: `debtor`, `ref`.",
+    }),
+    assignees: z.record(EntityTarget, ExternalId).default({}).meta({
+      description: "ClickUp user id per entity (`entity/<scope>-e<n>`) that a task of that debtor is assigned to.",
+    }),
+    status_feedback: z.boolean().default(true).meta({
+      description: "`true` takes status and due date changes from ClickUp back by webhook; needs `webhook_secret_env`.",
+    }),
+    status_map: z.record(z.string().min(1).max(100), MappedState).default({}).meta({
+      description: "Commitment state (`open`, `done`, `dropped`) per ClickUp status name; an unmapped status changes nothing.",
+    }),
+    webhook_secret_env: EnvName.optional().meta({
+      description: "Name of the environment variable holding the webhook's `X-Signature` secret; required with `status_feedback`.",
+    }),
   })
   .strict();
 

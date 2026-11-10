@@ -1,0 +1,142 @@
+# Security for operators
+
+Groundnote stores what your company knows and lets agents read it. This page lists what **you** must do to run
+it safely. The design reasons are in the [threat model](../security/threat-model.md).
+
+## Checklist
+
+Work through this list before real data goes in. `groundnote doctor` checks several items for you.
+
+```sh
+docker exec groundnote groundnote doctor
+```
+
+- [ ] **Put Cloudflare Access in front** and run with `GROUNDNOTE_AUTH_MODE=cloudflare-access`.
+- [ ] **Create three Access applications** with separate audiences: `/mcp`, `/approval` and the rest of `/v1/*`.
+- [ ] **Give grants the minimum rights**, per scope. Service tokens never get `decide`.
+- [ ] **Create keys** (`/keys`), keep them outside the data and backup folders, and **keep a second copy** in a vault.
+- [ ] **Encrypt the disk** under the data directory and state it with `"at_rest": {"kind": "volume"}`.
+- [ ] **Limit providers per scope** with `providers_allowed`. Start with `[]` or `["local"]`.
+- [ ] **Leave stage c (reranker) off** unless the scope may send text to TypeSafe AI in the USA.
+- [ ] **Decide on extraction** and its provider before switching it on ([Extraction](extraction.md)).
+- [ ] **Back up and test a restore** ([Backup, restore, upgrade](backup-restore-upgrade.md)).
+- [ ] **Keep secrets out of files and logs**: environment variables only.
+- [ ] **Know how to erase a person's data** (redaction, below).
+
+### 1. Access and authentication
+
+Run Groundnote behind Cloudflare Access with Managed OAuth on the MCP application. The service verifies the
+`Cf-Access-Jwt-Assertion` header against your team's keys. Create three Access applications with **separate
+audiences** for `/mcp`, `/approval` and the other `/v1/*` paths, so an MCP token is useless on the approval routes.
+If you use feeders, add a bypass policy for `/v1/events/*`, because mail and meeting providers cannot sign in; the
+service checks their signatures itself. Configuration keys: `access.team_domain`, `access.aud_mcp`,
+`access.aud_approval`, `access.aud_api` ([Configuration reference](configuration-reference.md)).
+
+> [!WARNING]
+> `dev-token` mode (a shared bearer token) is for local tests only. Never publish its port on a public interface.
+> Its approval sessions cannot be revoked before they expire (8 hours); only changing `GROUNDNOTE_SESSION_SECRET`
+> ends all of them.
+
+The default bind is `127.0.0.1:8794`. The operations socket is a Unix socket in the data directory with its own
+token and has no network port.
+
+### 2. Tokens and grants with minimum rights
+
+A **grant** gives a person or a service access to named scopes with named rights. Rights are `read`, `propose`,
+`decide`, `redact`, `extract` and `handoff`. Give each token only what it needs.
+
+| Who | Rights | Notes |
+|---|---|---|
+| Agent that searches | `read` | One read-only service token per agent. |
+| Agent that files proposals | `read`, `propose` | Cannot confirm, reject or revoke. No MCP tool can. |
+| Approver | `read`, `decide` | A person, signed in through Access. |
+| Person who erases data | `redact` (plus `decide` to approve) | `redact` is for persons only; a service grant with it is refused. |
+| Extraction runner | `extract` | Nothing else ([Extraction](extraction.md)). |
+
+```sh
+docker exec groundnote groundnote grants add --kind service --scope sales --rights read --label "support agent" > support-agent.token
+docker exec groundnote groundnote grants list
+docker exec groundnote groundnote grants disable service:3
+```
+
+`service:3` stands for the id printed by `grants list`. Service tokens are shown once and stored only as SHA-256
+hashes. A leaked token is disabled with `grants disable`.
+
+### 3. Keys and their second copy
+
+Backups and exports are encrypted to one `age` key per scope. The key files live under `GROUNDNOTE_KEY_DIR`
+(`/keys` in the container), **outside** the data and backup folders.
+
+```sh
+docker exec groundnote groundnote key create --instance
+docker exec groundnote groundnote key create --scope sales
+docker exec groundnote groundnote key list
+```
+
+> [!CAUTION]
+> Keep a second copy of every key file in a vault (password manager or hardware-protected store). Losing the disk
+> without the copy makes every backup unreadable. Groundnote cannot restore a lost key.
+
+Rotation and discarding: [Backup, restore, upgrade](backup-restore-upgrade.md).
+
+### 4. Encrypted disk
+
+Groundnote does not encrypt its SQLite files. Put the data directory on an encrypted volume (LUKS on Linux,
+FileVault on macOS, an encrypted cloud disk) and state it with `"at_rest": {"kind": "volume"}`. Without
+`at_rest` the service does not start. Where `doctor` cannot see the volume, set `at_rest.attested_at` to a date and
+renew it within 365 days. The data directory is mode `0700` and the files `0600`; the service refuses to start
+otherwise. Details: [Data at rest](../security/data-at-rest.md).
+
+### 5. Providers per scope
+
+`providers_allowed` lists which outside services may process a scope's text. Allowed values: `local`, `voyage`,
+`openai`, `jina`, `typesafe`, `anthropic`. A stage or extraction job whose provider is not listed does not run for
+that scope. What each provider sees:
+
+| Feature | Provider | What leaves your server |
+|---|---|---|
+| Full-text search (stage a) | none | Nothing. |
+| Local embeddings (stage b) | `local` | Nothing. |
+| Reranker (stage c) | `typesafe` (USA) | The query, candidate rule texts and candidate Notion passages. Never a passage that contains a secret, never proposals. |
+| Check before quoting | Notion | Only a request for a page's edit time. No text. |
+| Extraction | `anthropic` | Source text, window by window. |
+
+Stage c also needs `"reranker": true` on the scope. Set it only for scopes whose text may go to the USA, and
+read the provider's terms yourself: [Providers](../providers.md).
+
+### 6. Redaction: erasing a person's data
+
+When a person asks you to delete data about them (GDPR Article 17), use redaction. It replaces the content with a
+marker, keeps a record that a redaction happened, and removes search entries and archives.
+
+- It is **only** available on the approval page, to a signed-in person with the right `redact`, in two steps: a
+  preview, then a confirmation where the target is typed again. There is **no CLI command**, no MCP tool and no
+  API route for service tokens.
+- Open `/approval/redact?scope=<scope>` and enter the target, for example `rule/<id>` or `source/<id>`.
+  `<scope>` is the scope name; `<id>` is the id shown on the rule or source page.
+- Backups made before the redaction still hold the old text. Rotate the scope key and discard the old one, or let
+  the copy expire (`backup.retention_days`). A Litestream replica needs a reseed.
+- `groundnote doctor` checks the redaction state (`redaction-*`, `secure-delete`).
+
+Details: [Redaction](../redaction.md) and [Data at rest](../security/data-at-rest.md).
+
+### 7. Logs without secrets
+
+The service logs method, route, status, duration, grant id, scope names and error codes. It never logs request
+bodies, source text, quotes, tokens, cookies or provider keys. Secrets come from environment variables only; the
+config file refuses to hold them. Do not paste tokens into tickets or chat. When you share logs, they already
+contain no content, but check them before posting.
+
+## What stays risky
+
+- **Prompt injection.** Mail and transcripts are untrusted. They can only create proposals. Mandatory exceptions
+  send suspicious ones to a person. A person who confirms without reading is the weak point.
+- **Autonomy is a trade-off.** In `autonomous` or with classes on `auto`, a forged meeting participant can get a
+  sensitive rule adopted ([Approval and autonomy](approval-and-autonomy.md)).
+- **Outside providers.** Once text goes to Anthropic or TypeSafe AI, their terms apply.
+- **Backups of erased data** exist until their key is discarded or retention ends.
+- **No encryption by Groundnote itself.** A running host with the disk unlocked exposes everything on it.
+- **Single maintainer.** Fixes can take days. Read [security policy](../../SECURITY.md) to report a problem
+  privately.
+
+Related: [Threat model](../security/threat-model.md), [FAQ](faq.md), [Operations](operations.md).

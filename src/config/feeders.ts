@@ -21,31 +21,48 @@ function isLinkTemplate(template: string): boolean {
 
 const JamieFeeder = z
   .object({
-    id: FeederId,
-    kind: z.literal("jamie"),
-    key_scope: z.enum(["me", "workspace"]),
-    routes: z.array(z.object({ tag: z.string().min(1).max(200), scope: z.string() }).strict()).max(200).default([]),
-    default_scope: z.string().optional(),
-    link_template: z.string().refine(isLinkTemplate, { message: "feeder-link-template-invalid" }).optional(),
+    id: FeederId.meta({ description: "Unique id of the feeder; names its secrets as `GROUNDNOTE_FEEDER_<ID>_…` (upper case, `-` → `_`)." }),
+    kind: z.literal("jamie").meta({ description: "Meetings from Jamie, delivered by webhook." }),
+    key_scope: z.enum(["me", "workspace"]).meta({
+      description: "Scope of the Jamie API key: `me` for your own meetings, `workspace` (admin) for everyone's; must match the key.",
+    }),
+    routes: z
+      .array(
+        z
+          .object({
+            tag: z.string().min(1).max(200).meta({ description: "Jamie tag of a meeting." }),
+            scope: z.string().meta({ description: "Configured scope that meetings with this tag go to." }),
+          })
+          .strict(),
+      )
+      .max(200)
+      .default([])
+      .meta({ description: "Which tag sends a meeting into which scope; a meeting matching several scopes is stored nowhere (`unrouted`)." }),
+    default_scope: z.string().optional().meta({ description: "Scope for meetings without a matching tag; without it they stay `unrouted`." }),
+    link_template: z
+      .string()
+      .refine(isLinkTemplate, { message: "feeder-link-template-invalid" })
+      .optional()
+      .meta({ description: "`https` link to a meeting with `{id}` outside the host; without it a meeting source has no link." }),
   })
   .strict();
 
 const GraphMailbox = z
   .object({
-    address: Address,
-    scope: z.string(),
-    folders: z.array(z.enum(["inbox", "sentitems"])).min(1).max(2),
-    chats: z.boolean().default(false),
+    address: Address.meta({ description: "Address of the mailbox, lower case." }),
+    scope: z.string().meta({ description: "Configured scope the mail of this mailbox goes to." }),
+    folders: z.array(z.enum(["inbox", "sentitems"])).min(1).max(2).meta({ description: "Mail folders read." }),
+    chats: z.boolean().default(false).meta({ description: "`true` also reads the Teams chats of this mailbox's user." }),
   })
   .strict();
 
 const GraphFeeder = z
   .object({
-    id: FeederId,
-    kind: z.literal("graph"),
-    tenant_id: z.uuid(),
-    client_id: z.uuid(),
-    mailboxes: z.array(GraphMailbox).min(1).max(100),
+    id: FeederId.meta({ description: "Unique id of the feeder; names its secrets as `GROUNDNOTE_FEEDER_<ID>_…` (upper case, `-` → `_`)." }),
+    kind: z.literal("graph").meta({ description: "Mailboxes of a Microsoft 365 tenant over an app of its own, with webhooks (docs/m365.md, way 1)." }),
+    tenant_id: z.uuid().meta({ description: "Microsoft Entra tenant id." }),
+    client_id: z.uuid().meta({ description: "Application (client) id of the app; it proves itself with `CLIENT_SECRET` or `CLIENT_CERTIFICATE`." }),
+    mailboxes: z.array(GraphMailbox).min(1).max(100).meta({ description: "Mailboxes read and the scope of each; a mailbox may appear only once." }),
   })
   .strict();
 
@@ -55,15 +72,22 @@ const GraphFeeder = z
  */
 const GraphDelegatedFeeder = z
   .object({
-    id: FeederId,
-    kind: z.literal("graph-delegated"),
-    tenant_id: z.uuid(),
-    client_id: z.uuid(),
-    mailbox: Address,
-    scope: z.string(),
-    folders: z.array(z.enum(["inbox", "sentitems"])).min(1).max(2).default(["inbox", "sentitems"]),
-    chats: z.boolean().default(false),
-    poll_minutes: z.number().int().min(1).max(1440).default(15),
+    id: FeederId.meta({ description: "Unique id of the feeder; names its secrets as `GROUNDNOTE_FEEDER_<ID>_…` (upper case, `-` → `_`)." }),
+    kind: z.literal("graph-delegated").meta({
+      description: "One person's own Microsoft 365 mailbox, signed in once with `groundnote feeders login <id>` (docs/m365.md, way 2).",
+    }),
+    tenant_id: z.uuid().meta({ description: "Microsoft Entra tenant id." }),
+    client_id: z.uuid().meta({ description: "Application (client) id of an app the company already has." }),
+    mailbox: Address.meta({ description: "Address of the signed-in person's mailbox, lower case." }),
+    scope: z.string().meta({ description: "Configured scope the mail goes to." }),
+    folders: z
+      .array(z.enum(["inbox", "sentitems"]))
+      .min(1)
+      .max(2)
+      .default(["inbox", "sentitems"])
+      .meta({ description: "Mail folders read." }),
+    chats: z.boolean().default(false).meta({ description: "`true` also reads the person's Teams chats." }),
+    poll_minutes: z.number().int().min(1).max(1440).default(15).meta({ description: "Minutes between two polls of the mailbox." }),
   })
   .strict();
 
@@ -73,18 +97,26 @@ const GmailLabel = z.string().regex(/^(?:[A-Z_]{2,40}|Label_[0-9]{1,20})$/);
 /** One mailbox over the Gmail API, `gmail.readonly` only (docs/memory.md §8, §11). */
 const GmailFeeder = z
   .object({
-    id: FeederId,
-    kind: z.literal("gmail"),
-    mailbox: Address,
-    scope: z.string(),
-    labels: z.array(GmailLabel).min(1).max(10).default(["INBOX", "SENT"]),
-    /** OAuth client of the installed app; the secret and the refresh token come from the environment. */
-    client_id: z.string().regex(/^[0-9A-Za-z._-]{10,200}\.apps\.googleusercontent\.com$/),
-    /** `projects/<p>/topics/<t>` that `users.watch` publishes to; without it the feeder only polls. */
-    topic: z.string().regex(/^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/topics\/[A-Za-z][A-Za-z0-9._~%+-]{2,254}$/).optional(),
-    /** Who signs the push of the subscription (OIDC); required with `topic`. */
-    push_service_account: Address.optional(),
-    poll_minutes: z.number().int().min(1).max(1440).default(15),
+    id: FeederId.meta({ description: "Unique id of the feeder; names its secrets as `GROUNDNOTE_FEEDER_<ID>_…` (upper case, `-` → `_`)." }),
+    kind: z.literal("gmail").meta({ description: "One mailbox over the Gmail API with `gmail.readonly` only." }),
+    mailbox: Address.meta({ description: "Address of the Gmail mailbox, lower case." }),
+    scope: z.string().meta({ description: "Configured scope the mail goes to." }),
+    labels: z
+      .array(GmailLabel)
+      .min(1)
+      .max(10)
+      .default(["INBOX", "SENT"])
+      .meta({ description: "Label ids read: system labels in upper case (`INBOX`, `SENT`), user labels as `Label_<n>`." }),
+    client_id: z.string().regex(/^[0-9A-Za-z._-]{10,200}\.apps\.googleusercontent\.com$/).meta({
+      description: "OAuth client id of the installed app; its secret and the refresh token come from the environment.",
+    }),
+    topic: z
+      .string()
+      .regex(/^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/topics\/[A-Za-z][A-Za-z0-9._~%+-]{2,254}$/)
+      .optional()
+      .meta({ description: "Pub/Sub topic `projects/<p>/topics/<t>` that `users.watch` publishes to; without it the feeder only polls." }),
+    push_service_account: Address.optional().meta({ description: "Service account that signs the push of the subscription (OIDC); required with `topic`." }),
+    poll_minutes: z.number().int().min(1).max(1440).default(15).meta({ description: "Minutes between two polls of the mailbox." }),
   })
   .strict();
 
@@ -94,16 +126,28 @@ const LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"] as const;
 /** Proton over the Proton Mail Bridge: `EXAMINE` and `BODY.PEEK` only (docs/memory.md §8). */
 const ImapFeeder = z
   .object({
-    id: FeederId,
-    kind: z.literal("imap"),
-    mailbox: Address,
-    host: z.enum(LOOPBACK_HOSTS).default("127.0.0.1"),
-    port: z.number().int().min(1).max(65535).default(1143),
-    /** The Bridge offers STARTTLS with its own certificate; `none` only for a loopback test server. */
-    tls: z.enum(["starttls", "none"]).default("starttls"),
-    username: z.string().min(1).max(320),
-    folders: z.array(z.object({ path: z.string().min(1).max(200), scope: z.string() }).strict()).min(1).max(20),
-    poll_minutes: z.number().int().min(1).max(1440).default(5),
+    id: FeederId.meta({ description: "Unique id of the feeder; names its secrets as `GROUNDNOTE_FEEDER_<ID>_…` (upper case, `-` → `_`)." }),
+    kind: z.literal("imap").meta({ description: "Proton Mail over the Proton Mail Bridge, read-only (`EXAMINE`, `BODY.PEEK`)." }),
+    mailbox: Address.meta({ description: "Address of the Proton mailbox, lower case." }),
+    host: z.enum(LOOPBACK_HOSTS).default("127.0.0.1").meta({ description: "Loopback host the Bridge listens on; a password never crosses a network." }),
+    port: z.number().int().min(1).max(65535).default(1143).meta({ description: "IMAP port of the Bridge." }),
+    tls: z.enum(["starttls", "none"]).default("starttls").meta({
+      description: "`starttls` with the Bridge's own certificate; `none` only for a loopback test server.",
+    }),
+    username: z.string().min(1).max(320).meta({ description: "IMAP user name the Bridge shows; the password comes from the environment." }),
+    folders: z
+      .array(
+        z
+          .object({
+            path: z.string().min(1).max(200).meta({ description: "IMAP folder path." }),
+            scope: z.string().meta({ description: "Configured scope the mail of this folder goes to." }),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(20)
+      .meta({ description: "Folders read and the scope of each." }),
+    poll_minutes: z.number().int().min(1).max(1440).default(5).meta({ description: "Minutes between two polls of the mailbox." }),
   })
   .strict();
 
@@ -118,15 +162,21 @@ function isServiceUrl(text: string): boolean {
 /** Text of scanned documents from Paperless-ngx, for attachments that carry `external: paperless:<n>` (docs/memory.md §12). */
 const PaperlessFeeder = z
   .object({
-    id: FeederId,
-    kind: z.literal("paperless"),
-    base_url: z.string().refine(isServiceUrl, { message: "feeder-base-url-invalid" }),
-    scopes: z.array(z.string()).min(1).max(100),
+    id: FeederId.meta({ description: "Unique id of the feeder; names its secrets as `GROUNDNOTE_FEEDER_<ID>_…` (upper case, `-` → `_`)." }),
+    kind: z.literal("paperless").meta({
+      description: "Texts of scanned documents from Paperless-ngx, for attachments that carry `external: paperless:<n>`.",
+    }),
+    base_url: z.string().refine(isServiceUrl, { message: "feeder-base-url-invalid" }).meta({
+      description: "Paperless-ngx URL: `https`, or `http` to a loopback host, without credentials, query or fragment.",
+    }),
+    scopes: z.array(z.string()).min(1).max(100).meta({ description: "Configured scopes whose attachments may get texts from Paperless." }),
     /**
-     * Service grants allowed to name a Paperless document (`service:<n>`). The token sees every document,
-     * so any other caller naming an id could pull a text into a scope it reads; for them nothing is fetched.
+     * The token sees every document, so any other caller naming an id could pull a text into a scope it
+     * reads; for them nothing is fetched.
      */
-    grants: z.array(z.string().regex(/^service:\d{1,9}$/)).min(1).max(20),
+    grants: z.array(z.string().regex(/^service:\d{1,9}$/)).min(1).max(20).meta({
+      description: "Service grants (`service:<n>`) allowed to name a Paperless document; for any other caller nothing is fetched.",
+    }),
   })
   .strict();
 

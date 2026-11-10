@@ -4,9 +4,174 @@
 // themselves stay in English.
 export const DOCS_NAV = [
   {
+    group: "Start",
+    groupDe: "Start",
+    items: [
+      {
+        file: "guide/README.md",
+        label: "Overview",
+        labelDe: "Überblick",
+        summary: "Every task of running an instance and the guide for it.",
+        summaryDe: "Jede Aufgabe im Betrieb einer Instanz und die Anleitung dazu.",
+      },
+      {
+        file: "guide/quickstart.md",
+        label: "Quickstart",
+        labelDe: "Schnellstart",
+        summary: "A local test instance in Docker, from build to the first approved rule.",
+        summaryDe: "Eine lokale Testinstanz in Docker, vom Bauen bis zur ersten freigegebenen Regel.",
+      },
+      {
+        file: "guide/install-docker.md",
+        label: "Install with Docker",
+        labelDe: "Mit Docker installieren",
+        summary: "A production instance in Docker with volumes, Cloudflare Access and the nightly backup.",
+        summaryDe: "Eine Produktivinstanz in Docker mit Volumes, Cloudflare Access und nächtlicher Sicherung.",
+      },
+      {
+        file: "guide/install-bare-metal.md",
+        label: "Install without Docker",
+        labelDe: "Ohne Docker installieren",
+        summary: "Node.js on your own server, a service unit, hardware and disk encryption.",
+        summaryDe: "Node.js auf dem eigenen Server, Dienst-Unit, Hardware und Plattenverschlüsselung.",
+      },
+      {
+        file: "guide/mcp-clients.md",
+        label: "Connect MCP clients",
+        labelDe: "MCP-Clients verbinden",
+        summary: "Claude Code, Claude Desktop and web, Cursor and VS Code against your instance.",
+        summaryDe: "Claude Code, Claude Desktop und Web, Cursor und VS Code mit deiner Instanz.",
+      },
+    ],
+  },
+  {
+    group: "Connect sources",
+    groupDe: "Quellen anbinden",
+    items: [
+      {
+        file: "guide/connectors/README.md",
+        label: "Sources overview",
+        labelDe: "Quellen im Überblick",
+        summary: "Which source comes in how, and what each one needs.",
+        summaryDe: "Welche Quelle wie hereinkommt und was jede braucht.",
+      },
+      {
+        file: "m365.md",
+        label: "Microsoft 365",
+        labelDe: "Microsoft 365",
+        summary: "Three ways to bring Outlook mail and Teams chats in, and what their failures mean.",
+        summaryDe: "Drei Wege, Outlook-Mails und Teams-Chats einzubinden, und was ihre Fehler bedeuten.",
+      },
+      {
+        file: "guide/connectors/gmail.md",
+        label: "Gmail",
+        labelDe: "Gmail",
+        summary: "One Gmail mailbox read-only over the Gmail API.",
+        summaryDe: "Ein Gmail-Postfach, nur lesend über die Gmail-API.",
+      },
+      {
+        file: "guide/connectors/imap.md",
+        label: "IMAP",
+        labelDe: "IMAP",
+        summary: "A local IMAP server such as Proton Mail Bridge, read-only.",
+        summaryDe: "Ein lokaler IMAP-Server wie Proton Mail Bridge, nur lesend.",
+      },
+      {
+        file: "guide/connectors/jamie.md",
+        label: "Jamie meetings",
+        labelDe: "Jamie-Besprechungen",
+        summary: "Finished Jamie meetings with summary, transcript and participants.",
+        summaryDe: "Abgeschlossene Jamie-Besprechungen mit Zusammenfassung, Mitschrift und Teilnehmern.",
+      },
+      {
+        file: "guide/connectors/notion.md",
+        label: "Notion",
+        labelDe: "Notion",
+        summary: "Notion pages as searchable passages, with a freshness check before quoting.",
+        summaryDe: "Notion-Seiten als durchsuchbare Abschnitte, mit Aktualitätsprüfung vor dem Zitat.",
+      },
+      {
+        file: "guide/connectors/paperless.md",
+        label: "Paperless documents",
+        labelDe: "Paperless-Dokumente",
+        summary: "The recognised text of scanned documents from Paperless-ngx.",
+        summaryDe: "Der erkannte Text gescannter Dokumente aus Paperless-ngx.",
+      },
+      {
+        file: "guide/connectors/clickup-hubspot.md",
+        label: "ClickUp and HubSpot",
+        labelDe: "ClickUp und HubSpot",
+        summary: "Links from entities to live records in ClickUp and HubSpot, and task handoff.",
+        summaryDe: "Verknüpfungen von Entitäten zu ClickUp- und HubSpot-Einträgen und die Übergabe von Aufgaben.",
+      },
+    ],
+  },
+  {
     group: "Run it",
     groupDe: "Betrieb",
     items: [
+      {
+        file: "guide/extraction.md",
+        label: "Extraction",
+        labelDe: "Extraktion",
+        summary: "Turning sources into proposals: internal API runner or external subscription runner, models, cost and caps.",
+        summaryDe: "Aus Quellen werden Vorschläge: interner API-Läufer oder externer Abo-Läufer, Modelle, Kosten und Deckel.",
+      },
+      {
+        file: "guide/approval-and-autonomy.md",
+        label: "Approval and autonomy",
+        labelDe: "Freigabe und Autonomie",
+        summary: "Modes A, B and C in practice, and how to hand over more or take it back.",
+        summaryDe: "Die Modi A, B und C in der Praxis und wie du mehr abgibst oder zurücknimmst.",
+      },
+      {
+        file: "guide/security.md",
+        label: "Security checklist",
+        labelDe: "Sicherheits-Checkliste",
+        summary: "What an operator must set up to keep data, tokens and keys safe.",
+        summaryDe: "Was ein Betreiber einrichten muss, damit Daten, Tokens und Schlüssel sicher bleiben.",
+      },
+      {
+        file: "guide/backup-restore-upgrade.md",
+        label: "Backup, restore, upgrade",
+        labelDe: "Sichern, wiederherstellen, aktualisieren",
+        summary: "Back up, prove a restore, move to a new machine and upgrade with a way back.",
+        summaryDe: "Sichern, Wiederherstellung belegen, umziehen und mit Rückweg aktualisieren.",
+      },
+      {
+        file: "guide/operations.md",
+        label: "Operations",
+        labelDe: "Betrieb im Alltag",
+        summary: "Reading doctor, the nightly runs, logs and the common failures.",
+        summaryDe: "doctor lesen, nächtliche Läufe, Logs und die häufigen Fehler.",
+      },
+      {
+        file: "guide/profiles-and-vault.md",
+        label: "Profiles and vault",
+        labelDe: "Profile und Tresor",
+        summary: "What exists today for extraction profiles and stored tokens, and what is planned.",
+        summaryDe: "Was es heute zu Extraktionsprofilen und gespeicherten Tokens gibt und was geplant ist.",
+      },
+      {
+        file: "guide/faq.md",
+        label: "FAQ",
+        labelDe: "Häufige Fragen",
+        summary: "Short answers to the questions operators ask first.",
+        summaryDe: "Kurze Antworten auf die Fragen, die Betreiber zuerst stellen.",
+      },
+    ],
+  },
+  {
+    group: "Reference",
+    groupDe: "Nachschlagen",
+    items: [
+      {
+        file: "guide/configuration-reference.md",
+        label: "Configuration reference",
+        labelDe: "Konfigurationsreferenz",
+        summary: "Every key of groundnote.json with type, default and limits, generated from the schema.",
+        summaryDe: "Jeder Schlüssel von groundnote.json mit Typ, Standardwert und Grenzen, aus dem Schema erzeugt.",
+      },
       {
         file: "configuration.md",
         label: "Configuration",
@@ -89,6 +254,13 @@ export const DOCS_NAV = [
         labelDe: "Strukturübernahme",
         summary: "How modes A and B adopt entities and links, and when a move waits for a person.",
         summaryDe: "Wie die Modi A und B Entitäten und Verknüpfungen übernehmen und wann ein Umzug auf einen Menschen wartet.",
+      },
+      {
+        file: "memory.md",
+        label: "Memory",
+        labelDe: "Gedächtnis",
+        summary: "How rules, notes and commitments are extracted from sources and reach the approval page.",
+        summaryDe: "Wie Regeln, Notizen und Zusagen aus Quellen gewonnen werden und auf die Freigabeseite kommen.",
       },
       {
         file: "redaction.md",
@@ -182,4 +354,22 @@ export const DOCS_NAV = [
   },
 ];
 
-export const EXCLUDED = ["brand/research.md", "brand/repo-settings.md"];
+// Package reports, proposals and repository administration are for contributors; they stay on GitHub.
+export const EXCLUDED = [
+  "brand/research.md",
+  "brand/repo-settings.md",
+  "github-setup.md",
+  "memory/README.md",
+  "memory/entity-merge.md",
+  "memory/extraction.md",
+  "memory/identity.md",
+  "memory/integration.md",
+  "memory/kinds.md",
+  "memory/output.md",
+  "memory/quality.md",
+  "memory/sources.md",
+  "memory/view.md",
+  "proposals/notion-retrieval.md",
+  "proposals/p3-approval-load.md",
+  "proposals/q17-one-off.md",
+];

@@ -12,30 +12,44 @@ export const LexicalConfig = z
   .object({
     features: z
       .object({
-        stem: z.boolean(),
-        decompound: z.boolean(),
-        normalize: z.boolean(),
-        trigram: z.boolean(),
-        fuzzy: z.boolean(),
-        synonyms: z.boolean(),
-        validity: z.boolean(),
-        keyterms: z.boolean(),
-        prf: z.boolean(),
+        stem: z.boolean().meta({ description: "Snowball stems (German and English) as their own sub-index." }),
+        decompound: z.boolean().meta({ description: "Splits German compounds and indexes the parts with the stems; needs `stem`." }),
+        normalize: z.boolean().meta({ description: "Spelling variants (ae/ä, ss/ß, hyphen joins) and canonical tokens for codes, numbers and units." }),
+        trigram: z.boolean().meta({ description: "Trigram sub-index for substrings of rare and unknown words." }),
+        fuzzy: z.boolean().meta({ description: "Corrects typos in unknown query words against the vocabulary by edit distance." }),
+        synonyms: z.boolean().meta({ description: "Synonym groups (built-in list plus `search.synonyms`) as their own sub-query." }),
+        validity: z.boolean().meta({ description: "Ranks current and newer versions higher and superseded ones lower." }),
+        keyterms: z.boolean().meta({ description: "Takes only key terms from long texts (rarity, codes, nouns, no mail boilerplate)." }),
+        prf: z.boolean().meta({ description: "Pseudo-relevance feedback: expands the query with characteristic terms of the first top hits." }),
       })
       .partial()
       .strict()
-      .prefault({}),
-    field_weights: z.tuple([Weight, Weight, Weight, Weight]).optional(),
-    fusion: z.enum(["score", "rrf"]).optional(),
-    rrf_k: z.number().int().min(1).max(1000).optional(),
+      .prefault({})
+      .meta({ description: "Switches of the measures of stage a; an unset switch takes the built-in value." }),
+    field_weights: z
+      .tuple([Weight, Weight, Weight, Weight])
+      .optional()
+      .meta({ description: "bm25 weights of the columns keywords, statement, relations and quote, in this order." }),
+    fusion: z.enum(["score", "rrf"]).optional().meta({ description: "How the rankings of the sub-indexes are combined: by score or by reciprocal rank fusion." }),
+    rrf_k: z.number().int().min(1).max(1000).optional().meta({ description: "Constant k of reciprocal rank fusion; used with `fusion: \"rrf\"`." }),
     sub_weights: z
-      .object({ word: Weight, stem: Weight, tri: Weight, fuzzy: Weight, syn: Weight, prf: Weight })
+      .object({
+        word: Weight.meta({ description: "Fusion weight of the whole words sub-query." }),
+        stem: Weight.meta({ description: "Fusion weight of the stems sub-query." }),
+        tri: Weight.meta({ description: "Fusion weight of the trigrams sub-query." }),
+        fuzzy: Weight.meta({ description: "Fusion weight of the typo corrections sub-query." }),
+        syn: Weight.meta({ description: "Fusion weight of the synonyms sub-query." }),
+        prf: Weight.meta({ description: "Fusion weight of the pseudo-relevance feedback sub-query." }),
+      })
       .partial()
       .strict()
-      .prefault({}),
-    max_key_terms: z.number().int().min(1).max(12).optional(),
-    long_text_tokens: z.number().int().min(1).max(10_000).optional(),
-    max_fuzzy_terms: z.number().int().min(0).max(12).optional(),
+      .prefault({})
+      .meta({ description: "Weight of each sub-query in the fusion; an unset weight takes the built-in value." }),
+    max_key_terms: z.number().int().min(1).max(12).optional().meta({ description: "Terms kept from a long query text when `keyterms` is on." }),
+    long_text_tokens: z.number().int().min(1).max(10_000).optional().meta({ description: "Token count above which a query text counts as long for `keyterms`." }),
+    max_fuzzy_terms: z.number().int().min(0).max(12).optional().meta({
+      description: "Query words checked for typos per search; each check costs a vocabulary scan.",
+    }),
   })
   .strict();
 export type LexicalConfig = z.infer<typeof LexicalConfig>;

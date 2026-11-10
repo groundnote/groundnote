@@ -482,7 +482,7 @@ supply chain); redaction.md §4.
 
 ## 14. Decisions on the open questions (2026-11-06)
 
-1. **Key name:** `timeout_ms`, as confirmed by the coordinator (the CLI `doctor` reads it);
+1. **Key name:** `timeout_ms`, as confirmed by the maintainers (the CLI `doctor` reads it);
    glossary.md line 130 follows. `candidates` (50) stays a code constant.
 2. **Empty result after c:** `abstained.reason` gains `below-reranker-threshold` (additive).
 3. **`min_coverage` with b/c:** where c ran in a scope, its threshold replaces `min_coverage` there;
