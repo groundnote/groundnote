@@ -18,7 +18,16 @@ All notable changes to this project are documented here. The format follows
   claim; a profile change cancels and deletes a running batch and ends its jobs `failed(profile-replaced)`. **Deploy:** the CLI and the service must run the same version: `extraction status` (`ExtractionStatus`, strict)
   gains required fields, which an older CLI refuses and a newer CLI misses from an older service. A start without the
   batch key while a scope file holds an open batch fails with `extraction-batch-key-missing`. `doctor`
-  gains the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`.
+  gains the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`. The provider's
+  times (RFC 3339 with an offset such as `+00:00`, microseconds) are validated and stored in UTC with `Z`. A batch step
+  that keeps failing is not left at a warning each minute: scope migration 0039 adds `extraction_batch.failures` and
+  `last_error` (class and SQLite code, no message), `doctor` fails `extraction-batch` once a batch has failed 10 steps
+  in a row, `extraction status` lists it under `batches.failing`. Every tick tries the step first; only a step that
+  fails in that tick after 60 in a row cancels and deletes the batch at the provider, books its reservation as spent
+  and queues its jobs again on the live lane (should the local part fail after the DELETE, the next tick ends the row
+  `lost` and its jobs go back to `queued` on the batch lane); a batch whose submit never answered keeps searching
+  instead. Logs of a database error name its `code` (such as
+  `SQLITE_CONSTRAINT_CHECK`).
 
 ### Changed
 

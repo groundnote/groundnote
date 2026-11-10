@@ -96,7 +96,7 @@ describe("anthropicBatchClient.submit", () => {
     for (const p of prompts) await model.complete(p, { maxTokens: 900, schema: outputSchema() });
 
     const { batch, calls } = client(() => new Response(JSON.stringify({ id: ID, type: "message_batch", processing_status: "in_progress", expires_at: "2026-11-10T22:00:00Z" }), { status: 200 }));
-    expect(await batch.submit(prompts.map((prompt, i) => ({ custom_id: `job1_w${String(i + 1)}`, prompt, maxTokens: 900 })))).toEqual({ id: ID, expires_at: "2026-11-10T22:00:00Z" });
+    expect(await batch.submit(prompts.map((prompt, i) => ({ custom_id: `job1_w${String(i + 1)}`, prompt, maxTokens: 900 })))).toEqual({ id: ID, expires_at: "2026-11-10T22:00:00.000Z" });
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.method).toBe("POST");
@@ -131,7 +131,7 @@ const ended = { id: ID, type: "message_batch", processing_status: "ended", creat
 describe("anthropicBatchClient.status, list and cancel", () => {
   it("reads the processing state and reports a batch the provider no longer knows", async () => {
     const { batch, calls } = client((call) => (call.url.endsWith(ID) ? new Response(JSON.stringify(ended), { status: 200 }) : new Response("{}", { status: 404 })));
-    expect(await batch.status(ID)).toEqual({ id: ID, processing_status: "ended", created_at: "2026-11-09T22:00:00Z", request_counts: { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 0 }, expires_at: "2026-11-10T22:00:00Z", ended_at: "2026-11-09T23:00:00Z" });
+    expect(await batch.status(ID)).toEqual({ id: ID, processing_status: "ended", created_at: "2026-11-09T22:00:00.000Z", request_counts: { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 0 }, expires_at: "2026-11-10T22:00:00.000Z", ended_at: "2026-11-09T23:00:00.000Z" });
     await expect(batch.status("msgbatch_gone")).rejects.toMatchObject({ reason: "not-found" });
     expect(calls.map((c) => [c.method, c.url])).toEqual([
       ["GET", `${ANTHROPIC_BATCHES_URL}/${ID}`],
@@ -143,7 +143,7 @@ describe("anthropicBatchClient.status, list and cancel", () => {
   it("lists one page with the cursor of the page before (api/messages/batches/list)", async () => {
     const page = { data: [ended], has_more: true, first_id: ID, last_id: ID };
     const { batch, calls } = client(() => new Response(JSON.stringify(page), { status: 200 }));
-    expect(await batch.list()).toEqual({ batches: [{ id: ID, processing_status: "ended", created_at: "2026-11-09T22:00:00Z", request_counts: { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 0 }, expires_at: "2026-11-10T22:00:00Z", ended_at: "2026-11-09T23:00:00Z" }], has_more: true, last_id: ID });
+    expect(await batch.list()).toEqual({ batches: [{ id: ID, processing_status: "ended", created_at: "2026-11-09T22:00:00.000Z", request_counts: { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 0 }, expires_at: "2026-11-10T22:00:00.000Z", ended_at: "2026-11-09T23:00:00.000Z" }], has_more: true, last_id: ID });
     await batch.list({ after_id: ID, limit: 1000 });
     expect(calls.map((c) => [c.method, c.url])).toEqual([
       ["GET", ANTHROPIC_BATCHES_URL],
@@ -165,7 +165,7 @@ describe("anthropicBatchClient.status, list and cancel", () => {
       if (call.url.endsWith("/results")) return new Response(resultsBody, { status: 200 });
       if (call.method === "DELETE") return new Response(deletedBody, { status: 200 });
       if (call.url.startsWith(`${ANTHROPIC_BATCHES_URL}?`) || call.url === ANTHROPIC_BATCHES_URL && call.method === "GET") return new Response(JSON.stringify({ data: [], has_more: false, last_id: null }), { status: 200 });
-      return new Response(JSON.stringify(call.method === "POST" && call.url === ANTHROPIC_BATCHES_URL ? { id: ID, expires_at: "x" } : ended), { status: 200 });
+      return new Response(JSON.stringify(call.method === "POST" && call.url === ANTHROPIC_BATCHES_URL ? { id: ID, expires_at: "2026-11-10T22:00:00Z" } : ended), { status: 200 });
     });
     const caller = new AbortController();
     await batch.submit([{ custom_id: "a", prompt: { system: "S", user: "U" }, maxTokens: 1 }], caller.signal);
@@ -181,6 +181,30 @@ describe("anthropicBatchClient.status, list and cancel", () => {
     expect(calls.slice(0, 6).every((c) => c.signal?.aborted === true)).toBe(true);
     // Without a caller's signal the call still has its own timeout.
     expect(calls[6]?.signal?.aborted).toBe(false);
+  });
+});
+
+describe("anthropicBatchClient times (RFC 3339 with an offset, normalised to UTC with Z)", () => {
+  const offset = { ...ended, created_at: "2026-11-10T09:58:01.5+00:00", expires_at: "2026-11-11T10:03:00.123456+00:00", ended_at: "2026-11-10T12:03:00.123456+02:00" };
+
+  it("turns the provider's offset times with microseconds into ISO strings with Z for submit, status, list and cancel", async () => {
+    const { batch } = client((call) => {
+      if (call.method === "POST" && call.url === ANTHROPIC_BATCHES_URL) return new Response(JSON.stringify({ id: ID, expires_at: offset.expires_at }), { status: 200 });
+      if (call.method === "GET" && call.url === ANTHROPIC_BATCHES_URL) return new Response(JSON.stringify({ data: [offset], has_more: false, last_id: ID }), { status: 200 });
+      return new Response(JSON.stringify(offset), { status: 200 });
+    });
+    const times = { created_at: "2026-11-10T09:58:01.500Z", expires_at: "2026-11-11T10:03:00.123Z", ended_at: "2026-11-10T10:03:00.123Z" };
+    expect(await batch.submit([{ custom_id: "a", prompt: { system: "S", user: "U" }, maxTokens: 1 }])).toEqual({ id: ID, expires_at: times.expires_at });
+    expect(await batch.status(ID)).toMatchObject(times);
+    expect((await batch.list()).batches[0]).toMatchObject(times);
+    expect(await batch.cancel(ID)).toMatchObject(times);
+  });
+
+  it("refuses a time that is no RFC 3339 date-time as an invalid answer", async () => {
+    for (const bad of ["x", "2026-11-10", "2026-11-10T10:03:00", "2026-13-10T10:03:00Z"]) {
+      const { batch } = client(() => new Response(JSON.stringify({ ...ended, expires_at: bad }), { status: 200 }));
+      await expect(batch.status(ID), bad).rejects.toMatchObject({ reason: "invalid" });
+    }
   });
 });
 

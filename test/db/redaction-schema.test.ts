@@ -89,7 +89,7 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   // D411: the one-row marker that the start still has to rewrite the profile hashes; no text.
   extraction_rehash: [],
   // D415: one Message Batches submission of the scope; ids, states and times, no source or model text.
-  extraction_batch: ["id", "provider_id", "state", "submitted_at", "expires_at", "ended_at"],
+  extraction_batch: ["id", "provider_id", "state", "submitted_at", "expires_at", "ended_at", "last_error"],
   extraction_claim: ["job_id", "source_id", "refs", "participants"],
   extraction_usage: ["job_id", "month", "at"],
   extraction_entry: ["job_id", "kind", "outcome", "ref", "code", "at"],

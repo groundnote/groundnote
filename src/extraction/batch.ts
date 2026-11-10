@@ -55,6 +55,12 @@ export const ORPHAN_WAIT_MS = 25 * 3_600_000;
 export const COLLECT_FAILURES_MAX = 3;
 /** The provider keeps a batch this long; a lost one older than that can no longer hold anything (`doctor`). */
 export const PROVIDER_RETENTION_DAYS = 29;
+/**
+ * Failed steps of one batch in a row, about an hour of the minute tick, after which the next step that fails as well
+ * gives the batch up: the runner cancels and deletes it at the provider, books its reservation as spent and queues its
+ * jobs again on the live lane. A step that holds before that resets the count.
+ */
+export const BATCH_STEP_FAILURES_GIVE_UP = 60;
 
 export interface BatchRow {
   id: string;
@@ -63,6 +69,9 @@ export interface BatchRow {
   requests: number;
   reserved_usd: number;
   submitted_at: string;
+  /** Failed steps in a row (scope migration 0039); a step that holds sets it back to 0. */
+  failures: number;
+  last_error: string | null;
 }
 
 export interface BatchRunnerDeps {
@@ -91,7 +100,9 @@ const OPEN = "('submitting','in_progress','canceling','ended','collected')";
 
 /** Every batch row of the scope that still needs a step; the batch runner and the start (`hasOpenBatches`) read it. */
 export function openBatches(db: Db): BatchRow[] {
-  return db.prepare(`SELECT id, provider_id, state, requests, reserved_usd, submitted_at FROM extraction_batch WHERE state IN ${OPEN} ORDER BY submitted_at, id`).all() as BatchRow[];
+  return db
+    .prepare(`SELECT id, provider_id, state, requests, reserved_usd, submitted_at, failures, last_error FROM extraction_batch WHERE state IN ${OPEN} ORDER BY submitted_at, id`)
+    .all() as BatchRow[];
 }
 
 function setState(db: Db, id: string, state: BatchRow["state"], endedAt: string | null = null): void {
@@ -120,6 +131,24 @@ function failureOf(result: BatchResult | undefined): string {
 
 const callError = (error: unknown): string => (error instanceof BatchCallError ? error.message : errorClass(error));
 
+/** The code of a database error (`SQLITE_CONSTRAINT_CHECK`), which names the cause without the message and its values. */
+function sqliteCode(error: unknown): string | null {
+  if (!(error instanceof Error) || !("code" in error) || typeof error.code !== "string") return null;
+  return /^SQLITE_[A-Z_]{1,60}$/.test(error.code) ? error.code : null;
+}
+
+/** The fields of a failure for the log: its class, and a database error's code beside it. */
+function failureFields(error: unknown): { error: string; code?: string } {
+  const code = sqliteCode(error);
+  return code === null ? { error: callError(error) } : { error: callError(error), code };
+}
+
+/** What `last_error` keeps of a failure: its class and code, at most 100 characters. */
+function lastErrorOf(error: unknown): string {
+  const code = sqliteCode(error);
+  return (code === null ? callError(error) : `${callError(error)}:${code}`).slice(0, 100);
+}
+
 /** Why a running batch must end before its results are delivered, or null. */
 type EndReason = "no-jobs" | "profile-replaced" | "switched-off" | "forgotten";
 
@@ -139,22 +168,103 @@ export class BatchRunner {
         await this.advance(scope, db);
         if (extractionBatchOn(this.deps.settings.memory, scope) && openBatches(db).length === 0) await this.submit(scope, db);
       } catch (error) {
-        this.deps.log.error("extraction-batch-failed", { scope, error: errorClass(error) });
+        this.deps.log.error("extraction-batch-failed", { scope, ...failureFields(error) });
       }
     }
   }
 
+  /**
+   * One step per open row, every tick, also for a row with many failures: a transport outage of an hour must not delete
+   * a healthy batch unread. A step that fails counts in the row (`failures`, `last_error`, in a statement of its own,
+   * so a failed write of the step leaves the count intact), a step that holds sets the count back. A row with a provider
+   * id is given up only right after its step failed in the same tick with the count past `BATCH_STEP_FAILURES_GIVE_UP`;
+   * a give-up that did not finish is not repeated blindly, the next tick tries the step again. A row without a provider
+   * id is never given up on a count: the batch the provider may have made is known only by the search, so the row keeps
+   * searching every tick and only `findSubmitted` ends it, after a search that completed (`doctor` still turns red on
+   * its count); a 404 of that search is a failed step too. A failure of the bookkeeping itself counts in the row, so it
+   * never stops the other rows or the tick's submission.
+   */
   private async advance(scope: string, db: Db): Promise<void> {
     for (const row of openBatches(db)) {
       try {
-        if (row.provider_id === null) await this.findSubmitted(scope, db, row);
-        else if (row.state === "collected") await this.remove(scope, db, row, row.provider_id);
-        else await this.poll(scope, db, row, row.provider_id);
+        await this.advanceRow(scope, db, row);
       } catch (error) {
-        if (error instanceof BatchCallError && error.reason === "not-found") this.lost(scope, db, row, "not-found");
-        else this.deps.log.warn("extraction-batch-call-failed", { scope, batch: row.id, error: callError(error) });
+        this.stepFailed(scope, db, row, error);
       }
     }
+  }
+
+  private async advanceRow(scope: string, db: Db, row: BatchRow): Promise<void> {
+    try {
+      if (row.provider_id === null) await this.findSubmitted(scope, db, row);
+      else if (row.state === "collected") await this.remove(db, row, row.provider_id);
+      else await this.poll(scope, db, row, row.provider_id);
+    } catch (error) {
+      if (row.provider_id !== null && error instanceof BatchCallError && error.reason === "not-found") {
+        this.lost(scope, db, row, "not-found");
+        return;
+      }
+      const failures = this.stepFailed(scope, db, row, error);
+      if (row.provider_id !== null && failures > BATCH_STEP_FAILURES_GIVE_UP) {
+        await this.giveUp(scope, db, { ...row, failures, last_error: lastErrorOf(error) }, row.provider_id);
+      }
+      return;
+    }
+    if (row.failures > 0) db.prepare("UPDATE extraction_batch SET failures = 0, last_error = NULL WHERE id = ?").run(row.id);
+  }
+
+  /** Counts a failed step in the row and answers the new count. */
+  private stepFailed(scope: string, db: Db, row: BatchRow, error: unknown): number {
+    const failures = row.failures + 1;
+    try {
+      db.prepare("UPDATE extraction_batch SET failures = ?, last_error = ? WHERE id = ?").run(failures, lastErrorOf(error), row.id);
+    } catch (counting) {
+      this.deps.log.error("extraction-batch-count-failed", { scope, batch: row.id, ...failureFields(counting) });
+    }
+    this.deps.log.warn("extraction-batch-call-failed", { scope, batch: row.id, failures, ...failureFields(error) });
+    return failures;
+  }
+
+  /**
+   * A row with a provider id whose step failed once more after `BATCH_STEP_FAILURES_GIVE_UP` failures in a row. The
+   * provider first, so no local write that may fail itself stands before the DELETE: a cancel (refused for a batch that
+   * has ended, logged and passed over), then the DELETE (a batch the provider no longer knows counts as deleted). A
+   * refused DELETE ends the give-up; the next tick tries the step again. Then locally as for a batch that ends without
+   * its results read: its whole reservation is booked as spent, and since its results are gone its jobs go back to
+   * `queued` on the live lane without an attempt counted (a replaced profile's end `failed(profile-replaced)`), so no
+   * source drops out of the extraction. Every failure is logged here and never thrown, so it is not counted twice; a
+   * local failure after the DELETE leaves the row to the next tick, whose step meets the 404 and ends it `lost`.
+   */
+  private async giveUp(scope: string, db: Db, row: BatchRow, providerId: string): Promise<void> {
+    try {
+      await this.deps.client.cancel(providerId);
+    } catch (error) {
+      this.deps.log.warn("extraction-batch-cancel-refused", { scope, batch: row.id, reason: "given-up", ...failureFields(error) });
+    }
+    try {
+      await this.deps.client.remove(providerId);
+    } catch (error) {
+      this.deps.log.warn("extraction-batch-delete-failed", { scope, batch: row.id, ...failureFields(error) });
+      return;
+    }
+    let jobs: JobRow[];
+    try {
+      const now = this.deps.now();
+      jobs = jobsOfBatch(db, row.id);
+      const hash = currentProfileHash(this.deps.settings);
+      db.transaction(() => {
+        this.bookReserved(db, row, jobs);
+        for (const job of jobs) {
+          if (job.profile_hash !== hash) replaceBatched(db, job.id, row.id, now);
+          else releaseBatched(db, job.id, row.id, now, "live");
+        }
+        setState(db, row.id, "deleted", now.toISOString());
+      })();
+    } catch (error) {
+      this.deps.log.error("extraction-batch-give-up-failed", { scope, batch: row.id, ...failureFields(error) });
+      return;
+    }
+    this.deps.log.warn("extraction-batch-given-up", { scope, batch: row.id, failures: row.failures, jobs: jobs.length, error: row.last_error });
   }
 
   /**
@@ -167,7 +277,9 @@ export class BatchRunner {
     if (age < SUBMIT_GRACE_MS) return;
     const found = await this.searchOrphan(row);
     if (typeof found === "object") {
-      db.prepare("UPDATE extraction_batch SET provider_id = ?, state = 'in_progress' WHERE id = ? AND state = 'submitting'").run(found.id, row.id);
+      db
+        .prepare("UPDATE extraction_batch SET provider_id = ?, state = 'in_progress', failures = 0, last_error = NULL WHERE id = ? AND state = 'submitting'")
+        .run(found.id, row.id);
       this.deps.log.info("extraction-batch-adopted", { scope, batch: row.id });
       return;
     }
@@ -239,7 +351,7 @@ export class BatchRunner {
     if (status.processing_status !== "ended") return;
     setState(db, row.id, "ended", status.ended_at ?? this.deps.now().toISOString());
     // A batch without jobs is one whose jobs ended elsewhere and whose reservation is booked: only the DELETE is left.
-    if (jobs.length === 0) await this.remove(scope, db, row, providerId);
+    if (jobs.length === 0) await this.remove(db, row, providerId);
     else await this.collect(scope, db, row, providerId, jobs, reason === "profile-replaced");
   }
 
@@ -309,7 +421,7 @@ export class BatchRunner {
         else this.failJobs(scope, db, row.id, jobs, "batch-unreadable");
         setState(db, row.id, "collected");
       })();
-      await this.remove(scope, db, row, providerId);
+      await this.remove(db, row, providerId);
       return;
     }
     this.collectFailures.delete(row.id);
@@ -406,15 +518,18 @@ export class BatchRunner {
     }
   }
 
-  /** The DELETE, repeated by every tick while the row stands `collected`; until it holds no new batch of the scope is submitted. */
-  private async remove(scope: string, db: Db, row: BatchRow, providerId: string): Promise<void> {
+  /**
+   * The DELETE, repeated by every tick while the row stands `collected`; until it holds no new batch of the scope is
+   * submitted. A failure throws after the row is `collected`, so it counts as a failed step of the row.
+   */
+  private async remove(db: Db, row: BatchRow, providerId: string): Promise<void> {
     try {
       await this.deps.client.remove(providerId);
-      setState(db, row.id, "deleted", this.deps.now().toISOString());
     } catch (error) {
       if (row.state !== "collected") setState(db, row.id, "collected", this.deps.now().toISOString());
-      this.deps.log.warn("extraction-batch-delete-failed", { scope, batch: row.id, error: callError(error) });
+      throw error;
     }
+    setState(db, row.id, "deleted", this.deps.now().toISOString());
   }
 
   private async submit(scope: string, db: Db): Promise<void> {
@@ -460,7 +575,8 @@ export class BatchRunner {
       .prepare("UPDATE extraction_batch SET provider_id = ?, state = 'in_progress', expires_at = ? WHERE id = ? AND state = 'submitting'")
       .run(created.id, created.expires_at, id).changes;
     if (changed === 0) {
-      // The row was given up meanwhile (its reservation booked, its jobs back): the batch is taken over without jobs,
+      // The row is no longer `submitting`: a search of `findSubmitted` ended it `lost` while the POST ran (its reservation
+      // booked, its jobs back). The batch is taken over without jobs,
       // which cancels and deletes it unread.
       db.prepare("UPDATE extraction_batch SET provider_id = ?, state = 'canceling', expires_at = ? WHERE id = ?").run(created.id, created.expires_at, id);
       this.deps.log.warn("extraction-batch-late", { scope, batch: id });
@@ -496,6 +612,8 @@ export interface BatchHealth {
   undeleted: number;
   /** Lost within the provider's 29 days, while it may still hold them. */
   lost: number;
+  /** Open batches whose last steps failed: the count in a row and the last failure's class or code (`doctor` fails from 10). */
+  failing: { id: string; failures: number; last_error: string | null }[];
 }
 
 export function batchHealth(db: Db, now: Date): BatchHealth {
@@ -507,14 +625,18 @@ export function batchHealth(db: Db, now: Date): BatchHealth {
          coalesce(sum(state = 'collected'), 0) AS undeleted, coalesce(sum(state = 'lost' AND submitted_at >= ?), 0) AS lost FROM extraction_batch`,
     )
     .get(since) as { open: number; oldest: string | null; undeleted: number; lost: number };
-  return { open: row.open, oldest_submitted_at: row.oldest, undeleted: row.undeleted, lost: row.lost };
+  const failing = db
+    .prepare(`SELECT id, failures, last_error FROM extraction_batch WHERE state IN ${OPEN} AND failures > 0 ORDER BY failures DESC, id`)
+    .all() as BatchHealth["failing"];
+  return { open: row.open, oldest_submitted_at: row.oldest, undeleted: row.undeleted, lost: row.lost, failing };
 }
 
 /**
  * Whether a scope file holds a batch that still needs the provider; the start then requires the batch key (D415). A file
- * the start reads before its migration 0037 has no such table and so no batch.
+ * the start reads before its migration 0037 has no such table and so no batch; it reads only the columns of 0037, since
+ * the file may not have its later migrations yet.
  */
 export function hasOpenBatches(db: Db): boolean {
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'extraction_batch'").get() === undefined) return false;
-  return openBatches(db).length > 0;
+  return db.prepare(`SELECT 1 FROM extraction_batch WHERE state IN ${OPEN} LIMIT 1`).get() !== undefined;
 }
