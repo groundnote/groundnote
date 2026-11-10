@@ -38,6 +38,9 @@ import { modelSpec } from "./search/semantic/models.js";
 import { SemanticStage } from "./search/semantic/stage-b.js";
 import { loadTransformersEmbedder } from "./search/semantic/transformers-embedder.js";
 import type { VectorIndexOps } from "./ops/app.js";
+import type { SealedOps } from "./ops/sealed-app.js";
+import { resolveSshKeygen } from "./sealed/ssh-signature.js";
+import { StartupError } from "./config/errors.js";
 import { verifyBackups } from "./backup/verify.js";
 import { extractionSettingsOf, memoryRuntime, type MemoryRuntime } from "./memory/runtime.js";
 import { rehashOnOpen } from "./extraction/ops.js";
@@ -261,6 +264,7 @@ export async function startService(raw: RawEnv): Promise<Running> {
       vectorIndex: semantic.vectorIndex,
       keyDir,
       feeders,
+      sealed: sealedOps(config),
       memory: memoryOps({
         config,
         ops: ops.db,
@@ -334,6 +338,20 @@ export async function startService(raw: RawEnv): Promise<Running> {
 }
 
 /** The age cipher of the token vault (docs/m365.md): encrypts to the current instance key, decrypts with its identities. */
+/**
+ * The `sealed` block as the ops routes run it, null without it (architecture.md §16.3). `ssh-keygen` is checked once here:
+ * without it no epoch can be checked, so the start fails instead of every submission.
+ */
+function sealedOps(config: Config): SealedOps | null {
+  const sealed = config.sealed;
+  if (sealed === undefined) return null;
+  try {
+    return { config: sealed, instance: config.instance, keygen: resolveSshKeygen(sealed.ssh_keygen) };
+  } catch (error) {
+    throw new StartupError("sealed-ssh-keygen-missing", `sealed.ssh_keygen: no executable file at ${sealed.ssh_keygen}`, { cause: error });
+  }
+}
+
 function instanceCipher(ops: OpsStore, keyDir: KeyDirectory): VaultCipher {
   return {
     async encrypt(plain) {

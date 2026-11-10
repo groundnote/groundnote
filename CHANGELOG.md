@@ -8,10 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Signed recipient chains of sealed entries (architecture.md §16.5, D421): the config admits a `sealed` block with tiers
+  per scope, kinds and the path of `ssh-keygen`; `groundnote sealed chain draft|submit|show|export` drafts an epoch, stores
+  it only after its signature and number were checked, shows old and new signers with role and fingerprint and exports
+  the chain as signed. Scope migration 0041 adds `sealed_pin_confirm`. Without the block every `sealed` command answers
+  `sealed-off`; keep it absent in production.
 - The schema of sealed entries (architecture.md §16.4, D419): scope migration 0040 adds `sealed_recipient_set`,
   `sealed_entry`, `sealed_version`, `sealed_version_subject`, `sealed_blob` and `sealed_blob_check`, ops migration 0040
-  `key_holder`, all append-only (`key_holder` revoked once). Nothing writes them yet, and a `sealed` block in the config is
-  still refused. An entity tombstone marks the entity's name in `sealed_version_subject.subject_label`.
+  `key_holder`, all append-only (`key_holder` revoked once). Nothing writes them yet. An entity tombstone marks the entity's name in `sealed_version_subject.subject_label`.
 
 - Backfill and re-extraction over the Message Batches API at half the price (D415), switched per scope with
   `memory.scopes.<scope>.extraction_batch` (default off; needs `memory.extraction.api_key_env` and `provider: anthropic`,

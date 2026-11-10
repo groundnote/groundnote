@@ -27,6 +27,7 @@ import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
 import { LoginStarted, LoginState, NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
 import { spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
 import type { VectorIndexer } from "../search/semantic/indexer.js";
+import { registerSealed, type SealedOps } from "./sealed-app.js";
 
 /** Stage b's index for the ops routes; null when `search.semantic` is off. */
 export interface VectorIndexOps {
@@ -96,6 +97,8 @@ export interface OpsDeps {
   keyDir: KeyDirectory;
   feeders: FeederOps;
   memory: MemoryOps;
+  /** The `sealed` block (architecture.md §16.3); null when it is absent. */
+  sealed: SealedOps | null;
 }
 
 
@@ -632,6 +635,7 @@ export function createOpsApp(deps: OpsDeps): Hono {
   registerVectorIndex(app, deps);
   registerKeys(app, deps);
   registerFeeders(app, deps);
+  registerSealed(app, deps);
 
   app.notFound(() => fail(404, "not-found"));
   app.onError((error) => {

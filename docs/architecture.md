@@ -1681,7 +1681,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D420.
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D420, D421.
 
 ### 16.1 Invariants of the sealed store
 
@@ -1716,7 +1716,10 @@ encryption to `age1tag1…` uses typage's `TagRecipient`, no plugin, no native c
 
 Off by default (operator decision 2026-11-10): without the block no scope has a tier, nothing is sealed and
 sources are stored as today; a scope not under `sealed.scopes` has detection `off`. Section 3 gains the key
-with PR 2; until then it refuses the start. **In production the block stays absent until PR 8 has merged:**
+with PR 2b (D421): `scopes.*.tier`, `scopes.*.detection` (only `off` until PR 9), `kinds.*.form`, `kinds.*.min_tier` and
+`ssh_keygen` (absolute path, default the image path `/usr/bin/ssh-keygen`, checked once at start,
+`sealed-ssh-keygen-missing`); every other key below is refused until its PR. A key of `sealed.scopes` must name a
+configured scope. **In production the block stays absent until PR 8 has merged:**
 before it no sealed entry, version or blob can be shredded or deleted, so an erasure request could not be
 met (16.4). Caps, sink endpoints, the pre-release check and the notifier
 live on the holder, never here. "proposal" marks an example value of proposal §5.1 whose PR fixes it.
@@ -1765,6 +1768,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | Table | Columns | Writer | PR |
 |---|---|---|---|
 | `sealed_recipient_set` | `tier`, `epoch`, `statement` (`RecipientSet`), `signature`, `signer_fingerprint`, `received_at` | service stores what a signer signed; the copy pinned on the holders is authoritative | schema |
+| `sealed_pin_confirm` | `tier`, `epoch`, `holder_id`, `set_sha256`, `statement` (`SealedPinConfirm`), `signature`, `received_at` (scope migration 0041; `at` between the epoch's `created_at` and five minutes past `received_at`, none for strict epoch 1) | service, storing what the interactive holder signed (PR 2c) | 2b (D421) |
 | `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 4 (D420) |
 | `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 4 (D420) |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
@@ -1930,6 +1934,16 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   other holder and the CLI pin only with that confirmation. The first-use window, the holder window and the
   CLI show for every epoch the old and new recipients with fingerprints and the old and new signers with
   their role (`signerView`; at strict epoch 1 the new ones only).
+- **Host store** (PR 2b, D421): `src/sealed/chain-store.ts` is the only writer of `sealed_recipient_set`. It checks
+  every epoch with `verifyNextEpoch` against the epochs stored before it and stores none that `pinDecision` refuses
+  for every holder (an online signer changing signers or removing an interactive holder), since epochs count without a
+  gap and such an epoch would block its chain; a standard epoch for a scope of tier `strict` is refused
+  (`sealed-chain-not-for-tier`). `groundnote sealed chain draft|submit|show|export` (ops socket, cli.md) drafts the
+  next epoch as canonical text (fingerprints computed by the host, `kind_floors` from `min_tier`, a strict epoch's
+  signers taken over unless given), stores it after the check, shows every epoch with old and new signers (role,
+  `SshFingerprint`) and recipients (holder, kind, fingerprint), and exports the chain as signed
+  (`groundnote-sealed-chain/1`: per epoch `tier`, `epoch`, `statement`, `signature`). Without the block every route
+  answers `409 sealed-off`, a scope outside `sealed.scopes` `409 sealed-scope-off`.
 - **Scope binding.** A holder may sit in the chains of several scopes; it pins the chains per scope and
   verifies every statement only for its `instance` and against the strict chain of exactly its `scope`.
 - A blob goes to the chain `max(scope tier, kind min_tier)` and records `tier` and `epoch`; holders refuse

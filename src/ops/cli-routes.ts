@@ -53,6 +53,9 @@ export const CLI_ROUTES = {
   evalStatus: { method: "GET", path: "/ops/eval/status", channel: "ops" },
   evalCheck: { method: "POST", path: "/ops/eval/check", channel: "ops" },
   notionVerification: { method: "GET", path: "/ops/notion/verification", channel: "ops" },
+  sealedChain: { method: "GET", path: "/ops/sealed/:scope/chain", channel: "ops" },
+  sealedChainDraft: { method: "POST", path: "/ops/sealed/:scope/chain/draft", channel: "ops" },
+  sealedChainSubmit: { method: "POST", path: "/ops/sealed/:scope/chain", channel: "ops" },
 } as const satisfies Record<string, CliRoute>;
 
 export type RouteName = keyof typeof CLI_ROUTES;
