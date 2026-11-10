@@ -483,7 +483,7 @@ function checkInstance(io: CommandIo, root: string, remote: string | undefined, 
   const known = remote === undefined ? undefined : rememberedInstance(root, remote);
   if (known !== undefined && known !== instance) {
     io.stderr(`  ${String(remote)} was first pinned for instance ${known}\n`);
-    io.stderr(`  if that binding is wrong: check which instance ${String(remote)} serves, then remove its entry from ${join(root, "remotes.json")} by hand\n`);
+    io.stderr(`  if that binding is wrong: check the instance of ${String(remote)} from outside the host (your own records or the groundnote.json you deployed), never by asking the host, then remove its entry from ${join(root, "remotes.json")} by hand\n`);
     throw new Alarm("sealed-remote-instance-mismatch");
   }
 }

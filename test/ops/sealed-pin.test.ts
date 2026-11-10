@@ -322,7 +322,7 @@ describe("sealed chain pin", () => {
     const moved = harness(dir, typed());
     expect(await chainPinCommands(ssh).pin(remote("inst-b"), moved.io)).toBe(EXIT.verifyFailed);
     expect(moved.err()).toContain("ALARM sealed-remote-instance-mismatch");
-    expect(moved.err()).toContain(`then remove its entry from ${join(dir, "pins", "remotes.json")} by hand`);
+    expect(moved.err()).toContain(`from outside the host (your own records or the groundnote.json you deployed), never by asking the host, then remove its entry from ${join(dir, "pins", "remotes.json")} by hand`);
     expect(moved.prompts).toEqual([]);
   });
 
