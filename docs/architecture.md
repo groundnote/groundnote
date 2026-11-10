@@ -1791,7 +1791,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_candidate_offsets` | `candidate_id` (at most one row), `start`, `end` (character offsets, retroactive candidates only) | the retroactive pass; removed only by the scrub's tombstone | 11 |
 | `sealed_candidate_verdict` | `candidate_id`, `verdict`, `at` | verifier V | 10 |
 | `sealed_candidate_state` | `candidate_id`, `seq`, `state` (`recheck`, `held`, `final`, `dismissed`, `masked`, `scrub-pending`, `scrubbed`), `outcome`, `entry_id`, `since`, `by` | policy, or a person on the approval channel; the last row holds | 9–12 |
-| `key_holder` (ops) | `id` (`HolderId`), `kind` (`always-on`, `interactive`, `recovery`), `recipient`, `auth_key` (authenticates the channel only; no statement is checked with it), `enrolled_at`, `revoked_at` (set once by a guard trigger; ops is outside S5); `recovery` refused by ops 0041 (never registered, D425) | service via the ops socket, only `src/ops/keyholder-app.ts` after a proof of possession (16.9) | schema; 2c-2 |
+| `key_holder` (ops) | `id` (`HolderId`), `kind` (`always-on`, `interactive`, `recovery`), `recipient`, `auth_key` (authenticates the channel only; no statement is checked with it), `enrolled_at`, `revoked_at` (set once by a guard trigger; ops is outside S5); `recovery` refused by ops 0041 (never registered, D425); `recipient` and `auth_key` unique over every row by ops 0042 | service via the ops socket, only `src/ops/keyholder-app.ts` after a proof of possession (16.9) | schema; 2c-2 |
 | `sealed_enroll_challenge` (ops) | `id`, `holder_id`, `kind`, `recipient`, `auth_key`, `statement` (the challenge as signed), `nonce_sha256`, `issued_at`, `expires_at`, `consumed_at` (set once by a guard trigger; rows a day past `expires_at` pruned at the next start) | `src/ops/keyholder-app.ts` (16.9, D425) | 2c-2 |
 | `sealed_revocation` (ops) | `scope`, `sid`, `at`, `statement`, `signature` (`SealedRevoke` `delete`): the deny list holders mirror | service via the ops socket | 8 |
 | `sealed_export_log` (ops) | ad hoc ciphertext exports with destroy-by date | service via the ops socket | 8 |
@@ -2412,7 +2412,10 @@ takes the challenge first, so it is used once, also by a failed attempt (`sealed
 `sealed-enroll-used`, `sealed-enroll-expired`), then checks the signature over the stored bytes with
 `verifySshSignature` against the `auth_key` under namespace `groundnote-sealed-enroll` (`ssh-keygen -Y sign -n
 groundnote-sealed-enroll`; codes of 16.5), compares the nonce's SHA-256 with `timingSafeEqual`
-(`sealed-enroll-nonce`) and inserts the holder (`sealed-holder-exists`, also at start). The enroll namespace is no
+(`sealed-enroll-nonce`) and inserts the holder (`sealed-holder-exists`, also at start). One holder per key (S2 of the
+same review): ops 0042 makes `recipient` and `auth_key` of `key_holder` unique over every row, revoked ones included,
+and refuses a challenge for a key a holder has (`sealed-enroll-key-taken`); the app names the conflict before the
+database does, at start and at finish (`sealed-holder-recipient-taken`, `sealed-holder-auth-key-taken`). The enroll namespace is no
 statement of `SEALED_STATEMENTS`: the `auth_key` authenticates the channel only. A recovery holder is offline and never
 registered (`sealed-holder-recovery`; ops 0041 refuses the kind by trigger, `key-holder-recovery`); an interactive
 holder needs an `age1tag1…` recipient (`sealed-holder-recipient-kind`). `POST /ops/keyholders/:id/disable`

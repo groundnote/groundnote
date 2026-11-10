@@ -82,8 +82,12 @@ function sha256(text: string): Buffer {
   return createHash("sha256").update(text, "utf8").digest();
 }
 
-function holderExists(db: Db, id: string): boolean {
-  return db.prepare("SELECT 1 FROM key_holder WHERE id = ?").get(id) !== undefined;
+/** Ops 0042 holds one holder per id, recipient and `auth_key`, revoked rows included; this names which one is taken first. */
+function holderConflict(db: Db, id: string, recipient: string, authKey: string): string | null {
+  if (db.prepare("SELECT 1 FROM key_holder WHERE id = ?").get(id) !== undefined) return "sealed-holder-exists";
+  if (db.prepare("SELECT 1 FROM key_holder WHERE recipient = ?").get(recipient) !== undefined) return "sealed-holder-recipient-taken";
+  if (db.prepare("SELECT 1 FROM key_holder WHERE auth_key = ?").get(authKey) !== undefined) return "sealed-holder-auth-key-taken";
+  return null;
 }
 
 function holderOut(row: HolderRow): KeyholderOut {
@@ -117,7 +121,8 @@ async function start(deps: KeyholderRouteDeps, sealed: SealedOps, input: unknown
   if (kind === "recovery") return fail(409, "sealed-holder-recovery");
   if (kind === "interactive" && !recipient.startsWith("age1tag1")) return fail(409, "sealed-holder-recipient-kind");
   const db = deps.ops.db;
-  if (holderExists(db, holder)) return fail(409, "sealed-holder-exists");
+  const conflict = holderConflict(db, holder, recipient, authKey);
+  if (conflict !== null) return fail(409, conflict);
   const now = deps.now();
   const id = randomBytes(16).toString("hex");
   const nonce = randomBytes(32).toString("hex");
@@ -127,12 +132,17 @@ async function start(deps: KeyholderRouteDeps, sealed: SealedOps, input: unknown
   // The hash is signed, so the holder's `keyholder enroll answer` can refuse a swapped blob before its plaintext leaves.
   const statement = canonicalJson({ v: 1, instance: sealed.instance, challenge: id, holder, kind, recipient, auth_key: authKey, nonce_sha256: nonceSha256, issued_at: issuedAt, expires_at: expiresAt });
   const blob = await encryptToRecipients(Buffer.from(nonce, "utf8"), [recipient]);
-  db.transaction(() => {
+  // A finish may have taken the key while the blob was encrypted; read again where the insert happens.
+  const raced = db.transaction((): string | null => {
+    const taken = holderConflict(db, holder, recipient, authKey);
+    if (taken !== null) return taken;
     db.prepare("DELETE FROM sealed_enroll_challenge WHERE julianday(expires_at) < julianday(?)").run(new Date(now.getTime() - PRUNE_AFTER_MS).toISOString());
     db.prepare(
       "INSERT INTO sealed_enroll_challenge (id, holder_id, kind, recipient, auth_key, statement, nonce_sha256, issued_at, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
     ).run(id, holder, kind, recipient, authKey, statement, nonceSha256, issuedAt, expiresAt);
-  })();
+    return null;
+  }).immediate();
+  if (raced !== null) return fail(409, raced);
   deps.log.info("sealed-enroll-started", { holder, kind });
   return Response.json({ challenge: id, holder, statement, namespace: SEALED_ENROLL_NAMESPACE, blob: blob.toString("base64"), expires_at: expiresAt }, { status: 201 });
 }
@@ -155,12 +165,13 @@ async function finish(deps: KeyholderRouteDeps, sealed: SealedOps, input: unknow
     return fail(409, "sealed-enroll-nonce");
   }
   const enrolledAt = now.toISOString();
-  const stored = db.transaction((): boolean => {
-    if (holderExists(db, row.holder_id)) return false;
+  const conflict = db.transaction((): string | null => {
+    const taken = holderConflict(db, row.holder_id, row.recipient, row.auth_key);
+    if (taken !== null) return taken;
     db.prepare("INSERT INTO key_holder (id, kind, recipient, auth_key, enrolled_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)").run(row.holder_id, row.kind, row.recipient, row.auth_key, enrolledAt);
-    return true;
+    return null;
   }).immediate();
-  if (!stored) return fail(409, "sealed-holder-exists");
+  if (conflict !== null) return fail(409, conflict);
   deps.log.info("sealed-holder-enrolled", { holder: row.holder_id, kind: row.kind });
   const holder = holderOut({ id: row.holder_id, kind: row.kind, recipient: row.recipient, auth_key: row.auth_key, enrolled_at: enrolledAt, revoked_at: null });
   return Response.json(holder, { status: 201 });

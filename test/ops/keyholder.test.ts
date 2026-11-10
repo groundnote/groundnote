@@ -187,13 +187,13 @@ describe("enroll refuses", () => {
     expect(await finish(f, late)).toEqual({ status: 409, body: { error: "sealed-enroll-expired" } });
     expect(await finish(f, late)).toEqual({ status: 409, body: { error: "sealed-enroll-used" } });
 
-    const once = await start(f, "h-reused01");
-    expect((await finish(f, once)).status).toBe(201);
-    expect(await finish(f, once)).toEqual({ status: 409, body: { error: "sealed-enroll-used" } });
-
     const failed = await start(f, "h-reused02");
     expect((await finish(f, failed, { nonce: "0".repeat(64) })).body).toEqual({ error: "sealed-enroll-nonce" });
     expect(await finish(f, failed)).toEqual({ status: 409, body: { error: "sealed-enroll-used" } });
+
+    const once = await start(f, "h-reused01");
+    expect((await finish(f, once)).status).toBe(201);
+    expect(await finish(f, once)).toEqual({ status: 409, body: { error: "sealed-enroll-used" } });
     const unknown = await f.post("/ops/keyholders/enroll/finish", { challenge: "0".repeat(32), signature: "x", nonce: "0".repeat(64) });
     expect(unknown.status).toBe(404);
   });
@@ -220,6 +220,34 @@ describe("enroll refuses", () => {
     expect((await start(f, "h-inter001", { kind: "interactive", recipient: tagRecipient() })).namespace).toBe(NS);
     const insert = (): unknown => f.stores.ops.db.prepare("INSERT INTO key_holder (id, kind, recipient, auth_key, enrolled_at, revoked_at) VALUES ('h-recover1', 'recovery', ?, ?, ?, NULL)").run(identity.recipient, auth.publicKey, FIXTURE_NOW.toISOString());
     expect(insert).toThrow("key-holder-recovery");
+  });
+});
+
+describe("one holder per key (security review 2c-2, S2)", () => {
+  it("refuses a taken recipient or auth key, also of a revoked holder, at start, at finish and in the tables", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    const fresh = await generateKey();
+    const second = sshKey("ed25519");
+    const pendingA = await start(f, "h-pending1");
+    const pendingB = await start(f, "h-pending2");
+    expect((await finish(f, await start(f, "h-uniq0001"))).status).toBe(201);
+    expect(await f.post("/ops/keyholders/h-uniq0001/disable").then((r) => r.status)).toBe(200);
+
+    const refused = async (overrides: Record<string, unknown>): Promise<unknown> =>
+      (await f.post("/ops/keyholders/enroll", { holder: "h-uniq0002", kind: "always-on", recipient: identity.recipient, auth_key: auth.publicKey, ...overrides })).json();
+    expect(await refused({ auth_key: second.publicKey })).toEqual({ error: "sealed-holder-recipient-taken" });
+    expect(await refused({ recipient: fresh.recipient })).toEqual({ error: "sealed-holder-auth-key-taken" });
+    expect(await finish(f, pendingA)).toEqual({ status: 409, body: { error: "sealed-holder-recipient-taken" } });
+
+    const db = f.stores.ops.db;
+    const at = FIXTURE_NOW.toISOString();
+    const insertHolder = (recipient: string, authKey: string): unknown =>
+      db.prepare("INSERT INTO key_holder (id, kind, recipient, auth_key, enrolled_at, revoked_at) VALUES ('h-direct01', 'always-on', ?, ?, ?, NULL)").run(recipient, authKey, at);
+    expect(() => insertHolder(identity.recipient, second.publicKey)).toThrow(/UNIQUE/);
+    expect(() => insertHolder(fresh.recipient, auth.publicKey)).toThrow(/UNIQUE/);
+    const row = db.prepare("SELECT * FROM sealed_enroll_challenge WHERE id = ?").get(pendingB.challenge) as Record<string, unknown>;
+    expect(() => db.prepare("INSERT INTO sealed_enroll_challenge (id, holder_id, kind, recipient, auth_key, statement, nonce_sha256, issued_at, expires_at, consumed_at) VALUES (?, 'h-direct02', 'always-on', ?, ?, 'x', ?, ?, ?, NULL)")
+      .run("f".repeat(32), fresh.recipient, row.auth_key, row.nonce_sha256, row.issued_at, row.expires_at)).toThrow("sealed-enroll-key-taken");
   });
 });
 
