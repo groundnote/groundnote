@@ -230,7 +230,7 @@ an offline machine, without Groundnote. That is the main reason for age.
 
 | Holder | Key | Recipient type | Why |
 |---|---|---|---|
-| Always-on holder | preferred: a Secure Enclave P-256 key **without** user presence (non-exportable; `age-plugin-se keygen --access-control=none --recipient-type=tag`, spike S3); fallback: X25519 identity file `0600` under full-disk encryption | `age1tag1…` or `age1…` | must work unattended; a copied file is the weakness of the fallback |
+| Always-on holder | a Secure Enclave P-256 key **without** user presence and with protection class "after first unlock" (non-exportable), made by a small key generator of our own and used through the stock `age-plugin-se` (spike S3, below); fallback: X25519 identity file `0600` under full-disk encryption | `age1tag1…` or `age1…` | must work unattended; a copied file is the weakness of the fallback |
 | Interactive holder | a dedicated Secure Enclave P-256 **key-agreement** key with access control "biometry, current set", preferably made and used by the existing `age-plugin-se` (`--access-control=current-biometry --recipient-type=tag`, spike S2b); an own companion only if S2b fails | `age1tag1…` (stanza `p256tag`) | the Secure Enclave knows only NIST P-256; X25519 cannot live there |
 | Recovery | X25519 identity generated offline, printed | `age1…` | printable (`AGE-SECRET-KEY-1…`), readable by every age implementation |
 
@@ -241,6 +241,18 @@ encapsulated key and a hash of the recipient (`node_modules/.pnpm/age-encryption
 `Encrypter.addRecipient` names the type, `dist/index.d.ts:112-116`). Encryption therefore needs no plugin
 and no native code on the host, and anyone holding the public recipient can check which `p256tag` stanza
 belongs to it (used in 4.6).
+
+**Verified on 2026-11-10 (spike S2b interop, S3; `spikes/sealed-crypto/RESULTS.md`):** typage encrypts to an
+`age-plugin-se` `tag` recipient and `age -d` with the plugin decrypts, also with a second X25519 recipient in
+the file. `age-plugin-se` 0.2.1 creates every key with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, so on
+the Mac mini with its screen locked `keygen --access-control=none` fails with `errSecInteractionNotAllowed`
+(-25308), over SSH and in the login session alike. The same key made with
+`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and no user presence works on the locked Mini, and the
+stock plugin decrypts with it once the identity is written in the plugin's encoding (Bech32
+`AGE-PLUGIN-SE-1…` over the key's `dataRepresentation`); a copy of that identity file on another Mac matches
+nothing. The always-on holder therefore needs **no own decryption code**, only a key generator of about 60
+lines (or an upstream option in the plugin). Open: the reboot test (the key needs the user's first unlock
+after boot) and the Touch ID half of S2b and S5.
 
 **Not verified, spike S1:** that the decapsulation of such a stanza can run with the shared secret from a
 CryptoKit `SecureEnclave.P256.KeyAgreement.PrivateKey` (Apple documents this key type; the HPKE key
@@ -263,7 +275,7 @@ tag type; input to O9). If typage's `TagRecipient` and this plugin agree on the 
 the separate interop question S4), the interactive holder needs **no own Secure Enclave code**: holder
 logic (operation check, journal, caps, sinks) stays in the Groundnote holder process, which hands the
 blob to `age -d -i <identity>` with the plugin, and the system shows the Touch ID prompt. The same plugin
-with `--access-control=none` is the candidate key form for the always-on holder (S3). What the plugin does
+decrypts for the always-on holder, with a key made "after first unlock" by our own generator (S3, above). What the plugin does
 not give: a Touch ID prompt that shows the operation (its prompt is the plugin's own text), and possibly
 one prompt per file instead of one per batch (S5). The binding of what a person approves to the operation
 then rests on the **signer** step (Secretive signs the operation rendered from the signed bytes, 4.3, S8),
