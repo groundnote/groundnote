@@ -70,11 +70,26 @@ function isCompressedP256(point: Buffer): boolean {
 const X25519_P = 2n ** 255n - 19n;
 
 /**
- * A u-coordinate below 2^255 − 19 with bit 255 clear: X25519 ignores bit 255 and reduces mod p, so any other
- * encoding is a second spelling of the same key and would give one key two fingerprints.
+ * The canonical u-coordinates of small order: libsodium's blocklist (`has_small_order` in
+ * crypto_scalarmult/curve25519/ref10/x25519_ref10.c) without p and p + 1, which are not below p. X25519 to one of them
+ * gives the all-zero secret, which WebCrypto and so typage refuse, so a signed set must not carry them.
  */
-function isCanonicalX25519(key: Buffer): boolean {
-  return ((key[31] ?? 0) & 0x80) === 0 && BigInt(`0x${Buffer.from(key).reverse().toString("hex")}`) < X25519_P;
+const LOW_ORDER = new Set([
+  0n,
+  1n,
+  325606250916557431795983626356110631294008115727848805560023387167927233504n,
+  39382357235489614581723060781553021112529911719440698176882885853963445705823n,
+  X25519_P - 1n,
+]);
+
+/**
+ * A u-coordinate below 2^255 − 19 and not of small order. X25519 ignores bit 255 and reduces mod p, so any other
+ * encoding is a second spelling of the same key and would give one key two fingerprints; the 32 bytes are read with
+ * bit 255, so a set bit 255 lands at 2^255 or above and fails the same comparison.
+ */
+function isUsableX25519(key: Buffer): boolean {
+  const u = BigInt(`0x${Buffer.from(key).reverse().toString("hex")}`);
+  return u < X25519_P && !LOW_ORDER.has(u);
 }
 
 export function decodeAgeRecipient(recipient: string): { ok: true; recipient: AgeRecipientKey } | { ok: false; code: AgeRecipientCode } {
@@ -89,6 +104,6 @@ export function decodeAgeRecipient(recipient: string): { ok: true; recipient: Ag
   if (form === undefined) return { ok: false, code: "sealed-recipient-hrp" };
   const key = wordsToBytes(words.slice(0, -6));
   if (key?.length !== form.bytes) return { ok: false, code: "sealed-recipient-length" };
-  if (form.type === "p256tag" ? !isCompressedP256(key) : !isCanonicalX25519(key)) return { ok: false, code: "sealed-recipient-point" };
+  if (form.type === "p256tag" ? !isCompressedP256(key) : !isUsableX25519(key)) return { ok: false, code: "sealed-recipient-point" };
   return { ok: true, recipient: { type: form.type, key } };
 }

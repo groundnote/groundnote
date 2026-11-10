@@ -1,9 +1,25 @@
 import { describe, expect, it } from "vitest";
+import { encryptBuffer } from "../../src/keys/age.js";
 import { decodeAgeRecipient } from "../../src/sealed/age-recipient.js";
 import { AgeRecipient } from "../../src/sealed/statements.js";
 import { bech32, bech32Words, tagRecipient, toWords, x25519Recipient } from "../helpers/sealed-keys.js";
 
 const BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+/**
+ * libsodium's blocklist of X25519 points of small order (`has_small_order`,
+ * src/libsodium/crypto_scalarmult/curve25519/ref10/x25519_ref10.c), little endian: 0, 1, the two points of order 8,
+ * p - 1, and p and p + 1, which are no canonical spelling and fall to u < p already.
+ */
+const LOW_ORDER = [
+  "00".repeat(32),
+  `01${"00".repeat(31)}`,
+  "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+  "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+  `ec${"ff".repeat(30)}7f`,
+  `ed${"ff".repeat(30)}7f`,
+  `ee${"ff".repeat(30)}7f`,
+];
 
 function code(recipient: string): string | undefined {
   const decoded = decodeAgeRecipient(recipient);
@@ -57,13 +73,23 @@ describe("age recipients", () => {
     const highBit = Buffer.from(decoded.recipient.key);
     highBit[31] = (highBit[31] ?? 0) | 0x80;
     expect(code(bech32("age", highBit))).toBe("sealed-recipient-point");
-    const p = Buffer.alloc(32, 0xff);
-    p[0] = 0xed;
-    p[31] = 0x7f;
-    expect(code(bech32("age", p))).toBe("sealed-recipient-point");
-    p[0] = 0xec;
-    expect(code(bech32("age", p))).toBeUndefined();
+    expect(code(bech32("age", Buffer.from(`ee${"ff".repeat(30)}7f`, "hex")))).toBe("sealed-recipient-point");
     expect(AgeRecipient.safeParse(bech32("age", highBit)).success).toBe(false);
+  });
+
+  it("refuses every X25519 point of low order, each of which typage cannot encrypt to", async () => {
+    for (const hex of LOW_ORDER) {
+      const recipient = bech32("age", Buffer.from(hex, "hex"));
+      expect(code(recipient)).toBe("sealed-recipient-point");
+      expect(AgeRecipient.safeParse(recipient).success).toBe(false);
+      await expect(encryptBuffer(Buffer.from("invented"), recipient)).rejects.toThrow();
+    }
+  });
+
+  it("takes p - 2, the largest canonical u-coordinate not of low order, and typage encrypts to it", async () => {
+    const recipient = bech32("age", Buffer.from(`eb${"ff".repeat(30)}7f`, "hex"));
+    expect(code(recipient)).toBeUndefined();
+    expect((await encryptBuffer(Buffer.from("invented"), recipient)).length).toBeGreaterThan(0);
   });
 
   it("refuses non-zero padding bits and upper case, so a key has one spelling", async () => {

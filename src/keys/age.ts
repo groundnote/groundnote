@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { Decrypter, Encrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
+import { decodeAgeRecipient } from "../sealed/age-recipient.js";
 
 /** The only file that imports `age-encryption` (docs/redaction.md section 6, AT8). */
 
@@ -124,11 +125,12 @@ export async function encryptBuffer(content: Uint8Array, recipient: string): Pro
 
 /**
  * One age file to every recipient of a signed chain (`age1…` and `age1tag1…`, typage's `TagRecipient`, no plugin), one
- * stanza each in the order given (docs/architecture.md §16.5). An empty list or a recipient twice is refused, since
- * the structural check would refuse the file.
+ * stanza each in the order given (docs/architecture.md §16.5). An empty list, a recipient twice or one the schema
+ * refuses (`decodeAgeRecipient`) is refused, since the structural check would refuse the file.
  */
 export async function encryptToRecipients(content: Uint8Array, recipients: readonly string[]): Promise<Buffer> {
-  if (recipients.length === 0 || new Set(recipients).size !== recipients.length) throw new Error("age-recipients-invalid");
+  const valid = recipients.length > 0 && new Set(recipients).size === recipients.length && recipients.every((recipient) => decodeAgeRecipient(recipient).ok);
+  if (!valid) throw new Error("sealed-age-recipients-invalid");
   const encrypt = new Encrypter();
   for (const recipient of recipients) encrypt.addRecipient(recipient);
   return Buffer.from(await encrypt.encrypt(new Uint8Array(content)));

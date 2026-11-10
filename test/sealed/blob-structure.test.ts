@@ -80,17 +80,27 @@ describe("structural blob check", () => {
     expect(code(withStanza(stanzas, 1, first), set)).toBe("sealed-blob-tag-twice");
   });
 
-  it("raises the alarm for scrypt, grease, plugin and post-quantum stanzas", async () => {
+  it("raises the alarm for scrypt, grease and plugin stanzas", async () => {
     const stanzas = await stanzasTo([TAG, ALWAYS_ON, RECOVERY]);
     const body = Buffer.alloc(32, 5);
     for (const stanza of [
       { type: "scrypt", args: [b64(Buffer.alloc(16, 1)), "18"], body },
       { type: "x25519-grease", args: ["Zm9v"], body: Buffer.alloc(20, 6) },
       { type: "piv-p256", args: [b64(Buffer.alloc(4, 1)), b64(Buffer.alloc(33, 2))], body },
-      { type: "mlkem768p256tag", args: [b64(Buffer.alloc(4, 1)), b64(Buffer.alloc(65, 2))], body },
     ]) {
       expect(code(withStanza(stanzas, 2, stanza))).toBe("sealed-blob-stanza-type");
       expect(code(ageFile([...stanzas, stanza]))).toBe("sealed-blob-stanza-count");
+    }
+  });
+
+  it("stops a stanza longer than the known types need as a header alarm, a post-quantum one among them", async () => {
+    const stanzas = await stanzasTo([TAG, ALWAYS_ON, RECOVERY]);
+    const x25519 = stanzas[1];
+    if (x25519 === undefined) throw new Error("no stanza");
+    const postQuantum = { type: "mlkem768p256tag", args: [b64(Buffer.alloc(4, 1)), b64(Buffer.alloc(65, 2))], body: Buffer.alloc(32, 5) };
+    const longBody = { ...x25519, body: Buffer.alloc(33, 1) };
+    for (const blob of [withStanza(stanzas, 2, postQuantum), withStanza(stanzas, 1, longBody)]) {
+      expect(checkBlobStructure(blob, SET)).toEqual({ ok: false, code: "sealed-blob-header", header: "sealed-age-header-length" });
     }
   });
 
@@ -100,8 +110,8 @@ describe("structural blob check", () => {
     const tag = stanzas[0];
     if (x25519 === undefined || tag === undefined) throw new Error("no stanza");
     expect(code(withStanza(stanzas, 1, { ...x25519, args: [...x25519.args, "extra"] }))).toBe("sealed-blob-stanza-shape");
-    expect(code(withStanza(stanzas, 1, { ...x25519, body: Buffer.alloc(33, 1) }))).toBe("sealed-blob-stanza-shape");
-    expect(code(withStanza(stanzas, 0, { ...tag, args: [b64(Buffer.alloc(5, 1)), tag.args[1] ?? ""] }))).toBe("sealed-blob-stanza-shape");
+    expect(code(withStanza(stanzas, 1, { ...x25519, body: Buffer.alloc(31, 1) }))).toBe("sealed-blob-stanza-shape");
+    expect(code(withStanza(stanzas, 0, { ...tag, args: [b64(Buffer.alloc(3, 1)), tag.args[1] ?? ""] }))).toBe("sealed-blob-stanza-shape");
   });
 
   it("raises the alarm for a broken header and keeps the parser's code", () => {

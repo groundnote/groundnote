@@ -1,8 +1,9 @@
 /**
  * The binary age header (age-encryption.org/v1), read without the cipher: the version line, the stanzas and the MAC
  * line (docs/architecture.md §16.5, D422). Strict where the format has one spelling: printable lines ending in `\n`,
- * arguments separated by one space, canonical unpadded base64 with full 64-character body lines and a shorter last one,
- * a 32-byte MAC. Nothing is decrypted and the MAC is not checked: that needs the file key.
+ * arguments separated by one space, canonical unpadded base64, a 32-byte MAC. No longer than the known stanzas need:
+ * lines of at most 105 characters, a body of one line and at most 32 bytes. Nothing is decrypted and the MAC is not
+ * checked: that needs the file key.
  */
 
 export interface AgeStanza {
@@ -20,10 +21,25 @@ export interface AgeHeader {
   length: number;
 }
 
-export type AgeHeaderCode = "sealed-age-header-version" | "sealed-age-header-line" | "sealed-age-header-stanza" | "sealed-age-header-body" | "sealed-age-header-mac" | "sealed-age-header-payload" | "sealed-age-header-stanza-limit";
+export type AgeHeaderCode =
+  | "sealed-age-header-version"
+  | "sealed-age-header-line"
+  | "sealed-age-header-length"
+  | "sealed-age-header-stanza"
+  | "sealed-age-header-body"
+  | "sealed-age-header-mac"
+  | "sealed-age-header-payload"
+  | "sealed-age-header-stanza-limit";
 
 const VERSION_LINE = "age-encryption.org/v1";
 const BODY_LINE = 64;
+/**
+ * What the known stanzas need, so a line or a body is refused once it is longer, not after reading it whole: the
+ * longest line is `-> p256tag <4-byte tag> <65-byte share>` (3 + 7 + 1 + 6 + 1 + 87 characters), every body the
+ * wrapped file key of 32 bytes.
+ */
+const MAX_LINE = 105;
+const MAX_BODY = 32;
 /** Nonce (16 bytes) and at least the tag of one chunk (16 bytes) follow every header. */
 const MIN_PAYLOAD = 32;
 
@@ -44,26 +60,24 @@ class Lines {
   at = 0;
   constructor(private readonly blob: Uint8Array) {}
 
-  /** The next line without its `\n`; every byte printable ASCII. */
-  next(): string {
-    const end = this.blob.indexOf(0x0a, this.at);
-    if (end < 0) throw new HeaderError("sealed-age-header-line");
-    const line = this.blob.subarray(this.at, end);
+  /** The next line without its `\n`; every byte printable ASCII. Looks no further than `max` bytes for the `\n`. */
+  next(max: number): string {
+    const window = this.blob.subarray(this.at, this.at + max + 1);
+    const end = window.indexOf(0x0a);
+    if (end < 0) throw new HeaderError(window.length > max ? "sealed-age-header-length" : "sealed-age-header-line");
+    const line = window.subarray(0, end);
     if (line.some((byte) => byte < 0x20 || byte > 0x7e)) throw new HeaderError("sealed-age-header-line");
-    this.at = end + 1;
+    this.at += end + 1;
     return Buffer.from(line).toString("latin1");
   }
 }
 
+/** A full 64-character line would be 48 bytes and need a closing line; the known bodies end in their first line. */
 function readBody(lines: Lines): Buffer {
-  const parts: Buffer[] = [];
-  for (;;) {
-    const line = lines.next();
-    const part = line.length <= BODY_LINE ? decodeBase64NoPad(line) : undefined;
-    if (part === undefined) throw new HeaderError("sealed-age-header-body");
-    parts.push(part);
-    if (line.length < BODY_LINE) return Buffer.concat(parts);
-  }
+  const body = decodeBase64NoPad(lines.next(BODY_LINE));
+  if (body === undefined) throw new HeaderError("sealed-age-header-body");
+  if (body.length > MAX_BODY) throw new HeaderError("sealed-age-header-length");
+  return body;
 }
 
 function readStanza(line: string, lines: Lines): AgeStanza {
@@ -74,10 +88,10 @@ function readStanza(line: string, lines: Lines): AgeStanza {
 
 function parse(blob: Uint8Array, maxStanzas: number): AgeHeader {
   const lines = new Lines(blob);
-  if (lines.next() !== VERSION_LINE) throw new HeaderError("sealed-age-header-version");
+  if (lines.next(MAX_LINE) !== VERSION_LINE) throw new HeaderError("sealed-age-header-version");
   const stanzas: AgeStanza[] = [];
   for (;;) {
-    const line = lines.next();
+    const line = lines.next(MAX_LINE);
     if (line.startsWith("-> ")) {
       if (stanzas.length === maxStanzas) throw new HeaderError("sealed-age-header-stanza-limit");
       stanzas.push(readStanza(line, lines));
