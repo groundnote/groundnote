@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The schema of sealed entries (architecture.md §16.4, D419): scope migration 0040 adds `sealed_recipient_set`,
+  `sealed_entry`, `sealed_version`, `sealed_version_subject`, `sealed_blob` and `sealed_blob_check`, ops migration 0040
+  `key_holder`, all append-only (`key_holder` revoked once). Nothing writes them yet, and a `sealed` block in the config is
+  still refused. An entity tombstone marks the entity's name in `sealed_version_subject.subject_label`.
+
 - Backfill and re-extraction over the Message Batches API at half the price (D415), switched per scope with
   `memory.scopes.<scope>.extraction_batch` (default off; needs `memory.extraction.api_key_env` and `provider: anthropic`,
   whichever runner takes the fresh versions: the batch runner runs in the service also beside the subscription runner,
@@ -30,6 +35,9 @@ All notable changes to this project are documented here. The format follows
   `SQLITE_CONSTRAINT_CHECK`).
 
 ### Changed
+
+- The export format is now `groundnote-export/4`: `history.jsonl` carries the six sealed tables, `sealed_blob` without its
+  `blob` column (the ciphertext never leaves through an export). A consumer of `/3` must accept the new tables.
 
 - `doctor` no longer fails `extraction-overdue` right after a profile change: the re-extraction of the stored versions
   warns with its open and done counts and fails only once no job of the current profile has ended for two days.

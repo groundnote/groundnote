@@ -8,5 +8,6 @@ import { migration as m0006 } from "./0006-feeders.js";
 import { migration as m0007 } from "./0007-ai-usage-grant.js";
 import { migration as m0017 } from "./0017-memory-sources.js";
 import { migration as m0023 } from "./0023-quality-run.js";
+import { migration as m0040 } from "./0040-sealed-holders.js";
 
-export const opsMigrations: readonly Migration[] = [m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0017, m0023];
+export const opsMigrations: readonly Migration[] = [m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0017, m0023, m0040];

@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { buildExport, EXPORT_FORMAT, EXPORTED_TABLES, OMITTED_COLUMNS } from "../../src/export/export.js";
+import { addEntity, emptyScope } from "../support/redaction.js";
+import { ageBlob, seedSealed } from "../support/sealed.js";
+
+// architecture.md §16.4 (O6), D419: the sealed tables leave in history.jsonl without the age file. Invented data only.
+
+const NOW = new Date("2026-11-10T09:30:00Z");
+const SEALED = ["sealed_recipient_set", "sealed_entry", "sealed_version", "sealed_version_subject", "sealed_blob", "sealed_blob_check"];
+
+describe("export of sealed entries", () => {
+  const db = emptyScope();
+  addEntity(db, 1, null);
+  seedSealed(db);
+  const out = buildExport(db, { zone: "Europe/Berlin", now: NOW });
+  const history = out.files.find((f) => f.name === "history.jsonl")?.content.toString("utf8") ?? "";
+  const lines = history.trim().split("\n").map((line) => JSON.parse(line) as { table: string; row: Record<string, unknown> });
+
+  it("names format 4 and counts every sealed table", () => {
+    expect(EXPORT_FORMAT).toBe("groundnote-export/4");
+    expect(out.manifest.format).toBe("groundnote-export/4");
+    for (const table of SEALED) expect(EXPORTED_TABLES, table).toContain(table);
+    expect(Object.fromEntries(SEALED.map((t) => [t, out.manifest.counts[t]]))).toEqual({
+      sealed_recipient_set: 2, sealed_entry: 2, sealed_version: 2, sealed_version_subject: 3, sealed_blob: 2, sealed_blob_check: 1,
+    });
+  });
+
+  it("a blob row carries its frame and hash, never `blob` or its Base64", () => {
+    expect(OMITTED_COLUMNS).toEqual({ sealed_blob: ["blob"] });
+    const blobs = lines.filter((l) => l.table === "sealed_blob");
+    expect(blobs).toHaveLength(2);
+    for (const { row } of blobs) expect(Object.keys(row)).toEqual(["entry_id", "n", "gen", "tier", "epoch", "blob_sha256"]);
+    for (const marker of ["erfundener Wert", "erfundenes Dokument"]) {
+      const content = ageBlob(marker);
+      expect(history).not.toContain(content.toString("base64"));
+      expect(history).not.toContain(content.subarray(22).toString("base64"));
+      expect(history).not.toContain(marker);
+    }
+    expect(history).not.toContain('"blob"');
+    expect(history).not.toContain("$base64");
+  });
+});

@@ -1,0 +1,86 @@
+import { createHash } from "node:crypto";
+import type { Db } from "../../src/db/connection.js";
+
+// Invented rows of the sealed tables (migration 0040) for scope `acme`: no real key, signature or value. The blob is the
+// age header and invented bytes, not a decryptable file.
+
+export const SEALED_AT = "2026-11-10T09:00:00Z";
+export const SIGNATURE = "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHZXJmdW5kZW4=\n-----END SSH SIGNATURE-----\n";
+export const FINGERPRINT = `SHA256:${"erfunden".repeat(5)}123`;
+export const HOLDER = "h-a1b2c3d4";
+
+export type SealedRow = Record<string, string | number | Buffer | null>;
+
+export function sealedInsert(db: Db, table: string, row: SealedRow): void {
+  const columns = Object.keys(row);
+  db.prepare(`INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map((c) => `@${c}`).join(", ")})`).run(row);
+}
+
+export function ageBlob(marker: string): Buffer {
+  return Buffer.concat([Buffer.from("age-encryption.org/v1\n-> X25519 erfunden\n--- erfunden\n", "utf8"), Buffer.from(marker, "utf8")]);
+}
+
+export function sha256(content: Buffer): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+export function recipientSet(tier: "strict" | "standard", epoch: number, overrides: SealedRow = {}, scope = "acme"): SealedRow {
+  return {
+    tier, epoch, statement: JSON.stringify({ v: 1, instance: "acme", scope, tier, epoch, created_at: SEALED_AT }),
+    signature: SIGNATURE, signer_fingerprint: FINGERPRINT, received_at: SEALED_AT, ...overrides,
+  };
+}
+
+export function entry(seq: number, overrides: SealedRow = {}): SealedRow {
+  return {
+    id: `acme-s${String(seq).padStart(4, "0")}`, seq, kind: "tax-id", form: "value", origin: "person",
+    created_at: SEALED_AT, created_by: "person:1", ...overrides,
+  };
+}
+
+export function sealedVersion(entryId: string, n: number, overrides: SealedRow = {}): SealedRow {
+  return {
+    entry_id: entryId, n, valid_until: null, document_date: null, media_type: null, size_bucket: 256,
+    created_at: SEALED_AT, created_by: "person:1", ...overrides,
+  };
+}
+
+export function subject(entryId: string, n: number, seq: number, overrides: SealedRow = {}): SealedRow {
+  return {
+    entry_id: entryId, n, seq, subject_type: "unresolved", subject_ref: null, subject_label: null,
+    by: "service:1", at: SEALED_AT, ...overrides,
+  };
+}
+
+export function blob(entryId: string, n: number, gen: number, content: Buffer, overrides: SealedRow = {}): SealedRow {
+  return { entry_id: entryId, n, gen, tier: "standard", epoch: 1, blob: content, blob_sha256: sha256(content), ...overrides };
+}
+
+export function blobCheck(entryId: string, n: number, gen: number, hash: string, overrides: SealedRow = {}): SealedRow {
+  const sid = entryId.slice("acme-".length);
+  const statement = { v: 1, instance: "acme", scope: "acme", sid, n, blob_sha256: hash, holder: HOLDER, verify_kind: "structural", ok: true, at: SEALED_AT };
+  return {
+    entry_id: entryId, n, gen, blob_sha256: hash, verify_kind: "structural", ok: 1, holder_id: HOLDER,
+    statement: JSON.stringify(statement), signature: SIGNATURE, checked_at: SEALED_AT, ...overrides,
+  };
+}
+
+/**
+ * One row or more in every sealed table: a value entry whose subject is entity `acme-e0001` (which must exist), and a
+ * document entry sealed at intake whose unresolved subject a later row resolved to an external key.
+ */
+export function seedSealed(db: Db): void {
+  sealedInsert(db, "sealed_recipient_set", recipientSet("strict", 1));
+  sealedInsert(db, "sealed_recipient_set", recipientSet("standard", 1));
+  sealedInsert(db, "sealed_entry", entry(1));
+  sealedInsert(db, "sealed_entry", entry(2, { kind: "id-card-scan", form: "document", origin: "intake:acme-c0001", created_by: "service:1" }));
+  sealedInsert(db, "sealed_version", sealedVersion("acme-s0001", 1));
+  sealedInsert(db, "sealed_version", sealedVersion("acme-s0002", 1, { media_type: "application/pdf", size_bucket: 65536, document_date: "2026-10-01", created_by: "service:1" }));
+  sealedInsert(db, "sealed_version_subject", subject("acme-s0001", 1, 1, { subject_type: "entity", subject_ref: "entity/acme-e0001", subject_label: "Name acme-e0001", by: "person:1" }));
+  sealedInsert(db, "sealed_version_subject", subject("acme-s0002", 1, 1));
+  sealedInsert(db, "sealed_version_subject", subject("acme-s0002", 1, 2, { subject_type: "external", subject_ref: "crm:K-1001", by: "person:1" }));
+  const value = ageBlob("erfundener Wert");
+  sealedInsert(db, "sealed_blob", blob("acme-s0001", 1, 1, value));
+  sealedInsert(db, "sealed_blob", blob("acme-s0002", 1, 1, ageBlob("erfundenes Dokument"), { tier: "strict" }));
+  sealedInsert(db, "sealed_blob_check", blobCheck("acme-s0001", 1, 1, sha256(value)));
+}

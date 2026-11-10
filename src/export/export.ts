@@ -8,7 +8,7 @@ import { tarGz } from "./tar.js";
 
 /**
  * Tables whose every row goes to history.jsonl: the append-only source of truth of the scope (0001),
- * of the graph (0002), of the approval policy (0004) and the tombstones (0006). An allowlist, so a new table is exported
+ * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419). An allowlist, so a new table is exported
  * only after someone decided it belongs there; derived tables (indexes, closure) are rebuilt from these rows and stay out.
  */
 export const EXPORTED_TABLES: readonly string[] = [
@@ -16,7 +16,14 @@ export const EXPORTED_TABLES: readonly string[] = [
   "entity", "entity_version", "link", "review", "classification", "source_auth", "secret_finding", "structure_classification", "structure_adoption", "move_request", "move_request_member", "entity_identifier", "entity_merge", "entity_split", "entity_merge_dismissal", "proposal_expiry", "proposal_restore", "proposal_replaced",
   "source_version", "source_version_segment", "source_version_attachment", "source_participant", "source_event",
   "rule_source_check", "source_lane", "redaction", "redaction_seal",
+  "sealed_recipient_set", "sealed_entry", "sealed_version", "sealed_version_subject", "sealed_blob", "sealed_blob_check",
 ];
+
+/**
+ * Columns of an exported table that never leave in history.jsonl. The age file of a sealed entry leaves only through
+ * `groundnote sealed recovery-export` (architecture.md §16.4, O6); the export carries its hash and frame.
+ */
+export const OMITTED_COLUMNS: Readonly<Record<string, readonly string[]>> = { sealed_blob: ["blob"] };
 
 /**
  * Tables deliberately left out: access logs, derived tables (`lex_*`, closure, vectors, knowledge pages, proposal and
@@ -25,7 +32,7 @@ export const EXPORTED_TABLES: readonly string[] = [
  */
 export const NOT_EXPORTED_TABLES: readonly string[] = ["search_log", "feedback", "entity_closure", "structure_release", "lex_meta", "lex_doc", "vec_rule", "passage", "lex_passage_meta", "lex_passage_doc", "vec_passage", "source_reading", "schema_applied", "proposal_wait", "proposal_key", "identity_ensure", "relation_hold", "knowledge_page", "knowledge_page_ref", "outbound_log", "extraction_job", "extraction_claim", "extraction_usage", "extraction_entry", "extraction_rehash", "extraction_batch"];
 
-export const EXPORT_FORMAT = "groundnote-export/3";
+export const EXPORT_FORMAT = "groundnote-export/4";
 
 export interface ExportFile {
   name: string;
@@ -134,6 +141,14 @@ function rowOrder(db: Db, table: string): string {
   return pk.join(", ");
 }
 
+/** Every column but the omitted ones, so an omitted value is never read, in table order. */
+function selectedColumns(db: Db, table: string): string {
+  const omitted = OMITTED_COLUMNS[table];
+  if (omitted === undefined) return "*";
+  const columns = (db.prepare(`PRAGMA table_info(${quoteIdentifier(table)})`).all() as { name: string }[]).map((c) => c.name);
+  return columns.filter((name) => !omitted.includes(name)).map(quoteIdentifier).join(", ");
+}
+
 function jsonCell(value: unknown): unknown {
   if (Buffer.isBuffer(value)) return { $base64: value.toString("base64") };
   if (typeof value === "bigint") return value.toString();
@@ -145,7 +160,7 @@ function history(db: Db, tables: readonly string[]): { text: string; counts: Rec
   const lines: string[] = [];
   const counts: Record<string, number> = {};
   for (const table of tables) {
-    const rows = db.prepare(`SELECT * FROM ${quoteIdentifier(table)} ORDER BY ${rowOrder(db, table)}`).all() as Record<string, unknown>[];
+    const rows = db.prepare(`SELECT ${selectedColumns(db, table)} FROM ${quoteIdentifier(table)} ORDER BY ${rowOrder(db, table)}`).all() as Record<string, unknown>[];
     counts[table] = rows.length;
     for (const row of rows) {
       const cells: Record<string, unknown> = {};
