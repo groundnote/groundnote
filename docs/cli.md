@@ -80,7 +80,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `key create` · `key rotate` | writes the identity under `GROUNDNOTE_KEY_DIR`, then `POST /ops/keys` | ops token | ops |
 | `key list` | `GET /ops/keys` | ops token | ops |
 | `key discard` | `POST /ops/keys/discard`, then deletes the identity | ops token | ops |
-| `sealed chain draft` · `submit` · `show` · `export` | `POST /ops/sealed/:scope/chain/draft` (writes the drafted file), `POST /ops/sealed/:scope/chain`, `GET /ops/sealed/:scope/chain` (export writes the file); `409 sealed-off` without the `sealed` block (architecture.md §16.5, D421) | ops token | ops |
+| `sealed chain draft` · `submit` · `show` · `export` | `POST /ops/sealed/:scope/chain/draft` (writes the drafted file), `POST /ops/sealed/:scope/chain`, `GET /ops/sealed/:scope/chain` (export writes the file); `409 sealed-off` without the `sealed` block (architecture.md §16.5, D421); `draft --rebase <base>` drafts a rebase, `show` names voided epochs and confirming holders, `export` adds the confirmations (D423) | ops token | ops |
 | `restore` | local files, no service | file access | — |
 | `doctor` | local files, `GET /ops/status` (new), `GET /health` (no credential), `GET /v1/status` | all available | — |
 | `config show` · `config path` · `config init` | local file | — | — |

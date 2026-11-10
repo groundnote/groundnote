@@ -1768,7 +1768,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | Table | Columns | Writer | PR |
 |---|---|---|---|
 | `sealed_recipient_set` | `tier`, `epoch`, `statement` (`RecipientSet`), `signature`, `signer_fingerprint`, `received_at` | service stores what a signer signed; the copy pinned on the holders is authoritative | schema |
-| `sealed_pin_confirm` | `tier`, `epoch`, `holder_id`, `set_sha256`, `statement` (`SealedPinConfirm`), `signature`, `received_at` (scope migration 0041; `at` between the epoch's `created_at` and five minutes past `received_at`, none for strict epoch 1) | service, storing what the interactive holder signed (PR 2c) | 2b (D421) |
+| `sealed_pin_confirm` | `tier`, `epoch`, `holder_id`, `set_sha256`, `statement` (`SealedPinConfirm`), `signature`, `received_at` (scope migration 0041; `at` between the epoch's `created_at` and five minutes past `received_at`; strict epoch 1 too since 0042; none for an epoch a stored rebase voided, `sealed-epoch-voided`) | service, `submitPinConfirm` storing what the interactive holder signed (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`, D423) | 2b (D421) |
 | `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 4 (D420) |
 | `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 4 (D420) |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
@@ -1880,7 +1880,11 @@ const Recipient = z.discriminatedUnion("kind", [
   z.object({ ...HolderKey, kind: z.literal("interactive"), signing_key: SshPublicKey }).strict(),
   z.object({ ...HolderKey, kind: z.literal("recovery") }).strict(),        // offline, signs nothing
 ]);
-const ChainHead = { ...Signed, epoch: z.number().int().min(1), recipients: z.array(Recipient).min(2), created_at: Instant };
+const Supersedes = z.object({ base: z.number().int().min(0), base_sha256: Sha256.nullable(),
+  voided: z.array(Sha256).min(1) }).strict();                                  // a rebase (D423)
+const ChainHead = { ...Signed, epoch: z.number().int().min(1), recipients: z.array(Recipient).min(2), created_at: Instant,
+  supersedes: Supersedes.optional() };
+// chainShape: voided.length = epoch − base − 1; base_sha256 null exactly when base = 0
 const SealedSigner = z.object({ key: SshPublicKey, role: z.enum(["online", "recovery"]) }).strict(); // Q15 decided (D420)
 const RecipientSet = z.discriminatedUnion("tier", [                     // -set; one chain per (scope, tier)
   z.object({ ...ChainHead, tier: z.literal("strict"), signers: z.array(SealedSigner).min(2),
@@ -1910,9 +1914,10 @@ const SealedRevocationHead = z.object({ v: z.literal(1), instance: ScopeName, si
   // signer tool from its own list; counts only for a scope whose pinned strict chain lists this signer; only over the direct path (16.9, Q8)
 const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1),
   set_sha256: Sha256, holder: HolderId, at: Instant }).strict();             // -pin, by the interactive holder (D420)
-  // SHA-256 of the set's signed bytes; signed with the signing_key of an interactive holder of the previous epoch of the same
-  // chain (standard epoch 1: of the pinned strict epoch), after the person confirmed old and new fingerprints in its window;
-  // stored from PR 2b (scope migration 0041)
+  // SHA-256 of the set's signed bytes; signed with the signing_key of an interactive holder of the epoch it builds on (the
+  // previous one, for a rebase its base; standard epoch 1: of the pinned strict epoch; strict epoch 1 and base 0: of the epoch
+  // itself, as evidence for the host, not a trust anchor, D423), after the person confirmed old and new fingerprints in its
+  // window; stored from PR 2b (scope migration 0041)
 // SealedOperation: -op (16.8). SealedManifest: -manifest, instance-wide with a `seq` (PR 4); a holder accepts it only with, for
 // every scope it serves, a signature of a signer of that scope's strict chain over the same bytes, and only with a seq above the last it accepted (Q14)
 ```
@@ -1946,6 +1951,27 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   `SshFingerprint`) and recipients (holder, kind, fingerprint), and exports the chain as signed
   (`groundnote-sealed-chain/1`: per epoch `tier`, `epoch`, `statement`, `signature`). Without the block every route
   answers `409 sealed-off`, a scope outside `sealed.scopes` `409 sealed-scope-off`.
+- **Rebase** (PR 2c-0, D423). An epoch with `supersedes` builds on `base` and voids the epochs `base+1 … epoch−1` of its
+  chain, whose set hashes `voided` lists in this order. The voided rows stay stored (append-only, no gap); they are never
+  pinned, confirmed or used for sealing. A rebase is checked exactly as the next epoch after `base`: strict against the
+  signers of `base`, standard against the pinned strict epoch; `pinDecision`, `signerChanges` and the removal of an
+  interactive holder run against `base`, so an online signer's rebase needs a `SealedPinConfirm` of an interactive
+  holder of `base` and may neither change signers nor remove an interactive holder; a recovery signer's rebase is pinned
+  at once; `base` 0 is checked as epoch 1 of its chain (strict: a new first use). Holders and the CLI pin per chain the
+  epoch and its hash (`PinnedChains`: `{set, sha256}`) and take a rebase only when `base` and `base_sha256` are their own
+  pin; a voided range over their pin, or another hash under a pinned epoch number, is `sealed-chain-fork`: alarm, the pin
+  stays (`chainFork`; holder and CLI side PR 2c-1). The host stores a rebase only when its `voided` are exactly the stored
+  hashes after `base` and `base` itself counts (`sealed-void-mismatch`, `effectiveChain`) and no voided epoch has a pin
+  confirmation, a recovery signer (outside a bootstrap) or a blob (`sealed-void-pinned`), checked and inserted in one
+  write transaction; it refuses a confirmation of a voided epoch (`sealed-epoch-voided`, also trigger of scope migration
+  0042, which refuses a blob of a voided epoch the same way). `submitPinConfirm` is the only writer of
+  `sealed_pin_confirm` (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`; `sealed-epoch-unknown` 404,
+  `sealed-pin-confirm-time`, `sealed-pin-confirm-exists`). `sealingHead()` gives per chain the newest epoch that counts and
+  has pin evidence: a stored `SealedPinConfirm` or a recovery signer; strict epoch 1 and a strict rebase on base 0 count
+  only after a `SealedPinConfirm` that one of their own interactive holders signs after the first-use comparison, which is
+  evidence for the host, not a trust anchor. `sealed chain draft --rebase <base>` drafts a rebase from the stored hashes
+  (`sealed-rebase-base-invalid` for a voided base or one without a later epoch); `show` names `voided_by` and the
+  confirming holders, `export` adds every epoch's confirmations as signed (`statement`, `signature`).
 - **Scope binding.** A holder may sit in the chains of several scopes; it pins the chains per scope and
   verifies every statement only for its `instance` and against the strict chain of exactly its `scope`.
 - A blob goes to the chain `max(scope tier, kind min_tier)` and records `tier` and `epoch`; holders refuse

@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Rebase of a sealed recipient chain (architecture.md §16.5, D423): an epoch with `supersedes` builds on an earlier
+  epoch and voids the stored epochs after it, so a refused epoch no longer blocks its chain. The host stores a rebase
+  only while no voided epoch has a pin confirmation, a recovery signer or a blob, takes the interactive holder's
+  confirmation at `POST /ops/sealed/:scope/chain/:tier/:epoch/confirm` (also for strict epoch 1) and seals only to the
+  newest confirmed epoch. `groundnote sealed chain draft --rebase <base>` drafts one; `show` names voided epochs and
+  confirming holders; `export` adds the confirmations. Scope migration 0042 refuses a confirmation or a blob of a
+  voided epoch.
 - Signed recipient chains of sealed entries (architecture.md §16.5, D421): the config admits a `sealed` block with tiers
   per scope and kinds, and checks signatures with the image's `/usr/bin/ssh-keygen`; `groundnote sealed chain draft|submit|show|export` drafts an epoch, stores
   it only after its signature and number were checked, shows old and new signers with role and fingerprint and exports
