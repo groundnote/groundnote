@@ -56,7 +56,7 @@ keys you choose (a scope name, a status name).
 |---|---|---|---|---|---|
 | `search` | object | yes |  |  | Search settings for all scopes. |
 | `search.synonyms` | array of array of string | no | `[]` | each: at least 2 items, each: at least 1 character | Extra synonym groups for stage a, each a list of at least two words that find each other. |
-| `search.languages` | array of string | no | `["de","en"]` | at least 1 item, each: one of `"de"`, `"en"` | Languages whose stop words stage a ignores. |
+| `search.languages` | array of string | no | `"de"`, `"en"` | at least 1 item, each: one of `"de"`, `"en"` | Languages whose stop words stage a ignores. |
 | `search.lexical` | object | no | `{}` |  | Switches and weights of the lexical stage a; every key falls back to the built-in value. |
 | `search.lexical.features` | object | no | `{}` |  | Switches of the measures of stage a; an unset switch takes the built-in value. |
 | `search.lexical.features.stem` | boolean | no |  |  | Snowball stems (German and English) as their own sub-index. |
@@ -209,8 +209,8 @@ keys you choose (a scope name, a status name).
 | Key | Type | Required | Default | Allowed values / limits | Description |
 |---|---|---|---|---|---|
 | `graph` | object | no | `{}` |  | Entity types, relation kinds and tree depth of the entity graph. |
-| `graph.entity_types` | array of string | no | `["organisation","department","project","customer","object","person","case","topic","partner","authority","broker","supplier","system"]` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | Types an entity may have; lower-case names, unique. |
-| `graph.relation_kinds` | array of string | no | `["customer","product","supplier","partner","authority","broker","system"]` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | What a rule can be about, each kind once; writes are checked against this list, stored rows stay as they are. |
+| `graph.entity_types` | array of string | no | `"organisation"`, `"department"`, `"project"`, `"customer"`, `"object"`, `"person"`, `"case"`, `"topic"`, `"partner"`, `"authority"`, `"broker"`, `"supplier"`, `"system"` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | Types an entity may have; lower-case names, unique. |
+| `graph.relation_kinds` | array of string | no | `"customer"`, `"product"`, `"supplier"`, `"partner"`, `"authority"`, `"broker"`, `"system"` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | What a rule can be about, each kind once; writes are checked against this list, stored rows stay as they are. |
 | `graph.max_depth` | integer | no | `16` | 2 to 64 | Levels of the entity tree, the top level included; a deeper attach or move is refused (`depth-limit`). |
 | `graph.proposed_min_confidence` | number or null | no | `null` | 0 to 1 | Confidence from which a proposed link already counts in search bundles; `null`: only confirmed links count. |
 
@@ -278,7 +278,7 @@ keys you choose (a scope name, a status name).
 | `feeders[].client_id` | string | yes |  | format uuid | Application (client) id of an app the company already has. |
 | `feeders[].mailbox` | string | yes |  | at most 320 characters, pattern ``^[a-z0-9.!#$%&'*+/=?^_`{\|}~-]{1,64}@[^@\s]+$`` | Address of the signed-in person's mailbox, lower case. |
 | `feeders[].scope` | string | yes |  |  | Configured scope the mail goes to. |
-| `feeders[].folders` | array of string | no | `["inbox","sentitems"]` | 1 to 2 items, each: one of `"inbox"`, `"sentitems"` | Mail folders read. |
+| `feeders[].folders` | array of string | no | `"inbox"`, `"sentitems"` | 1 to 2 items, each: one of `"inbox"`, `"sentitems"` | Mail folders read. |
 | `feeders[].chats` | boolean | no | `false` |  | `true` also reads the person's Teams chats. |
 | `feeders[].poll_minutes` | integer | no | `15` | 1 to 1440 | Minutes between two polls of the mailbox. |
 
@@ -290,7 +290,7 @@ keys you choose (a scope name, a status name).
 | `feeders[].kind` | string | yes |  | `"gmail"` | One mailbox over the Gmail API with `gmail.readonly` only. |
 | `feeders[].mailbox` | string | yes |  | at most 320 characters, pattern ``^[a-z0-9.!#$%&'*+/=?^_`{\|}~-]{1,64}@[^@\s]+$`` | Address of the Gmail mailbox, lower case. |
 | `feeders[].scope` | string | yes |  |  | Configured scope the mail goes to. |
-| `feeders[].labels` | array of string | no | `["INBOX","SENT"]` | 1 to 10 items, each: pattern `^(?:[A-Z_]{2,40}\|Label_[0-9]{1,20})$` | Label ids read: system labels in upper case (`INBOX`, `SENT`), user labels as `Label_<n>`. |
+| `feeders[].labels` | array of string | no | `"INBOX"`, `"SENT"` | 1 to 10 items, each: pattern `^(?:[A-Z_]{2,40}\|Label_[0-9]{1,20})$` | Label ids read: system labels in upper case (`INBOX`, `SENT`), user labels as `Label_<n>`. |
 | `feeders[].client_id` | string | yes |  | pattern `^[0-9A-Za-z._-]{10,200}\.apps\.googleusercontent\.com$` | OAuth client id of the installed app; its secret and the refresh token come from the environment. |
 | `feeders[].topic` | string | no |  | pattern `^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/topics\/[A-Za-z][A-Za-z0-9._~%+-]{2,254}$` | Pub/Sub topic `projects/<p>/topics/<t>` that `users.watch` publishes to; without it the feeder only polls. |
 | `feeders[].push_service_account` | string | no |  | at most 320 characters, pattern ``^[a-z0-9.!#$%&'*+/=?^_`{\|}~-]{1,64}@[^@\s]+$`` | Service account that signs the push of the subscription (OIDC); required with `topic`. |
@@ -355,7 +355,7 @@ keys you choose (a scope name, a status name).
 | `memory.extraction.price.output_usd_per_mtok` | number | yes |  | 0 to 1000 | USD per million output tokens. |
 | `memory.extraction.price.cache_read_usd_per_mtok` | number | no |  | 0 to 1000 | USD per million cached input tokens read; default: the model's list rate, else the input price. |
 | `memory.extraction.price.cache_write_usd_per_mtok` | number | no |  | 0 to 1000 | USD per million input tokens written to the cache; default: the model's list rate, else twice the input price. |
-| `memory.extraction.kinds` | array of string | no | `["rule","note","fact","resolution","commitment","question","trait","event"]` | at least 1 item, each: one of `"rule"`, `"note"`, `"fact"`, `"resolution"`, `"commitment"`, `"question"`, `"trait"`, `"event"` | Entry kinds the extraction may propose; unique. |
+| `memory.extraction.kinds` | array of string | no | `"rule"`, `"note"`, `"fact"`, `"resolution"`, `"commitment"`, `"question"`, `"trait"`, `"event"` | at least 1 item, each: one of `"rule"`, `"note"`, `"fact"`, `"resolution"`, `"commitment"`, `"question"`, `"trait"`, `"event"` | Entry kinds the extraction may propose; unique. |
 | `memory.extraction.max_tokens_per_job` | integer or object | no | `{}` | 1000 to 2000000 | Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job reaching it ends as `failed(token-limit:<limit>)`. |
 | `memory.extraction.max_tokens_per_job.jamie` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a Jamie meeting. |
 | `memory.extraction.max_tokens_per_job.mail` | integer | no | `100000` | 1000 to 2000000 | Token limit of a job for a mail, attachments included. |
@@ -369,7 +369,7 @@ keys you choose (a scope name, a status name).
 | `memory.scopes.<key>.budgets.extraction_usd_month` | number | no |  | 0 to 10000 | Monthly extraction cap in USD for this scope; overrides `memory.budgets.extraction_usd_month`. |
 | `memory.scopes.<key>.jev_uses` | array of string | no | `[]` | at most 2 items, each: one of `"support"`, `"relation"` | Uses beyond reranking that may send data to JEV: `support` sends quote windows, `relation` unconfirmed proposals; needs the scope's reranker. |
 | `memory.scopes.<key>.trait_keys` | array of string | no | `[]` | at most 500 items, each: pattern `^[a-z][a-z0-9_.]{1,63}$` | The vocabulary of `key` for facts and traits in this scope. |
-| `memory.scopes.<key>.extraction_batch` | boolean | no | `false` |  | `true` runs backfill and re-extraction of this scope over the Message Batches API at half the price. A batch is not eligible for zero data retention and the provider keeps it until it is deleted after collecting, at most 29 days. Needs `memory.extraction.api_key_env` and `provider: anthropic`. |
+| `memory.scopes.<key>.extraction_batch` | boolean | no | `false` |  | `true` runs backfill and re-extraction of this scope over the Message Batches API at half the price; needs `memory.extraction.api_key_env` and `provider: anthropic`. Data terms: see the extraction guide. |
 | `memory.identity` | object | no | `{}` |  | Additions to the built-in lists that decide what an address says about a person or an organisation. |
 | `memory.identity.freemail_domains` | array of string | no | `[]` | at most 200 items, each: pattern `^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$` | Domains added to the built-in freemail list; an address there never identifies an organisation. |
 | `memory.identity.role_local_parts` | array of string | no | `[]` | at most 200 items, each: pattern `^[a-z0-9._-]{1,64}$` | Local parts added to the built-in role list (`info`, `support` …); such an address identifies only the organisation. |

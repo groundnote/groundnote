@@ -45,7 +45,7 @@ export const ExtractionConfig = z
     /**
      * The internal runner needs it for every API call; for the subscription runner, which reports no cost, the server
      * books usage at this price, else at the model's list price (Q15). Cache rates left out are the model's list rates,
-     * else the input price for reads and twice the input price for writes (`priceOf`, `costUsd`).
+     * else the input price for reads and twice the input price for writes (`priceOf`, `listCostUsd`).
      */
     price: z
       .object({
@@ -141,7 +141,7 @@ const ScopeMemory = z
      */
     extraction_batch: z.boolean().default(false).meta({
       description:
-        "`true` runs backfill and re-extraction of this scope over the Message Batches API at half the price. A batch is not eligible for zero data retention and the provider keeps it until it is deleted after collecting, at most 29 days. Needs `memory.extraction.api_key_env` and `provider: anthropic`.",
+        "`true` runs backfill and re-extraction of this scope over the Message Batches API at half the price; needs `memory.extraction.api_key_env` and `provider: anthropic`. Data terms: see the extraction guide.",
     }),
   })
   .strict();

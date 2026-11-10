@@ -162,13 +162,20 @@ function limitsOf(node: Node): string[] {
   return parts;
 }
 
+/** An array default as one code span per item, so a long list wraps between items instead of widening the column. */
+function defaultOf(value: unknown): string {
+  if (value === undefined) return "";
+  if (Array.isArray(value) && value.length > 0) return value.map((item) => code(JSON.stringify(item))).join(", ");
+  return code(JSON.stringify(value));
+}
+
 function rowOf(key: string, node: Node, required: boolean, missing: string[]): Row {
   if (node.description === undefined || node.description.trim() === "") missing.push(key);
   return {
     key,
     type: typeOf(node),
     required,
-    default: node.default === undefined ? "" : code(JSON.stringify(node.default)),
+    default: defaultOf(node.default),
     limits: limitsOf(node).join(", "),
     description: node.description ?? "",
   };

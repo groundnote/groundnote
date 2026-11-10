@@ -60,9 +60,9 @@ All keys sit under `memory` in `groundnote.json`. Every key has a default.
 | `extraction.provider` | `"anthropic"` | Must be in the scope's `providers_allowed`. |
 | `extraction.model` | none | **Required** when enabled. Part of the profile. |
 | `extraction.api_key_env` | none | Internal only, required there. Name of an environment variable; must start with `GROUNDNOTE_EXTRACTION_`. |
-| `extraction.price` | none | `{"input_usd_per_mtok": …, "output_usd_per_mtok": …}`, US dollars per million tokens; optional `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok` (default: the model's list rate, else the input price for reads and twice the input price for writes). Required for `internal`. |
+| `extraction.price` | none | US dollars per million tokens: `input_usd_per_mtok` and `output_usd_per_mtok`; optional `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok` (default: the model's list rate, else the input price for reads and twice the input price for writes). Required for `internal`. |
 | `extraction.kinds` | all eight | Which entry kinds to extract: `rule`, `note`, `fact`, `resolution`, `commitment`, `question`, `trait`, `event`. |
-| `extraction.max_tokens_per_job` | `jamie` 400000, `mail` 100000, `chat` 400000, `notion` 400000 | Input (cached input included) plus output of all model calls of one job, per kind of source: `{"mail": 150000}` changes one kind, a single number sets all four. 1000 to 2000000 each. |
+| `extraction.max_tokens_per_job` | per kind | Input (cached input included) plus output of all model calls of one job, per kind of source. Defaults: `jamie` 400000, `mail` 100000, `chat` 400000, `notion` 400000. `{"mail": 150000}` changes one kind, a single number sets all four. 1000 to 2000000 each. |
 | `extraction.claim_seconds` | `900` | Lease of a claimed job; must cover all windows of the longest source. 60 to 3600. |
 | `budgets.extraction_usd_month` | `10` | Monthly cap in US dollars **per scope**. |
 | `scopes.<scope>.budgets.extraction_usd_month` | none | Overrides the cap for one scope. |
@@ -241,10 +241,62 @@ per scope:
 
 ## Expected output
 
-`groundnote extraction status sales --json` prints one line like this (values are illustrative):
+`groundnote extraction status sales --json` prints one line; here it is formatted for reading (values are illustrative):
 
 ```json
-{"scope":"sales","enabled":true,"profile_hash":"…","states":{"queued":3,"done":41,"empty":12},"overdue":0,"reextraction":{"open":0,"done":0},"batches":{"open":0,"oldest_submitted_at":null,"undeleted":0,"lost":0},"over_volume":0,"failed":{},"spent_usd_month":0.84,"cap_usd_month":10,"max_tokens_per_job":400000,"reserve_usd_job":1.2,"source_kinds":{"mail":{"max_tokens_per_job":100000,"reserve_usd_job":0.3,"open":3,"token_limit":{}},"jamie":{"max_tokens_per_job":400000,"reserve_usd_job":1.2,"open":0,"token_limit":{}},"chat":{"max_tokens_per_job":400000,"reserve_usd_job":1.2,"open":0,"token_limit":{}},"notion":{"max_tokens_per_job":400000,"reserve_usd_job":1.2,"open":0,"token_limit":{}}}}
+{
+  "scope": "sales",
+  "enabled": true,
+  "profile_hash": "…",
+  "states": {
+    "queued": 3,
+    "done": 41,
+    "empty": 12
+  },
+  "overdue": 0,
+  "reextraction": {
+    "open": 0,
+    "done": 0
+  },
+  "batches": {
+    "open": 0,
+    "oldest_submitted_at": null,
+    "undeleted": 0,
+    "lost": 0
+  },
+  "over_volume": 0,
+  "failed": {},
+  "spent_usd_month": 0.84,
+  "cap_usd_month": 10,
+  "max_tokens_per_job": 400000,
+  "reserve_usd_job": 1.2,
+  "source_kinds": {
+    "mail": {
+      "max_tokens_per_job": 100000,
+      "reserve_usd_job": 0.3,
+      "open": 3,
+      "token_limit": {}
+    },
+    "jamie": {
+      "max_tokens_per_job": 400000,
+      "reserve_usd_job": 1.2,
+      "open": 0,
+      "token_limit": {}
+    },
+    "chat": {
+      "max_tokens_per_job": 400000,
+      "reserve_usd_job": 1.2,
+      "open": 0,
+      "token_limit": {}
+    },
+    "notion": {
+      "max_tokens_per_job": 400000,
+      "reserve_usd_job": 1.2,
+      "open": 0,
+      "token_limit": {}
+    }
+  }
+}
 ```
 
 - `enabled: true` means the profile is complete and extraction runs for this scope.
