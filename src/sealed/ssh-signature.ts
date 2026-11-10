@@ -37,8 +37,8 @@ function signatureKeyBlob(signature: string): Buffer | null {
   return raw.subarray(start, start + length);
 }
 
-/** Where Alpine's `openssh-keygen` puts it in the image; only the host may rely on it (D420). */
-export const IMAGE_SSH_KEYGEN = "/usr/bin/ssh-keygen";
+/** The image path, the default of `sealed.ssh_keygen` (D420, D421). */
+export { IMAGE_SSH_KEYGEN } from "../config/sealed.js";
 
 /**
  * Checks the one absolute path of `ssh-keygen` a party is configured with, once at start. No `PATH` lookup: on a holder

@@ -450,3 +450,16 @@ keys you choose (a scope name, a status name).
 | `connectors[].status_feedback` | boolean | no | `true` |  | `true` takes status and due date changes from ClickUp back by webhook; needs `webhook_secret_env`. |
 | `connectors[].status_map` | map of string | no | `{}` | keys: 1 to 100 characters, values: one of `"open"`, `"done"`, `"dropped"` | Commitment state (`open`, `done`, `dropped`) per ClickUp status name; an unmapped status changes nothing. |
 | `connectors[].webhook_secret_env` | string | no |  | pattern `^GROUNDNOTE_CONNECTOR_[A-Z0-9_]{1,64}$` | Name of the environment variable holding the webhook's `X-Signature` secret; required with `status_feedback`. |
+
+## sealed
+
+| Key | Type | Required | Default | Allowed values / limits | Description |
+|---|---|---|---|---|---|
+| `sealed` | object | no |  |  | Sealed entries: tiers per scope and kinds (architecture.md §16.3); without it nothing is sealed. Keep it absent in production for now. |
+| `sealed.scopes` | map of object | yes |  | keys: pattern `^[a-z][a-z0-9-]{1,39}$` | Scopes with sealed entries and their tier; a scope not listed has none. |
+| `sealed.scopes.<key>.tier` | string | yes |  | one of `"standard"`, `"strict"` | Which recipient chains the scope has: `strict` only the strict chain, `standard` also the standard chain with one always-on holder. |
+| `sealed.scopes.<key>.detection` | string | no | `"off"` | `"off"` | Detection of sealed values at intake; only `off` until detectors are built. |
+| `sealed.kinds` | map of object | yes |  | keys: pattern `^[a-z][a-z0-9-]{1,39}$` | Kinds of sealed entries by name, such as `tax-id`, with their form and floor. |
+| `sealed.kinds.<key>.form` | string | yes |  | one of `"value"`, `"document"` | `value` for a short value such as a tax ID, `document` for a file such as an ID card scan. |
+| `sealed.kinds.<key>.min_tier` | string | no |  | `"strict"` | `strict` keeps the kind off the standard chain in every scope; drafts of the strict chain carry it as `kind_floors`. |
+| `sealed.ssh_keygen` | string | no | `"/usr/bin/ssh-keygen"` |  | Absolute path of the `ssh-keygen` that checks signatures; never looked up on `PATH`. The image has it at the default. |

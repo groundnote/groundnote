@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
+import { SealedKind } from "../config/sealed.js";
 import { EntityRef } from "../contracts/kinds.js";
 import { Instant } from "../domain/schemas.js";
 
@@ -8,7 +9,7 @@ import { Instant } from "../domain/schemas.js";
  * contract does not name makes the statement invalid, because a signer signed bytes, not a subset of them.
  */
 
-export const SealedKind = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
+export { SealedKind };
 export const Sid = z.string().regex(/^s\d{4,}$/);
 export const N = z.number().int().min(1);
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
