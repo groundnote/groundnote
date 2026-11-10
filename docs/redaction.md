@@ -531,7 +531,7 @@ lists them too. `meta`; `grant` (`id`, `kind`, `auth`, `identity`, `scopes`, `ri
 operator data); `backup_state` (`scope`, times, `verify_result`, `probe_result`: check names, rule ids
 and codes, no text; `verified_counts`, `export_sha256`); `backup_run` (`result`: same); `ai_usage`
 (`month`, `provider`, `model`, `scope`, `grant_id`, `updated_at`); new `redaction_log` (`target` is a ref, the
-rest ids and enums), `redaction_purge`, `redaction_foreign_scrub` (random ids of search-log rows), `scope_key` (public recipients only), `key_holder` (ops 0040, D419: holder id, kind, public age recipient, the channel's public `auth_key`, times).
+rest ids and enums), `redaction_purge`, `redaction_foreign_scrub` (random ids of search-log rows), `scope_key` (public recipients only), `key_holder` (ops 0040, D419: holder id, kind, public age recipient, the channel's public `auth_key`, times), `sealed_enroll_challenge` (ops 0041, D425: the same public data, the challenge as signed, the SHA-256 of a random nonce, times).
 
 ### 3.3 The single exemption
 

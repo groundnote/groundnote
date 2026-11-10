@@ -9,5 +9,7 @@ import { migration as m0007 } from "./0007-ai-usage-grant.js";
 import { migration as m0017 } from "./0017-memory-sources.js";
 import { migration as m0023 } from "./0023-quality-run.js";
 import { migration as m0040 } from "./0040-sealed-holders.js";
+import { migration as m0041 } from "./0041-sealed-enroll.js";
+import { migration as m0042 } from "./0042-sealed-holder-unique.js";
 
-export const opsMigrations: readonly Migration[] = [m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0017, m0023, m0040];
+export const opsMigrations: readonly Migration[] = [m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0017, m0023, m0040, m0041, m0042];

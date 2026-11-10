@@ -129,6 +129,7 @@ const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {
   quality_metric: ["metric", "kind", "status"],
   quality_gate: ["scope", "metric", "kind", "effect", "since"],
   key_holder: ["id", "kind", "recipient", "auth_key", "enrolled_at", "revoked_at"],
+  sealed_enroll_challenge: ["id", "holder_id", "kind", "recipient", "auth_key", "statement", "nonce_sha256", "issued_at", "expires_at", "consumed_at"],
   schema_applied: ["applied_at"],
 };
 

@@ -1681,7 +1681,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423.
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423, D424, D425, D426.
 
 ### 16.1 Invariants of the sealed store
 
@@ -1795,7 +1795,8 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_candidate_offsets` | `candidate_id` (at most one row), `start`, `end` (character offsets, retroactive candidates only) | the retroactive pass; removed only by the scrub's tombstone | 11 |
 | `sealed_candidate_verdict` | `candidate_id`, `verdict`, `at` | verifier V | 10 |
 | `sealed_candidate_state` | `candidate_id`, `seq`, `state` (`recheck`, `held`, `final`, `dismissed`, `masked`, `scrub-pending`, `scrubbed`), `outcome`, `entry_id`, `since`, `by` | policy, or a person on the approval channel; the last row holds | 9–12 |
-| `key_holder` (ops) | `id` (`HolderId`), `kind` (`always-on`, `interactive`, `recovery`), `recipient`, `auth_key` (authenticates the channel only; no statement is checked with it), `enrolled_at`, `revoked_at` (set once by a guard trigger; ops is outside S5) | service via the ops socket | schema; 2 |
+| `key_holder` (ops) | `id` (`HolderId`), `kind` (`always-on`, `interactive`, `recovery`), `recipient`, `auth_key` (authenticates the channel only; no statement is checked with it), `enrolled_at`, `revoked_at` (set once by a guard trigger; ops is outside S5); `recovery` refused by ops 0041 (never registered, D425); `recipient` and `auth_key` unique over every row by ops 0042 | service via the ops socket, only `src/ops/keyholder-app.ts` after a proof of possession (16.9) | schema; 2c-2 |
+| `sealed_enroll_challenge` (ops) | `id`, `holder_id`, `kind`, `recipient`, `auth_key`, `statement` (the challenge as signed), `nonce_sha256`, `issued_at`, `expires_at`, `consumed_at` (set once by a guard trigger; rows a day past `expires_at` pruned at the next start) | `src/ops/keyholder-app.ts` (16.9, D425) | 2c-2 |
 | `sealed_revocation` (ops) | `scope`, `sid`, `at`, `statement`, `signature` (`SealedRevoke` `delete`): the deny list holders mirror | service via the ops socket | 8 |
 | `sealed_export_log` (ops) | ad hoc ciphertext exports with destroy-by date | service via the ops socket | 8 |
 
@@ -2399,6 +2400,39 @@ scope; otherwise the holder asks the signer tool for the missing statements over
 not fresh until it matches. A scope is fresh only with such an entry of every `online` signer of its strict chain
 (Q15 decided, D420). Only a head received here renews freshness.
 
+**Enrollment** (PR 2c-2, D425). `src/ops/keyholder-app.ts` is the only writer of `key_holder` and of ops
+`sealed_enroll_challenge` (ops migration 0041), over the ops socket: `POST /ops/keyholders/enroll` (`holder`, `kind`,
+`recipient`, `auth_key`; CLI `groundnote keyholder enroll start`) answers a challenge, the canonical JSON
+`{v: 1, instance, challenge, holder, kind, recipient, auth_key, nonce_sha256, issued_at, expires_at}` (`challenge` 32
+random hex characters, valid fifteen minutes, the host on the Mini and the holder on the MacBook needing two transfers and Touch ID), and a blob that `encryptToRecipients` encrypted to the `recipient` alone,
+holding a nonce of 32 random bytes as exactly 64 lower-case hex characters, nothing else; the host keeps the challenge
+as signed and the SHA-256 of the nonce, never the nonce. **The blob is no decryption oracle** (security review 2c-2,
+S1): every enrollment uses a fresh identity, never one that a chain names, and the holder decrypts the blob only into
+`keyholder enroll answer <challenge.json>` on its own machine (stdin, no service), which writes the nonce file only when
+the plaintext is exactly of the nonce's form and its SHA-256 equals the signed `nonce_sha256`; anything else, such as
+a sealed blob root swapped in, ends as `sealed-enroll-blob-mismatch` with nothing written or sent, and `finish` checks
+the nonce file the same way before it sends. `POST /ops/keyholders/enroll/finish` (`challenge`, `signature`, `nonce`; `keyholder enroll finish`)
+takes the challenge first, so it is used once, also by a failed attempt (`sealed-enroll-unknown` 404,
+`sealed-enroll-used`, `sealed-enroll-expired`), then checks the signature over the stored bytes with
+`verifySshSignature` against the `auth_key` under namespace `groundnote-sealed-enroll` (`ssh-keygen -Y sign -n
+groundnote-sealed-enroll`; codes of 16.5), compares the nonce's SHA-256 with `timingSafeEqual`
+(`sealed-enroll-nonce`) and inserts the holder (`sealed-holder-exists`, also at start). One holder per key (S2 of the
+same review): ops 0042 makes `recipient` and `auth_key` of `key_holder` unique over every row, revoked ones included,
+and refuses a challenge for a key a holder has (`sealed-enroll-key-taken`); the app names the conflict before the
+database does, at start and at finish (`sealed-holder-recipient-taken`, `sealed-holder-auth-key-taken`). The enroll namespace is no
+statement of `SEALED_STATEMENTS`: the `auth_key` authenticates the channel only. A recovery holder is offline and never
+registered (`sealed-holder-recovery`; ops 0041 refuses the kind by trigger, `key-holder-recovery`); an interactive
+holder needs an `age1tag1…` recipient (`sealed-holder-recipient-kind`). `POST /ops/keyholders/:id/disable`
+(`keyholder disable`, named like `grants disable`, since AT6 keeps `revoke` out of command names) sets `revoked_at`
+once (`sealed-holder-unknown` 404, `sealed-holder-revoked`); `GET /ops/keyholders` (`keyholder list`) shows id, kind,
+status, times and the fingerprints of recipient (16.5) and `auth_key` (`SshFingerprint`), no key. Without the
+`sealed` block every route answers `409 sealed-off`. A registered holder receives nothing until a signed epoch names
+it (16.5); the chain does not read `key_holder`. Tested with X25519 only: an `age1tag1…` holder has no key in CI, so
+its round trip is a manual proof on the MacBook (open, 16.12). **Required for PR 4** (security review 2c-2, S3): the
+channel signs under a namespace of its own, never `groundnote-sealed-enroll`, so an enrollment signature is never a
+channel message and the reverse; and the channel resolves a holder by the id the message names and checks the signature
+against that holder's `auth_key`, never by looking a holder up by the key a signature names.
+
 ### 16.10 Reference contract `groundnote-sealed/1`, HTTP routes, MCP tools, errors (PR 5)
 
 The ref is `groundnote:sealed/<scope>/<sid>[@<n>]` (`sid` = `s` + at least four digits; without `@<n>` the
@@ -2490,7 +2524,7 @@ is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spi
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
 ID, S3 key form, S5 one prompt per file (16.5). **Open spike points:** S2b from another macOS user, S3 reboot,
 S6 plaintext lifetime in Node, S7 document round trip and MCP blobs (cap in 16.10), S8 Secretive signing
-from the signed bytes (16.5). **Open contract points:** Q16 how a
+from the signed bytes (16.5), enrollment of an `age1tag1…` holder with `age-plugin-se` on the MacBook (16.9, D425). **Open contract points:** Q16 how a
 tombstone of an entity reaches the copies of its name in signed operations and confirmations (16.4; PR 8;
 proposed: a tombstone of target kind `entity` takes in the operations naming it, which then release
 nothing more).
