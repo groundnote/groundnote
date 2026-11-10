@@ -13,7 +13,7 @@ preferably into a sink that keeps the value out of the model's context, with an 
 audit log on both sides.** Order: a crypto spike first (section 17), then small PRs.
 
 The recommendation stands under open decisions O1 (version-level scrub of data from before the feature),
-O4 (root on a running host moves partly into the threat model) and O14 (meaning of the level `partial`
+O4 (root on a running host moves partly into the threat model; decided 2026-11-10, section 3.1) and O14 (meaning of the level `partial`
 once values are sealed at intake). Section 20 lists what changed after the security review of 2026-11-09.
 
 **Name.** "Vault" is taken twice: `src/feeders/token-vault.ts` (feeder refresh tokens the service decrypts
@@ -120,11 +120,64 @@ recovery key; the pinned recipient sets; the release audit (who saw what for whi
 
 **Residual risks to accept explicitly**: A9 and A10 within open operations (the price of automatic
 releases), A12 for the sink `caller`, A14 for DMS backups, A15 for values sealed on a host root controls,
-plaintext from before the retroactive pass until scrub plus backup retention, **A18** for a forged
+plaintext from before the retroactive pass until scrub plus backup retention, **root reading values at intake while it is present** (3.1 item 4, carried by decision), **A18** for a forged
 document that passes the plausibility check, and **A19**: sensitive documents go to extraction like every
 other source, only their checksummed values and MRZ lines masked (an operator decision: no approval brake
 before extraction). The security review
 should test A9–A11 and A15–A17 against sections 4.6, 5.4 and 5.6.
+
+### 3.1 Active root: the answer to O4 (operator decision 2026-11-10)
+
+Root on a running host is **in scope** for sealed entries. Cryptography keeps stored values and every
+holder and signer key away from root (3, 4.6, 5.6); against a root that acts while it is present the
+answer is to make root rare, loud, checked and short of plaintext. Five measures, each with its check:
+
+1. **Root and SSH only with a Secure Enclave key and Touch ID, and a push on every root session.** The
+   host accepts SSH only by key (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`,
+   `PermitRootLogin prohibit-password`, root-owned `authorized_keys` with no other user able to write it),
+   and the only keys enrolled for root and for the admin account are Secretive keys on the operator's
+   laptop (Touch ID per use). A server cannot tell a Secure Enclave key from a software key, so this is an
+   enrollment rule the operator keeps: the setup guide (15) lists the fingerprints, and the integrity check
+   (2.) compares `authorized_keys` with that list. The always-on holder's account stays a forced command
+   without a shell (5.3) and is no root path. **Every session that becomes root** (SSH as root, `sudo`, `su`,
+   a console login) fires a push at once from a PAM session hook (`pam_exec` in `sshd`, `sudo`, `su` and
+   `login`, before the shell starts) to the operator's notifier: a dead-man service of the kind Groundnote
+   already pings for backups (`backup.deadman_url`, `src/config/file.ts:67`, `docs/backup.md`), called on
+   its "fail" or "start" endpoint so it alerts immediately, and optionally a messenger gateway. The payload
+   is host, account, source address, key fingerprint and time in UTC, never a command. The holder's daily
+   digest repeats the count of root sessions the host reported, so a missing push stands out. Root could
+   remove the hook **after** the push has gone out; the push for that session has already been sent.
+2. **Integrity check of image, configuration and holder pins, with an alarm on any deviation.** A
+   **manifest signed by a signer** (4.3) names the expected values: the digest of the running Groundnote
+   image and its start parameters, a hash of `groundnote.json`, of `sshd_config`, the PAM files, the root and
+   admin `authorized_keys`, the systemd units of Groundnote and its backup, and the fingerprints of the
+   pinned epochs (4.6). Each holder checks it before every release (as part of the pre-release check) and
+   at least hourly: the host reports the current values through the holder channel, the holder compares
+   them with the signed manifest **and** compares the epoch fingerprints with its own pins; the provider
+   API check of 5.3 runs alongside (rescue system, console, rebuild, snapshot, new image). Any deviation, an
+   unclear answer or a missing report means: no release, stop until a person resets it, event (5.7). Honest
+   limit: an active root can make the host report the expected values, so this check catches drift, a
+   careless intruder and every change made through the provider; the provider API, the root-session push and
+   the holder pins are the parts root cannot answer for. A changed manifest needs a new signature, so a
+   legitimate update is one Touch ID on the laptop.
+3. **Releases preferably into sinks outside the server.** `endpoint` and `display` are the default of every
+   operation (5.5); `caller` is the exception the signing person sees. Its plaintext is in the host's memory
+   for at most `delivery_ttl_s`, **30 seconds by default** (maximum 120): a caller that waits for its answer
+   gets it in the same request, and one later fetch is only for a caller whose connection dropped; 30 s
+   covers a reconnect, and every further second only lengthens the window in which a present root reads the
+   value from memory.
+4. **Carried residual risk, named as such: root sees values at intake while it is present.** A mail or
+   document arrives on the host before intake seals its values (11.1), and root on the host can read it
+   there; values released into `caller` within open operations are readable in memory for at most 30 s.
+   Nothing in this design changes that, and it is accepted explicitly (A9). What root cannot get: values
+   stored before it arrived, `endpoint` and `display` releases, `strict` entries, any key.
+5. **Later option: an encrypted VM (AMD SEV-SNP or Intel TDX).** Memory encryption with remote attestation
+   would let the holders check, before a release, that the host runs the measured image, and would close
+   most of 4. for a root of the hypervisor's operator, not for a root inside the VM. Not part of this design;
+   a **check task**: whether the operator's provider offers SEV-SNP or TDX guests (a search of the provider's
+   documentation on 2026-11-10 found no such offer for one large German provider's cloud servers; a
+   dedicated server with a SEV-SNP-capable CPU running its own hypervisor is the alternative to examine), at
+   what cost, and whether attestation reports can be checked by a holder. Recorded as O19.
 
 ## 4. Cryptography
 
@@ -340,7 +393,7 @@ or when a `min_tier` differs from the strict chain's signed `kind_floors`, which
     "canary":               { "form": "value",    "detector": null }
   },
   "purposes": ["tax-filing", "payroll", "social-insurance", "identity-check", "authority-request", "contract", "restore"],
-  "release": { "auto_wait_s": 20, "interactive_ttl_s": 900, "delivery_ttl_s": 120, "operation_max_days": 30 },
+  "release": { "auto_wait_s": 20, "interactive_ttl_s": 900, "delivery_ttl_s": 30, "operation_max_days": 30 },
   "scrub_pending_max_days": 14,
   "dms": { "stub_marker": "sealed-stub", "hint_marker": "sealed-check" },
   "scopes": { "acme": { "tier": "standard", "detection": "partial" } }
@@ -1002,7 +1055,9 @@ it tests releases with the canary entry only.
 Steps: (1) choose per scope tier and detection level; (2) generate recovery identity and recovery signer
 offline, print both; (3) set up the interactive signer (Secretive) and the interactive holder's
 decryption key (`age-plugin-se keygen --access-control=current-biometry --recipient-type=tag`, or the
-companion if S2b failed); (4) enroll the always-on holder (spike S3 decides key form), set its caps, endpoints,
+companion if S2b failed); (4) harden the host as in 3.1 (SSH and root only with the Secretive keys, their
+fingerprints written down; the root-session push hook, tested with one root session; the first signed
+integrity manifest), then enroll the always-on holder (spike S3 decides key form), set its caps, endpoints,
 optional pre-release check and notifier **on the holder**; (5) pin epoch 1 on each holder, comparing
 fingerprints on each screen, and sign it; (6) write `sealed` into `groundnote.json`; (7) `groundnote doctor`
 until `sealed-*` pass; (8) sign a canary operation and release the canary per tier and sink; (9) recovery
@@ -1052,7 +1107,7 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | 1 | **crypto spike** (separate directory, not shipped): S1 typage `age1tag1` → CryptoKit Secure Enclave key-agreement round trip with Touch ID (only if S2b fails); S2 Secretive cannot unwrap (expected); **S2b `age-plugin-se` as the interactive holder's key** (`current-biometry`, `tag` recipient): typage encrypts, `age -d` with the plugin decrypts after Touch ID, prompt flow and per-file vs. batch prompts recorded, and the decision "existing tool or own companion" written down (replaces S4); S3 always-on holder: `age-plugin-se` key with `--access-control=none` from a user agent after reboot and login, else file key; S5 Touch ID prompt text and batch reuse; S6 plaintext lifetime in Node (heap snapshot after a `caller` delivery); S7 document round trip times and MCP blob support; S8 SSH signatures with Secretive and Touch ID over an operation rendered from the signed bytes | a written result per question (works / does not, with output); key form per holder kind and signer form decided |
 | 2 | signed recipient chains (two per scope, the strict chain as trust root with `kind_floors`), enrollment, holder and CLI pinning, structural blob check; threat model rows A8–A16, B11–B15 and glossary terms (sealed entry, key holder, signer, operation, release, "tombstone seal" set apart, O13) | a host-registered holder receives nothing without a signed epoch; an epoch signed by a non-signer or with a skipped number is refused by holder and CLI; a blob with an extra or missing stanza raises the alarm; re-seal starts only on a newly pinned epoch; a `strict` chain never lists an always-on recipient (property test); operations and `standard` epochs verify only against the strict chain's signers; a holder refuses a `standard` blob of a floored kind; re-seal and doctor `sealed-recipients` run per chain |
 | 3 | schema, store, create paths (API, CLI client-side), registries, export lists (metadata only), architecture test: `src/search/**`, `src/extraction/**`, `src/export/**` may not import `src/sealed/store.ts` | creating an entry without a pinned epoch of its chain is refused; a kind with `min_tier: strict` in a `standard` scope lands on the `strict` chain; table-count tests pass with every new column classified; a scope file (with WAL and free pages), a copy backup and an export contain no byte sequence of a test value created through the API; envelope round trip |
-| 4 | operations (draft, sign tool, revoke), release protocol, key-holder channel, reference always-on holder (daemon) with caps, journal, replay refusal, sinks `endpoint` and `caller`, events, **full `sealed-verify` of `standard` blobs** and doctor `sealed-unverified` | against a fake host that approves everything: a release without a signed operation, with a ref, requester or sink outside it, beyond `max_releases`, after `not_after` or with a journaled release id is refused by the holder; journal line before decryption; plaintext of `endpoint` releases never reaches the host; never in logs or on disk; every new `standard` blob reaches `verify_kind: full`; doctor warns at 24 hours and fails at 7 days |
+| 4 | operations (draft, sign tool, revoke), release protocol, key-holder channel, reference always-on holder (daemon) with caps, journal, replay refusal, sinks `endpoint` and `caller`, events, **full `sealed-verify` of `standard` blobs** and doctor `sealed-unverified`; host hardening of 3.1: signed integrity manifest (`groundnote sealed manifest draft|verify`), its check in the pre-release check and hourly, root-session push hook and its setup guide | a manifest value that differs (image digest, `sshd_config`, `authorized_keys`, a pinned epoch fingerprint) or a missing report stops releases and raises an event; an unsigned or wrongly signed manifest is refused; a test root session (SSH, privilege escalation, console) reaches the notifier before the shell prompt; a `caller` release is gone from memory after `delivery_ttl_s` (30 s); against a fake host that approves everything: a release without a signed operation, with a ref, requester or sink outside it, beyond `max_releases`, after `not_after` or with a journaled release id is refused by the holder; journal line before decryption; plaintext of `endpoint` releases never reaches the host; never in logs or on disk; every new `standard` blob reaches `verify_kind: full`; doctor warns at 24 hours and fails at 7 days |
 | 5 | reference contract, `resolve`, MCP tools, HTTP routes, errors, `pending` and `origin` | contract tests for every error code; `release-consumed` on second fetch; cross-scope ref → `scope-not-allowed` without existence leak; an agent-created entry is `pending` and refused for an operation |
 | 6 | interactive holder (Groundnote holder process with `age-plugin-se` per S2b; a small own Swift companion only if S2b failed): decrypt with Touch ID, `display` sink, the signed operation shown before the prompt, batch full verify of `strict` blobs, `confirm` signature via the signer | release of a `strict` entry with Touch ID; denial and timeout recorded; a prompt never shows text that is not in the signed operation except the labelled requester; `strict` blobs reach `verify_kind: full` after one batch |
 | 7 | **recovery**: recovery signer, `groundnote sealed recover`, `canary` kind and one canary entry per scope and chain, drill with `sealed.recovery_attested_at` and doctor `sealed-recovery`, re-seal after loss of the interactive holder | with the interactive holder removed: the recovery signer signs the next epoch and every holder accepts it; a `strict` canary is read on an offline machine with `age -d` and the paper identity and re-sealed to the new interactive recipient; a release of it then works with the new Touch ID key; doctor fails `sealed-recovery` after 365 days |
@@ -1071,7 +1126,7 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | O1 | Scrubbing data from before the feature needs a version-level tombstone (redaction removes whole targets), and later autonomous passes a **machine** path to it; redaction decisions 2 and 3 allow one transition and persons only (`docs/redaction.md` §0) | version-level tombstone, by a person in batches; a machine path only for the agreement rule (documents additionally need the plausibility check, A18); if not accepted, every retroactive scrub waits for a person |
 | O2 | Tables in the scope file or a separate sealed file per scope | scope file (6.1) |
 | O3 | Key-holder channel: HTTPS long poll on a private listener with signed messages, or ssh with a forced command as in the unlock agent | HTTPS: no shell account on the host, one auth model for both holder kinds |
-| O4 | Threat model: "root on the host" was out of scope; sealed entries promise protection against a **passive** root for stored data, and limits by signed operations, holder checks and events against an **active** one | accept and state it in `threat-model.md` |
+| O4 | Threat model: "root on the host" was out of scope; sealed entries promise protection against a **passive** root for stored data, and limits by signed operations, holder checks and events against an **active** one | **decided 2026-11-10**: in scope, answered by 3.1 (Touch ID-only root with a push per root session, signed integrity manifest checked by the holders, sinks outside the host and `caller` at 30 s, the intake residual risk carried); state it in `threat-model.md` (PR 2) |
 | O5 | Default tier for documents | `strict` |
 | O6 | Export of sealed tables | metadata only by default; ciphertext only through the ad hoc recovery export (10) |
 | O7 | Purpose codes: fixed list in code or configurable | configurable list, each code tied to a lawful basis in the guide |
@@ -1086,6 +1141,7 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | O16 | Who signs operations in an "always-on only" setup | a signer stays mandatory (Secretive on the laptop, recovery signer offline); without a signer there are no releases |
 | O17 | Who writes the stub and scrubs the DMS original: Groundnote through an adapter with write and delete rights, or an external executor that reports `scrubbed` with `complete` (13) | open; the executor variant keeps write and delete rights in the DMS out of Groundnote at the price of trusting the executor's report (mitigated by the required read-only check; a failing check leaves the report pending) |
 | O18 | Value changes in masked-identical repeats: (B, default) a candidate for a person per source, no comparison; (A) a holder compares the new value with the entry's current version in its own process, equal is dropped, different becomes a `pending` version | B. A gives an active root an equality oracle (A17): each guess is one repeat, readable from whether a version appears. Caps per entry and day on the holder, a journal line per comparison and an alarm above a threshold would bound it (a date of birth needs about 36,500 guesses; at 5 a day that is about 20 years), but on `standard` no person sees a single comparison, so the residual risk is a slow guessing attack the operator must notice from the alarms |
+| O19 | Encrypted VM (AMD SEV-SNP or Intel TDX) with attestation checked by the holders | later option, not part of this design; check task first (provider offer with source and date, cost, holder-side attestation check), 3.1 item 5 |
 
 ## 19. Requirements and where they are met
 
@@ -1142,4 +1198,5 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | R19, R20 | PR references of the DMS row, no duplicate `onSealedDeleted`; the hint dry run runs D and V and counts both at every detection level | 13, 17 PR 12, 20 |
 | Operator decision 2026-11-10: Touch ID | Secretive stays the signer; the interactive holder's key comes from the existing `age-plugin-se` (`tag` recipients, Touch ID access control), an own companion only if spike S2b fails | 4.2, 4.3, 5.6, 15, 17 PR 1 and 6, O9, O16 |
 | Operator decision 2026-11-10: third parties | lawful basis per scope (household exemption for private scopes; contract, legal obligation or legitimate interest for company scopes), no consent step; national copy rules stay an operator note | 16, 19 |
+| Operator decision 2026-11-10: active root (O4) | in scope; root and SSH only with Secretive keys and Touch ID, a push per root session via a PAM hook to the notifier; a signed integrity manifest checked by the holders before every release and hourly; sinks outside the host preferred, `caller` at 30 s; root reading values at intake while present carried as residual risk; encrypted VM as later option O19 | 3, 3.1, 5.1, 15, 17 PR 4, O4, O19 |
 | Operator decision 2026-11-10: no approval brake | documents follow the detection level like values and go to extraction unheld (A19); checksummed values and MRZ lines stay masked and sealed at intake, never lost; a forged document is bounded by the plausibility check, move-not-delete with a findable stub, the weekly digest and `restore` into the DMS (A18); this replaces "documents always a person" from the review round (S12 in the DMS plan) | 3, 11.1–11.3, 12, 13, 17 PR 10 and 12, O1 |
