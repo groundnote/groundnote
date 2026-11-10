@@ -10,7 +10,8 @@ import type { HolderId, RecipientSet } from "./statements.js";
  * with the signed set of the chain and epoch the blob names, without a key. One stanza per recipient, as many `X25519`
  * and `p256tag` stanzas as the set has recipients of that type, every `p256tag` tag belonging to a distinct recipient of
  * the set, nothing else. X25519 stanzas name no recipient: a swapped X25519 recipient passes (the documented limit),
- * and a tag binds no ciphertext; only the checking holder's own unwrap (a full verify) proves its own stanza.
+ * and a tag is computed from public data: any sealer can wrap a stanza to a foreign P-256 key and give it the tag of a
+ * pinned holder. Only the checking holder's own unwrap (a full verify, PR 4) proves anything about its own stanza.
  */
 
 export type BlobStructureCode =
@@ -25,8 +26,8 @@ export type BlobStructureCode =
 export interface BlobStructure {
   x25519: number;
   p256tag: number;
-  /** The holders whose `p256tag` stanza the header carries, in stanza order. */
-  tagHolders: HolderId[];
+  /** The holders a `p256tag` tag addresses, in stanza order; addressed, not able to decrypt: the tag can be forged. */
+  tagsAddressed: HolderId[];
 }
 
 /** `-> X25519 <share>` and `-> p256tag <tag> <enc>`: the argument lengths in bytes; every body is the wrapped 16-byte file key. */
@@ -68,7 +69,8 @@ function tagRecipients(set: RecipientSet): TagRecipient[] {
 }
 
 export function checkBlobStructure(blob: Uint8Array, set: RecipientSet): { ok: true; structure: BlobStructure } | (Failure<BlobStructureCode> & { header?: AgeHeaderCode }) {
-  const parsed = parseAgeHeader(blob);
+  const parsed = parseAgeHeader(blob, set.recipients.length);
+  if (!parsed.ok && parsed.code === "sealed-age-header-stanza-limit") return { ok: false, code: "sealed-blob-stanza-count" };
   if (!parsed.ok) return { ok: false, code: "sealed-blob-header", header: parsed.code };
   const { stanzas } = parsed.header;
   if (stanzas.some((stanza) => !STANZA_ARGS.has(stanza.type))) return { ok: false, code: "sealed-blob-stanza-type" };
@@ -78,13 +80,13 @@ export function checkBlobStructure(blob: Uint8Array, set: RecipientSet): { ok: t
   const expected = tagRecipients(set);
   const tagArgs = args.filter((arg, i): arg is Buffer[] => arg !== undefined && stanzas[i]?.type === "p256tag");
   if (tagArgs.length !== expected.length) return { ok: false, code: "sealed-blob-recipient-types" };
-  const tagHolders: HolderId[] = [];
+  const tagsAddressed: HolderId[] = [];
   for (const [tag, enc] of tagArgs) {
     if (tag === undefined || enc === undefined) return { ok: false, code: "sealed-blob-stanza-shape" };
     const owner = expected.find((recipient) => tagOf(enc, recipient.hash).equals(tag));
     if (owner === undefined) return { ok: false, code: "sealed-blob-unknown-tag" };
-    if (tagHolders.includes(owner.holder)) return { ok: false, code: "sealed-blob-tag-twice" };
-    tagHolders.push(owner.holder);
+    if (tagsAddressed.includes(owner.holder)) return { ok: false, code: "sealed-blob-tag-twice" };
+    tagsAddressed.push(owner.holder);
   }
-  return { ok: true, structure: { x25519: stanzas.length - tagArgs.length, p256tag: tagArgs.length, tagHolders } };
+  return { ok: true, structure: { x25519: stanzas.length - tagArgs.length, p256tag: tagArgs.length, tagsAddressed } };
 }

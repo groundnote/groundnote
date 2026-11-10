@@ -67,6 +67,16 @@ function isCompressedP256(point: Buffer): boolean {
   }
 }
 
+const X25519_P = 2n ** 255n - 19n;
+
+/**
+ * A u-coordinate below 2^255 − 19 with bit 255 clear: X25519 ignores bit 255 and reduces mod p, so any other
+ * encoding is a second spelling of the same key and would give one key two fingerprints.
+ */
+function isCanonicalX25519(key: Buffer): boolean {
+  return ((key[31] ?? 0) & 0x80) === 0 && BigInt(`0x${Buffer.from(key).reverse().toString("hex")}`) < X25519_P;
+}
+
 export function decodeAgeRecipient(recipient: string): { ok: true; recipient: AgeRecipientKey } | { ok: false; code: AgeRecipientCode } {
   const separator = recipient.lastIndexOf("1");
   const hrp = recipient.slice(0, separator);
@@ -79,6 +89,6 @@ export function decodeAgeRecipient(recipient: string): { ok: true; recipient: Ag
   if (form === undefined) return { ok: false, code: "sealed-recipient-hrp" };
   const key = wordsToBytes(words.slice(0, -6));
   if (key?.length !== form.bytes) return { ok: false, code: "sealed-recipient-length" };
-  if (form.type === "p256tag" && !isCompressedP256(key)) return { ok: false, code: "sealed-recipient-point" };
+  if (form.type === "p256tag" ? !isCompressedP256(key) : !isCanonicalX25519(key)) return { ok: false, code: "sealed-recipient-point" };
   return { ok: true, recipient: { type: form.type, key } };
 }

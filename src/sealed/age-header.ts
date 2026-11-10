@@ -20,7 +20,7 @@ export interface AgeHeader {
   length: number;
 }
 
-export type AgeHeaderCode = "sealed-age-header-version" | "sealed-age-header-line" | "sealed-age-header-stanza" | "sealed-age-header-body" | "sealed-age-header-mac" | "sealed-age-header-payload";
+export type AgeHeaderCode = "sealed-age-header-version" | "sealed-age-header-line" | "sealed-age-header-stanza" | "sealed-age-header-body" | "sealed-age-header-mac" | "sealed-age-header-payload" | "sealed-age-header-stanza-limit";
 
 const VERSION_LINE = "age-encryption.org/v1";
 const BODY_LINE = 64;
@@ -72,13 +72,14 @@ function readStanza(line: string, lines: Lines): AgeStanza {
   return { type, args, body: readBody(lines) };
 }
 
-function parse(blob: Uint8Array): AgeHeader {
+function parse(blob: Uint8Array, maxStanzas: number): AgeHeader {
   const lines = new Lines(blob);
   if (lines.next() !== VERSION_LINE) throw new HeaderError("sealed-age-header-version");
   const stanzas: AgeStanza[] = [];
   for (;;) {
     const line = lines.next();
     if (line.startsWith("-> ")) {
+      if (stanzas.length === maxStanzas) throw new HeaderError("sealed-age-header-stanza-limit");
       stanzas.push(readStanza(line, lines));
       continue;
     }
@@ -90,9 +91,10 @@ function parse(blob: Uint8Array): AgeHeader {
   }
 }
 
-export function parseAgeHeader(blob: Uint8Array): { ok: true; header: AgeHeader } | { ok: false; code: AgeHeaderCode } {
+/** Stops at the first stanza beyond `maxStanzas`, before reading it, so a header of many stanzas costs no memory. */
+export function parseAgeHeader(blob: Uint8Array, maxStanzas: number): { ok: true; header: AgeHeader } | { ok: false; code: AgeHeaderCode } {
   try {
-    return { ok: true, header: parse(blob) };
+    return { ok: true, header: parse(blob, maxStanzas) };
   } catch (error) {
     if (error instanceof HeaderError) return { ok: false, code: error.code };
     throw error;

@@ -1,6 +1,8 @@
+import { createHash, createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { encryptToRecipients } from "../../src/keys/age.js";
 import { parseAgeHeader } from "../../src/sealed/age-header.js";
+import { decodeAgeRecipient } from "../../src/sealed/age-recipient.js";
 import type { AgeStanza } from "../../src/sealed/age-header.js";
 import { checkBlobStructure } from "../../src/sealed/blob-structure.js";
 import { RecipientSet } from "../../src/sealed/statements.js";
@@ -30,7 +32,7 @@ function code(blob: Uint8Array, set: RecipientSet = SET): string | undefined {
 }
 
 async function stanzasTo(recipients: readonly string[]): Promise<AgeStanza[]> {
-  const parsed = parseAgeHeader(await encryptToRecipients(PLAIN, recipients));
+  const parsed = parseAgeHeader(await encryptToRecipients(PLAIN, recipients), 8);
   if (!parsed.ok) throw new Error(parsed.code);
   return parsed.header.stanzas;
 }
@@ -42,7 +44,7 @@ function withStanza(stanzas: readonly AgeStanza[], index: number, stanza: AgeSta
 describe("structural blob check", () => {
   it("passes a typage blob to one tag and two X25519 recipients and counts them", async () => {
     const checked = checkBlobStructure(await encryptToRecipients(PLAIN, [TAG, ALWAYS_ON, RECOVERY]), SET);
-    expect(checked).toEqual({ ok: true, structure: { x25519: 2, p256tag: 1, tagHolders: [INTERACTIVE_HOLDER] } });
+    expect(checked).toEqual({ ok: true, structure: { x25519: 2, p256tag: 1, tagsAddressed: [INTERACTIVE_HOLDER] } });
   });
 
   it("passes the stanzas in any order", async () => {
@@ -88,7 +90,7 @@ describe("structural blob check", () => {
       { type: "mlkem768p256tag", args: [b64(Buffer.alloc(4, 1)), b64(Buffer.alloc(65, 2))], body },
     ]) {
       expect(code(withStanza(stanzas, 2, stanza))).toBe("sealed-blob-stanza-type");
-      expect(code(ageFile([...stanzas, stanza]))).toBe("sealed-blob-stanza-type");
+      expect(code(ageFile([...stanzas, stanza]))).toBe("sealed-blob-stanza-count");
     }
   });
 
@@ -106,6 +108,23 @@ describe("structural blob check", () => {
     const checked = checkBlobStructure(Buffer.from("age-encryption.org/v1\n--- x\n"), SET);
     expect(checked).toEqual({ ok: false, code: "sealed-blob-header", header: "sealed-age-header-mac" });
     expect(code(Buffer.from("not an age file"))).toBe("sealed-blob-header");
+  });
+
+  it("stops a header of a million stanzas at the set's size as a stanza count alarm", () => {
+    const huge = Buffer.concat([Buffer.from(`age-encryption.org/v1\n${"-> a\n\n".repeat(1_000_000)}--- ${b64(Buffer.alloc(32))}\n`), Buffer.alloc(32)]);
+    expect(code(huge)).toBe("sealed-blob-stanza-count");
+  });
+
+  it("passes a forged p256tag tag: the documented limit, a tag addresses a holder but proves no unwrap", async () => {
+    const stanzas = await stanzasTo([tagRecipient(), ALWAYS_ON, RECOVERY]);
+    const foreign = stanzas[0];
+    const pinned = decodeAgeRecipient(TAG);
+    if (foreign === undefined || !pinned.ok) throw new Error("no stanza");
+    const enc = Buffer.from(foreign.args[1] ?? "", "base64");
+    const pinnedHash = createHash("sha256").update(pinned.recipient.key).digest().subarray(0, 4);
+    const forgedTag = createHmac("sha256", "age-encryption.org/p256tag").update(enc).update(pinnedHash).digest().subarray(0, 4);
+    const forged = withStanza(stanzas, 0, { ...foreign, args: [b64(forgedTag), foreign.args[1] ?? ""] });
+    expect(checkBlobStructure(forged, SET)).toEqual({ ok: true, structure: { x25519: 2, p256tag: 1, tagsAddressed: [INTERACTIVE_HOLDER] } });
   });
 
   it("passes a swapped X25519 recipient: the documented limit, X25519 stanzas name no recipient", async () => {

@@ -1923,22 +1923,25 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   enrolment refuse a chain that breaks it. Epochs count per chain (exactly previous + 1); a host-registered holder is inert
   until a signed epoch names it.
 - **Recipients** (PR 2d, D422; `decodeAgeRecipient`, `src/sealed/age-recipient.ts`): plain bech32 (BIP 173) in lower
-  case with a valid checksum and zero padding; HRP `age` carries 32 X25519 bytes, HRP `age1tag` a compressed
-  P-256 point of 33 bytes on the curve (typage's `TagRecipient`); every other HRP (`age1pq`, `age1tagpq`, plugins) is
+  case with a valid checksum and zero padding; HRP `age` carries 32 X25519 bytes in canonical form (bit 255 clear,
+  below 2^255 − 19), HRP `age1tag` a compressed P-256 point of 33 bytes on the curve (typage's `TagRecipient`); every other HRP (`age1pq`, `age1tagpq`, plugins) is
   refused (`sealed-recipient-not-bech32`, `-checksum`, `-hrp`, `-length`, `-point`).
 - **Structural blob check** (PR 2d, D422; `checkBlobStructure(blob, set)`, `src/sealed/blob-structure.ts`, proposal
   §4.6), against the set of the chain and epoch the blob names, without a key. The header is read by an own strict
   parser (`src/sealed/age-header.ts`: version line, stanzas, MAC line; printable lines, canonical unpadded base64,
   64-character body lines and a shorter last one, a 32-byte MAC, at least 32 payload bytes; the MAC is not checked).
+  The parser stops at the first stanza beyond the set's recipient count, before reading it (`sealed-blob-stanza-count`), so a huge header costs no memory.
   Only `X25519` (one 32-byte argument) and `p256tag` (a 4-byte tag and a 65-byte share) stanzas with a 32-byte body;
   one stanza per recipient; as many `p256tag` stanzas as the set has `age1tag1…` recipients; every tag equal to
   `HMAC-SHA256(key "age-encryption.org/p256tag", share ‖ SHA-256(point)[0:4])[0:4]` of a distinct recipient. Alarm
   codes: `sealed-blob-header` (with the parser's `sealed-age-header-*` code), `sealed-blob-stanza-type` (scrypt, grease,
   plugin, post-quantum), `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`, `sealed-blob-recipient-types`,
-  `sealed-blob-unknown-tag`, `sealed-blob-tag-twice`; success counts `x25519` and `p256tag` and names the tag
-  holders. **Limit:** X25519 stanzas name no recipient, so a swapped X25519 recipient passes, and a tag binds no
-  ciphertext; only the checking holder's own unwrap (full verify, PR 4) proves its own stanza, and the recovery
-  drill the recovery stanza (proposal §5.8). Nothing calls the check before PR 4.
+  `sealed-blob-unknown-tag`, `sealed-blob-tag-twice`; success counts `x25519` and `p256tag` and names in
+  `tagsAddressed` the holders the tags address. **Limit:** X25519 stanzas name no recipient, so a swapped X25519
+  recipient passes; a tag is computed from public data, so any sealer (the host, a client with `sealed-write`) can
+  wrap a stanza to a foreign P-256 key and give it a pinned holder's tag, and it passes too. `tagsAddressed` means
+  "addressed by the tag", never "able to decrypt"; only the checking holder's own unwrap (full verify, PR 4) proves
+  its own stanza, and the recovery drill the recovery stanza (proposal §5.8). Nothing calls the check before PR 4.
 - **Pinning** (PR 2, D420; `pinDecision`). Strict epoch 1 is signed by one of its own signers and pinned on
   every holder and in the CLI only after a person compared its fingerprints there (trust on first use). A
   later strict epoch needs a signer of the previous strict epoch; a standard epoch a signer of the strict

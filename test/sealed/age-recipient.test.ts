@@ -51,6 +51,21 @@ describe("age recipients", () => {
     expect(code(bech32("age1tag", Buffer.concat([Buffer.from([2]), Buffer.alloc(32, 0xff)])))).toBe("sealed-recipient-point");
   });
 
+  it("refuses a second spelling of an X25519 key: bit 255 set or a u-coordinate of at least 2^255 - 19", async () => {
+    const decoded = decodeAgeRecipient(await x25519Recipient());
+    if (!decoded.ok) throw new Error(decoded.code);
+    const highBit = Buffer.from(decoded.recipient.key);
+    highBit[31] = (highBit[31] ?? 0) | 0x80;
+    expect(code(bech32("age", highBit))).toBe("sealed-recipient-point");
+    const p = Buffer.alloc(32, 0xff);
+    p[0] = 0xed;
+    p[31] = 0x7f;
+    expect(code(bech32("age", p))).toBe("sealed-recipient-point");
+    p[0] = 0xec;
+    expect(code(bech32("age", p))).toBeUndefined();
+    expect(AgeRecipient.safeParse(bech32("age", highBit)).success).toBe(false);
+  });
+
   it("refuses non-zero padding bits and upper case, so a key has one spelling", async () => {
     const words = toWords(Buffer.alloc(32, 1));
     words[words.length - 1] = (words[words.length - 1] ?? 0) | 1;
