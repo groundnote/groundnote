@@ -82,6 +82,7 @@ The status columns follow `docs/cli.md` §6 (full conditions there). "Fix" is wh
 | `extraction-batch` | No batch open longer than 25 h, none left undeleted or lost, none with 10 or more failed steps in a row (that one fails the line) | Read the service log (`extraction-batch-*`); keep the API key until the batch is deleted |
 | `quality` | The nightly quality run (if configured) is recent and green | Look at the named scope's last run |
 | `notion-verification` | No Notion verification token waits | Enter the token in Notion (`groundnote notion verification` shows it), then set the connector's webhook secret |
+| `sealed-recipients` | Every scope under `sealed.scopes` has a strict chain that passes the check from epoch 1, its tier and `min_tier` match the signed chains, `/usr/bin/ssh-keygen` is executable; a chain without pin evidence warns | The line names the fix: `groundnote sealed chain draft <scope> --tier strict`, sign, `sealed chain submit`; a rebase for a wrong epoch; the interactive holder's confirmation for the warning. A root host can forge this check; the pins on the holders and on your machine (`sealed chain verify`) are what protects |
 
 ## Common problems
 

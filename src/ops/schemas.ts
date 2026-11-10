@@ -180,6 +180,7 @@ export const CHECK_IDS = [
   "extraction-batch",
   "quality",
   "notion-verification",
+  "sealed-recipients",
 ] as const;
 export const CheckId = z.enum(CHECK_IDS);
 export type CheckId = z.infer<typeof CheckId>;
