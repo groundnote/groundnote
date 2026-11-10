@@ -63,12 +63,12 @@ function answerOf(db: Db, tier: Tier = "strict"): ChainAnswer {
 }
 
 function facts(answer: ChainAnswer | null, sealed: SealedConfig = SEALED, change: Partial<SealedRecipientsFacts> = {}): SealedRecipientsFacts {
-  return { host: true, config: { instance: "inst-a", sealed }, keygen: KEYGEN, chains: [{ scope: "acme", tier: sealed.scopes.acme?.tier ?? "strict", chain: answer === null ? { ok: false, code: "scope-unknown" } : { ok: true, answer } }], ...change };
+  return { host: true, config: { instance: "inst-a", sealed }, keygen: KEYGEN, chains: [{ scope: "acme", tier: sealed.scopes.acme?.tier ?? "strict", chain: answer === null ? { ok: false, code: "scope-unknown" } : { ok: true, answer } }], holders: null, ...change };
 }
 
 describe("doctor sealed-recipients", () => {
   it("skips without the sealed block, away from the host and while the service does not answer", async () => {
-    expect(await checkSealedRecipients({ host: true, config: { instance: "inst-a" }, keygen: KEYGEN, chains: null })).toMatchObject({ status: "skip", message: "no sealed block in groundnote.json" });
+    expect(await checkSealedRecipients({ host: true, config: { instance: "inst-a" }, keygen: KEYGEN, chains: null, holders: null })).toMatchObject({ status: "skip", message: "no sealed block in groundnote.json" });
     expect(await checkSealedRecipients({ ...facts(null), host: false })).toMatchObject({ status: "skip" });
     expect(await checkSealedRecipients({ ...facts(null), chains: null })).toMatchObject({ status: "skip", message: "the service did not answer (see ops-socket)" });
   });
@@ -138,6 +138,21 @@ describe("doctor sealed-recipients", () => {
     const finding = await checkSealedRecipients({ ...facts(null), chains: [{ scope: "acme", tier: "strict", chain: { ok: false, code: crashed } }] });
     expect(finding.remedy).toContain("read the service log");
     expect(finding.remedy).not.toContain("CLI of the service's version");
+  });
+
+  it("warns for a registered, not revoked holder that no epoch that counts names, with its fix (D426)", async () => {
+    const answer = answerOf(await confirmed());
+    const holder = (id: string, status: "active" | "revoked" = "active") => ({ id, kind: "interactive", status });
+    const listed = (holders: ReturnType<typeof holder>[]) => checkSealedRecipients(facts(answer, SEALED, { holders: { ok: true, holders } }));
+    expect(await listed([holder(interactive.holder), holder("h-revoked1", "revoked")])).toMatchObject({ status: "ok" });
+    const stray = await listed([holder(interactive.holder), holder("h-strayaa1")]);
+    expect(stray).toMatchObject({ status: "warn", message: "key holder h-strayaa1 is registered, but no epoch that counts names it in any sealed scope" });
+    expect(stray.remedy).toContain("groundnote keyholder disable h-strayaa1");
+    expect(stray.remedy).toContain("groundnote sealed chain draft <scope>");
+    const unknownScope = await checkSealedRecipients({ ...facts(null), holders: { ok: true, holders: [holder("h-strayaa1")] } });
+    expect(unknownScope.message).not.toContain("h-strayaa1");
+    const refused = await checkSealedRecipients(facts(answer, SEALED, { holders: { ok: false, code: "sealed-off" } }));
+    expect(refused).toMatchObject({ status: "warn", message: "the service gave no key holder list (sealed-off)" });
   });
 
   it("fails when an epoch does not pass the check from epoch 1", async () => {

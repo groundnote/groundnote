@@ -40,7 +40,12 @@ export interface SealedRecipientsFacts {
   keygen: string;
   /** Null when the service did not answer `GET /ops/status`. */
   chains: SealedScopeChain[] | null;
+  /** `GET /ops/keyholders`, the only reader of `key_holder` (D425); null when the chains are null. */
+  holders: HoldersFetch | null;
 }
+
+/** The registered key holders as `keyholder list` gives them, or the error code of the service (or `UNKNOWN_SHAPE`). */
+export type HoldersFetch = { ok: true; holders: { id: string; kind: string; status: "active" | "revoked" }[] } | { ok: false; code: string };
 
 interface Line {
   status: "warn" | "fail";
@@ -220,6 +225,38 @@ async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed
   return [...lines, ...headLines(scope, answer, hasStandard ? ["strict", "standard"] : ["strict"])];
 }
 
+/** The holders an epoch that counts names in this scope; null when the service gave no consistent chain to read them from. */
+function namedHolders(item: SealedScopeChain): string[] | null {
+  if (!item.chain.ok) return null;
+  const strict = chainOf(item.chain.answer, "strict");
+  const standard = chainOf(item.chain.answer, "standard");
+  if (!strict.ok || !standard.ok) return null;
+  const counting = [...strict.epochs, ...standard.epochs].filter((entry) => counts(entry, strict.epochs));
+  return counting.flatMap((entry) => entry.set.recipients.map((r) => r.holder));
+}
+
+/**
+ * A holder registered and not revoked that no epoch that counts names in any scope: nothing is sealed to it, and it can
+ * still sign in. Only when every scope gave a consistent chain, else a holder might stand in the one that did not.
+ */
+function holderLines(holders: HoldersFetch | null, chains: readonly SealedScopeChain[]): Line[] {
+  if (holders === null) return [];
+  if (!holders.ok) return [{ status: "warn", message: `the service gave no key holder list (${shownCode(holders.code)})`, remedy: "see `groundnote keyholder list` and the service log" }];
+  const named = chains.map(namedHolders);
+  if (named.some((list) => list === null)) return [];
+  const seen = new Set(named.flatMap((list) => list ?? []));
+  return holders.holders
+    .filter((holder) => holder.status === "active" && !seen.has(holder.id))
+    .map((holder) => {
+      const id = shownCode(holder.id);
+      return {
+        status: "warn" as const,
+        message: `key holder ${id} is registered, but no epoch that counts names it in any sealed scope`,
+        remedy: `add ${id} to the recipients of the next epoch of its scope (\`groundnote sealed chain draft <scope> --tier <tier> --from <recipients.json>\`), or revoke it with \`groundnote keyholder disable ${id}\``,
+      };
+    });
+}
+
 /** One finding over every scope of `sealed.scopes`: the worst line decides, every red line names its own fix. */
 export async function checkSealedRecipients(facts: SealedRecipientsFacts): Promise<Finding> {
   if (!facts.host) return skip(ID, NO_HOST);
@@ -235,6 +272,7 @@ export async function checkSealedRecipients(facts: SealedRecipientsFacts): Promi
     return skip(ID, "the service did not answer (see ops-socket)");
   }
   for (const item of facts.chains) lines.push(...(await scopeLines(facts, facts.config.instance, sealed, item, keygenOk)));
+  lines.push(...holderLines(facts.holders, facts.chains));
   const status = worst(lines.map((l) => l.status));
   if (status === "skip") return ok(ID, `${String(facts.chains.length)} sealed scopes match their signed chains`);
   const message = lines.map((l) => l.message).join("; ");

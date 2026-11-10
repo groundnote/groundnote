@@ -18,7 +18,8 @@ All notable changes to this project are documented here. The format follows
 - `groundnote doctor` check `sealed-recipients` (architecture.md §16.3, D426): per scope of `sealed.scopes` it fails
   without a strict chain, when `tier` or a `min_tier` differs from the signed chains, when an epoch fails the check again
   from epoch 1 or when `/usr/bin/ssh-keygen` is not executable, and warns for a chain without a sealing head.
-  `GET /ops/sealed/:scope/chain` answers `sealing_head`, which `sealed chain show` prints.
+  `GET /ops/sealed/:scope/chain` answers `sealing_head`, which `sealed chain show` prints. It also warns for a key holder
+  registered and not revoked that no epoch that counts names in any sealed scope (`GET /ops/keyholders`).
 - `groundnote sealed chain pin` and `verify` (architecture.md §16.5, D424): the operator pins a scope's recipient chains
   on their own machine, from `--remote <host>` over ssh or from `--file`, into a pin store under
   `~/.config/groundnote/sealed-pins` (0700/0600). The instance is the operator's `--instance`, and a remote stays bound
