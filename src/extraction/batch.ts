@@ -486,7 +486,11 @@ export function batchHealth(db: Db, now: Date): BatchHealth {
   return { open: row.open, oldest_submitted_at: row.oldest, undeleted: row.undeleted, lost: row.lost };
 }
 
-/** Whether a scope file holds a batch that still needs the provider; the start then requires the batch key (D415). */
+/**
+ * Whether a scope file holds a batch that still needs the provider; the start then requires the batch key (D415). A file
+ * the start reads before its migration 0037 has no such table and so no batch.
+ */
 export function hasOpenBatches(db: Db): boolean {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'extraction_batch'").get() === undefined) return false;
   return openBatches(db).length > 0;
 }

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import type { Logger } from "../log.js";
-import { openConnection, storagePragmasOf, type Db } from "./connection.js";
+import { openConnection, openUntrusted, storagePragmasOf, type Db } from "./connection.js";
 import { latestVersion, migrate, MigrationGapError, schemaVersion } from "./migrate.js";
 import { scopeMigrations } from "./migrations/scope/index.js";
 import type { OpsStore } from "./ops-store.js";
@@ -171,6 +171,22 @@ export class ScopeStore {
     }
     this.handles.set(scope, db);
     return db;
+  }
+
+  /**
+   * Reads a scope file without opening it for the service: read-only, no migration, no check and no cached handle, so
+   * the first request still opens and checks the file as before. Undefined for a missing file. The start reads open
+   * Message Batches through it (D415).
+   */
+  peek<T>(scope: string, read: (db: Db) => T): T | undefined {
+    if (!existsSync(this.path(scope))) return undefined;
+    // Read-only with the storage pragmas of every handle; the live file is read like any other here, nothing is written.
+    const db = openUntrusted(this.path(scope));
+    try {
+      return read(db);
+    } finally {
+      db.close();
+    }
   }
 
   /** Raises the remembered version count after a committed write to the scope. */

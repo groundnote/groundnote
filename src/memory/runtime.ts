@@ -347,7 +347,8 @@ export function proposalLinks(config: Config, log: Logger): FileProposalLink {
  * holds such a row fails with the reason, instead of running on without the runner.
  */
 function refuseOpenBatches(config: Config, scopes: MemoryDeps["scopes"]): void {
-  const held = config.scopes.map((s) => s.name).filter((scope) => scopes.exists(scope) && hasOpenBatches(scopes.open(scope)));
+  // `peek`, not `open`: the start must not open and cache every scope file ahead of its first request.
+  const held = config.scopes.map((s) => s.name).filter((scope) => scopes.peek(scope, hasOpenBatches) === true);
   if (held.length === 0) return;
   const e = config.memory.extraction;
   throw new StartupError(
