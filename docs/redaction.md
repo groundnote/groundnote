@@ -1103,7 +1103,7 @@ as `quote`, `timestamp`, `link` = `null`) and gains `redacted: {at, category}`; 
 | `src/redaction/purge.ts` | hook runner, search-log scrub, archives, `compact` and retries | redaction/derived, graph/normalize | redaction |
 | `src/redaction/residue.ts` | `residue(db)`, `residueByTarget(db)`: covered rows with other values, index rows of redacted targets; `redactionFacts` for `GET /ops/status` (read only) | db, vector-store (`countRuleVectors`, AT6) | redaction, `src/ops/app.ts` |
 | `src/redaction/replay.ts` | `replayIntoLive`, `replayIntoCopy` (section 7); cannot create a tombstone that is not in the journal | redaction/purge, residue, db/migrate | `src/main.ts` (open hook), `src/backup/restore.ts`, `verify.ts` |
-| `src/keys/**` | key directory, `age.ts` (encrypt, decrypt, header checks), `mac.ts` (proof of origin of a copy) | `age-encryption`, node | backup, `src/http/routes/export.ts`, ops, doctor, `src/main.ts` (wiring) |
+| `src/keys/**` | key directory, `age.ts` (encrypt, decrypt, header checks), `mac.ts` (proof of origin of a copy), `age-header.ts` and `age-recipient.ts` (read without the cipher, architecture.md §16.5) | `age-encryption`, node | backup, `src/http/routes/export.ts`, ops, doctor, `src/main.ts` (wiring); `src/sealed/**` only the three age files, never the key directory or `mac.ts` (architecture.md §16.2, D422) |
 
 Architecture tests (`test/arch/architecture.test.ts`; the labels `AT2c` and `AT6` of the first draft were
 taken by then):

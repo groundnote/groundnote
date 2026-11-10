@@ -87,7 +87,7 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
 | `src/approval/` | server-rendered pages (`hono/html`, no client JS), dev login, "Structure changes" | auth, domain, search, graph, decision, structure |
 | `src/ops/` listener | ops listener on a Unix socket (`app.ts`): scopes, grants, backup run/probe/verify, `GET /ops/status`, `GET /ops/feeders`, source refresh (section 11); runs inside the service | config, db, backup, export, ops/doctor (pure checks), feeders |
 | `src/redaction/` | ([redaction.md](redaction.md) section 6) `redact.ts` (only writer of new tombstones outside replay), `replay.ts`, `purge.ts`, `derived.ts`, `residue.ts`, `targets.ts`, `preview.ts`, `schemas.ts` | db, domain, graph, search/lexical; imported only as AT2e says |
-| `src/keys/` | `age.ts` (the only importer of `age-encryption`), `directory.ts` (`GROUNDNOTE_KEY_DIR`) | node | backup, `src/http/routes/export.ts`, ops, doctor, `src/main.ts` |
+| `src/keys/` | `age.ts` (the only importer of `age-encryption`), `directory.ts` (`GROUNDNOTE_KEY_DIR`), `age-header.ts` and `age-recipient.ts` (age header and recipients read without the cipher, D422) | node | backup, `src/http/routes/export.ts`, ops, doctor, `src/main.ts`; `src/sealed/**` only `age.ts`, `age-header.ts`, `age-recipient.ts` (16.2) |
 | `src/ops/` CLI | `groundnote` (`cli.ts` bin entry, `cli-run.ts`, `cli-*.ts`, [cli.md](cli.md)) and `doctor/` (`checks.ts`, `service-checks.ts`, `stage-checks.ts`, `checks-redaction.ts` pure check functions, gatherers); `cli.ts` loads `main.ts` by dynamic `import()` for `serve`, the rest of `ops` never imports it | config, backup (local restore), export (archive format), security/model-output, ops/doctor, the pure parsers `feeders/jamie-transcript.ts` and `feeders/mail-parse.ts`, and from domain/search/graph **only the schema modules**: `domain/schemas.ts`, `domain/ids.ts`, `domain/source-schemas.ts`, `domain/proposal-schemas.ts`, `search/schemas.ts`, `graph/schemas.ts`, `graph/ids.ts`, `graph/page.ts`, `graph/config.ts`, `graph/link-types.ts` — **never** decision, structure, approval, redaction, mcp, http, auth or a writer module |
 | `src/sealed/` | (section 16, not built) `store.ts`, the only writer of `sealed_entry`, `sealed_version` and generation 1 of `sealed_blob` (PR 3); `intake.ts` (PR 9); `mask.ts` (PR 11) | fixed in PR 3 |
 | `src/main.ts` | wiring for `groundnote serve` | all |
@@ -1681,7 +1681,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D420.
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D420, D422.
 
 ### 16.1 Invariants of the sealed store
 
@@ -1710,7 +1710,9 @@ named by their PR. **AT-S1** (PR 3): no file in `src/search/**`, `src/extraction
 imports `src/sealed/store.ts` (transitive closure as AT1, Q1 decided). **AT-S2** (PR 9): every
 source writer (feeders, the lane path, `/v1/sources`, the Notion connector, attachment text including OCR
 text from a DMS) passes `intake.ts`. `age-encryption` stays imported only by `src/keys/age.ts`; host-side
-encryption to `age1tag1…` uses typage's `TagRecipient`, no plugin, no native code.
+encryption to `age1tag1…` uses typage's `TagRecipient`, no plugin, no native code (`encryptToRecipients`, PR 2d).
+`src/sealed/**` imports from `src/keys/**` only `age.ts`, `age-header.ts` and `age-recipient.ts`, never the key
+directory or `mac.ts` (architecture test, D422).
 
 ### 16.3 Configuration `sealed` (PR 2 and later)
 
@@ -1869,7 +1871,8 @@ const CandidateId = z.string().regex(/^[a-z][a-z0-9-]{1,39}-c\d{4,}$/);         
 const HolderId = z.string().regex(/^h-[a-z0-9]{8}$/);                  // instance-wide, not bound to a scope
 const SshPublicKey = z.string().regex(/^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+={0,2}$/); // one OpenSSH line, no comment
 const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);  // as `ssh-keygen -lf` prints it; every *_fingerprint of a signer
-const HolderKey = { holder: HolderId, recipient: z.string().regex(/^age1(?:tag1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/), // bech32, lower case
+const HolderKey = { holder: HolderId, recipient: z.string().regex(/^age1(?:tag1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/) // bech32, lower case
+    .superRefine(decodesAsAgeRecipient),                                // checksum, zero padding, 32 or 33 bytes, point (D422)
   fingerprint: Sha256 };                                                // SHA-256 of the recipient string (D420)
 const Recipient = z.discriminatedUnion("kind", [
   z.object({ ...HolderKey, kind: z.literal("always-on"), signing_key: SshPublicKey }).strict(),
@@ -1916,7 +1919,24 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
 - `strict` lists no always-on recipient; `standard` exactly one always-on (Q9), at least one interactive and
   one recovery recipient; the signed `RecipientSet` states this (`chainShape`), so holders, CLI and
   enrolment refuse a chain that breaks it. Epochs count per chain (exactly previous + 1); a host-registered holder is inert
-  until a signed epoch names it. The structural blob check: proposal §4.6.
+  until a signed epoch names it.
+- **Recipients** (PR 2d, D422; `decodeAgeRecipient`, `src/keys/age-recipient.ts`): plain bech32 (BIP 173) in lower
+  case with a valid checksum and zero padding; HRP `age` carries 32 X25519 bytes, HRP `age1tag` a compressed
+  P-256 point of 33 bytes on the curve (typage's `TagRecipient`); every other HRP (`age1pq`, `age1tagpq`, plugins) is
+  refused (`age-recipient-not-bech32`, `-checksum`, `-hrp`, `-length`, `-point`).
+- **Structural blob check** (PR 2d, D422; `checkBlobStructure(blob, set)`, `src/sealed/blob-structure.ts`, proposal
+  §4.6), against the set of the chain and epoch the blob names, without a key. The header is read by an own strict
+  parser (`src/keys/age-header.ts`: version line, stanzas, MAC line; printable lines, canonical unpadded base64,
+  64-character body lines and a shorter last one, a 32-byte MAC, at least 32 payload bytes; the MAC is not checked).
+  Only `X25519` (one 32-byte argument) and `p256tag` (a 4-byte tag and a 65-byte share) stanzas with a 32-byte body;
+  one stanza per recipient; as many `p256tag` stanzas as the set has `age1tag1…` recipients; every tag equal to
+  `HMAC-SHA256(key "age-encryption.org/p256tag", share ‖ SHA-256(point)[0:4])[0:4]` of a distinct recipient. Alarm
+  codes: `sealed-blob-header` (with the parser's `age-header-*` code), `sealed-blob-stanza-type` (scrypt, grease,
+  plugin, post-quantum), `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`, `sealed-blob-recipient-types`,
+  `sealed-blob-unknown-tag`, `sealed-blob-tag-twice`; success counts `x25519` and `p256tag` and names the tag
+  holders. **Limit:** X25519 stanzas name no recipient, so a swapped X25519 recipient passes, and a tag binds no
+  ciphertext; only the checking holder's own unwrap (full verify, PR 4) proves its own stanza, and the recovery
+  drill the recovery stanza (proposal §5.8). Nothing calls the check before PR 4.
 - **Pinning** (PR 2, D420; `pinDecision`). Strict epoch 1 is signed by one of its own signers and pinned on
   every holder and in the CLI only after a person compared its fingerprints there (trust on first use). A
   later strict epoch needs a signer of the previous strict epoch; a standard epoch a signer of the strict

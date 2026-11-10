@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The structural blob check of sealed entries (architecture.md §16.5, D422), not wired yet: an own strict reader of the
+  age header, `checkBlobStructure` against a signed recipient set (one `X25519` or `p256tag` stanza per recipient,
+  each tag of a distinct recipient; a swapped X25519 recipient passes, as documented) and `encryptToRecipients` for
+  one file to a whole chain. A recipient in a signed set must now decode as bech32 with checksum: 32 X25519 bytes or a
+  compressed P-256 point of 33 bytes.
+
 - The schema of sealed entries (architecture.md §16.4, D419): scope migration 0040 adds `sealed_recipient_set`,
   `sealed_entry`, `sealed_version`, `sealed_version_subject`, `sealed_blob` and `sealed_blob_check`, ops migration 0040
   `key_holder`, all append-only (`key_holder` revoked once). Nothing writes them yet, and a `sealed` block in the config is
