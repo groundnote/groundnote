@@ -303,6 +303,21 @@ describe("files that exist (review 2c-2, R2)", () => {
   });
 });
 
+describe("pruning (review 2c-2, R4)", () => {
+  it("a start removes challenges a day past their expiry and keeps younger ones", async () => {
+    const time = clock();
+    const f = opsFixture({ sealed: SEALED, now: time.now });
+    const old = await start(f, "h-prune001");
+    time.advance(ENROLL_TTL_MS + 24 * 60 * 60_000 - 1);
+    const young = await start(f, "h-prune002");
+    const ids = (): unknown => f.stores.ops.db.prepare("SELECT id FROM sealed_enroll_challenge ORDER BY issued_at").all();
+    expect(ids()).toEqual([{ id: old.challenge }, { id: young.challenge }]);
+    time.advance(2);
+    const third = await start(f, "h-prune003");
+    expect(ids()).toEqual([{ id: young.challenge }, { id: third.challenge }]);
+  });
+});
+
 describe("the steps start prints (review 2c-2, R3)", () => {
   it("names both transfers and one path for every file", async () => {
     const f = opsFixture({ sealed: SEALED });
