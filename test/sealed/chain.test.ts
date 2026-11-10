@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AGE_HEADER, encryptFile } from "../../src/keys/age.js";
 import type { PinnedChains, SealedContext, SignedBytes, VerifiedEpoch } from "../../src/sealed/chain.js";
-import { blobTierAllowed, canonicalJson, chainFor, parseSignedStatement, pinDecision, verifyNextEpoch, verifyPinConfirm, verifyScopeStatement } from "../../src/sealed/chain.js";
+import { blobTierAllowed, canonicalJson, chainFor, parseSignedStatement, pinDecision, recipientFingerprint, signerChanges, verifyNextEpoch, verifyPinConfirm, verifyScopeStatement } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import type { Recipient, StandardRecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, x25519Recipient } from "../helpers/sealed-keys.js";
@@ -93,7 +93,7 @@ describe("sealed chains: verifyNextEpoch", () => {
     const flipped = Buffer.from(canonicalJson(strictSet(2, { created_at: "2026-11-10T10:00:01Z" })), "utf8");
     expect(flipped.length).toBe(signed.bytes.length);
     expect(await code(pinnedStrict(), { bytes: flipped, signature: signed.signature })).toBe("sealed-signature-invalid");
-    const lying = strictSet(2, { recipients: [{ ...interactive, fingerprint: "0".repeat(16) }, recoveryHolder] });
+    const lying = strictSet(2, { recipients: [{ ...interactive, fingerprint: "0".repeat(64) }, recoveryHolder] });
     expect(await code(pinnedStrict(), signStatement(online, SET, lying))).toBe("sealed-fingerprint-mismatch");
   });
 
@@ -104,6 +104,8 @@ describe("sealed chains: verifyNextEpoch", () => {
       text.replace('"epoch":2', '"epoch": 2'),
       `${text}\n`,
       JSON.stringify(strictSet(2)),
+      text.replace('"epoch":2', '"epoch":2.0'),
+      text.replace('"epoch":2', '"epoch":2e0'),
     ];
     for (const variant of variants) {
       expect(variant).not.toBe(text);
@@ -111,6 +113,11 @@ describe("sealed chains: verifyNextEpoch", () => {
       expect(await code(pinnedStrict(), { bytes, signature: sshSign(online, SET, bytes) })).toBe("sealed-statement-not-canonical");
     }
     expect(parseSignedStatement(SET, Buffer.from(text, "utf8")).ok).toBe(true);
+    const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, "utf8")]);
+    const invalidUtf8 = Buffer.from(text.replace('"acme"', '"acm\u00e9"'), "latin1");
+    for (const bytes of [bom, invalidUtf8]) {
+      expect(await code(pinnedStrict(), { bytes, signature: sshSign(online, SET, bytes) })).toBe("sealed-statement-not-canonical");
+    }
   });
 
   it("a standard epoch verifies only against the pinned strict epoch's signers", async () => {
@@ -147,7 +154,7 @@ describe("sealed chains: scope and holder statements", () => {
 describe("sealed chains: pinDecision", () => {
   it("strict epoch 1 is pinned only after a person compared the fingerprints", async () => {
     const epoch = await verified({}, signStatement(online, SET, strictSet(1)));
-    expect(pinDecision(epoch, alwaysOn.holder, { personConfirmed: false })).toEqual({ action: "ask-person", ground: "first-use" });
+    expect(pinDecision(epoch, alwaysOn.holder, { personConfirmed: false })).toEqual({ action: "ask-person", ground: "first-use", signers: { before: [], after: strictSet(1).signers } });
     expect(pinDecision(epoch, null, { personConfirmed: true })).toEqual({ action: "pin", ground: "first-use-confirmed" });
   });
 
@@ -155,7 +162,7 @@ describe("sealed chains: pinDecision", () => {
     const epoch = await verified(pinnedStrict(), signStatement(online, SET, strictSet(2, { recipients: [interactive, interactive2, recoveryHolder] })));
     expect(pinDecision(epoch, alwaysOn.holder, { personConfirmed: true })).toEqual({ action: "wait-for-confirm" });
     expect(pinDecision(epoch, interactive2.holder, { personConfirmed: true })).toEqual({ action: "wait-for-confirm" });
-    expect(pinDecision(epoch, interactive.holder, { personConfirmed: false })).toEqual({ action: "ask-person", ground: "interactive-window" });
+    expect(pinDecision(epoch, interactive.holder, { personConfirmed: false })).toEqual({ action: "ask-person", ground: "interactive-window", signers: { before: strictSet(1).signers, after: strictSet(1).signers } });
     expect(pinDecision(epoch, interactive.holder, { personConfirmed: true })).toEqual({ action: "pin", ground: "person-confirmed-here" });
     const pin = { v: 1, instance: "inst-a", scope: "acme", tier: "strict", epoch: 2, set_sha256: epoch.setSha256, holder: interactive.holder, at: AT };
     const confirmed = await verifyPinConfirm(ctx, epoch, signStatement(interactiveKey, "groundnote-sealed-pin", pin));
@@ -178,9 +185,38 @@ describe("sealed chains: pinDecision", () => {
     expect(pinDecision(byOnline, alwaysOn.holder, { personConfirmed: true })).toEqual({ action: "refuse", code: "sealed-interactive-removal-needs-recovery" });
     const rotated = strictSet(2, { recipients: [{ ...interactive, signing_key: outsider.publicKey }, recoveryHolder] });
     expect(pinDecision(await verified(pinnedStrict(), signStatement(online, SET, rotated)), interactive.holder, { personConfirmed: true }).action).toBe("refuse");
+    const moved = strictSet(2, { recipients: [{ ...interactive, recipient: tagRecipient(), fingerprint: "" }, recoveryHolder] });
+    moved.recipients = moved.recipients.map((r) => ({ ...r, fingerprint: recipientFingerprint(r.recipient) }));
+    expect(pinDecision(await verified(pinnedStrict(), signStatement(online, SET, moved)), interactive.holder, { personConfirmed: true }).action).toBe("refuse");
     const byRecovery = await verified(pinnedStrict(), signStatement(recovery, SET, replaced));
     expect(byRecovery.signer.role).toBe("recovery");
     expect(pinDecision(byRecovery, alwaysOn.holder, { personConfirmed: false })).toEqual({ action: "pin", ground: "recovery-signer" });
+  });
+
+  it("an online signer cannot change the signers: no role swap, no new or dropped key; the recovery signer can", async () => {
+    const refused = { action: "refuse", code: "sealed-signer-change-needs-recovery" };
+    const swapped = strictSet(2, { signers: [{ key: online.publicKey, role: "recovery" }, { key: recovery.publicKey, role: "online" }] });
+    const swap = await verified(pinnedStrict(), signStatement(online, SET, swapped));
+    expect(signerChanges(strictSet(1), swap.set).added).toHaveLength(2);
+    expect(pinDecision(swap, interactive.holder, { personConfirmed: true })).toEqual(refused);
+    const newRecovery = strictSet(2, { signers: [{ key: online.publicKey, role: "online" }, { key: newSigner.publicKey, role: "recovery" }] });
+    expect(pinDecision(await verified(pinnedStrict(), signStatement(online, SET, newRecovery)), interactive.holder, { personConfirmed: true })).toEqual(refused);
+    for (const role of ["online", "recovery"] as const) {
+      const added = strictSet(2, { signers: [...strictSet(1).signers, { key: newSigner.publicKey, role }] });
+      expect(pinDecision(await verified(pinnedStrict(), signStatement(online, SET, added)), interactive.holder, { personConfirmed: true })).toEqual(refused);
+      expect(pinDecision(await verified(pinnedStrict(), signStatement(recovery, SET, added)), null, { personConfirmed: false }).action).toBe("pin");
+    }
+    expect(pinDecision(await verified(pinnedStrict(), signStatement(recovery, SET, newRecovery)), alwaysOn.holder, { personConfirmed: false })).toEqual({ action: "pin", ground: "recovery-signer" });
+    expect(signerChanges(strictSet(1), strictSet(2))).toEqual({ added: [], removed: [] });
+  });
+
+  it("PoC role swap: the swapped online key cannot then replace the interactive holder without a confirmation", async () => {
+    const swapped = strictSet(2, { signers: [{ key: online.publicKey, role: "recovery" }, { key: recovery.publicKey, role: "online" }] });
+    const swap = await verified(pinnedStrict(), signStatement(online, SET, swapped));
+    expect(swap.signer.role).toBe("online");
+    for (const holder of [null, alwaysOn.holder, interactive.holder]) {
+      expect(pinDecision(swap, holder, { personConfirmed: holder !== null }).action).toBe("refuse");
+    }
   });
 
   it("standard epoch 1 is confirmed by the interactive holder of the pinned strict chain", async () => {

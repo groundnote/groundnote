@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { HolderId, RecipientSet, SealedNamespace, SealedSigner, SealedStatementOf, SignerRole, SshFingerprint, SshPublicKey, StandardRecipientSet, StrictRecipientSet } from "./statements.js";
-import { SEALED_STATEMENTS } from "./statements.js";
+import { SEALED_STATEMENTS, sshKeyBlob } from "./statements.js";
 import type { SshSignatureCode } from "./ssh-signature.js";
 import { verifySshSignature } from "./ssh-signature.js";
 
@@ -46,6 +46,8 @@ export interface VerifiedEpoch {
   /** Where the interactive holder that confirms the pin stands: the previous epoch, else the pinned strict epoch. */
   confirmers: RecipientSet | null;
   signer: { fingerprint: SshFingerprint; role: SignerRole };
+  /** The signers the signature was checked against: the previous strict epoch, its own at epoch 1, the pinned one for standard. */
+  checkedAgainst: SealedSigner[];
 }
 
 /** A `SealedPinConfirm` checked against the epoch it confirms; only `verifyPinConfirm` makes one. */
@@ -66,9 +68,9 @@ function sha256Hex(data: Uint8Array | string): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
-/** What a person compares: the first 16 hex characters of the SHA-256 of the recipient string. */
+/** What a person compares: the full SHA-256 of the recipient string, in hex (D420). */
 export function recipientFingerprint(recipient: string): string {
-  return sha256Hex(Buffer.from(recipient, "utf8")).slice(0, 16);
+  return sha256Hex(Buffer.from(recipient, "utf8"));
 }
 
 /**
@@ -175,6 +177,7 @@ export async function verifyNextEpoch(ctx: SealedContext, pinned: PinnedChains, 
       bootstrap: set.tier === "strict" && source.previous === null,
       confirmers: source.confirmers,
       signer: { fingerprint: verified.fingerprint, role },
+      checkedAgainst: source.signers,
     },
   };
 }
@@ -232,23 +235,56 @@ export async function verifyPinConfirm(ctx: SealedContext, epoch: VerifiedEpoch,
 
 export type PinDecision =
   | { action: "pin"; ground: "first-use-confirmed" | "recovery-signer" | "holder-confirmed" | "person-confirmed-here" }
-  | { action: "ask-person"; ground: "first-use" | "interactive-window" }
+  | { action: "ask-person"; ground: "first-use" | "interactive-window"; signers: SignerView }
   | { action: "wait-for-confirm" }
-  | { action: "refuse"; code: "sealed-interactive-removal-needs-recovery" };
+  | { action: "refuse"; code: "sealed-interactive-removal-needs-recovery" | "sealed-signer-change-needs-recovery" };
+
+/** What the first-use window, the holder window and the CLI show of the signers, each with its role (16.5). */
+export interface SignerView {
+  before: SealedSigner[];
+  after: SealedSigner[];
+}
+
+/** Strict: the previous epoch's signers (none at epoch 1) and the new ones; standard: the strict signers it was checked against. */
+export function signerView(epoch: VerifiedEpoch): SignerView {
+  if (epoch.set.tier === "standard") return { before: epoch.checkedAgainst, after: epoch.checkedAgainst };
+  return { before: epoch.previous?.tier === "strict" ? epoch.previous.signers : [], after: epoch.set.signers };
+}
+
+function signerId(signer: SealedSigner): string {
+  return `${signer.role}:${sshKeyBlob(signer.key).toString("hex")}`;
+}
+
+/**
+ * The signers `next` adds and removes against `previous`, a key with another role counting as both, keys compared by
+ * their blob. The holder window and the CLI show both lists with roles for every epoch (16.5); an online signer's epoch
+ * with a change is refused, so only the recovery signer can change who signs.
+ */
+export function signerChanges(previous: RecipientSet, next: RecipientSet): { added: SealedSigner[]; removed: SealedSigner[] } {
+  const before = previous.tier === "strict" ? previous.signers : [];
+  const after = next.tier === "strict" ? next.signers : [];
+  const beforeIds = new Set(before.map(signerId));
+  const afterIds = new Set(after.map(signerId));
+  return { added: after.filter((signer) => !beforeIds.has(signerId(signer))), removed: before.filter((signer) => !afterIds.has(signerId(signer))) };
+}
+
+function sameKey(a: SshPublicKey, b: SshPublicKey): boolean {
+  return sshKeyBlob(a).equals(sshKeyBlob(b));
+}
 
 /** An interactive holder of `previous` that `next` no longer lists with the same recipient and signing key. */
 function removesInteractive(previous: RecipientSet, next: RecipientSet): boolean {
   return previous.recipients.some(
     (old) =>
       old.kind === "interactive" &&
-      !next.recipients.some((now) => now.kind === "interactive" && now.holder === old.holder && now.recipient === old.recipient && now.signing_key === old.signing_key),
+      !next.recipients.some((now) => now.kind === "interactive" && now.holder === old.holder && now.recipient === old.recipient && sameKey(now.signing_key, old.signing_key)),
   );
 }
 
 /**
  * Whether `holder` (null: the CLI, which never confirms) may pin a verified epoch (proposal §4.6, D420). Strict epoch 1: only after a
  * person compared the fingerprints (first use). An epoch of a recovery signer: at once (the ceremony's exception). An
- * online signer's epoch that removes an interactive holder: never. Otherwise only with a `SealedPinConfirm` of an
+ * online signer's epoch that removes an interactive holder or changes the signers (a key or a role): never. Otherwise only with a `SealedPinConfirm` of an
  * interactive holder, which that holder signs after the person confirmed in its own window.
  */
 export function pinDecision(
@@ -256,10 +292,16 @@ export function pinDecision(
   holder: HolderId | null,
   evidence: { personConfirmed: boolean; confirm?: VerifiedPinConfirm },
 ): PinDecision {
-  if (epoch.bootstrap) return evidence.personConfirmed ? { action: "pin", ground: "first-use-confirmed" } : { action: "ask-person", ground: "first-use" };
+  if (epoch.bootstrap) {
+    return evidence.personConfirmed ? { action: "pin", ground: "first-use-confirmed" } : { action: "ask-person", ground: "first-use", signers: signerView(epoch) };
+  }
   if (epoch.signer.role === "recovery") return { action: "pin", ground: "recovery-signer" };
   if (epoch.previous !== null && removesInteractive(epoch.previous, epoch.set)) {
     return { action: "refuse", code: "sealed-interactive-removal-needs-recovery" };
+  }
+  if (epoch.previous !== null) {
+    const changes = signerChanges(epoch.previous, epoch.set);
+    if (changes.added.length > 0 || changes.removed.length > 0) return { action: "refuse", code: "sealed-signer-change-needs-recovery" };
   }
   const confirm = evidence.confirm;
   if (confirm?.tier === epoch.set.tier && confirm.epoch === epoch.set.epoch && confirm.setSha256 === epoch.setSha256) {
@@ -267,7 +309,7 @@ export function pinDecision(
   }
   const interactiveHere = epoch.confirmers?.recipients.some((recipient) => recipient.kind === "interactive" && recipient.holder === holder) ?? false;
   if (!interactiveHere) return { action: "wait-for-confirm" };
-  return evidence.personConfirmed ? { action: "pin", ground: "person-confirmed-here" } : { action: "ask-person", ground: "interactive-window" };
+  return evidence.personConfirmed ? { action: "pin", ground: "person-confirmed-here" } : { action: "ask-person", ground: "interactive-window", signers: signerView(epoch) };
 }
 
 export type Tier = RecipientSet["tier"];

@@ -2,8 +2,9 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { SealedNamespace, SshFingerprint, SshPublicKey } from "./statements.js";
+import { sshKeyBlob } from "./statements.js";
 
 /**
  * SSH signatures of signers and holders (docs/architecture.md §16.5, D420): checked by `ssh-keygen -Y verify`, spawned
@@ -18,13 +19,9 @@ const MAGIC = Buffer.from("SSHSIG", "ascii");
 /** `ssh-keygen -Y verify` answers in milliseconds; a hang is a broken tool, not a slow signature. */
 const VERIFY_TIMEOUT_MS = 10_000;
 
-function keyBlob(key: SshPublicKey): Buffer {
-  return Buffer.from(key.slice(key.indexOf(" ") + 1), "base64");
-}
-
 /** The fingerprint `ssh-keygen -lf` prints for `key`. */
 export function sshFingerprint(key: SshPublicKey): SshFingerprint {
-  return `SHA256:${createHash("sha256").update(keyBlob(key)).digest("base64").replace(/=+$/, "")}`;
+  return `SHA256:${createHash("sha256").update(sshKeyBlob(key)).digest("base64").replace(/=+$/, "")}`;
 }
 
 /** The public key blob a `-----BEGIN SSH SIGNATURE-----` block names (PROTOCOL.sshsig), or null if it is no such block. */
@@ -40,22 +37,23 @@ function signatureKeyBlob(signature: string): Buffer | null {
   return raw.subarray(start, start + length);
 }
 
+/** Where Alpine's `openssh-keygen` puts it in the image; only the host may rely on it (D420). */
+export const IMAGE_SSH_KEYGEN = "/usr/bin/ssh-keygen";
+
 /**
- * The absolute path of `ssh-keygen`: the configured one, or the first executable on `PATH`, looked up once at start.
- * Throws when there is none, because no sealed statement can be checked without it.
+ * Checks the one absolute path of `ssh-keygen` a party is configured with, once at start. No `PATH` lookup: on a holder
+ * or the CLI a directory earlier on `PATH` would decide which program says "good signature" (D420). Throws when the
+ * path is relative or no executable file, because no sealed statement can be checked without it.
  */
-export function resolveSshKeygen(configured: string | undefined, path: string | undefined): string {
-  const candidates = configured === undefined ? (path ?? "").split(delimiter).filter(isAbsolute).map((dir) => join(dir, "ssh-keygen")) : [configured];
-  for (const candidate of candidates) {
-    if (!isAbsolute(candidate)) break;
-    try {
-      accessSync(candidate, constants.X_OK);
-      if (statSync(candidate).isFile()) return candidate;
-    } catch {
-      continue;
-    }
+export function resolveSshKeygen(configured: string): string {
+  if (!isAbsolute(configured)) throw new Error("sealed-ssh-keygen-missing: the path of ssh-keygen must be absolute");
+  try {
+    accessSync(configured, constants.X_OK);
+    if (statSync(configured).isFile()) return configured;
+  } catch {
+    // reported below with the same code as a directory
   }
-  throw new Error("sealed-ssh-keygen-missing: no executable ssh-keygen at an absolute path");
+  throw new Error("sealed-ssh-keygen-missing: no executable ssh-keygen at the configured path");
 }
 
 function runVerify(keygen: string, args: readonly string[], message: Uint8Array): Promise<number> {
@@ -65,7 +63,11 @@ function runVerify(keygen: string, args: readonly string[], message: Uint8Array)
     child.on("close", (code) => {
       resolve(code ?? -1);
     });
-    child.stdin.on("error", () => undefined);
+    // ssh-keygen may exit before it read the whole message (a malformed signature file), which closes the pipe: that is
+    // EPIPE and the exit code says why. Any other write error is a broken spawn and must not pass as an answer.
+    child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") reject(error);
+    });
     child.stdin.end(message);
   });
 }
@@ -83,7 +85,7 @@ export async function verifySshSignature(input: {
 }): Promise<SshSignatureResult> {
   const blob = signatureKeyBlob(input.signature);
   if (blob === null) return { ok: false, code: "sealed-signature-malformed" };
-  const key = input.signers.find((signer) => keyBlob(signer).equals(blob));
+  const key = input.signers.find((signer) => sshKeyBlob(signer).equals(blob));
   if (key === undefined) return { ok: false, code: "sealed-not-a-signer" };
   const dir = mkdtempSync(join(tmpdir(), "groundnote-sshsig-"));
   try {

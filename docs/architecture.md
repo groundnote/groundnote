@@ -1855,7 +1855,8 @@ without byte-order mark, no whitespace, object keys sorted by UTF-16 code units,
 `JSON.stringify` writes them; host, holders and CLI refuse bytes that differ from the canonical text of what
 they parse (`sealed-statement-not-canonical`: a duplicate key, whitespace, another key order or number form),
 before the signature is checked. The host checks a signature by spawning `ssh-keygen -Y verify` by absolute
-path (configured, else looked up on `PATH` at start), without a shell, with an `allowed_signers` file of
+path (holders and CLI: only the configured one, never looked up on `PATH`; the host: the image path
+`/usr/bin/ssh-keygen`), without a shell, with an `allowed_signers` file of
 the one key the signature names, `0600` in a directory of its own that goes afterwards; the image carries
 Alpine's `openssh-keygen` (`src/sealed/ssh-signature.ts`). The schemas and checks below are
 `src/sealed/statements.ts` and `src/sealed/chain.ts`:
@@ -1868,7 +1869,8 @@ const CandidateId = z.string().regex(/^[a-z][a-z0-9-]{1,39}-c\d{4,}$/);         
 const HolderId = z.string().regex(/^h-[a-z0-9]{8}$/);                  // instance-wide, not bound to a scope
 const SshPublicKey = z.string().regex(/^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+={0,2}$/); // one OpenSSH line, no comment
 const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);  // as `ssh-keygen -lf` prints it; every *_fingerprint of a signer
-const HolderKey = { holder: HolderId, recipient: z.string(), fingerprint: z.string().regex(/^[0-9a-f]{16}$/) };
+const HolderKey = { holder: HolderId, recipient: z.string().regex(/^age1(?:tag1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/), // bech32, lower case
+  fingerprint: Sha256 };                                                // SHA-256 of the recipient string (D420)
 const Recipient = z.discriminatedUnion("kind", [
   z.object({ ...HolderKey, kind: z.literal("always-on"), signing_key: SshPublicKey }).strict(),
   z.object({ ...HolderKey, kind: z.literal("interactive"), signing_key: SshPublicKey }).strict(),
@@ -1884,7 +1886,8 @@ const RecipientSet = z.discriminatedUnion("tier", [                     // -set;
 ]).superRefine(chainShape); // signed by a signer of the strict chain's current epoch (strict: previous epoch; epoch 1: one of its own)
 // chainShape: holders and recipients unique; at least one interactive and one recovery; strict: no always-on, signer keys
 // unique, at least one online and one recovery signer; standard: exactly one always-on (Q9)
-// fingerprint: the first 16 hex characters of SHA-256 of the recipient string; a set whose fingerprint differs is refused
+// fingerprint: the full SHA-256 of the recipient string; a set whose fingerprint differs is refused. An SshPublicKey is taken only
+// in canonical base64 whose blob names the line's key type; keys are compared by their blob
 const SealedConfirm = z.object({ ...Signed, sid: Sid, n: N, blob_sha256: Sha256, subject: Subject,     // -confirm, by a signer
   subject_label: z.string().min(1).max(200).optional(), at: Instant }).strict()
   .superRefine(labelOnlyForEntity); // subject and label: what the person confirmed; the operation's signed label must equal it (16.8)
@@ -1920,9 +1923,13 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   epoch its `strict_epoch` names, which must be the pinned current one. An epoch a `recovery` signer signed
   is pinned at once (the recovery-ceremony exception, PR 7). An epoch an `online` signer signed that no
   longer lists an interactive holder of the previous epoch with the same recipient and `signing_key` is
-  refused (`sealed-interactive-removal-needs-recovery`). Every other epoch: the interactive holder pins after
-  the person confirmed in its window and signs a `SealedPinConfirm`; every other holder and the CLI pin only
-  with that confirmation.
+  refused (`sealed-interactive-removal-needs-recovery`), and so is one that changes `signers` against the
+  previous epoch: a key added or removed or a role changed, keys compared by their blob
+  (`sealed-signer-change-needs-recovery`); only the recovery signer changes who signs. Every other epoch: the
+  interactive holder pins after the person confirmed in its window and signs a `SealedPinConfirm`; every
+  other holder and the CLI pin only with that confirmation. The first-use window, the holder window and the
+  CLI show for every epoch the old and new recipients with fingerprints and the old and new signers with
+  their role (`signerView`; at strict epoch 1 the new ones only).
 - **Scope binding.** A holder may sit in the chains of several scopes; it pins the chains per scope and
   verifies every statement only for its `instance` and against the strict chain of exactly its `scope`.
 - A blob goes to the chain `max(scope tier, kind min_tier)` and records `tier` and `epoch`; holders refuse

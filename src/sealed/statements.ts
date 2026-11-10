@@ -16,8 +16,29 @@ export const OpId = z.string().regex(/^op-[a-z0-9]{12}$/);
 export const CandidateId = z.string().regex(/^[a-z][a-z0-9-]{1,39}-c\d{4,}$/);
 export const HolderId = z.string().regex(/^h-[a-z0-9]{8}$/);
 export type HolderId = z.infer<typeof HolderId>;
+const SSH_KEY_LINE = /^(ssh-ed25519|ecdsa-sha2-nistp256) ([A-Za-z0-9+/]+={0,2})$/;
+
+/** The key blob of an OpenSSH line; keys are compared by it, never by their text. */
+export function sshKeyBlob(line: string): Buffer {
+  return Buffer.from(line.slice(line.indexOf(" ") + 1), "base64");
+}
+
+/**
+ * Only canonical base64 (re-encoding the blob gives the input back, so `K`, `K=` and `K==` are not three spellings of one
+ * key) whose blob names the same key type as the line.
+ */
+function canonicalKeyLine(line: string): boolean {
+  const match = SSH_KEY_LINE.exec(line);
+  const [, type, base64] = match ?? [];
+  if (type === undefined || base64 === undefined) return false;
+  const blob = Buffer.from(base64, "base64");
+  if (blob.toString("base64") !== base64 || blob.length < 4) return false;
+  const length = blob.readUInt32BE(0);
+  return 4 + length <= blob.length && blob.subarray(4, 4 + length).toString("latin1") === type;
+}
+
 /** One OpenSSH public key line without a comment; only the two key types Secretive and `ssh-keygen -t ed25519` make. */
-export const SshPublicKey = z.string().regex(/^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+={0,2}$/);
+export const SshPublicKey = z.string().regex(SSH_KEY_LINE).refine(canonicalKeyLine, { message: "sealed-key-not-canonical" });
 export type SshPublicKey = z.infer<typeof SshPublicKey>;
 /** As `ssh-keygen -lf` prints it: `SHA256:` and the unpadded base64 of the key blob's SHA-256. */
 export const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);
@@ -35,7 +56,10 @@ export const Subject = z.discriminatedUnion("type", [
   z.object({ type: z.literal("unresolved") }).strict(),
 ]);
 
-const HolderKey = { holder: HolderId, recipient: z.string(), fingerprint: z.string().regex(/^[0-9a-f]{16}$/) };
+/** `age1…` or `age1tag1…` in bech32 lower case only, so one recipient has one spelling. */
+export const AgeRecipient = z.string().regex(/^age1(?:tag1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/);
+/** The full SHA-256 of the recipient string (D420): a person compares it, so no truncation an attacker could grind against. */
+const HolderKey = { holder: HolderId, recipient: AgeRecipient, fingerprint: Sha256 };
 export const Recipient = z.discriminatedUnion("kind", [
   z.object({ ...HolderKey, kind: z.literal("always-on"), signing_key: SshPublicKey }).strict(),
   z.object({ ...HolderKey, kind: z.literal("interactive"), signing_key: SshPublicKey }).strict(),
@@ -77,7 +101,7 @@ function duplicated(values: readonly string[]): boolean {
 }
 
 /**
- * Holders and recipients unique; strict: no always-on, at least one online and one recovery signer, signers unique;
+ * Holders and recipients unique, signer keys by their blob; strict: no always-on, at least one online and one recovery signer, signers unique;
  * standard: exactly one always-on (Q9); both: at least one interactive and one recovery recipient.
  */
 export function chainShape(set: RecipientSetShape, ctx: z.core.$RefinementCtx): void {
@@ -93,7 +117,7 @@ export function chainShape(set: RecipientSetShape, ctx: z.core.$RefinementCtx): 
     return;
   }
   if (countOf(set, "always-on") !== 0) issue("sealed-chain-always-on-in-strict");
-  if (duplicated(set.signers.map((signer) => signer.key))) issue("sealed-chain-signer-twice");
+  if (duplicated(set.signers.map((signer) => sshKeyBlob(signer.key).toString("hex")))) issue("sealed-chain-signer-twice");
   if (!set.signers.some((signer) => signer.role === "online")) issue("sealed-chain-without-online-signer");
   if (!set.signers.some((signer) => signer.role === "recovery")) issue("sealed-chain-without-recovery-signer");
 }

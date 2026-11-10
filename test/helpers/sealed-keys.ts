@@ -5,12 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKey } from "../../src/keys/age.js";
 import { canonicalJson, recipientFingerprint } from "../../src/sealed/chain.js";
-import { resolveSshKeygen } from "../../src/sealed/ssh-signature.js";
+import { IMAGE_SSH_KEYGEN, resolveSshKeygen } from "../../src/sealed/ssh-signature.js";
 import type { Recipient, SshPublicKey } from "../../src/sealed/statements.js";
 
 /** Invented test keys for the sealed store: SSH keys by the real `ssh-keygen`, recipients by typage and node:crypto. */
 
-export const KEYGEN = resolveSshKeygen(undefined, process.env.PATH);
+/** macOS and the Linux runners keep it where the image does. */
+export const KEYGEN = resolveSshKeygen(IMAGE_SSH_KEYGEN);
 
 export interface SshTestKey {
   /** Path of the private key file in the test's tmpdir. */
@@ -96,6 +97,16 @@ export async function x25519Recipient(): Promise<string> {
 let holderSeq = 0;
 
 /** A holder id that no other call of this test file returns. */
+/** An invented ed25519 key line built from `seed`, for schema tests that sign nothing. */
+export function fakeEd25519(seed: number): SshPublicKey {
+  const type = Buffer.from("ssh-ed25519", "latin1");
+  const blob = Buffer.alloc(4 + type.length + 4 + 32, seed & 255);
+  blob.writeUInt32BE(type.length, 0);
+  type.copy(blob, 4);
+  blob.writeUInt32BE(32, 4 + type.length);
+  return `ssh-ed25519 ${blob.toString("base64")}`;
+}
+
 export function holderId(): string {
   holderSeq += 1;
   return `h-${holderSeq.toString(36).padStart(8, "0")}`;

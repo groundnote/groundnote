@@ -52,8 +52,9 @@ describe("sealed SSH signatures", () => {
   });
 
   it("resolves ssh-keygen only at an absolute path", () => {
-    expect(resolveSshKeygen(KEYGEN, undefined)).toBe(KEYGEN);
-    expect(() => resolveSshKeygen("ssh-keygen", process.env.PATH)).toThrow(/sealed-ssh-keygen-missing/);
-    expect(() => resolveSshKeygen(undefined, "relative/bin")).toThrow(/sealed-ssh-keygen-missing/);
+    expect(resolveSshKeygen(KEYGEN)).toBe(KEYGEN);
+    expect(() => resolveSshKeygen("ssh-keygen")).toThrow(/sealed-ssh-keygen-missing/);
+    expect(() => resolveSshKeygen("/usr/bin")).toThrow(/sealed-ssh-keygen-missing/);
+    expect(() => resolveSshKeygen("/nonexistent/ssh-keygen")).toThrow(/sealed-ssh-keygen-missing/);
   });
 });
