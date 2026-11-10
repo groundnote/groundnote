@@ -7,7 +7,7 @@ over SSH and over a tmux server started in the login session).
 
 | Spike | Question | Result |
 |---|---|---|
-| S2b (interop) | typage's `TagRecipient` and `age-plugin-se` agree on the `p256tag` stanza | **works.** `encrypt.ts` (typage) to an `age1tag1…` recipient of an `age-plugin-se` key, `age -d -i <identity>` with the plugin returns the plaintext; also with a second X25519 recipient in the same file (`touchid-s2b-s5.sh`). Encryption needs no plugin: `age -r age1tag1…` 1.3.2 encrypts natively |
+| S2b (interop) | typage's `TagRecipient` and `age-plugin-se` agree on the `p256tag` stanza | **works.** `encrypt.ts` (typage) to an `age1tag1…` recipient of an `age-plugin-se` key, `age -d -i <identity>` with the plugin returns the plaintext; also with a second X25519 recipient in the same file. Encryption needs no plugin: `age -r age1tag1…` 1.3.2 encrypts natively |
 | S2b (Touch ID) | prompt text, denial, timeout, trigger by another process of the same user | **open:** needs a person at the sensor, `touchid-s2b-s5.sh` (one command, about 3 minutes); results go below |
 | S2b (other macOS user) | a process of another macOS user, identity file owned by a dedicated holder user | **open:** needs a second macOS user (root step, file for `root/lauf.sh`) |
 | S3 | always-on holder: `age-plugin-se keygen --access-control=none` usable unattended | **does not work as shipped.** The plugin creates every key with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (`Sources/Plugin.swift:43-44` at v0.2.1); on the locked Mini `keygen` fails with `OSStatus -25308` (`errSecInteractionNotAllowed`, `AKSError=-536870174`) over SSH and in the login session's tmux alike |

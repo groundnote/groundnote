@@ -1,12 +1,12 @@
 #!/bin/zsh
 # Spike S2b + S5 on the MacBook (needs a person at the Touch ID sensor, about 3 minutes).
 # Everything uses invented test values; the key lives in ~/.groundnote-spike and is deleted at the end.
+# Standalone (typage interop is covered by encrypt.ts); run it from anywhere.
 # The script records exit codes, timings and what the person saw; no key material is printed.
 set -u
 setopt pipefail
 zmodload zsh/datetime
 
-repo=${0:A:h:h:h}
 dir="$HOME/.groundnote-spike/touchid"
 log="$HOME/.groundnote-spike/touchid-result.txt"
 age=/opt/homebrew/bin/age
@@ -32,9 +32,9 @@ note "recipient type: ${recipient[1,8]}"
 recovery=$(/opt/homebrew/bin/age-keygen -y "$dir/recovery.key")
 for n in 1 2 3; do
   print -r -- "Erfundener Testwert $n: 86 095 742 71$n" > "$dir/plain$n.txt"
-  "$repo/node_modules/.bin/tsx" "$repo/spikes/sealed-crypto/encrypt.ts" "$recipient" "$dir/plain$n.txt" "$dir/c$n.age" "$recovery" >/dev/null
+  $age -r "$recipient" -r "$recovery" -o "$dir/c$n.age" "$dir/plain$n.txt"
 done
-note "3 files encrypted with typage to tag + X25519 recovery"
+note "3 files encrypted with age to tag + X25519 recovery"
 
 print "\n2/6 Decrypt file 1. Touch ID will appear: read the prompt text, then confirm."
 t0=$EPOCHREALTIME
