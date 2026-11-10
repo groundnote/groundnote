@@ -215,6 +215,8 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const log = jsonLogger((line) => process.stdout.write(line), now);
   for (const warning of warnings) log.warn(warning.code, { detail: warning.message });
   for (const code of removeWorkLeftovers(env.dataDir)) log.error("work-leftover-remove-failed", { code });
+  // Before the ops store: a start that fails on ssh-keygen leaves no ops.sqlite behind (review R7 of 2b).
+  const sealed = sealedOps(config, sshKeygen);
   const ops = OpsStore.open(env.dataDir, now);
   let indexer: VectorIndexer | null = null;
   const lexical = lexicalOptions(config.search.lexical, config.search.synonyms, config.search.languages);
@@ -267,7 +269,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       vectorIndex: semantic.vectorIndex,
       keyDir,
       feeders,
-      sealed: sealedOps(config, sshKeygen),
+      sealed,
       memory: memoryOps({
         config,
         ops: ops.db,

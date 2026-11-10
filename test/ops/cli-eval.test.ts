@@ -13,7 +13,7 @@ function harness(): { io: CommandIo; out: string[]; err: string[] } {
     runner: () => ({ status: 127, stderr: "" }),
     cwd: "/",
     home: "/",
-    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve("") },
+    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
   };
   return { io, out, err };
 }

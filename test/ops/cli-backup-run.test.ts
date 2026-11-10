@@ -50,7 +50,7 @@ function harness(deadmanUrl = `https://hc.example.org${SECRET_PATH}`): Harness {
     runner: () => ({ status: 127, stderr: "" }),
     cwd: dir,
     home: dir,
-    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve("") },
+    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
   };
   return { io, out, err, pings: [], calls: [] };
 }

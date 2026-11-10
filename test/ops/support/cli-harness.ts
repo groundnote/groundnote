@@ -33,7 +33,7 @@ export interface RunOptions {
 }
 
 export function stdinOf(text: string, isTTY = false): Stdin {
-  return { isTTY, readAll: () => Promise.resolve(text), readSecret: () => Promise.resolve(text) };
+  return { isTTY, readAll: () => Promise.resolve(text), readSecret: () => Promise.resolve(text), readLine: () => Promise.resolve(text) };
 }
 
 /** Runs the CLI with an injected fetch that records each request and answers `answer` with `status`. */

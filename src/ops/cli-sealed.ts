@@ -3,13 +3,19 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
+import { baseOf, parseSignedStatement } from "../sealed/chain.js";
+import { epochChanges } from "../sealed/epoch-changes.js";
+import { sshFingerprint } from "../sealed/ssh-signature.js";
+import type { RecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
+import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "./cli-sealed-pin.js";
 import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
 
 /**
  * `groundnote sealed chain draft|submit|show|export` (architecture.md §16.5, D421) over the ops socket. The service drafts
- * and stores; the person signs the drafted file with `ssh-keygen -Y sign` in between, on their own machine.
+ * and stores; the person signs the drafted file with `ssh-keygen -Y sign` in between, on their own machine. `pin` and
+ * `verify` run locally on the operator's machine without the socket (`cli-sealed-pin.ts`, D424).
  */
 
 const Signer = z.object({ role: z.enum(["online", "recovery"]), ssh_fingerprint: z.string(), key: z.string() }).strict();
@@ -33,9 +39,6 @@ const Epoch = z
 const ChainAnswer = z.object({ instance: z.string(), scope: z.string(), tier: z.enum(["standard", "strict"]), epochs: z.array(Epoch) }).strict();
 const DraftAnswer = z.object({ scope: z.string(), tier: z.enum(["standard", "strict"]), epoch: z.number().int(), statement: z.string(), namespace: z.literal("groundnote-sealed-set") }).strict();
 const SubmitAnswer = z.object({ scope: z.string(), tier: z.enum(["standard", "strict"]), epoch: z.number().int(), signer_fingerprint: z.string(), signer_role: z.enum(["online", "recovery"]) }).strict();
-
-/** The file `export` writes and the CLI and holders pin from (PR 2c): every epoch as signed, nothing the host derived. */
-export const CHAIN_EXPORT_FORMAT = "groundnote-sealed-chain/1";
 
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -96,6 +99,7 @@ async function draft(args: string[], io: CommandIo, ops: () => OpsCall): Promise
   writeNew(out, answer.statement);
   emit(io, values.json, { ...answer, file: out }, () => {
     io.stderr(`drafted ${answer.tier} epoch ${String(answer.epoch)} of ${scope} to ${out}\n`);
+    io.stderr(`check it on your own machine first: groundnote sealed chain verify --scope ${scope} --instance <name> --draft --file ${out}\n`);
     io.stderr(`sign it on the signer's machine: ssh-keygen -Y sign -n ${answer.namespace} -f <signer key> ${out}\n`);
     io.stderr(`then: groundnote sealed chain submit ${scope} ${out}\n`);
   });
@@ -120,9 +124,31 @@ function showSigners(io: CommandIo, label: string, signers: readonly z.infer<typ
   for (const s of signers) io.stderr(`    ${s.role.padEnd(8)} ${s.ssh_fingerprint}\n`);
 }
 
-function showRecipients(io: CommandIo, label: string, recipients: readonly z.infer<typeof RecipientOut>[]): void {
-  io.stderr(`  ${label} recipients:${recipients.length === 0 ? " none" : ""}\n`);
-  for (const r of recipients) io.stderr(`    ${r.kind.padEnd(11)} ${r.holder} ${r.fingerprint}\n`);
+function setOf(statement: string): RecipientSet | null {
+  const parsed = parseSignedStatement("groundnote-sealed-set", Buffer.from(statement, "utf8"));
+  return parsed.ok ? parsed.statement : null;
+}
+
+/**
+ * Recipients with the signing key of every holder that signs, and each change against the epoch it builds on (for a
+ * standard epoch on base 0 the strict epoch it names): the person signs drafts the host prepared, so a swapped key must
+ * show here.
+ */
+function showRecipients(io: CommandIo, sets: readonly RecipientSet[], set: RecipientSet | null): void {
+  if (set === null) {
+    io.stderr("  the stored statement does not parse: compare nothing from it\n");
+    return;
+  }
+  const base = baseOf(set);
+  const before = (base === 0 ? (set.tier === "standard" ? sets.find((s) => s.tier === "strict" && s.epoch === set.strict_epoch) : undefined) : sets.find((s) => s.tier === set.tier && s.epoch === base)) ?? null;
+  for (const [label, shown] of [["old", before], ["new", set]] as const) {
+    const recipients = shown?.recipients ?? [];
+    io.stderr(`  ${label} recipients:${recipients.length === 0 ? " none" : ""}\n`);
+    for (const r of recipients) io.stderr(`    ${r.kind.padEnd(11)} ${r.holder} ${r.fingerprint}${r.kind === "recovery" ? "" : ` signing key ${sshFingerprint(r.signing_key)}`}\n`);
+  }
+  const changes = epochChanges(before, set);
+  io.stderr(`  CHANGES:${changes.length === 0 ? " none" : ""}\n`);
+  for (const change of changes) io.stderr(`    ! ${change.text}\n`);
 }
 
 async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
@@ -131,24 +157,24 @@ async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<
   const answer = answerOf(ChainAnswer, await callOps(ops, "sealedChain", { params: { scope } }), "chain");
   emit(io, values.json, answer, () => {
     io.stderr(`${scope} (tier ${answer.tier}, instance ${answer.instance}): ${String(answer.epochs.length)} epochs\n`);
+    const sets = answer.epochs.flatMap((e) => setOf(e.statement) ?? []);
     for (const e of answer.epochs) {
       io.stderr(`${e.tier} epoch ${String(e.epoch)}, signed by ${e.signer_role} signer ${e.signer_fingerprint}, received ${e.received_at}\n`);
       if (e.voided_by !== null) io.stderr(`  voided by epoch ${String(e.voided_by)}\n`);
       io.stderr(`  confirmed by:${e.confirmations.length === 0 ? " none" : ` ${e.confirmations.map((confirm) => confirm.holder).join(", ")}`}\n`);
       showSigners(io, "old", e.signers.before);
       showSigners(io, "new", e.signers.after);
-      showRecipients(io, "old", e.recipients.before);
-      showRecipients(io, "new", e.recipients.after);
+      showRecipients(io, sets, setOf(e.statement));
     }
   });
   return EXIT.ok;
 }
 
 async function exportChain(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
-  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, out: { type: "string" } } });
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, out: { type: "string" }, stdout: { type: "boolean" } } });
   const scope = scopeOf(positionals, 1, "sealed chain export needs exactly one scope");
+  if (values.stdout === true && (values.out !== undefined || values.json === true)) throw new CommandUsageError("--stdout takes neither --out nor --json");
   const answer = answerOf(ChainAnswer, await callOps(ops, "sealedChain", { params: { scope } }), "chain");
-  const out = resolve(io.cwd, values.out ?? `${scope}-sealed-chain.json`);
   const epochs = answer.epochs.map((e) => ({
     tier: e.tier,
     epoch: e.epoch,
@@ -156,20 +182,35 @@ async function exportChain(args: string[], io: CommandIo, ops: () => OpsCall): P
     signature: e.signature,
     confirmations: e.confirmations.map((confirm) => ({ statement: confirm.statement, signature: confirm.signature })),
   }));
-  writeNew(out, `${JSON.stringify({ format: CHAIN_EXPORT_FORMAT, instance: answer.instance, scope, epochs }, null, 2)}\n`);
+  const content = `${JSON.stringify({ format: CHAIN_EXPORT_FORMAT, instance: answer.instance, scope, epochs }, null, 2)}\n`;
+  // `sealed chain pin --remote` reads the export from stdout over ssh, so nothing else goes there.
+  if (values.stdout === true) {
+    io.stdout(content);
+    return EXIT.ok;
+  }
+  const out = resolve(io.cwd, values.out ?? `${scope}-sealed-chain.json`);
+  writeNew(out, content);
   emit(io, values.json, { scope, file: out, epochs: epochs.length }, () => {
     io.stderr(`exported ${String(epochs.length)} epochs of ${scope} to ${out}\n`);
   });
   return EXIT.ok;
 }
 
-const SUBCOMMANDS: Readonly<Record<string, (args: string[], io: CommandIo, ops: () => OpsCall) => Promise<number>>> = { draft, submit, show, export: exportChain };
+const local = chainPinCommands();
+const SUBCOMMANDS: Readonly<Record<string, (args: string[], io: CommandIo, ops: () => OpsCall) => Promise<number>>> = {
+  draft,
+  submit,
+  show,
+  export: exportChain,
+  pin: (args, io) => local.pin(args, io),
+  verify: (args, io) => local.verify(args, io),
+};
 
 export const SEALED_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "sealed chain": (args, io, ops) => {
     const [name = "", ...rest] = args;
     const run = Object.hasOwn(SUBCOMMANDS, name) ? SUBCOMMANDS[name] : undefined;
-    if (run === undefined) throw new CommandUsageError("sealed chain needs draft, submit, show or export");
+    if (run === undefined) throw new CommandUsageError("sealed chain needs draft, submit, show, export, pin or verify");
     return run(rest, io, ops);
   },
 };

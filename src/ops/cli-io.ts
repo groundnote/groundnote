@@ -35,6 +35,8 @@ export interface Stdin {
   readAll(): Promise<string>;
   /** One line from the terminal with echo off; the prompt goes to stderr. */
   readSecret(prompt: string): Promise<string>;
+  /** One line from the terminal with echo on, for values that are no secret (fingerprints, `ja`); the prompt goes to stderr. */
+  readLine(prompt: string): Promise<string>;
 }
 
 export interface CommandIo {

@@ -36,7 +36,7 @@ function capture(env: Record<string, string>, f?: AppFixture): Captured {
     runner: () => ({ status: 127, stderr: "not used" }),
     cwd: tempDir("groundnote-cwd-"),
     home: tempDir("groundnote-home-"),
-    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.reject(new Error("no terminal")) },
+    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.reject(new Error("no terminal")), readLine: () => Promise.reject(new Error("no terminal")) },
   };
   return { io, out, err };
 }

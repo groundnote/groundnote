@@ -37,7 +37,7 @@ describe("config init", () => {
 
   it("reads a terminal secret through the echo-off prompt and prints {path, credential} under --json", async () => {
     const h = home();
-    const r = await run(["config", "init", "--url", URL_BASE, "--access-jwt-stdin", "--json"], { env: {}, home: h.home, stdin: { isTTY: true, readAll: () => Promise.reject(new Error("not piped")), readSecret: () => Promise.resolve(JWT) } });
+    const r = await run(["config", "init", "--url", URL_BASE, "--access-jwt-stdin", "--json"], { env: {}, home: h.home, stdin: { isTTY: true, readAll: () => Promise.reject(new Error("not piped")), readSecret: () => Promise.resolve(JWT), readLine: () => Promise.reject(new Error("no line")) } });
     expect(r.code).toBe(0);
     expect(JSON.parse(r.out)).toEqual({ path: h.file, credential: "access_jwt" });
     expect(leaks(r, JWT)).toBe(false);

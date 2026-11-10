@@ -220,7 +220,7 @@ describe("groundnote restore flags (docs/redaction.md 7.2)", () => {
       runner: () => ({ status: 127, stderr: "" }),
       cwd,
       home: cwd,
-      stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve("") },
+      stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
     };
     return { io, out, err };
   }

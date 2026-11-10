@@ -222,14 +222,17 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "groundnote sealed chain draft <scope> --tier strict|standard --from <recipients.json> [--out <file>] [--json]",
       "groundnote sealed chain submit <scope> <file> [--signature <file.sig>] [--json]",
       "groundnote sealed chain show <scope> [--json]",
-      "groundnote sealed chain export <scope> [--out <file>] [--json]",
+      "groundnote sealed chain export <scope> [--out <file> | --stdout] [--json]",
+      "groundnote sealed chain pin --scope <s> --instance <name> --remote <[user@]host> | --file <export> [--expect <file>] [--ssh-keygen <path>] [--pin-dir <dir>] [--json]",
+      "groundnote sealed chain verify --scope <s> --instance <name> --remote <[user@]host> | --file <export> | --draft --file <draft> [--expect <file>] [--ssh-keygen <path>] [--pin-dir <dir>] [--json]",
     ],
     about:
-      "Signed recipient chains of a scope (ops socket): draft writes the next epoch to sign with ssh-keygen -Y sign, submit stores it after the signature check, show lists old and new signers with role and fingerprint, export writes the chain as signed. Answers sealed-off without the sealed block.",
+      "Signed recipient chains of a scope (ops socket): draft writes the next epoch to sign with ssh-keygen -Y sign, submit stores it after the signature check, show lists old and new signers with role and fingerprint, recipients with every holder's signing key and every change, export writes the chain as signed. Answers sealed-off without the sealed block. pin and verify run locally on the operator's machine: they fetch the export over ssh or read it from a file, check every epoch against the local pin store and pin (verify only shows); the instance is --instance and a remote stays bound to it; strict epoch 1 needs every signer, recipient, holder's signing key and kind floor from --expect or typed (own key, age-plugin-se and the holder's key on the device, paper; a fingerprint as its start or whole, with or without SHA256:), an online signer's epoch a holder's confirmation and a typed ja or the changed values; verify --draft --file shows an unsigned draft against the pin before it is signed; a fork is an alarm with exit 3, exit 1 leaves what was pinned before it.",
     examples: [
       "groundnote sealed chain draft acme --tier strict --from recipients.json",
       "groundnote sealed chain submit acme acme-strict-1.json",
       "groundnote sealed chain show acme",
+      "groundnote sealed chain pin --scope acme --instance home --remote ops@groundnote.example.org",
     ],
   },
   restore: {
