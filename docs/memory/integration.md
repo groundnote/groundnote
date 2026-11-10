@@ -24,7 +24,8 @@ classified for redaction and export: derived and working tables stand in `NOT_EX
 | CLI: `extraction status/backfill`, `eval run/status/check`, `notion verification`; `doctor` lines `memory-runners`, `extraction-overdue`, `extraction-failed`, `extraction-token-limit`, `extraction-cap`, `quality`, `notion-verification` | `src/ops/cli-memory.ts`, `src/ops/doctor/memory-checks.ts` |
 | The nightly run measures over the real ports on a copy of each scope, under the backup lock (job `eval`), so it never overlaps a redaction | `src/memory/ops.ts`, `src/backup/lock.ts` |
 | Approval navigation: every scope header links Knowledge, People and names, Rejected | `src/approval/views.ts` |
-| Start refusals: a connector `token_env` without a value, a ClickUp webhook secret missing or under 16 characters, the key of the internal extraction runner missing or empty (`extraction-secret-missing`) | `src/config/startup.ts` |
+| Start refusals: a connector `token_env` without a value, a ClickUp webhook secret missing or under 16 characters, the key of the internal extraction runner or of a scope with `extraction_batch` missing or empty (`extraction-secret-missing`) | `src/config/startup.ts` |
+| Start refusal: a scope file holds an open Message Batch and the batch key is missing (`extraction-batch-key-missing`, D415) | `src/memory/runtime.ts` |
 | The nightly copies lie in the data dir as `.eval-*`, so the start, every redaction and `doctor stale-temp` treat a left copy like one of backup, verify or probe | `src/quality/night.ts`, `src/redaction/purge.ts` |
 | The Notion verification token is shown and kept only until its webhook secret is set | `src/memory/ops.ts` |
 

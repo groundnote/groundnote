@@ -124,32 +124,43 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   sum of its jobs' reservations from before the submit until it is collected, and every claim of the scope counts it,
   so both lanes together stay within the cap. Below 1 000 output tokens per window a job takes the `live` lane
   (`extraction-batch-fallback`, `too-large`).
-- **Runner** (`src/extraction/batch.ts`, on the memory tick after the internal runner, also with `runner: external`;
-  only with a key and while some scope has the switch on). No claim of either runner, the HTTP claim route of the
-  subscription runner included, takes a `batch` job while the switch is on. Per scope it first moves the open batches on, read from the database, so a new process
-  resumes them: status; once ended `collect` (which deletes); a failed DELETE is repeated every tick with `remove`.
-  Then, when none is open, it claims up to 100 jobs (at most 500 requests) and submits them. Order: the batch row in
-  `submitting` and the jobs `batched` under it in one transaction, then the POST, then the provider id. A refusal of
-  the provider deletes the row and counts each job a failure; any other failure, or a crash after the POST, leaves the
-  row without an id, and after 10 minutes its jobs count a failure (`batch-submit-unknown`) and the row is `lost`. A
-  batch the provider made in that window is orphaned: it runs and costs once, and stays with the provider until it is
+- **Runner** (`src/extraction/batch.ts`, on the memory tick after the internal runner, also with `runner: external`).
+  It is built whenever `provider: anthropic`, a model, the key and a price are there, also with every scope switched
+  off and with extraction disabled, since an open batch must still be collected or canceled and deleted; only a new
+  submission needs the switch. A start without the key while a scope file holds an open batch row fails with
+  `extraction-batch-key-missing`, naming the scopes. No claim of either runner, the HTTP claim route of the subscription
+  runner included, takes a `batch` job while the switch is on. Per scope it first moves the open batches on, read from
+  the database, so a new process resumes them: the state first (an ended batch is never canceled, a refused cancel waits
+  for the next tick); once ended `collect` (which deletes); a failed DELETE is repeated every tick with `remove`, and
+  until it holds the row stands `collected` and no new batch of the scope is submitted (`doctor`: "no new batch until
+  deleted"). Then, when none is open, it claims up to 100 jobs (at most 500 requests) and submits them. Order: the
+  batch row in `submitting` and the jobs `batched` under it in one transaction, then the POST, then the provider id;
+  an answer for a row given up meanwhile takes the batch over without jobs, which cancels and deletes it unread. Only a
+  4xx of the provider, or a refusal before the call, deletes the row and counts each job a failure; any other failure
+  (no answer, timeout, 5xx), or a crash after the POST, leaves the row without an id. After 10 minutes the runner
+  lists the provider's batches created in the row's window and reads each ended one for a `custom_id` of the row,
+  which only that submission can carry; a match is taken over, a candidate not yet ended is waited for (up to 25
+  hours), and without one the row is `lost`. A batch the provider made but no longer lists stays with it until it is
   deleted in the Console or after 29 days.
 - **Delivery.** A job is delivered once every window `succeeded`, through the unchanged `deliver` with every check
-  (tombstone, newer version, token limit, output checks, quota). A `custom_id` (`j0001_w1`, ids only) counts only for a
-  job of that batch in that scope file; a foreign or missing id's paid usage, and the summed usage of lines without one,
+  (tombstone, newer version, token limit, output checks, quota). A `custom_id` (`<batch>_j0001_w1`: the random local
+  batch id, the job's number and the window, ids only) counts only for a job of that batch in that scope file; a foreign or missing id's paid usage, and the summed usage of lines without one,
   is booked on the batch's first job after the deliveries. A correction (`retry`) goes back to `queued` with its remedy
   and runs in the next batch round; a second rejection ends `rejected_output` as on the single claim. A job with a window
   `errored`, `expired`, `unreadable` or missing books its paid usage and counts a transient failure; after two the job
   takes the `live` lane (`extraction-batch-fallback`). Canceled requests and a batch the provider no longer knows (404,
   `lost`) put their jobs back without an attempt. Three failed reads of an ended batch delete it unread and count each
-  job a failure (`batch-unreadable`); a restart begins that count anew.
+  job a failure (`batch-unreadable`); a restart begins that count anew. A batch that ends without its results read
+  (three failed reads, lost at the provider, a submit never found) books its whole reservation as spent, since what
+  ran is unknown: the cap is never underestimated. A delivery the service refuses, or a job no longer in its batch,
+  still books the paid usage, and a refused job counts a failure instead of holding its lease.
 - **Cancel.** A batch of a scope whose switch is off, or one of whose sources was forgotten (tombstone), is canceled,
   then collected and deleted; what had already run is delivered, a forgotten source ends `skipped(source-redacted)`.
-  A batch of a replaced profile is canceled and deleted unread, and its jobs end `failed(profile-replaced)` as the
-  sweep ends open ones (revivable by A, B, A); the provider deletes only an ended batch, so the DELETE repeats each tick
-  until the cancel took effect.
+  A batch of a replaced profile, or one still open after extraction was disabled, is canceled; once ended its results
+  are read only to book what ran on its jobs, nothing is delivered, the batch is deleted and its jobs end
+  `failed(profile-replaced)` as the sweep ends open ones (revivable by A, B, A).
 - **doctor.** `extraction-batch` names open batches with the oldest one's age, batches read but not deleted and lost
-  ones; it warns past 25 hours, on an undeleted or a lost batch. After a profile change `extraction-overdue` warns with
+  ones (lost within the provider's 29 days only); it warns past 25 hours, on an undeleted or a lost batch. After a profile change `extraction-overdue` warns with
   the re-extraction's open and done counts and fails only once it stands still: no job of the current profile ended
   for two days (`STALL_HOURS`) while the oldest is older. A first extraction keeps its 24 hours.
 

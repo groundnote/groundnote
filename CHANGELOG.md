@@ -15,7 +15,9 @@ All notable changes to this project are documented here. The format follows
   are not eligible for zero data retention: the provider keeps them up to 29 days, so the service deletes each batch
   right after collecting it. A fresh version always takes the single claim. A batch reserves half of its jobs'
   reservations at the cap; a correction runs in the next batch round; two failures in a batch move a job to the single
-  claim; a profile change cancels and deletes a running batch and ends its jobs `failed(profile-replaced)`. `doctor`
+  claim; a profile change cancels and deletes a running batch and ends its jobs `failed(profile-replaced)`. **Deploy:** the CLI and the service must run the same version: `extraction status` (`ExtractionStatus`, strict)
+  gains required fields, which an older CLI refuses and a newer CLI misses from an older service. A start without the
+  batch key while a scope file holds an open batch fails with `extraction-batch-key-missing`. `doctor`
   gains the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`.
 
 ### Changed
