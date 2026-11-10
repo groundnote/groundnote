@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { memoryVault } from "../../support/token-vault.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../../../src/config/file.js";
@@ -90,7 +91,7 @@ describe("open Message Batches after the switch went off (D415, review R1/S1)", 
       if (url.endsWith("/results")) return Promise.resolve(new Response(JSON.stringify({ custom_id: `${BATCH}_j0001_w1`, result: { type: "canceled" } }) + "\n"));
       if (url.endsWith("/cancel")) status = "ended";
       const ended = status === "ended" ? "2026-03-12T12:00:00Z" : null;
-      return Promise.resolve(Response.json({ id: PROVIDER_ID, processing_status: status, created_at: "2026-03-12T11:00:00Z", expires_at: "2026-03-13T11:00:00Z", ended_at: ended }));
+      return Promise.resolve(Response.json({ id: PROVIDER_ID, processing_status: status, created_at: "2026-03-12T11:00:00Z", request_counts: { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 0 }, expires_at: "2026-03-13T11:00:00Z", ended_at: ended }));
     };
     const start = () => memoryRuntime({ config, feederSecrets: new Map(), ops: stores.ops, scopes: stores.scopes, rerank: null, secret, fetch, now: () => AT, log: jsonLogger(() => undefined), tokenVault: memoryVault() });
     const job = (): unknown => db.prepare("SELECT state, batch_id, json_extract(outcome, '$.error') AS error FROM extraction_job").get();
@@ -110,6 +111,23 @@ describe("open Message Batches after the switch went off (D415, review R1/S1)", 
     await s.start().tick();
     expect(s.calls).toEqual([`GET ${PROVIDER_ID}`, "POST cancel", "GET results", `DELETE ${PROVIDER_ID}`]);
     expect(s.job()).toEqual({ state: "failed", batch_id: null, error: "profile-replaced" });
+  });
+
+  it("starts beside a scope file it cannot read, logging only the scope and the code", () => {
+    const stores = openStores(tempDir("groundnote-batch-broken-"));
+    opened.push(stores);
+    stores.scopes.create("acme");
+    writeFileSync(stores.scopes.path("acme"), "kein sqlite ".repeat(200));
+    const config = parseConfig({ ...validConfig(), scopes: [{ name: "acme", providers_allowed: ["anthropic"] }], memory: { extraction: { runner: "external", model: MODEL } } });
+    const lines: string[] = [];
+    const start = () =>
+      memoryRuntime({ config, feederSecrets: new Map(), ops: stores.ops, scopes: stores.scopes, rerank: null, secret: () => undefined, fetch: () => Promise.reject(new Error("no call")), now: () => AT, log: jsonLogger((l) => lines.push(l)), tokenVault: memoryVault() });
+    expect(start).not.toThrow();
+    const peek = lines.filter((l) => l.includes("extraction-batch-peek-failed"));
+    expect(peek).toHaveLength(1);
+    expect(peek[0]).toContain('"scope":"acme"');
+    expect(peek[0]).toContain('"code":"SQLITE_NOTADB"');
+    expect(peek[0]).not.toContain("kein sqlite");
   });
 
   it("refuses to start without the key while a scope file holds an open batch, naming the scope", () => {

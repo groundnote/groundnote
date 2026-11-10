@@ -53,6 +53,8 @@ export interface BatchStatus {
   processing_status: "in_progress" | "canceling" | "ended";
   /** When the provider made the batch; the batch runner finds a batch whose submit answer was lost by it. */
   created_at: string;
+  /** Requests by state; their sum is the batch's request count, which rules out a foreign batch without reading it. */
+  request_counts: { processing: number; succeeded: number; errored: number; canceled: number; expired: number };
   expires_at: string;
   ended_at: string | null;
 }
@@ -115,6 +117,15 @@ const Batch = z.object({
   id: z.string().regex(BATCH_ID),
   processing_status: z.enum(["in_progress", "canceling", "ended"]),
   created_at: z.string(),
+  request_counts: z
+    .object({
+      processing: z.number().int().min(0),
+      succeeded: z.number().int().min(0),
+      errored: z.number().int().min(0),
+      canceled: z.number().int().min(0),
+      expired: z.number().int().min(0),
+    })
+    .strip(),
   expires_at: z.string(),
   ended_at: z.string().nullable(),
 });

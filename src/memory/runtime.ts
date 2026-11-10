@@ -44,6 +44,7 @@ import type { Logger } from "../log.js";
 import { QualityGate } from "../quality/gate.js";
 import { StartupError } from "../config/errors.js";
 import { BatchRunner, hasOpenBatches } from "../extraction/batch.js";
+import { errorClass } from "../extraction/jobs.js";
 import { ModelRunner } from "../extraction/runner.js";
 import { batchClient as batchClientOf, internalModel } from "./models.js";
 import { duplicateCandidates } from "../search/duplicates.js";
@@ -346,9 +347,19 @@ export function proposalLinks(config: Config, log: Logger): FileProposalLink {
  * with the provider up to 29 days and its jobs `batched` (D415). So a start without the batch key while a scope file
  * holds such a row fails with the reason, instead of running on without the runner.
  */
-function refuseOpenBatches(config: Config, scopes: MemoryDeps["scopes"]): void {
-  // `peek`, not `open`: the start must not open and cache every scope file ahead of its first request.
-  const held = config.scopes.map((s) => s.name).filter((scope) => scopes.peek(scope, hasOpenBatches) === true);
+function refuseOpenBatches(config: Config, scopes: MemoryDeps["scopes"], log: Logger): void {
+  // `peek`, not `open`: the start must not open and cache every scope file ahead of its first request. A file that cannot
+  // be read stops only its scope, which its first open refuses as before; the log names the scope and the code.
+  const held = config.scopes
+    .map((s) => s.name)
+    .filter((scope) => {
+      try {
+        return scopes.peek(scope, hasOpenBatches) === true;
+      } catch (error) {
+        log.error("extraction-batch-peek-failed", { scope, code: error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : errorClass(error) });
+        return false;
+      }
+    });
   if (held.length === 0) return;
   const e = config.memory.extraction;
   throw new StartupError(
@@ -425,7 +436,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const internal = model === null ? null : new ModelRunner({ jobs: extraction, model, scopes: config.scopes.map((s) => s.name), name: "internal", log });
   // D415: the batch runner runs in the service for backfill and re-extraction, also beside the subscription runner.
   const batchClient = batchClientOf({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
-  if (batchClient === null) refuseOpenBatches(config, scopes);
+  if (batchClient === null) refuseOpenBatches(config, scopes, log);
   const batch = batchClient === null ? null : new BatchRunner({ service: extraction, client: batchClient, scopes, settings: extractionSettings, log, now });
   const tick = async (): Promise<void> => {
     for (const scope of config.scopes.map((s) => s.name)) await kick(scope);

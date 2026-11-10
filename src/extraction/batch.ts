@@ -47,6 +47,8 @@ export const BATCH_REQUESTS_MAX = 500;
 export const BATCH_MIN_WINDOW_TOKENS = 1000;
 /** A batch without a provider id this long after its row was written is searched for at the provider. */
 export const SUBMIT_GRACE_MS = 10 * 60_000;
+/** The provider's clock may differ from ours; the search for a batch of a lost answer allows this much either side. */
+export const CLOCK_SKEW_MS = 5 * 60_000;
 /** How long a row without a provider id waits for a candidate batch to end, after which it is lost: 24 hours and some. */
 export const ORPHAN_WAIT_MS = 25 * 3_600_000;
 /** Failed reads of an ended batch before it is deleted unread and its jobs count a failure. */
@@ -173,9 +175,15 @@ export class BatchRunner {
     this.lost(scope, db, row, "submit-unknown");
   }
 
+  /**
+   * The window: `submitted_at` is written right before the POST, which the client aborts after 10 minutes
+   * (`SUBMIT_GRACE_MS`, the transfer timeout), so the provider made the batch within it; `CLOCK_SKEW_MS` on either side
+   * allows for the provider's clock. A candidate whose request count differs is not ours and is never downloaded; one
+   * that matches is told by the row's id inside its `custom_id`s; one whose results are gone meanwhile is not ours either.
+   */
   private async searchOrphan(row: BatchRow): Promise<{ id: string } | "pending" | "none"> {
-    const from = Date.parse(row.submitted_at) - 60_000;
-    const until = Date.parse(row.submitted_at) + SUBMIT_GRACE_MS;
+    const from = Date.parse(row.submitted_at) - CLOCK_SKEW_MS;
+    const until = Date.parse(row.submitted_at) + SUBMIT_GRACE_MS + CLOCK_SKEW_MS;
     let pending = false;
     let after: string | undefined;
     for (;;) {
@@ -183,18 +191,33 @@ export class BatchRunner {
       for (const b of page.batches) {
         const created = Date.parse(b.created_at);
         if (created < from || created > until || this.notOurs.has(b.id)) continue;
+        const c = b.request_counts;
+        if (c.processing + c.succeeded + c.errored + c.canceled + c.expired !== row.requests) {
+          this.notOurs.add(b.id);
+          continue;
+        }
         if (b.processing_status !== "ended") {
           pending = true;
           continue;
         }
-        const { results } = await this.deps.client.results(b.id);
-        if ([...results.keys()].some((id) => id.startsWith(`${row.id}_`))) return { id: b.id };
+        if (await this.carries(b.id, row.id)) return { id: b.id };
         this.notOurs.add(b.id);
       }
       // Newest first: a page that reaches before the window ends the search.
       const oldest = page.batches.at(-1);
       if (!page.has_more || page.last_id === null || oldest === undefined || Date.parse(oldest.created_at) < from) return pending ? "pending" : "none";
       after = page.last_id;
+    }
+  }
+
+  /** Whether a candidate's results carry a `custom_id` of the row; results gone meanwhile (404) belong to no row of ours. */
+  private async carries(providerId: string, rowId: string): Promise<boolean> {
+    try {
+      const { results } = await this.deps.client.results(providerId);
+      return [...results.keys()].some((id) => id.startsWith(`${rowId}_`));
+    } catch (error) {
+      if (error instanceof BatchCallError && error.reason === "not-found") return false;
+      throw error;
     }
   }
 
@@ -423,8 +446,9 @@ export class BatchRunner {
       reserved += (row === undefined ? Math.max(...Object.values(reserves)) : reserves[row.source_kind]) * BATCH_PRICE_FACTOR;
     }
     if (taken.length === 0) return;
-    // Written before the call: a crash after the provider made the batch leaves a row to find it again or give it up, never jobs without one.
-    markBatched(db, { id, requests: requests.length, reserved_usd: reserved }, taken, now);
+    // Written before the call: a crash after the provider made the batch leaves a row to find it again or give it up, never
+    // jobs without one. Its time is taken now, after the claim built the prompts, as the start of the search window.
+    markBatched(db, { id, requests: requests.length, reserved_usd: reserved }, taken, this.deps.now());
     let created: { id: string; expires_at: string };
     try {
       created = await this.deps.client.submit(requests);

@@ -44,6 +44,8 @@ interface FakeBatch {
   created_at: string;
 }
 
+const counts = (b: FakeBatch): Record<string, number> => ({ processing: b.status === "ended" ? 0 : b.requests.length, succeeded: b.status === "ended" ? b.requests.length : 0, errored: 0, canceled: 0, expired: 0 });
+
 /** The Message Batches API in memory: answers by method and path, records every call; nothing leaves the process. */
 class FakeApi {
   readonly calls: string[] = [];
@@ -61,6 +63,8 @@ class FakeApi {
   /** A cancel is refused with this HTTP status. */
   cancelStatus: number | null = null;
   resultsFailures = 0;
+  /** Batches whose results answer 404, as one deleted between list and read. */
+  readonly goneResults = new Set<string>();
   /** Runs after the provider made the batch, before it answers. */
   onSubmit: (() => void) | null = null;
 
@@ -77,7 +81,7 @@ class FakeApi {
   }
 
   private status(id: string, b: FakeBatch): Response {
-    return Response.json({ id, processing_status: b.status, created_at: b.created_at, expires_at: "2026-03-13T12:00:00Z", ended_at: b.status === "ended" ? "2026-03-12T13:00:00Z" : null });
+    return Response.json({ id, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: "2026-03-13T12:00:00Z", ended_at: b.status === "ended" ? "2026-03-12T13:00:00Z" : null });
   }
 
   private route(url: string, init: RequestInit): Response {
@@ -86,7 +90,7 @@ class FakeApi {
     this.calls.push(`${method} ${action ?? (id === undefined ? "batches" : "batch")}`);
     if (id === undefined && method === "GET") {
       const live = [...this.batches].filter(([, b]) => !b.deleted).reverse();
-      const data = live.map(([bid, b]) => ({ id: bid, processing_status: b.status, created_at: b.created_at, expires_at: "2026-03-13T12:00:00Z", ended_at: null }));
+      const data = live.map(([bid, b]) => ({ id: bid, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: "2026-03-13T12:00:00Z", ended_at: null }));
       return Response.json({ data, has_more: false, last_id: data.at(-1)?.id ?? null });
     }
     if (id === undefined) {
@@ -116,6 +120,7 @@ class FakeApi {
       return this.status(id, b);
     }
     if (action !== "results") return this.status(id, b);
+    if (this.goneResults.has(id)) return new Response("{}", { status: 404 });
     if (this.resultsFailures > 0) {
       this.resultsFailures -= 1;
       return new Response("{}", { status: 500 });
@@ -225,6 +230,26 @@ describe("the batch runner (D415)", () => {
     await runner.tick();
     expect(jobOf(w.db)).toMatchObject({ state: "done" });
     expect(api.count("DELETE batch")).toBe(1);
+  });
+
+  it("skips a candidate that is gone while it is read, and a foreign one by its request count unread, and finds its own", async () => {
+    const api = setup(batchSettings(), ["jamie:m1", M2]);
+    api.lostAnswer = true;
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.lostAnswer = false;
+    const own = [...api.batches.values()][0];
+    if (own === undefined) throw new Error("no batch");
+    // Two foreign batches of the same account in the window: one of two requests that vanishes, one of three.
+    const at = own.created_at;
+    api.batches.set("msgbatch_gone", { requests: own.requests.slice(), status: "ended", canceled: false, deleted: false, created_at: at });
+    api.batches.set("msgbatch_three", { requests: [...own.requests, ...own.requests.slice(0, 1)], status: "ended", canceled: false, deleted: false, created_at: at });
+    api.goneResults.add("msgbatch_gone");
+    api.end();
+    later(11);
+    await runner.tick();
+    expect(batchRow(w.db)).toMatchObject({ provider_id: "msgbatch_1", state: "in_progress" });
+    expect(api.calls.filter((c) => c === "GET results")).toHaveLength(2);
   });
 
   it("counts a 5xx of the submit as no answer and only a 4xx as a refusal", async () => {
