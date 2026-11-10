@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ScopeName } from "../config/file.js";
 import { EntityRef } from "../contracts/kinds.js";
 import { Instant } from "../domain/schemas.js";
+import { decodeAgeRecipient } from "../keys/age-recipient.js";
 
 /**
  * The signed statements of the sealed store (docs/architecture.md §16.5). Every schema is `.strict()`: a key the
@@ -75,8 +76,14 @@ export const Subject = z.discriminatedUnion("type", [
   z.object({ type: z.literal("unresolved") }).strict(),
 ]);
 
-/** `age1…` or `age1tag1…` in bech32 lower case only, so one recipient has one spelling. */
-export const AgeRecipient = z.string().regex(/^age1(?:tag1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/);
+/**
+ * `age1…` (X25519, 32 bytes) or `age1tag1…` (compressed P-256 point, 33 bytes) in bech32 lower case only, checksum, length
+ * and point decoded (D422), so one recipient has one spelling and the structural blob check can compute its tag.
+ */
+export const AgeRecipient = z.string().regex(/^age1(?:tag1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/).superRefine((recipient, ctx) => {
+  const decoded = decodeAgeRecipient(recipient);
+  if (!decoded.ok) ctx.addIssue({ code: "custom", message: decoded.code });
+});
 /** The full SHA-256 of the recipient string (D420): a person compares it, so no truncation an attacker could grind against. */
 const HolderKey = { holder: HolderId, recipient: AgeRecipient, fingerprint: Sha256 };
 export const Recipient = z.discriminatedUnion("kind", [

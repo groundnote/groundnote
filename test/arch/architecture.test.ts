@@ -183,11 +183,19 @@ describe("architecture", () => {
     expect(filesContaining(/from "age-encryption"/)).toEqual(["src/keys/age.ts"]);
   });
 
-  it("src/keys/** is imported only by backup, the export route, ops and the wiring (docs/redaction.md section 6)", () => {
+  it("src/keys/** is imported only by backup, the export route, ops, src/sealed/** and the wiring (docs/redaction.md section 6)", () => {
     const importers = files.filter((file) => !inDir("src/keys")(file) && (graph.get(file) ?? []).some(inDir("src/keys")));
-    const allowed = (file: string): boolean => inDir("src/backup")(file) || inDir("src/ops")(file) || file === "src/http/routes/export.ts" || file === "src/main.ts";
+    const allowed = (file: string): boolean =>
+      inDir("src/backup")(file) || inDir("src/ops")(file) || inDir("src/sealed")(file) || file === "src/http/routes/export.ts" || file === "src/main.ts";
     expect(importers.filter((file) => !allowed(file))).toEqual([]);
     expect(importers).toContain("src/http/routes/export.ts");
+  });
+
+  it("src/sealed/** reaches only the age files of src/keys/**, never the key directory or the copy MAC (§16.2, S1, D422)", () => {
+    const sealedKeys = new Set(["src/keys/age.ts", "src/keys/age-header.ts", "src/keys/age-recipient.ts"]);
+    const reached = files.filter(inDir("src/sealed")).flatMap((file) => (graph.get(file) ?? []).filter(inDir("src/keys")));
+    expect(reached.filter((file) => !sealedKeys.has(file))).toEqual([]);
+    expect(reached).toContain("src/keys/age-header.ts");
   });
 
   it("AT1c: the closure of src/structure/policy/** stays out of the person path, approval, http and mcp", () => {
