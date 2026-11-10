@@ -65,6 +65,15 @@ export function blobCheck(entryId: string, n: number, gen: number, hash: string,
   };
 }
 
+/** An interactive holder's confirmation of a stored epoch (migration 0041); the set hash is invented. */
+export function pinConfirm(tier: "strict" | "standard", epoch: number, overrides: SealedRow = {}, statement: Record<string, unknown> = {}): SealedRow {
+  const setSha256 = "c".repeat(64);
+  const signed = { v: 1, instance: "acme", scope: "acme", tier, epoch, set_sha256: setSha256, holder: HOLDER, at: SEALED_AT, ...statement };
+  return {
+    tier, epoch, holder_id: HOLDER, set_sha256: setSha256, statement: JSON.stringify(signed), signature: SIGNATURE, received_at: SEALED_AT, ...overrides,
+  };
+}
+
 /**
  * One row or more in every sealed table: a value entry whose subject is entity `acme-e0001` (which must exist), and a
  * document entry sealed at intake whose unresolved subject a later row resolved to an external key.
@@ -72,6 +81,7 @@ export function blobCheck(entryId: string, n: number, gen: number, hash: string,
 export function seedSealed(db: Db): void {
   sealedInsert(db, "sealed_recipient_set", recipientSet("strict", 1));
   sealedInsert(db, "sealed_recipient_set", recipientSet("standard", 1));
+  sealedInsert(db, "sealed_pin_confirm", pinConfirm("standard", 1));
   sealedInsert(db, "sealed_entry", entry(1));
   sealedInsert(db, "sealed_entry", entry(2, { kind: "id-card-scan", form: "document", origin: "intake:acme-c0001", created_by: "service:1" }));
   sealedInsert(db, "sealed_version", sealedVersion("acme-s0001", 1));

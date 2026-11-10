@@ -8,7 +8,7 @@ import { tarGz } from "./tar.js";
 
 /**
  * Tables whose every row goes to history.jsonl: the append-only source of truth of the scope (0001),
- * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419). An allowlist, so a new table is exported
+ * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419; 0041, D421). An allowlist, so a new table is exported
  * only after someone decided it belongs there; derived tables (indexes, closure) are rebuilt from these rows and stay out.
  */
 export const EXPORTED_TABLES: readonly string[] = [
@@ -16,7 +16,7 @@ export const EXPORTED_TABLES: readonly string[] = [
   "entity", "entity_version", "link", "review", "classification", "source_auth", "secret_finding", "structure_classification", "structure_adoption", "move_request", "move_request_member", "entity_identifier", "entity_merge", "entity_split", "entity_merge_dismissal", "proposal_expiry", "proposal_restore", "proposal_replaced",
   "source_version", "source_version_segment", "source_version_attachment", "source_participant", "source_event",
   "rule_source_check", "source_lane", "redaction", "redaction_seal",
-  "sealed_recipient_set", "sealed_entry", "sealed_version", "sealed_version_subject", "sealed_blob", "sealed_blob_check",
+  "sealed_recipient_set", "sealed_entry", "sealed_version", "sealed_version_subject", "sealed_blob", "sealed_blob_check", "sealed_pin_confirm",
 ];
 
 /**

@@ -18,21 +18,21 @@ function redactionApply(db: Db): string {
 }
 
 /** The shape alone lets `…00xZ` or month 13 through; `julianday` and `date` read the value, so it must be a real time or day. */
-const INSTANT = (column: string): string => `${column} GLOB '????-??-??T??:??:??*Z' AND julianday(${column}) IS NOT NULL`;
+export const INSTANT = (column: string): string => `${column} GLOB '????-??-??T??:??:??*Z' AND julianday(${column}) IS NOT NULL`;
 const DAY = (column: string): string => `${column} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(${column}) IS ${column}`;
-const SHA256 = (column: string): string => `length(${column}) = 64 AND ${column} NOT GLOB '*[^0-9a-f]*'`;
-const SSH_SIGNATURE = (column: string): string => `${column} GLOB '-----BEGIN SSH SIGNATURE-----*-----END SSH SIGNATURE-----*'`;
+export const SHA256 = (column: string): string => `length(${column}) = 64 AND ${column} NOT GLOB '*[^0-9a-f]*'`;
+export const SSH_SIGNATURE = (column: string): string => `${column} GLOB '-----BEGIN SSH SIGNATURE-----*-----END SSH SIGNATURE-----*'`;
 /** `SshFingerprint` of architecture.md §16.5: `SHA256:` and 43 characters of unpadded base64. */
 const SSH_FINGERPRINT = (column: string): string =>
   `length(${column}) = 50 AND substr(${column}, 1, 7) = 'SHA256:' AND substr(${column}, 8) NOT GLOB '*[^A-Za-z0-9+/]*'`;
 /** `HolderId` of §16.5: `h-` and eight characters `[a-z0-9]`. */
-const HOLDER_ID = (column: string): string => `length(${column}) = 10 AND substr(${column}, 1, 2) = 'h-' AND substr(${column}, 3) NOT GLOB '*[^a-z0-9]*'`;
+export const HOLDER_ID = (column: string): string => `length(${column}) = 10 AND substr(${column}, 1, 2) = 'h-' AND substr(${column}, 3) NOT GLOB '*[^a-z0-9]*'`;
 /** `SealedKind` of §16.3: `^[a-z][a-z0-9-]{1,39}$`. */
 const SEALED_KIND = (column: string): string =>
   `length(${column}) BETWEEN 2 AND 40 AND ${column} GLOB '[a-z]*' AND ${column} NOT GLOB '*[^a-z0-9-]*'`;
 /** The first 22 bytes of every binary age file: `age-encryption.org/v1` and a line feed. */
 const AGE_HEADER = "X'6167652d656e6372797074696f6e2e6f72672f76310a'";
-const SCOPE = "(SELECT scope FROM meta)";
+export const SCOPE = "(SELECT scope FROM meta)";
 /** `<system>:<key>` of an external subject (§16.4): system `^[a-z][a-z0-9-]{1,39}$`, the first colon, key `^[A-Za-z0-9._:-]{1,128}$`. */
 const SYSTEM_KEY = (e: string): string => `instr(${e}, ':') BETWEEN 3 AND 41
     AND substr(${e}, 1, instr(${e}, ':') - 1) GLOB '[a-z]*'
@@ -40,7 +40,7 @@ const SYSTEM_KEY = (e: string): string => `instr(${e}, ':') BETWEEN 3 AND 41
     AND length(${e}) - instr(${e}, ':') BETWEEN 1 AND 128
     AND substr(${e}, instr(${e}, ':') + 1) NOT GLOB '*[^A-Za-z0-9._:-]*'`;
 /** No STRICT tables in this repo: a CHECK binds the storage class, so only `sealed_blob.blob` holds a BLOB. */
-const TYPED = (text: readonly string[], integer: readonly string[], nullableText: readonly string[] = []): string =>
+export const TYPED = (text: readonly string[], integer: readonly string[], nullableText: readonly string[] = []): string =>
   `CHECK (${[
     ...text.map((c) => `typeof(${c}) = 'text'`),
     ...integer.map((c) => `typeof(${c}) = 'integer'`),

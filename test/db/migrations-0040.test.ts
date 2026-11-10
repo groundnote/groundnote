@@ -64,10 +64,10 @@ function ordinaryTables(db: Db): string[] {
 }
 
 describe("migration 0040 on a fresh file and on a file at version 39", () => {
-  it("a fresh file reaches version 40 with the six tables", () => {
+  it("a fresh file reaches the latest version with the six tables", () => {
     const db = emptyScope();
-    expect(schemaVersion(db)).toBe(40);
-    expect(latestVersion(scopeMigrations)).toBe(40);
+    expect(schemaVersion(db)).toBe(latestVersion(scopeMigrations));
+    expect(latestVersion(scopeMigrations)).toBeGreaterThanOrEqual(40);
     expect(db.prepare("SELECT version FROM schema_applied WHERE version = 40").get()).toEqual({ version: 40 });
     for (const table of SEALED) expect(ordinaryTables(db), table).toContain(table);
     db.close();
@@ -86,9 +86,9 @@ describe("migration 0040 on a fresh file and on a file at version 39", () => {
     migrate(db, scopeMigrations, () => {
       throw new Error("meta exists");
     });
-    expect(schemaVersion(db)).toBe(40);
+    expect(schemaVersion(db)).toBe(latestVersion(scopeMigrations));
     expect(counts(db, old)).toEqual(before);
-    expect(db.prepare("SELECT max(version) AS v FROM schema_applied").get()).toEqual({ v: 40 });
+    expect(db.prepare("SELECT max(version) AS v FROM schema_applied").get()).toEqual({ v: latestVersion(scopeMigrations) });
     expect(counts(db, SEALED)).toEqual(Object.fromEntries(SEALED.map((t) => [t, 0])));
     const migrated = objects(db);
     migrate(db, scopeMigrations, () => {

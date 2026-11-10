@@ -100,6 +100,8 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   sealed_version: ["entry_id", "valid_until", "document_date", "media_type", "created_at", "created_by"],
   sealed_blob: ["entry_id", "tier", "blob", "blob_sha256"],
   sealed_blob_check: ["entry_id", "blob_sha256", "verify_kind", "holder_id", "statement", "signature", "checked_at"],
+  // D421: the interactive holder's signed pin confirmation; ids, hashes of signed sets, times.
+  sealed_pin_confirm: ["tier", "holder_id", "set_sha256", "statement", "signature", "received_at"],
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */
