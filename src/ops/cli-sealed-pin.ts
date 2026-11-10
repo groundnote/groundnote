@@ -51,12 +51,26 @@ interface Candidate {
 
 type Mode = "pin" | "verify";
 
+interface At {
+  tier: string;
+  epoch?: number;
+}
+
+/**
+ * One report per run, under `--json` the only line on stdout. `unchecked`: `verify` without `--expect` met a bootstrap
+ * and went on as if pinned. `stopped`: the run ended without an alarm (no `ja`, pin store, terminal), at the epoch it
+ * names; the epochs in `pinned` before it are pinned, nothing after them. `alarm`: exit 3, the pin stays.
+ */
 interface Report {
   pinned: { tier: string; epoch: number; ground: string }[];
   skipped: { tier: string; epoch: number; reason: string }[];
-  alarm: { code: string; tier?: string; epoch?: number } | null;
-  declined: { tier: string; epoch: number; code: string } | null;
+  unchecked: { tier: string; epoch: number; code: "sealed-first-use-unchecked" } | null;
+  stopped: ({ code: string; message: string } & Partial<At>) | null;
+  alarm: ({ code: string } & Partial<At>) | null;
 }
+
+/** How one epoch ended: the walk goes on, the chain waits for a confirmation, or the person declined. */
+type StepResult = "next" | "waits" | "declined";
 
 interface Walk {
   mode: Mode;
@@ -72,10 +86,46 @@ interface Walk {
 class Alarm extends Error {
   constructor(
     readonly code: string,
-    readonly at?: { tier: string; epoch?: number },
+    readonly at?: At,
   ) {
     super(code);
   }
+}
+
+/** A pin store or terminal error during one epoch, with that epoch, so the report names where the run stopped. */
+class Stop extends Error {
+  constructor(
+    readonly code: string,
+    readonly detail: string,
+    readonly at?: At,
+    /** For `internal` only: the error itself, whose message and stack go to stderr, never into the report. */
+    readonly failure?: unknown,
+  ) {
+    super(code);
+  }
+}
+
+/** An alarm unchanged; a pin store, terminal or any other error as `Stop` at `at`. */
+function stopAt(error: unknown, at?: At): Alarm | Stop {
+  if (error instanceof Alarm || error instanceof Stop) return error;
+  if (error instanceof PinStoreError) return new Stop(error.code, error.detail, at);
+  if (error instanceof CommandError) return new Stop(error.code, error.message, at);
+  return new Stop("internal", unexpected(error), at, error);
+}
+
+/** Message and stack of an unexpected error on the operator's own terminal, every line without control characters. */
+function showFailure(io: CommandIo, failure: unknown): void {
+  const text = failure instanceof Error ? (failure.stack ?? `${failure.name}: ${failure.message}`) : typeof failure === "string" ? failure : "a value that is no Error was thrown";
+  for (const line of text.split("\n")) io.stderr(`  ${printable(line)}\n`);
+}
+
+/**
+ * Any other error, such as a file system error outside the pin store's checks, still ends with the report of what is
+ * pinned. Only the error's code goes into it: its message may name a path and its stack is no answer for a script.
+ */
+function unexpected(error: unknown): string {
+  const code = error instanceof Error && "code" in error && typeof error.code === "string" && /^E[A-Z]{1,15}$/.test(error.code) ? error.code : null;
+  return code === null ? "unexpected error" : `unexpected error (${code})`;
 }
 
 /**
@@ -318,9 +368,17 @@ function take(walk: Walk, epoch: VerifiedEpoch, ground: string): void {
   walk.report.pinned.push({ tier: epoch.set.tier, epoch: epoch.set.epoch, ground });
 }
 
-/** One epoch: verified, shown, decided, pinned. False when the chain stops here (waiting or declined). */
-async function step(walk: Walk, candidate: Candidate): Promise<boolean> {
+/** One epoch: verified, shown, decided, pinned; a pin store or terminal error stops the run at this epoch. */
+async function step(walk: Walk, candidate: Candidate): Promise<StepResult> {
   const at = { tier: candidate.set.tier, epoch: candidate.set.epoch };
+  try {
+    return await decide(walk, candidate, at);
+  } catch (error) {
+    throw stopAt(error, at);
+  }
+}
+
+async function decide(walk: Walk, candidate: Candidate, at: { tier: string; epoch: number }): Promise<StepResult> {
   const verified = await verifyNextEpoch(walk.ctx, walk.pinned, { bytes: candidate.bytes, signature: candidate.raw.signature });
   if (!verified.ok) throw new Alarm(verified.code, at);
   const epoch = verified.epoch;
@@ -330,36 +388,34 @@ async function step(walk: Walk, candidate: Candidate): Promise<boolean> {
   if (decision.action === "refuse") throw new Alarm(decision.code, at);
   if (decision.action === "wait-for-confirm") {
     walk.report.skipped.push({ ...at, reason: "waits for a holder's SealedPinConfirm" });
-    return false;
+    return "waits";
   }
   if (decision.action === "ask-person") {
     if (walk.mode === "verify" && walk.expectation === undefined) {
-      walk.report.declined ??= { ...at, code: "sealed-first-use-unchecked" };
+      walk.report.unchecked ??= { ...at, code: "sealed-first-use-unchecked" };
       return record(walk, epoch, "first use not checked, needs --expect");
     }
     await firstUseMatches(walk, epoch);
     take(walk, epoch, "first-use-confirmed");
-    return true;
+    return "next";
   }
   if (decision.ground === "holder-confirmed") {
     if (walk.mode === "verify") return record(walk, epoch, changes.some((change) => change.typed !== undefined) ? "needs the changed values typed" : "needs ja");
     const typed = await typedChanges(walk, epoch, changes);
-    if (!typed && (await ask(walk.io, `pin ${at.tier} epoch ${String(at.epoch)}? type ja: `)) !== "ja") return decline(walk, at, "sealed-pin-declined");
+    if (!typed && (await ask(walk.io, `pin ${at.tier} epoch ${String(at.epoch)}? type ja: `)) !== "ja") {
+      walk.report.stopped = { code: "sealed-pin-declined", message: "no ja typed", ...at };
+      return "declined";
+    }
   }
   if (walk.mode === "verify") return record(walk, epoch, decision.ground);
   take(walk, epoch, decision.ground);
-  return true;
+  return "next";
 }
 
 /** `verify`: what pinning would do, and on as if pinned, so the whole chain is checked. */
-function record(walk: Walk, epoch: VerifiedEpoch, ground: string): boolean {
+function record(walk: Walk, epoch: VerifiedEpoch, ground: string): StepResult {
   take(walk, epoch, ground);
-  return true;
-}
-
-function decline(walk: Walk, at: { tier: string; epoch: number }, code: string): boolean {
-  walk.report.declined = { ...at, code };
-  return false;
+  return "next";
 }
 
 const strictEpochOf = (candidate: Candidate): number => (candidate.set.tier === "standard" ? candidate.set.strict_epoch : candidate.set.epoch);
@@ -381,10 +437,11 @@ async function walkChains(walk: Walk, strict: Candidate[], standard: Candidate[]
     const useStandard = nextStandard !== undefined && (strict.length === 0 || strictEpochOf(nextStandard) === walk.pinned.strict?.set.epoch);
     const next = useStandard ? standard.shift() : strict.shift();
     if (next === undefined) return;
-    if (await step(walk, next)) continue;
-    if (next.set.tier === "standard" || walk.report.declined !== null) {
+    const result = await step(walk, next);
+    if (result === "next") continue;
+    if (next.set.tier === "standard" || result === "declined") {
       skipAll(walk, standard, () => "builds on an epoch not pinned");
-      skipAll(walk, strict, () => (walk.report.declined === null ? `waits until standard epoch ${String(next.set.epoch)} is pinned, which names the pinned strict epoch` : "builds on an epoch not pinned"));
+      skipAll(walk, strict, () => (result === "waits" ? `waits until standard epoch ${String(next.set.epoch)} is pinned, which names the pinned strict epoch` : "builds on an epoch not pinned"));
       return;
     }
     skipAll(walk, strict, () => "builds on an epoch not pinned");
@@ -401,7 +458,7 @@ async function standardAlone(walk: Walk, standard: Candidate[]): Promise<void> {
       skipAll(walk, standard.slice(i), (rest) => `waits for strict epoch ${String(strictEpochOf(rest))}`);
       return;
     }
-    if (!(await step(walk, candidate))) {
+    if ((await step(walk, candidate)) !== "next") {
       skipAll(walk, standard.slice(i + 1), () => "builds on an epoch not pinned");
       return;
     }
@@ -415,12 +472,14 @@ function printReport(io: CommandIo, json: boolean | undefined, mode: Mode, repor
   }
   for (const p of report.pinned) io.stderr(`${mode === "pin" ? "pinned" : "would pin"} ${p.tier} epoch ${String(p.epoch)} (${p.ground})\n`);
   for (const s of report.skipped) io.stderr(`skipped ${s.tier} epoch ${String(s.epoch)}: ${s.reason}\n`);
-  if (report.declined !== null) io.stderr(`${report.declined.code}: ${report.declined.tier} epoch ${String(report.declined.epoch)} not pinned\n`);
-  if (report.alarm !== null) {
-    const where = report.alarm.tier === undefined ? "" : ` at ${report.alarm.tier}${report.alarm.epoch === undefined ? "" : ` epoch ${String(report.alarm.epoch)}`}`;
-    io.stderr(`ALARM ${report.alarm.code}${where}: nothing more pinned, the pin stays\n`);
-  }
-  if (report.pinned.length === 0 && report.skipped.length === 0 && report.alarm === null && report.declined === null) io.stderr("nothing new to pin\n");
+  if (report.unchecked !== null) io.stderr(`${report.unchecked.code}: ${report.unchecked.tier} epoch ${String(report.unchecked.epoch)} not pinned\n`);
+  if (report.stopped !== null) io.stderr(`${report.stopped.code}: ${report.stopped.message}${where(report.stopped)}, nothing after it pinned\n`);
+  if (report.alarm !== null) io.stderr(`ALARM ${report.alarm.code}${where(report.alarm)}: nothing more pinned, the pin stays\n`);
+  if (report.pinned.length === 0 && report.skipped.length === 0 && report.unchecked === null && report.stopped === null && report.alarm === null) io.stderr("nothing new to pin\n");
+}
+
+function where(at: Partial<At>): string {
+  return at.tier === undefined ? "" : ` at ${at.tier}${at.epoch === undefined ? "" : ` epoch ${String(at.epoch)}`}`;
 }
 
 /** The instance is the operator's: the export must name it, and a known remote must have been pinned for it. */
@@ -432,11 +491,15 @@ function checkInstance(io: CommandIo, root: string, remote: string | undefined, 
   const known = remote === undefined ? undefined : rememberedInstance(root, remote);
   if (known !== undefined && known !== instance) {
     io.stderr(`  ${String(remote)} was first pinned for instance ${known}\n`);
+    io.stderr(`  if that binding is wrong: check the instance of ${String(remote)} from outside the host (your own records or the groundnote.json you deployed), never by asking the host, then remove its entry from ${join(root, "remotes.json")} by hand\n`);
     throw new Alarm("sealed-remote-instance-mismatch");
   }
 }
 
-/** The first pin run over a remote binds it to the operator's instance; the check before the walk saw it unbound or equal. */
+/**
+ * A pin run over a remote binds it to the operator's instance before the walk, once the export named that instance, so
+ * a run that pins epochs and then ends in an alarm or a stop leaves the remote bound as well.
+ */
 function bindRemote(root: string, remote: string, instance: string): void {
   const bound = rememberRemote(root, remote, instance);
   if (!bound.ok) throw new Alarm(bound.code);
@@ -449,15 +512,6 @@ async function walkExport(input: Omit<Walk, "pinned" | "strictHistory">, exporte
   const strict = chainAfterPin(store, "strict", all, report);
   const standard = chainAfterPin(store, "standard", all, report);
   await walkChains({ ...input, pinned: store.pinned(), strictHistory }, strict, standard);
-}
-
-/**
- * A run that stops without an alarm (pin store, terminal, input): a pin store error becomes `code: message` with exit 1,
- * and what was pinned before it is still reported, on stderr, so the person knows where the chain stands.
- */
-function stopped(io: CommandIo, mode: Mode, report: Report, error: unknown): unknown {
-  if (report.pinned.length > 0) printReport(io, false, mode, report);
-  return error instanceof PinStoreError ? new CommandError(error.code, error.detail) : error;
 }
 
 async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): Promise<number> {
@@ -479,23 +533,27 @@ async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): P
   const expectation = values.expect === undefined ? undefined : readExpectation(resolve(io.cwd, values.expect), instance.data, scope.data);
   const loaded = await loadExport(values, scope.data, io, ssh);
   const root = values["pin-dir"] === undefined ? join(dirname(cliConfigPath(io)), "sealed-pins") : resolve(io.cwd, values["pin-dir"]);
-  const report: Report = { pinned: [], skipped: [], alarm: null, declined: null };
+  const report: Report = { pinned: [], skipped: [], unchecked: null, stopped: null, alarm: null };
   try {
     checkInstance(io, root, values.remote, instance.data, loaded.kind === "export" ? loaded.data.instance : loaded.set.instance);
+    if (mode === "pin" && values.remote !== undefined) bindRemote(root, values.remote, instance.data);
     const store = openPinStore({ root, instance: instance.data, scope: scope.data, create: mode === "pin" });
     if (loaded.kind === "draft") {
       showDraft(io, store, loaded.set, loaded.sha256);
       return EXIT.ok;
     }
     await walkExport({ mode, io, ctx: { keygen: keygen.path, instance: instance.data, scope: scope.data }, expectation, store, report }, loaded.data);
-    if (mode === "pin" && values.remote !== undefined) bindRemote(root, values.remote, instance.data);
-  } catch (error) {
+  } catch (caught) {
+    const error = stopAt(caught);
     if (error instanceof Alarm) report.alarm = { code: error.code, ...error.at };
-    else throw stopped(io, mode, report, error);
+    else {
+      report.stopped = { code: error.code, message: error.detail, ...error.at };
+      if (error.failure !== undefined) showFailure(io, error.failure);
+    }
   }
   printReport(io, values.json, mode, report);
   if (report.alarm !== null) return EXIT.verifyFailed;
-  return report.declined === null ? EXIT.ok : EXIT.failed;
+  return report.stopped === null && report.unchecked === null ? EXIT.ok : EXIT.failed;
 }
 
 /** The handlers of `pin` and `verify`; `ssh` is the client's absolute path, injected only by a test. */

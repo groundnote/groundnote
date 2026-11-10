@@ -153,6 +153,7 @@ async function doctor(args: string[], env: Record<string, string>, cwd: string, 
       evalStatus: () => remote.evalStatus?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       notionVerification: () => remote.notionVerification?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       sealedChain: (scope) => remote.sealedChain?.(scope) ?? Promise.reject(new CommandError("ops-unreachable", "none")),
+      keyholders: () => remote.keyholders?.() ?? Promise.resolve({ holders: [] }),
       health: (c) => (asked.push("health"), remote.health?.(c) ?? Promise.resolve({ ok: true, service: "groundnote", instance: "example", version: "0.1.0" })),
       apiStatus: (c) => (asked.push("status"), remote.apiStatus?.(c) ?? Promise.resolve({ instance: "example" })),
     },
@@ -312,6 +313,23 @@ describe("groundnote doctor", () => {
     expect(finding(stubbed)).toMatchObject({ status: "fail", message: "acme: sealed, but no strict chain is stored" });
     const refused = await doctor(["--json"], h.env, h.base, { ...status, sealedChain: () => Promise.reject(new CommandError("sealed-scope-off", "409")) });
     expect(finding(refused)).toMatchObject({ status: "fail", message: "acme: the service gave no chain (sealed-scope-off)", remedy: "the service runs without acme in its sealed block: restart it with this groundnote.json" });
+  });
+
+  it("asks the key holder list only after the chains, and reads a refusal and an unknown shape by their own code", async () => {
+    const h = await host();
+    const written = JSON.parse(readFileSync(join(h.base, "groundnote.json"), "utf8")) as { instance: string };
+    writeFileSync(join(h.base, "groundnote.json"), JSON.stringify({ ...written, sealed: { scopes: { acme: { tier: "strict" } }, kinds: {} } }), { mode: 0o600 });
+    const empty = { instance: written.instance, scope: "acme", tier: "strict", epochs: [], sealing_head: { strict: null, standard: null } };
+    const chain = { opsStatus: () => Promise.resolve(opsStatus(h)), sealedChain: () => Promise.resolve(empty) };
+    const message = (r: Result): string | undefined => DoctorReport.parse(JSON.parse(r.out)).checks.find((f) => f.id === "sealed-recipients")?.message;
+    const refused = await doctor(["--json"], h.env, h.base, { ...chain, keyholders: () => Promise.reject(new CommandError("sealed-off", "409")) });
+    expect(message(refused)).toContain("the service gave no key holder list (sealed-off)");
+    const odd = { holders: [{ id: "not a holder", kind: "interactive", recipient_fingerprint: "a", auth_key_fingerprint: "b", enrolled_at: "2026-11-10T10:00:00Z", revoked_at: null, status: "active" }] };
+    const unknown = await doctor(["--json"], h.env, h.base, { ...chain, keyholders: () => Promise.resolve(odd) });
+    expect(message(unknown)).toContain("the service gave no key holder list (keyholder-answer-unknown)");
+    let asked = 0;
+    const silent = await doctor(["--json"], h.env, h.base, { keyholders: () => (asked++, Promise.resolve({ holders: [] })) });
+    expect([asked, message(silent)]).toEqual([0, "the service did not answer (see ops-socket)"]);
   });
 
   it("a broken groundnote.json is a fail finding (exit 3), not exit 1", async () => {
