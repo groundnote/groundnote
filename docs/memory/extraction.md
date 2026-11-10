@@ -108,7 +108,7 @@ single claim of the subscription runner. This first step stores the state and ch
   The jobs `backfill` creates (through `listener.stored`, the bulk of a backfill after a profile change), the revived
   ones (A, B, A, `--faults`, `--expired`) and the secret requeue write `live` and clear `batch_id` for now; from the
   third step on they follow the switch per scope, for which the path through `listener.stored` gets a lane parameter.
-- `claimDue` never takes a `batched` job, and with `skipBatchLane` (batch on for the scope) none of the `batch` lane.
+- `claimDue` never takes a `batched` job, and with the lane `live` (batch on for the scope) none of the `batch` lane.
   With batch off the single claim takes both lanes, so switching batch off strands no job and needs no rewrite. Until
   the switch exists nothing passes it and no job is on the `batch` lane.
 - `sweep` and the budget leave a `batched` job alone, also under a replaced profile: it has no lease and waits for the

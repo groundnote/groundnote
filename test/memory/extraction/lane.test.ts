@@ -48,7 +48,7 @@ afterEach(() => {
   db.close();
 });
 
-const claimed = (skipBatchLane = false): string[] => claimDue(db, HASH, "internal", 10, { usd: 10, reserveUsd: NO_RESERVE, zone: "Europe/Berlin" }, 900, NOW, { skipBatchLane }).map(({ row }) => row.id);
+const claimed = (skipBatchLane = false): string[] => claimDue(db, HASH, "internal", 10, { usd: 10, reserveUsd: NO_RESERVE, zone: "Europe/Berlin" }, 900, NOW, skipBatchLane ? "live" : null).map(({ row }) => row.id);
 const stateOf = (id: string): unknown => db.prepare("SELECT state FROM extraction_job WHERE id = ?").pluck().get(id);
 const laneOf = (id: string): unknown => db.prepare("SELECT state, lane, batch_id FROM extraction_job WHERE id = ?").get(id);
 
