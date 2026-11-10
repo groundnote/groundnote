@@ -1768,7 +1768,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | Table | Columns | Writer | PR |
 |---|---|---|---|
 | `sealed_recipient_set` | `tier`, `epoch`, `statement` (`RecipientSet`), `signature`, `signer_fingerprint`, `received_at` | service stores what a signer signed; the copy pinned on the holders is authoritative | schema |
-| `sealed_pin_confirm` | `tier`, `epoch`, `holder_id`, `set_sha256`, `statement` (`SealedPinConfirm`), `signature`, `received_at` (scope migration 0041; `at` between the epoch's `created_at` and five minutes past `received_at`; strict epoch 1 too since 0042; none for an epoch a stored rebase voided, `sealed-epoch-voided`) | service, `submitPinConfirm` storing what the interactive holder signed (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`, D423) | 2b (D421) |
+| `sealed_pin_confirm` | `tier`, `epoch`, `holder_id`, `set_sha256`, `statement` (`SealedPinConfirm`), `signature`, `received_at` (scope migration 0041; `at` between the epoch's `created_at` and five minutes past `received_at`; strict epoch 1 too since 0042; none for an epoch a stored rebase voided or a standard epoch whose `strict_epoch` it voided, `sealed-epoch-voided`) | service, `submitPinConfirm` storing what the interactive holder signed (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`, D423) | 2b (D421) |
 | `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 4 (D420) |
 | `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 4 (D420) |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
@@ -1961,15 +1961,22 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   epoch and its hash (`PinnedChains`: `{set, sha256}`) and take a rebase only when `base` and `base_sha256` are their own
   pin; a voided range over their pin, or another hash under a pinned epoch number, is `sealed-chain-fork`: alarm, the pin
   stays (`chainFork`; holder and CLI side PR 2c-1). The host stores a rebase only when its `voided` are exactly the stored
-  hashes after `base` and `base` itself counts (`sealed-void-mismatch`, `effectiveChain`) and no voided epoch has a pin
-  confirmation, a recovery signer (outside a bootstrap) or a blob (`sealed-void-pinned`), checked and inserted in one
-  write transaction; it refuses a confirmation of a voided epoch (`sealed-epoch-voided`, also trigger of scope migration
-  0042, which refuses a blob of a voided epoch the same way). `submitPinConfirm` is the only writer of
+  hashes after `base` and `base` itself counts (`sealed-void-mismatch`, `effectiveChain`), no voided epoch has pin
+  evidence or a blob and, for a strict rebase, no standard epoch whose `strict_epoch` lies after `base` has a
+  confirmation, a blob or a recovery signer (`sealed-void-pinned`; a standard confirmation shows that its holder pinned
+  that strict epoch), checked and inserted in one write transaction; it refuses a confirmation of a voided epoch and of a
+  standard epoch whose `strict_epoch` is voided (`sealed-epoch-voided`, also trigger of scope migration 0042, which
+  refuses a blob of such an epoch the same way). `submitPinConfirm` is the only writer of
   `sealed_pin_confirm` (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`; `sealed-epoch-unknown` 404,
-  `sealed-pin-confirm-time`, `sealed-pin-confirm-exists`). `sealingHead()` gives per chain the newest epoch that counts and
-  has pin evidence: a stored `SealedPinConfirm` or a recovery signer; strict epoch 1 and a strict rebase on base 0 count
-  only after a `SealedPinConfirm` that one of their own interactive holders signs after the first-use comparison, which is
-  evidence for the host, not a trust anchor. `sealed chain draft --rebase <base>` drafts a rebase from the stored hashes
+  `sealed-pin-confirm-time`, `sealed-pin-confirm-exists`). Pin evidence holds only for an epoch that counts: a stored
+  `SealedPinConfirm`, or a recovery signer of a strict basis (its `base`, for standard its `strict_epoch`) that counts
+  and has pin evidence itself; a standard epoch has none while its `strict_epoch` has none. `sealingHead()` gives per
+  chain the newest epoch with pin evidence; strict epoch 1 and a strict rebase on base 0 count only after a
+  `SealedPinConfirm` that one of their own interactive holders signs after the first-use comparison, which is evidence
+  for the host, not a trust anchor: whoever can submit a bootstrap can also submit its confirmation by an interactive
+  holder of their own. So while no strict epoch has evidence beyond such a confirmation, whoever controls the host can
+  replace the strict chain by a rebase on base 0; against that only the pin on the operator's machine protects (CLI pin
+  store, PR 2c-1). `sealed chain draft --rebase <base>` drafts a rebase from the stored hashes
   (`sealed-rebase-base-invalid` for a voided base or one without a later epoch); `show` names `voided_by` and the
   confirming holders, `export` adds every epoch's confirmations as signed (`statement`, `signature`).
 - **Scope binding.** A holder may sit in the chains of several scopes; it pins the chains per scope and

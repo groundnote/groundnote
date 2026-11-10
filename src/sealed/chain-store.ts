@@ -12,7 +12,8 @@ import { AgeRecipient, HolderId, RecipientSet as RecipientSetSchema, SealedSigne
  * stores what a signer signed: every epoch is checked with `verifyNextEpoch` against the stored epoch it builds on (the
  * newest, for a rebase its `base`), and an epoch no holder would pin (`pinDecision` refuses it) is not stored either. A
  * refused or wrong epoch is left behind by a rebase, which voids it without a gap; the host stores a rebase only while
- * no epoch it voids has pin evidence or a blob. The copy pinned on the holders stays authoritative.
+ * no epoch it voids has pin evidence or a blob and, for strict, no standard epoch built on one has a confirmation, a
+ * blob or a recovery signer. The copy pinned on the holders stays authoritative.
  */
 
 export type ChainStoreCode =
@@ -97,20 +98,32 @@ function hasRow(db: Db, table: "sealed_pin_confirm" | "sealed_blob", entry: Entr
   return db.prepare(`SELECT 1 FROM ${table} WHERE tier = ? AND epoch = ? LIMIT 1`).get(entry.set.tier, entry.set.epoch) !== undefined;
 }
 
+/** The stored strict epoch `entry` was checked against: its base (none on base 0), for standard its `strict_epoch`. */
+function strictBasis(entry: Entry, chains: Chains): Entry | undefined {
+  const { set } = entry;
+  return chains.strict[(set.tier === "strict" ? baseOf(set) : set.strict_epoch) - 1];
+}
+
 /**
- * Pin evidence for the host (D423): a stored `SealedPinConfirm`, or a recovery signer. A bootstrap (strict epoch 1 or a
- * strict rebase on base 0) has it only by a confirmation its own interactive holder signs after the first-use comparison.
+ * Pin evidence for the host (D423), only for an epoch that counts: a stored `SealedPinConfirm`, or a recovery signer of
+ * a strict basis that counts and has evidence itself. A bootstrap (strict epoch 1 or a strict rebase on base 0) has it
+ * only by a confirmation its own interactive holder signs after the first-use comparison; a standard epoch only while
+ * its `strict_epoch` counts and has evidence. Without the recursion a recovery key named by an unconfirmed bootstrap,
+ * or a strict epoch a rebase voided, would vouch for the epochs built on it.
  */
 function pinEvidence(db: Db, chains: Chains, entry: Entry): boolean {
+  if (entry.voidedBy !== null) return false;
+  const basis = strictBasis(entry, chains);
+  const basisPinned = basis !== undefined && pinEvidence(db, chains, basis);
+  if (entry.set.tier === "standard" && !basisPinned) return false;
   if (hasRow(db, "sealed_pin_confirm", entry)) return true;
-  const bootstrap = entry.set.tier === "strict" && baseOf(entry.set) === 0;
-  return !bootstrap && signerRole(entry, checkedAgainst(entry, chains)) === "recovery";
+  return basisPinned && signerRole(entry, checkedAgainst(entry, chains)) === "recovery";
 }
 
 /** The newest epoch of each chain that counts and has pin evidence: the only epochs a blob may be sealed to (D423). */
 export function sealingHead(db: Db): PinnedChains {
   const chains = readChains(db);
-  const head = (chain: Entry[]): Entry | undefined => chain.findLast((entry) => entry.voidedBy === null && pinEvidence(db, chains, entry));
+  const head = (chain: Entry[]): Entry | undefined => chain.findLast((entry) => pinEvidence(db, chains, entry));
   return pinnedChains(head(chains.strict), head(chains.standard));
 }
 
@@ -140,14 +153,32 @@ function sameHeads(tier: Tier, checked: Record<Tier, number>, now: Record<Tier, 
   return checked.strict === now.strict && (tier === "strict" || checked.standard === now.standard);
 }
 
-/** A rebase voids exactly the stored epochs after its base, and none of them may have pin evidence or a blob (D423). */
+/**
+ * A standard epoch built on a strict epoch after `base` that a holder took: a confirmation shows its holder pinned that
+ * strict epoch, a blob was sealed to it, a recovery signer of that strict epoch is pinned by every holder at once.
+ */
+function standardRelies(db: Db, chains: Chains, base: number): boolean {
+  return chains.standard.some(
+    (entry) =>
+      entry.set.tier === "standard" &&
+      entry.voidedBy === null &&
+      entry.set.strict_epoch > base &&
+      (hasRow(db, "sealed_pin_confirm", entry) || hasRow(db, "sealed_blob", entry) || signerRole(entry, checkedAgainst(entry, chains)) === "recovery"),
+  );
+}
+
+/**
+ * A rebase voids exactly the stored epochs after its base, and none of them may have pin evidence or a blob; a strict
+ * rebase also not a strict epoch a standard epoch with a confirmation, a blob or a recovery signer builds on (D423).
+ */
 function voidRefusal(db: Db, set: RecipientSet, sha256: string): "sealed-void-mismatch" | "sealed-void-pinned" | null {
   if (set.supersedes === undefined) return null;
   const chains = readChains(db);
   const chain = chains[set.tier];
   if (!effectiveChain([...chain.map((entry) => ({ set: entry.set, sha256: entry.sha256 })), { set, sha256 }]).ok) return "sealed-void-mismatch";
-  const voided = chain.slice(set.supersedes.base);
-  return voided.some((entry) => pinEvidence(db, chains, entry) || hasRow(db, "sealed_blob", entry)) ? "sealed-void-pinned" : null;
+  const { base } = set.supersedes;
+  if (chain.slice(base).some((entry) => pinEvidence(db, chains, entry) || hasRow(db, "sealed_blob", entry))) return "sealed-void-pinned";
+  return set.tier === "strict" && standardRelies(db, chains, base) ? "sealed-void-pinned" : null;
 }
 
 /**
@@ -195,18 +226,25 @@ export type PinConfirmStoreCode = EpochCode | PinConfirmCode | "sealed-epoch-unk
 /** How long after it arrived a confirmation may say it was signed; as trigger `sealed_pin_confirm_time` (0041). */
 const CONFIRM_SKEW_MS = 5 * 60 * 1000;
 
+/** A rebase voided the stored epoch or, for standard, the strict epoch it was checked against (D423). */
+function voided(chains: Chains, entry: Entry): boolean {
+  if (entry.voidedBy !== null) return true;
+  return entry.set.tier === "standard" && chains.strict[entry.set.strict_epoch - 1]?.voidedBy !== null;
+}
+
 /**
  * Stores an interactive holder's `SealedPinConfirm` for a stored epoch that counts (D423), the only writer of
  * `sealed_pin_confirm`: the epoch is checked again against the epoch it builds on, the confirmation by `verifyPinConfirm`
- * (at a bootstrap by the epoch's own interactive holder). The insert rechecks in one write transaction that no rebase
- * voided the epoch while the signatures were checked (`sealed-epoch-voided`).
+ * (at a bootstrap by the epoch's own interactive holder). A standard epoch whose `strict_epoch` a rebase voided takes no
+ * confirmation either. The insert rechecks in one write transaction that no rebase voided the epoch or its strict epoch
+ * while the signatures were checked (`sealed-epoch-voided`).
  */
 export async function submitPinConfirm(input: { db: Db; ctx: SealedContext; tier: Tier; epoch: number; signed: SignedBytes; now: Date }): Promise<{ ok: true; stored: { tier: Tier; epoch: number; holder: string } } | Failure<PinConfirmStoreCode>> {
   const { db, ctx, tier } = input;
   const chains = readChains(db);
   const target = chains[tier][input.epoch - 1];
   if (target === undefined) return failure("sealed-epoch-unknown");
-  if (target.voidedBy !== null) return failure("sealed-epoch-voided");
+  if (voided(chains, target)) return failure("sealed-epoch-voided");
   const { set } = target;
   const pinned = pinnedChains(chains[tier][baseOf(set) - 1], set.tier === "standard" ? chains.strict[set.strict_epoch - 1] : undefined);
   const epoch = await verifyNextEpoch(ctx, pinned, { bytes: Buffer.from(target.row.statement, "utf8"), signature: target.row.signature });
@@ -220,8 +258,9 @@ export async function submitPinConfirm(input: { db: Db; ctx: SealedContext; tier
   const { holder, setSha256 } = confirm.confirm;
   const refused = db
     .transaction((): PinConfirmStoreCode | null => {
-      const now = readChain(db, tier)[input.epoch - 1];
-      if (now?.voidedBy !== null) return "sealed-epoch-voided";
+      const now = readChains(db);
+      const entry = now[tier][input.epoch - 1];
+      if (entry === undefined || voided(now, entry)) return "sealed-epoch-voided";
       if (db.prepare("SELECT 1 FROM sealed_pin_confirm WHERE tier = ? AND epoch = ? AND holder_id = ?").get(tier, input.epoch, holder) !== undefined) return "sealed-pin-confirm-exists";
       db.prepare("INSERT INTO sealed_pin_confirm (tier, epoch, holder_id, set_sha256, statement, signature, received_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
         tier,

@@ -5,7 +5,7 @@ import type { Db } from "../../src/db/connection.js";
 import type { PinnedEpoch, SealedContext } from "../../src/sealed/chain.js";
 import { canonicalJson, chainFork, effectiveChain, epochSha256, pinDecision, verifyNextEpoch, verifyPinConfirm } from "../../src/sealed/chain.js";
 import { draftEpoch, listEpochs, sealingHead, submitEpoch, submitPinConfirm, type DraftRequest } from "../../src/sealed/chain-store.js";
-import type { Recipient, StrictRecipientSet } from "../../src/sealed/statements.js";
+import type { Recipient, RecipientSet as RecipientSetType, StandardRecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
 import { RecipientSet } from "../../src/sealed/statements.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, tagRecipient, x25519Recipient } from "../helpers/sealed-keys.js";
 import type { SshTestKey } from "../helpers/sealed-keys.js";
@@ -27,6 +27,7 @@ let online2: SshTestKey;
 let recovery: SshTestKey;
 let interactiveKey: SshTestKey;
 let interactive: Extract<Recipient, { kind: "interactive" }>;
+let alwaysOn: Recipient;
 let recoveryHolder: Recipient;
 
 beforeAll(async () => {
@@ -35,10 +36,11 @@ beforeAll(async () => {
   recovery = sshKey("ed25519");
   interactiveKey = sshKey("ecdsa");
   interactive = recipientEntry("interactive", tagRecipient(), interactiveKey.publicKey);
+  alwaysOn = recipientEntry("always-on", tagRecipient(), sshKey("ed25519").publicKey);
   recoveryHolder = recipientEntry("recovery", await x25519Recipient());
 });
 
-const sha = (set: StrictRecipientSet): string => epochSha256(canonicalJson(set));
+const sha = (set: RecipientSetType): string => epochSha256(canonicalJson(set));
 const pin = (set: StrictRecipientSet): PinnedEpoch<StrictRecipientSet> => ({ set, sha256: sha(set) });
 
 function strictSet(epoch: number, change: Partial<StrictRecipientSet> = {}): StrictRecipientSet {
@@ -57,16 +59,20 @@ function rebase(base: StrictRecipientSet | null, voided: StrictRecipientSet[], c
   return strictSet(at, { supersedes: { base: base?.epoch ?? 0, base_sha256: base === null ? null : sha(base), voided: voided.map(sha) }, ...change });
 }
 
-function confirmOf(set: StrictRecipientSet): { bytes: Uint8Array; signature: string } {
+function standardSet(epoch: number, strictEpoch: number): StandardRecipientSet {
+  return { v: 1, instance: "inst-a", scope: "acme", tier: "standard", epoch, created_at: AT, recipients: [interactive, alwaysOn, recoveryHolder], strict_epoch: strictEpoch };
+}
+
+function confirmOf(set: RecipientSetType): { bytes: Uint8Array; signature: string } {
   return signStatement(interactiveKey, PIN, { v: 1, instance: "inst-a", scope: "acme", tier: set.tier, epoch: set.epoch, set_sha256: sha(set), holder: interactive.holder, at: CONFIRMED_AT });
 }
 
-async function store(db: Db, key: SshTestKey, set: StrictRecipientSet): Promise<string> {
-  const result = await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(key, SET, set), now: NOW });
+async function store(db: Db, key: SshTestKey, set: RecipientSetType): Promise<string> {
+  const result = await submitEpoch({ db, ctx, scopeTier: "standard", signed: signStatement(key, SET, set), now: NOW });
   return result.ok ? "stored" : result.code;
 }
 
-async function confirm(db: Db, set: StrictRecipientSet): Promise<string> {
+async function confirm(db: Db, set: RecipientSetType): Promise<string> {
   const result = await submitPinConfirm({ db, ctx, tier: set.tier, epoch: set.epoch, signed: confirmOf(set), now: NOW });
   return result.ok ? "stored" : result.code;
 }
@@ -205,5 +211,65 @@ describe("rebase: host store", () => {
     if (!draft.ok) throw new Error(draft.code);
     expect(JSON.parse(draft.text)).toMatchObject({ epoch: 3, supersedes: { base: 1, base_sha256: sha(strictSet(1)), voided: [sha(stray())] } });
     expect(draftEpoch({ db, ctx, config: CONFIG, scopeTier: "strict", request: { ...request, rebase: 2 }, now: NOW })).toEqual({ ok: false, code: "sealed-rebase-base-invalid" });
+  });
+});
+
+describe("rebase: evidence across epochs and chains", () => {
+  const two = (): StrictRecipientSet => strictSet(2, { created_at: "2026-11-10T10:00:01Z" });
+
+  it("a recovery signer of an unconfirmed bootstrap is no evidence, so base 0 still voids both", async () => {
+    const db = emptyScope();
+    expect(await store(db, recovery, strictSet(1))).toBe("stored");
+    expect(await store(db, recovery, two())).toBe("stored");
+    expect(sealingHead(db)).toEqual({});
+    expect(await store(db, online, rebase(null, [strictSet(1), two()]))).toBe("stored");
+  });
+
+  it("a standard epoch counts only on a strict epoch with evidence, then a recovery signer seals it at once", async () => {
+    const db = emptyScope();
+    expect(await store(db, online, strictSet(1))).toBe("stored");
+    expect(await store(db, recovery, standardSet(1, 1))).toBe("stored");
+    expect(await confirm(db, standardSet(1, 1))).toBe("stored");
+    expect(sealingHead(db)).toEqual({});
+    expect(await confirm(db, strictSet(1))).toBe("stored");
+    expect(sealingHead(db).standard?.set.epoch).toBe(1);
+  });
+
+  /** Strict 1 unconfirmed, standard 1 on it signed by `signer`. */
+  async function onBootstrap(signer: SshTestKey): Promise<Db> {
+    const db = emptyScope();
+    expect(await store(db, online, strictSet(1))).toBe("stored");
+    expect(await store(db, signer, standardSet(1, 1))).toBe("stored");
+    return db;
+  }
+  const fresh = (): StrictRecipientSet => rebase(null, [strictSet(1)], { created_at: "2026-11-10T10:00:02Z" });
+
+  it("a strict rebase does not void a strict epoch a confirmed, sealed-to or recovery-signed standard epoch builds on", async () => {
+    const confirmed = await onBootstrap(online);
+    expect(await confirm(confirmed, standardSet(1, 1))).toBe("stored");
+    expect(sealingHead(confirmed)).toEqual({});
+    expect(await store(confirmed, online, fresh())).toBe("sealed-void-pinned");
+
+    const sealed = await onBootstrap(online);
+    sealedInsert(sealed, "sealed_entry", entry(1));
+    sealedInsert(sealed, "sealed_version", sealedVersion("acme-s0001", 1));
+    sealedInsert(sealed, "sealed_blob", blob("acme-s0001", 1, 1, ageBlob("erfundener Wert"), { tier: "standard", epoch: 1 }));
+    expect(await store(sealed, online, fresh())).toBe("sealed-void-pinned");
+
+    expect(await store(await onBootstrap(recovery), online, fresh())).toBe("sealed-void-pinned");
+  });
+
+  it("a standard epoch on a voided strict epoch takes no confirmation and no blob and never seals", async () => {
+    const db = await onBootstrap(online);
+    expect(await store(db, online, fresh())).toBe("stored");
+    expect(await confirm(db, standardSet(1, 1))).toBe("sealed-epoch-voided");
+    sealedInsert(db, "sealed_entry", entry(1));
+    sealedInsert(db, "sealed_version", sealedVersion("acme-s0001", 1));
+    expect(() => {
+      sealedInsert(db, "sealed_blob", blob("acme-s0001", 1, 1, ageBlob("erfundener Wert"), { tier: "standard", epoch: 1 }));
+    }).toThrow(/sealed-epoch-voided/);
+    expect(await confirm(db, fresh())).toBe("stored");
+    expect(sealingHead(db).strict?.set.epoch).toBe(2);
+    expect(sealingHead(db).standard).toBeUndefined();
   });
 });
