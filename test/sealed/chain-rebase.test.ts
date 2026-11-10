@@ -311,6 +311,18 @@ describe("rebase: a confirmation counts only from a confirmer epoch a holder too
     expect(await store(db, recovery, rebase(strictSet(1), [two, three], { created_at: at(3) }))).toBe("stored");
   });
 
+  it("strict: a real holder of a taken ancestor keeps its confirmation across an epoch nobody took", async () => {
+    const db = emptyScope();
+    expect(await store(db, online, strictSet(1))).toBe("stored");
+    expect(await confirm(db, strictSet(1))).toBe("stored");
+    const two = strictSet(2, { created_at: at(1), recipients: [interactive, stranger, recoveryHolder] });
+    expect(await store(db, online, two)).toBe("stored");
+    const three = strictSet(3, { created_at: at(2), recipients: [interactive, stranger, recoveryHolder] });
+    expect(await store(db, online, three)).toBe("stored");
+    expect(await confirm(db, three)).toBe("stored");
+    expect(await store(db, recovery, rebase(strictSet(1), [two, three], { created_at: at(3) }))).toBe("sealed-void-pinned");
+  });
+
   it("standard: the same through the standard chain's own predecessor", async () => {
     const db = emptyScope();
     expect(await store(db, online, strictSet(1))).toBe("stored");

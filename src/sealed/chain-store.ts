@@ -5,7 +5,7 @@ import type { EpochCode, Failure, PinConfirmCode, PinnedChains, PinnedEpoch, Sea
 import { baseOf, canonicalJson, effectiveChain, epochSha256, parseSignedStatement, pinDecision, recipientFingerprint, verifyNextEpoch, verifyPinConfirm } from "./chain.js";
 import { sshFingerprint } from "./ssh-signature.js";
 import type { RecipientSet, SealedSigner, SignerRole, SshFingerprint, Supersedes } from "./statements.js";
-import { AgeRecipient, HolderId, RecipientSet as RecipientSetSchema, SealedSigner as SealedSignerSchema, SshPublicKey } from "./statements.js";
+import { AgeRecipient, HolderId, RecipientSet as RecipientSetSchema, SealedSigner as SealedSignerSchema, SshPublicKey, sshKeyBlob } from "./statements.js";
 
 /**
  * The only writer of `sealed_recipient_set` and `sealed_pin_confirm` (architecture.md §16.4, §16.5, D421, D423). The host
@@ -184,7 +184,8 @@ function evidence(db: Db, chains: Chains): Evidence {
       if (next === undefined) return false;
       ancestor = next;
     }
-    return interactiveKey(ancestor, holder) === key;
+    const ancestorKey = interactiveKey(ancestor, holder);
+    return ancestorKey !== undefined && sshKeyBlob(ancestorKey).equals(sshKeyBlob(key));
   };
 
   const taken = (entry: Entry): boolean =>
