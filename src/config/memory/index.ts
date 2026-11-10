@@ -45,7 +45,7 @@ export const ExtractionConfig = z
     /**
      * The internal runner needs it for every API call; for the subscription runner, which reports no cost, the server
      * books usage at this price, else at the model's list price (Q15). Cache rates left out are the model's list rates,
-     * else the input price (`priceOf`).
+     * else the input price for reads and twice the input price for writes (`priceOf`, `costUsd`).
      */
     price: z
       .object({
@@ -55,7 +55,7 @@ export const ExtractionConfig = z
           description: "USD per million cached input tokens read; default: the model's list rate, else the input price.",
         }),
         cache_write_usd_per_mtok: z.number().min(0).max(1000).optional().meta({
-          description: "USD per million input tokens written to the cache; default: the model's list rate, else the input price.",
+          description: "USD per million input tokens written to the cache; default: the model's list rate, else twice the input price.",
         }),
       })
       .strict()

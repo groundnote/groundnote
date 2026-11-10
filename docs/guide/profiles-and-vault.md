@@ -10,7 +10,7 @@ Three things carry similar names. None of them is a general vault or profile fea
 
 | Name | What it is | Where |
 |---|---|---|
-| Extraction profile | The combination of prompt version, model, entry kinds and ruleset version. A change in any part creates new extraction jobs for all source versions. It is derived from your `memory.extraction` settings; you do not manage profiles. | [Extraction](extraction.md) |
+| Extraction profile | The combination of prompt version, model and entry kinds. A change in any part creates new extraction jobs for all source versions; the secret ruleset is not part of it. It is derived from your `memory.extraction` settings; you do not manage profiles. | [Extraction](extraction.md) |
 | Token vault of feeders | For Microsoft 365 feeders of kind `graph-delegated`, the refresh token of the signed-in person is kept in an `age`-encrypted file per feeder under `feeder-tokens/` in the data directory. It is encrypted to the current instance key and bound to feeder, tenant, app and mailbox. Only the service writes it. A moved file or a changed feeder reads as `login-required`. | [Microsoft 365](../m365.md) |
 | Key vault copy | Your own second copy of the key files from `/keys`. This is an operating duty, not a Groundnote feature. | [Security checklist](security.md) |
 

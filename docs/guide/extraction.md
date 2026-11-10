@@ -14,8 +14,9 @@ Extraction is **off by default**. Without it, Groundnote still stores and search
   server builds. The model has no tools.
 - Code checks every output: quote found, schema valid, references only to what the server offered. An invalid
   output gets one more attempt with the reason; after that the job ends as `rejected_output`.
-- A changed setting that is part of the profile (model, kinds, prompt version, ruleset) creates new jobs for every
-  source version.
+- A changed setting that is part of the profile (model, kinds, prompt version) creates new jobs for every
+  source version. A new secret ruleset creates no new jobs; it only queues again the jobs rejected as
+  `secret-detected` under another ruleset.
 
 Background: [Memory](../memory.md) section 2 and [extraction package report](../memory/extraction.md).
 
@@ -59,7 +60,7 @@ All keys sit under `memory` in `groundnote.json`. Every key has a default.
 | `extraction.provider` | `"anthropic"` | Must be in the scope's `providers_allowed`. |
 | `extraction.model` | none | **Required** when enabled. Part of the profile. |
 | `extraction.api_key_env` | none | Internal only, required there. Name of an environment variable; must start with `GROUNDNOTE_EXTRACTION_`. |
-| `extraction.price` | none | `{"input_usd_per_mtok": …, "output_usd_per_mtok": …}`, US dollars per million tokens; optional `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok` (default: the model's list rate, else the input price). Required for `internal`. |
+| `extraction.price` | none | `{"input_usd_per_mtok": …, "output_usd_per_mtok": …}`, US dollars per million tokens; optional `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok` (default: the model's list rate, else the input price for reads and twice the input price for writes). Required for `internal`. |
 | `extraction.kinds` | all eight | Which entry kinds to extract: `rule`, `note`, `fact`, `resolution`, `commitment`, `question`, `trait`, `event`. |
 | `extraction.max_tokens_per_job` | `jamie` 400000, `mail` 100000, `chat` 400000, `notion` 400000 | Input (cached input included) plus output of all model calls of one job, per kind of source: `{"mail": 150000}` changes one kind, a single number sets all four. 1000 to 2000000 each. |
 | `extraction.claim_seconds` | `900` | Lease of a claimed job; must cover all windows of the longest source. 60 to 3600. |
@@ -107,7 +108,8 @@ With `memory.scopes.<scope>.extraction_batch: true` the service runs backfill an
 Anthropic's Message Batches API at half the price. Fresh source versions still take the normal claim of your runner.
 
 - It needs `memory.extraction.api_key_env` and `provider: "anthropic"`, also beside the external runner: the batch
-  runs inside the service with that key. Without the key the start is refused (`extraction-secret-missing`).
+  runs inside the service with that key. Without `api_key_env` in the config the start is refused (`extraction-batch-needs-key`), with the variable unset
+  or empty it is refused with `extraction-secret-missing`.
 - Batches are not eligible for zero data retention. The provider keeps a batch until the service deletes it right
   after collecting, at most 29 days. Decide this per scope, as for the runner.
 - A batch reserves its cost at the cap like single jobs. A job that fails twice in a batch moves to the normal claim.
@@ -242,7 +244,7 @@ per scope:
 `groundnote extraction status sales --json` prints one line like this (values are illustrative):
 
 ```json
-{"scope":"sales","enabled":true,"profile_hash":"…","states":{"queued":3,"done":41,"empty":12},"overdue":0,"reextraction":{"open":0,"done":0},"batches":{"open":0,"oldest_submitted_at":null,"undeleted":0,"lost":0},"over_volume":0,"failed":{},"spent_usd_month":0.84,"cap_usd_month":10,"max_tokens_per_job":400000,"reserve_usd_job":1.2,"source_kinds":{"mail":{"max_tokens_per_job":100000,"reserve_usd_job":0.3,"open":3,"token_limit":{}},"jamie":{"max_tokens_per_job":400000,"reserve_usd_job":1.2,"open":0,"token_limit":{}}}}
+{"scope":"sales","enabled":true,"profile_hash":"…","states":{"queued":3,"done":41,"empty":12},"overdue":0,"reextraction":{"open":0,"done":0},"batches":{"open":0,"oldest_submitted_at":null,"undeleted":0,"lost":0},"over_volume":0,"failed":{},"spent_usd_month":0.84,"cap_usd_month":10,"max_tokens_per_job":400000,"reserve_usd_job":1.2,"source_kinds":{"mail":{"max_tokens_per_job":100000,"reserve_usd_job":0.3,"open":3,"token_limit":{}},"jamie":{"max_tokens_per_job":400000,"reserve_usd_job":1.2,"open":0,"token_limit":{}},"chat":{"max_tokens_per_job":400000,"reserve_usd_job":1.2,"open":0,"token_limit":{}},"notion":{"max_tokens_per_job":400000,"reserve_usd_job":1.2,"open":0,"token_limit":{}}}}
 ```
 
 - `enabled: true` means the profile is complete and extraction runs for this scope.
@@ -319,8 +321,9 @@ Groundnote does not publish a measured price per mail or meeting. What the code 
 
 - The cap: 10 US dollars per scope and month unless you change it. Spending is visible in `extraction status`.
 - Prices per million tokens in the code: `claude-fable-5-1` 10 input / 50 output, `claude-opus-5-5` 4 / 20,
-  `claude-sonnet-5-5` 2 / 10. All input, cached input included, is booked at the input price. The subscription runner
-  reports cache reads and writes inside input tokens, so reads are booked too high and writes too low.
+  `claude-sonnet-5-5` 2 / 10. Both runners report how much input was read from or written to the cache, and
+  it is booked at the cache rates: the model's list rates, or `price.cache_read_usd_per_mtok` and
+  `cache_write_usd_per_mtok` (default: the input price for reads, twice the input price for writes). A batch costs half.
 - Size: in practice test 3, one window took about 22,000 tokens. At the `claude-sonnet-5-5` list input price that
   is about 0.04 US dollars per window as an order of magnitude (arithmetic, not a measurement). A long meeting has
   several windows.

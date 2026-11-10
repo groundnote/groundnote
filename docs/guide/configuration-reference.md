@@ -354,7 +354,7 @@ keys you choose (a scope name, a status name).
 | `memory.extraction.price.input_usd_per_mtok` | number | yes |  | 0 to 1000 | USD per million input tokens. |
 | `memory.extraction.price.output_usd_per_mtok` | number | yes |  | 0 to 1000 | USD per million output tokens. |
 | `memory.extraction.price.cache_read_usd_per_mtok` | number | no |  | 0 to 1000 | USD per million cached input tokens read; default: the model's list rate, else the input price. |
-| `memory.extraction.price.cache_write_usd_per_mtok` | number | no |  | 0 to 1000 | USD per million input tokens written to the cache; default: the model's list rate, else the input price. |
+| `memory.extraction.price.cache_write_usd_per_mtok` | number | no |  | 0 to 1000 | USD per million input tokens written to the cache; default: the model's list rate, else twice the input price. |
 | `memory.extraction.kinds` | array of string | no | `["rule","note","fact","resolution","commitment","question","trait","event"]` | at least 1 item, each: one of `"rule"`, `"note"`, `"fact"`, `"resolution"`, `"commitment"`, `"question"`, `"trait"`, `"event"` | Entry kinds the extraction may propose; unique. |
 | `memory.extraction.max_tokens_per_job` | integer or object | no | `{}` | 1000 to 2000000 | Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job reaching it ends as `failed(token-limit:<limit>)`. |
 | `memory.extraction.max_tokens_per_job.jamie` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a Jamie meeting. |
