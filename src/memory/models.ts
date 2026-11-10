@@ -1,6 +1,7 @@
 import type { Config } from "../config/file.js";
 import { priceOf } from "../config/memory/index.js";
 import type { ExtractionModel } from "../contracts/extraction.js";
+import { anthropicBatchClient, type ExtractionBatchClient } from "../extraction/anthropic-batch.js";
 import { anthropicModel } from "../extraction/anthropic.js";
 import { claudeCliModel } from "../extraction/claude-cli.js";
 
@@ -27,6 +28,20 @@ export function internalModel(deps: ModelDeps): ExtractionModel | null {
   const apiKey = deps.secret(e.api_key_env);
   if (apiKey === undefined || apiKey === "") return null;
   return anthropicModel({ apiKey, model: e.model, fetch: deps.fetch, price: priceOf({ model: e.model, price: e.price }) });
+}
+
+/**
+ * The Message Batches client of the batch runner (D415): the same key, model and price as the internal model, and
+ * only while some scope has `extraction_batch` on; null otherwise, so no batch is ever sent for a scope that did not
+ * switch it on.
+ */
+export function internalBatchClient(deps: ModelDeps): ExtractionBatchClient | null {
+  const e = deps.config.memory.extraction;
+  if (!Object.values(deps.config.memory.scopes).some((s) => s.extraction_batch)) return null;
+  if (!e.enabled || e.runner !== "internal" || e.provider !== "anthropic" || e.model === undefined || e.api_key_env === undefined || e.price === undefined) return null;
+  const apiKey = deps.secret(e.api_key_env);
+  if (apiKey === undefined || apiKey === "") return null;
+  return anthropicBatchClient({ apiKey, model: e.model, fetch: deps.fetch, price: priceOf({ model: e.model, price: e.price }) });
 }
 
 /**

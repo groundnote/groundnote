@@ -72,7 +72,7 @@ describe("the lane of an extraction job (D415)", () => {
     expect(stateOf("acme-j0001")).toBe("failed");
   });
 
-  it("puts a revived job back on the live lane outside its old batch until the switch exists", () => {
+  it("puts a revived job back on the live lane outside its old batch while batch is off for the scope", () => {
     const settings = settingsWith();
     const hash = currentProfileHash(settings) ?? "";
     job(5, "failed", { profile_hash: hash, lane: "batch", batch_id: "b1", outcome: JSON.stringify({ state: "failed", error: "profile-replaced" }) });
@@ -80,7 +80,7 @@ describe("the lane of an extraction job (D415)", () => {
     expect(laneOf("acme-j0005")).toEqual({ state: "queued", lane: "live", batch_id: null });
   });
 
-  it("puts a requeued secret rejection back on the live lane outside its old batch until the switch exists", () => {
+  it("puts a requeued secret rejection back on the live lane outside its old batch while batch is off for the scope", () => {
     job(5, "rejected_output", {
       lane: "batch",
       batch_id: "b1",
