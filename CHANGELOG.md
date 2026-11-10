@@ -9,11 +9,14 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Backfill and re-extraction over the Message Batches API at half the price (D415), switched per scope with
-  `memory.scopes.<scope>.extraction_batch` (default off; needs `runner: internal` and `provider: anthropic`). Batches
+  `memory.scopes.<scope>.extraction_batch` (default off; needs `memory.extraction.api_key_env` and `provider: anthropic`,
+  whichever runner takes the fresh versions: the batch runner runs in the service also beside the subscription runner,
+  and the start refuses a missing key with `extraction-secret-missing`). Batches
   are not eligible for zero data retention: the provider keeps them up to 29 days, so the service deletes each batch
   right after collecting it. A fresh version always takes the single claim. A batch reserves half of its jobs'
   reservations at the cap; a correction runs in the next batch round; two failures in a batch move a job to the single
-  claim. `doctor` gains the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`.
+  claim; a profile change cancels and deletes a running batch and ends its jobs `failed(profile-replaced)`. `doctor`
+  gains the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`.
 
 ### Changed
 

@@ -100,8 +100,11 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
 (the subscription runner or the internal one).
 
 - **Switch per scope, default off.** `memory.scopes.<scope>.extraction_batch: true` turns it on; the config refuses it
-  without `runner: internal` (`extraction-batch-needs-internal`) and `provider: anthropic`
-  (`extraction-batch-needs-anthropic`). The scope's `providers_allowed` applies as on the single claim: a job of a
+  without `memory.extraction.api_key_env` (`extraction-batch-needs-key`) and without `provider: anthropic`
+  (`extraction-batch-needs-anthropic`), and the start refuses a key variable that is unset or empty
+  (`extraction-secret-missing`). It does not depend on the runner: fresh versions stay with the subscription runner
+  (`claude -p`) or the internal one, the batch runner runs in the service with the key `api_key_env` names, read through
+  the same secret source as the internal runner's, never from the code. The scope's `providers_allowed` applies as on the single claim: a job of a
   scope without the provider ends `skipped(provider-not-allowed)` and no batch is sent. Data protection: batches are
   not eligible for zero data retention and the provider keeps them up to 29 days, hence the DELETE right after
   collecting and the opt-in per scope; whether a scope may use it is the operator's decision at rollout.
@@ -121,8 +124,9 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   sum of its jobs' reservations from before the submit until it is collected, and every claim of the scope counts it,
   so both lanes together stay within the cap. Below 1 000 output tokens per window a job takes the `live` lane
   (`extraction-batch-fallback`, `too-large`).
-- **Runner** (`src/extraction/batch.ts`, on the memory tick after the internal runner; only with a key and while some
-  scope has the switch on). Per scope it first moves the open batches on, read from the database, so a new process
+- **Runner** (`src/extraction/batch.ts`, on the memory tick after the internal runner, also with `runner: external`;
+  only with a key and while some scope has the switch on). No claim of either runner, the HTTP claim route of the
+  subscription runner included, takes a `batch` job while the switch is on. Per scope it first moves the open batches on, read from the database, so a new process
   resumes them: status; once ended `collect` (which deletes); a failed DELETE is repeated every tick with `remove`.
   Then, when none is open, it claims up to 100 jobs (at most 500 requests) and submits them. Order: the batch row in
   `submitting` and the jobs `batched` under it in one transaction, then the POST, then the provider id. A refusal of
@@ -141,6 +145,9 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   job a failure (`batch-unreadable`); a restart begins that count anew.
 - **Cancel.** A batch of a scope whose switch is off, or one of whose sources was forgotten (tombstone), is canceled,
   then collected and deleted; what had already run is delivered, a forgotten source ends `skipped(source-redacted)`.
+  A batch of a replaced profile is canceled and deleted unread, and its jobs end `failed(profile-replaced)` as the
+  sweep ends open ones (revivable by A, B, A); the provider deletes only an ended batch, so the DELETE repeats each tick
+  until the cancel took effect.
 - **doctor.** `extraction-batch` names open batches with the oldest one's age, batches read but not deleted and lost
   ones; it warns past 25 hours, on an undeleted or a lost batch. After a profile change `extraction-overdue` warns with
   the re-extraction's open and done counts and fails only once it stands still: no job of the current profile ended

@@ -6,8 +6,20 @@ import { hasTombstone } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
 import { BatchCallError, type BatchRequest, type BatchResult, type CollectedBatch, type ExtractionBatchClient } from "./anthropic-batch.js";
 import { messageParams } from "./anthropic.js";
-import { batchFailure, errorClass, jobById, jobsOfBatch, markBatched, reclaimBatched, recordJobUsage, releaseBatched, releaseClaim, type JobRow } from "./jobs.js";
-import type { ExtractionSettings } from "./profile.js";
+import {
+  batchFailure,
+  errorClass,
+  jobById,
+  jobsOfBatch,
+  markBatched,
+  reclaimBatched,
+  recordJobUsage,
+  releaseBatched,
+  releaseClaim,
+  replaceBatched,
+  type JobRow,
+} from "./jobs.js";
+import { currentProfileHash, type ExtractionSettings } from "./profile.js";
 import type { ExtractionService } from "./service.js";
 import { addUsage } from "./usage.js";
 
@@ -137,6 +149,13 @@ export class BatchRunner {
   /** Cancels a batch whose scope switched batch off or one of whose sources was forgotten; collects an ended one. */
   private async poll(scope: string, db: Db, row: BatchRow, providerId: string): Promise<void> {
     try {
+      const jobs = jobsOfBatch(db, row.id);
+      const hash = currentProfileHash(this.deps.settings);
+      // No job left means its profile was replaced before: the batch only waits for its DELETE.
+      if (jobs.length === 0 || jobs.some((j) => j.profile_hash !== hash)) {
+        await this.dropReplaced(scope, db, row, providerId, jobs);
+        return;
+      }
       if (row.state === "in_progress") {
         const reason = !extractionBatchOn(this.deps.settings.memory, scope) ? "switched-off" : jobsOfBatch(db, row.id).some((j) => hasTombstone(db, `source/${j.source_id}`)) ? "forgotten" : null;
         if (reason !== null) {
@@ -155,6 +174,27 @@ export class BatchRunner {
         return;
       }
       this.deps.log.warn("extraction-batch-call-failed", { scope, batch: row.id, error: error instanceof BatchCallError ? error.message : errorClass(error) });
+    }
+  }
+
+  /**
+   * A profile change while a batch runs (§2): its results would extract under the old profile, so the batch is canceled
+   * and deleted unread, and its jobs end `failed(profile-replaced)` like the open jobs the sweep ends. The provider
+   * deletes a batch only once it has ended, so the DELETE is repeated each tick until the cancel took effect.
+   */
+  private async dropReplaced(scope: string, db: Db, row: BatchRow, providerId: string, jobs: readonly JobRow[]): Promise<void> {
+    const now = this.deps.now();
+    if (row.state === "in_progress") {
+      await this.deps.client.cancel(providerId);
+      setState(db, row.id, "canceling");
+      this.deps.log.info("extraction-batch-cancel", { scope, batch: row.id, reason: "profile-replaced" });
+    }
+    for (const job of jobs) replaceBatched(db, job.id, row.id, now);
+    try {
+      await this.deps.client.remove(providerId);
+      setState(db, row.id, "deleted", now.toISOString());
+    } catch (error) {
+      this.deps.log.info("extraction-batch-delete-waits", { scope, batch: row.id, error: error instanceof BatchCallError ? error.message : errorClass(error) });
     }
   }
 

@@ -17,10 +17,16 @@ const API_USAGE = { input_tokens: 1000, output_tokens: 200, cache_read_input_tok
 const BATCH_COST = listCostUsd(API_USAGE, priceOf({ model: MODEL, price: PRICE }), "batch");
 const M2 = "jamie:m2";
 
-function batchSettings({ on = true, providers = ["anthropic"], budget }: { on?: boolean; providers?: string[]; budget?: number } = {}): ExtractionSettings {
+function batchSettings({
+  on = true,
+  providers = ["anthropic"],
+  budget,
+  runner = "internal",
+  model = MODEL,
+}: { on?: boolean; providers?: string[]; budget?: number; runner?: "internal" | "external"; model?: string } = {}): ExtractionSettings {
   return settingsWith(
     {
-      extraction: { enabled: true, model: MODEL, runner: "internal", api_key_env: "GROUNDNOTE_EXTRACTION_KEY", price: PRICE },
+      extraction: { enabled: true, model, runner, api_key_env: "GROUNDNOTE_EXTRACTION_KEY", price: PRICE },
       scopes: { acme: { trait_keys: ["contact.preferred_channel"], extraction_batch: on, ...(budget === undefined ? {} : { budgets: { extraction_usd_month: budget } }) } },
     },
     providers,
@@ -293,6 +299,38 @@ describe("the batch runner (D415)", () => {
     expect(jobOf(w.db, M2)).toMatchObject({ state: "queued", lane: "live" });
     expect((await w.service.claim({ runner: "internal", scopes: ["acme"], limit: 5 })).map((j) => j.job)).toEqual(["acme-j0002"]);
     expect(batchRow(w.db)).toMatchObject({ requests: 1 });
+  });
+
+  it("runs the backfill in a batch beside the subscription runner, which gets the fresh mail and never a batch job", async () => {
+    const api = setup(batchSettings({ runner: "external" }));
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 5 })).toEqual([]);
+    expect(jobOf(w.db)).toMatchObject({ state: "queued", lane: "batch" });
+    seedMeeting(w.db, M2);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: M2, version: 1, extract: true });
+    expect((await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 5 })).map((j) => j.job)).toEqual(["acme-j0002"]);
+    await runnerOf(api).tick();
+    expect(jobOf(w.db)).toMatchObject({ state: "batched" });
+    expect(api.batches.get("msgbatch_1")?.requests.map((r) => r.custom_id)).toEqual(["j0001_w1"]);
+    api.end();
+    await runnerOf(api).tick();
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(jobOf(w.db, M2)).toMatchObject({ state: "claimed", lane: "live" });
+  });
+
+  it("cancels and deletes a running batch after a profile change, its jobs end failed(profile-replaced)", async () => {
+    const api = setup();
+    await runnerOf(api).tick();
+    const changed = batchSettings({ model: "claude-opus-5-5" });
+    await runnerOf(api, changed, serviceOf(changed)).tick();
+    // Canceled and deleted unread; the new profile's backfill job goes into a new batch in the same tick.
+    expect(api.calls).toEqual(["POST batches", "POST cancel", "DELETE batch", "POST batches"]);
+    expect(api.count("GET results")).toBe(0);
+    expect(w.db.prepare("SELECT state, batch_id, json_extract(outcome, '$.error') AS error FROM extraction_job WHERE id = 'acme-j0001'").get()).toEqual({
+      state: "failed",
+      batch_id: null,
+      error: "profile-replaced",
+    });
+    expect(w.db.prepare("SELECT state FROM extraction_batch WHERE provider_id = 'msgbatch_1'").pluck().get()).toBe("deleted");
   });
 
   it("writes the batch lane for backfill, revived and requeued jobs while the switch is on", () => {

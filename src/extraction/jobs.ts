@@ -381,6 +381,17 @@ export function releaseClaim(db: Db, id: string, token: string, now: Date, lane:
   return changed === 1;
 }
 
+/** A batched job of a replaced profile ends as the sweep ends an open one, `failed(profile-replaced)`, revivable by A, B, A. */
+export function replaceBatched(db: Db, id: string, batchId: string, now: Date): boolean {
+  return db.transaction(() => {
+    const held = db.prepare("SELECT 1 FROM extraction_job WHERE id = ? AND state = 'batched' AND batch_id = ?").get(id, batchId);
+    if (held === undefined) return false;
+    finish(db, id, { state: "failed", error: "profile-replaced" }, now);
+    db.prepare("UPDATE extraction_job SET batch_id = NULL WHERE id = ?").run(id);
+    return true;
+  })();
+}
+
 /** A batched job whose batch was canceled or lost at the provider: back to `queued`, no attempt counted, the job did nothing wrong. */
 export function releaseBatched(db: Db, id: string, batchId: string, now: Date): boolean {
   return (
