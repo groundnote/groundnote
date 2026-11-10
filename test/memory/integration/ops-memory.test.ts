@@ -4,7 +4,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeExtractionModel } from "../../../src/contracts/fakes/extraction.js";
 import { parseConfig } from "../../../src/config/file.js";
-import { internalModel, probeModel } from "../../../src/memory/models.js";
+import { batchClient, internalModel, probeModel } from "../../../src/memory/models.js";
 import { qualityFingerprint } from "../../../src/memory/ops.js";
 import { RULESET } from "../../../src/decision/policy/ruleset.js";
 import { PROMPT_VERSION } from "../../../src/extraction/profile.js";
@@ -128,6 +128,15 @@ describe("the model of the internal runner and of the nightly probe (D355)", () 
     expect(internalModel({ ...deps, config: c, claudeCommand: "/usr/local/bin/claude" })).toBeNull();
     expect(probeModel({ ...deps, config: c, claudeCommand: "/usr/local/bin/claude" })).not.toBeNull();
     expect(probeModel({ ...deps, config: c, claudeCommand: undefined })).toBeNull();
+  });
+
+  it("batch: the client runs in the service beside the subscription runner, with the key of api_key_env, only while a scope switched it on (D415)", () => {
+    const withBatch = (on: boolean) =>
+      parseConfig({ ...validConfig(), memory: { extraction: { enabled: true, model: "claude-sonnet-5-5", api_key_env: "GROUNDNOTE_EXTRACTION_KEY" }, scopes: { acme: { extraction_batch: on } } } });
+    expect(internalModel({ ...deps, config: withBatch(true), claudeCommand: undefined })).toBeNull();
+    expect(batchClient({ ...deps, config: withBatch(true), claudeCommand: undefined })).not.toBeNull();
+    expect(batchClient({ ...deps, secret: () => undefined, config: withBatch(true), claudeCommand: undefined })).toBeNull();
+    expect(batchClient({ ...deps, config: withBatch(false), claudeCommand: undefined })).toBeNull();
   });
 
   it("a changed search setting is a new fingerprint", () => {

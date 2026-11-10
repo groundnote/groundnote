@@ -44,7 +44,7 @@ import type { Logger } from "../log.js";
 import { QualityGate } from "../quality/gate.js";
 import { BatchRunner } from "../extraction/batch.js";
 import { ModelRunner } from "../extraction/runner.js";
-import { internalBatchClient, internalModel } from "./models.js";
+import { batchClient as batchClientOf, internalModel } from "./models.js";
 import { duplicateCandidates } from "../search/duplicates.js";
 import type { RerankStage } from "../search/rerank/stage-c.js";
 import { searchOutputOf, type SearchOutput } from "../search/search.js";
@@ -406,7 +406,8 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const model = internalModel({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
   // D355: only `runner: internal` with key and price runs in the service; the subscription runner stays outside.
   const internal = model === null ? null : new ModelRunner({ jobs: extraction, model, scopes: config.scopes.map((s) => s.name), name: "internal", log });
-  const batchClient = internalBatchClient({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
+  // D415: the batch runner runs in the service for backfill and re-extraction, also beside the subscription runner.
+  const batchClient = batchClientOf({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
   const batch = batchClient === null ? null : new BatchRunner({ service: extraction, client: batchClient, scopes, settings: extractionSettings, log, now });
   const tick = async (): Promise<void> => {
     for (const scope of config.scopes.map((s) => s.name)) await kick(scope);

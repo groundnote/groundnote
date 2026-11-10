@@ -105,7 +105,8 @@ const ScopeMemory = z
     /**
      * Backfill and re-extraction of this scope over the Message Batches API at half the price (D415). Off by default:
      * a batch is not eligible for zero data retention and the provider keeps it until the delete after collecting, at
-     * most 29 days. Fresh versions always take the single claim. Needs `runner: internal` and `provider: anthropic`.
+     * most 29 days. Fresh versions always take the single claim of either runner; the batch runner runs in the service
+     * with the key `memory.extraction.api_key_env` names, whichever runner takes them. Needs that key and `provider: anthropic`.
      */
     extraction_batch: z.boolean().default(false),
   })
@@ -158,8 +159,8 @@ export function checkMemory(config: MemoryOwner, ctx: z.RefinementCtx): void {
     if (settings.extraction_batch && config.memory.extraction.provider !== "anthropic") {
       ctx.addIssue({ code: "custom", path: [...path, "extraction_batch"], message: "extraction-batch-needs-anthropic" });
     }
-    if (settings.extraction_batch && config.memory.extraction.runner !== "internal") {
-      ctx.addIssue({ code: "custom", path: [...path, "extraction_batch"], message: "extraction-batch-needs-internal" });
+    if (settings.extraction_batch && config.memory.extraction.api_key_env === undefined) {
+      ctx.addIssue({ code: "custom", path: [...path, "extraction_batch"], message: "extraction-batch-needs-key" });
     }
   }
   checkConnectors(config.connectors, config.scopes, ctx);

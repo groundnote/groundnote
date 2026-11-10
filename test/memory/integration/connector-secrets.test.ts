@@ -104,6 +104,15 @@ describe("the key of the internal extraction runner at start (review M2)", () =>
     expect(() => { checkExtractionSecret(internal, { [KEY]: "" }); }).toThrow(/GROUNDNOTE_EXTRACTION_KEY/);
   });
 
+  it("refuses a missing key while a scope has batch on beside the subscription runner (D415)", () => {
+    const batch = parseConfig({
+      ...validConfig(),
+      memory: { extraction: { enabled: true, model: "claude-test", api_key_env: KEY, price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } }, scopes: { acme: { extraction_batch: true } } },
+    });
+    expect(() => { checkExtractionSecret(batch, {}); }).toThrow(/GROUNDNOTE_EXTRACTION_KEY is required by memory.extraction with extraction_batch/);
+    expect(() => { checkExtractionSecret(batch, { [KEY]: "k".repeat(40) }); }).not.toThrow();
+  });
+
   it("starts with the key set, and asks nothing of the subscription runner", () => {
     expect(() => { checkExtractionSecret(internal, { [KEY]: "k".repeat(40) }); }).not.toThrow();
     const external = parseConfig({ ...validConfig(), memory: { extraction: { enabled: true, runner: "external", model: "claude-test", price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } } } });
