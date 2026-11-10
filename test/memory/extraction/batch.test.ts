@@ -44,6 +44,11 @@ interface FakeBatch {
   created_at: string;
 }
 
+/** Times as the provider writes them: RFC 3339 with an offset and microseconds, never with `Z` (paid probe, 2026-11-10). */
+const EXPIRES_AT = "2026-03-13T12:00:00.123456+00:00";
+const ENDED_AT = "2026-03-12T13:00:00.654321+00:00";
+const providerTime = (d: Date): string => d.toISOString().replace("Z", "123+00:00");
+
 const counts = (b: FakeBatch): Record<string, number> => ({ processing: b.status === "ended" ? 0 : b.requests.length, succeeded: b.status === "ended" ? b.requests.length : 0, errored: 0, canceled: 0, expired: 0 });
 
 /** The Message Batches API in memory: answers by method and path, records every call; nothing leaves the process. */
@@ -81,7 +86,7 @@ class FakeApi {
   }
 
   private status(id: string, b: FakeBatch): Response {
-    return Response.json({ id, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: "2026-03-13T12:00:00Z", ended_at: b.status === "ended" ? "2026-03-12T13:00:00Z" : null });
+    return Response.json({ id, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: EXPIRES_AT, ended_at: b.status === "ended" ? ENDED_AT : null });
   }
 
   private route(url: string, init: RequestInit): Response {
@@ -90,7 +95,7 @@ class FakeApi {
     this.calls.push(`${method} ${action ?? (id === undefined ? "batches" : "batch")}`);
     if (id === undefined && method === "GET") {
       const live = [...this.batches].filter(([, b]) => !b.deleted).reverse();
-      const data = live.map(([bid, b]) => ({ id: bid, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: "2026-03-13T12:00:00Z", ended_at: null }));
+      const data = live.map(([bid, b]) => ({ id: bid, processing_status: b.status, created_at: b.created_at, request_counts: counts(b), expires_at: EXPIRES_AT, ended_at: null }));
       return Response.json({ data, has_more: false, last_id: data.at(-1)?.id ?? null });
     }
     if (id === undefined) {
@@ -98,10 +103,10 @@ class FakeApi {
       if (this.submitStatus !== null) return new Response("{}", { status: this.submitStatus });
       const body = JSON.parse(init.body as string) as { requests: FakeBatch["requests"] };
       const made = `msgbatch_${String(this.batches.size + 1)}`;
-      this.batches.set(made, { requests: body.requests, status: "in_progress", canceled: false, deleted: false, created_at: this.clock().toISOString() });
+      this.batches.set(made, { requests: body.requests, status: "in_progress", canceled: false, deleted: false, created_at: providerTime(this.clock()) });
       this.onSubmit?.();
       if (this.lostAnswer) throw new TypeError("fetch failed");
-      return Response.json({ id: made, expires_at: "2026-03-13T12:00:00Z" });
+      return Response.json({ id: made, expires_at: EXPIRES_AT });
     }
     const b = this.batches.get(id);
     if (b === undefined || b.deleted) return new Response("{}", { status: 404 });
@@ -182,6 +187,20 @@ describe("the batch runner (D415)", () => {
     expect(api.calls.slice(-2)).toEqual(["GET results", "DELETE batch"]);
     expect(batchRow(w.db)).toMatchObject({ state: "deleted" });
     expect(w.logs.join("\n")).not.toContain("Preisliste");
+  });
+
+  it("stores the provider's offset times as UTC with Z, so a batch goes from submit through ended and collect to the DELETE", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    const times = (): unknown => w.db.prepare("SELECT state, expires_at, ended_at FROM extraction_batch").get();
+    expect(times()).toEqual({ state: "in_progress", expires_at: "2026-03-13T12:00:00.123Z", ended_at: null });
+    api.end();
+    await runner.tick();
+    expect(times()).toEqual({ state: "deleted", expires_at: "2026-03-13T12:00:00.123Z", ended_at: "2026-03-12T13:00:00.654Z" });
+    expect(jobOf(w.db)).toMatchObject({ state: "done", batch_id: null });
+    expect(api.calls).toEqual(["POST batches", "GET batch", "GET results", "DELETE batch"]);
+    expect(w.logs.join("\n")).not.toContain("SqliteError");
   });
 
   it("names the links a batch delivery's proposals dropped in the done outcome, as the single claim does (D416)", async () => {

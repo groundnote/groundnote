@@ -112,11 +112,16 @@ export interface AnthropicBatchDeps {
   price: TokenPrice;
 }
 
-const Created = z.object({ id: z.string().regex(BATCH_ID), expires_at: z.string() });
+/**
+ * A time of the provider: RFC 3339 with an offset (`+00:00`) and fractions of any length, as the API writes it, turned
+ * into `toISOString` form (UTC, milliseconds, `Z`), the only form the batch table's CHECK and our time sums take.
+ */
+const Time = z.iso.datetime({ offset: true }).transform((s) => new Date(s).toISOString());
+const Created = z.object({ id: z.string().regex(BATCH_ID), expires_at: Time });
 const Batch = z.object({
   id: z.string().regex(BATCH_ID),
   processing_status: z.enum(["in_progress", "canceling", "ended"]),
-  created_at: z.string(),
+  created_at: Time,
   request_counts: z
     .object({
       processing: z.number().int().min(0),
@@ -126,8 +131,8 @@ const Batch = z.object({
       expired: z.number().int().min(0),
     })
     .strip(),
-  expires_at: z.string(),
-  ended_at: z.string().nullable(),
+  expires_at: Time,
+  ended_at: Time.nullable(),
 });
 const Page = z.object({ data: z.array(Batch), has_more: z.boolean(), last_id: z.string().nullable() });
 const Line = z.object({
