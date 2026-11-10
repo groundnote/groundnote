@@ -148,8 +148,27 @@ export function canonicalJson(value: unknown): string {
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
+ * No statement nests deeper than three (a set, its `recipients`, one recipient); `canonicalJson` recurses, so a signed
+ * text from an untrusted host or remote with thousands of brackets would overflow the stack before any check.
+ */
+const MAX_STATEMENT_DEPTH = 8;
+
+/** Walks `value` with its own stack, never by recursion. */
+function withinDepth(value: unknown): boolean {
+  const pending: [unknown, number][] = [[value, 1]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [item, depth] = next;
+    if (item === null || typeof item !== "object") continue;
+    if (depth > MAX_STATEMENT_DEPTH) return false;
+    for (const inner of Object.values(item)) pending.push([inner, depth + 1]);
+  }
+  return true;
+}
+
+/**
  * Parses signed bytes as the statement of `namespace`. Refused as not canonical: invalid UTF-8, a byte-order mark,
- * whitespace, a duplicate key, another key order or number form, anything whose canonical text differs from the bytes.
+ * whitespace, a duplicate key, another key order or number form, nesting deeper than any statement, anything whose
+ * canonical text differs from the bytes.
  */
 export function parseSignedStatement<N extends SealedNamespace>(
   namespace: N,
@@ -163,7 +182,7 @@ export function parseSignedStatement<N extends SealedNamespace>(
   } catch {
     return { ok: false, code: "sealed-statement-not-canonical" };
   }
-  if (canonicalJson(value) !== text) return { ok: false, code: "sealed-statement-not-canonical" };
+  if (!withinDepth(value) || canonicalJson(value) !== text) return { ok: false, code: "sealed-statement-not-canonical" };
   const parsed = SEALED_STATEMENTS[namespace].safeParse(value);
   if (!parsed.success) return { ok: false, code: "sealed-statement-invalid" };
   return { ok: true, statement: parsed.data as SealedStatementOf<N>, text };
