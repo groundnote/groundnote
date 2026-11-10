@@ -150,7 +150,9 @@ The form sends the size it showed, counted when the page was built.
 - `apply`, one transaction: a decided request → 409 `already-decided`; the entity left `from_parent`, or
   `subtree_size` was sent and differs from today's → 409 `version-outdated` (the page shows a stale request
   with only `decline`); it has pending versions → 409 `entity-pending` (decide them first; a confirm or
-  a rename does not make the request stale); then the checks a revert makes for a new place (`parent-archived`, `cycle`, `depth-limit`,
+  a rename does not make the request stale); from PR 3, it has a confirmed name its name or aliases differ
+  from, or it is listed under `sealed-subject` → 409 `name-unconfirmed` (confirm the entity on its own
+  first; the apply's `review` has `via = 'move'` and never sets a confirmed name, architecture.md §16.4); then the checks a revert makes for a new place (`parent-archived`, `cycle`, `depth-limit`,
   `duplicate-candidate`). It writes the next version as the agent's move (`change = 'move'`, the
   request's `channel`, `changed_by` = `requested_by`, its `reason`), the closure, and a person's
   `review` `confirm` on that version: the history says who asked and who decided. If the entity was
@@ -248,13 +250,16 @@ rule it names. An entity belongs to the source its `evidence` names, else to the
 link. Everything else is grouped under "No source named". An item is **not** preselected when it has an
 exception other than `parent-unconfirmed` (it shows its reason, the form is the look), unusual characters in a name,
 an injection signal or a similar entity, or when its parent is neither settled nor preselected
-in this or an earlier form; so the forms as shown, sent from the top, are never refused. `scope-question` is never
+in this or an earlier form, or, from PR 3, when it would be refused with `name-unconfirmed` (below); so the
+forms as shown, sent from the top, are never refused. `scope-question` is never
 preselected (D253): what a scope is about is answered one by one, and what is below a new top-level entity follows
 once it is confirmed. The single forms below stay.
 
 `POST /v1/reviews/bulk`, approval channel, right `decide`, CSRF as for reviews, form fields `target`
 (repeated) and `csrf`, or JSON `{targets: string[]}` with the `csrf` header. 1–500 targets of one scope,
-else 400 `validation-failed`. Only `confirm`. One transaction, parents first; any refusal rolls all back
+else 400 `validation-failed`. Only `confirm`. From PR 3 each row has `via = 'bulk'`, which never sets a
+confirmed name, and an item whose entity has a confirmed name its name or aliases differ from, or which is
+listed under `sealed-subject`, is refused with 409 `name-unconfirmed` (architecture.md §16.4). One transaction, parents first; any refusal rolls all back
 and is answered as `POST /v1/reviews` answers it (`current` names the item). One `search_log` row
 `review_structure`; it counts once against `decisions_per_minute` (D148). A form is answered by a
 redirect to `/approval/structure?scope=…&done=bulk&n=<count>`.

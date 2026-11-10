@@ -1769,7 +1769,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 2 |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version` | `entry_id`, `n`, `valid_until`, `document_date` (`Day`), `media_type`, `size_bucket`, `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
-| `sealed_version_subject` | `entry_id`, `n`, `seq`, `subject_type`, `subject_ref` (encoding below), `subject_label`, `by`, `at` | `src/sealed/store.ts`: `seq` 1 in the version's transaction (the subject sealed into the envelope), later rows only on a person's act on the approval channel: a resolution (PR 10) or a person's single confirmation of the entity that sets its confirmed name (`src/structure/review.ts` calls the store in the review's transaction; `bulk.ts` and `move-requests.ts` append none, below); a label is the entity's confirmed name, or its current name where it has none, which then is not confirmed, below | schema; 3, 10 |
+| `sealed_version_subject` | `entry_id`, `n`, `seq`, `subject_type`, `subject_ref` (encoding below), `subject_label`, `by`, `at` | `src/sealed/store.ts`: `seq` 1 in the version's transaction (the subject sealed into the envelope), later rows only on a person's act on the approval channel: a resolution (PR 10) or a person's single confirmation (`review.via = 'single'`) whose confirmed name differs from the current label (`src/structure/review.ts` calls the store in the review's transaction; `bulk.ts` and `move-requests.ts` append none, below); a label is the entity's confirmed name, or its current name where it has none, which then is not confirmed; whether a label is confirmed is derived at every check, below | schema; 3, 10 |
 | `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: service, on a signed holder re-seal upload | schema; 3, 2 |
 | `sealed_blob_check` | `entry_id`, `n`, `gen`, `blob_sha256`, `verify_kind` (`structural`, `full`), `ok`, `holder_id`, `statement` (`SealedAttest`), `signature` (the holder's, 16.6), `checked_at` | service, storing what a holder signed | schema; 2, 4, 6 |
 | `sealed_event` | `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 5, 6, 8, 10, 12 |
@@ -1804,29 +1804,41 @@ has none (below), null for the other types. Row `seq` 1 is the subject sealed in
 resolved by an appended row, and so is a renamed entity (a new label under the same id); neither makes a
 new version, so a version sealed at intake stays `n = 1`.
 
-**Confirmed name** (PR 3, B8). An entity's confirmed name and confirmed aliases at an instant are those of
-its newest version a person confirmed strictly before it, and only that version's: an older confirmed name
-never counts again. A version is confirmed only by a person's **single confirmation** of the entity on
-`POST /v1/reviews` (`src/structure/review.ts`, also from `/approval/auto`; [graph.md](graph.md) §12,
-[structure-adoption.md](structure-adoption.md) §8), whose form shows the name, the aliases and, for an
-agent version, who gave them: the `review` `confirm` on that version, or the `confirm` version that review
-writes (`review.new_version`); its instant is the review's `decided_at`. A version the policy adopted
-(`structure_adoption`), a pending version, a `revert` version and an `archive` version are never a
-confirmation; an `entity_update` is effective at once and adopted in modes A and B (graph.md §4,
-structure-adoption.md §2), so the current name proves nothing. **The other paths that confirm** never set a
-new confirmed name: `POST /v1/reviews/bulk` (`src/structure/bulk.ts`, structure-adoption.md §9) and the
-apply of a move request (`src/structure/move-requests.ts`, §5), whose yes owns what it stands on (§8),
-refuse with `409 name-unconfirmed` (remedy "Confirm the entity on its own first.") an entity that has a
-confirmed name and whose current name or aliases differ from it, and every entity listed under
-`sealed-subject`. This holds from PR 3 in every scope, since a `review` row does not record its path and a
-confirmation counts at a later seal; an entity without a confirmed name and not listed may still be
-confirmed there, its item being its create, which shows the name. A subject row's label is **confirmed**
-when it equals the entity's confirmed name at the row's `at`; a confirmation whose `decided_at` equals the
-row's `at` does not count (fail-safe), so a row the store appends on a confirmation gets an `at` later than
-that review's `decided_at`.
+**Confirmed name** (PR 3, B8). An entity's confirmed name and confirmed aliases are those of its newest
+version (highest version number) that a `review` `confirm` with `via = 'single'` targets, and only that
+version's: an older confirmed name never counts again. Who confirmed and when are that review's
+`decided_by` and `decided_at`. A version the policy adopted (`structure_adoption`), a pending version, a
+`revert` version and an `archive` version are never a confirmation; an `entity_update` is effective at once
+and adopted in modes A and B (graph.md §4, structure-adoption.md §2), so the current name proves nothing.
 
-- **Row `seq` 1 and a resolution** take the entity's confirmed name, never its current one. An entity
-  without one (created by an agent or a feeder and not yet confirmed, adopted or pending) gets its current
+- **`review.via`** (`single` · `bulk` · `move`): a column of the graph's `review` table, added by a graph
+  migration of PR 3 (not 0040) and set by the path that writes the row. `src/structure/review.ts`
+  (`POST /v1/reviews`, also from `/approval/auto`; [graph.md](graph.md) §12,
+  [structure-adoption.md](structure-adoption.md) §8), whose form shows the name, the aliases and the
+  `changed_by` of each agent version, writes `single`; `src/structure/bulk.ts` (`POST /v1/reviews/bulk`,
+  structure-adoption.md §9) writes `bulk`; `src/structure/move-requests.ts` (the apply, §5) writes `move`.
+  Rows from before PR 3 keep `via` null, which is no `single` confirmation: their path is unknown, so an
+  entity confirmed only before PR 3 has no confirmed name (fail-closed). Nothing is sealed before PR 3, so
+  no sealed entry is affected.
+- **Bulk confirm and the apply of a move request** stay possible, also for new entities in mode C, but never
+  set a confirmed name. They refuse with `409 name-unconfirmed` (remedy "Confirm the entity on its own
+  first.") only an entity that has a confirmed name its current name or aliases differ from, and every
+  entity listed under `sealed-subject`; structure-adoption.md §5 and §9 carry the rule from PR 3, and §9
+  never preselects such an item.
+- **Confirming a name.** For an entity whose current version has no `single` `confirm`, `confirm` on
+  `entity/<id>@<current>` in `review.ts` writes one `review` `confirm` with `via = 'single'` on the current
+  version, also when nothing is pending or the version already has a `bulk` or `move` one; it changes no
+  status and writes no version. The PR 3 graph migration makes `review_once` unique per (`target`, `via`)
+  and admits a second row on a target only as such a `single` `confirm` after a `bulk` or `move` `confirm`.
+- **Confirmed label**, derived at every check and never stored: the current subject row's label is
+  confirmed when it equals the entity's confirmed name at that moment. No instant is compared (newest is
+  the highest version number, since one confirmation gives every pending version the same `decided_at`).
+  An agent's later rename is no confirmation and leaves the confirmed name as it is; it waits under
+  `sealed-subject`. A rename a person confirms singly changes the confirmed name, and in that review's
+  transaction the store appends the row with the new label (below), so a label never passes unconfirmed.
+- **Row `seq` 1 and a resolution** take the entity's confirmed name, read in the seal's or the
+  resolution's transaction, never its current one. An entity without one (created by an agent or a feeder
+  and not yet confirmed singly, adopted, pending or confirmed only in bulk or by a move) gets its current
   name, and the seal or the resolution itself raises `sealed-subject`.
 - **`sealed-subject`** is a mandatory exception of the structure adoption, never adopted
   ([structure-adoption.md](structure-adoption.md) §3 gains it with PR 3, a new ruleset). An `entity_update`
@@ -1836,25 +1848,28 @@ that review's `decided_at`.
   it, computed on read from the subject rows, `entity_version` and `review` (no `structure_classification`
   row, which classifies writes, structure-adoption.md §4). Every listing shows the label, who gave the name
   (`changed_by` of the entity version that brought it) and when (`changed_at`), the sealed entries
-  concerned by kind and ref (never a value), and the forms `confirm` and `revert` on the current version.
-- **Later rows** come only from a person's act on the approval channel: a resolution (PR 10), or a single
-  confirmation in `review.ts` that sets the entity's confirmed name. The store then appends a row with that
-  name to every version whose current subject is the entity, unless its current label is confirmed and
-  equal; a rename a person reverts appends none. `bulk.ts` and `move-requests.ts` append none and need
-  none, since they never change the confirmed name of an entity listed under `sealed-subject` (above). A
-  path that appends no row leaves the current row as it was, at worst not confirmed, and the host then
-  refuses a release outside `display`: fail-closed.
+  concerned by kind and ref (never a value), and the forms `confirm` (confirming the name, above) and
+  `revert` on the current version.
+- **Later rows** come only from a person's act on the approval channel and only with another subject or
+  label, as the trigger `sealed_version_subject_transition` of migration 0040 demands (a row `seq` > 1
+  resolves an `unresolved` subject or names the same entity with another label): a resolution (PR 10), or
+  a single confirmation in `review.ts` whose confirmed name differs from a current label. The store appends
+  it to every version whose current subject is the entity and whose current label differs; a confirmation
+  of the unchanged name appends none, and a rename a person reverts appends none. `bulk.ts` and
+  `move-requests.ts` append none, since they set no confirmed name. Where no row is appended, the derived
+  check fails rather than passes, and the host refuses a release outside `display`: fail-closed.
 - **Matching at sealing.** V and the store's subject resolution (16.11) match only confirmed names and
   confirmed aliases, and follow a merge only through a `same_as` link a person confirmed; they exclude
-  archived entities like `entity_resolve` (graph.md §5.3), and an `archive` version is no confirmation;
-  otherwise the value stays `unresolved`.
+  archived entities like `entity_resolve` (graph.md §5.3), and an `archive` version is no confirmation.
+  Confirmed matches of two or more entities (by name or by alias) leave the value `unresolved`, as does no
+  match.
 
-A release outside `display` needs the current row's label confirmed and equal to the label of a new
-`SealedConfirm` (16.6, 16.8). Every path that changes an entity's id, name or assignment:
+A release outside `display` needs the current row's label confirmed and equal to the label of the
+version's `SealedConfirm` with the greatest `at` (16.6, 16.8). Every path that changes an entity's id, name or assignment:
 
 | Path (who; when effective) | Changes | Sealed entries |
 |---|---|---|
-| `entity_update` name (`propose`; at once, adopted in modes A/B, else pending) | current name | before a seal: none, the seal copies the confirmed name; for a sealed subject (between seal and first confirmation, after it, between two versions): `sealed-subject`, pending, a row only on a person's `confirm`, which outdates every confirmation with the old label (16.8) |
+| `entity_update` name (`propose`; at once, adopted in modes A/B, else pending) | current name | before a seal: none, the seal copies the confirmed name; for a sealed subject (between seal and first confirmation, after it, between two versions): `sealed-subject`, pending, the confirmed label unchanged; a row only on a person's single `confirm`, which outdates every confirmation with the old label (16.8) |
 | `entity_update` aliases (`propose`; as above) | aliases | no row; used at sealing only once confirmed |
 | `entity_move` (`propose`; at once or a move request) | parent | none: the label is the name, not the path |
 | type | — | no path changes it, by the input schema alone: `entity_update` has no `type` (graph.md §9.2); the trigger `state-changed` (graph.md §3.2) blocks a change of type, name, aliases or parent only on a `confirm` or `archive` version; a new path is a contract change |
@@ -1862,8 +1877,8 @@ A release outside `display` needs the current row's label confirmed and equal to
 | `same_as` merge (`propose`; always `review`, `duplicate`) | which entity `entity_resolve` answers for the merged name | no row follows a merge: a version keeps its subject's id and that entity's confirmed name; matching follows only a link a person confirmed; lists read through `merged_from` from PR 5, rows unchanged, nothing released through it |
 | split | — | no path splits an entity; since no row follows a merge, none would have to change |
 | resolution of `unresolved` (person, approval, PR 10) | subject | the confirmed name; without one the current name and `sealed-subject` |
-| single confirmation (person, approval, `decide`; `review.ts`) | confirmed name | the only path that appends a rename row, as above |
-| bulk confirm, apply of a move request (person, approval, `decide`; `bulk.ts`, `move-requests.ts`) | status, parent | `409 name-unconfirmed` where they would set a new confirmed name or the entity is listed under `sealed-subject`; no row |
+| single confirmation (person, approval, `decide`; `review.ts`, `via = 'single'`) | confirmed name | the only path that appends a rename row, and only where the confirmed name differs from a current label |
+| bulk confirm, apply of a move request (person, approval, `decide`; `bulk.ts`, `move-requests.ts`, `via` `bulk` · `move`) | status, parent | never a confirmed name; `409 name-unconfirmed` only where the entity has a confirmed name its name or aliases differ from or is listed under `sealed-subject`; no row |
 | `revert`, archive (person, approval) | current name, status | no row; neither is a confirmation, and only the newest confirmed version's name counts, so a revert never brings back an older confirmed name; V excludes archived entities |
 | tombstone of the entity (`redact`) | name and aliases marked | `subject_label` marked (`MARK`, `REDACTED_TEXT`); no seal, resolution or row for it any more; the signer tool refuses to sign a `SealedConfirm` or an operation with a marked label and no confirmation's label equals it, so nothing is released outside `display` (Q16) |
 | restore from a backup | everything after the restore point | graph and sealed tables come from one scope file and stay consistent; holders keep their hash pins and the greatest confirmation `at`, so a restored older label is refused (`label-mismatch`, 16.8), fail-closed |
@@ -2336,17 +2351,21 @@ stays closed outside `display` until a person confirmed the name by a single con
   holder window show the sealed label beside it (proposal §5.4, §8: an agent's rename via `entity_update`
   made the signer sign another person's name beside the right id).
 - B8 confirmed names: a subject row, row `seq` 1 and a resolution included, takes only the entity's
-  confirmed name, that of its newest version a person confirmed by a single confirmation (`review.ts`,
-  `decided_at` strictly before the row's `at`), never an adopted, pending, `revert` or `archive` version
-  and never an older confirmed name; bulk confirm and the apply of a move request set no new confirmed
-  name (`409 name-unconfirmed`); an entity without one, also one an agent created, gets its current name
+  confirmed name, that of its newest version with a `review` `confirm` of `via = 'single'` (a new column
+  of the graph's `review`, PR 3), never an adopted, pending, `revert` or `archive` version and never an
+  older confirmed name; bulk confirm and the apply of a move request stay possible for new entities but
+  never set a confirmed name (`409 name-unconfirmed` only on a change of a confirmed name or an entity
+  listed under `sealed-subject`); an entity without one, also one an agent created, gets its current name
   and the seal itself raises `sealed-subject`, listed with who gave the name and when; signer tool and
   holder window always show who gave a label from an agent version (`named`); V and the store's resolution
-  match only confirmed names and aliases of entities not archived and merges a person confirmed, else
-  `unresolved`; no row follows a merge, no path splits an entity or changes its type, an entity tombstone
-  stops releases outside `display` (the signer tool refuses a marked label); the host and the signer tool
-  compare the current label with the confirmation's, the holder the operation's label with the
-  confirmation of the greatest `at`; under active root the label is host data (16.4, 16.6, 16.8; proposal §8, §11.2: an agent renamed the subject before the seal, adopted at
-  once, or added an alias that steered V to another entity, and another person's value was sealed and
-  released under a wrong name without a marking). The schema of `sealed_version_subject` stays as it is:
-  whether a label is confirmed is derived from `entity_version` and `review` at the row's `at`.
+  match only confirmed names and aliases of entities not archived and merges a person confirmed, and two
+  or more confirmed matches leave the value `unresolved`; no row follows a merge, no path splits an entity
+  or changes its type, an entity tombstone stops releases outside `display` (the signer tool refuses a
+  marked label); the host and the signer tool check that the current label is confirmed and equals the
+  label of the confirmation with the greatest `at`, the holder that the operation's label equals that
+  confirmation's; under active root the label is host data (16.4, 16.6, 16.8; proposal §8, §11.2: an agent
+  renamed the subject before the seal, adopted at once, or added an alias that steered V to another
+  entity, and another person's value was sealed and released under a wrong name without a marking). The
+  schema of `sealed_version_subject` (0040) stays as it is: whether a label is confirmed is derived at every
+  check from `entity_version` and `review`, and a row `seq` > 1 is appended only for a resolution or
+  another label, which `sealed_version_subject_transition` admits.
