@@ -1,0 +1,100 @@
+/**
+ * The binary age header (age-encryption.org/v1), read without the cipher: the version line, the stanzas and the MAC
+ * line (docs/architecture.md §16.5, D422). Strict where the format has one spelling: printable lines ending in `\n`,
+ * arguments separated by one space, canonical unpadded base64 with full 64-character body lines and a shorter last one,
+ * a 32-byte MAC. Nothing is decrypted and the MAC is not checked: that needs the file key.
+ */
+
+export interface AgeStanza {
+  /** The first argument, e.g. `X25519` or `p256tag`. */
+  type: string;
+  /** The arguments after the type. */
+  args: string[];
+  body: Buffer;
+}
+
+export interface AgeHeader {
+  stanzas: AgeStanza[];
+  mac: Buffer;
+  /** Bytes up to and including the MAC line's `\n`; the payload starts there. */
+  length: number;
+}
+
+export type AgeHeaderCode = "age-header-version" | "age-header-line" | "age-header-stanza" | "age-header-body" | "age-header-mac" | "age-header-payload";
+
+const VERSION_LINE = "age-encryption.org/v1";
+const BODY_LINE = 64;
+/** Nonce (16 bytes) and at least the tag of one chunk (16 bytes) follow every header. */
+const MIN_PAYLOAD = 32;
+
+class HeaderError extends Error {
+  constructor(readonly code: AgeHeaderCode) {
+    super(code);
+  }
+}
+
+/** Unpadded base64 that re-encodes to itself, so a value has one spelling. */
+export function decodeBase64NoPad(text: string): Buffer | undefined {
+  if (!/^[A-Za-z0-9+/]*$/.test(text) || text.length % 4 === 1) return undefined;
+  const bytes = Buffer.from(text, "base64");
+  return bytes.toString("base64").replace(/=+$/, "") === text ? bytes : undefined;
+}
+
+class Lines {
+  at = 0;
+  constructor(private readonly blob: Uint8Array) {}
+
+  /** The next line without its `\n`; every byte printable ASCII. */
+  next(): string {
+    const end = this.blob.indexOf(0x0a, this.at);
+    if (end < 0) throw new HeaderError("age-header-line");
+    const line = this.blob.subarray(this.at, end);
+    if (line.some((byte) => byte < 0x20 || byte > 0x7e)) throw new HeaderError("age-header-line");
+    this.at = end + 1;
+    return Buffer.from(line).toString("latin1");
+  }
+}
+
+function readBody(lines: Lines): Buffer {
+  const parts: Buffer[] = [];
+  for (;;) {
+    const line = lines.next();
+    const part = line.length <= BODY_LINE ? decodeBase64NoPad(line) : undefined;
+    if (part === undefined) throw new HeaderError("age-header-body");
+    parts.push(part);
+    if (line.length < BODY_LINE) return Buffer.concat(parts);
+  }
+}
+
+function readStanza(line: string, lines: Lines): AgeStanza {
+  const [type, ...args] = line.slice(3).split(" ");
+  if (type === undefined || [type, ...args].some((arg) => !/^[\x21-\x7e]+$/.test(arg))) throw new HeaderError("age-header-stanza");
+  return { type, args, body: readBody(lines) };
+}
+
+function parse(blob: Uint8Array): AgeHeader {
+  const lines = new Lines(blob);
+  if (lines.next() !== VERSION_LINE) throw new HeaderError("age-header-version");
+  const stanzas: AgeStanza[] = [];
+  for (;;) {
+    const line = lines.next();
+    if (line.startsWith("-> ")) {
+      stanzas.push(readStanza(line, lines));
+      continue;
+    }
+    const mac = line.startsWith("--- ") ? decodeBase64NoPad(line.slice(4)) : undefined;
+    if (mac?.length !== 32) throw new HeaderError(line.startsWith("---") ? "age-header-mac" : "age-header-stanza");
+    if (stanzas.length === 0) throw new HeaderError("age-header-stanza");
+    if (blob.length - lines.at < MIN_PAYLOAD) throw new HeaderError("age-header-payload");
+    return { stanzas, mac, length: lines.at };
+  }
+}
+
+export function parseAgeHeader(blob: Uint8Array): { ok: true; header: AgeHeader } | { ok: false; code: AgeHeaderCode } {
+  try {
+    return { ok: true, header: parse(blob) };
+  } catch (error) {
+    if (error instanceof HeaderError) return { ok: false, code: error.code };
+    throw error;
+  }
+}

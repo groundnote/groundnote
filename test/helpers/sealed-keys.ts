@@ -59,8 +59,8 @@ function polymod(values: readonly number[]): number {
   return chk;
 }
 
-/** Plain bech32 (BIP 173), as age writes recipients. */
-function bech32(hrp: string, data: Uint8Array): string {
+/** Bytes as 5-bit words, the last one zero-padded (BIP 173). */
+export function toWords(data: Uint8Array): number[] {
   const words: number[] = [];
   let acc = 0;
   let bits = 0;
@@ -73,11 +73,21 @@ function bech32(hrp: string, data: Uint8Array): string {
     }
   }
   if (bits > 0) words.push((acc << (5 - bits)) & 31);
+  return words;
+}
+
+/** Plain bech32 (BIP 173) over words as given, for spellings a test needs to be refused. */
+export function bech32Words(hrp: string, words: readonly number[]): string {
   const codes = Array.from({ length: hrp.length }, (_, i) => hrp.charCodeAt(i));
   const expanded = [...codes.map((c) => c >>> 5), 0, ...codes.map((c) => c & 31)];
   const mod = polymod([...expanded, ...words, 0, 0, 0, 0, 0, 0]) ^ 1;
   const checksum = Array.from({ length: 6 }, (_, i) => (mod >>> (5 * (5 - i))) & 31);
   return `${hrp}1${[...words, ...checksum].map((word) => BECH32.charAt(word)).join("")}`;
+}
+
+/** Plain bech32 (BIP 173), as age writes recipients. */
+export function bech32(hrp: string, data: Uint8Array): string {
+  return bech32Words(hrp, toWords(data));
 }
 
 /** An `age1tag1…` recipient of a fresh P-256 key: bech32 of the compressed point, as for a Secure Enclave key. */
@@ -119,4 +129,26 @@ export function recipientEntry(kind: Recipient["kind"], recipient: string, signi
   if (kind === "recovery") return { holder, kind, recipient, fingerprint };
   if (signingKey === undefined) throw new Error("recipientEntry: a holder that signs needs a signing key");
   return { holder, kind, recipient, fingerprint, signing_key: signingKey };
+}
+
+export interface TestStanza {
+  type: string;
+  args: string[];
+  body: Uint8Array;
+}
+
+export function b64(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("base64").replace(/=+$/, "");
+}
+
+/** An age file as the format writes it, from stanzas a test chose; MAC and payload are filler, since no check here decrypts. */
+export function ageFile(stanzas: readonly TestStanza[], payload: Uint8Array = Buffer.alloc(32, 7)): Buffer {
+  const lines = ["age-encryption.org/v1"];
+  for (const stanza of stanzas) {
+    lines.push(`-> ${[stanza.type, ...stanza.args].join(" ")}`);
+    for (let i = 0; i < stanza.body.length; i += 48) lines.push(b64(stanza.body.subarray(i, i + 48)));
+    if (stanza.body.length % 48 === 0) lines.push("");
+  }
+  lines.push(`--- ${b64(Buffer.alloc(32, 9))}`);
+  return Buffer.concat([Buffer.from(`${lines.join("\n")}\n`, "latin1"), payload]);
 }
