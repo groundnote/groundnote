@@ -15,7 +15,7 @@ import {
 } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
-import { extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
+import { extractionBatchOn, extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
@@ -36,6 +36,7 @@ import {
   tokensUsed,
   transientFailure,
   type JobRow,
+  type LaneFilter,
   type Rejection,
 } from "./jobs.js";
 import { buildPacks, participantSightings, type PackEntrySource, type SightingReader } from "./pack.js";
@@ -105,29 +106,42 @@ export class ExtractionService {
     return this.deps.settings.memory.extraction.claim_seconds;
   }
 
+  /** The single claim of both runners; while batch is on for a scope it leaves that scope's `batch` lane to the batch runner (D415). */
   async claim(request: ClaimRequest): Promise<ClaimedJob[]> {
+    const claimed: ClaimedJob[] = [];
+    for (const scope of request.scopes) {
+      if (claimed.length >= request.limit) break;
+      const lane = extractionBatchOn(this.deps.settings.memory, scope) ? "live" : null;
+      claimed.push(...(await this.claimIn(scope, request.runner, request.limit - claimed.length, lane)));
+    }
+    return claimed;
+  }
+
+  /** The claim of the batch runner: jobs of the scope's `batch` lane, reserved at the batch price, with every check of the single claim. */
+  claimBatch(scope: string, runner: string, limit: number): Promise<ClaimedJob[]> {
+    return this.claimIn(scope, runner, limit, "batch");
+  }
+
+  private async claimIn(scope: string, runner: string, limit: number, lane: LaneFilter): Promise<ClaimedJob[]> {
     const hash = currentProfileHash(this.deps.settings);
     const profile = profileOf(this.deps.settings);
     // The config refuses an enabled extraction without a price (`extraction-needs-price`); without one no reservation could hold the cap.
     const reserveUsd = reservationsUsd(this.deps.settings.memory.extraction);
     if (hash === null || profile === null || reserveUsd === undefined) return [];
+    const db = this.deps.scopes.open(scope);
+    const now = this.deps.now();
+    sweep(db, hash, now);
+    if (!this.backfilled.has(`${scope} ${hash}`)) {
+      const created = backfill(db, scope, this.deps.settings, now);
+      if (created > 0) this.deps.log.info("extraction-backfill", { scope, jobs: created });
+      this.backfilled.add(`${scope} ${hash}`);
+    }
+    const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, zone: this.deps.settings.zone };
+    if (applyBudget(db, cap, now, extractionBatchOn(this.deps.settings.memory, scope))) return [];
     const claimed: ClaimedJob[] = [];
-    for (const scope of request.scopes) {
-      if (claimed.length >= request.limit) break;
-      const db = this.deps.scopes.open(scope);
-      const now = this.deps.now();
-      sweep(db, hash, now);
-      if (!this.backfilled.has(`${scope} ${hash}`)) {
-        const created = backfill(db, scope, this.deps.settings, now);
-        if (created > 0) this.deps.log.info("extraction-backfill", { scope, jobs: created });
-        this.backfilled.add(`${scope} ${hash}`);
-      }
-      const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, zone: this.deps.settings.zone };
-      if (applyBudget(db, cap, now)) continue;
-      for (const { row, token } of claimDue(db, hash, request.runner, request.limit - claimed.length, cap, this.leaseSeconds, now)) {
-        const job = await this.prepare(db, scope, row, token, profile.model, profile.kinds);
-        if (job !== null) claimed.push(job);
-      }
+    for (const { row, token } of claimDue(db, hash, runner, limit, cap, this.leaseSeconds, now, lane)) {
+      const job = await this.prepare(db, scope, row, token, profile.model, profile.kinds);
+      if (job !== null) claimed.push(job);
     }
     return claimed;
   }

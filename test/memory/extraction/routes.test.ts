@@ -10,7 +10,7 @@ import type { AppEnv } from "../../../src/http/app.js";
 import { toErrorResponse } from "../../../src/http/errors.js";
 import { registerExtraction, type ExtractionRouteDeps } from "../../../src/http/routes/extraction.js";
 import { jsonLogger } from "../../../src/log.js";
-import { result, seedMeeting, SOURCE, USAGE, world, type World } from "./setup.js";
+import { MODEL, result, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
 
 const worlds: World[] = [];
 afterEach(() => {
@@ -77,6 +77,29 @@ describe("POST /v1/extraction/jobs/claim and /:id/result", () => {
     expect(await missing.json()).toMatchObject({ error: "job-not-found" });
     const bad = await post(a, "/v1/extraction/jobs/not a job/result", {});
     expect(bad.status).toBe(400);
+  });
+
+  it("never hands a job of the batch lane to the subscription runner while the scope has batch on (D415)", async () => {
+    const w = world(
+      settingsWith({
+        extraction: { enabled: true, model: MODEL, api_key_env: "GROUNDNOTE_EXTRACTION_KEY" },
+        scopes: { acme: { trait_keys: [], extraction_batch: true } },
+      }),
+    );
+    worlds.push(w);
+    seedMeeting(w.db);
+    const a = app(w, caller(["extract"]));
+    // The first claim backfills the stored meeting onto the batch lane and takes nothing of it.
+    const first = await post(a, "/v1/extraction/jobs/claim", { runner: "mini", scopes: ["acme"] });
+    expect(await first.json()).toMatchObject({ jobs: [] });
+    seedMeeting(w.db, "jamie:m2");
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: "jamie:m2", version: 1, extract: true });
+    const fresh = (await (await post(a, "/v1/extraction/jobs/claim", { runner: "mini", scopes: ["acme"], limit: 5 })).json()) as { jobs: { job: string }[] };
+    expect(fresh.jobs.map((j) => j.job)).toEqual(["acme-j0002"]);
+    expect(w.db.prepare("SELECT id, lane, state FROM extraction_job ORDER BY seq").all()).toEqual([
+      { id: "acme-j0001", lane: "batch", state: "queued" },
+      { id: "acme-j0002", lane: "live", state: "claimed" },
+    ]);
   });
 
   it("serves the external runner end to end through HttpJobSource, logged per scope", async () => {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { TokenPrice } from "../config/memory/prices.js";
 import type { RenderedPrompt, Usage } from "../contracts/extraction.js";
 import { apiHeaders, MAX_ANSWER_BYTES, messageParams, readAnswer, readUsage } from "./anthropic.js";
+import { addUsage } from "./usage.js";
 
 /**
  * The Message Batches API for the internal runner: submit the windows of many jobs at once at half the price, ask for
@@ -25,7 +26,10 @@ const MAX_LINE_BYTES = MAX_ANSWER_BYTES + 64 * 1024;
 /** Bytes of an oversized line kept to name its `custom_id`, which the API writes first. */
 const HEAD_BYTES = 256;
 const HEAD_ID = /^\s*\{\s*"custom_id"\s*:\s*"([a-zA-Z0-9_-]{1,64})"/;
-/** Upper bounds per call; submit and results move up to 256 MB. */
+/**
+ * Upper bounds per call. A transfer has 10 minutes; the batch runner submits at most `BATCH_REQUESTS_MAX` requests, whose
+ * results stay far below what a slow line moves in that time (`batch.ts`), so the timeout ends a stalled transfer only.
+ */
 const CALL_TIMEOUT_MS = 60_000;
 const TRANSFER_TIMEOUT_MS = 10 * 60_000;
 const LIST_LIMIT_MAX = 1000;
@@ -47,6 +51,10 @@ export interface BatchRequest {
 export interface BatchStatus {
   id: string;
   processing_status: "in_progress" | "canceling" | "ended";
+  /** When the provider made the batch; the batch runner finds a batch whose submit answer was lost by it. */
+  created_at: string;
+  /** Requests by state; their sum is the batch's request count, which rules out a foreign batch without reading it. */
+  request_counts: { processing: number; succeeded: number; errored: number; canceled: number; expired: number };
   expires_at: string;
   ended_at: string | null;
 }
@@ -67,6 +75,8 @@ export interface CollectedBatch {
   results: Map<string, BatchResult>;
   /** Lines without a valid `custom_id`, or repeating one already read; they reach no job. */
   unattributed: number;
+  /** The paid usage of those lines, summed, so it still counts against the cap; null when none of them carried one. */
+  unattributed_usage: Usage | null;
   deleted: boolean;
 }
 
@@ -85,6 +95,11 @@ export interface ExtractionBatchClient {
    * the DELETE failed; `remove` repeats it.
    */
   collect(id: string, signal?: AbortSignal): Promise<CollectedBatch>;
+  /**
+   * Reads the results of an ended batch and deletes nothing: only to tell by its `custom_id`s whether a batch is the one a
+   * lost submit answer left behind, which `collect` then reads and deletes.
+   */
+  results(id: string, signal?: AbortSignal): Promise<Omit<CollectedBatch, "deleted">>;
   /** DELETE of a batch; one the provider no longer knows counts as deleted. */
   remove(id: string, signal?: AbortSignal): Promise<void>;
 }
@@ -101,6 +116,16 @@ const Created = z.object({ id: z.string().regex(BATCH_ID), expires_at: z.string(
 const Batch = z.object({
   id: z.string().regex(BATCH_ID),
   processing_status: z.enum(["in_progress", "canceling", "ended"]),
+  created_at: z.string(),
+  request_counts: z
+    .object({
+      processing: z.number().int().min(0),
+      succeeded: z.number().int().min(0),
+      errored: z.number().int().min(0),
+      canceled: z.number().int().min(0),
+      expired: z.number().int().min(0),
+    })
+    .strip(),
   expires_at: z.string(),
   ended_at: z.string().nullable(),
 });
@@ -223,8 +248,9 @@ function resultOf(line: RawLine, price: TokenPrice): { custom_id: string | null;
       let answer: ReturnType<typeof readAnswer>;
       try {
         answer = readAnswer(result.message, price, "batch");
-      } catch {
-        // A pathological answer (nesting deep enough to overflow the stack) must not stop the read of the others.
+      } catch (error) {
+        // A pathological answer (nesting deep enough to overflow the stack) must not stop the read of the others; any other error is a bug.
+        if (!(error instanceof RangeError)) throw error;
         return unreadable(custom_id, paid(result.message));
       }
       if (answer !== undefined) return { custom_id, result: { type: "succeeded", ...answer } };
@@ -274,13 +300,19 @@ export function anthropicBatchClient(deps: AnthropicBatchDeps): ExtractionBatchC
     }
     const results = new Map<string, BatchResult>();
     let unattributed = 0;
+    let unattributedUsage: Usage | null = null;
     for await (const line of lines(res.body)) {
       const entry = resultOf(line, deps.price);
       if (entry === undefined) continue;
-      if (entry.custom_id === null || results.has(entry.custom_id)) unattributed += 1;
-      else results.set(entry.custom_id, entry.result);
+      if (entry.custom_id !== null && !results.has(entry.custom_id)) {
+        results.set(entry.custom_id, entry.result);
+        continue;
+      }
+      unattributed += 1;
+      const usage = "usage" in entry.result ? entry.result.usage : undefined;
+      if (usage !== undefined) unattributedUsage = unattributedUsage === null ? usage : addUsage(unattributedUsage, usage);
     }
-    return { results, unattributed };
+    return { results, unattributed, unattributed_usage: unattributedUsage };
   }
 
   return {
@@ -331,6 +363,8 @@ export function anthropicBatchClient(deps: AnthropicBatchDeps): ExtractionBatchC
         return { ...collected, deleted: false };
       }
     },
+
+    results: read,
 
     remove,
   };

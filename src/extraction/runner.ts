@@ -15,6 +15,7 @@ import type { Logger } from "../log.js";
 import { checkWindow, dedupeAcrossWindows, remedyOf } from "./check.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
 import type { DeliverAnswer } from "./service.js";
+import { addUsage } from "./usage.js";
 
 /**
  * The runner and the probe. One runner class serves both ways: internal with the service as job source
@@ -26,23 +27,6 @@ import type { DeliverAnswer } from "./service.js";
 export interface JobSource {
   claim(request: { runner: string; scopes: string[]; limit: number }): Promise<ClaimedJob[]>;
   deliver(job: string, request: { lease: string; windows: { index: number; output: unknown }[]; usage: Usage }): Promise<DeliverAnswer>;
-}
-
-/** Absent on both sides stays absent: a model that reports no cache split delivers none. */
-function addSplit(a: number | undefined, b: number | undefined): number | undefined {
-  return a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
-}
-
-function addUsage(a: Usage, b: Usage): Usage {
-  const read = addSplit(a.cache_read_input_tokens, b.cache_read_input_tokens);
-  const creation = addSplit(a.cache_creation_input_tokens, b.cache_creation_input_tokens);
-  return {
-    input_tokens: a.input_tokens + b.input_tokens,
-    output_tokens: a.output_tokens + b.output_tokens,
-    ...(read === undefined ? {} : { cache_read_input_tokens: read }),
-    ...(creation === undefined ? {} : { cache_creation_input_tokens: creation }),
-    cost_usd: a.cost_usd === null && b.cost_usd === null ? null : (a.cost_usd ?? 0) + (b.cost_usd ?? 0),
-  };
 }
 
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: null };

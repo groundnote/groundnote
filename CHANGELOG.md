@@ -6,7 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Backfill and re-extraction over the Message Batches API at half the price (D415), switched per scope with
+  `memory.scopes.<scope>.extraction_batch` (default off; needs `memory.extraction.api_key_env` and `provider: anthropic`,
+  whichever runner takes the fresh versions: the batch runner runs in the service also beside the subscription runner,
+  and the start refuses a missing key with `extraction-secret-missing`). Batches
+  are not eligible for zero data retention: the provider keeps them up to 29 days, so the service deletes each batch
+  right after collecting it. A fresh version always takes the single claim. A batch reserves half of its jobs'
+  reservations at the cap; a correction runs in the next batch round; two failures in a batch move a job to the single
+  claim; a profile change cancels and deletes a running batch and ends its jobs `failed(profile-replaced)`. **Deploy:** the CLI and the service must run the same version: `extraction status` (`ExtractionStatus`, strict)
+  gains required fields, which an older CLI refuses and a newer CLI misses from an older service. A start without the
+  batch key while a scope file holds an open batch fails with `extraction-batch-key-missing`. `doctor`
+  gains the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`.
+
 ### Changed
+
+- `doctor` no longer fails `extraction-overdue` right after a profile change: the re-extraction of the stored versions
+  warns with its open and done counts and fails only once no job of the current profile has ended for two days.
 
 - `extraction_job` gains a lane (`live` | `batch`) and the state `batched`, and the scope gains the table
   `extraction_batch`, as the state of the coming Message Batches lane for backfill and re-extraction (D415). Nothing

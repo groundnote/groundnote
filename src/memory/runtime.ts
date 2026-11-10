@@ -42,8 +42,11 @@ import { KnowledgeService } from "../knowledge/service.js";
 import { liveFor } from "../knowledge/live.js";
 import type { Logger } from "../log.js";
 import { QualityGate } from "../quality/gate.js";
+import { StartupError } from "../config/errors.js";
+import { BatchRunner, hasOpenBatches } from "../extraction/batch.js";
+import { errorClass } from "../extraction/jobs.js";
 import { ModelRunner } from "../extraction/runner.js";
-import { internalModel } from "./models.js";
+import { batchClient as batchClientOf, internalModel } from "./models.js";
 import { duplicateCandidates } from "../search/duplicates.js";
 import type { RerankStage } from "../search/rerank/stage-c.js";
 import { searchOutputOf, type SearchOutput } from "../search/search.js";
@@ -339,6 +342,38 @@ export function proposalLinks(config: Config, log: Logger): FileProposalLink {
   };
 }
 
+/**
+ * A batch still open at the provider needs the batch runner, whatever the switches say: without it the batch would stay
+ * with the provider up to 29 days and its jobs `batched` (D415). So a start without the batch key while a scope file
+ * holds such a row fails with the reason, instead of running on without the runner.
+ */
+/** SQLite codes of a file that will not read later either; its first open refuses the scope as before. */
+const PERMANENTLY_UNREADABLE: ReadonlySet<string> = new Set(["SQLITE_NOTADB", "SQLITE_CORRUPT"]);
+
+function refuseOpenBatches(config: Config, scopes: MemoryDeps["scopes"], log: Logger): void {
+  // `peek`, not `open`: the start must not open and cache every scope file ahead of its first request. A file that cannot
+  // be read stops only its scope, which its first open refuses as before; the log names the scope and the code.
+  const held = config.scopes
+    .map((s) => s.name)
+    .filter((scope) => {
+      try {
+        return scopes.peek(scope, hasOpenBatches) === true;
+      } catch (error) {
+        const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : errorClass(error);
+        log.error("extraction-batch-peek-failed", { scope, code });
+        // Only a file broken for good may pass: a busy or locked one reads again later and may hold an open batch.
+        if (PERMANENTLY_UNREADABLE.has(code)) return false;
+        throw new StartupError("extraction-batch-scope-unreadable", `scope ${scope} could not be read for open Message Batches (${code}); start again once the file is free`);
+      }
+    });
+  if (held.length === 0) return;
+  const e = config.memory.extraction;
+  throw new StartupError(
+    "extraction-batch-key-missing",
+    `scope(s) ${held.join(", ")} hold open Message Batches: memory.extraction needs provider anthropic, a model and the key ${e.api_key_env ?? "api_key_env"} names to collect or cancel them`,
+  );
+}
+
 export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const { config, scopes, now, log } = deps;
   const open = (scope: string): Db => scopes.open(scope);
@@ -405,11 +440,20 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const model = internalModel({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
   // D355: only `runner: internal` with key and price runs in the service; the subscription runner stays outside.
   const internal = model === null ? null : new ModelRunner({ jobs: extraction, model, scopes: config.scopes.map((s) => s.name), name: "internal", log });
+  // D415: the batch runner runs in the service for backfill and re-extraction, also beside the subscription runner.
+  const batchClient = batchClientOf({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
+  if (batchClient === null) refuseOpenBatches(config, scopes, log);
+  const batch = batchClient === null ? null : new BatchRunner({ service: extraction, client: batchClient, scopes, settings: extractionSettings, log, now });
   const tick = async (): Promise<void> => {
     for (const scope of config.scopes.map((s) => s.name)) await kick(scope);
     if (internal !== null) {
       await internal.tick(INTERNAL_JOBS_PER_TICK).catch((error: unknown) => {
         log.error("memory-runner-failed", { owner: "extraction-internal", name: error instanceof Error ? error.name : typeof error });
+      });
+    }
+    if (batch !== null) {
+      await batch.tick().catch((error: unknown) => {
+        log.error("memory-runner-failed", { owner: "extraction-batch", name: error instanceof Error ? error.name : typeof error });
       });
     }
     for (const runner of runners) {

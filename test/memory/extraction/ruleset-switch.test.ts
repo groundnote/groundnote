@@ -258,12 +258,13 @@ describe("rehashProfiles on open", () => {
     const w = setup();
     SOURCES.forEach((source, i) => job(w, i + 1, { source, hash: old("r12"), state: "done", outcome: { state: "done", entries: 1 } }));
     const later = new Date("2026-03-15T12:00:00.000Z");
-    expect(health(w.db, hashOf(R12), "Europe/Berlin", later).overdue).toBe(4);
+    // Without the rehash every version would be due again: a re-extraction, progress for doctor until it stands still.
+    expect(health(w.db, hashOf(R12), "Europe/Berlin", later)).toMatchObject({ overdue: 0, reextraction: { open: 4, done: 0 } });
     expect(backfill(w.db, "acme", R12, w.now.at)).toBe(4);
     const v = setup();
     SOURCES.forEach((source, i) => job(v, i + 1, { source, hash: old("r12"), state: "done", outcome: { state: "done", entries: 1 } }));
     const db = reopen(v, R12).open("acme");
-    expect(health(db, hashOf(R12), "Europe/Berlin", later).overdue).toBe(0);
+    expect(health(db, hashOf(R12), "Europe/Berlin", later)).toMatchObject({ overdue: 0, reextraction: { open: 0, done: 0 } });
     expect(db.prepare("SELECT count(*) FROM extraction_rehash").pluck().get()).toBe(0);
     expect(rehashLogs(v)).toEqual([expect.objectContaining({ scope: "acme", jobs: 4, rulesets: "r12" })]);
   });

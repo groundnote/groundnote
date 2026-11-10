@@ -10,6 +10,17 @@ export const ExtractionStatus = z
     profile_hash: z.string().nullable(),
     states: z.partialRecord(z.enum(JOB_STATES), z.number().int().min(0)),
     overdue: z.number().int().min(0),
+    /** Versions an older profile extracted, without and with a result of the current one: a re-extraction in progress warns, only a stalled one is overdue. */
+    reextraction: z.object({ open: z.number().int().min(0), done: z.number().int().min(0) }).strict(),
+    /** The Message Batches of the scope (D415): open ones and the oldest of them, read but not yet deleted, lost at the provider. */
+    batches: z
+      .object({
+        open: z.number().int().min(0),
+        oldest_submitted_at: z.string().nullable(),
+        undeleted: z.number().int().min(0),
+        lost: z.number().int().min(0),
+      })
+      .strict(),
     over_volume: z.number().int().min(0),
     /** Failed jobs of the current profile by error code. */
     failed: z.record(z.string().max(200), z.number().int().min(0)),

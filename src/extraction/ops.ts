@@ -1,6 +1,7 @@
 import { EXTRACTION_SOURCE_KINDS, extractionBudgetUsd, reservationsUsd } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import type { Logger } from "../log.js";
+import { batchHealth } from "./batch.js";
 import { backfill, health, kindHealth, rehashProfiles } from "./jobs.js";
 import type { BackfillAnswer, ExtractionStatus } from "./ops-schemas.js";
 import { currentProfileHash, type ExtractionSettings } from "./profile.js";
@@ -18,6 +19,8 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
     profile_hash: hash,
     states: h.states,
     overdue: h.overdue,
+    reextraction: h.reextraction,
+    batches: batchHealth(db, now),
     over_volume: h.over_volume,
     failed: h.failed,
     spent_usd_month: h.spent_usd_month,
