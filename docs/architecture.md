@@ -2117,22 +2117,37 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   store, PR 2c-1). `sealed chain draft --rebase <base>` drafts a rebase from the stored hashes
   (`sealed-rebase-base-invalid` for a voided base or one without a later epoch); `show` names `voided_by` and the
   confirming holders, `export` adds every epoch's confirmations as signed (`statement`, `signature`).
-- **Pinning on the operator's machine** (PR 2c-1, D424). `groundnote sealed chain pin --scope <s> --remote <host>`
-  (or `--file <export>`) runs locally without the ops socket: it fetches `sealed chain export <s> --stdout` with
+- **Pinning on the operator's machine** (PR 2c-1, D424). `groundnote sealed chain pin --scope <s> --instance <name>
+  --remote <host>` (or `--file <export>`) runs locally without the ops socket: it fetches `sealed chain export <s> --stdout` with
   `/usr/bin/ssh -o BatchMode=yes -- <host> …` (spawned without a shell; a target is `[user@]host` without a leading `-`),
   checks with the `ssh-keygen` of `trustedSshKeygen` (`src/sealed/keygen-path.ts`: realpath; the file and every parent
   owned by root or the own user, writable by neither group nor others, the sticky bit no exception;
   `sealed-ssh-keygen-untrusted`), and walks every epoch after the own pin, a standard epoch before the next strict one
   while it names the pinned strict epoch: a fork against any pinned epoch is an alarm before anything is pinned, then
   `verifyNextEpoch` against the pin store, every exported confirmation through `verifyPinConfirm`, and `pinDecision`
-  with holder null. Strict epoch 1 (a bootstrap) is pinned after the CLI showed every signer with role and
-  `SshFingerprint` and every recipient with holder, kind and fingerprint, and the person typed the first 16 characters
-  after `SHA256:` of each recovery signer's fingerprint and the first 20 hex characters of each recovery recipient's
-  fingerprint from paper; a wrong value pins nothing. A recovery signer's epoch is pinned at once; an online signer's
+  with holder null. The host is assumed to be under an active root that writes the export, so the CLI trusts only its
+  pin and values from the operator's side. The instance is the operator's `--instance`, never the export's: an export
+  naming another instance is the alarm `sealed-instance-mismatch`, and the first pin run over `--remote` binds that
+  target to the instance in `remotes.json` of the pin root (0600, written like a pin), so a known remote that is run
+  with another instance is the alarm `sealed-remote-instance-mismatch`; either pins nothing. A bootstrap (strict epoch
+  1 or a strict rebase on base 0) is pinned after the CLI showed every signer with role and `SshFingerprint` and every
+  recipient with holder, kind and fingerprint, and every one of them matched a value from outside the host. Root knows
+  the public recovery key and could put it into a bootstrap with its own online signer and holders, so the comparison
+  covers all of them and compares sets: a value of the export nobody expected and an expected value the export lacks
+  are both the alarm `sealed-first-use-mismatch`. The values come from an expectation file `--expect <file>`
+  (`groundnote-sealed-expect/1`: `instance`, `scope`, `signers` as `{role, fingerprint}` with the full
+  `SshFingerprint`, `recipients` as `{kind, fingerprint}` with the full hex fingerprint; a regular file of the own user,
+  closed to group and others) or are typed with echo per role and kind, one per line, an empty line ending each group:
+  the first 16 characters after `SHA256:` of a signer's fingerprint, the first 20 hex characters of a recipient's. The
+  person takes an online signer's fingerprint from the own key (`ssh-keygen -lf` of the public key Secretive shows),
+  an interactive or always-on recipient's from that device (the SHA-256 hex of the recipient `age-plugin-se` prints
+  there, e.g. `printf %s <recipient> | shasum -a 256`), and the recovery signer's and recipient's from paper; never
+  from the CLI's own listing. A recovery signer's epoch is pinned at once; an online signer's
   epoch only with a holder's `SealedPinConfirm` from the export and a typed `ja` after old and new signers
   (`signerView`) and recipients were shown; without a confirmation it waits. The pin store (`src/sealed/pin-store.ts`)
   keeps per instance, scope and tier one file of JSON lines `{tier, epoch, sha256, set}` under
-  `$XDG_CONFIG_HOME/groundnote/sealed-pins/<instance>/<scope>/` (default `~/.config/…`, `--pin-dir`), directories 0700,
+  `$XDG_CONFIG_HOME/groundnote/sealed-pins/<instance>/<scope>/` (default `~/.config/…`, `--pin-dir`), `<instance>`
+  always the operator's `--instance`, directories 0700,
   files 0600, all of the own user, written by rename under a lock file; it pins only a `VerifiedEpoch` and refuses a fork
   (`sealed-chain-fork`) and an epoch that does not build on its pin. `sealed chain verify` does the same without
   prompts or writes. The CLI and a holder encrypt only to the recipients of the pinned epoch (`encryptionRecipients`),

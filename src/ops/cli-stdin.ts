@@ -1,6 +1,7 @@
+import { createInterface } from "node:readline";
 import { CommandError, type Stdin } from "./cli-io.js";
 
-/** The process's stdin: piped text up to EOF, or one terminal line with echo off (secrets never in argv). */
+/** The process's stdin: piped text up to EOF, one terminal line with echo off (secrets never in argv), or one with echo. */
 export function processStdin(writePrompt: (text: string) => void): Stdin {
   const stdin = process.stdin;
   return {
@@ -39,6 +40,21 @@ export function processStdin(writePrompt: (text: string) => void): Stdin {
         stdin.setRawMode(true);
         stdin.resume();
         stdin.on("data", onData);
+      });
+    },
+    readLine(prompt) {
+      writePrompt(prompt);
+      const lines = createInterface({ input: stdin, terminal: false });
+      return new Promise((done, reject) => {
+        let answered = false;
+        lines.once("line", (line) => {
+          answered = true;
+          lines.close();
+          done(line);
+        });
+        lines.once("close", () => {
+          if (!answered) reject(new CommandError("aborted", "input aborted"));
+        });
       });
     },
   };

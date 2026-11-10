@@ -7,19 +7,22 @@ import { ScopeName } from "../config/scope-name.js";
 import type { PinnedChains, SealedContext, VerifiedEpoch, VerifiedPinConfirm } from "../sealed/chain.js";
 import { chainFork, effectiveChain, epochSha256, parseSignedStatement, pinDecision, signerView, verifyNextEpoch, verifyPinConfirm } from "../sealed/chain.js";
 import { trustedSshKeygen } from "../sealed/keygen-path.js";
-import { openPinStore, PinStoreError, type PinStore } from "../sealed/pin-store.js";
+import { openPinStore, PinStoreError, rememberedInstance, rememberRemote, type PinStore } from "../sealed/pin-store.js";
 import { IMAGE_SSH_KEYGEN, sshFingerprint } from "../sealed/ssh-signature.js";
 import type { RecipientSet, StrictRecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { cliConfigPath } from "./cli-credentials.js";
 import { CommandError, CommandUsageError, EXIT, type CommandIo } from "./cli-io.js";
+import { compareFirstUse, printMismatch, readExpectation, typeExpectation, type Expectation } from "./cli-sealed-first-use.js";
 
 /**
  * `groundnote sealed chain pin|verify` (architecture.md §16.5, cli.md, D424): local, without the ops socket. Fetches the
  * export of a scope's chains over `ssh` or reads it from a file, checks every epoch after the own pin with
- * `verifyNextEpoch` against the local pin store, and pins what `pinDecision` allows: strict epoch 1 after the person typed
- * the start of the recovery fingerprints from paper, an online signer's epoch with a holder's `SealedPinConfirm` and a
- * typed `ja`, a recovery signer's epoch at once. A fork against the pin store is an alarm and pins nothing.
+ * `verifyNextEpoch` against the local pin store, and pins what `pinDecision` allows: a bootstrap after every signer and
+ * every recipient matched values from outside the host (`--expect` or typed), an online signer's epoch with a holder's
+ * `SealedPinConfirm` and a typed `ja`, a recovery signer's epoch at once. The instance is the operator's `--instance`,
+ * never the export's, and a remote stays bound to the instance it was first pinned for. A fork against the pin store, a
+ * foreign instance and a first-use mismatch are an alarm and pin nothing.
  */
 
 /** The file `export` writes and `pin` and `verify` read: every epoch and confirmation as signed, nothing the host derived. */
@@ -31,8 +34,6 @@ export const SYSTEM_SSH = "/usr/bin/ssh";
 const SSH_TARGET = /^(?:[A-Za-z0-9._][A-Za-z0-9._-]{0,63}@)?[A-Za-z0-9_][A-Za-z0-9._-]{0,252}$/;
 const REMOTE_TIMEOUT_MS = 60_000;
 const MAX_EXPORT_BYTES = 16 * 1024 * 1024;
-const PAPER_FINGERPRINT_CHARS = 16;
-const PAPER_RECIPIENT_CHARS = 20;
 
 const SignedPair = z.object({ statement: z.string(), signature: z.string() }).strict();
 const ExportedEpoch = z.object({ tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1), statement: z.string(), signature: z.string(), confirmations: z.array(SignedPair) }).strict();
@@ -59,6 +60,7 @@ interface Walk {
   mode: Mode;
   io: CommandIo;
   ctx: SealedContext;
+  expectation: Expectation | undefined;
   store: PinStore;
   pinned: PinnedChains;
   strictHistory: StrictRecipientSet[];
@@ -168,21 +170,16 @@ function showEpoch(walk: Walk, epoch: VerifiedEpoch): void {
 
 async function ask(io: CommandIo, prompt: string): Promise<string> {
   if (!io.stdin.isTTY) throw new CommandError("sealed-pin-needs-terminal", "pinning this epoch needs a person at a terminal");
-  return (await io.stdin.readSecret(prompt)).trim();
+  return (await io.stdin.readLine(prompt)).trim();
 }
 
-/** First use: the start of every recovery signer's and recovery recipient's fingerprint, typed from the paper. */
-async function paperMatches(io: CommandIo, set: RecipientSet): Promise<boolean> {
-  const signers = set.tier === "strict" ? set.signers.filter((s) => s.role === "recovery") : [];
-  for (const signer of signers) {
-    const typed = await ask(io, `first ${String(PAPER_FINGERPRINT_CHARS)} characters after SHA256: of the recovery signer's fingerprint, from paper: `);
-    if (typed !== sshFingerprint(signer.key).slice("SHA256:".length, "SHA256:".length + PAPER_FINGERPRINT_CHARS)) return false;
-  }
-  for (const recipient of set.recipients.filter((r) => r.kind === "recovery")) {
-    const typed = await ask(io, `first ${String(PAPER_RECIPIENT_CHARS)} hex characters of the recovery recipient's fingerprint, from paper: `);
-    if (typed.toLowerCase() !== recipient.fingerprint.slice(0, PAPER_RECIPIENT_CHARS)) return false;
-  }
-  return true;
+/** First use: every signer and recipient against the expectation file or typed values; any difference is an alarm. */
+async function firstUseMatches(walk: Walk, epoch: VerifiedEpoch): Promise<void> {
+  const expectation = walk.expectation ?? (await typeExpectation((prompt) => ask(walk.io, prompt)));
+  const result = compareFirstUse(epoch.set, expectation);
+  if (result.unexpected.length === 0 && result.missing.length === 0) return;
+  printMismatch(walk.io, result);
+  throw new Alarm("sealed-first-use-mismatch", { tier: epoch.set.tier, epoch: epoch.set.epoch });
 }
 
 async function firstConfirm(walk: Walk, epoch: VerifiedEpoch, raw: ExportedEpoch): Promise<VerifiedPinConfirm | undefined> {
@@ -224,8 +221,8 @@ async function step(walk: Walk, candidate: Candidate): Promise<boolean> {
     return false;
   }
   if (decision.action === "ask-person") {
-    if (walk.mode === "verify") return record(walk, epoch, "needs the paper comparison");
-    if (!(await paperMatches(walk.io, epoch.set))) return decline(walk, at, "sealed-pin-paper-mismatch");
+    if (walk.mode === "verify" && walk.expectation === undefined) return record(walk, epoch, "needs the first-use comparison");
+    await firstUseMatches(walk, epoch);
     take(walk, epoch, "first-use-confirmed");
     return true;
   }
@@ -278,13 +275,32 @@ function printReport(io: CommandIo, json: boolean | undefined, mode: Mode, repor
   if (report.pinned.length === 0 && report.skipped.length === 0 && report.alarm === null && report.declined === null) io.stderr("nothing new to pin\n");
 }
 
-function openStore(root: string, instance: string, scope: string, mode: Mode): PinStore {
+function storeCall<T>(run: () => T): T {
   try {
-    return openPinStore({ root, instance, scope, create: mode === "pin" });
+    return run();
   } catch (error) {
     if (error instanceof PinStoreError) throw new CommandError(error.code, error.message);
     throw error;
   }
+}
+
+/** The instance is the operator's: the export must name it, and a known remote must have been pinned for it. */
+function checkInstance(io: CommandIo, root: string, remote: string | undefined, instance: string, exported: string): void {
+  if (exported !== instance) {
+    io.stderr(`  the export names instance ${exported}, --instance is ${instance}\n`);
+    throw new Alarm("sealed-instance-mismatch");
+  }
+  const known = remote === undefined ? undefined : storeCall(() => rememberedInstance(root, remote));
+  if (known !== undefined && known !== instance) {
+    io.stderr(`  ${String(remote)} was first pinned for instance ${known}\n`);
+    throw new Alarm("sealed-remote-instance-mismatch");
+  }
+}
+
+/** The first pin run over a remote binds it to the operator's instance; the check before the walk saw it unbound or equal. */
+function bindRemote(root: string, remote: string, instance: string): void {
+  const bound = storeCall(() => rememberRemote(root, remote, instance));
+  if (!bound.ok) throw new Alarm(bound.code);
 }
 
 async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): Promise<number> {
@@ -292,26 +308,31 @@ async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): P
     args,
     strict: true,
     allowPositionals: true,
-    options: { ...JSON_FLAG, scope: { type: "string" }, remote: { type: "string" }, file: { type: "string" }, "ssh-keygen": { type: "string" }, "pin-dir": { type: "string" } },
+    options: { ...JSON_FLAG, scope: { type: "string" }, instance: { type: "string" }, remote: { type: "string" }, file: { type: "string" }, expect: { type: "string" }, "ssh-keygen": { type: "string" }, "pin-dir": { type: "string" } },
   });
   if (positionals.length > 0) throw new CommandUsageError(`sealed chain ${mode} takes no positional arguments`);
   const scope = ScopeName.safeParse(values.scope);
   if (!scope.success) throw new CommandUsageError("--scope <s> with a valid scope name is required");
+  const instance = ScopeName.safeParse(values.instance);
+  if (!instance.success) throw new CommandUsageError("--instance <name> with the instance's name is required");
   if ((values.remote === undefined) === (values.file === undefined)) throw new CommandUsageError("exactly one of --remote <[user@]host> and --file <export> is required");
   const keygen = trustedSshKeygen(values["ssh-keygen"] ?? IMAGE_SSH_KEYGEN);
   if (!keygen.ok) throw new CommandError(keygen.code, keygen.detail);
+  const expectation = values.expect === undefined ? undefined : readExpectation(resolve(io.cwd, values.expect), instance.data, scope.data);
   const exported = await loadExport(values, scope.data, io, ssh);
   const root = values["pin-dir"] === undefined ? join(dirname(cliConfigPath(io)), "sealed-pins") : resolve(io.cwd, values["pin-dir"]);
-  const store = openStore(root, exported.instance, scope.data, mode);
-  const pinned = store.pinned();
-  const strictHistory = store.history("strict").flatMap((pin) => (pin.set.tier === "strict" ? [pin.set] : []));
   const report: Report = { pinned: [], skipped: [], alarm: null, declined: null };
-  const walk: Walk = { mode, io, ctx: { keygen: keygen.path, instance: exported.instance, scope: scope.data }, store, pinned, strictHistory, report };
   try {
+    checkInstance(io, root, values.remote, instance.data, exported.instance);
+    const store = storeCall(() => openPinStore({ root, instance: instance.data, scope: scope.data, create: mode === "pin" }));
+    const strictHistory = store.history("strict").flatMap((pin) => (pin.set.tier === "strict" ? [pin.set] : []));
+    const ctx = { keygen: keygen.path, instance: instance.data, scope: scope.data };
+    const walk: Walk = { mode, io, ctx, expectation, store, pinned: store.pinned(), strictHistory, report };
     const all = candidatesOf(exported.epochs);
     const strict = chainAfterPin(store, "strict", all, report);
     const standard = chainAfterPin(store, "standard", all, report);
     await walkChains(walk, strict, standard);
+    if (mode === "pin" && values.remote !== undefined) bindRemote(root, values.remote, instance.data);
   } catch (error) {
     if (!(error instanceof Alarm)) throw error;
     report.alarm = { code: error.code, ...error.at };

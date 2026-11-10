@@ -41,7 +41,7 @@ function cli(f: OpsFixture): Cli {
     runner: () => ({ status: 127, stderr: "" }),
     cwd: tempDir("groundnote-sealed-cli-"),
     home: "/nonexistent",
-    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve("") },
+    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
   };
   return { io, out, err, ops: () => call };
 }

@@ -10,7 +10,9 @@ All notable changes to this project are documented here. The format follows
 
 - `groundnote sealed chain pin` and `verify` (architecture.md §16.5, D424): the operator pins a scope's recipient chains
   on their own machine, from `--remote <host>` over ssh or from `--file`, into a pin store under
-  `~/.config/groundnote/sealed-pins` (0700/0600). Strict epoch 1 needs the recovery fingerprints typed from paper, an
+  `~/.config/groundnote/sealed-pins` (0700/0600). The instance is the operator's `--instance`, and a remote stays bound
+  to the instance of its first pin. Strict epoch 1 needs every signer and recipient from `--expect <file>` or typed,
+  from the own key, `age-plugin-se` on the device and paper, an
   online signer's epoch a holder's confirmation and a typed `ja`; a fork is an alarm and keeps the pin. A configurable
   `ssh-keygen` must be owned by root or the own user in directories nobody else can write. `sealed chain export --stdout`.
 

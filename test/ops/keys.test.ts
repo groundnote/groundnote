@@ -200,7 +200,7 @@ describe("groundnote key … (docs/redaction.md section 9)", () => {
       runner: () => ({ status: 127, stderr: "" }),
       cwd: tempDir("groundnote-keys-cli-"),
       home: "/nonexistent",
-      stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve("") },
+      stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
     };
     return { io, out, err, ops: () => call };
   }

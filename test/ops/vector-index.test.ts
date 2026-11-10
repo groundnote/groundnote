@@ -73,7 +73,7 @@ describe("groundnote vector-index", () => {
         runner: () => ({ status: 127, stderr: "not used" }),
         cwd: tempDir("groundnote-cwd-"),
         home: tempDir("groundnote-home-"),
-        stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve("") },
+        stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
       },
     };
   }

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { ScopeName } from "../config/scope-name.js";
 import type { Failure, PinnedChains, PinnedEpoch, VerifiedEpoch } from "./chain.js";
 import { baseOf, canonicalJson, chainFork, epochSha256 } from "./chain.js";
 import { RecipientSet, Sha256 } from "./statements.js";
@@ -11,6 +12,7 @@ import { RecipientSet, Sha256 } from "./statements.js";
  * lines `{tier, epoch, sha256, set}`, every pinned epoch in order, the last one the pin. Directories 0700, files 0600,
  * all owned by the own user; a pin is written as a new file and renamed over the old one, under a lock file, so a crash
  * or a second run never leaves half a line or loses one. Only a `VerifiedEpoch` is pinned, and never one that forks.
+ * `remotes.json` in the root binds every `--remote` target to the instance it was first pinned for.
  */
 
 export type Tier = RecipientSet["tier"];
@@ -43,7 +45,7 @@ function ownUid(): number {
 }
 
 /** A directory or file of the store: no symlink, the own user's, nothing for group or others. */
-function checkPrivate(path: string, kind: "dir" | "file"): void {
+export function checkPrivate(path: string, kind: "dir" | "file"): void {
   const stat = lstatSync(path);
   const right = kind === "dir" ? stat.isDirectory() : stat.isFile();
   if (!right) throw new PinStoreError("sealed-pin-store-permissions", `${path} is no ${kind === "dir" ? "directory" : "regular file"}`);
@@ -108,8 +110,8 @@ function writeAtomically(dir: string, name: string, content: string): void {
   }
 }
 
-function withLock<T>(dir: string, tier: Tier, run: () => T): T {
-  const lock = join(dir, `${tier}.lock`);
+function withLock<T>(dir: string, name: string, run: () => T): T {
+  const lock = join(dir, `${name}.lock`);
   let fd: number;
   try {
     fd = openSync(lock, "wx", 0o600);
@@ -164,4 +166,48 @@ export function openPinStore(input: { root: string; instance: string; scope: str
       });
     },
   };
+}
+
+const REMOTES = "remotes.json";
+/** A list, not an object keyed by remote: a target like `__proto__` is a valid host name. */
+const RemoteFile = z.object({ v: z.literal(1), remotes: z.array(z.object({ remote: z.string().min(1), instance: ScopeName }).strict()) }).strict();
+type RemoteFile = z.infer<typeof RemoteFile>;
+
+function readRemotes(root: string): RemoteFile["remotes"] {
+  const path = join(root, REMOTES);
+  if (!exists(path)) return [];
+  checkPrivate(path, "file");
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    throw new PinStoreError("sealed-pin-store-corrupt", `${path} is not JSON`);
+  }
+  const parsed = RemoteFile.safeParse(value);
+  if (!parsed.success) throw new PinStoreError("sealed-pin-store-corrupt", `${path} is no remote list`);
+  return parsed.data.remotes;
+}
+
+/**
+ * The instance `remote` was first pinned for (architecture.md §16.5, D424), from `remotes.json` in the pin root (0600);
+ * undefined while the remote is unknown or the root does not exist yet.
+ */
+export function rememberedInstance(root: string, remote: string): string | undefined {
+  if (!exists(root)) return undefined;
+  checkPrivate(root, "dir");
+  return readRemotes(root).find((entry) => entry.remote === remote)?.instance;
+}
+
+/** Binds an unknown `remote` to `instance` for good; a remote bound to another instance is refused, nothing is written. */
+export function rememberRemote(root: string, remote: string, instance: string): { ok: true } | { ok: false; code: "sealed-remote-instance-mismatch"; instance: string } {
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  checkPrivate(root, "dir");
+  return withLock(root, "remotes", () => {
+    const remotes = readRemotes(root);
+    const known = remotes.find((entry) => entry.remote === remote);
+    if (known !== undefined) return known.instance === instance ? { ok: true } : { ok: false, code: "sealed-remote-instance-mismatch", instance: known.instance };
+    const file: RemoteFile = { v: 1, remotes: [...remotes, { remote, instance }] };
+    writeAtomically(root, REMOTES, `${JSON.stringify(file)}\n`);
+    return { ok: true };
+  });
 }
