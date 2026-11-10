@@ -1747,7 +1747,7 @@ const Sealed = z.object({
   purposes: z.record(PurposeCode, z.object({                             // PR 4; a configurable map: O7
     basis: z.enum(["art-6-1-b", "art-6-1-c", "art-6-1-f", "art-2-2-c"]),
     scopes: z.array(ScopeName).optional() }).strict()),                  // set: usable only where op.scope is listed
-  release: z.object({ auto_wait_s, interactive_ttl_s, operation_max_days, // proposal 20 s, 900 s (PR 6), 30 days
+  release: z.object({ auto_wait_s, interactive_ttl_s, operation_max_days, // proposal 20 s, 900 s (PR 6); 7 days (D427, proposal 30)
     delivery_ttl_s: z.number().int().max(120).default(30) }).strict(),   // PR 4
   scrub_pending_max_days: z.number().int().default(14),                  // PR 11
   recovery_attested_at: Day.optional(),                                  // PR 7
@@ -1756,10 +1756,11 @@ const Sealed = z.object({
 ```
 
 **Which kinds** (operator decision 2026-11-11, D427): a sealed kind is a non-public identifier or document
-of a person, such as the tax ID, the pension insurance number, the ID card number and scan, the driving
-licence and the date of birth. A public identifier, such as a VAT ID or a commercial register number, is
-never a sealed kind: it stays a normal profile field (`entity_field`, PR 13). `SealedKind` admits any name;
-**binding for PR 6**: the configuration check (schema or doctor, chosen in PR 6) refuses a key of
+of a subject (person or organisation), a company's non-public tax number included; the operator's list: tax
+ID, social insurance number, ID card, driving licence, … A public identifier, such as a VAT ID or a
+commercial register number, is never a sealed kind: it stays a normal profile field (`entity_field`, PR 13).
+`SealedKind` admits any name; **binding for PR 6** (fixed by the maintainers 2026-11-11, technical): the
+configuration check (schema or doctor, chosen in PR 6) refuses a key of
 `sealed.kinds` that names a known public identifier, from a list PR 6 fixes.
 
 Doctor `sealed-recipients` (PR 2e, D426) fails per scope when `tier` or a `min_tier` differs from the signed
@@ -1951,7 +1952,7 @@ restore, onto `sealed_revocation`, a content-free event to the DMS side).
 
 | Holder kind | Key (spike results: `spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`; not on `main`, not a fixed choice) | Recipient |
 |---|---|---|
-| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked Mini (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Reboot probe open. Operator decision 2026-11-11 (D427): the Mini keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed); the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises an alarm to the operator by Signal. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
+| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked Mini (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Reboot probe open. Operator decision 2026-11-11 (D427): the Mini keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed), and a reboot raises an alarm to the operator by Signal; technically (fixed by the maintainers 2026-11-11) the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises the alarm. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
 | `interactive` | operator decision 2026-11-10: the stock `age-plugin-se` with a `current-biometry` key under a dedicated holder user, no own app (PR 6). Measured (S2b 12:26 UTC, S5 12:37 UTC): the prompt is the plugin's generic text; one prompt per file, no reuse window (0.04–0.08 s without Touch ID, ≥ 0.58 s with); two immediate failures without prompt, fail-closed, cause open. S2b from another macOS user open; if it fails, plan B is the companion of proposal §4.2 | `age1tag1…` |
 | `recovery` | X25519 identity generated offline, printed | `age1…` |
 
@@ -2350,12 +2351,14 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   daily, meets this rule: Q15 decided (D420), the rule counts only the strict chain's `online` signers; a
   revocation the recovery signer signed is enforced once received, without a 24-hour limit on its head. Revocations relayed by the
   host are enforced, but they and any head relayed by the host never renew that freshness (Q8, PR 4).
-  **Planning assumption, open until the operator answers** (D427, 16.12): the head and the 24-hour
+  **Planning assumption, open until the operator answers** (the maintainers' proposal of 2026-11-11, D427,
+  16.12): the head and the 24-hour
   freshness of this paragraph and of 16.9 are not built, and nothing rests on a daily Touch ID. Instead a
   holder answers every revocation it receives over the direct path with a receipt signed with its
   `signing_key` (statement and namespace fixed by PR 4), and the signer tool warns loudly until every holder
   of the scope's pinned chains has sent one, which covers a direct path that fails unnoticed;
-  `release.operation_max_days` gets a short default (value open, proposal 30 days). The holder stop and the
+  `release.operation_max_days` defaults to 7 days (fixed by the maintainers 2026-11-11, technical; proposal
+  30 days), and an operation for a test release into `display` stays at most 1 day. The holder stop and the
   caps stay as they are.
 - **Host order** (first failure answers): `sealed-release`; operation in the scope, signed, open, not
   revoked or exhausted; ref in it; requester; sink; host cap per grant; only then the entry and version
@@ -2526,10 +2529,10 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
   versions in its own window from the envelopes it decrypts, one Touch ID per blob, and the person confirms
   each there (16.6); values appear only in that window, and the notifier gets counts only.
 - **Retroactive pass** (PR 11, O1): `groundnote sealed sweep --scope <s> [--dry-run]`, masks through
-  `mask.ts` on every read path, scrub by a version-level tombstone. Data from before the feature is scrubbed
-  in batches per person (subject), the first batch at most five natural persons, and a sample of each batch
-  is released into `display` and checked before the batch is scrubbed (O1 decided 2026-11-11, D427; the
-  form of a batch on the CLI is PR 11's). **DMS** (PR 12; deletion events PR 8,
+  `mask.ts` on every read path, scrub by a version-level tombstone (assumed, 16.12). Data from before the
+  feature is scrubbed in batches per person (subject), the first batch at most five private individuals, and
+  before the scrub there is a test release (O1 decided by the operator 2026-11-11, D427; whether once or per
+  batch, its form and the form of a batch on the CLI are PR 11's). **DMS** (PR 12; deletion events PR 8,
   document restore PR 10; O17): the contract is proposal §13 and enters this section with PR 12. Binding
   for PR 12: a `full` attestation does not prove that a blob holds the DMS original, so the envelope records
   the original's hash at sealing (`dms`), and the original is cleaned up only after a holder decrypted the
@@ -2581,18 +2584,23 @@ released through it (16.4) · under active root the signer tool's comparison wit
 memory of the newest confirmation are accepted residuals, detected rather than prevented, with no further
 direct path (16.8).
 
-**Decided by the operator (2026-11-11, D427):** O1 data from before the feature is scrubbed by a person
-through a version-level tombstone in batches per person (subject), the first batch at most five natural
-persons; a sample of each batch is released into `display` and checked before the batch is scrubbed (16.11)
-· O11 recovery material on paper, two copies in two places, no Shamir split · O12 no legal check ahead:
-`id-card-scan` may be enabled and scans of ID cards are stored sealed, the legal assessment stays with the
-operator; public identifiers (VAT ID, commercial register number and the like) are never a sealed kind and
-stay profile fields, only non-public identifiers and documents are sealed (16.3) · O15 sink `caller` only
-where the signed operation names it (16.8) · a value sealed autonomously is seen and confirmed once by a
-person in `display` before its first release outside it (16.6, 16.11) · the always-on Mini keeps FileVault
-on without automatic login, offline after a reboot until a person logs in; its holder sends a heartbeat to
-a service outside the machine, and a gap of more than 15 minutes raises an alarm to the operator by Signal
-(16.5).
+**Decided by the operator (2026-11-11, D427):** O1 data from before the feature is scrubbed in batches per
+person (subject), the first batch at most five private individuals, and before the scrub there is a test
+release (whether once or per batch, and its form, are open for PR 11; 16.11) · O11 recovery material on
+paper, two copies in two places, no Shamir split · O12 no legal check ahead: `id-card-scan` may be enabled
+and scans of ID cards are stored sealed; only non-public identifiers and documents of a subject (person or
+organisation) are sealed, the operator's list being tax ID, social insurance number, ID card, driving
+licence, …, and public identifiers (VAT ID, commercial register number and the like) are never a sealed kind
+and stay profile fields (16.3) · O15 sink `caller` only where the signed operation names it (16.8) · a value
+sealed autonomously is seen and confirmed once by a person in `display` before its first release outside it
+(16.6, 16.11) · the always-on Mini keeps FileVault on without automatic login, offline after a reboot until
+a person logs in, and a reboot raises an alarm to the operator by Signal (16.5). Note, not part of the
+decision: the legal assessment of copies of ID documents stays with the operator.
+
+**Fixed by the maintainers (2026-11-11, D427)**; technical, not the operator's: the reboot alarm comes from
+a heartbeat of the Mini's holder to a service outside the machine, a gap of more than 15 minutes raising it,
+since the Mini runs nothing at the FileVault login and a watcher on a laptop is often closed (16.5) · from
+PR 6 the configuration check refuses known public identifiers as a sealed kind (16.3).
 
 **Open, question to the operator (2026-11-11):** whether the signer tool signs one instance-wide revocation
 head at least daily, one Touch ID a day, for the 24-hour freshness of 16.8. Benefit: revocations
@@ -2603,12 +2611,14 @@ until its `not_after` (at most `operation_max_days`) or until a person sets the 
 the caps. The price is one Touch ID a day, and a day without it pauses the releases until the next head.
 Alternatives: a longer window (fewer prompts, a longer gap), a head key without Touch ID (a stolen one keeps
 a holder fresh while revocations are withheld) or no freshness rule (only expiry, caps and the holder stop
-bind). **Planning assumption, open until the operator answers:** no freshness rule and no head; a signed
+bind). **Planning assumption, open until the operator answers** (the maintainers' proposal of 2026-11-11,
+not the operator's decision): no freshness rule and no head; a signed
 receipt of the holder for every revocation, the signer tool warning loudly until it arrived, and a short
-`operation_max_days` (16.8, 16.9). Nothing in this section rests on a daily Touch ID.
+`operation_max_days`, 7 days by default and at most 1 day for a test release into `display` (16.8, 16.9). Nothing in this section rests on a daily Touch ID.
 
 **Assumed until the operator decides** (built with the recommendation, marked where code rests on it):
-O1's machine path to the version-level tombstone only under the agreement rule, for documents in addition
+O1's scrub by a person through a version-level tombstone (the recommendation; the operator's answer names
+the batches, not the path) and a machine path to it only under the agreement rule, for documents in addition
 the plausibility check (A18) · a value whose subject entity has no confirmed name is sealed, not refused, and
 stays closed outside `display` until a person confirmed the name by a single confirmation, offered in the
 sealing flow once per subject entity and only for subjects that get a sealed value, never required of every entity in
