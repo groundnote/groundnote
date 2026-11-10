@@ -24,8 +24,8 @@ export interface KeyholderRouteDeps {
   now: () => Date;
 }
 
-/** Long enough for a person to decrypt and sign on the holder's machine, short enough that a stale copy is useless. */
-export const ENROLL_TTL_MS = 5 * 60_000;
+/** Host on the Mini, holder on the MacBook: two transfers, a decryption and Touch ID; the challenge stays single use (D425). */
+export const ENROLL_TTL_MS = 15 * 60_000;
 /** Consumed and expired challenges are kept a day for a clear `sealed-enroll-used`, then pruned at the next start. */
 const PRUNE_AFTER_MS = 24 * 60 * 60_000;
 

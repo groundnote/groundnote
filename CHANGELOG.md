@@ -10,7 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - `groundnote keyholder enroll start|answer|finish`, `disable` and `list` (architecture.md §16.9, D425): the host
   registers a key holder only after it signed a challenge with its `auth_key` (`ssh-keygen -Y sign -n
-  groundnote-sealed-enroll`) and returned the nonce it decrypted from a blob to its recipient, once and within five
+  groundnote-sealed-enroll`) and returned the nonce it decrypted from a blob to its recipient, once and within fifteen
   minutes; the challenge survives a restart (ops migration 0041). `answer` on the holder's machine passes on only a
   plaintext of the nonce's exact form and signed hash, so the blob is no decryption oracle. One holder per recipient and
   auth key, revoked ones included (ops migration 0042). Recovery holders are never registered; `disable` sets

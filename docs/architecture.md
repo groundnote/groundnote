@@ -2400,7 +2400,7 @@ not fresh until it matches. A scope is fresh only with such an entry of every `o
 `sealed_enroll_challenge` (ops migration 0041), over the ops socket: `POST /ops/keyholders/enroll` (`holder`, `kind`,
 `recipient`, `auth_key`; CLI `groundnote keyholder enroll start`) answers a challenge, the canonical JSON
 `{v: 1, instance, challenge, holder, kind, recipient, auth_key, nonce_sha256, issued_at, expires_at}` (`challenge` 32
-random hex characters, valid five minutes), and a blob that `encryptToRecipients` encrypted to the `recipient` alone,
+random hex characters, valid fifteen minutes, the host on the Mini and the holder on the MacBook needing two transfers and Touch ID), and a blob that `encryptToRecipients` encrypted to the `recipient` alone,
 holding a nonce of 32 random bytes as exactly 64 lower-case hex characters, nothing else; the host keeps the challenge
 as signed and the SHA-256 of the nonce, never the nonce. **The blob is no decryption oracle** (security review 2c-2,
 S1): every enrollment uses a fresh identity, never one that a chain names, and the holder decrypts the blob only into
