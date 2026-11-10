@@ -261,6 +261,16 @@ describe("anthropicBatchClient.collect", () => {
     expect(calls.map((c) => c.method)).toEqual(["GET", "DELETE"]);
   });
 
+  it("sums the paid usage of the lines that reach no job, without an id or repeating one", async () => {
+    const paid = { type: "succeeded", message: message(answerText, { input_tokens: 1000, output_tokens: 100 }) };
+    const body = jsonl({ result: paid }, { custom_id: "job1_w1", result: paid }, { custom_id: "job1_w1", result: paid }, { custom_id: "job2_w1", result: { type: "expired" } });
+    const { batch } = client((call) => (call.method === "DELETE" ? new Response(deletedBody, { status: 200 }) : new Response(body, { status: 200 })));
+    const { unattributed, unattributed_usage: usage } = await batch.collect(ID);
+    expect(unattributed).toBe(2);
+    expect(usage).toMatchObject({ input_tokens: 2000, output_tokens: 200 });
+    expect(usage?.cost_usd).toBeCloseTo((2 * 0.5 * (1000 * 4 + 100 * 20)) / 1_000_000, 10);
+  });
+
   it("reads a line nested 10 000 deep as unreadable with its paid usage, next to a valid line", async () => {
     // Security review PoC: an answer deep enough to overflow the stack in `answerText`.
     const depth = 10_000;
