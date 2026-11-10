@@ -116,6 +116,18 @@ describe("doctor sealed-recipients", () => {
     expect(finding.remedy).toContain("--rebase");
   });
 
+  it("fails when the service lists an epoch under another tier or number than its signed statement", async () => {
+    for (const change of [{ tier: "standard" as const }, { epoch: 2 }]) {
+      const answer = answerOf(await confirmed());
+      const [one] = answer.epochs;
+      if (one === undefined) throw new Error("one epoch expected");
+      Object.assign(one, change);
+      const finding = await checkSealedRecipients(facts(answer));
+      expect(finding.status, JSON.stringify(change)).toBe("fail");
+      expect(finding.message).toContain(`${one.tier} epoch ${String(one.epoch)} holds a signed strict epoch 1`);
+    }
+  });
+
   it("checks the effective chain: an epoch a rebase voided does not count", async () => {
     const db = await confirmed();
     const two = strictSet(2, { created_at: "2026-11-10T10:00:30Z" });

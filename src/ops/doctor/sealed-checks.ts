@@ -57,6 +57,9 @@ function chainOf(answer: ChainAnswer, tier: Tier): { ok: true; epochs: Verified[
   for (const row of rows) {
     const set = parseSignedStatement("groundnote-sealed-set", Buffer.from(row.statement, "utf8"));
     if (!set.ok) return { ok: false, problem: `${tier} epoch ${String(row.epoch)} does not parse (${set.code})` };
+    if (set.statement.tier !== tier || set.statement.epoch !== row.epoch) {
+      return { ok: false, problem: `${tier} epoch ${String(row.epoch)} holds a signed ${set.statement.tier} epoch ${String(set.statement.epoch)}` };
+    }
     parsed.push({ set: set.statement, sha256: epochSha256(row.statement), statement: row.statement, signature: row.signature });
   }
   const chain = effectiveChain(parsed);

@@ -130,6 +130,14 @@ describe("submitEpoch", () => {
 describe("draftEpoch and listEpochs", () => {
   const request = (): DraftRequest => ({ tier: "strict", recipients: [interactive, recoveryHolder].map(draftOf) });
 
+  it("the scope file keeps no row whose tier or epoch differs from its signed statement (0040), so the store reads none", async () => {
+    const db = await withEpoch1();
+    const stored = db.prepare("SELECT statement, signature, signer_fingerprint, received_at FROM sealed_recipient_set").get() as Record<string, string>;
+    for (const row of [{ tier: "standard", epoch: 1 }, { tier: "strict", epoch: 2 }]) {
+      expect(() => sealedInsert(db, "sealed_recipient_set", { ...row, ...stored }), JSON.stringify(row)).toThrow(/CHECK constraint failed: json_extract\(statement, '\$\.tier'\) IS tier/);
+    }
+  });
+
   it("drafts the next strict epoch with the stored signers and the configured floors; signed, it is stored", async () => {
     const db = await withEpoch1();
     const draft = draftEpoch({ db, ctx, config: CONFIG, scopeTier: "strict", request: request(), now: NOW });
