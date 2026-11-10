@@ -238,10 +238,11 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "keyholder enroll": {
     usage: [
       "groundnote keyholder enroll start --holder <h-id> --kind always-on|interactive --recipient <age1…> --auth-key <file.pub> [--out <dir>] [--json]",
+      "age -d -i <identity> <h-id>-enroll.age | groundnote keyholder enroll answer <challenge.json> [--out <file>] [--json]",
       "groundnote keyholder enroll finish <challenge.json> --nonce <file> [--signature <file.sig>] [--json]",
     ],
     about:
-      "Registers a key holder on the host (ops socket) after it proved both keys: start writes the challenge <h-id>-enroll.json and the blob <h-id>-enroll.age, encrypted to the recipient; on the holder's machine decrypt the blob and sign the challenge with ssh-keygen -Y sign -n groundnote-sealed-enroll and the auth key; finish sends signature and nonce within five minutes. A challenge is used once, also by a failed finish. Recovery holders are never registered (sealed-holder-recovery). Answers sealed-off without the sealed block.",
+      "Registers a key holder on the host (ops socket) after it proved both keys: start writes the challenge <h-id>-enroll.json and the blob <h-id>-enroll.age, encrypted to the recipient; on the holder's machine, with a fresh identity, answer takes the decrypted blob on stdin and writes <h-id>-enroll.nonce only when it is exactly the nonce whose SHA-256 the challenge names (else sealed-enroll-blob-mismatch, nothing written: a swapped blob never leaves the machine), then sign the challenge with ssh-keygen -Y sign -n groundnote-sealed-enroll and the auth key; finish checks the nonce the same way and sends signature and nonce within five minutes. A challenge is used once, also by a failed finish. Recovery holders are never registered (sealed-holder-recovery). Answers sealed-off without the sealed block.",
     examples: [
       "groundnote keyholder enroll start --holder h-mini0001 --kind always-on --recipient age1… --auth-key mini-auth.pub",
       "groundnote keyholder enroll finish h-mini0001-enroll.json --nonce h-mini0001-enroll.nonce",

@@ -121,15 +121,17 @@ async function start(deps: KeyholderRouteDeps, sealed: SealedOps, input: unknown
   const now = deps.now();
   const id = randomBytes(16).toString("hex");
   const nonce = randomBytes(32).toString("hex");
+  const nonceSha256 = sha256(nonce).toString("hex");
   const issuedAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + ENROLL_TTL_MS).toISOString();
-  const statement = canonicalJson({ v: 1, instance: sealed.instance, challenge: id, holder, kind, recipient, auth_key: authKey, issued_at: issuedAt, expires_at: expiresAt });
+  // The hash is signed, so the holder's `keyholder enroll answer` can refuse a swapped blob before its plaintext leaves.
+  const statement = canonicalJson({ v: 1, instance: sealed.instance, challenge: id, holder, kind, recipient, auth_key: authKey, nonce_sha256: nonceSha256, issued_at: issuedAt, expires_at: expiresAt });
   const blob = await encryptToRecipients(Buffer.from(nonce, "utf8"), [recipient]);
   db.transaction(() => {
     db.prepare("DELETE FROM sealed_enroll_challenge WHERE julianday(expires_at) < julianday(?)").run(new Date(now.getTime() - PRUNE_AFTER_MS).toISOString());
     db.prepare(
       "INSERT INTO sealed_enroll_challenge (id, holder_id, kind, recipient, auth_key, statement, nonce_sha256, issued_at, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-    ).run(id, holder, kind, recipient, authKey, statement, sha256(nonce).toString("hex"), issuedAt, expiresAt);
+    ).run(id, holder, kind, recipient, authKey, statement, nonceSha256, issuedAt, expiresAt);
   })();
   deps.log.info("sealed-enroll-started", { holder, kind });
   return Response.json({ challenge: id, holder, statement, namespace: SEALED_ENROLL_NAMESPACE, blob: blob.toString("base64"), expires_at: expiresAt }, { status: 201 });

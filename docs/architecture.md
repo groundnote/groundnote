@@ -2399,10 +2399,15 @@ not fresh until it matches. A scope is fresh only with such an entry of every `o
 **Enrollment** (PR 2c-2, D425). `src/ops/keyholder-app.ts` is the only writer of `key_holder` and of ops
 `sealed_enroll_challenge` (ops migration 0041), over the ops socket: `POST /ops/keyholders/enroll` (`holder`, `kind`,
 `recipient`, `auth_key`; CLI `groundnote keyholder enroll start`) answers a challenge, the canonical JSON
-`{v: 1, instance, challenge, holder, kind, recipient, auth_key, issued_at, expires_at}` (`challenge` 32 random hex
-characters, valid five minutes), and a blob that `encryptToRecipients` encrypted to the `recipient` alone, holding a
-nonce of 32 random bytes as 64 hex characters; the host keeps the challenge as signed and the SHA-256 of the nonce,
-never the nonce. `POST /ops/keyholders/enroll/finish` (`challenge`, `signature`, `nonce`; `keyholder enroll finish`)
+`{v: 1, instance, challenge, holder, kind, recipient, auth_key, nonce_sha256, issued_at, expires_at}` (`challenge` 32
+random hex characters, valid five minutes), and a blob that `encryptToRecipients` encrypted to the `recipient` alone,
+holding a nonce of 32 random bytes as exactly 64 lower-case hex characters, nothing else; the host keeps the challenge
+as signed and the SHA-256 of the nonce, never the nonce. **The blob is no decryption oracle** (security review 2c-2,
+S1): every enrollment uses a fresh identity, never one that a chain names, and the holder decrypts the blob only into
+`keyholder enroll answer <challenge.json>` on its own machine (stdin, no service), which writes the nonce file only when
+the plaintext is exactly of the nonce's form and its SHA-256 equals the signed `nonce_sha256`; anything else, such as
+a sealed blob root swapped in, ends as `sealed-enroll-blob-mismatch` with nothing written or sent, and `finish` checks
+the nonce file the same way before it sends. `POST /ops/keyholders/enroll/finish` (`challenge`, `signature`, `nonce`; `keyholder enroll finish`)
 takes the challenge first, so it is used once, also by a failed attempt (`sealed-enroll-unknown` 404,
 `sealed-enroll-used`, `sealed-enroll-expired`), then checks the signature over the stored bytes with
 `verifySshSignature` against the `auth_key` under namespace `groundnote-sealed-enroll` (`ssh-keygen -Y sign -n

@@ -1,7 +1,8 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { decryptBuffer, generateKey, type KeyIdentity } from "../../src/keys/age.js";
+import { decryptBuffer, encryptToRecipients, generateKey, type KeyIdentity } from "../../src/keys/age.js";
 import { KEYHOLDER_COMMANDS } from "../../src/ops/cli-keyholder.js";
 import type { CommandIo, OpsCall } from "../../src/ops/cli-io.js";
 import { ENROLL_TTL_MS } from "../../src/ops/keyholder-app.js";
@@ -64,7 +65,7 @@ interface Cli {
   ops: () => OpsCall;
 }
 
-function cli(f: OpsFixture): Cli {
+function cli(f: OpsFixture, input = ""): Cli {
   const out: string[] = [];
   const call: OpsCall = async (method, target, body) => {
     const response = await f.app.request(target, {
@@ -82,7 +83,7 @@ function cli(f: OpsFixture): Cli {
     runner: () => ({ status: 127, stderr: "" }),
     cwd: tempDir("groundnote-keyholder-cli-"),
     home: "/nonexistent",
-    stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
+    stdin: { isTTY: false, readAll: () => Promise.resolve(input), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
   };
   return { io, out, ops: () => call };
 }
@@ -119,8 +120,11 @@ describe("keyholder enroll, revoke and list with an X25519 recipient", () => {
     const challenge = readFileSync(started.challenge_file);
     expect(JSON.parse(challenge.toString("utf8"))).toMatchObject({ v: 1, instance: "example", holder: "h-mini0001", kind: "always-on", recipient: identity.recipient, auth_key: auth.publicKey });
     writeFileSync(`${started.challenge_file}.sig`, sshSign(auth, NS, challenge));
+    const plain = (await decryptBuffer(readFileSync(started.blob_file), [identity])).plain.toString("utf8");
+    const holderSide = cli(f, plain);
+    expect(await run(holderSide, "keyholder enroll", ["answer", started.challenge_file, "--json"])).toBe(0);
     const nonce = join(c.io.cwd, "h-mini0001-enroll.nonce");
-    writeFileSync(nonce, `${(await decryptBuffer(readFileSync(started.blob_file), [identity])).plain.toString("utf8")}\n`);
+    expect(JSON.parse(holderSide.out.pop() ?? "")).toMatchObject({ nonce_file: nonce });
     expect(await run(c, "keyholder enroll", ["finish", started.challenge_file, "--nonce", nonce, "--json"])).toBe(0);
     expect(JSON.parse(c.out.pop() ?? "")).toMatchObject({ id: "h-mini0001", kind: "always-on", status: "active" });
 
@@ -216,5 +220,31 @@ describe("enroll refuses", () => {
     expect((await start(f, "h-inter001", { kind: "interactive", recipient: tagRecipient() })).namespace).toBe(NS);
     const insert = (): unknown => f.stores.ops.db.prepare("INSERT INTO key_holder (id, kind, recipient, auth_key, enrolled_at, revoked_at) VALUES ('h-recover1', 'recovery', ?, ?, ?, NULL)").run(identity.recipient, auth.publicKey, FIXTURE_NOW.toISOString());
     expect(insert).toThrow("key-holder-recovery");
+  });
+});
+
+describe("keyholder enroll answer on the holder's machine (security review 2c-2, S1)", () => {
+  it("signs the nonce's hash and refuses a swapped blob, another nonce or another form without writing anything", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    const started = await start(f, "h-oracle01");
+    const plain = await nonceOf(started);
+    const statement = JSON.parse(started.statement) as { nonce_sha256: string };
+    expect(statement.nonce_sha256).toBe(createHash("sha256").update(plain, "utf8").digest("hex"));
+    const c = cli(f);
+    const file = join(c.io.cwd, "h-oracle01-enroll.json");
+    writeFileSync(file, started.statement);
+    // What root would swap in: a sealed value padded to its 256-byte bucket, encrypted to the same recipient.
+    const sealedValue = (await decryptBuffer(await encryptToRecipients(Buffer.alloc(256, 0x41), [identity.recipient]), [identity])).plain.toString("utf8");
+    const otherNonce = "0".repeat(64);
+    for (const decrypted of [sealedValue, otherNonce, `${plain}\n`, plain.toUpperCase(), plain.slice(0, 63)]) {
+      const holderSide = cli(f, decrypted);
+      await expect(run(holderSide, "keyholder enroll", ["answer", file])).rejects.toMatchObject({ code: "sealed-enroll-blob-mismatch" });
+      expect(existsSync(join(c.io.cwd, "h-oracle01-enroll.nonce"))).toBe(false);
+    }
+    writeFileSync(`${file}.sig`, sshSign(auth, NS, Buffer.from(started.statement, "utf8")));
+    const forged = join(c.io.cwd, "forged.nonce");
+    writeFileSync(forged, otherNonce);
+    await expect(run(c, "keyholder enroll", ["finish", file, "--nonce", forged])).rejects.toMatchObject({ code: "sealed-enroll-blob-mismatch" });
+    expect(f.stores.ops.db.prepare("SELECT consumed_at FROM sealed_enroll_challenge").get()).toEqual({ consumed_at: null });
   });
 });

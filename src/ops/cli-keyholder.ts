@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -26,7 +27,10 @@ const Holder = z
   .strict();
 const Started = z.object({ challenge: z.string(), holder: z.string(), statement: z.string(), namespace: z.literal("groundnote-sealed-enroll"), blob: z.string(), expires_at: z.string() }).strict();
 const Listed = z.object({ holders: z.array(Holder) }).strict();
-const ChallengeFile = z.object({ challenge: z.string().regex(/^[0-9a-f]{32}$/) }).loose();
+const ChallengeFile = z.object({ challenge: z.string().regex(/^[0-9a-f]{32}$/), nonce_sha256: z.string().regex(/^[0-9a-f]{64}$/) }).loose();
+type ChallengeFile = z.infer<typeof ChallengeFile>;
+/** The whole plaintext of the test blob: 64 lower-case hex characters, no newline, nothing else (D425). */
+const NONCE = /^[0-9a-f]{64}$/;
 
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -88,18 +92,14 @@ async function start(args: string[], io: CommandIo, ops: () => OpsCall): Promise
   writeNew(blobFile, Buffer.from(answer.blob, "base64"));
   emit(io, values.json, { challenge: answer.challenge, holder, namespace: answer.namespace, expires_at: answer.expires_at, challenge_file: challengeFile, blob_file: blobFile }, () => {
     io.stderr(`enrollment of ${holder} started, valid until ${answer.expires_at}\n`);
-    io.stderr(`on the holder's machine, decrypt with its identity: age -d -i <identity> -o ${holder}-enroll.nonce ${blobFile}\n`);
-    io.stderr(`and sign with its auth key: ssh-keygen -Y sign -n ${answer.namespace} -f <auth key> ${challengeFile}\n`);
+    io.stderr(`on the holder's machine, with a fresh identity: age -d -i <identity> ${holder}-enroll.age | groundnote keyholder enroll answer ${holder}-enroll.json\n`);
+    io.stderr(`and sign with its auth key: ssh-keygen -Y sign -n ${answer.namespace} -f <auth key> ${holder}-enroll.json\n`);
     io.stderr(`then: groundnote keyholder enroll finish ${challengeFile} --nonce ${holder}-enroll.nonce\n`);
   });
   return EXIT.ok;
 }
 
-async function finish(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
-  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, signature: { type: "string" }, nonce: { type: "string" } } });
-  if (positionals.length !== 1) throw new CommandUsageError("keyholder enroll finish needs the challenge file");
-  if (values.nonce === undefined) throw new CommandUsageError("--nonce <file> with the decrypted nonce is required");
-  const file = resolve(io.cwd, positionals[0] ?? "");
+function challengeOf(file: string): ChallengeFile {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readText(file, "challenge file"));
@@ -109,9 +109,48 @@ async function finish(args: string[], io: CommandIo, ops: () => OpsCall): Promis
   }
   const challenge = ChallengeFile.safeParse(parsed);
   if (!challenge.success) throw new CommandUsageError(`${file} is no enrollment challenge`);
+  return challenge.data;
+}
+
+/**
+ * Only a plaintext of the nonce's exact form whose SHA-256 the signed challenge names passes. A blob root swapped for a
+ * sealed one decrypts to anything else, which is dropped here unseen: the error names neither length nor content.
+ */
+function checkedNonce(plain: string, challenge: ChallengeFile): string {
+  const fits = NONCE.test(plain) && createHash("sha256").update(plain, "utf8").digest("hex") === challenge.nonce_sha256;
+  if (!fits) throw new CommandError("sealed-enroll-blob-mismatch", "the decrypted blob is not the nonce of this challenge; nothing was written or sent");
+  return plain;
+}
+
+/** On the holder's machine, without the service: takes the decrypted blob on stdin and writes the nonce only if it fits. */
+async function answerChallenge(args: string[], io: CommandIo): Promise<number> {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, out: { type: "string" } } });
+  if (positionals.length !== 1) throw new CommandUsageError("keyholder enroll answer needs the challenge file");
+  const file = resolve(io.cwd, positionals[0] ?? "");
+  const challenge = challengeOf(file);
+  const nonce = checkedNonce(await io.stdin.readAll(), challenge);
+  const out = resolve(io.cwd, values.out ?? `${file.replace(/\.json$/, "")}.nonce`);
+  try {
+    writeFileSync(out, nonce, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new CommandError("target-exists", `${out} exists; keyholder enroll never overwrites`);
+    throw error;
+  }
+  emit(io, values.json, { challenge: challenge.challenge, nonce_file: out }, () => {
+    io.stderr(`the blob holds the nonce of challenge ${challenge.challenge}; wrote ${out}\n`);
+  });
+  return EXIT.ok;
+}
+
+async function finish(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, signature: { type: "string" }, nonce: { type: "string" } } });
+  if (positionals.length !== 1) throw new CommandUsageError("keyholder enroll finish needs the challenge file");
+  if (values.nonce === undefined) throw new CommandUsageError("--nonce <file> with the decrypted nonce is required");
+  const file = resolve(io.cwd, positionals[0] ?? "");
+  const challenge = challengeOf(file);
   const signature = readText(resolve(io.cwd, values.signature ?? `${file}.sig`), "signature");
-  const nonce = readText(resolve(io.cwd, values.nonce), "nonce").trim();
-  const answer = answerOf(Holder, await callOps(ops, "keyholderEnrollFinish", { body: { challenge: challenge.data.challenge, signature, nonce } }), "enroll finish");
+  const nonce = checkedNonce(readText(resolve(io.cwd, values.nonce), "nonce"), challenge);
+  const answer = answerOf(Holder, await callOps(ops, "keyholderEnrollFinish", { body: { challenge: challenge.challenge, signature, nonce } }), "enroll finish");
   emit(io, values.json, answer, () => {
     io.stderr(`enrolled ${answer.kind} holder ${answer.id}: recipient ${answer.recipient_fingerprint}, auth key ${answer.auth_key_fingerprint}\n`);
     io.stderr("it receives nothing until a signed epoch names it (groundnote sealed chain draft)\n");
@@ -119,7 +158,7 @@ async function finish(args: string[], io: CommandIo, ops: () => OpsCall): Promis
   return EXIT.ok;
 }
 
-const ENROLL: Readonly<Record<string, (args: string[], io: CommandIo, ops: () => OpsCall) => Promise<number>>> = { start, finish };
+const ENROLL: Readonly<Record<string, (args: string[], io: CommandIo, ops: () => OpsCall) => Promise<number>>> = { start, answer: answerChallenge, finish };
 
 async function disable(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: JSON_FLAG });
@@ -150,7 +189,7 @@ export const KEYHOLDER_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "keyholder enroll": (args, io, ops) => {
     const [name = "", ...rest] = args;
     const run = Object.hasOwn(ENROLL, name) ? ENROLL[name] : undefined;
-    if (run === undefined) throw new CommandUsageError("keyholder enroll needs start or finish");
+    if (run === undefined) throw new CommandUsageError("keyholder enroll needs start, answer or finish");
     return run(rest, io, ops);
   },
   "keyholder disable": disable,
