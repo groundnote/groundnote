@@ -42,6 +42,31 @@ function withListCacheRates(price: TokenPrice, model: string | undefined): Token
 }
 
 /**
+ * The most `tokens` can be booked at by `listCostUsd`: every token at the dearest rate, since a job's token
+ * limit does not say how many of them are output or cache writes. The claim reserves this much per job.
+ */
+export function maxCostUsd(tokens: number, price: TokenPrice): number {
+  const rates = [
+    price.input_usd_per_mtok,
+    price.output_usd_per_mtok,
+    price.cache_read_usd_per_mtok ?? price.input_usd_per_mtok,
+    price.cache_write_usd_per_mtok ?? 2 * price.input_usd_per_mtok,
+  ];
+  return (tokens * Math.max(...rates)) / 1_000_000;
+}
+
+/** What a claim reserves of the monthly cap per kind of source: its `max_tokens_per_job` at `maxCostUsd`; undefined without a price. */
+export function reservationsUsd<K extends string>(extraction: {
+  model?: string | undefined;
+  price?: TokenPrice | undefined;
+  max_tokens_per_job: Readonly<Record<K, number>>;
+}): Record<K, number> | undefined {
+  const price = priceOf(extraction);
+  if (price === undefined) return undefined;
+  return Object.fromEntries(Object.entries<number>(extraction.max_tokens_per_job).map(([kind, tokens]) => [kind, maxCostUsd(tokens, price)])) as Record<K, number>;
+}
+
+/**
  * The list cost of a usage. `input_tokens` holds cache reads and writes too (`Usage`), so they are taken out
  * of it and booked at their own rates; a usage without the split books all input at the input price. A rate the
  * price lacks never books below list cost: reads at the input price (list: at most a tenth of it), writes at twice the input

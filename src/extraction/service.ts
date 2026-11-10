@@ -15,7 +15,7 @@ import {
 } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
-import { extractionBudgetUsd, listCostUsd, priceOf, traitKeysOf } from "../config/memory/index.js";
+import { extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
@@ -108,7 +108,9 @@ export class ExtractionService {
   async claim(request: ClaimRequest): Promise<ClaimedJob[]> {
     const hash = currentProfileHash(this.deps.settings);
     const profile = profileOf(this.deps.settings);
-    if (hash === null || profile === null) return [];
+    // The config refuses an enabled extraction without a price (`extraction-needs-price`); without one no reservation could hold the cap.
+    const reserveUsd = reservationsUsd(this.deps.settings.memory.extraction);
+    if (hash === null || profile === null || reserveUsd === undefined) return [];
     const claimed: ClaimedJob[] = [];
     for (const scope of request.scopes) {
       if (claimed.length >= request.limit) break;
@@ -120,8 +122,9 @@ export class ExtractionService {
         if (created > 0) this.deps.log.info("extraction-backfill", { scope, jobs: created });
         this.backfilled.add(`${scope} ${hash}`);
       }
-      if (applyBudget(db, extractionBudgetUsd(this.deps.settings.memory, scope), this.deps.settings.zone, now)) continue;
-      for (const { row, token } of claimDue(db, hash, request.runner, request.limit - claimed.length, this.leaseSeconds, now)) {
+      const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, zone: this.deps.settings.zone };
+      if (applyBudget(db, cap, now)) continue;
+      for (const { row, token } of claimDue(db, hash, request.runner, request.limit - claimed.length, cap, this.leaseSeconds, now)) {
         const job = await this.prepare(db, scope, row, token, profile.model, profile.kinds);
         if (job !== null) claimed.push(job);
       }
@@ -182,7 +185,7 @@ export class ExtractionService {
         insert.run(row.id, row.source_id, bounds.index, bounds.count, bounds.first, bounds.last, JSON.stringify(refs), JSON.stringify(pack.participants.map((p) => ({ n: p.n, entity: p.entity }))));
       }
     })();
-    const maxTokens = Math.max(1, this.deps.settings.memory.extraction.max_tokens_per_job - tokensUsed(db, row.id));
+    const maxTokens = Math.max(1, this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind] - tokensUsed(db, row.id));
     return {
       job: row.id,
       lease: token,
@@ -244,7 +247,7 @@ export class ExtractionService {
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });
     // Checked again at delivery: a newer own version may have arrived while the runner worked (D410).
     if (hasNewerOwnVersion(db, row.source_id, row.source_version)) return this.ended(d, { state: "skipped", reason: "version-replaced" });
-    const limit = this.deps.settings.memory.extraction.max_tokens_per_job;
+    const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
     if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
     const profile = profileOf(this.deps.settings);

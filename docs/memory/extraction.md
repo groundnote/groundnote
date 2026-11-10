@@ -155,11 +155,23 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   into `budget`: availability only, nothing is adopted or read beyond what the grant claims anyway. The other way,
   a runner that reports a cost of 0 or no tokens passes both the monthly cap and `max_tokens_per_job`: the cap
   bounds what an honest runner spends, it does not police the runner, whose model calls it pays itself.
-- `max_tokens_per_job` (default 400 000) counts cached input in full, so a long meeting reaches it sooner than its
+- The reservation of a claim (`max_tokens_per_job` at the dearest rate, mostly output) is far above what a job
+  usually costs, since most of its tokens are input. With the default cap of 10 USD a mail (100 000 tokens) reserves
+  1 USD with `claude-sonnet-5-5`, 2 USD with `claude-opus-5-5` and 5 USD with `claude-fable-5-1`; a meeting, chat or
+  Notion page (400 000 tokens) 4, 8 and 20 USD. So a scope runs five Opus mails at a time, but one Opus meeting only
+  while at most 2 USD are booked and no Fable meeting at all; such a scope needs a higher cap or a lower
+  `max_tokens_per_job.jamie`, which the `doctor` line `extraction-cap` names while such a job waits.
+  Claims go in the order of the jobs: one whose reservation does not fit beside the reservations of the jobs running
+  now holds the jobs behind it, of any kind, until it starts, so a meeting is not overtaken by mails for as long as
+  they keep coming. Booked cost alone does not hold across kinds: a kind it leaves no room for waits in `budget`.
+  A job held for its retry keeps its full reservation beside the cost its first output booked. The reservation bounds
+  an honest runner only as far as the token limit does: a model call's input is not capped by `max_tokens`, so the
+  last call of a job may pass the limit by its input before the delivery ends the job as `failed(token-limit:<limit>)`.
+- `max_tokens_per_job` (per kind of source; meetings 400 000) counts cached input in full, so a long meeting reaches it sooner than its
   text suggests: one window took about 22 000 tokens, the largest meeting of practice test 3 235 000. A job ended
   at the limit stays `failed(token-limit:<limit>)`; `extraction backfill` does not queue it again, since the tokens
   it spent would count against the next run too. Raising the limit helps versions stored afterwards, and the
-  `doctor` line turns ok once the limit in force is above every limit a job of the profile ran into.
+  `doctor` line turns ok once the limit of the kind is above every limit a job of that kind ran into.
 - The list prices in `src/config/memory/prices.ts` are those of 2026-10-06 and do not follow a price change by
   themselves; `memory.extraction.price` overrides them, and the cache rates it leaves out are those of the model's
   list price; a model without a list price books cache reads at the input price and cache writes at twice the input

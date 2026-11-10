@@ -8,10 +8,16 @@ export { ConnectorConfig, ConnectorsConfig, HANDOFF_FIELDS, checkConnectors } fr
 export type { HandoffConnectorConfig, IngestConnectorConfig, LinkConnectorConfig } from "./connectors.js";
 export { FREEMAIL_DOMAINS, IdentityConfig, ROLE_LOCAL_PARTS, isFreemailDomain, isRoleAddress } from "./identity.js";
 export { ENTRY_KINDS, KindsConfig, recheckDaysOf } from "./kinds.js";
-export { listCostUsd, priceOf } from "./prices.js";
+export { listCostUsd, maxCostUsd, priceOf, reservationsUsd } from "./prices.js";
 export type { EntryKindName } from "./kinds.js";
 
 const DEFAULT_EXTRACTION_USD_MONTH = 10;
+
+/** The kinds of source an extraction job can belong to: `source.kind` but `manual`, which gets no job. */
+export const EXTRACTION_SOURCE_KINDS = ["jamie", "mail", "chat", "notion"] as const;
+export type ExtractionSourceKind = (typeof EXTRACTION_SOURCE_KINDS)[number];
+export type TokensPerKind = Readonly<Record<ExtractionSourceKind, number>>;
+const JobTokens = z.number().int().min(1000).max(2_000_000);
 const TraitKey = z.string().regex(/^[a-z][a-z0-9_.]{1,63}$/);
 const UsdMonth = z.number().min(0).max(10_000);
 
@@ -48,8 +54,21 @@ export const ExtractionConfig = z
       .min(1)
       .refine((kinds) => new Set(kinds).size === kinds.length, { message: "kinds must be unique" })
       .default([...ENTRY_KINDS]),
-    /** Input, cached input included, and output of every model call of one job (practice test 3, Q14: 100 000 ended 13 of 22 meetings). */
-    max_tokens_per_job: z.number().int().min(1000).max(2_000_000).default(400_000),
+    /**
+     * Input, cached input included, and output of every model call of one job, per kind of source; a number holds
+     * for every kind. jamie 400 000: practice test 3, Q14 (100 000 ended 13 of 22 meetings, the largest took
+     * 235 000). mail 100 000: M1 in docs/practice-findings.md (about 8 600 per mail measured; about 22 000 per call
+     * with 40 000 characters of attachments, about 45 000 with the retry: 100 000 is twice that and more). chat
+     * and notion 400 000, the limit so far, not measured.
+     */
+    max_tokens_per_job: z
+      .union([
+        JobTokens.transform((n): TokensPerKind => ({ jamie: n, mail: n, chat: n, notion: n })),
+        z
+          .object({ jamie: JobTokens.default(400_000), mail: JobTokens.default(100_000), chat: JobTokens.default(400_000), notion: JobTokens.default(400_000) })
+          .strict(),
+      ])
+      .prefault({}),
     claim_seconds: z.number().int().min(60).max(3600).default(900),
   })
   .strict()

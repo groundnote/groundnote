@@ -34,7 +34,26 @@ async function run(argv: string[], body: unknown): Promise<Result> {
   return result;
 }
 
-const STATUS = { scope: "acme", enabled: true, profile_hash: "a".repeat(64), states: { queued: 1 }, overdue: 2, over_volume: 0, failed: { "deliver-failed:TypeError": 1, "token-limit:400000": 2, "token-limit:100000": 13 }, spent_usd_month: 0, cap_usd_month: 20, max_tokens_per_job: 400_000 };
+const QUIET_KINDS = {
+  jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 1, token_limit: { "100000": 13 } },
+  mail: { max_tokens_per_job: 100_000, reserve_usd_job: 2, open: 0, token_limit: {} },
+  chat: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {} },
+  notion: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {} },
+};
+const STATUS = {
+  scope: "acme",
+  enabled: true,
+  profile_hash: "a".repeat(64),
+  states: { queued: 1 },
+  overdue: 2,
+  over_volume: 0,
+  failed: { "deliver-failed:TypeError": 1, "token-limit:400000": 2, "token-limit:100000": 13 },
+  spent_usd_month: 0,
+  cap_usd_month: 20,
+  max_tokens_per_job: 400_000,
+  reserve_usd_job: 8,
+  source_kinds: { ...QUIET_KINDS, jamie: { ...QUIET_KINDS.jamie, token_limit: { "400000": 2, "100000": 13 } } },
+};
 const FP = "b".repeat(64);
 const TOKEN = "secret_verification_token_value";
 
@@ -89,8 +108,8 @@ describe("doctor lines of the memory phase", () => {
     expect(f["extraction-overdue"]).toMatchObject({ status: "fail", message: "acme: 2 overdue" });
     expect(f["extraction-failed"]).toMatchObject({ status: "warn", message: "acme: 1 deliver-failed:TypeError" });
     expect(f["extraction-failed"]?.remedy).not.toContain("--expired");
-    expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 2 job(s) ended at max_tokens_per_job 400000" });
-    expect(f["extraction-token-limit"]?.remedy).toContain("memory.extraction.max_tokens_per_job");
+    expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 2 jamie job(s) ended at max_tokens_per_job.jamie 400000" });
+    expect(f["extraction-token-limit"]?.remedy).toContain("memory.extraction.max_tokens_per_job.<kind>");
     expect(f.quality?.status).toBe("fail");
     expect(f["notion-verification"]?.status).toBe("warn");
     expect(JSON.stringify(f)).not.toContain(TOKEN);
@@ -107,12 +126,29 @@ describe("doctor lines of the memory phase", () => {
     expect(both["extraction-failed"]?.remedy).toContain("--expired");
   });
 
+  it("warns on extraction-token-limit per kind: a mail failure at 100000 warns, a meeting's at 100000 stays quiet under 400000", () => {
+    const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, token_limit: { "100000": 3 } } };
+    const f = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, source_kinds: kinds }] })));
+    expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 3 mail job(s) ended at max_tokens_per_job.mail 100000" });
+  });
+
+  it("fails extraction-cap while an open job's reservation of its kind is above the cap, since it would never start; a cap of 0 pauses", () => {
+    const heavy = (open: number) => ({ ...QUIET_KINDS, jamie: { ...QUIET_KINDS.jamie, reserve_usd_job: 20, open } });
+    const over = byId(checkMemory(facts({ extraction: [{ ...STATUS, cap_usd_month: 10, source_kinds: heavy(1) }] })));
+    expect(over["extraction-cap"]).toMatchObject({ status: "fail", message: "acme: one jamie job reserves 20.00 USD, the cap is 10.00 USD" });
+    expect(over["extraction-cap"]?.remedy).toContain("max_tokens_per_job.jamie");
+    expect(byId(checkMemory(facts({ extraction: [{ ...STATUS, cap_usd_month: 10, source_kinds: heavy(0) }] })))["extraction-cap"]?.status).toBe("ok");
+    expect(byId(checkMemory(facts({ extraction: [{ ...STATUS, cap_usd_month: 0, source_kinds: heavy(1) }] })))["extraction-cap"]?.status).toBe("ok");
+    expect(byId(checkMemory(facts({ extraction: [{ ...STATUS, cap_usd_month: 8, source_kinds: QUIET_KINDS }] })))["extraction-cap"]?.status).toBe("ok");
+  });
+
   it("skips every line without an answer of the ops socket, and is ok when all is quiet", () => {
     expect(checkMemory(facts({ asked: false })).every((x) => x.status === "skip")).toBe(true);
-    const quiet = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "profile-replaced": 3, "token-limit:100000": 13, "token-limit": 1 } }] })));
+    const quiet = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "profile-replaced": 3, "token-limit:100000": 13, "token-limit": 1 }, source_kinds: QUIET_KINDS }] })));
     expect(quiet["extraction-overdue"]?.status).toBe("ok");
     expect(quiet["extraction-failed"]?.status).toBe("ok");
     expect(quiet["extraction-token-limit"]?.status).toBe("ok");
+    expect(quiet["extraction-cap"]?.status).toBe("ok");
     expect(quiet["notion-verification"]?.status).toBe("ok");
   });
 });
