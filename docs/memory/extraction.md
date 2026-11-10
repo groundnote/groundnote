@@ -156,13 +156,18 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   log `extraction-batch-call-failed` names the class and, for a database error, its `code`
   (`SQLITE_CONSTRAINT_CHECK`), never the message, which may carry values. A step that holds sets the count back to 0;
   a failed read keeps its own count of three (`COLLECT_FAILURES_MAX`, in memory) and a failed DELETE counts.
-  At `BATCH_STEP_FAILURES_GIVE_UP` (60, about an hour of the minute tick) the runner gives the row up instead of
-  stepping it: first the provider, cancel (a refusal, as for a batch that has ended, is ignored) and DELETE (404 counts
+  At `BATCH_STEP_FAILURES_GIVE_UP` (60, about an hour of the minute tick) the runner gives a row with a provider id up
+  instead of stepping it: first the provider, cancel (a refusal, as for a batch that has ended, is logged with class
+  and code and passed over) and DELETE (404 counts
   as deleted; a refusal, as for a batch still canceling, waits for the next tick), so no local write that may fail
   itself stands before the DELETE; then, as for a batch that ends without its results read, its whole reservation is
   booked as spent, and since its results are gone its jobs go back to `queued` on the `live` lane without an attempt
   counted (a replaced profile's end `failed(profile-replaced)`), so no source drops out of the extraction; the row ends
-  `deleted` (`lost` without a provider id). Log `extraction-batch-given-up` with the count and the last error.
+  `deleted`. Log `extraction-batch-given-up` with the count and the last error. The reservation is booked whole on
+  top of whatever the provider may already have billed for the batch: a deliberate overestimate, so the cap is never
+  underestimated. A row without a provider id (a submit never answered) is never given up on its count, since only the
+  search knows the batch the provider may have made: it counts its failed searches (`doctor` turns red from 10), keeps
+  searching every tick, and only `findSubmitted` ends it, after a search that completed, as before.
 - **Delivery.** A job is delivered once every window `succeeded`, through the unchanged `deliver` with every check
   (tombstone, newer version, token limit, output checks, quota). A `custom_id` (`<batch>_j0001_w1`: the random local
   batch id, the job's number and the window, ids only) counts only for a job of that batch in that scope file; a foreign or missing id's paid usage, and the summed usage of lines without one,
