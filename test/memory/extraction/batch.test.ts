@@ -154,6 +154,20 @@ describe("the batch runner (D415)", () => {
     expect(w.logs.join("\n")).not.toContain("Preisliste");
   });
 
+  it("names the links a batch delivery's proposals dropped in the done outcome, as the single claim does (D416)", async () => {
+    const api = setup();
+    const propose = w.proposals.propose.bind(w.proposals);
+    w.proposals.propose = async (proposal) => {
+      const answer = await propose(proposal);
+      return answer.outcome === "created" || answer.outcome === "waiting" ? { ...answer, links_dropped: 2 } : answer;
+    };
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.end();
+    await runner.tick();
+    expect(JSON.parse(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get() as string)).toEqual({ state: "done", entries: 1, links_dropped: 2 });
+  });
+
   it("gives a batch up whose submit never answered once the grace has passed, and counts its jobs a failure", async () => {
     const api = setup();
     api.lostAnswer = true;
