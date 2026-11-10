@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `groundnote keyholder enroll start|finish`, `disable` and `list` (architecture.md §16.9, D425): the host registers a
+  key holder only after it signed a challenge with its `auth_key` (`ssh-keygen -Y sign -n groundnote-sealed-enroll`) and
+  returned the nonce it decrypted from a blob to its recipient, once and within five minutes; the challenge survives a
+  restart (ops migration 0041). Recovery holders are never registered; `disable` sets `revoked_at` once; `list` shows
+  fingerprints, no key. A registered holder stays inert until a signed epoch names it.
+
 - `groundnote sealed chain pin` and `verify` (architecture.md §16.5, D424): the operator pins a scope's recipient chains
   on their own machine, from `--remote <host>` over ssh or from `--file`, into a pin store under
   `~/.config/groundnote/sealed-pins` (0700/0600). The instance is the operator's `--instance`, and a remote stays bound

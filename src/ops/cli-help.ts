@@ -235,6 +235,28 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "groundnote sealed chain pin --scope acme --instance home --remote ops@groundnote.example.org",
     ],
   },
+  "keyholder enroll": {
+    usage: [
+      "groundnote keyholder enroll start --holder <h-id> --kind always-on|interactive --recipient <age1…> --auth-key <file.pub> [--out <dir>] [--json]",
+      "groundnote keyholder enroll finish <challenge.json> --nonce <file> [--signature <file.sig>] [--json]",
+    ],
+    about:
+      "Registers a key holder on the host (ops socket) after it proved both keys: start writes the challenge <h-id>-enroll.json and the blob <h-id>-enroll.age, encrypted to the recipient; on the holder's machine decrypt the blob and sign the challenge with ssh-keygen -Y sign -n groundnote-sealed-enroll and the auth key; finish sends signature and nonce within five minutes. A challenge is used once, also by a failed finish. Recovery holders are never registered (sealed-holder-recovery). Answers sealed-off without the sealed block.",
+    examples: [
+      "groundnote keyholder enroll start --holder h-mini0001 --kind always-on --recipient age1… --auth-key mini-auth.pub",
+      "groundnote keyholder enroll finish h-mini0001-enroll.json --nonce h-mini0001-enroll.nonce",
+    ],
+  },
+  "keyholder disable": {
+    usage: ["groundnote keyholder disable <h-id> [--json]"],
+    about: "Revokes a key holder once, setting revoked_at (a second time answers sealed-holder-revoked; named disable like grants disable, AT6); the chains drop it only by a new signed epoch. Answers sealed-off without the sealed block.",
+    examples: ["groundnote keyholder disable h-mini0001"],
+  },
+  "keyholder list": {
+    usage: ["groundnote keyholder list [--json]"],
+    about: "Lists the registered key holders with kind, status and the fingerprints of recipient and auth key; no key and no nonce. Answers sealed-off without the sealed block.",
+    examples: ["groundnote keyholder list --json"],
+  },
   restore: {
     usage: ["groundnote restore --to <path> --scope <s> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]", "groundnote restore --ops --to <path> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]"],
     about: "Restores a scope from its backup into a new file, with checks and the journal's tombstones; needs no service. Without a journal newer than the restored state it refuses, unless --accept-lost-tombstones. --ops brings ops.sqlite back the same way, with its schema compared.",

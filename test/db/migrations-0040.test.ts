@@ -296,7 +296,8 @@ describe("the shape of the sealed tables", () => {
 describe("ops migration 0040: key_holder", () => {
   function ops(): Db {
     const db = openConnection(":memory:", { mustExist: false });
-    migrate(db, opsMigrations, (v) => {
+    // 0040 as shipped; ops 0041 refuses `recovery` ahead of these CHECKs (D425).
+    migrate(db, opsMigrations.filter((m) => m.version <= 40), (v) => {
       db.prepare("INSERT INTO meta (singleton, schema_version, created_at) VALUES (1, ?, ?)").run(v, AT);
     });
     return db;

@@ -1,0 +1,158 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { JSON_FLAG } from "./cli-args.js";
+import { callOps, type OpsHandler } from "./cli-grants.js";
+import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
+
+/**
+ * `groundnote keyholder enroll start|finish`, `disable` (sets `revoked_at`; AT6 keeps `revoke` out of command names), `list` (architecture.md §16.9, D425) over the ops socket. The
+ * holder decrypts the test blob and signs the challenge on its own machine in between; this CLI never sees a private key.
+ */
+
+const HOLDER_ID = /^h-[a-z0-9]{8}$/;
+
+const Holder = z
+  .object({
+    id: z.string(),
+    kind: z.enum(["always-on", "interactive"]),
+    recipient_fingerprint: z.string(),
+    auth_key_fingerprint: z.string(),
+    enrolled_at: z.string(),
+    revoked_at: z.string().nullable(),
+    status: z.enum(["active", "revoked"]),
+  })
+  .strict();
+const Started = z.object({ challenge: z.string(), holder: z.string(), statement: z.string(), namespace: z.literal("groundnote-sealed-enroll"), blob: z.string(), expires_at: z.string() }).strict();
+const Listed = z.object({ holders: z.array(Holder) }).strict();
+const ChallengeFile = z.object({ challenge: z.string().regex(/^[0-9a-f]{32}$/) }).loose();
+
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function answerOf<T>(schema: z.ZodType<T>, answer: unknown, what: string): T {
+  const parsed = schema.safeParse(answer);
+  if (!parsed.success) throw new CommandError("unexpected-response", `${what} answer has an unknown shape`);
+  return parsed.data;
+}
+
+/** Never overwrites: the files are what the holder is about to decrypt and sign. */
+function writeNew(path: string, content: string | Buffer): void {
+  try {
+    writeFileSync(path, content, { flag: "wx", mode: 0o644 });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new CommandError("target-exists", `${path} exists; keyholder enroll never overwrites`);
+    throw error;
+  }
+}
+
+function readText(path: string, what: string): string {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(path);
+  } catch {
+    throw new CommandUsageError(`cannot read the ${what} ${path}`);
+  }
+  try {
+    return STRICT_UTF8.decode(bytes);
+  } catch {
+    throw new CommandUsageError(`${path} is not UTF-8`);
+  }
+}
+
+function holderArg(value: string | undefined, usage: string): string {
+  if (value === undefined || !HOLDER_ID.test(value)) throw new CommandUsageError(usage);
+  return value;
+}
+
+/** The key line of an OpenSSH `.pub` file without its comment; the service checks the form. */
+function authKeyOf(path: string): string {
+  const [type = "", blob = ""] = readText(path, "auth key").trim().split(/\s+/);
+  return `${type} ${blob}`;
+}
+
+async function start(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, holder: { type: "string" }, kind: { type: "string" }, recipient: { type: "string" }, "auth-key": { type: "string" }, out: { type: "string" } } });
+  if (positionals.length !== 0) throw new CommandUsageError("keyholder enroll start takes no positional arguments");
+  const holder = holderArg(values.holder, "--holder h-<8 lower-case letters or digits> is required");
+  if (values.kind === undefined) throw new CommandUsageError("--kind always-on|interactive is required");
+  if (values.recipient === undefined) throw new CommandUsageError("--recipient <age1…> is required");
+  if (values["auth-key"] === undefined) throw new CommandUsageError("--auth-key <file.pub> is required");
+  const authKey = authKeyOf(resolve(io.cwd, values["auth-key"]));
+  const body = { holder, kind: values.kind, recipient: values.recipient, auth_key: authKey };
+  const answer = answerOf(Started, await callOps(ops, "keyholderEnrollStart", { body }), "enroll start");
+  const dir = resolve(io.cwd, values.out ?? ".");
+  const challengeFile = resolve(dir, `${holder}-enroll.json`);
+  const blobFile = resolve(dir, `${holder}-enroll.age`);
+  writeNew(challengeFile, answer.statement);
+  writeNew(blobFile, Buffer.from(answer.blob, "base64"));
+  emit(io, values.json, { challenge: answer.challenge, holder, namespace: answer.namespace, expires_at: answer.expires_at, challenge_file: challengeFile, blob_file: blobFile }, () => {
+    io.stderr(`enrollment of ${holder} started, valid until ${answer.expires_at}\n`);
+    io.stderr(`on the holder's machine, decrypt with its identity: age -d -i <identity> -o ${holder}-enroll.nonce ${blobFile}\n`);
+    io.stderr(`and sign with its auth key: ssh-keygen -Y sign -n ${answer.namespace} -f <auth key> ${challengeFile}\n`);
+    io.stderr(`then: groundnote keyholder enroll finish ${challengeFile} --nonce ${holder}-enroll.nonce\n`);
+  });
+  return EXIT.ok;
+}
+
+async function finish(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, signature: { type: "string" }, nonce: { type: "string" } } });
+  if (positionals.length !== 1) throw new CommandUsageError("keyholder enroll finish needs the challenge file");
+  if (values.nonce === undefined) throw new CommandUsageError("--nonce <file> with the decrypted nonce is required");
+  const file = resolve(io.cwd, positionals[0] ?? "");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readText(file, "challenge file"));
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new CommandUsageError(`${file} is not JSON`);
+    throw error;
+  }
+  const challenge = ChallengeFile.safeParse(parsed);
+  if (!challenge.success) throw new CommandUsageError(`${file} is no enrollment challenge`);
+  const signature = readText(resolve(io.cwd, values.signature ?? `${file}.sig`), "signature");
+  const nonce = readText(resolve(io.cwd, values.nonce), "nonce").trim();
+  const answer = answerOf(Holder, await callOps(ops, "keyholderEnrollFinish", { body: { challenge: challenge.data.challenge, signature, nonce } }), "enroll finish");
+  emit(io, values.json, answer, () => {
+    io.stderr(`enrolled ${answer.kind} holder ${answer.id}: recipient ${answer.recipient_fingerprint}, auth key ${answer.auth_key_fingerprint}\n`);
+    io.stderr("it receives nothing until a signed epoch names it (groundnote sealed chain draft)\n");
+  });
+  return EXIT.ok;
+}
+
+const ENROLL: Readonly<Record<string, (args: string[], io: CommandIo, ops: () => OpsCall) => Promise<number>>> = { start, finish };
+
+async function disable(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: JSON_FLAG });
+  if (positionals.length !== 1) throw new CommandUsageError("keyholder disable needs exactly one holder id");
+  const holder = holderArg(positionals[0], "keyholder disable needs a holder id h-<8 lower-case letters or digits>");
+  const answer = answerOf(Holder, await callOps(ops, "keyholderDisable", { params: { id: holder } }), "disable");
+  emit(io, values.json, answer, () => {
+    io.stderr(`revoked ${answer.id} at ${answer.revoked_at ?? ""}; remove it from every chain by a new signed epoch\n`);
+  });
+  return EXIT.ok;
+}
+
+async function list(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: JSON_FLAG });
+  if (positionals.length !== 0) throw new CommandUsageError("keyholder list takes no arguments");
+  const answer = answerOf(Listed, await callOps(ops, "keyholderList"), "list");
+  emit(io, values.json, answer, () => {
+    io.stderr(`${String(answer.holders.length)} key holders\n`);
+    for (const h of answer.holders) {
+      io.stderr(`${h.id} ${h.kind.padEnd(11)} ${h.status.padEnd(7)} enrolled ${h.enrolled_at}${h.revoked_at === null ? "" : `, revoked ${h.revoked_at}`}\n`);
+      io.stderr(`  recipient ${h.recipient_fingerprint}\n  auth key  ${h.auth_key_fingerprint}\n`);
+    }
+  });
+  return EXIT.ok;
+}
+
+export const KEYHOLDER_COMMANDS: Readonly<Record<string, OpsHandler>> = {
+  "keyholder enroll": (args, io, ops) => {
+    const [name = "", ...rest] = args;
+    const run = Object.hasOwn(ENROLL, name) ? ENROLL[name] : undefined;
+    if (run === undefined) throw new CommandUsageError("keyholder enroll needs start or finish");
+    return run(rest, io, ops);
+  },
+  "keyholder disable": disable,
+  "keyholder list": list,
+};

@@ -56,6 +56,10 @@ export const CLI_ROUTES = {
   sealedChain: { method: "GET", path: "/ops/sealed/:scope/chain", channel: "ops" },
   sealedChainDraft: { method: "POST", path: "/ops/sealed/:scope/chain/draft", channel: "ops" },
   sealedChainSubmit: { method: "POST", path: "/ops/sealed/:scope/chain", channel: "ops" },
+  keyholderList: { method: "GET", path: "/ops/keyholders", channel: "ops" },
+  keyholderEnrollStart: { method: "POST", path: "/ops/keyholders/enroll", channel: "ops" },
+  keyholderEnrollFinish: { method: "POST", path: "/ops/keyholders/enroll/finish", channel: "ops" },
+  keyholderDisable: { method: "POST", path: "/ops/keyholders/:id/disable", channel: "ops" },
 } as const satisfies Record<string, CliRoute>;
 
 export type RouteName = keyof typeof CLI_ROUTES;
