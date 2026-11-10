@@ -561,10 +561,55 @@ export function kindHealth(db: Db, hash: string | null): Record<ExtractionSource
   return out;
 }
 
+/**
+ * A re-extraction after a profile change stands still once no job of the current profile has ended for this long while
+ * its first job is older: a batch takes up to 24 hours and its correction run another round.
+ */
+export const STALL_HOURS = 2 * RESULT_DEADLINE_HOURS;
+
+const RESULT_STATES = "('done','empty','skipped','failed','budget','rejected_output')";
+
+/**
+ * Per stored version: first extractions overdue since `cutoff`, and the versions an older profile extracted, without
+ * and with a result of the current profile. A profile change makes every stored version due again at once; that is
+ * progress to report, not a deadline missed.
+ */
+function versionHealth(db: Db, hash: string, cutoff: string): { first: number; open: number; done: number } {
+  return db
+    .prepare(
+      `SELECT coalesce(sum(NOT reextraction AND NOT ended AND fetched_at <= ?), 0) AS first, coalesce(sum(reextraction AND NOT ended), 0) AS open,
+         coalesce(sum(reextraction AND ended), 0) AS done
+       FROM (
+         SELECT v.fetched_at,
+           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash <> ?) AS reextraction,
+           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash = ?
+             AND j.state IN ${RESULT_STATES}) AS ended
+         FROM (SELECT id AS source_id, 1 AS version, fetched_at FROM source WHERE kind <> 'manual'
+               UNION ALL SELECT source_id, version, fetched_at FROM source_version) v)`,
+    )
+    .get(cutoff, hash, hash) as { first: number; open: number; done: number };
+}
+
+/** No job of the current profile ended within `STALL_HOURS`, and its oldest was created before that. */
+function reextractionStalled(db: Db, hash: string, now: Date): boolean {
+  const since = iso(new Date(now.getTime() - STALL_HOURS * 3_600_000));
+  const row = db
+    .prepare(
+      `SELECT min(created_at) AS first, max(CASE WHEN state IN ${RESULT_STATES} THEN updated_at END) AS last FROM extraction_job WHERE profile_hash = ?`,
+    )
+    .get(hash) as { first: string | null; last: string | null };
+  return row.first !== null && row.first <= since && (row.last === null || row.last < since);
+}
+
 export interface ExtractionHealth {
   states: Partial<Record<JobState, number>>;
-  /** Versions stored more than `RESULT_DEADLINE_HOURS` ago without a result of the current profile: `doctor` red. */
+  /**
+   * Versions stored more than `RESULT_DEADLINE_HOURS` ago without a result of the current profile: `doctor` red. A
+   * version an older profile extracted counts only while its re-extraction stands still (`STALL_HOURS`).
+   */
   overdue: number;
+  /** Versions an older profile extracted: still without a result of the current profile, and with one. */
+  reextraction: { open: number; done: number };
   over_volume: number;
   /** Failed jobs of the current profile by error code; a `deliver-failed:` code is a fault of the service. */
   failed: Record<string, number>;
@@ -576,21 +621,8 @@ export function health(db: Db, hash: string | null, zone: string, now: Date): Ex
     (db.prepare("SELECT state, count(*) AS n FROM extraction_job GROUP BY state").all() as { state: JobState; n: number }[]).map((r) => [r.state, r.n]),
   ) as Partial<Record<JobState, number>>;
   const cutoff = iso(new Date(now.getTime() - RESULT_DEADLINE_HOURS * 3_600_000));
-  const overdue =
-    hash === null
-      ? 0
-      : (
-          db
-            .prepare(
-              `SELECT count(*) AS n FROM (
-                 SELECT id AS source_id, 1 AS version, fetched_at FROM source WHERE kind <> 'manual'
-                 UNION ALL SELECT source_id, version, fetched_at FROM source_version) v
-               WHERE v.fetched_at <= ? AND NOT EXISTS (
-                 SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash = ?
-                   AND j.state IN ('done','empty','skipped','failed','budget','rejected_output'))`,
-            )
-            .get(cutoff, hash) as { n: number }
-        ).n;
+  const versions = hash === null ? { first: 0, open: 0, done: 0 } : versionHealth(db, hash, cutoff);
+  const overdue = versions.first + (hash !== null && versions.open > 0 && reextractionStalled(db, hash, now) ? versions.open : 0);
   const overVolume = (db.prepare("SELECT count(*) AS n FROM extraction_job WHERE over_volume = 1").get() as { n: number }).n;
   const failed =
     hash === null
@@ -601,5 +633,5 @@ export function health(db: Db, hash: string | null, zone: string, now: Date): Ex
              WHERE state = 'failed' AND profile_hash = ? GROUP BY 1 ORDER BY 1`,
           )
           .all(hash) as { error: string; n: number }[]);
-  return { states, overdue, over_volume: overVolume, failed: Object.fromEntries(failed.map((r) => [r.error, r.n])), spent_usd_month: spentUsd(db, zone, now) };
+  return { states, overdue, reextraction: { open: versions.open, done: versions.done }, over_volume: overVolume, failed: Object.fromEntries(failed.map((r) => [r.error, r.n])), spent_usd_month: spentUsd(db, zone, now) };
 }

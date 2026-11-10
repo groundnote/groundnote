@@ -344,7 +344,7 @@ describe("acceptance §2", () => {
       const w = withChat({ chat: 50_000 });
       const status = extractionStatus(w.db, "acme", w.settings, w.now.at);
       expect(Object.keys(status).sort()).toEqual([
-        "cap_usd_month", "enabled", "failed", "max_tokens_per_job", "over_volume", "overdue", "profile_hash", "reserve_usd_job", "scope", "source_kinds", "spent_usd_month", "states",
+        "batches", "cap_usd_month", "enabled", "failed", "max_tokens_per_job", "over_volume", "overdue", "profile_hash", "reextraction", "reserve_usd_job", "scope", "source_kinds", "spent_usd_month", "states",
       ]);
       expect(status).toMatchObject({ scope: "acme", enabled: true, states: { queued: 2 }, overdue: 0, over_volume: 0, failed: {}, spent_usd_month: 0, cap_usd_month: 10, max_tokens_per_job: 400_000, reserve_usd_job: 4 });
       expect(status.source_kinds).toEqual({
@@ -468,6 +468,20 @@ describe("acceptance §2", () => {
     const hash = currentProfileHash(w.settings);
     expect(health(w.db, hash, "Europe/Berlin", new Date("2026-03-13T09:00:00Z")).overdue).toBe(0);
     expect(health(w.db, hash, "Europe/Berlin", new Date("2026-03-13T10:00:01Z")).overdue).toBe(1);
+  });
+
+  it("doctor counts a re-extraction after a profile change as progress, and as overdue only once it stands still", async () => {
+    const w = setup();
+    const old = currentProfileHash(w.settings) ?? "";
+    await deliver(w, await claimOne(w), result());
+    const changed = settingsWith({ extraction: { enabled: true, model: "claude-opus-5-5" } });
+    const hash = currentProfileHash(changed) ?? "";
+    expect(hash).not.toBe(old);
+    backfill(w.db, "acme", changed, new Date("2026-03-20T12:00:00Z"));
+    const at = (iso: string) => health(w.db, hash, "Europe/Berlin", new Date(iso));
+    expect(at("2026-03-20T13:00:00Z")).toMatchObject({ overdue: 0, reextraction: { open: 1, done: 0 } });
+    expect(at("2026-03-22T11:59:00Z").overdue).toBe(0);
+    expect(at("2026-03-22T12:00:01Z")).toMatchObject({ overdue: 1, reextraction: { open: 1, done: 0 } });
   });
 
   it("an output that follows an injection in the source never adopts anything itself: it goes through ProposalPort as a proposal", async () => {

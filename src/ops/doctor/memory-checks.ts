@@ -16,7 +16,18 @@ const NOT_ANSWERED = "the service did not answer over the ops socket";
 /** The run is nightly: one missed night warns. */
 export const QUALITY_MAX_HOURS = 26;
 
-export const MEMORY_CHECKS = ["memory-runners", "extraction-overdue", "extraction-failed", "extraction-token-limit", "extraction-cap", "quality", "notion-verification"] as const;
+export const MEMORY_CHECKS = [
+  "memory-runners",
+  "extraction-overdue",
+  "extraction-failed",
+  "extraction-token-limit",
+  "extraction-cap",
+  "extraction-batch",
+  "quality",
+  "notion-verification",
+] as const;
+/** The provider ends a batch within 24 hours; an open batch older than this has stalled. */
+export const BATCH_WARN_HOURS = 25;
 
 export interface MemoryFacts {
   /** False without a host or without an answer of the ops status route. */
@@ -47,6 +58,15 @@ function checkExtraction(statuses: readonly ExtractionStatus[] | null): Finding 
   const overdue = enabled.filter((s) => s.overdue > 0);
   if (overdue.length > 0) {
     return fail("extraction-overdue", overdue.map((s) => `${s.scope}: ${String(s.overdue)} overdue`).join("; "), "check the extraction runner (groundnote extraction status <scope>)");
+  }
+  // After a profile change every stored version is due again at once: progress to show, red only once it stands still.
+  const rerunning = enabled.filter((s) => s.reextraction.open > 0);
+  if (rerunning.length > 0) {
+    return warn(
+      "extraction-overdue",
+      rerunning.map((s) => `${s.scope}: re-extraction after a profile change, ${String(s.reextraction.open)} open, ${String(s.reextraction.done)} done`).join("; "),
+      "nothing to do while the numbers move; the line turns red once no job has ended for two days",
+    );
   }
   return ok("extraction-overdue", `no overdue job in ${String(enabled.length)} scope(s)`);
 }
@@ -120,6 +140,28 @@ function checkCap(statuses: readonly ExtractionStatus[] | null): Finding {
   return ok("extraction-cap", "one job's reservation fits under every cap");
 }
 
+/**
+ * The Message Batches of the scopes (D415): an open batch past the provider's 24 hours, a batch read whose DELETE still
+ * fails (its results stay with the provider, up to 29 days) and a batch the provider lost. Ids and counts only.
+ */
+function checkBatches(statuses: readonly ExtractionStatus[] | null, now: Date): Finding {
+  if (statuses === null) return skip("extraction-batch", NOT_ANSWERED);
+  const used = statuses.filter((s) => s.batches.open + s.batches.undeleted + s.batches.lost > 0);
+  if (used.length === 0) return ok("extraction-batch", "no batch open, undeleted or lost");
+  const hours = (at: string | null): number => (at === null ? 0 : Math.floor((now.getTime() - Date.parse(at)) / 3_600_000));
+  const line = (s: ExtractionStatus): string =>
+    `${s.scope}: ${String(s.batches.open)} open (oldest ${String(hours(s.batches.oldest_submitted_at))} h), ${String(s.batches.undeleted)} not deleted, ${String(s.batches.lost)} lost`;
+  const troubled = used.filter((s) => hours(s.batches.oldest_submitted_at) > BATCH_WARN_HOURS || s.batches.undeleted > 0 || s.batches.lost > 0);
+  if (troubled.length > 0) {
+    return warn(
+      "extraction-batch",
+      troubled.map(line).join("; "),
+      "see the service log (extraction-batch-*); a DELETE is repeated every tick, a lost batch's jobs run again; an orphaned batch is deleted in the Console",
+    );
+  }
+  return ok("extraction-batch", used.map(line).join("; "));
+}
+
 function checkQuality(answer: EvalStatusAnswer | null, now: Date): Finding {
   if (answer === null) return skip("quality", NOT_ANSWERED);
   const finding = qualityFinding({
@@ -142,5 +184,5 @@ function checkVerification(answer: NotionVerification | null): Finding {
 
 export function checkMemory(facts: MemoryFacts): Finding[] {
   if (!facts.asked) return MEMORY_CHECKS.map((id) => skip(id, NOT_ANSWERED));
-  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkCap(facts.extraction), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
+  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkCap(facts.extraction), checkBatches(facts.extraction, facts.now), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
 }

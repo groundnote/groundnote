@@ -177,6 +177,7 @@ export const CHECK_IDS = [
   "extraction-failed",
   "extraction-token-limit",
   "extraction-cap",
+  "extraction-batch",
   "quality",
   "notion-verification",
 ] as const;

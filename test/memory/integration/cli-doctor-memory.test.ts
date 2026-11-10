@@ -46,6 +46,8 @@ const STATUS = {
   profile_hash: "a".repeat(64),
   states: { queued: 1 },
   overdue: 2,
+  reextraction: { open: 0, done: 0 },
+  batches: { open: 0, oldest_submitted_at: null as string | null, undeleted: 0, lost: 0 },
   over_volume: 0,
   failed: { "deliver-failed:TypeError": 1, "token-limit:400000": 2, "token-limit:100000": 13 },
   spent_usd_month: 0,
@@ -142,6 +144,23 @@ describe("doctor lines of the memory phase", () => {
     expect(byId(checkMemory(facts({ extraction: [{ ...STATUS, cap_usd_month: 8, source_kinds: QUIET_KINDS }] })))["extraction-cap"]?.status).toBe("ok");
   });
 
+  it("warns on extraction-overdue while a re-extraction after a profile change moves, and fails only once it stands still", () => {
+    const moving = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, reextraction: { open: 40, done: 12 } }] })));
+    expect(moving["extraction-overdue"]).toMatchObject({ status: "warn", message: "acme: re-extraction after a profile change, 40 open, 12 done" });
+    const stalled = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 40, reextraction: { open: 40, done: 12 } }] })));
+    expect(stalled["extraction-overdue"]).toMatchObject({ status: "fail", message: "acme: 40 overdue" });
+  });
+
+  it("warns on extraction-batch for a batch past 25 hours, one not deleted or lost; open batches in time are ok", () => {
+    const batches = (b: Partial<typeof STATUS.batches>) => ({ ...STATUS, overdue: 0, batches: { ...STATUS.batches, ...b } });
+    const inTime = byId(checkMemory(facts({ extraction: [batches({ open: 1, oldest_submitted_at: "2026-11-07T02:00:00.000Z" })] })));
+    expect(inTime["extraction-batch"]).toMatchObject({ status: "ok", message: "acme: 1 open (oldest 10 h), 0 not deleted, 0 lost" });
+    const late = byId(checkMemory(facts({ extraction: [batches({ open: 1, oldest_submitted_at: "2026-11-06T10:00:00.000Z" })] })));
+    expect(late["extraction-batch"]).toMatchObject({ status: "warn", message: "acme: 1 open (oldest 26 h), 0 not deleted, 0 lost" });
+    expect(byId(checkMemory(facts({ extraction: [batches({ undeleted: 1 })] })))["extraction-batch"]?.status).toBe("warn");
+    expect(byId(checkMemory(facts({ extraction: [batches({ lost: 1 })] })))["extraction-batch"]?.status).toBe("warn");
+  });
+
   it("skips every line without an answer of the ops socket, and is ok when all is quiet", () => {
     expect(checkMemory(facts({ asked: false })).every((x) => x.status === "skip")).toBe(true);
     const quiet = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, failed: { "profile-replaced": 3, "token-limit:100000": 13, "token-limit": 1 }, source_kinds: QUIET_KINDS }] })));
@@ -149,6 +168,7 @@ describe("doctor lines of the memory phase", () => {
     expect(quiet["extraction-failed"]?.status).toBe("ok");
     expect(quiet["extraction-token-limit"]?.status).toBe("ok");
     expect(quiet["extraction-cap"]?.status).toBe("ok");
+    expect(quiet["extraction-batch"]?.status).toBe("ok");
     expect(quiet["notion-verification"]?.status).toBe("ok");
   });
 });

@@ -34,8 +34,6 @@ export const BATCH_MIN_WINDOW_TOKENS = 1000;
 export const SUBMIT_GRACE_MS = 10 * 60_000;
 /** Failed reads of an ended batch before it is deleted unread and its jobs count a failure. */
 export const COLLECT_FAILURES_MAX = 3;
-/** An open batch older than this warns in `doctor`: the provider ends every batch within 24 hours. */
-export const BATCH_WARN_HOURS = 25;
 
 export interface BatchRow {
   id: string;
