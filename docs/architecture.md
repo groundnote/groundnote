@@ -1681,7 +1681,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423, D424, D425.
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423, D424, D425, D426.
 
 ### 16.1 Invariants of the sealed store
 
@@ -1755,8 +1755,12 @@ const Sealed = z.object({
 }).strict();
 ```
 
-Doctor `sealed-recipients` (PR 2) fails per chain when `tier` or a `min_tier` differs from the signed
-chain; `sealed-plausibility-config` (PR 10) fails for a document kind in an `autonomous` scope without
+Doctor `sealed-recipients` (PR 2e, D426) fails per scope when `tier` or a `min_tier` differs from the signed
+chains (`kind_floors` of the newest strict epoch that counts), when a scope has no strict chain, when an epoch that
+counts fails the check again from epoch 1 (`effectiveChain`, `verifyNextEpoch` with `/usr/bin/ssh-keygen` and `instance` of the config;
+an epoch that does not count, voided or standard with a voided `strict_epoch`, is skipped) or when `/usr/bin/ssh-keygen` is not executable, and warns for a chain without a sealing head
+(`sealing_head` of `GET /ops/sealed/:scope/chain`). It guards against a wrong config or a damaged store, not against a
+root host, which can forge it; the warning for a registered holder that no epoch names follows after PR 2c-2; `sealed-plausibility-config` (PR 10) fails for a document kind in an `autonomous` scope without
 `dms`; `graph.profile_fields` (PR 13) refuses a key that names a sealed kind.
 
 ### 16.4 Storage and single writer (scope file, O2 decided)
@@ -2116,8 +2120,8 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   holder of their own. So while no strict epoch has evidence beyond such a confirmation, whoever controls the host can
   replace the strict chain by a rebase on base 0; against that only the pin on the operator's machine protects (CLI pin
   store, PR 2c-1). `sealed chain draft --rebase <base>` drafts a rebase from the stored hashes
-  (`sealed-rebase-base-invalid` for a voided base or one without a later epoch); `show` names `voided_by` and the
-  confirming holders, `export` adds every epoch's confirmations as signed (`statement`, `signature`).
+  (`sealed-rebase-base-invalid` for a voided base or one without a later epoch); `show` names `voided_by`, the
+  confirming holders and the `sealing_head` per chain (D426), `export` adds every epoch's confirmations as signed (`statement`, `signature`).
 - **Pinning on the operator's machine** (PR 2c-1, D424). `groundnote sealed chain pin --scope <s> --instance <name>
   --remote <host>` (or `--file <export>`) runs locally without the ops socket: it fetches `sealed chain export <s> --stdout` with
   `/usr/bin/ssh -a -x -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -- <host> …`

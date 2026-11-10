@@ -121,6 +121,15 @@ describe("sealed chains: verifyNextEpoch", () => {
     }
   });
 
+  it("refuses deeply nested bytes as not canonical instead of overflowing the stack", () => {
+    for (const depth of [9, 20_000]) {
+      const text = `${"[".repeat(depth)}${"]".repeat(depth)}`;
+      expect(parseSignedStatement(SET, Buffer.from(text, "utf8")), String(depth)).toEqual({ ok: false, code: "sealed-statement-not-canonical" });
+    }
+    const nested = canonicalJson({ ...strictSet(2), kind_floors: { "tax-id": [[[[[[[["strict"]]]]]]]] } });
+    expect(parseSignedStatement(SET, Buffer.from(nested, "utf8"))).toEqual({ ok: false, code: "sealed-statement-not-canonical" });
+  });
+
   it("a standard epoch verifies only against the pinned strict epoch's signers", async () => {
     expect(await code({}, signStatement(online, SET, standardSet(1)))).toBe("sealed-chain-unpinned");
     expect(await code(pinnedStrict(), signStatement(alwaysOnKey, SET, standardSet(1)))).toBe("sealed-not-a-signer");
