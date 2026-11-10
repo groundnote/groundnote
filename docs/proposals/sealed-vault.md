@@ -113,7 +113,7 @@ recovery key; the pinned recipient sets; the release audit (who saw what for whi
 | A13 | Detection misses a value (false negative) or seals a harmless number (false positive) | Detectors at intake with checksums; independent cross-check; a false positive is restorable by a person (11.3) | values without a detector (free-form IDs) stay plain until a person seals them |
 | A14 | DMS keeps copies (OCR text, archive version, thumbnails, trash, its own backups) | The DMS adapter scrubs all known copies and reports each; scrub only after the sealed copy is fully verified | the DMS's own backups until their retention ends |
 | A15 | Root registers its own key holder, or swaps a recipient, to receive future seals and re-seals | Recipient sets are signed by a pinned signer and pinned on every holder and in the CLI; whoever encrypts off the host uses only the pinned set; holders check every blob's stanzas against it; re-seal runs only on a newly signed epoch (4.6, 5.8) | blobs sealed **on** the host while root is present (root sees those values at intake anyway) |
-| A16 | Host forges what a person approves (operation text, Touch ID prompt) | The signer renders the operation from the bytes it signs; the holder renders the prompt from the signed operation; only the requester is host-asserted and labelled so (5.6) | a person signing an operation without reading it |
+| A16 | Host forges what a person approves (operation text, Touch ID prompt) | The signer renders the operation from the bytes it signs; the interactive holder shows the signed operation in its own window before the Touch ID prompt (with `age-plugin-se` the prompt text itself is the plugin's, S2b); only the requester is host-asserted and labelled so (5.6) | a person signing an operation without reading it |
 | A17 | Root uses intake as an equality oracle: it feeds guesses of a value as a repeated source and watches whether a new version appears (a date of birth is about 36,500 guesses) | Nothing compares a new value with a stored one: a hit in a masked-identical repeat only creates one candidate per source for a person, keeps no value, and looks the same to the host for an equal and a changed value; a new source version always seals new `pending` versions (11.1; the comparing alternative is O18) | — |
 
 **Residual risks to accept explicitly**: A9 and A10 within open operations (the price of automatic
@@ -146,8 +146,8 @@ an offline machine, without Groundnote. That is the main reason for age.
 
 | Holder | Key | Recipient type | Why |
 |---|---|---|---|
-| Always-on holder | preferred: a Secure Enclave P-256 key **without** user presence (non-exportable; spike S3); fallback: X25519 identity file `0600` under full-disk encryption | `age1tag1…` or `age1…` | must work unattended; a copied file is the weakness of the fallback |
-| Interactive holder | a dedicated Secure Enclave P-256 **key-agreement** key with access control "biometry, current set" | `age1tag1…` (stanza `p256tag`) | the Secure Enclave knows only NIST P-256; X25519 cannot live there |
+| Always-on holder | preferred: a Secure Enclave P-256 key **without** user presence (non-exportable; `age-plugin-se keygen --access-control=none --recipient-type=tag`, spike S3); fallback: X25519 identity file `0600` under full-disk encryption | `age1tag1…` or `age1…` | must work unattended; a copied file is the weakness of the fallback |
+| Interactive holder | a dedicated Secure Enclave P-256 **key-agreement** key with access control "biometry, current set", preferably made and used by the existing `age-plugin-se` (`--access-control=current-biometry --recipient-type=tag`, spike S2b); an own companion only if S2b fails | `age1tag1…` (stanza `p256tag`) | the Secure Enclave knows only NIST P-256; X25519 cannot live there |
 | Recovery | X25519 identity generated offline, printed | `age1…` | printable (`AGE-SECRET-KEY-1…`), readable by every age implementation |
 
 **Verified in this repo (2026-11-09):** the pinned `age-encryption` 0.3.1 encrypts to `age1tag1…`
@@ -161,14 +161,31 @@ belongs to it (used in 4.6).
 **Not verified, spike S1:** that the decapsulation of such a stanza can run with the shared secret from a
 CryptoKit `SecureEnclave.P256.KeyAgreement.PrivateKey` (Apple documents this key type; the HPKE key
 schedule after the raw ECDH secret then runs in software on the holder). Expected to work, to be proven
-with a round trip typage → Swift companion → plaintext.
+with a round trip typage → `age-plugin-se` identity (S2b) → plaintext; a CryptoKit round trip only if S2b fails.
 
 **Secretive.** Secretive keys are Secure Enclave P-256 keys, non-exportable, reachable by other programs
 only through the SSH agent protocol, which offers signing and no key agreement. ECDSA signatures from the
 Secure Enclave are randomized, so no stable key can be derived from a signature either. **Expected result
-of spike S2: Secretive cannot unwrap.** The interactive holder needs its own key-agreement key in a small
-companion (CryptoKit, same Touch ID mechanism Secretive uses). Secretive fits the **signer** role exactly
-(4.3).
+of spike S2: Secretive cannot unwrap.** Secretive fits the **signer** role exactly (4.3); the interactive
+holder needs a separate key-agreement key.
+
+**An existing tool before an own app (spike S2b).** `age-plugin-se` (MIT, Swift, Homebrew
+`age-plugin-se`, v0.2.1 of 2025-12-27; read from its README on 2026-11-10, not run yet) generates Secure
+Enclave keys for age with the access controls `none`, `passcode`, `any-biometry`,
+`any-biometry-and-passcode`, `any-biometry-or-passcode`, `current-biometry` and
+`current-biometry-and-passcode`, and since v0.2.0 emits **`tag` recipients** (`age1tag1…`) that age ≥ 1.3
+encrypts to natively, without the plugin; the same release adds post-quantum keys (`--pq`, always of the
+tag type; input to O9). If typage's `TagRecipient` and this plugin agree on the stanza (S2b, which replaces
+the separate interop question S4), the interactive holder needs **no own Secure Enclave code**: holder
+logic (operation check, journal, caps, sinks) stays in the Groundnote holder process, which hands the
+blob to `age -d -i <identity>` with the plugin, and the system shows the Touch ID prompt. The same plugin
+with `--access-control=none` is the candidate key form for the always-on holder (S3). What the plugin does
+not give: a Touch ID prompt that shows the operation (its prompt is the plugin's own text), and possibly
+one prompt per file instead of one per batch (S5). The binding of what a person approves to the operation
+then rests on the **signer** step (Secretive signs the operation rendered from the signed bytes, 4.3, S8),
+and the holder shows the operation in its own window before it calls the plugin; A16 is worded
+accordingly. Only if S2b fails (stanza mismatch, no usable access control, unusable prompt flow) does PR 6
+build a small own companion with CryptoKit.
 
 **Post-quantum.** Tax and pension numbers live for decades, so "harvest now, decrypt later" matters more
 here than for backups. typage offers hybrid ML-KEM recipients (`age1pq1…`, `age1tagpq1…`); the Secure
@@ -179,8 +196,8 @@ unchecked. Start classical, decide in O9.
 
 A **signer** is a person's signing key. It signs the epochs of both chains (4.6), operations (5.4), `confirm` and manual `seal`; holders and the
 CLI verify against pinned signer keys. Format: SSH signatures (`ssh-keygen -Y sign`, namespaces
-`groundnote-sealed-set` and `groundnote-sealed-op`), so a Secretive key with Touch ID or the companion's
-own Secure Enclave signing key serves, and verification needs only `ssh-keygen -Y verify` with an
+`groundnote-sealed-set` and `groundnote-sealed-op`), so a Secretive key with Touch ID serves (or, should S2b fail, the companion's
+own Secure Enclave signing key), and verification needs only `ssh-keygen -Y verify` with an
 `allowed_signers` file. Signers are named only in the **strict chain** of each scope (4.6), at least two:
 the interactive one and an **offline recovery signer** (an ed25519 key printed with the recovery identity), so losing the laptop does
 not lose the trust root. The signing tool renders what it signs from the bytes it signs, never from text
@@ -434,9 +451,10 @@ holder ──▶ sink (endpoint / display)   or   holder ──POST outcome {+ p
    blob's stanzas against the pinned chain of its tier (4.6). Then a hash-chained journal line (release id, op, ref,
    version, sink, requester, blob hash, time in UTC) **before** decrypting; then decrypt, envelope check
    (4.5) including the kind floor (4.6), delivery to the sink.
-4. **Interactive holder**: the companion's Touch ID prompt text is rendered **from the signed operation**
-   (scope, purpose, the ref's kind and subject, sink) plus "requested by `<grant>` (stated by the host)";
-   denial and timeout are outcomes too. Whether the system prompt shows the whole text is spike S5.
+4. **Interactive holder**: before the Touch ID prompt the holder shows, in its own window, the operation
+   rendered **from the signed bytes** (scope, purpose, the ref's kind and subject, sink) plus "requested by
+   `<grant>` (stated by the host)"; denial and timeout are outcomes too. With `age-plugin-se` (S2b) the
+   system prompt carries the plugin's own text; with an own companion it could carry the operation (S5).
 5. **Answer**: signed by the holder over release id, op, ref with version, blob hash, outcome, sink and
    decision time. The host writes the outcome row; for `caller` it keeps the plaintext in memory for the
    waiting caller or one fetch within `delivery_ttl_s`, then drops it. Never on disk, never in a log, never
@@ -954,8 +972,9 @@ see; the assistant never signs anything and never asks the operator to sign what
 it tests releases with the canary entry only.
 
 Steps: (1) choose per scope tier and detection level; (2) generate recovery identity and recovery signer
-offline, print both; (3) set up the interactive signer (Secretive or the companion) and the companion's
-decryption key; (4) enroll the always-on holder (spike S3 decides key form), set its caps, endpoints,
+offline, print both; (3) set up the interactive signer (Secretive) and the interactive holder's
+decryption key (`age-plugin-se keygen --access-control=current-biometry --recipient-type=tag`, or the
+companion if S2b failed); (4) enroll the always-on holder (spike S3 decides key form), set its caps, endpoints,
 optional pre-release check and notifier **on the holder**; (5) pin epoch 1 on each holder, comparing
 fingerprints on each screen, and sign it; (6) write `sealed` into `groundnote.json`; (7) `groundnote doctor`
 until `sealed-*` pass; (8) sign a canary operation and release the canary per tier and sink; (9) recovery
@@ -973,9 +992,17 @@ four rules apply.
 
 Sealed entries mostly concern people other than the operator (employees, family members, customers).
 
-- **Lawful basis** per kind and purpose: the operator names it (often a legal obligation, Art. 6(1)(c)
-  GDPR, for payroll and tax; a contract, Art. 6(1)(b); consent where nothing else applies). The purpose
-  list in `groundnote.json` is the place to tie each code to its basis.
+- **Lawful basis per scope**, named in the purpose list of `groundnote.json` (each purpose code carries
+  its basis). Sealing does not need the consent of the person concerned, and the design builds in no
+  consent step; it needs the basis that already covers holding the data:
+  - a **private scope** of a natural person (household papers, family members' documents): the household
+    exemption, Art. 2(2)(c) GDPR; the GDPR does not apply to purely personal or household activity;
+  - **company scopes**: performance of a contract or steps before one, Art. 6(1)(b) (customers,
+    applicants, employees), a legal obligation, Art. 6(1)(c)
+    (payroll, tax, anti-money-laundering identification), or legitimate interest, Art. 6(1)(f) (for
+    example identifying a contract partner), weighed and recorded by the operator.
+  Consent is one basis among others, not a precondition of the sealed store; whether a copy of a third
+  party's document may be held at all is the question of the next point, not of sealing.
 - **Data minimisation**: seal only what an operation needs; operations name explicit refs; a document kind
   may carry a note to black out fields the purposes do not need. National rules on copying identity
   documents may apply (for example in Germany the ID card act's rule on copies); the operator checks them,
@@ -994,12 +1021,12 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | PR | Content | Acceptance |
 |---|---|---|
 | 0 | this proposal only | security review closed; O1, O4, O13 and O14 decided by the operator (**open as of this draft**) |
-| 1 | **crypto spike** (separate directory, not shipped): S1 typage `age1tag1` → CryptoKit Secure Enclave key-agreement round trip with Touch ID; S2 Secretive cannot unwrap (expected); S3 always-on holder: Secure Enclave key without presence from a user agent after reboot and login, else file key; S4 interop with an existing Secure Enclave age plugin on `p256tag`; S5 Touch ID prompt text and batch reuse; S6 plaintext lifetime in Node (heap snapshot after a `caller` delivery); S7 document round trip times and MCP blob support; S8 SSH signatures with Secretive and Touch ID over an operation rendered from the signed bytes | a written result per question (works / does not, with output); key form per holder kind and signer form decided |
+| 1 | **crypto spike** (separate directory, not shipped): S1 typage `age1tag1` → CryptoKit Secure Enclave key-agreement round trip with Touch ID (only if S2b fails); S2 Secretive cannot unwrap (expected); **S2b `age-plugin-se` as the interactive holder's key** (`current-biometry`, `tag` recipient): typage encrypts, `age -d` with the plugin decrypts after Touch ID, prompt flow and per-file vs. batch prompts recorded, and the decision "existing tool or own companion" written down (replaces S4); S3 always-on holder: `age-plugin-se` key with `--access-control=none` from a user agent after reboot and login, else file key; S5 Touch ID prompt text and batch reuse; S6 plaintext lifetime in Node (heap snapshot after a `caller` delivery); S7 document round trip times and MCP blob support; S8 SSH signatures with Secretive and Touch ID over an operation rendered from the signed bytes | a written result per question (works / does not, with output); key form per holder kind and signer form decided |
 | 2 | signed recipient chains (two per scope, the strict chain as trust root with `kind_floors`), enrollment, holder and CLI pinning, structural blob check; threat model rows A8–A16, B11–B15 and glossary terms (sealed entry, key holder, signer, operation, release, "tombstone seal" set apart, O13) | a host-registered holder receives nothing without a signed epoch; an epoch signed by a non-signer or with a skipped number is refused by holder and CLI; a blob with an extra or missing stanza raises the alarm; re-seal starts only on a newly pinned epoch; a `strict` chain never lists an always-on recipient (property test); operations and `standard` epochs verify only against the strict chain's signers; a holder refuses a `standard` blob of a floored kind; re-seal and doctor `sealed-recipients` run per chain |
 | 3 | schema, store, create paths (API, CLI client-side), registries, export lists (metadata only), architecture test: `src/search/**`, `src/extraction/**`, `src/export/**` may not import `src/sealed/store.ts` | creating an entry without a pinned epoch of its chain is refused; a kind with `min_tier: strict` in a `standard` scope lands on the `strict` chain; table-count tests pass with every new column classified; a scope file (with WAL and free pages), a copy backup and an export contain no byte sequence of a test value created through the API; envelope round trip |
 | 4 | operations (draft, sign tool, revoke), release protocol, key-holder channel, reference always-on holder (daemon) with caps, journal, replay refusal, sinks `endpoint` and `caller`, events, **full `sealed-verify` of `standard` blobs** and doctor `sealed-unverified` | against a fake host that approves everything: a release without a signed operation, with a ref, requester or sink outside it, beyond `max_releases`, after `not_after` or with a journaled release id is refused by the holder; journal line before decryption; plaintext of `endpoint` releases never reaches the host; never in logs or on disk; every new `standard` blob reaches `verify_kind: full`; doctor warns at 24 hours and fails at 7 days |
 | 5 | reference contract, `resolve`, MCP tools, HTTP routes, errors, `pending` and `origin` | contract tests for every error code; `release-consumed` on second fetch; cross-scope ref → `scope-not-allowed` without existence leak; an agent-created entry is `pending` and refused for an operation |
-| 6 | interactive holder companion (Swift, Secure Enclave, Touch ID): decrypt, `display` sink, prompt from the signed operation, batch full verify of `strict` blobs, `confirm` signature | release of a `strict` entry with Touch ID; denial and timeout recorded; a prompt never shows text that is not in the signed operation except the labelled requester; `strict` blobs reach `verify_kind: full` after one batch |
+| 6 | interactive holder (Groundnote holder process with `age-plugin-se` per S2b; a small own Swift companion only if S2b failed): decrypt with Touch ID, `display` sink, the signed operation shown before the prompt, batch full verify of `strict` blobs, `confirm` signature via the signer | release of a `strict` entry with Touch ID; denial and timeout recorded; a prompt never shows text that is not in the signed operation except the labelled requester; `strict` blobs reach `verify_kind: full` after one batch |
 | 7 | **recovery**: recovery signer, `groundnote sealed recover`, `canary` kind and one canary entry per scope and chain, drill with `sealed.recovery_attested_at` and doctor `sealed-recovery`, re-seal after loss of the interactive holder | with the interactive holder removed: the recovery signer signs the next epoch and every holder accepts it; a `strict` canary is read on an offline machine with `age -d` and the paper identity and re-sealed to the new interactive recipient; a release of it then works with the new Touch ID key; doctor fails `sealed-recovery` after 365 days |
 | 8 | maintenance: lock, versions, shred, delete via redaction targets, revocation list, restore replay, recovery export with `sealed_export_log`, deletion events with outbox and event feed (13), doctor | delete → restore of an older copy → entry deleted again and holders refuse; a deletion produces exactly one content-free event, redelivered until acknowledged; deletion page names backup expiry and open recovery exports |
 | 9 | detectors (checksums verified against official specifications), intake masking of the whole request, canonical mask for hashes and repeats, query masking, `search_log` masking, intake refusal `sealed-value-detected`, JEV withholding | byte test (scope file with WAL and free pages, copy backup, export, extraction pack, JEV request body of a fake client) for a mail through a feeder **and through the lane path**, with the value also in the **title**; `source_lane.request_json` holds no value; **no hash over the value**: a test value drawn from a small space (10^4 candidates around a fixed prefix) is ingested, the raw-text hash and every window hash is computed for each candidate, and none equals any stored hash column (`fulltext_sha256`, `content_sha`, dedup keys); an identical repeat writes nothing; a masked-identical repeat with a hit creates one `recheck` candidate per source (a second read adds none) and keeps no value; the host's observable state is the same for an equal and a changed value (oracle test); a new source version yields new `pending` versions and operations keep releasing the last confirmed one; a search query holding the value leaves it neither in the JEV request body nor in `search_log` |
@@ -1021,14 +1048,14 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | O6 | Export of sealed tables | metadata only by default; ciphertext only through the ad hoc recovery export (10) |
 | O7 | Purpose codes: fixed list in code or configurable | configurable list, each code tied to a lawful basis in the guide |
 | O8 | Release count: one value per release inside an operation, or a reusable window | one per release, bounded by the operation's `max_releases` |
-| O9 | Post-quantum hybrid recipients for long-lived numbers | classical now; revisit after S4 and age's rules on mixing recipient types |
+| O9 | Post-quantum hybrid recipients for long-lived numbers | classical now; revisit after S2b (`age-plugin-se --pq` makes post-quantum Secure Enclave tag keys) and age's rules on mixing recipient types |
 | O10 | Notification of automatic releases | events as in 5.7, the rest as a daily digest |
 | O11 | Recovery: paper material in two places, or Shamir 2 of 3 | paper in two places (identity and recovery signer); Shamir optional, documented, not built |
 | O12 | Where national rules restrict copies of ID documents, may the scan be sealed at all, or only the number | operator's legal check before enabling `id-card-scan` |
 | O13 | Name collision with the tombstone seal (`redaction_seal`, `docs/redaction.md` §1): (a) keep "sealed entry" and `groundnote:sealed/…`, identifier rule of the introduction; (b) rename the feature (for example "escrowed entry", `groundnote:escrow/…`), which breaks the reference other planning already uses; (c) rename the tombstone's "seal" in prose to "close" (the table name stays, so code keeps the word) | (a): the reference is a contract already relied on, the identifier rule keeps code unambiguous, and (c) would rewrite a built and reviewed document for prose alone |
 | O14 | Meaning of `partial` once values are sealed at intake: the requirement says "scrub the original only after approval"; this draft replaces Groundnote's copy at intake in every level and lets the approval decide finality (restore or final) and the scrub of originals outside | accept: a plaintext copy waiting for approval is exactly the gap the review found |
 | O15 | May operations name the sink `caller` (value into the model's context) at all | yes, only where the signed operation lists it; drafts by agents default to `endpoint`/`display` |
-| O16 | Who signs operations in an "always-on only" setup | a signer stays mandatory (Secretive or the companion on the laptop, recovery signer offline); without a signer there are no releases |
+| O16 | Who signs operations in an "always-on only" setup | a signer stays mandatory (Secretive on the laptop, recovery signer offline); without a signer there are no releases |
 | O17 | Who writes the stub and scrubs the DMS original: Groundnote through an adapter with write and delete rights, or an external executor that reports `scrubbed` with `complete` (13) | open; the executor variant keeps write and delete rights in the DMS out of Groundnote at the price of trusting the executor's report (mitigated by the required read-only check; a failing check leaves the report pending) |
 | O18 | Value changes in masked-identical repeats: (B, default) a candidate for a person per source, no comparison; (A) a holder compares the new value with the entry's current version in its own process, equal is dropped, different becomes a `pending` version | B. A gives an active root an equality oracle (A17): each guess is one repeat, readable from whether a version appears. Caps per entry and day on the holder, a journal line per comparison and an alarm above a threshold would bound it (a date of birth needs about 36,500 guesses; at 5 a day that is about 20 years), but on `standard` no person sees a single comparison, so the residual risk is a slow guessing attack the operator must notice from the alarms |
 
@@ -1048,7 +1075,7 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | 10 | Two-agent chain, three levels, retroactive pass, ties to approval modes and secret scan | 11, 12 |
 | 11 | Threat model | 3 |
 | 12 | OSS profile model; setup with an AI incl. holders, tiers, recovery | 14, 15, 5.8, 17 PR 7 and 13 |
-| — | Third-party data: consent, GDPR | 16 |
+| — | Third-party data: lawful basis per scope (household exemption, contract, legal obligation, legitimate interest), no consent step | 16 |
 | — | Cryptography with rationale, verified vs. spike | 4, 17 PR 1 |
 | — | Key flow, loss, rotation, recovery | 4.6, 5.6, 5.8 |
 | — | PR order with acceptance, open decisions | 17, 18 |
