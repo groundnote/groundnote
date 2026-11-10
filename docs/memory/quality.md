@@ -55,7 +55,7 @@ first one comes from the first nightly run of package 8.
 | D346 | The capture case is "source → expected entries". | The case holds the full context pack. | The measure must not move when package 3 changes how packs are built; package 8 writes packs with the dry run. |
 | D347 | §10 step 4 "goes live only with a green run". | `quality_run.fingerprint` and `QualityGate.greenFor` / `groundnote eval check --scope --fingerprint`: exit 0 only with a green run of that profile. Package 7 decides which hash to pass (`profileHash` plus ruleset and search). | The gate needs a name for "this change"; the fingerprint is that name. |
 
-## Open points for the coordinator
+## Open points for the maintainers
 
 - **The eval directory is the server's setting.** The run is meant to go through the ops socket; the
   service then reads `GROUNDNOTE_EVAL_DIR` from its own environment (the unit in `examples/` sets it

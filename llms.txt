@@ -1,0 +1,61 @@
+# Groundnote
+
+> Groundnote is a self-hosted MCP server. It keeps the rules from meetings, mail and documents with
+> quote, source and date, lets a person approve them, and gives them back to an AI assistant through
+> MCP tools and an HTTP API. One SQLite file per scope, append-only history, search in three stages.
+
+Links point into the repository (https://github.com/groundnote/groundnote); the copy served by the
+website links to the rendered pages. Operators start with the guides; contributors start with
+AGENTS.md. Commands in the guides assume a Docker container called `groundnote`; without Docker, run
+`node dist/ops/cli.js` from a built checkout instead.
+
+## Operator guides
+
+- [Guide index](docs/guide/README.md): every operator task and the guide for it
+- [Quickstart](docs/guide/quickstart.md): a local test instance in Docker, from build to the first approved rule
+- [Install with Docker](docs/guide/install-docker.md): production with volumes, Cloudflare Access and the nightly backup
+- [Install without Docker](docs/guide/install-bare-metal.md): Node.js, a service unit, hardware and disk encryption
+- [Connect MCP clients](docs/guide/mcp-clients.md): Claude Code, Claude Desktop and web, Cursor, VS Code
+- [Sources overview](docs/guide/connectors/README.md): which source comes in how
+- [Microsoft 365](docs/m365.md), [Gmail](docs/guide/connectors/gmail.md), [IMAP](docs/guide/connectors/imap.md), [Jamie](docs/guide/connectors/jamie.md), [Notion](docs/guide/connectors/notion.md), [Paperless](docs/guide/connectors/paperless.md), [ClickUp and HubSpot](docs/guide/connectors/clickup-hubspot.md): one guide per source
+- [Extraction](docs/guide/extraction.md): internal API runner or external subscription runner, models, cost, caps
+- [Approval and autonomy](docs/guide/approval-and-autonomy.md): modes A, B and C in practice
+- [Security checklist](docs/guide/security.md): what an operator must set up
+- [Backup, restore, upgrade](docs/guide/backup-restore-upgrade.md): back up, prove a restore, move, upgrade with a way back
+- [Operations](docs/guide/operations.md): `doctor`, nightly runs, logs, common failures
+- [Profiles and vault](docs/guide/profiles-and-vault.md): what exists today and what is planned
+- [FAQ](docs/guide/faq.md): short answers
+
+## Reference
+
+- [Configuration reference](docs/guide/configuration-reference.md): every key of `groundnote.json`, generated from the schema
+- [Configuration](docs/configuration.md): environment variables, Cloudflare Access, explanations
+- [CLI](docs/cli.md): every command and every `doctor` line
+- [Providers](docs/providers.md): which text goes to which provider
+- [Backup](docs/backup.md): backup in depth, Litestream
+
+## Security
+
+- [SECURITY.md](SECURITY.md): reporting a vulnerability
+- [Threat model](docs/security/threat-model.md): attackers, trust boundaries and controls
+- [Data at rest](docs/security/data-at-rest.md): volume encryption, file permissions, erasure
+
+## Using Groundnote from an agent
+
+- [Guide for agents](docs/agents.md): the MCP tools and prompts, with example conversations
+
+## Contributing
+
+- [AGENTS.md](AGENTS.md): commands, conventions and where things are in the code
+- [CONTRIBUTING.md](CONTRIBUTING.md): sign-off, development setup, changing the contract
+
+## Design documents (background)
+
+- [Architecture](docs/architecture.md): the binding contract for data model, API and authentication
+- [Approval modes](docs/approval-modes.md): modes A, B and C and the mandatory exceptions
+- [Knowledge graph](docs/graph.md): entities and links
+- [Feeders](docs/feeders.md): mail, meeting and document sources in detail
+- [Memory](docs/memory.md): extraction of rules, notes and commitments from sources
+- [Redaction](docs/redaction.md): erasure, crypto-shredding and encryption at rest
+- [Glossary](docs/glossary.md) and [deviations](docs/abweichungen.md) from the German contract
+- [Changelog](CHANGELOG.md)
