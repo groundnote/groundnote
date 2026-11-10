@@ -14,6 +14,13 @@ import { sshKeyBlob } from "./statements.js";
 export type SshSignatureCode = "sealed-signature-malformed" | "sealed-not-a-signer" | "sealed-signature-invalid";
 export type SshSignatureResult = { ok: true; fingerprint: SshFingerprint; key: SshPublicKey } | { ok: false; code: SshSignatureCode };
 
+/**
+ * The holder's proof of possession of its `auth_key` at enrollment (D425). Not a statement of `SEALED_STATEMENTS`: it is
+ * signed with the `auth_key`, which authenticates the channel only, and nothing a holder states is checked with it.
+ */
+export const SEALED_ENROLL_NAMESPACE = "groundnote-sealed-enroll";
+export type SshNamespace = SealedNamespace | typeof SEALED_ENROLL_NAMESPACE;
+
 const ARMOR = /^-----BEGIN SSH SIGNATURE-----\n([A-Za-z0-9+/=\n]+)\n-----END SSH SIGNATURE-----\n?$/;
 const MAGIC = Buffer.from("SSHSIG", "ascii");
 /** `ssh-keygen -Y verify` answers in milliseconds; a hang is a broken tool, not a slow signature. */
@@ -81,7 +88,7 @@ function runVerify(keygen: string, args: readonly string[], message: Uint8Array)
  */
 export async function verifySshSignature(input: {
   keygen: string;
-  namespace: SealedNamespace;
+  namespace: SshNamespace;
   message: Uint8Array;
   signature: string;
   signers: readonly SshPublicKey[];
