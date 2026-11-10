@@ -266,7 +266,9 @@ both readable by the service.
 | German | English | Notes |
 |---|---|---|
 | versiegelter Eintrag | sealed entry (`sealed_entry`, id `<scope>-s<nnnn>`) | ref `groundnote:sealed/<scope>/<sid>[@<n>]`, internal `sealed/<scope>/<sid>@<n>`; one age file per version (`sealed_version`, `sealed_blob`); the whole is the sealed store (`src/sealed/`) |
-| Schlüsselhalter | key holder (`key_holder`) | kinds `always-on`, `interactive`, `recovery`; decrypts on its own machine and never sends a key |
+| Schlüsselhalter | key holder (`key_holder`, id `h-<8>`) | kinds `always-on`, `interactive`, `recovery`; decrypts on its own machine and never sends a key; signs its statements with the `signing_key` of its entry in the signed chain, never with the channel's `auth_key` |
+| Attestierung | attestation (`SealedAttest`, row in `sealed_blob_check`) | a holder's signed statement that it checked a blob (`structural`, `full`); a policy confirmation counts only with a `full` one over that hash |
+| Sperrlistenkopf | revocation head (`SealedRevocationHead`) | one signed statement per instance: `seq`, `at` and per scope the `digest` of its revocation list; counts for a scope only if its signer is in that scope's strict chain, and renews a holder's 24-hour freshness only over the direct path |
 | Unterzeichner | signer | a person's SSH signing key (Secretive, Touch ID), never the login key; plus an offline recovery signer; listed only in the strict chain |
 | Empfängerkette · Epoche · Stufe | recipient chain (`sealed_recipient_set`) · epoch · tier `standard` · `strict` | the strict chain is the trust root (`signers`, `kind_floors`) |
 | Vorgang | operation (`sealed_operation`, `op-<12>`) | signed statement: purpose, refs, requesters, sinks, `max_releases`, `not_after` |

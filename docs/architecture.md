@@ -1681,7 +1681,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviation D417.
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418.
 
 ### 16.1 Invariants of the sealed store
 
@@ -1693,7 +1693,7 @@ Binding from the PR named; section 1 takes them over when that PR merges.
 | S2 | **No value at rest, no hash of a value.** Outside a holder a value or document exists only inside an age file; no table, log, index, export, extraction pack, JEV request or `search_log` row holds it or a hash or HMAC over it (sole exception: the holder-signed restore allowance, proposal §11.3). Values are padded to 256-byte buckets, documents to 64 KiB | 3, 9 |
 | S3 | **No standing access.** Plaintext leaves a holder only in a release inside an operation a signer signed; the holder checks it on its own state (16.8) | 4 |
 | S4 | **Signed means bound.** Every blob is encrypted to a chain a signer signed and the encrypting party pinned; every signed statement names its `instance` and `scope`, and host and holder verify it against the pinned strict chain of exactly that scope (16.5); sole exception the instance-wide `SealedManifest` (Q14) | 2 |
-| S5 | **Append-only.** Sealed tables of the scope file are append-only by trigger (invariant 1); a version's status is derived from its events (16.6); a blob's content goes only by a redaction tombstone (16.4). Columns the proposal sets after the insert (`sealed_blob.structure_ok`, `verified_*`, `sealed_operation.signature`, `signed_at`, `sealed_candidate.state`) are never updated: each becomes an appended attestation, signature or state row, and the current value is derived like a version's status (Q2 decided) | 3, 8 |
+| S5 | **Append-only.** Sealed tables of the scope file are append-only by trigger (invariant 1); every row is complete at its insert and no column is set later; a version's status is derived from its events (16.6); a blob's content and a candidate's character offsets go only by a redaction tombstone (16.4). What the proposal set after the insert is an appended row of its own table (16.4), the current value derived like a version's status (Q2 decided): `sealed_blob.structure_ok` and `verified_*` → `sealed_blob_check`; `sealed_operation.signature`, `signer_fingerprint` and `signed_at` → `sealed_operation_signature`; `sealed_release_outcome.delivered_at` → `sealed_release_delivery`; `sealed_reseal_run.count` and `ended_at` → `sealed_reseal_run_end`; `sealed_candidate.verdict` → `sealed_candidate_verdict`; `outcome`, `entry_id`, `state` and `state_since` → `sealed_candidate_state`; the offsets of `location` → `sealed_candidate_offsets`; a resolved subject → a new version (16.4) | 3, 8 |
 | S6 | **Set only in `groundnote.json`.** Tier and detection level of a scope; no MCP tool, route or form changes them, and no MCP tool signs, locks or deletes | 2, 5 |
 | S7 | **Identifier rule** (O13 decided (a), 16.12; glossary "Sealed entries"): every identifier of the feature begins with `sealed`; the bare words `seal`, `unsealed`, `redaction_seal` stay the tombstone's (Q7) | 2 |
 
@@ -1716,7 +1716,9 @@ encryption to `age1tag1…` uses typage's `TagRecipient`, no plugin, no native c
 
 Off by default (operator decision 2026-11-10): without the block no scope has a tier, nothing is sealed and
 sources are stored as today; a scope not under `sealed.scopes` has detection `off`. Section 3 gains the key
-with PR 2; until then it refuses the start. Caps, sink endpoints, the pre-release check and the notifier
+with PR 2; until then it refuses the start. **In production the block stays absent until PR 8 has merged:**
+before it no sealed entry, version or blob can be shredded or deleted, so an erasure request could not be
+met (16.4). Caps, sink endpoints, the pre-release check and the notifier
 live on the holder, never here. "proposal" marks an example value of proposal §5.1 whose PR fixes it.
 
 ```ts
@@ -1734,7 +1736,7 @@ const Sealed = z.object({
     dms: z.object({ types, pages, channels }).strict().optional(),       // plausibility, pages = [min, max] (PR 10)
   }).strict()),
   subject_types: z.array(EntityType),                                    // default person, organisation (PR 3)
-  max_document_bytes: z.number().int(),                                  // default 20 MiB, route limit of POST /v1/sealed only (Q10 decided)
+  max_document_bytes: z.number().int(),                                  // default 20 MiB, body limit of POST /v1/sealed and POST /v1/sealed/:scope/:sid/versions only (Q10 decided)
   purposes: z.record(PurposeCode, z.object({                             // PR 4; a configurable map: O7
     basis: z.enum(["art-6-1-b", "art-6-1-c", "art-6-1-f", "art-2-2-c"]),
     scopes: z.array(ScopeName).optional() }).strict()),                  // set: usable only where op.scope is listed
@@ -1752,42 +1754,65 @@ chain; `sealed-plausibility-config` (PR 10) fails for a document kind in an `aut
 
 ### 16.4 Storage and single writer (scope file, O2 decided)
 
-Scope-file migrations `00NN-sealed*.ts` and an ops migration, numbered when their PR lands. One writer per
-table; the service is the only process that writes (section 4).
+Scope-file migrations `00NN-sealed*.ts` and an ops migration, numbered when their PR lands. The schema PR
+ahead of PR 2 adds `sealed_recipient_set`, `sealed_entry`, `sealed_version`, `sealed_blob`,
+`sealed_blob_check` and ops `key_holder`, whose shapes this section fixes; every other table comes with the
+PR named in its row. One writer per table; the service is the only process that writes (section 4). Every
+row is complete at its insert and no column is set later (S5): where the proposal set a column afterwards,
+the row below it holds that value.
 
 | Table | Columns | Writer | PR |
 |---|---|---|---|
-| `sealed_recipient_set` | `tier`, `epoch`, `statement` (`RecipientSet`), `signature`, `signer_fingerprint`, `received_at` | service stores what a signer signed; the copy pinned on the holders is authoritative | 2 |
-| `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `count`, `started_at`, `ended_at` | service, on a signed holder answer | 2 |
-| `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `subject_type`, `subject_ref`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | 3 |
-| `sealed_version` | `entry_id`, `n`, `valid_until`, `document_date` (`Day`), `media_type`, `size_bucket`, `created_at`, `created_by` | `src/sealed/store.ts` | 3 |
-| `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256`, `structure_ok`, `verified_at`, `verified_by`, `verify_kind` (`structural`, `full`) | gen 1: `store.ts`; gen > 1 and verification: service, on a signed holder upload | 3; 2, 4 |
-| `sealed_event` | `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by`, `statement`, `signature` (every kind, 16.5), `reason_code` | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person | 6, 8, 10, 12 |
-| `sealed_operation` | `op`, `statement` (`SealedOperation`), `signature` (null while drafted), `drafted_by`, `signer_fingerprint`, `signed_at` | service: draft from `sealed-release`, signature only as a signer made it | 4 |
+| `sealed_recipient_set` | `tier`, `epoch`, `statement` (`RecipientSet`), `signature`, `signer_fingerprint`, `received_at` | service stores what a signer signed; the copy pinned on the holders is authoritative | schema |
+| `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 2 |
+| `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 2 |
+| `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
+| `sealed_version` | `entry_id`, `n`, `subject_type`, `subject_ref` (the version's `Subject`, encoding below), `valid_until`, `document_date` (`Day`), `media_type`, `size_bucket`, `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
+| `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: service, on a signed holder re-seal upload | schema; 3, 2 |
+| `sealed_blob_check` | `entry_id`, `n`, `gen`, `blob_sha256`, `verify_kind` (`structural`, `full`), `ok`, `holder_id`, `statement` (`SealedAttest`), `signature` (the holder's, 16.6), `checked_at` | service, storing what a holder signed | schema; 2, 4, 6 |
+| `sealed_event` | `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 5, 6, 8, 10, 12 |
+| `sealed_operation` | `op`, `statement` (`SealedOperation`), `drafted_by`, `drafted_at` | service: draft from `sealed-release` | 4 |
+| `sealed_operation_signature` | `op` (at most one row), `signature`, `signer_fingerprint`, `signed_at` | service, storing what a signer signed (route in 16.10) | 4 |
 | `sealed_operation_revoke` | `op`, `statement` (`SealedRevoke` `revoke-op`), `signature`, `signer_fingerprint`, `received_at` | service, storing what a signer signed (route in 16.10) | 4 |
 | `sealed_release` | `id`, `op`, `entry_id`, `n`, `sink`, `requester_grant`, `requested_at`, `expires_at` | service, for a caller with `sealed-release` | 4 |
-| `sealed_release_outcome` | `release_id`, `outcome` (`released`, `denied`, `expired`), `reason_code`, `holder_id`, `holder_sig`, `decided_at`, `delivered_at` | service, on a signed holder answer or on expiry; the holder is the author | 4 |
-| `sealed_candidate` | `id`, `location` (ref + segment; character offsets only for retroactive candidates, cleared by the scrub), `kind`, `detector`, `checksum_ok`, `subject_ref`, `verdict`, `outcome`, `entry_id`, `state` (`recheck`, `held`, `final`, `dismissed`, `masked`, `scrub-pending`, `scrubbed`), `state_since`; **no value** | detector D the row, verifier V `verdict`, policy `outcome` and `state` | 9–12 |
-| `key_holder` (ops) | `id`, `kind` (`always-on`, `interactive`, `recovery`), `recipient`, `auth_key`, `enrolled_at`, `revoked_at` | service via the ops socket | 2 |
+| `sealed_release_outcome` | `release_id`, `outcome` (`released`, `denied`, `expired`), `reason_code`, `holder_id`, `holder_sig`, `decided_at` | service, on a signed holder answer or on expiry; the holder is the author | 4 |
+| `sealed_release_delivery` | `release_id` (at most one row), `delivered_at` | service: the one fetch of a `caller` value, otherwise the holder's signed delivery report | 4 |
+| `sealed_candidate` | `id`, `location` (ref + segment, no offsets), `kind`, `detector`, `checksum_ok`, `subject_ref`, `found_at`; **no value** | intake detector D | 9 |
+| `sealed_candidate_offsets` | `candidate_id` (at most one row), `start`, `end` (character offsets, retroactive candidates only) | the retroactive pass; removed only by the scrub's tombstone | 11 |
+| `sealed_candidate_verdict` | `candidate_id`, `verdict`, `at` | verifier V | 10 |
+| `sealed_candidate_state` | `candidate_id`, `seq`, `state` (`recheck`, `held`, `final`, `dismissed`, `masked`, `scrub-pending`, `scrubbed`), `outcome`, `entry_id`, `since`, `by` | policy, or a person on the approval channel; the last row holds | 9–12 |
+| `key_holder` (ops) | `id` (`HolderId`), `kind` (`always-on`, `interactive`, `recovery`), `recipient`, `auth_key` (authenticates the channel only; no statement is checked with it), `enrolled_at`, `revoked_at` (set once by a guard trigger; ops is outside S5) | service via the ops socket | schema; 2 |
 | `sealed_revocation` (ops) | `scope`, `sid`, `at`, `statement`, `signature` (`SealedRevoke` `delete`): the deny list holders mirror | service via the ops socket | 8 |
 | `sealed_export_log` (ops) | ad hoc ciphertext exports with destroy-by date | service via the ops socket | 8 |
 
 ```ts
-const Subject = z.discriminatedUnion("type", [                // PR 3; no free-text label, by design
+const Subject = z.discriminatedUnion("type", [                // PR 3; no label a caller types, by design (16.8: subject_label)
   z.object({ type: z.literal("entity"), ref: EntityRef }),     // same scope, type in sealed.subject_types
   z.object({ type: z.literal("external"), system: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/),
              key: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/) }), // opaque id of an operator database
-  z.object({ type: z.literal("unresolved") }),                 // sealed at intake; the entry stays pending
+  z.object({ type: z.literal("unresolved") }),                 // sealed at intake; the version stays pending
 ]);
 ```
 
-No sealed table is in an FTS, lexical, vector or passage index or in `DERIVED_PURGES`; every column is
-classified in `REDACTION_COLUMNS` (PR 3). **Export** (PR 3, O6): the sealed tables of the scope file except
-`sealed_candidate` are in `EXPORTED_TABLES` without the `blob` column; `sealed_candidate` is in
-`NOT_EXPORTED_TABLES` and its `location` is readable only on the approval channel; the ops tables are never
-exported. This breaks export consumers; proposal §12 names `groundnote-export/3`, which D410 already took, so
-the sealed tables come with `groundnote-export/4` (Q3 decided). Ciphertext leaves only through `groundnote sealed recovery-export` (PR 8), logged with a destroy-by
-date. **Redaction targets** (PR 8; [redaction.md](redaction.md) §3.6 extends its registry then):
+**Subject per version** (decided 2026-11-10): the subject belongs to a version, like the envelope that carries
+it (16.5). `subject_ref` is `entity/<id>` for `entity`, `<system>:<key>` for `external` (the first colon
+separates; `system` holds none) and null for `unresolved`. An `unresolved` subject is resolved only by a new
+version under the resolved subject, never by an update; that version is `pending` until confirmed (16.6).
+
+No sealed table is in an FTS, lexical, vector or passage index or in `DERIVED_PURGES`. **Classification**
+(with each table's PR): every column of every table is classified. `REDACTION_COLUMNS` holds only tables a
+tombstone target reaches, and its generator needs a target kind, so until PR 8 the sealed tables stand with
+the tables outside the registry ([redaction.md](redaction.md) §3.2; `CLASSIFIED` and `OPS_TABLES` of
+`test/db/redaction-schema.test.ts`) and carry plain `<table>_no_update` and `<table>_no_delete` triggers.
+PR 8 adds the target kinds below, rebuilds the CHECKs of `redaction.target` and `redaction.category`, moves
+`sealed_version` and `sealed_blob` into `REDACTION_COLUMNS` and replaces their `_no_update` trigger by the
+generated guard; PR 11 does the same for `sealed_candidate_offsets`. **Export** (O6): the sealed tables of the
+scope file except the `sealed_candidate*` tables are in `EXPORTED_TABLES`, `sealed_blob` without its `blob`
+column; the `sealed_candidate*` tables are in `NOT_EXPORTED_TABLES`, and `location` is readable only on the
+approval channel; the ops tables are never exported. This breaks export consumers, so the sealed tables come
+with the next free export format number when the schema PR lands, like a migration number (Q3; proposal §12
+named `groundnote-export/3`, which D410 took, and `/4` is planned by D411-F1). Ciphertext leaves only through
+`groundnote sealed recovery-export` (PR 8), logged with a destroy-by date. **Redaction targets** (PR 8; [redaction.md](redaction.md) §3.6 extends its registry then):
 `sealed/<scope>/<sid>@<n>`, `sealed-blob/<scope>/<sid>@<n>#<gen>` and `sealed/<scope>/<sid>` with the new
 category `sealed-delete`, which also needs a signed `SealedRevoke` `delete` (journaled, replayed on every
 restore, onto `sealed_revocation`, a content-free event to the DMS side).
@@ -1803,40 +1828,60 @@ restore, onto `sealed_revocation`, a content-free event to the DMS side).
 **Signers** make SSH signatures (`ssh-keygen -Y sign`, checked with `-Y verify` and `allowed_signers`): a
 Secretive key with Touch ID of its own, never the login key and never reached through a forwarded agent,
 plus an offline ed25519 recovery signer. The signing tool renders what it signs only from the signed bytes
-(S8). Every signed statement starts with `Signed` and has its own namespace `groundnote-sealed-<name>`:
+(S8). **Holders** sign their statements (attestation, re-seal mapping, release outcome, delivery and end
+reports) the same way with the `signing_key` of their entry in the signed chain, a key the holder made
+itself (decided 2026-11-10 against the policy-confirmation bypass, 16.6); the host-written `auth_key`
+authenticates the channel only. Every signed statement starts with `Signed` and has its own namespace
+`groundnote-sealed-<name>`:
 
 ```ts
 const Signed = { v: z.literal(1), instance: ScopeName, scope: ScopeName };  // config `instance`; S4
 const Sid = z.string().regex(/^s\d{4,}$/); const N = z.number().int().min(1);   // ids fixed here
 const Sha256 = z.string().regex(/^[0-9a-f]{64}$/); const OpId = z.string().regex(/^op-[a-z0-9]{12}$/);
 const CandidateId = z.string().regex(/^[a-z][a-z0-9-]{1,39}-c\d{4,}$/);           // <scope>-c<nnnn>
-const Recipient = z.object({ holder: HolderId, kind: z.enum(["always-on", "interactive", "recovery"]),
-  recipient: z.string(), fingerprint: z.string().regex(/^[0-9a-f]{16}$/) }).strict();
+const HolderId = z.string().regex(/^h-[a-z0-9]{8}$/);                  // instance-wide, not bound to a scope
+const SshPublicKey = z.string().regex(/^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+={0,2}$/); // one OpenSSH line, no comment
+const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);  // as `ssh-keygen -lf` prints it; every *_fingerprint of a signer
+const HolderKey = { holder: HolderId, recipient: z.string(), fingerprint: z.string().regex(/^[0-9a-f]{16}$/) };
+const Recipient = z.discriminatedUnion("kind", [
+  z.object({ ...HolderKey, kind: z.literal("always-on"), signing_key: SshPublicKey }).strict(),
+  z.object({ ...HolderKey, kind: z.literal("interactive"), signing_key: SshPublicKey }).strict(),
+  z.object({ ...HolderKey, kind: z.literal("recovery") }).strict(),        // offline, signs nothing
+]);
 const ChainHead = { ...Signed, epoch: z.number().int().min(1), recipients: z.array(Recipient).min(2), created_at: Instant };
 const RecipientSet = z.discriminatedUnion("tier", [                     // -set; one chain per (scope, tier)
   z.object({ ...ChainHead, tier: z.literal("strict"), signers: z.array(SshPublicKey).min(2),
     kind_floors: z.partialRecord(SealedKind, z.literal("strict")) }).strict(), // every scope: the trust root
   z.object({ ...ChainHead, tier: z.literal("standard") }).strict(),            // scopes of tier standard only
-]); // signed by a signer of the strict chain's current epoch (strict: previous epoch)
+]).superRefine(chainShape); // signed by a signer of the strict chain's current epoch (strict: previous epoch)
+// chainShape: holders unique; strict: no always-on; standard: exactly one always-on (Q9), at least one interactive and one recovery
 const SealedConfirm = z.object({ ...Signed, sid: Sid, n: N, blob_sha256: Sha256, at: Instant }).strict();   // -confirm
+const SealedAttest = z.object({ ...Signed, sid: Sid, n: N, blob_sha256: Sha256, holder: HolderId,         // -attest, by a holder
+  verify_kind: z.enum(["structural", "full"]), ok: z.boolean(),
+  confirmed_by: z.enum(["policy", "signer"]), at: Instant }).strict();          // policy: intake under the agreement rule (16.11)
 const SealedSeal = z.object({ ...Signed, candidate: CandidateId, kind: SealedKind, subject: Subject,
-  target: z.enum(["document", "span"]), at: Instant }).strict();                // -seal, also "seal again"
+  target: z.enum(["document", "span"]), at: Instant }).strict();                // -seal: event kind manual-seal (Q7), also "seal again"
 const SealedDismiss = z.object({ ...Signed, candidate: CandidateId, sid: Sid, at: Instant }).strict();      // -dismiss
 const SealedRevoke = z.object({ ...Signed, action: z.enum(["revoke-op", "lock", "unlock", "delete"]),
   target: z.union([OpId, Sid]), at: Instant }).strict();                        // -revoke
-// SealedOperation: -op (16.8); SealedManifest: -manifest, instance-wide (PR 4; a holder accepts it only if signed by a signer of the strict chain of every scope it serves: Q14 decided)
+const SealedRevocationHead = z.object({ v: z.literal(1), instance: ScopeName, seq: z.number().int().min(1), at: Instant,
+  scopes: z.array(z.object({ scope: ScopeName, digest: Sha256 }).strict()).min(1) }).strict();
+  // -revocation-head: instance-wide, one signature; per scope the digest of its revocation list up to seq; only over the direct path (16.9, Q8)
+// SealedOperation: -op (16.8). SealedManifest: -manifest, instance-wide with a `seq` (PR 4); a holder accepts it only with, for
+// every scope it serves, a signature of a signer of that scope's strict chain over the same bytes, and only with a seq above the last it accepted (Q14)
 ```
 
-- `strict` lists no always-on recipient; `standard` at least one always-on, one interactive and one
-  recovery recipient. Epochs count per chain (exactly previous + 1); a host-registered holder is inert
+- `strict` lists no always-on recipient; `standard` exactly one always-on (Q9), at least one interactive and
+  one recovery recipient; the signed `RecipientSet` states this (`chainShape`), so holders, CLI and
+  enrolment refuse a chain that breaks it. Epochs count per chain (exactly previous + 1); a host-registered holder is inert
   until a signed epoch names it. Pinning (epoch 1 locally, later epochs only after confirmation on the
   interactive holder, the recovery-ceremony exception of PR 7) and the structural blob check: proposal §4.6.
 - **Scope binding.** A holder may sit in the chains of several scopes; it pins the chains per scope and
   verifies every statement only for its `instance` and against the strict chain of exactly its `scope`.
 - A blob goes to the chain `max(scope tier, kind min_tier)` and records `tier` and `epoch`; holders refuse
   with an alarm a `standard` blob of a floored kind. The `SealedEnvelope` (proposal §4.5: `v`, `scope`,
-  `sid`, `version`, `kind`, `subject`, `form`, `value` or `media_type` + `content_b64`, `dms`) exists only
-  inside the payload (PR 3).
+  `sid`, `version`, `kind`, `subject`, `subject_label` (16.8), `form`, `value` or `media_type` +
+  `content_b64`, `dms`) exists only inside the payload (PR 3).
 - Encryption (host, CLI, holder re-seal after a new epoch) goes to a pinned signed chain (proposal §4.4, §5.2).
 
 ### 16.6 Versions, states and verification (PR 5, 6, 8)
@@ -1853,17 +1898,35 @@ displace it, and an operation keeps releasing the confirmed one.
 - **`active`:** a version with a valid `SealedConfirm` over scope, sid, `n` and blob hash; holders release
   nothing else except the two cases named under `pending`. Its bytes are built only by the signing side, never from host data: by the CLI from the blob
   it encrypted itself, otherwise by the signer tool from the blob the interactive holder decrypted and shows
-  in `display`, with that blob's hash. A person's create or `seal` includes producing it (`confirmed.by:
-  "signer"`, PR 6); until it exists the version is `pending`. A policy confirmation (intake under the
-  agreement rule) has no signature; recommended: a holder accepts it only for `n = 1` and only for a blob
-  hash it fully verified itself, nothing else (Q12 decided). A re-seal keeps a confirmation only through a holder-signed mapping of old to
-  new blob hash, verified against the holder's pinned recipient key; the hash never leaves the `SealedConfirm` (Q13 decided).
+  in `display`, with that blob's hash. A person's create or `manual-seal` includes producing it (`confirmed.by:
+  "signer"`, PR 6); until it exists the version is `pending`. A **policy confirmation** (intake under the
+  agreement rule, 16.11) has no signer signature; a holder accepts it only for `n = 1` and only together
+  with a valid `SealedAttest` of a holder pinned in the same chain (signed with that holder's `signing_key`,
+  `verify_kind: full`, `ok: true`, `confirmed_by: policy`) over exactly this scope, sid, `n` and blob hash;
+  without one the version is releasable only into `display` for a person's confirmation (Q12, fixed
+  2026-11-10 after the security review: a fully verified blob alone proves nothing, the host may have
+  encrypted it to the public recipients itself). A re-seal keeps a confirmation only through a
+  holder-signed mapping of old to new blob hash, checked with the `signing_key` of that holder's entry in
+  the signed chain, never with the `auth_key`; the hash never leaves the `SealedConfirm` (Q13).
+- **Attestation** (PR 4, 6). At its first full verification of a blob a holder signs a `SealedAttest` over
+  instance, scope, sid, `n`, blob hash and `confirmed_by` (`policy` for an intake version under the
+  agreement rule, `signer` otherwise); a structural check yields one with `verify_kind: structural`. The
+  host stores each as a `sealed_blob_check` row; `verified` of `SealedMeta` is `full` with a valid `full`
+  row with `ok`, `structural` with a structural one, `none` otherwise; a row without `ok` raises the alarm.
+- **Hash pin.** A holder pins per (scope, sid, `n`) the first blob hash it attested or saw confirmed.
+  Another hash for the same (scope, sid, `n`) it accepts only through a holder-signed mapping (Q13) from the
+  pinned hash; otherwise it refuses and raises the alarm.
 - **Rollback.** A holder keeps per sid the highest confirmed `n` it has seen and refuses an unversioned
-  release of a lower one; beyond that, which confirmed version is the last stays host-asserted.
+  release of a lower one; the hash pin binds each `n` to one blob; beyond that, which confirmed version is
+  the last stays host-asserted.
+- **Residual of the policy path** (A9-like). Under active root the intake itself is host-controlled: a
+  policy confirmation trusts the host from the intake to the first attestation, for `strict` blobs to the
+  interactive holder's next batch, and what the host held in that window is what the attestation pins. A
+  signer confirmation is free of this residual.
 - **`locked`** (PR 8): a signed `SealedRevoke` `lock`; the host answers `423`, holders enforce it (16.8).
 - **Verification** (PR 4, 6): the always-on holder fully verifies every new `standard` blob within minutes,
-  the interactive holder the `strict` blobs at one Touch ID each; doctor `sealed-unverified` warns after
-  24 h and fails after 7 days; nothing outside Groundnote is scrubbed before full verification.
+  the interactive holder the `strict` blobs at one Touch ID each, in batches; doctor `sealed-unverified`
+  warns after 24 h and fails after 7 days; nothing outside Groundnote is scrubbed before full verification.
 
 ### 16.7 Rights and channels (PR 3–5)
 
@@ -1882,7 +1945,8 @@ operation for every use.
 const SealedOperation = z.object({                                      // namespace groundnote-sealed-op
   ...Signed, op: OpId,
   purpose: z.object({ code: PurposeCode, note: z.string().max(200) }),  // code allowed in scope; note scanned
-  refs: z.array(z.object({ ref: SealedRef, kind: SealedKind, subject: Subject }).strict())
+  refs: z.array(z.object({ ref: SealedRef, kind: SealedKind, subject: Subject,
+          subject_label: z.string().min(1).max(200).optional() }).strict()) // present exactly for an `entity` subject (Q11)
           .min(1).max(50),                                              // every ref in `scope`; versions allowed
   requesters: z.array(GrantId).min(1).max(5),
   sinks: z.array(z.union([z.literal("display"), z.literal("caller"), z.literal("restore"),
@@ -1897,9 +1961,14 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
 
 - **Binding.** Signer tool and interactive holder show scope, purpose, every ref with kind and subject,
   requesters, sinks, count and expiry only from the signed bytes, plus "requested by `<grant>` (stated by
-  the host)". The holder compares the decrypted envelope's `scope`, `sid`, `version`, `kind` and `subject`
-  with the signed ref entry and `op.scope`, never with the host's request. Residual: an `entity` subject is
-  signed as its ref; the name shown beside it comes from the host, so the signer tool adds the displayed name to the signed bytes as `subject_label` and the holder window shows only that (Q11 decided).
+  the host)". The holder compares the decrypted envelope's `scope`, `sid`, `version`, `kind`, `subject` and
+  `subject_label` with the signed ref entry and `op.scope`, never with the host's request, and refuses on any
+  difference (`envelope-mismatch`). **`subject_label`** (Q11): an `entity` subject is signed as its ref, and
+  the name beside it would come from the host; so the store writes the entity's name at the time of sealing
+  into the envelope as `subject_label`, the signer tool adds the label it shows to the signed bytes, and the
+  holder window shows only the signed label. A label the host swapped therefore fails at the holder. It is
+  no free-text label in the sense of 16.4: no caller types it, the store copies it from the entity, and
+  `external` and `unresolved` subjects have none.
 - **Scope.** Host and holder refuse an operation with a ref outside `op.scope`, a purpose code not allowed
   there, a signature not by that scope's strict-chain signers and an envelope of another scope; PR 4 tests
   an operation of scope A naming a ref of scope B, and one of scope A signed by B's signer.
@@ -1908,19 +1977,27 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   per sid the `lock` or `unlock` with the greatest signed `at` holds, `lock` on a tie, and a statement whose `at` lies beyond the holder's clock plus 5 minutes is refused; the host derives `locked` by the same rule (16.6). They reach it
   through the host, so an active root can withhold them: against it only the **holder stop** works, set by
   a person on the holder itself without the host (PR 4: refuses every release until lifted there), or
-  switching the host off at the provider. In addition the signer tool sends every revocation straight to the
-  holders, past the host, and a holder releases nothing while its revocation list is older than 24 hours
-  (Q8 decided, PR 4).
+  switching the host off at the provider. In addition the signer tool sends every revocation and one signed
+  instance-wide `SealedRevocationHead` straight to the holders over the direct path of 16.9, past the host;
+  a holder releases nothing for a scope X unless its newest head received over that path is at most 24 hours
+  old, lists X and is signed by a signer of X's pinned strict chain (a signer of B cannot refresh A).
+  Revocations relayed by the host are enforced, but they and any head relayed by the host never renew that
+  freshness (Q8, PR 4). Assumed until the operator agrees: the signer tool signs a head at least daily, one
+  Touch ID a day.
 - **Host order** (first failure answers): `sealed-release`; operation in the scope, signed, open, not
   revoked or exhausted; ref in it; requester; sink; host cap per grant; only then the entry and version
   state. Entry-level codes go only to a grant with `read`; without it the answer is `release-denied`.
-- **Holder:** the checks of proposal §5.6 step 3 on its own state, plus the revocations, the scope binding,
-  the signed ref entry, the `SealedConfirm` and, before every release, the integrity manifest (proposal §3.1
-  item 2); a journal line before decrypting; the always-on holder
+- **Holder:** the checks of proposal §5.6 step 3 on its own state, plus the revocations and their freshness,
+  the scope binding, the signed ref entry, the `SealedConfirm` or the policy confirmation with its attestation,
+  the hash pin (16.6) and, before every release, the integrity manifest (proposal §3.1 item 2); a journal line
+  before decrypting; the always-on holder
   refuses every `restore`. The interactive holder asks one Touch ID per blob, journals exit code and error
   text of every decryption (never a value) and offers "try again" after an immediate failure (operator
-  decision 2026-11-10). Caps and the count of `max_releases` are per holder in the proposal; a chain
-  therefore lists at most one always-on holder, so per holder equals per chain (Q9 decided; enrolment refuses a second).
+  decision 2026-11-10). **Caps and `max_releases`** (Q9) bound the unattended releases, which only the
+  always-on holder makes: the signed `RecipientSet` lists at most one always-on holder per chain (16.5), so its
+  own count is the chain's. Releases of an interactive holder are attended, one Touch ID per blob, and each
+  such holder counts `max_releases` on its own journal; the signer tool shows the resulting bound
+  (`max_releases` × the interactive holders of the chain) before signing.
 
 | Sink | Plaintext goes | Passes host · model |
 |---|---|---|
@@ -1932,13 +2009,29 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
 ### 16.9 Key-holder channel (PR 2, 4; O3 decided: HTTPS long poll)
 
 The holder dials out and has **no account on the host**; proposal §3.1 item 1 (decided under O4) rests on
-that. O3 recommends an HTTPS long poll on a separate listener bound to a private interface, messages signed
-with the holder's `auth_key`, the host pinned by key; its alternative, ssh with a forced command, would give
-holders an account. Paths `/keyholder/v1/*` carry release requests (`GET /keyholder/v1/requests`: release
-id, ref with version, sink, the signed operation, confirmation and revocations, the host-asserted requester,
-blob, epoch), outcomes, re-seal uploads, `sealed-verify` results, recipient sets and signatures (PR 2), and
-the host's report for the signed integrity manifest (proposal §3.1 item 2, PR 4). Message schemas,
-sub-paths, holder journal and answer signature: proposal §5.6, fixed in PR 4.
+that. O3 decided: an HTTPS long poll on a separate listener bound to a private interface, messages
+authenticated with the holder's `auth_key`, the host pinned by key; the alternative, ssh with a forced
+command, would give holders an account. The `auth_key` only authenticates the channel: every statement a
+holder makes (attestations, outcomes, delivery and end reports, re-seal mappings) carries a signature with
+the `signing_key` of its entry in the signed chain (16.5), and host and holders check it with that key.
+Paths `/keyholder/v1/*` carry release requests (`GET /keyholder/v1/requests`: release id, ref with version,
+sink, the signed operation, the `SealedConfirm` or the policy confirmation with its `SealedAttest`,
+revocations, the host-asserted requester, blob, epoch), outcomes, re-seal uploads, `sealed-verify` results
+and attestations, recipient sets and signatures (PR 2), and the host's report for the signed integrity
+manifest (proposal §3.1 item 2, PR 4). Message schemas, sub-paths, holder journal and answer signature:
+proposal §5.6, fixed in PR 4.
+
+**Direct path signer tool → holder** (Q8, PR 4). Revocations and their freshness must not depend on the
+host, so the signer tool reaches every holder of the chains its signer serves without passing the host:
+the holder listens on a private interface (on the interactive holder's machine a local socket) and the
+signer tool pins it by the holder's `signing_key` from the signed chain. On this path a holder accepts only
+a `SealedRevoke` signed by a signer of the strict chain of its `scope` and a `SealedRevocationHead` of its
+`instance`; anything else is refused. The head is one statement for the instance with one signature: per
+scope it names the revocation list up to `seq` by its `digest`, and a holder takes a scope's entry into
+account only if the head's signer stands in the pinned strict chain of that scope; entries of other scopes
+it ignores. A holder that lacks a listed revocation asks the signer tool for it over the same path, and a
+head with a `seq` at or below the last it accepted is refused. Only a head received here renews the 24-hour
+freshness of 16.8.
 
 ### 16.10 Reference contract `groundnote-sealed/1`, HTTP routes, MCP tools, errors (PR 5)
 
@@ -1967,8 +2060,8 @@ announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
 
 | Route | Channel, right | Does | PR |
 |---|---|---|---|
-| `POST /v1/sealed` | api, `sealed-write` | create `{scope, kind, subject, value}`, a multipart document (body limit `max_document_bytes`, only on this route), or `{…, blob, epoch}` sealed by the client → 201 `SealedMeta` | 3 |
-| `POST /v1/sealed/:scope/:sid/versions` | api, `sealed-write` | new content version | 8 |
+| `POST /v1/sealed` | api, `sealed-write` | create `{scope, kind, subject, value}`, a multipart document (body limit `max_document_bytes`, only on this route and the next), or `{…, blob, epoch}` sealed by the client → 201 `SealedMeta` | 3 |
+| `POST /v1/sealed/:scope/:sid/versions` | api, `sealed-write` | new content version, also the one that resolves an `unresolved` subject (16.4); same bodies and body limit as `POST /v1/sealed` | 8 |
 | `GET /v1/sealed?scope=&subject=&kind=` · `GET /v1/sealed/resolve?ref=` | api, `read` | metadata, 50 per page · of one ref | 5 |
 | `POST /v1/sealed/operations` · `GET /v1/sealed/operations/:op?scope=` | api, `sealed-release` · `read` | draft → 201 with `op`, refs with kind and subject only for `read` (the signer tool reads the signed bytes) · the operation and its remaining releases | 4 |
 | `POST /v1/sealed/operations/:op/{signature,revoke}?scope=` | api, `sealed-release`; the signed statement alone decides | from `groundnote sealed op sign` and `op revoke` | 4 |
@@ -1992,7 +2085,7 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 |---|---|---|
 | 400 · 404 · 409 | `ref-invalid` · `sealed-unknown`, `version-unknown` · `sealed-pending` | 5 |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
-| 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted` `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `blob-mismatch`, `replay`, `operation` | 4 |
+| 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `blob-mismatch` (also a hash other than the pinned one), `unattested` (a policy confirmation without its attestation, 16.6), `revocations-stale` (16.8), `replay`, `operation` | 4 |
 | 202 · 410 · 422 · 503 | `release-pending` · `release-expired`, `release-consumed` · `purpose-sensitive` · `holder-unavailable` | 4 |
 | 422 | `sealed-value-detected` (a proposal holds a sealed kind; nothing stored, a content-free finding row) | 9 |
 | 409 · CLI | `dms-not-ready` · `detection-off` (`sealed sweep` without `--dry-run` at detection `off`) | 12 · 11 |
@@ -2024,23 +2117,33 @@ ID, S3 key form, S5 one prompt per file (16.5). **Open spike points:** S2b from 
 S6 plaintext lifetime in Node, S7 document round trip and MCP blobs (cap in 16.10), S8 Secretive signing
 from the signed bytes (16.5).
 
-**Decided by the maintainers (2026-11-10)**, each as the proposal or this contract recommended:
+**Fixed by the maintainers (2026-11-10)**; technical decisions of the maintainers, not of the operator:
 O2 scope file · O3 HTTPS long poll · O5 documents `strict` · O6 metadata-only export · O7 configurable
 `sealed.purposes` with basis and scopes · O8 one value per release · O9 classical recipients now · O10
 events plus daily digest · O13 (a) keep "sealed entry" and `groundnote:sealed/…`, with Q7: the event kind is
 `manual-seal`, the route stays under `/approval/sealed/` · O14 accepted (intake always replaces the copy;
 approval decides `final`/`restore` and the scrub outside) · O16 a signer stays mandatory · O17 external
-executor (hq middleware), Groundnote keeps a read-only token and checks every report · O18 option B · O19
-later, not part of this design · Q1 transitive · Q2 append-only rows (16.1 S5) · Q3 `groundnote-export/4` ·
-Q4 `operation-revoked` · Q5 (16.11) · Q6 approval channel with a signer signature only (16.6) · Q8 (16.8) ·
-Q9 one always-on holder per chain · Q10 `max_document_bytes` · Q11 signed `subject_label` · Q12 policy
-confirmation only for `n = 1` and a hash the holder verified itself · Q13 holder-signed hash mapping · Q14
-signer of the strict chain of every scope the holder serves.
+executor, Groundnote keeps a read-only token and checks every report · O18 option B · O19 later, not part
+of this design · Q1 transitive · Q2 no column set after the insert; the appended tables of 16.4 (16.1 S5) ·
+Q3 the next free export format number when the schema PR lands (16.4) · Q4 `operation-revoked` · Q5 (16.11)
+· Q6 approval channel with a signer signature only (16.6) · Q8 revocations and one signed instance-wide head
+over the direct path, counted for a scope only if its signer is in that scope's strict chain, freshness only
+from there (16.8, 16.9) · Q9 at most one always-on holder per chain, stated
+in the signed `RecipientSet`; caps bound unattended releases (16.5, 16.8) · Q10 `max_document_bytes` on
+`POST /v1/sealed` and `…/versions` · Q11 `subject_label` from the envelope, signed and compared by the holder
+(16.8) · Q12 policy confirmation only for `n = 1` and only with a holder's signed attestation of that hash
+(16.6) · Q13 holder-signed hash mapping, checked with the holder's `signing_key` · Q14 per served scope a
+signature of a signer of that scope's strict chain on the manifest, and a rising `seq` (16.5). Further:
+subject per version, resolved by a new version (16.4) · `HolderId`, `SshPublicKey`, `SshFingerprint` and the
+holder's `signing_key` in the signed chain (16.5) · the schema PR's tables (16.4) · the `sealed` block stays
+absent in production until PR 8 (16.3).
 
 **Assumed until the operator decides** (built with the recommendation, marked where code rests on it):
 O1 retroactive scrub by a person in batches through a version-level tombstone, a machine path only under
-the agreement rule · O11 recovery material on paper in two places, no Shamir · O12 a legal check before
-`id-card-scan` is enabled · O15 sink `caller` only where the signed operation names it.
+the agreement rule, for documents in addition the plausibility check (A18) · O11 recovery material on paper
+in two places, no Shamir · O12 a legal check before `id-card-scan` is enabled · O15 sink `caller` only where
+the signed operation names it · the signer tool signs one instance-wide revocation head at least daily, one
+Touch ID a day (16.8).
 
 **Contract fixes vs proposal** (the proposal has the same gaps; these lines override it):
 - B1 kind and subject per ref in the signed operation, display only from signed bytes, envelope compared
@@ -2053,5 +2156,13 @@ the agreement rule · O11 recovery material on paper in two places, no Shamir ·
   §5.6 :549-564; §5.1 :446).
 - Release order without existence leak, scope on `GET` of operations and releases, `instance` in every
   signed statement with fixed namespaces and schemas (proposal §5.6 :549-553; §9 :791, :793; §4.3 :285).
-- A person's create or `seal` yields a `SealedConfirm` built from the decrypted blob instead of `active` at
-  once; operation signatures and `revoke-op` get a route and a table (proposal §10 :821; §5.4 :519-521).
+- A person's create or `manual-seal` yields a `SealedConfirm` built from the decrypted blob instead of
+  `active` at once; operation signatures and `revoke-op` get a route and a table (proposal §10 :821; §5.4
+  :519-521).
+- B5 a policy confirmation needs a holder's signed attestation of exactly that blob hash, holders pin the
+  first hash per version and sign with a key in the signed chain, not with the host-written `auth_key`
+  (proposal §11.1 and §5.6: a fully verified blob alone, which the host may have encrypted itself, made an
+  intake value releasable).
+- B6 no column is set after the insert: verification, operation signatures, delivery, re-seal ends and
+  candidate verdicts, states and offsets are rows of their own tables, the subject belongs to the version
+  (proposal §6.2, §6.3).
