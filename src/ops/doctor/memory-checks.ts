@@ -161,7 +161,7 @@ function checkBatches(statuses: readonly ExtractionStatus[] | null, now: Date): 
     return fail(
       "extraction-batch",
       failing.join("; "),
-      "see the service log (extraction-batch-call-failed) and fix the cause; a step that fails once more after 60 in a row makes the service cancel and delete the batch at the provider, book its reservation as spent and queue its jobs again on the live lane; a batch whose submit never answered is never given up and keeps searching",
+      "see the service log (extraction-batch-call-failed) and fix the cause; every tick tries the step first, and only a step that fails in that tick after 60 in a row makes the service cancel and delete the batch at the provider, book its reservation as spent and queue its jobs again (on the live lane, or on the batch lane when the row ends lost after a failed local give-up); a batch whose submit never answered is never given up and keeps searching",
     );
   }
   const used = statuses.filter((s) => s.batches.open + s.batches.undeleted + s.batches.lost > 0);

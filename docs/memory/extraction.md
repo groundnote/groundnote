@@ -158,21 +158,22 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   a failed read keeps its own count of three (`COLLECT_FAILURES_MAX`, in memory) and a failed DELETE counts. A
   failure of the bookkeeping itself (marking a row lost, resetting the count) counts in its row too, so it never stops
   the other rows or the tick's submission.
-  Every tick tries the step first, however high the count, so an outage of the transport alone never deletes a healthy
-  batch unread. When the step of a row with a provider id fails once more after `BATCH_STEP_FAILURES_GIVE_UP` (60,
-  about an hour of the minute tick) failures in a row, the runner gives the row up in that tick; a give-up that did
-  not finish is not repeated blindly, the next tick tries the step again: first the provider, cancel (a refusal, as for a batch that has ended, is logged with class
-  and code and passed over) and DELETE (404 counts
-  as deleted; a refusal, as for a batch still canceling, waits for the next tick), so no local write that may fail
-  itself stands before the DELETE; then, as for a batch that ends without its results read, its whole reservation is
-  booked as spent, and since its results are gone its jobs go back to `queued` on the `live` lane without an attempt
-  counted (a replaced profile's end `failed(profile-replaced)`), so no source drops out of the extraction; the row ends
-  `deleted`. Log `extraction-batch-given-up` with the count and the last error. The reservation is booked whole on
-  top of whatever the provider may already have billed for the batch: a deliberate overestimate, so the cap is never
-  underestimated. A row without a provider id (a submit never answered) is never given up on its count, since only the
-  search knows the batch the provider may have made: it counts its failed searches, a 404 of the list too (`doctor`
-  turns red from 10), keeps
-  searching every tick, and only `findSubmitted` ends it, after a search that completed, as before.
+  Every tick tries the step first, however high the count, so an outage of the transport alone never deletes a
+  healthy batch unread. Only when the step of a row with a provider id fails in that tick with the count past
+  `BATCH_STEP_FAILURES_GIVE_UP` (60, about an hour of the minute tick) does the runner give the row up, in the same
+  tick. First the provider, so no local write that may fail itself stands before the DELETE: a cancel (a refusal, as
+  for a batch that has ended, is logged with class and code and passed over), then the DELETE (404 counts as deleted).
+  A refused DELETE ends the give-up for this tick; the next tick tries the step again. Then, as for a batch that ends
+  without its results read, its whole reservation is booked as spent, and since its results are gone its jobs go back
+  to `queued` on the `live` lane without an attempt counted (a replaced profile's end `failed(profile-replaced)`), so
+  no source drops out of the extraction; the row ends `deleted`. Log `extraction-batch-given-up` with the count and
+  the last error. Should that local part fail after the DELETE, the next tick's step meets the provider's 404 and ends
+  the row `lost`: the reservation is booked once, and its jobs go back to `queued` on their lane `batch` (not `live`)
+  without an attempt counted. The reservation is booked whole on top of whatever the provider may already have billed
+  for the batch: a deliberate overestimate, so the cap is never underestimated. A row without a provider id (a submit
+  never answered) is never given up on its count, since only the search knows the batch the provider may have made:
+  it counts its failed searches, a 404 of the list too (`doctor` turns red from 10), keeps searching every tick, and
+  only `findSubmitted` ends it, after a search that completed, as before.
 - **Delivery.** A job is delivered once every window `succeeded`, through the unchanged `deliver` with every check
   (tombstone, newer version, token limit, output checks, quota). A `custom_id` (`<batch>_j0001_w1`: the random local
   batch id, the job's number and the window, ids only) counts only for a job of that batch in that scope file; a foreign or missing id's paid usage, and the summed usage of lines without one,
