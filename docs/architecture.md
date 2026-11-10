@@ -1841,7 +1841,7 @@ and adopted in modes A and B (graph.md §4, structure-adoption.md §2), so the c
   row on a target only as a `single` `confirm` after a `confirm` with `via` `bulk`, `move` or null. Every
   other second review of a target is `409 already-decided` (graph.md §12), checked in `review.ts` first.
 - **Sealing flow** (assumption until the operator decides, §16.12). Where a seal or a resolution raises
-  `sealed-subject`, the flow offers the single confirmation once per person, through the listing on
+  `sealed-subject`, the flow offers the single confirmation once per subject entity, through the listing on
   `/approval/structure` (below): its `confirm` form posts to `POST /v1/reviews` on the approval channel
   (person, right `decide`, CSRF) and shows the name, the aliases and `changed_by`; `review.ts` writes the
   row. Confirming the name is a step of its own, never joined with the `SealedConfirm` a person gives by
@@ -2347,7 +2347,7 @@ the signed operation names it · the signer tool signs one instance-wide revocat
 Touch ID a day (16.8) · values sealed autonomously need a person's confirmation before their first release
 outside `display` (16.6) · a value whose subject entity has no confirmed name is sealed, not refused, and
 stays closed outside `display` until a person confirmed the name by a single confirmation, offered in the
-sealing flow once per person and only for subjects that get a sealed value, never required of every entity in
+sealing flow once per subject entity and only for subjects that get a sealed value, never required of every entity in
 advance (16.4).
 
 **Contract fixes vs proposal** (the proposal has the same gaps; these lines override it):
