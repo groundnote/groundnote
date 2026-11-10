@@ -1819,7 +1819,9 @@ and adopted in modes A and B (graph.md §4, structure-adoption.md §2), so the c
   structure-adoption.md §9) writes `bulk`; `src/structure/move-requests.ts` (the apply, §5) writes `move`.
   Rows from before PR 3 keep `via` null, which is no `single` confirmation: their path is unknown, so an
   entity confirmed only before PR 3 has no confirmed name (fail-closed). Nothing is sealed before PR 3, so
-  no sealed entry is affected.
+  no sealed entry is affected. No entity needs a `single` confirmation in advance: only a subject that
+  actually gets a sealed value needs one, and the sealing flow offers it there, once per person, showing
+  the name, the aliases and `changed_by` (assumption until the operator decides, §16.12).
 - **Bulk confirm and the apply of a move request** stay possible, also for new entities in mode C, but never
   set a confirmed name. They refuse with `409 name-unconfirmed` (remedy "Confirm the entity on its own
   first.") only an entity that has a confirmed name its current name or aliases differ from, and every
@@ -2321,7 +2323,9 @@ in two places, no Shamir · O12 a legal check before `id-card-scan` is enabled �
 the signed operation names it · the signer tool signs one instance-wide revocation head at least daily, one
 Touch ID a day (16.8) · values sealed autonomously need a person's confirmation before their first release
 outside `display` (16.6) · a value whose subject entity has no confirmed name is sealed, not refused, and
-stays closed outside `display` until a person confirmed the name by a single confirmation (16.4).
+stays closed outside `display` until a person confirmed the name by a single confirmation, offered in the
+sealing flow once per person and only for subjects that get a sealed value, never required of every entity in
+advance (16.4).
 
 **Contract fixes vs proposal** (the proposal has the same gaps; these lines override it):
 - B1 kind and subject per ref in the signed operation, display only from signed bytes, envelope compared
