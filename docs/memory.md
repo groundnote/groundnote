@@ -81,7 +81,7 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
   (`maxCostUsd`), and is refused while booked cost, the reservations of the jobs claimed now and its own would pass the
   cap; a reservation goes with the lease (delivered, failed, retry, lease run out), and the cap counts as reached once
   booked cost leaves no room for one reservation; `extraction status` names it (`reserve_usd_job`), and the `doctor`
-  line `extraction-cap` fails while it is above a scope's cap other than 0, since no job would start. `cost_usd: null` on a subscription is booked at `memory.extraction.price`, else at the model's list price
+  line `extraction-cap` fails while it is above a scope's cap other than 0, since no job would start. An open Message Batch (D415, switch per scope, docs/memory/extraction.md) holds half of its jobs' reservations until collected. `cost_usd: null` on a subscription is booked at `memory.extraction.price`, else at the model's list price
   (`src/config/memory/prices.ts`), cache reads and writes in the usage at their own rates, the rest of the input at the
   input price; an enabled extraction whose model has neither
   is refused (`extraction-needs-price`, practice test 3, Q15). `max_tokens_per_job` counts input, cached input included,

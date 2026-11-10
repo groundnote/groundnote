@@ -94,31 +94,62 @@ secret scan can end a job, so a new ruleset creates no job and re-extracts nothi
 - Not yet: a job that ended `done` while some of its entries were refused as `secret-detected` is not queued again;
   see the follow-up in `docs/proposals/decouple-secret-ruleset.md`.
 
-## Batch lane (D415, state only)
+## Batch lane (D415)
 
-Backfill and re-extraction are to run over the Message Batches API at half the price; fresh mails stay with the
-single claim of the subscription runner. This first step stores the state and changes no behaviour:
+Backfill and re-extraction run over the Message Batches API at half the price; fresh mails stay with the single claim
+(the subscription runner or the internal one).
 
-- Scope migration 0037 gives `extraction_job` the columns `lane` (`live` | `batch`, default `live`) and `batch_id`,
-  and the state `batched` (a job a batch holds: lane `batch`, a `batch_id`, no lease, no outcome). Every stored job
-  becomes `live`. The new table `extraction_batch` is one submission of the scope (`submitting`, `in_progress`,
-  `canceling`, `ended`, `collected`, `deleted`, `lost`): provider id, request count, reserved dollars and times, no
-  text (D312); it is not exported.
-- A freshly stored version goes on the `live` lane, so a fresh mail never waits for a batch, also during a backfill.
-  The jobs `backfill` creates (through `listener.stored`, the bulk of a backfill after a profile change), the revived
-  ones (A, B, A, `--faults`, `--expired`) and the secret requeue write `live` and clear `batch_id` for now; from the
-  third step on they follow the switch per scope, for which the path through `listener.stored` gets a lane parameter.
-- `claimDue` never takes a `batched` job, and with the lane `live` (batch on for the scope) none of the `batch` lane.
-  With batch off the single claim takes both lanes, so switching batch off strands no job and needs no rewrite. Until
-  the switch exists nothing passes it and no job is on the `batch` lane.
-- `sweep` and the budget leave a `batched` job alone, also under a replaced profile: it has no lease and waits for the
-  batch runner, which collects or cancels it. `health` and `extraction status` count it under `batched`; `doctor`
-  still counts its version as overdue after `RESULT_DEADLINE_HOURS`.
+- **Switch per scope, default off.** `memory.scopes.<scope>.extraction_batch: true` turns it on; the config refuses it
+  without `runner: internal` (`extraction-batch-needs-internal`) and `provider: anthropic`
+  (`extraction-batch-needs-anthropic`). The scope's `providers_allowed` applies as on the single claim: a job of a
+  scope without the provider ends `skipped(provider-not-allowed)` and no batch is sent. Data protection: batches are
+  not eligible for zero data retention and the provider keeps them up to 29 days, hence the DELETE right after
+  collecting and the opt-in per scope; whether a scope may use it is the operator's decision at rollout.
+- **State.** Scope migration 0037: `extraction_job.lane` (`live` | `batch`), `batch_id` and the state `batched` (lane
+  `batch`, a batch, no lease, no outcome); the table `extraction_batch` (`submitting`, `in_progress`, `canceling`,
+  `ended`, `collected`, `deleted`, `lost`; provider id, request count, reserved dollars, times; no text, D312; not
+  exported).
+- **Lanes.** A freshly stored version is always `live`, also while a backfill batch runs. The jobs `backfill` creates
+  (through `listener.stored` with its lane parameter), the revived ones (A, B, A, `--faults`, `--expired`) and the
+  secret requeue take `batch` while the switch of the scope is on, else `live`. While the switch is on the single claim
+  takes only `live` (`claimDue` with the lane `live`); with it off it takes both, so switching off strands no job.
+  `sweep` and the budget leave a `batched` job to its batch.
+- **Cap.** The batch claim (`ExtractionService.claimBatch`, lane `batch`) reserves each job at `BATCH_PRICE_FACTOR` of
+  its reservation: a batch is booked at half of every rate, and each window's `max_tokens` is an even share of what the
+  job has left after the request bytes (an upper bound of its input tokens), so half of the job's most is still the most
+  it can be booked at. `applyBudget` measures a `batch` job at that price while the switch is on. The batch row holds the
+  sum of its jobs' reservations from before the submit until it is collected, and every claim of the scope counts it,
+  so both lanes together stay within the cap. Below 1 000 output tokens per window a job takes the `live` lane
+  (`extraction-batch-fallback`, `too-large`).
+- **Runner** (`src/extraction/batch.ts`, on the memory tick after the internal runner; only with a key and while some
+  scope has the switch on). Per scope it first moves the open batches on, read from the database, so a new process
+  resumes them: status; once ended `collect` (which deletes); a failed DELETE is repeated every tick with `remove`.
+  Then, when none is open, it claims up to 100 jobs (at most 500 requests) and submits them. Order: the batch row in
+  `submitting` and the jobs `batched` under it in one transaction, then the POST, then the provider id. A refusal of
+  the provider deletes the row and counts each job a failure; any other failure, or a crash after the POST, leaves the
+  row without an id, and after 10 minutes its jobs count a failure (`batch-submit-unknown`) and the row is `lost`. A
+  batch the provider made in that window is orphaned: it runs and costs once, and stays with the provider until it is
+  deleted in the Console or after 29 days.
+- **Delivery.** A job is delivered once every window `succeeded`, through the unchanged `deliver` with every check
+  (tombstone, newer version, token limit, output checks, quota). A `custom_id` (`j0001_w1`, ids only) counts only for a
+  job of that batch in that scope file; a foreign or missing id's paid usage, and the summed usage of lines without one,
+  is booked on the batch's first job after the deliveries. A correction (`retry`) goes back to `queued` with its remedy
+  and runs in the next batch round; a second rejection ends `rejected_output` as on the single claim. A job with a window
+  `errored`, `expired`, `unreadable` or missing books its paid usage and counts a transient failure; after two the job
+  takes the `live` lane (`extraction-batch-fallback`). Canceled requests and a batch the provider no longer knows (404,
+  `lost`) put their jobs back without an attempt. Three failed reads of an ended batch delete it unread and count each
+  job a failure (`batch-unreadable`); a restart begins that count anew.
+- **Cancel.** A batch of a scope whose switch is off, or one of whose sources was forgotten (tombstone), is canceled,
+  then collected and deleted; what had already run is delivered, a forgotten source ends `skipped(source-redacted)`.
+- **doctor.** `extraction-batch` names open batches with the oldest one's age, batches read but not deleted and lost
+  ones; it warns past 25 hours, on an undeleted or a lost batch. After a profile change `extraction-overdue` warns with
+  the re-extraction's open and done counts and fails only once it stands still: no job of the current profile ended
+  for two days (`STALL_HOURS`) while the oldest is older. A first extraction keeps its 24 hours.
 
 ## Message Batches client (D415)
 
-`anthropicBatchClient` is the transport of the batch lane for backfill and re-extraction; the runner that claims,
-submits and delivers through it, and the switch per scope (default off), are not built yet. Calls: `submit`,
+`anthropicBatchClient` is the transport of the batch lane for backfill and re-extraction; the batch runner above claims,
+submits and delivers through it. Calls: `submit`,
 `status`, `list` (one page, cursor `after_id`, `limit` 1–1000), `cancel`, `collect`, `remove`; API form from
 platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
 
@@ -127,15 +158,17 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   is transport and no part of `profile_hash`. The key comes from `memory.extraction.api_key_env` as for the internal
   runner and goes into the header only; every call, the single one included, refuses redirects (`redirect: "error"`),
   so the key never follows one to another host. Each batch call takes the caller's signal and its own timeout (60 s,
-  10 min for submit and results). A `custom_id` holds ids only (`^[a-zA-Z0-9_-]{1,64}$`) and must be unique in a
+  10 min for submit and results); the runner's limit of 500 requests keeps the results far below what 10 minutes move,
+  so the timeout only ends a stalled transfer. A `custom_id` holds ids only (`^[a-zA-Z0-9_-]{1,64}$`) and must be unique in a
   batch; both are checked before the call.
 - **Results by `custom_id`.** They come back in any order as JSONL; `collect` returns a `Map` by `custom_id` (an id
   such as `__proto__` is a key like any other): `succeeded` with text and usage, `errored` with the API's error type,
   `canceled`, `expired`. A success without the answer's shape is `errored(invalid-answer)`. A line that cannot be read
   (no JSON or UTF-8, unknown shape, above 2 MB plus frame, measured in bytes, or an answer whose reading throws, such as
   nesting deep enough to overflow the stack) is `errored(unreadable)` under its `custom_id` when that is readable,
-  else counted in `unattributed`, as is a repeated `custom_id`. An unusable success keeps its paid `usage` when that
-  is readable, so its cost still counts against the cap.
+  else counted in `unattributed`, as is a repeated `custom_id`; their paid usage comes back summed in
+  `unattributed_usage`. Only a `RangeError` of the reading becomes `unreadable`; any other error is a bug and throws. An
+  unusable success keeps its paid `usage` when that is readable, so its cost still counts against the cap.
 - **Price.** A batch usage is booked at `BATCH_PRICE_FACTOR` (0.5) of input, output, cache read and cache write: the
   provider halves input and output, and the cache multipliers stack with that discount (platform.claude.com,
   `about-claude/pricing`, retrieved 2026-11-09). `errored`, `canceled` and `expired` requests are not billed. Cache
