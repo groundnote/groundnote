@@ -182,6 +182,9 @@ export interface ProposeLinkInput {
   evidence?: string | undefined;
 }
 
+/** What the structure intake files: a link that follows a proposal has no confidence of its own (D416), never a surface's input. */
+export type LinkIntake = Omit<ProposeLinkInput, "confidence"> & { confidence: number | null };
+
 /** Whether the link counts in bundles; when it does not, the threshold in force says what would make it count. */
 export type BundleStanding = { counts_in_bundles: true } | { counts_in_bundles: false; proposed_min_confidence: number | null };
 
@@ -242,7 +245,7 @@ function checkMemoryEnds(deps: GraphDeps, type: string, from: Endpoint, to: Endp
 }
 
 /** `link_propose` (§4): both ends in this scope, idempotent per open (from, type, to). */
-export function proposeLink(deps: GraphWriteDeps, input: ProposeLinkInput): ProposeLinkResult {
+export function proposeLink(deps: GraphWriteDeps, input: LinkIntake): ProposeLinkResult {
   if (holdsNul(input)) throw validationError("text must not contain a NUL character");
   if (!(PROPOSABLE_TYPES as readonly string[]).includes(input.type)) {
     throw validationError(`type must be one of ${PROPOSABLE_TYPES.join(", ")}`);
@@ -273,8 +276,8 @@ export function proposeLink(deps: GraphWriteDeps, input: ProposeLinkInput): Prop
     const at = deps.now.toISOString();
     db.prepare(
       `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, evidence, valid_from,
-         valid_to, created_at, created_by)
-       VALUES (@seq, @id, @from, @to, @type, 'proposed', @confidence, @reason, @evidence, @at, NULL, @at, @by)`,
+         valid_to, created_at, created_by, follows_proposal)
+       VALUES (@seq, @id, @from, @to, @type, 'proposed', @confidence, @reason, @evidence, @at, NULL, @at, @by, @follows)`,
     ).run({
       seq,
       id: newId,
@@ -282,6 +285,8 @@ export function proposeLink(deps: GraphWriteDeps, input: ProposeLinkInput): Prop
       to: input.to_ref,
       type: input.type,
       confidence: input.confidence,
+      // Only `intakeProposalLink` sets null; the CHECK of migration 0038 holds null and the marker together.
+      follows: input.confidence === null ? 1 : 0,
       reason: input.reason.trim(),
       evidence: input.evidence ?? null,
       at,
@@ -325,8 +330,8 @@ export function linkSameExternal(deps: Pick<GraphDeps, "db" | "scope" | "now">, 
   const at = deps.now.toISOString();
   db.prepare(
     `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, evidence, valid_from,
-       valid_to, created_at, created_by)
-     VALUES (?, ?, ?, ?, 'same_as', 'deterministic', NULL, NULL, ?, ?, NULL, ?, 'code')`,
+       valid_to, created_at, created_by, follows_proposal)
+     VALUES (?, ?, ?, ?, 'same_as', 'deterministic', NULL, NULL, ?, ?, NULL, ?, 'code', 0)`,
   ).run(seq, id, from, to, external, at, at);
   return id;
 }
@@ -350,11 +355,15 @@ interface SpeakerLink {
   type: string;
   origin: LinkOut["origin"];
   confidence: number | null;
+  follows_proposal: 0 | 1;
   verdict: "confirm" | "reject" | null;
 }
 
 /** What the new link inherits: a person's standing never improves on the way (invariant 10). */
-type Standing = { origin: "deterministic"; confidence: null; createdBy: "code" } | { origin: "proposed"; confidence: number | null; createdBy: string };
+type Standing =
+  | { origin: "deterministic"; confidence: null; follows: 0; createdBy: "code" }
+  | { origin: "proposed"; confidence: number; follows: 0; createdBy: string }
+  | { origin: "proposed"; confidence: null; follows: 1; createdBy: string };
 
 /**
  * A look-alike match carries no standing of its own: below any bundle minimum and the policy's
@@ -363,9 +372,11 @@ type Standing = { origin: "deterministic"; confidence: null; createdBy: "code" }
 export const LOOKALIKE_CONFIDENCE = 0.3;
 
 function standingAfter(link: SpeakerLink, actor: string, lookalike: boolean): Standing {
-  if (lookalike) return { origin: "proposed", confidence: Math.min(link.confidence ?? LOOKALIKE_CONFIDENCE, LOOKALIKE_CONFIDENCE), createdBy: actor };
-  if (link.origin === "proposed" && link.verdict === null) return { origin: "proposed", confidence: link.confidence, createdBy: actor };
-  return { origin: "deterministic", confidence: null, createdBy: "code" };
+  // A link that follows a proposal keeps its marker and no number, look-alike or not: its judge or a person decides (D416).
+  if (link.follows_proposal === 1 && link.verdict === null) return { origin: "proposed", confidence: null, follows: 1, createdBy: actor };
+  if (lookalike) return { origin: "proposed", confidence: Math.min(link.confidence ?? LOOKALIKE_CONFIDENCE, LOOKALIKE_CONFIDENCE), follows: 0, createdBy: actor };
+  if (link.origin === "proposed" && link.verdict === null && link.confidence !== null) return { origin: "proposed", confidence: link.confidence, follows: 0, createdBy: actor };
+  return { origin: "deterministic", confidence: null, follows: 0, createdBy: "code" };
 }
 
 function insertSpeakerLink(deps: Pick<GraphDeps, "db" | "scope" | "now">, link: { from: string; type: string; to: string; evidence: string }, standing: Standing): void {
@@ -374,10 +385,10 @@ function insertSpeakerLink(deps: Pick<GraphDeps, "db" | "scope" | "now">, link: 
   deps.db
     .prepare(
       `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, evidence, valid_from,
-         valid_to, created_at, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'source-refresh:speaker', ?, ?, NULL, ?, ?)`,
+         valid_to, created_at, created_by, follows_proposal)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'source-refresh:speaker', ?, ?, NULL, ?, ?, ?)`,
     )
-    .run(seq, linkId(deps.scope, seq), link.from, link.to, link.type, standing.origin, standing.confidence, link.evidence, at, at, standing.createdBy);
+    .run(seq, linkId(deps.scope, seq), link.from, link.to, link.type, standing.origin, standing.confidence, link.evidence, at, at, standing.createdBy, standing.follows);
 }
 
 /**
@@ -401,7 +412,7 @@ export function relinkSpeaker(
   const closing = (
     db
       .prepare(
-        `SELECT l.id, l.to_ref, l.type, l.origin, l.confidence, (SELECT r.verdict FROM review r WHERE r.target = 'link/' || l.id) AS verdict
+        `SELECT l.id, l.to_ref, l.type, l.origin, l.confidence, l.follows_proposal, (SELECT r.verdict FROM review r WHERE r.target = 'link/' || l.id) AS verdict
            FROM link l WHERE l.from_ref = ? AND l.valid_to IS NULL
            AND l.type IN ('concerns', 'belongs_to', 'mentions') AND l.to_ref GLOB 'entity/*' ORDER BY l.seq`,
       )
@@ -708,16 +719,21 @@ function groupedLinks(deps: GraphDeps, id: string, type: LinkType | undefined, p
 export function copyLinkRow(
   db: Db,
   scope: string,
-  row: { type: string; origin: string; confidence: number | null; reason: string | null; evidence: string | null; valid_from: string; created_at: string; created_by: string },
+  row: { type: string; origin: string; confidence: number | null; follows_proposal: 0 | 1; reason: string | null; evidence: string | null; valid_from: string; created_at: string; created_by: string },
   ends: { from: string; to: string },
 ): string {
   const { seq } = db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM link").get() as { seq: number };
   const id = linkId(scope, seq);
   db.prepare(
-    `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, evidence, valid_from, valid_to, created_at, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-  ).run(seq, id, ends.from, ends.to, row.type, row.origin, row.confidence, row.reason, row.evidence, row.valid_from, row.created_at, row.created_by);
+    `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, evidence, valid_from, valid_to, created_at, created_by, follows_proposal)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+  ).run(seq, id, ends.from, ends.to, row.type, row.origin, row.confidence, row.reason, row.evidence, row.valid_from, row.created_at, row.created_by, row.follows_proposal);
   return id;
+}
+
+/** Ends the open links that followed a proposal now replaced or expired (D416); an agent's link from the same rule stays. */
+export function endLinksFrom(db: Db, from: string, now: Date): void {
+  db.prepare("UPDATE link SET valid_to = ? WHERE from_ref = ? AND follows_proposal = 1 AND valid_to IS NULL").run(now.toISOString(), from);
 }
 
 /** Ends an open link; an ended one stays as it is. */

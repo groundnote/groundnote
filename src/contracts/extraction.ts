@@ -40,10 +40,11 @@ const AttachmentsNotRead = z.array(z.number().int().min(1)).min(1).max(200);
 
 /**
  * The single result of a source version per profile; `done` and `skipped` say how many or why. A result that
- * read the source names the attachments it did not read in full (D414); absent when it read all.
+ * read the source names the attachments it did not read in full (D414); absent when it read all. `done` names how many
+ * links of its proposals fell away (D416); absent when none did.
  */
 export const ExtractionOutcome = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("done"), entries: z.number().int().min(1), attachments_not_read: AttachmentsNotRead.optional() }).strict(),
+  z.object({ state: z.literal("done"), entries: z.number().int().min(1), attachments_not_read: AttachmentsNotRead.optional(), links_dropped: z.number().int().min(1).optional() }).strict(),
   z.object({ state: z.literal("empty"), attachments_not_read: AttachmentsNotRead.optional() }).strict(),
   z.object({ state: z.literal("skipped"), reason: SkipReason }).strict(),
   z.object({ state: z.literal("failed"), error: z.string().min(1).max(200) }).strict(),

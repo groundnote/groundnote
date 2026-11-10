@@ -49,6 +49,9 @@ import type { RerankStage } from "../search/rerank/stage-c.js";
 import { searchOutputOf, type SearchOutput } from "../search/search.js";
 import { askHeld, RelationSettler } from "../structure/policy/relation.js";
 import { releaseLinksAt } from "../structure/policy/adopt.js";
+import { intakeProposalLink } from "../structure/policy/intake.js";
+import { GraphError, type GraphErrorCode } from "../graph/errors.js";
+import type { FileProposalLink, ProposalLinkCause } from "../domain/kinds/proposal-links.js";
 import type { ReleaseLinks } from "../domain/release-links.js";
 import { applyAnswers } from "../care/care.js";
 
@@ -302,6 +305,40 @@ export function extractionSettingsOf(config: Config): ExtractionSettings {
   return { memory: config.memory, scopes: config.scopes, zone: config.zone, connectors: config.connectors, graph: config.graph, ruleset: RULESET };
 }
 
+/** The refusals of the graph a named link may meet (`checkMemoryEnds`, `endpointExists`, `assertInScope`, `refuseRedacted`). */
+const LINK_CAUSES: Readonly<Partial<Record<GraphErrorCode, ProposalLinkCause>>> = {
+  "validation-failed": "end-kind",
+  "reference-unknown": "end-unknown",
+  "not-found": "end-unknown",
+  "scope-not-allowed": "scope",
+  "scope-mismatch": "scope",
+  redacted: "end-redacted",
+};
+
+/** `intakeProposalLink` for `KindsProposalPort` (D416): a refusal drops the link alone; any other error is thrown on. */
+export function proposalLinks(config: Config, log: Logger): FileProposalLink {
+  return (db, link) => {
+    const deps = {
+      db,
+      scope: link.scope,
+      allowedScopes: new Set([link.scope]),
+      graph: config.graph,
+      zone: config.zone,
+      publicUrl: config.public_url,
+      now: link.now,
+      actor: { grantId: link.grantId, channel: "api" as const, canRead: true },
+    };
+    try {
+      intakeProposalLink(deps, { from_ref: link.from_ref, to_ref: link.to_ref, type: link.type, reason: link.reason, evidence: link.evidence }, { approval: config.approval, log });
+      return { filed: true };
+    } catch (error) {
+      const cause = error instanceof GraphError ? LINK_CAUSES[error.code] : undefined;
+      if (cause === undefined) throw error;
+      return { filed: false, cause };
+    }
+  };
+}
+
 export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const { config, scopes, now, log } = deps;
   const open = (scope: string): Db => scopes.open(scope);
@@ -333,6 +370,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     judge,
     supportOn,
     gate,
+    links: proposalLinks(config, log),
   });
   const identity = new IdentityService({ open, graph: config.graph, identity: config.memory.identity, approval: config.approval, zone: config.zone, publicUrl: config.public_url, now, log });
   const entries = new KindsEntryReadPort({ open, now, kinds: config.memory.kinds, recheckAfterDays: config.recheck_after_days });

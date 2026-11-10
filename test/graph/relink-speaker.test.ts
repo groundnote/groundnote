@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { relinkSpeaker } from "../../src/graph/links.js";
+import { copyLinkRow, relinkSpeaker } from "../../src/graph/links.js";
 import { countedLinks } from "../../src/search/graph-links.js";
 import { insert, NOW } from "../support/db.js";
 import { approval, closeRefreshers, FEEDER, refresher, type Refresher } from "../decision/policy/refresh-fixture.js";
@@ -21,6 +21,7 @@ function link(f: Fixture, entity: string, type: string, origin: "deterministic" 
   const { seq } = f.r.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM link").get() as { seq: number };
   const id = `acme-l${String(seq).padStart(4, "0")}`;
   insert(f.r.db, "link", {
+    follows_proposal: 0,
     seq,
     id,
     from_ref: from,
@@ -323,6 +324,24 @@ describe("relinkSpeaker (docs/feeders.md §13.5)", () => {
     ]);
     expect(links(f)[1]).toMatchObject({ to_ref: `entity/${neu}`, origin: "proposed", confidence: 0.3, created_by: FEEDER, valid_to: null });
     expect(countedLinks(f.r.db, `rule/${f.rule}`, ["concerns"], view(0.5))).toEqual([]);
+  });
+
+  it("a link that followed a proposal keeps its marker and no number on a look-alike match and in a merge copy (D416)", () => {
+    const f = fixture();
+    const old = person(f, "Bob Gast");
+    const neu = person(f, "Аnna Bеispiel");
+    insert(f.r.db, "link", {
+      follows_proposal: 1, seq: 1, id: "acme-l0001", from_ref: `rule/${f.rule}`, to_ref: `entity/${old}`, type: "concerns", origin: "proposed", confidence: null,
+      reason: "der Name fällt im Zitat", evidence: null, valid_from: "2026-11-01T10:00:00.000Z", valid_to: null, created_at: "2026-11-01T10:00:00.000Z", created_by: "service:extraction",
+    });
+    expect(relink(f, "Bob Gast", "Аnna Bеispiel")).toEqual([
+      { entity: old, action: "closed" },
+      { entity: neu, action: "opened" },
+    ]);
+    expect(f.r.db.prepare("SELECT origin, confidence, follows_proposal FROM link WHERE to_ref = ?").get(`entity/${neu}`)).toEqual({ origin: "proposed", confidence: null, follows_proposal: 1 });
+    const row = f.r.db.prepare("SELECT * FROM link WHERE id = 'acme-l0001'").get() as Parameters<typeof copyLinkRow>[2];
+    const copy = copyLinkRow(f.r.db, "acme", row, { from: `rule/${f.rule}`, to: `entity/${person(f, "Carla Gast")}` });
+    expect(f.r.db.prepare("SELECT confidence, follows_proposal FROM link WHERE id = ?").get(copy)).toEqual({ confidence: null, follows_proposal: 1 });
   });
 
   it("a deterministic link to a look-alike match stays proposed too: the code never vouches for a folded name", () => {

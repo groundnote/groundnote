@@ -194,7 +194,7 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
       { name: "evidence", removedBy: { link: "NULLIFY" }, token: "text", show: "evidence" },
       { name: "valid_from" },
       { name: "valid_to", changedByOtherUpdate: true },
-      ...frame("created_at", "created_by"),
+      ...frame("created_at", "created_by", "follows_proposal"),
     ],
   },
   {
