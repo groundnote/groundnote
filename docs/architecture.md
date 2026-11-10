@@ -2027,6 +2027,7 @@ const SealedRevocationHead = z.object({ v: z.literal(1), instance: ScopeName, si
   scopes: z.array(z.object({ scope: ScopeName, digest: Sha256 }).strict()).min(1) }).strict();
   // -revocation-head: instance-wide, one signature; per scope the digest of the revocations THIS signer signed, built by the
   // signer tool from its own list; counts only for a scope whose pinned strict chain lists this signer; only over the direct path (16.9, Q8)
+  // not built under the planning assumption of D427 (16.8, 16.12)
 const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1),
   set_sha256: Sha256, holder: HolderId, at: Instant }).strict();             // -pin, by the interactive holder (D420)
   // SHA-256 of the set's signed bytes; signed with the signing_key of an interactive holder of the epoch it builds on (the
@@ -2357,8 +2358,9 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   holder answers every revocation it receives over the direct path with a receipt signed with its
   `signing_key` (statement and namespace fixed by PR 4), and the signer tool warns loudly until every holder
   of the scope's pinned chains has sent one, which covers a direct path that fails unnoticed;
-  `release.operation_max_days` defaults to 7 days (fixed by the maintainers 2026-11-11, technical; proposal
-  30 days), and an operation for a test release into `display` stays at most 1 day. The holder stop and the
+  the short operation lifetime is the maintainers' (fixed 2026-11-11, technical, 16.12):
+  `release.operation_max_days` defaults to 7 days (proposal 30 days), and an operation for a test release
+  into `display` lasts at most 1 day, PR 11 fixing how host and holder recognise such an operation. The holder stop and the
   caps stay as they are.
 - **Host order** (first failure answers): `sealed-release`; operation in the scope, signed, open, not
   revoked or exhausted; ref in it; requester; sink; host cap per grant; only then the entry and version
@@ -2406,7 +2408,7 @@ host, so the signer tool reaches every holder of the chains its signer serves wi
 the holder listens on a private interface (on the interactive holder's machine a local socket) and the
 signer tool pins it by the holder's `signing_key` from the signed chain. On this path a holder accepts only
 a `SealedRevoke` signed by a signer of the strict chain of its `scope` and a `SealedRevocationHead` of its
-`instance`; anything else is refused. The head is one statement for the instance with one signature of
+`instance` (the head not built under the planning assumption of D427); anything else is refused. The head is one statement for the instance with one signature of
 the signer it names: per scope it names by its `digest` the revocations this signer signed there, which
 the signer tool computes from its own list of signed revocations, never from host data. A holder takes a
 scope's entry into account only if that signer stands in the pinned strict chain of the scope; entries of
@@ -2600,7 +2602,9 @@ decision: the legal assessment of copies of ID documents stays with the operator
 **Fixed by the maintainers (2026-11-11, D427)**; technical, not the operator's: the reboot alarm comes from
 a heartbeat of the Mini's holder to a service outside the machine, a gap of more than 15 minutes raising it,
 since the Mini runs nothing at the FileVault login and a watcher on a laptop is often closed (16.5) · from
-PR 6 the configuration check refuses known public identifiers as a sealed kind (16.3).
+PR 6 the configuration check refuses known public identifiers as a sealed kind (16.3) ·
+`release.operation_max_days` defaults to 7 days (proposal 30), and an operation for a test release into
+`display` lasts at most 1 day; PR 11 fixes how host and holder recognise such an operation (16.3, 16.8).
 
 **Open, question to the operator (2026-11-11):** whether the signer tool signs one instance-wide revocation
 head at least daily, one Touch ID a day, for the 24-hour freshness of 16.8. Benefit: revocations
@@ -2613,8 +2617,8 @@ Alternatives: a longer window (fewer prompts, a longer gap), a head key without 
 a holder fresh while revocations are withheld) or no freshness rule (only expiry, caps and the holder stop
 bind). **Planning assumption, open until the operator answers** (the maintainers' proposal of 2026-11-11,
 not the operator's decision): no freshness rule and no head; a signed
-receipt of the holder for every revocation, the signer tool warning loudly until it arrived, and a short
-`operation_max_days`, 7 days by default and at most 1 day for a test release into `display` (16.8, 16.9). Nothing in this section rests on a daily Touch ID.
+receipt of the holder for every revocation, the signer tool warning loudly until it arrived, and the short
+`operation_max_days` of the maintainers' list above (16.8, 16.9). Nothing in this section rests on a daily Touch ID.
 
 **Assumed until the operator decides** (built with the recommendation, marked where code rests on it):
 O1's scrub by a person through a version-level tombstone (the recommendation; the operator's answer names
