@@ -29,8 +29,12 @@ let interactiveKey: SshTestKey;
 let interactive: Extract<Recipient, { kind: "interactive" }>;
 let alwaysOn: Recipient;
 let recoveryHolder: Recipient;
+let strangerKey: SshTestKey;
+let stranger: Extract<Recipient, { kind: "interactive" }>;
 
 beforeAll(async () => {
+  strangerKey = sshKey("ed25519");
+  stranger = recipientEntry("interactive", tagRecipient(), strangerKey.publicKey, "h-strange1");
   online = sshKey("ecdsa");
   online2 = sshKey("ed25519");
   recovery = sshKey("ed25519");
@@ -59,12 +63,17 @@ function rebase(base: StrictRecipientSet | null, voided: StrictRecipientSet[], c
   return strictSet(at, { supersedes: { base: base?.epoch ?? 0, base_sha256: base === null ? null : sha(base), voided: voided.map(sha) }, ...change });
 }
 
-function standardSet(epoch: number, strictEpoch: number): StandardRecipientSet {
-  return { v: 1, instance: "inst-a", scope: "acme", tier: "standard", epoch, created_at: AT, recipients: [interactive, alwaysOn, recoveryHolder], strict_epoch: strictEpoch };
+function standardSet(epoch: number, strictEpoch: number, change: Partial<StandardRecipientSet> = {}): StandardRecipientSet {
+  return { v: 1, instance: "inst-a", scope: "acme", tier: "standard", epoch, created_at: AT, recipients: [interactive, alwaysOn, recoveryHolder], strict_epoch: strictEpoch, ...change };
 }
 
-function confirmOf(set: RecipientSetType): { bytes: Uint8Array; signature: string } {
-  return signStatement(interactiveKey, PIN, { v: 1, instance: "inst-a", scope: "acme", tier: set.tier, epoch: set.epoch, set_sha256: sha(set), holder: interactive.holder, at: CONFIRMED_AT });
+function confirmOf(set: RecipientSetType, key: SshTestKey = interactiveKey, holder: string = interactive.holder): { bytes: Uint8Array; signature: string } {
+  return signStatement(key, PIN, { v: 1, instance: "inst-a", scope: "acme", tier: set.tier, epoch: set.epoch, set_sha256: sha(set), holder, at: CONFIRMED_AT });
+}
+
+async function confirmBy(db: Db, set: RecipientSetType, key: SshTestKey, holder: string): Promise<string> {
+  const result = await submitPinConfirm({ db, ctx, tier: set.tier, epoch: set.epoch, signed: confirmOf(set, key, holder), now: NOW });
+  return result.ok ? "stored" : result.code;
 }
 
 async function store(db: Db, key: SshTestKey, set: RecipientSetType): Promise<string> {
@@ -282,5 +291,64 @@ describe("rebase: evidence across epochs and chains", () => {
     expect(await confirm(db, fresh())).toBe("stored");
     expect(sealingHead(db).strict?.set.epoch).toBe(2);
     expect(sealingHead(db).standard).toBeUndefined();
+  });
+});
+
+describe("rebase: a confirmation counts only from a confirmer epoch a holder took", () => {
+  const at = (second: number): string => `2026-11-10T10:00:0${String(second)}Z`;
+
+  it("strict: a holder brought in by an unconfirmed online epoch neither seals the next one nor blocks the rebase", async () => {
+    const db = emptyScope();
+    expect(await store(db, online, strictSet(1))).toBe("stored");
+    expect(await confirm(db, strictSet(1))).toBe("stored");
+    const two = strictSet(2, { created_at: at(1), recipients: [interactive, stranger, recoveryHolder] });
+    expect(await store(db, online, two)).toBe("stored");
+    expect(await confirmBy(db, two, strangerKey, stranger.holder)).toBe("sealed-pin-confirm-not-interactive");
+    const three = strictSet(3, { created_at: at(2), recipients: [interactive, stranger, recoveryHolder] });
+    expect(await store(db, online, three)).toBe("stored");
+    expect(await confirmBy(db, three, strangerKey, stranger.holder)).toBe("stored");
+    expect(sealingHead(db).strict?.set.epoch).toBe(1);
+    expect(await store(db, recovery, rebase(strictSet(1), [two, three], { created_at: at(3) }))).toBe("stored");
+  });
+
+  it("standard: the same through the standard chain's own predecessor", async () => {
+    const db = emptyScope();
+    expect(await store(db, online, strictSet(1))).toBe("stored");
+    expect(await confirm(db, strictSet(1))).toBe("stored");
+    const one = standardSet(1, 1);
+    expect(await store(db, online, one)).toBe("stored");
+    expect(await confirm(db, one)).toBe("stored");
+    const recipients = [interactive, alwaysOn, recoveryHolder, stranger];
+    const two = standardSet(2, 1, { created_at: at(1), recipients });
+    expect(await store(db, online, two)).toBe("stored");
+    const three = standardSet(3, 1, { created_at: at(2), recipients });
+    expect(await store(db, online, three)).toBe("stored");
+    expect(await confirmBy(db, three, strangerKey, stranger.holder)).toBe("stored");
+    expect(sealingHead(db).standard?.set.epoch).toBe(1);
+    const again = standardSet(4, 1, { created_at: at(3), supersedes: { base: 1, base_sha256: sha(one), voided: [sha(two), sha(three)] } });
+    expect(await store(db, recovery, again)).toBe("stored");
+    expect(listEpochs(db).filter((e) => e.tier === "standard").map((e) => e.voided_by)).toEqual([null, 4, 4, null]);
+  });
+
+  it("a holder only the voided epoch brings in may not confirm the rebase", async () => {
+    const db = emptyScope();
+    expect(await store(db, online, strictSet(1))).toBe("stored");
+    expect(await confirm(db, strictSet(1))).toBe("stored");
+    const two = strictSet(2, { created_at: at(1), recipients: [interactive, stranger, recoveryHolder] });
+    expect(await store(db, online, two)).toBe("stored");
+    const three = rebase(strictSet(1), [two], { created_at: at(2), recipients: [interactive, stranger, recoveryHolder] });
+    expect(await store(db, online, three)).toBe("stored");
+    expect(await confirmBy(db, three, strangerKey, stranger.holder)).toBe("sealed-pin-confirm-not-interactive");
+    expect(await confirm(db, three)).toBe("stored");
+  });
+
+  it("the removal of an interactive holder is checked against base, not against the voided epoch", async () => {
+    const db = emptyScope();
+    expect(await store(db, online, strictSet(1))).toBe("stored");
+    expect(await confirm(db, strictSet(1))).toBe("stored");
+    const two = strictSet(2, { created_at: at(1), recipients: [interactive, stranger, recoveryHolder] });
+    expect(await store(db, online, two)).toBe("stored");
+    expect(await store(db, online, rebase(strictSet(1), [two], { created_at: at(2), recipients: [stranger, recoveryHolder] }))).toBe("sealed-interactive-removal-needs-recovery");
+    expect(await store(db, online, rebase(strictSet(1), [two], { created_at: at(2) }))).toBe("stored");
   });
 });

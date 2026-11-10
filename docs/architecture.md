@@ -1962,18 +1962,26 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   pin; a voided range over their pin, or another hash under a pinned epoch number, is `sealed-chain-fork`: alarm, the pin
   stays (`chainFork`; holder and CLI side PR 2c-1). The host stores a rebase only when its `voided` are exactly the stored
   hashes after `base` and `base` itself counts (`sealed-void-mismatch`, `effectiveChain`) and no voided epoch is taken
-  and, for a strict rebase, no standard epoch whose `strict_epoch` lies after `base` (`sealed-void-pinned`; a standard
-  confirmation shows that its holder pinned that strict epoch), checked and inserted in one write transaction; it refuses
+  and, for a strict rebase, no taken standard epoch whose `strict_epoch` lies after `base` (`sealed-void-pinned`; a
+  standard confirmation shows that its holder pinned that strict epoch), checked and inserted in one write transaction; it refuses
   a confirmation of a voided epoch and of a standard epoch whose `strict_epoch` is voided (`sealed-epoch-voided`, also
   trigger of scope migration 0042, which refuses a blob of such an epoch the same way). `submitPinConfirm` is the only
   writer of `sealed_pin_confirm` (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`; `sealed-epoch-unknown` 404,
-  `sealed-pin-confirm-time`, `sealed-pin-confirm-exists`). Two terms apply to an epoch that counts. **Pin evidence**
-  (where the host may seal): a stored `SealedPinConfirm`, or a recovery signer of a strict basis (its `base`, for
-  standard its `strict_epoch`) that counts and has pin evidence itself; a standard epoch has none while its
-  `strict_epoch` has none. **Taken** (what a rebase may not void): a stored `SealedPinConfirm` or a blob, each whatever
-  its basis has, or pin evidence. A recovery signer is the host's inference, not a holder's signature, so it counts only
-  through pin evidence; counted on its own, a wrong bootstrap could block its chain for good with a recovery-signed
-  epoch. `sealingHead()` gives per chain the newest epoch with pin evidence; strict epoch 1 and a strict rebase on base 0 count only after a
+  `sealed-pin-confirm-time`, `sealed-pin-confirm-exists`). Two terms apply to an epoch that counts, with its strict
+  basis (strict: `base`; standard: `strict_epoch`) and its confirmer epoch, whose interactive holders may confirm it
+  (strict: `base`; standard: `base`, on base 0 `strict_epoch`; a bootstrap, strict epoch 1 or a strict rebase on base 0,
+  is confirmed by its own holders). **Pin evidence** (where the host may seal): a bootstrap has it by a stored
+  `SealedPinConfirm`; every other epoch only while its strict basis and its confirmer epoch have it, and then by a stored
+  `SealedPinConfirm` or a recovery signer. So a holder that an epoch without evidence brought in confirms nothing into
+  evidence, and a standard epoch needs evidence on its strict epoch and on its own predecessor. **Taken** (what a rebase
+  may not void): a blob or pin evidence, or a stored `SealedPinConfirm` by a holder that is, with the same signing key,
+  an interactive holder of the nearest epoch along the confirmer epochs (starting at the confirmer epoch of the epoch)
+  that is itself taken or a bootstrap. A confirmation is a holder's signature and keeps its epoch even on a basis
+  without evidence, but not one by a holder that only an epoch nobody took brought in. A recovery signer is the host's
+  inference, not a holder's signature, so it counts only through pin evidence; counted on its own, a wrong bootstrap
+  could block its chain for good with a recovery-signed epoch. Both answers recurse only to earlier epochs and are
+  cached per read of the chains. `sealingHead()` gives per chain the newest epoch with pin evidence; strict epoch 1 and
+  a strict rebase on base 0 count only after a
   `SealedPinConfirm` that one of their own interactive holders signs after the first-use comparison, which is evidence
   for the host, not a trust anchor: whoever can submit a bootstrap can also submit its confirmation by an interactive
   holder of their own. So while no strict epoch has evidence beyond such a confirmation, whoever controls the host can

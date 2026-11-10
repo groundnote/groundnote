@@ -1,15 +1,16 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
 import type { CommandIo, OpsCall } from "../../src/ops/cli-io.js";
 import { CHAIN_EXPORT_FORMAT, SEALED_COMMANDS } from "../../src/ops/cli-sealed.js";
 import type { SealedOps } from "../../src/ops/sealed-app.js";
+import { epochSha256 } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
-import { KEYGEN, recipientEntry, sshKey, sshSign, tagRecipient, x25519Recipient, type SshTestKey } from "../helpers/sealed-keys.js";
+import { KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, x25519Recipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { validConfig } from "../support/config.js";
 import { tempDir } from "../support/db.js";
-import { opsFixture, type OpsFixture } from "../support/ops.js";
+import { FIXTURE_NOW, opsFixture, type OpsFixture } from "../support/ops.js";
 
 // `groundnote sealed chain …` over the ops socket (D421). Keys by ssh-keygen in a tmpdir; every value is invented.
 
@@ -54,12 +55,14 @@ const SEALED: SealedOps = {
 
 let online: SshTestKey;
 let recovery: SshTestKey;
+let interactiveKey: SshTestKey;
 let recipients: unknown[];
 
 beforeAll(async () => {
   online = sshKey("ecdsa");
   recovery = sshKey("ed25519");
-  const interactive = recipientEntry("interactive", tagRecipient(), sshKey("ecdsa").publicKey, "h-inter001");
+  interactiveKey = sshKey("ecdsa");
+  const interactive = recipientEntry("interactive", tagRecipient(), interactiveKey.publicKey, "h-inter001");
   const offline = recipientEntry("recovery", await x25519Recipient());
   recipients = [
     { holder: interactive.holder, kind: interactive.kind, recipient: interactive.recipient, signing_key: interactive.signing_key },
@@ -76,7 +79,8 @@ function writeRecipients(c: Cli): string {
 describe("without the sealed block", () => {
   it("every route answers sealed-off", async () => {
     const f = opsFixture();
-    for (const response of [await f.get("/ops/sealed/acme/chain"), await f.post("/ops/sealed/acme/chain/draft", {}), await f.post("/ops/sealed/acme/chain", {})]) {
+    const routes = [f.get("/ops/sealed/acme/chain"), f.post("/ops/sealed/acme/chain/draft", {}), f.post("/ops/sealed/acme/chain", {}), f.post("/ops/sealed/acme/chain/strict/1/confirm", {})];
+    for (const response of await Promise.all(routes)) {
       expect(response.status).toBe(409);
       expect(await response.json()).toEqual({ error: "sealed-off" });
     }
@@ -171,5 +175,70 @@ describe("with the sealed block", () => {
     writeFileSync(join(c.io.cwd, "acme-strict-1.json.sig"), "");
     await expect(chain(c, ["submit", "acme", "acme-strict-1.json"])).rejects.toMatchObject({ code: "validation-failed" });
     expect((f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_recipient_set").get() as { n: number }).n).toBe(0);
+  });
+});
+
+describe("confirm and rebase over the ops socket (D423)", () => {
+  /** Drafts epoch `epoch` of the strict chain (with `--rebase` if given), signs it with `key` and submits it. */
+  async function storeStrict(c: Cli, epoch: number, key: SshTestKey, rebase: string[] = []): Promise<string> {
+    expect(await chain(c, ["draft", "acme", "--tier", "strict", "--from", writeRecipients(c), ...rebase])).toBe(0);
+    const drafted = join(c.io.cwd, `acme-strict-${String(epoch)}.json`);
+    const text = readFileSync(drafted, "utf8");
+    writeFileSync(`${drafted}.sig`, sshSign(key, "groundnote-sealed-set", Buffer.from(text, "utf8")));
+    expect(await chain(c, ["submit", "acme", `acme-strict-${String(epoch)}.json`])).toBe(0);
+    return text;
+  }
+
+  function confirmBody(text: string, epoch: number, at: string): { statement: string; signature: string } {
+    const statement = { v: 1, instance: "example", scope: "acme", tier: "strict", epoch, set_sha256: epochSha256(text), holder: "h-inter001", at };
+    const signed = signStatement(interactiveKey, "groundnote-sealed-pin", statement);
+    return { statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature };
+  }
+
+  it("answers 400 for tier and epoch, 404 for an unknown epoch, 409 for the time and a second confirmation, 201 with recordWrite", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    f.stores.scopes.create("acme");
+    const c = cli(f);
+    const one = await storeStrict(c, 1, online);
+    const good = confirmBody(one, 1, FIXTURE_NOW.toISOString());
+    for (const target of ["loose/1", "strict/0", "strict/x"]) {
+      const response = await f.post(`/ops/sealed/acme/chain/${target}/confirm`, good);
+      expect(response.status, target).toBe(400);
+      expect(await response.json()).toMatchObject({ error: "validation-failed" });
+    }
+    const unknown = await f.post("/ops/sealed/acme/chain/strict/9/confirm", good);
+    expect([unknown.status, await unknown.json()]).toEqual([404, { error: "sealed-epoch-unknown" }]);
+    const early = await f.post("/ops/sealed/acme/chain/strict/1/confirm", confirmBody(one, 1, "2026-11-05T11:00:00.000Z"));
+    expect([early.status, await early.json()]).toEqual([409, { error: "sealed-pin-confirm-time" }]);
+    const writes = vi.spyOn(f.stores.scopes, "recordWrite");
+    const stored = await f.post("/ops/sealed/acme/chain/strict/1/confirm", good);
+    expect([stored.status, await stored.json()]).toEqual([201, { scope: "acme", tier: "strict", epoch: 1, holder: "h-inter001" }]);
+    expect(writes).toHaveBeenCalledWith("acme");
+    const again = await f.post("/ops/sealed/acme/chain/strict/1/confirm", good);
+    expect([again.status, await again.json()]).toEqual([409, { error: "sealed-pin-confirm-exists" }]);
+  });
+
+  it("drafts a rebase, shows voided and confirming holders, and exports the confirmations", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    f.stores.scopes.create("acme");
+    const c = cli(f);
+    const one = await storeStrict(c, 1, online);
+    expect((await f.post("/ops/sealed/acme/chain/strict/1/confirm", confirmBody(one, 1, FIXTURE_NOW.toISOString()))).status).toBe(201);
+    await storeStrict(c, 2, online);
+    for (const bad of ["x", "01", "1.5", "1e3", "1234567890"]) {
+      await expect(chain(c, ["draft", "acme", "--tier", "strict", "--from", writeRecipients(c), "--rebase", bad]), bad).rejects.toThrow(/--rebase needs/);
+    }
+    const three = await storeStrict(c, 3, recovery, ["--rebase", "1"]);
+    expect(JSON.parse(three)).toMatchObject({ epoch: 3, supersedes: { base: 1, base_sha256: epochSha256(one) } });
+    c.err.length = 0;
+    expect(await chain(c, ["show", "acme"])).toBe(0);
+    const shown = c.err.join("");
+    expect(shown).toContain("voided by epoch 3");
+    expect(shown).toContain("confirmed by: h-inter001");
+    expect(shown).toContain("confirmed by: none");
+    expect(await chain(c, ["export", "acme"])).toBe(0);
+    const exported = JSON.parse(readFileSync(join(c.io.cwd, "acme-sealed-chain.json"), "utf8")) as { epochs: { confirmations: { statement: string; signature: string }[] }[] };
+    expect(exported.epochs.map((e) => e.confirmations.length)).toEqual([1, 0, 0]);
+    expect(Object.keys(exported.epochs[0]?.confirmations[0] ?? {}).sort()).toEqual(["signature", "statement"]);
   });
 });

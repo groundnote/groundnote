@@ -12,8 +12,8 @@ import { AgeRecipient, HolderId, RecipientSet as RecipientSetSchema, SealedSigne
  * stores what a signer signed: every epoch is checked with `verifyNextEpoch` against the stored epoch it builds on (the
  * newest, for a rebase its `base`), and an epoch no holder would pin (`pinDecision` refuses it) is not stored either. A
  * refused or wrong epoch is left behind by a rebase, which voids it without a gap; the host stores a rebase only while
- * a holder may have taken no epoch it voids and, for strict, no standard epoch built on one (a confirmation, a blob or
- * a recovery signer). The copy pinned on the holders stays authoritative.
+ * no epoch it voids is taken and, for a strict rebase, no taken standard epoch builds on one (`evidence`). Blobs go only
+ * to the newest epoch with pin evidence (`sealingHead`). The copy pinned on the holders stays authoritative.
  */
 
 export type ChainStoreCode =
@@ -69,13 +69,13 @@ function pinnedChains(...entries: (Entry | undefined)[]): PinnedChains {
 
 /**
  * What the host checks `next` against (D423): its own chain at the epoch it builds on (the newest, for a rebase its
- * `base`), the other chain at its newest epoch. Without `next` the newest epoch of each chain.
+ * `base`), the other chain at its newest epoch.
  */
-export function storedChains(db: Db, next?: RecipientSet): PinnedChains {
+function storedChains(db: Db, next: RecipientSet): PinnedChains {
   const chains = readChains(db);
   const at = (tier: Tier): Entry | undefined => {
     const chain = chains[tier];
-    return chain[(next?.tier === tier ? baseOf(next) : chain.length) - 1];
+    return chain[(next.tier === tier ? baseOf(next) : chain.length) - 1];
   };
   return pinnedChains(at("strict"), at("standard"));
 }
@@ -104,27 +104,104 @@ function strictBasis(entry: Entry, chains: Chains): Entry | undefined {
   return chains.strict[(set.tier === "strict" ? baseOf(set) : set.strict_epoch) - 1];
 }
 
-/**
- * Pin evidence for the host (D423), only for an epoch that counts: a stored `SealedPinConfirm`, or a recovery signer of
- * a strict basis that counts and has evidence itself. A bootstrap (strict epoch 1 or a strict rebase on base 0) has it
- * only by a confirmation its own interactive holder signs after the first-use comparison; a standard epoch only while
- * its `strict_epoch` counts and has evidence. Without the recursion a recovery key named by an unconfirmed bootstrap,
- * or a strict epoch a rebase voided, would vouch for the epochs built on it.
- */
-function pinEvidence(db: Db, chains: Chains, entry: Entry): boolean {
-  if (entry.voidedBy !== null) return false;
-  const basis = strictBasis(entry, chains);
-  const basisPinned = basis !== undefined && pinEvidence(db, chains, basis);
-  if (entry.set.tier === "standard" && !basisPinned) return false;
-  if (hasRow(db, "sealed_pin_confirm", entry)) return true;
-  return basisPinned && signerRole(entry, checkedAgainst(entry, chains)) === "recovery";
+/** Strict epoch 1 or a strict rebase on base 0: a new first use, confirmed by its own interactive holders. */
+function isBootstrap(entry: Entry): boolean {
+  return entry.set.tier === "strict" && baseOf(entry.set) === 0;
 }
 
-/** The newest epoch of each chain that counts and has pin evidence: the only epochs a blob may be sealed to (D423). */
+/**
+ * The stored epoch whose interactive holders may confirm `entry` (`verifyPinConfirm`): its base, for standard on base 0
+ * its `strict_epoch`; none at a strict bootstrap, which its own holders confirm.
+ */
+function confirmerEpoch(entry: Entry, chains: Chains): Entry | undefined {
+  const { set } = entry;
+  const base = baseOf(set);
+  if (set.tier === "strict") return chains.strict[base - 1];
+  return base > 0 ? chains.standard[base - 1] : chains.strict[set.strict_epoch - 1];
+}
+
+function interactiveKey(entry: Entry, holder: string): string | undefined {
+  const recipient = entry.set.recipients.find((r) => r.holder === holder);
+  return recipient?.kind === "interactive" ? recipient.signing_key : undefined;
+}
+
+function confirmingHolders(db: Db, entry: Entry): string[] {
+  const rows = db.prepare("SELECT holder_id FROM sealed_pin_confirm WHERE tier = ? AND epoch = ?").all(entry.set.tier, entry.set.epoch) as { holder_id: string }[];
+  return rows.map((row) => row.holder_id);
+}
+
+interface Evidence {
+  /** Pin evidence (D423): where the host may seal. */
+  pinned: (entry: Entry) => boolean;
+  /** Taken by a holder (D423): what a rebase may not void. */
+  taken: (entry: Entry) => boolean;
+}
+
+/**
+ * The host's two answers about stored epochs (D423), cached per read of the chains. Both only recurse to earlier epochs
+ * (a base, a `strict_epoch`, a confirmer epoch), so they end, and each epoch is answered once.
+ *
+ * Pin evidence, only for an epoch that counts: a bootstrap has it by a confirmation of its own interactive holder;
+ * every other epoch only while its strict basis (`base`, for standard `strict_epoch`) and its confirmer epoch have it,
+ * and then by a stored confirmation or a recovery signer. Else a holder that an epoch without evidence brought in, or a
+ * recovery key such an epoch named, would vouch for what comes after it.
+ *
+ * Taken: an epoch that counts with a blob or pin evidence, or with a confirmation by a holder that is, with the same
+ * signing key, an interactive holder of the nearest epoch along the confirmer epochs that is itself taken or a
+ * bootstrap. A confirmation is a holder's signature and keeps its epoch even on a basis without evidence, but not one
+ * by a holder that only an epoch nobody took brought in. A recovery signer counts only through pin evidence: it is the
+ * host's inference, and counted on its own a wrong bootstrap could block its chain for good.
+ */
+function evidence(db: Db, chains: Chains): Evidence {
+  const pinnedCache = new Map<Entry, boolean>();
+  const takenCache = new Map<Entry, boolean>();
+  const cached = (cache: Map<Entry, boolean>, entry: Entry, answer: () => boolean): boolean => {
+    const hit = cache.get(entry);
+    if (hit !== undefined) return hit;
+    const value = answer();
+    cache.set(entry, value);
+    return value;
+  };
+
+  const pinned = (entry: Entry): boolean =>
+    cached(pinnedCache, entry, () => {
+      if (entry.voidedBy !== null) return false;
+      const confirmed = hasRow(db, "sealed_pin_confirm", entry);
+      if (isBootstrap(entry)) return confirmed;
+      const basis = strictBasis(entry, chains);
+      const confirmer = confirmerEpoch(entry, chains);
+      if (basis === undefined || confirmer === undefined || !pinned(basis) || !pinned(confirmer)) return false;
+      return confirmed || signerRole(entry, checkedAgainst(entry, chains)) === "recovery";
+    });
+
+  const vouched = (entry: Entry, holder: string): boolean => {
+    const first = confirmerEpoch(entry, chains) ?? (isBootstrap(entry) ? entry : undefined);
+    const key = first === undefined ? undefined : interactiveKey(first, holder);
+    if (first === undefined || key === undefined) return false;
+    let ancestor = first;
+    while (!isBootstrap(ancestor) && !taken(ancestor)) {
+      const next = confirmerEpoch(ancestor, chains);
+      if (next === undefined) return false;
+      ancestor = next;
+    }
+    return interactiveKey(ancestor, holder) === key;
+  };
+
+  const taken = (entry: Entry): boolean =>
+    cached(takenCache, entry, () => {
+      if (entry.voidedBy !== null) return false;
+      if (hasRow(db, "sealed_blob", entry) || pinned(entry)) return true;
+      return confirmingHolders(db, entry).some((holder) => vouched(entry, holder));
+    });
+
+  return { pinned, taken };
+}
+
+/** The newest epoch of each chain with pin evidence: the only epochs a blob may be sealed to (D423). */
 export function sealingHead(db: Db): PinnedChains {
   const chains = readChains(db);
-  const head = (chain: Entry[]): Entry | undefined => chain.findLast((entry) => pinEvidence(db, chains, entry));
-  return pinnedChains(head(chains.strict), head(chains.standard));
+  const { pinned } = evidence(db, chains);
+  return pinnedChains(chains.strict.findLast(pinned), chains.standard.findLast(pinned));
 }
 
 function failure<C>(code: C): Failure<C> {
@@ -154,27 +231,9 @@ function sameHeads(tier: Tier, checked: Record<Tier, number>, now: Record<Tier, 
 }
 
 /**
- * A holder took the epoch (D423): a stored confirmation or a blob, whatever its basis has, or pin evidence. A recovery
- * signer counts only through `pinEvidence`, so only on a basis with evidence: it is the host's inference, not a
- * holder's signature, and counted directly a wrong bootstrap could block its own chain for good. Unlike `pinEvidence`
- * this does not ask whether the host may seal to the epoch, only whether voiding it could split a holder from the store.
- */
-function taken(db: Db, chains: Chains, entry: Entry): boolean {
-  if (entry.voidedBy !== null) return false;
-  return hasRow(db, "sealed_pin_confirm", entry) || hasRow(db, "sealed_blob", entry) || pinEvidence(db, chains, entry);
-}
-
-/**
- * A standard epoch built on a strict epoch after `base` that a holder took: a confirmation shows its holder pinned that
- * strict epoch, a blob was sealed to it.
- */
-function standardRelies(db: Db, chains: Chains, base: number): boolean {
-  return chains.standard.some((entry) => entry.set.tier === "standard" && entry.set.strict_epoch > base && taken(db, chains, entry));
-}
-
-/**
- * A rebase voids exactly the stored epochs after its base, and a holder may have taken none of them (`taken`); a strict
- * rebase also not a strict epoch a taken standard epoch builds on (D423).
+ * A rebase voids exactly the stored epochs after its base, and a holder may have taken none of them; a strict rebase
+ * also not a strict epoch a taken standard epoch builds on: its confirmation shows that its holder pinned that strict
+ * epoch, its blob was sealed to it (D423).
  */
 function voidRefusal(db: Db, set: RecipientSet, sha256: string): "sealed-void-mismatch" | "sealed-void-pinned" | null {
   if (set.supersedes === undefined) return null;
@@ -182,8 +241,10 @@ function voidRefusal(db: Db, set: RecipientSet, sha256: string): "sealed-void-mi
   const chain = chains[set.tier];
   if (!effectiveChain([...chain.map((entry) => ({ set: entry.set, sha256: entry.sha256 })), { set, sha256 }]).ok) return "sealed-void-mismatch";
   const { base } = set.supersedes;
-  if (chain.slice(base).some((entry) => taken(db, chains, entry))) return "sealed-void-pinned";
-  return set.tier === "strict" && standardRelies(db, chains, base) ? "sealed-void-pinned" : null;
+  const { taken } = evidence(db, chains);
+  if (chain.slice(base).some(taken)) return "sealed-void-pinned";
+  const relies = chains.standard.some((entry) => entry.set.tier === "standard" && entry.set.strict_epoch > base && taken(entry));
+  return set.tier === "strict" && relies ? "sealed-void-pinned" : null;
 }
 
 /**

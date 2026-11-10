@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import { emptyScope } from "../support/redaction.js";
-import { ageBlob, blob, entry, pinConfirm, recipientSet, sealedInsert, sealedVersion, type SealedRow } from "../support/sealed.js";
+import { pinConfirm, recipientSet, sealedInsert, type SealedRow } from "../support/sealed.js";
 
 // Migration 0041 (D421): the interactive holder's pin confirmations. Invented rows only; nothing here is a real signature.
 
@@ -36,24 +36,6 @@ describe("migration 0041 sealed_pin_confirm", () => {
     expect(() => db.prepare("UPDATE sealed_pin_confirm SET received_at = received_at").run()).toThrow(/append-only/);
     expect(() => db.prepare("DELETE FROM sealed_pin_confirm").run()).toThrow(/append-only/);
     expect(probe(db, pinConfirm("strict", 2))).toMatch(/UNIQUE|PRIMARY/);
-  });
-
-  it("takes a confirmation of strict epoch 1 since migration 0042 (D423)", () => {
-    expect(probe(filled(), pinConfirm("strict", 1))).toBeNull();
-  });
-
-  it("refuses a confirmation and a blob of an epoch a stored rebase voided (0042, D423)", () => {
-    const db = filled();
-    const statement = JSON.stringify({ v: 1, instance: "acme", scope: "acme", tier: "strict", epoch: 3, created_at: "2026-11-10T09:00:00Z", supersedes: { base: 1, base_sha256: "a".repeat(64), voided: ["b".repeat(64)] } });
-    sealedInsert(db, "sealed_recipient_set", recipientSet("strict", 3, { statement }));
-    expect(probe(db, pinConfirm("strict", 2))).toBe("sealed-epoch-voided");
-    expect(probe(db, pinConfirm("strict", 1))).toBeNull();
-    expect(probe(db, pinConfirm("strict", 3))).toBeNull();
-    sealedInsert(db, "sealed_entry", entry(1));
-    sealedInsert(db, "sealed_version", sealedVersion("acme-s0001", 1));
-    expect(() => {
-      sealedInsert(db, "sealed_blob", blob("acme-s0001", 1, 1, ageBlob("erfunden"), { tier: "strict", epoch: 2 }));
-    }).toThrow("sealed-epoch-voided");
   });
 
   it("refuses an epoch that is not stored", () => {
