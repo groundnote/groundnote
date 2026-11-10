@@ -3,6 +3,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { ScopeName } from "../config/scope-name.js";
+import { Instant } from "../domain/schemas.js";
+import { canonicalJson, recipientFingerprint } from "../sealed/chain.js";
+import { sshFingerprint } from "../sealed/ssh-signature.js";
+import { AgeRecipient, HolderId, SshPublicKey } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
@@ -27,7 +32,21 @@ const Holder = z
   .strict();
 const Started = z.object({ challenge: z.string(), holder: z.string(), statement: z.string(), namespace: z.literal("groundnote-sealed-enroll"), blob: z.string(), expires_at: z.string() }).strict();
 const Listed = z.object({ holders: z.array(Holder) }).strict();
-const ChallengeFile = z.object({ challenge: z.string().regex(/^[0-9a-f]{32}$/), nonce_sha256: z.string().regex(/^[0-9a-f]{64}$/) }).loose();
+/** Exactly what `keyholder-app.ts` signs as the challenge (D425); a key it does not name makes the file no challenge. */
+const ChallengeFile = z
+  .object({
+    v: z.literal(1),
+    instance: ScopeName,
+    challenge: z.string().regex(/^[0-9a-f]{32}$/),
+    holder: HolderId,
+    kind: z.enum(["always-on", "interactive"]),
+    recipient: AgeRecipient,
+    auth_key: SshPublicKey,
+    nonce_sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    issued_at: Instant,
+    expires_at: Instant,
+  })
+  .strict();
 type ChallengeFile = z.infer<typeof ChallengeFile>;
 /** The whole plaintext of the test blob: 64 lower-case hex characters, no newline, nothing else (D425). */
 const NONCE = /^[0-9a-f]{64}$/;
@@ -99,17 +118,30 @@ async function start(args: string[], io: CommandIo, ops: () => OpsCall): Promise
   return EXIT.ok;
 }
 
+/** The challenge as the host wrote it: strict schema and canonical bytes, since those bytes are what the holder signs. */
 function challengeOf(file: string): ChallengeFile {
+  const text = readText(file, "challenge file");
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readText(file, "challenge file"));
+    parsed = JSON.parse(text);
   } catch (error) {
     if (error instanceof SyntaxError) throw new CommandUsageError(`${file} is not JSON`);
     throw error;
   }
   const challenge = ChallengeFile.safeParse(parsed);
-  if (!challenge.success) throw new CommandUsageError(`${file} is no enrollment challenge`);
+  if (!challenge.success || canonicalJson(challenge.data) !== text) throw new CommandUsageError(`${file} is no enrollment challenge`);
   return challenge.data;
+}
+
+/** What the person compares with the holder's own keys before anything leaves the machine. */
+function challengeFacts(challenge: ChallengeFile): { holder: string; instance: string; kind: string; recipient_fingerprint: string; auth_key_fingerprint: string } {
+  return {
+    holder: challenge.holder,
+    instance: challenge.instance,
+    kind: challenge.kind,
+    recipient_fingerprint: recipientFingerprint(challenge.recipient),
+    auth_key_fingerprint: sshFingerprint(challenge.auth_key),
+  };
 }
 
 /**
@@ -129,6 +161,10 @@ async function answerChallenge(args: string[], io: CommandIo): Promise<number> {
   const file = resolve(io.cwd, positionals[0] ?? "");
   const challenge = challengeOf(file);
   const nonce = checkedNonce(await io.stdin.readAll(), challenge);
+  const facts = challengeFacts(challenge);
+  io.stderr(`challenge ${challenge.challenge} of instance ${facts.instance} for ${facts.kind} holder ${facts.holder}\n`);
+  io.stderr(`  recipient ${facts.recipient_fingerprint}\n  auth key  ${facts.auth_key_fingerprint}\n`);
+  io.stderr("compare both with the holder's own keys before you sign and send anything back\n");
   const out = resolve(io.cwd, values.out ?? `${file.replace(/\.json$/, "")}.nonce`);
   try {
     writeFileSync(out, nonce, { flag: "wx", mode: 0o600 });
@@ -136,7 +172,7 @@ async function answerChallenge(args: string[], io: CommandIo): Promise<number> {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new CommandError("target-exists", `${out} exists; keyholder enroll never overwrites`);
     throw error;
   }
-  emit(io, values.json, { challenge: challenge.challenge, nonce_file: out }, () => {
+  emit(io, values.json, { challenge: challenge.challenge, ...facts, nonce_file: out }, () => {
     io.stderr(`the blob holds the nonce of challenge ${challenge.challenge}; wrote ${out}\n`);
   });
   return EXIT.ok;

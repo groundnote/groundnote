@@ -7,7 +7,7 @@ import { KEYHOLDER_COMMANDS } from "../../src/ops/cli-keyholder.js";
 import type { CommandIo, OpsCall } from "../../src/ops/cli-io.js";
 import { ENROLL_TTL_MS } from "../../src/ops/keyholder-app.js";
 import type { SealedOps } from "../../src/ops/sealed-app.js";
-import { recipientFingerprint } from "../../src/sealed/chain.js";
+import { canonicalJson, recipientFingerprint } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import { KEYGEN, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
@@ -274,5 +274,30 @@ describe("keyholder enroll answer on the holder's machine (security review 2c-2,
     writeFileSync(forged, otherNonce);
     await expect(run(c, "keyholder enroll", ["finish", file, "--nonce", forged])).rejects.toMatchObject({ code: "sealed-enroll-blob-mismatch" });
     expect(f.stores.ops.db.prepare("SELECT consumed_at FROM sealed_enroll_challenge").get()).toEqual({ consumed_at: null });
+  });
+});
+
+describe("the challenge file (review 2c-2, R1)", () => {
+  it("answer takes only the strict, canonical challenge and shows holder, instance and fingerprints", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    const started = await start(f, "h-strict01");
+    const plain = await nonceOf(started);
+    const c = cli(f, plain);
+    const parsed = JSON.parse(started.statement) as Record<string, unknown>;
+    const variants = { extra: canonicalJson({ ...parsed, note: "erfunden" }), pretty: JSON.stringify(parsed, null, 2), missing: canonicalJson(Object.fromEntries(Object.entries(parsed).filter(([key]) => key !== "instance"))) };
+    for (const [name, text] of Object.entries(variants)) {
+      const file = join(c.io.cwd, `${name}.json`);
+      writeFileSync(file, text);
+      await expect(run(c, "keyholder enroll", ["answer", file])).rejects.toThrow(/no enrollment challenge|not JSON/);
+      expect(existsSync(join(c.io.cwd, `${name}.nonce`))).toBe(false);
+    }
+    const file = join(c.io.cwd, "h-strict01-enroll.json");
+    writeFileSync(file, started.statement);
+    expect(await run(c, "keyholder enroll", ["answer", file, "--json"])).toBe(0);
+    expect(JSON.parse(c.out.pop() ?? "")).toEqual({
+      challenge: started.challenge, holder: "h-strict01", instance: "example", kind: "always-on",
+      recipient_fingerprint: recipientFingerprint(identity.recipient), auth_key_fingerprint: sshFingerprint(auth.publicKey),
+      nonce_file: join(c.io.cwd, "h-strict01-enroll.nonce"),
+    });
   });
 });
