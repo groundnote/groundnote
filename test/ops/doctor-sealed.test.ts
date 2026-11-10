@@ -125,6 +125,7 @@ describe("doctor sealed-recipients", () => {
     expect(finding.status).toBe("fail");
     expect(finding.message).toMatch(/^acme: strict epoch 2 fails the check from epoch 1 \(sealed-/);
     expect(finding.remedy).toContain("--rebase");
+    expect(finding.remedy).toContain("(`sealed-void-pinned`) only a restore of the scope from the newest good backup removes (`groundnote restore`)");
   });
 
   it("binds every statement to the instance of groundnote.json, not to the service's answer", async () => {

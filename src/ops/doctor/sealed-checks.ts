@@ -198,7 +198,9 @@ async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed
   const strict = chainOf(answer, "strict");
   const standard = chainOf(answer, "standard");
   const broken = [strict, standard].flatMap((c) => (c.ok ? [] : [c.problem]));
-  const rebase = `compare the chain with \`groundnote sealed chain verify\` on the operator's machine; a wrong epoch is left behind by a rebase (\`groundnote sealed chain draft ${scope} --tier <tier> --rebase <base>\`)`;
+  // The host checked every epoch at its insert, so a failing one means the scope file changed since. A rebase may not
+  // void an epoch a holder took (`sealed-void-pinned`, D423); then only the restore is left.
+  const rebase = `the scope file changed after the insert: compare the chain with \`groundnote sealed chain verify\` on the operator's machine; leave a wrong epoch that no holder took behind by a rebase (\`groundnote sealed chain draft ${scope} --tier <tier> --rebase <base>\`); one a holder took (\`sealed-void-pinned\`) only a restore of the scope from the newest good backup removes (\`groundnote restore\`)`;
   if (!strict.ok || !standard.ok) return broken.map((problem) => ({ status: "fail", message: `${scope}: ${problem}`, remedy: rebase }));
   const strictHead = strict.epochs.findLast((e) => e.voidedBy === null)?.set;
   const hasStandard = standard.epochs.some((e) => counts(e, strict.epochs));
