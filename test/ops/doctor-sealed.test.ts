@@ -91,6 +91,23 @@ describe("doctor sealed-recipients", () => {
     expect(finding.remedy).toContain("groundnote sealed chain draft acme --tier strict");
   });
 
+  it("fails for a signed floor the config no longer floors", async () => {
+    const sealed: SealedConfig = { ...SEALED, kinds: { "tax-id": { form: "value" } } };
+    const finding = await checkSealedRecipients(facts(answerOf(await confirmed()), sealed));
+    expect(finding).toMatchObject({ status: "fail", message: "acme: kind_floors of strict epoch 1 differ from sealed.kinds (floor without min_tier strict: tax-id)" });
+  });
+
+  it("fails for tier strict with a stored standard chain, which is never removed", async () => {
+    const db = await confirmed();
+    const alwaysOn = recipientEntry("always-on", tagRecipient(), sshKey("ed25519").publicKey);
+    const standard = { v: 1, instance: "inst-a", scope: "acme", tier: "standard", epoch: 1, strict_epoch: 1, created_at: AT, recipients: [interactive, alwaysOn, recoveryHolder] };
+    expect(await submitEpoch({ db, ctx, scopeTier: "standard", signed: signStatement(online, SET, standard), now: NOW })).toMatchObject({ ok: true });
+    const finding = await checkSealedRecipients(facts(answerOf(db)));
+    expect(finding).toMatchObject({ status: "fail" });
+    expect(finding.message).toContain("acme: tier strict, but a standard chain is stored");
+    expect(finding.remedy).toContain("set sealed.scopes.acme.tier to standard; a stored chain is never removed");
+  });
+
   it("fails when the scope's tier differs from the stored chains", async () => {
     const sealed: SealedConfig = { ...SEALED, scopes: { acme: { tier: "standard", detection: "off" } } };
     const finding = await checkSealedRecipients(facts(answerOf(await confirmed(), "standard"), sealed));
