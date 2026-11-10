@@ -130,6 +130,19 @@ describe("open Message Batches after the switch went off (D415, review R1/S1)", 
     expect(peek[0]).not.toContain("kein sqlite");
   });
 
+  it("refuses to start while a scope file is only busy or locked, since it may hold an open batch", () => {
+    const stores = openStores(tempDir("groundnote-batch-busy-"));
+    opened.push(stores);
+    stores.scopes.create("acme");
+    stores.scopes.peek = () => {
+      throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+    };
+    const config = parseConfig({ ...validConfig(), scopes: [{ name: "acme", providers_allowed: ["anthropic"] }], memory: { extraction: { runner: "external", model: MODEL } } });
+    const start = () =>
+      memoryRuntime({ config, feederSecrets: new Map(), ops: stores.ops, scopes: stores.scopes, rerank: null, secret: () => undefined, fetch: () => Promise.reject(new Error("no call")), now: () => AT, log: jsonLogger(() => undefined), tokenVault: memoryVault() });
+    expect(start).toThrow(/extraction-batch-scope-unreadable: scope acme could not be read for open Message Batches \(SQLITE_BUSY\)/);
+  });
+
   it("refuses to start without the key while a scope file holds an open batch, naming the scope", () => {
     const s = withOpenBatch({ enabled: true }, () => undefined);
     expect(() => s.start()).toThrow(/extraction-batch-key-missing: scope\(s\) acme hold open Message Batches/);

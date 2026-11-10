@@ -145,8 +145,10 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   that submission can carry. A match is taken over, a matching candidate not yet ended is waited for (up to 25 hours),
   and without one the row is `lost`. Its reservation is then booked as spent although no batch was found: a deliberate,
   cautious choice, since a batch the provider made but no longer lists may still have run, so the cap is never
-  underestimated. A scope file the start cannot read for this check stops only its scope, which its first open refuses
-  as before (log `extraction-batch-peek-failed` with scope and code only). A batch the provider made but no longer lists stays with it until it is
+  underestimated. A scope file the start cannot read for this check, broken for good (`SQLITE_NOTADB`,
+  `SQLITE_CORRUPT`), stops only its scope, which its first open refuses as before (log `extraction-batch-peek-failed`
+  with scope and code only); a file only busy or locked stops the start (`extraction-batch-scope-unreadable`), since
+  it may hold an open batch. A batch the provider made but no longer lists stays with it until it is
   deleted in the Console or after 29 days.
 - **Delivery.** A job is delivered once every window `succeeded`, through the unchanged `deliver` with every check
   (tombstone, newer version, token limit, output checks, quota). A `custom_id` (`<batch>_j0001_w1`: the random local

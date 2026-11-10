@@ -347,6 +347,9 @@ export function proposalLinks(config: Config, log: Logger): FileProposalLink {
  * with the provider up to 29 days and its jobs `batched` (D415). So a start without the batch key while a scope file
  * holds such a row fails with the reason, instead of running on without the runner.
  */
+/** SQLite codes of a file that will not read later either; its first open refuses the scope as before. */
+const PERMANENTLY_UNREADABLE: ReadonlySet<string> = new Set(["SQLITE_NOTADB", "SQLITE_CORRUPT"]);
+
 function refuseOpenBatches(config: Config, scopes: MemoryDeps["scopes"], log: Logger): void {
   // `peek`, not `open`: the start must not open and cache every scope file ahead of its first request. A file that cannot
   // be read stops only its scope, which its first open refuses as before; the log names the scope and the code.
@@ -356,8 +359,11 @@ function refuseOpenBatches(config: Config, scopes: MemoryDeps["scopes"], log: Lo
       try {
         return scopes.peek(scope, hasOpenBatches) === true;
       } catch (error) {
-        log.error("extraction-batch-peek-failed", { scope, code: error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : errorClass(error) });
-        return false;
+        const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : errorClass(error);
+        log.error("extraction-batch-peek-failed", { scope, code });
+        // Only a file broken for good may pass: a busy or locked one reads again later and may hold an open batch.
+        if (PERMANENTLY_UNREADABLE.has(code)) return false;
+        throw new StartupError("extraction-batch-scope-unreadable", `scope ${scope} could not be read for open Message Batches (${code}); start again once the file is free`);
       }
     });
   if (held.length === 0) return;
