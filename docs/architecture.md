@@ -1681,7 +1681,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423, D425.
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423, D424, D425.
 
 ### 16.1 Invariants of the sealed store
 
@@ -2424,7 +2424,10 @@ once (`sealed-holder-unknown` 404, `sealed-holder-revoked`); `GET /ops/keyholder
 status, times and the fingerprints of recipient (16.5) and `auth_key` (`SshFingerprint`), no key. Without the
 `sealed` block every route answers `409 sealed-off`. A registered holder receives nothing until a signed epoch names
 it (16.5); the chain does not read `key_holder`. Tested with X25519 only: an `age1tag1…` holder has no key in CI, so
-its round trip is a manual proof on the MacBook (open, 16.12).
+its round trip is a manual proof on the MacBook (open, 16.12). **Required for PR 4** (security review 2c-2, S3): the
+channel signs under a namespace of its own, never `groundnote-sealed-enroll`, so an enrollment signature is never a
+channel message and the reverse; and the channel resolves a holder by the id the message names and checks the signature
+against that holder's `auth_key`, never by looking a holder up by the key a signature names.
 
 ### 16.10 Reference contract `groundnote-sealed/1`, HTTP routes, MCP tools, errors (PR 5)
 
