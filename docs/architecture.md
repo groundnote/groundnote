@@ -1692,7 +1692,7 @@ Binding from the PR named; section 1 takes them over when that PR merges.
 | S1 | **No private key on the host.** Holder identities, signer keys and the recovery key never reach it; it holds public recipients, signed statements and ciphertext. Scope keys and the feeders' token vault stay as they are (invariant 9) and open no sealed entry | 2 |
 | S2 | **No value at rest, no hash of a value.** Outside a holder a value or document exists only inside an age file; no table, log, index, export, extraction pack, JEV request or `search_log` row holds it or a hash or HMAC over it (sole exception: the holder-signed restore allowance, proposal §11.3). Values are padded to 256-byte buckets, documents to 64 KiB | 3, 9 |
 | S3 | **No standing access.** Plaintext leaves a holder only in a release inside an operation a signer signed; the holder checks it on its own state (16.8) | 4 |
-| S4 | **Signed means bound.** Every blob is encrypted to a chain a signer signed and the encrypting party pinned; every signed statement names its `instance` and `scope`, and host and holder verify it against the pinned strict chain of exactly that scope (16.5) | 2 |
+| S4 | **Signed means bound.** Every blob is encrypted to a chain a signer signed and the encrypting party pinned; every signed statement names its `instance` and `scope`, and host and holder verify it against the pinned strict chain of exactly that scope (16.5); sole exception the instance-wide `SealedManifest` (Q14) | 2 |
 | S5 | **Append-only.** Sealed tables of the scope file are append-only by trigger (invariant 1); a version's status is derived from its events (16.6); a blob's content goes only by a redaction tombstone (16.4). Columns the proposal sets after the insert (`sealed_blob.structure_ok`, `verified_*`, `sealed_operation.signature`, `signed_at`, `sealed_candidate.state`): Q2 | 3, 8 |
 | S6 | **Set only in `groundnote.json`.** Tier and detection level of a scope; no MCP tool, route or form changes them, and no MCP tool signs, locks or deletes | 2, 5 |
 | S7 | **Identifier rule** (O13, open; glossary "Sealed entries"): every identifier of the feature begins with `sealed`; the bare words `seal`, `unsealed`, `redaction_seal` stay the tombstone's (Q7) | 2 |
@@ -1842,16 +1842,16 @@ const SealedRevoke = z.object({ ...Signed, action: z.enum(["revoke-op", "lock", 
 ### 16.6 Versions, states and verification (PR 5, 6, 8)
 
 Status belongs to a **version** and follows from its `sealed_event` rows (`n`, `blob_sha256`): `pending`
-until a `confirm`, then `active`; `locked` (until a signed `unlock`) and `deleted` (final) cover the whole
+until a `confirm`, then `active`; `locked` (until a signed `unlock` with a greater `at`, 16.8) and `deleted` (final) cover the whole
 entry. An unversioned ref resolves to the **last confirmed** version; a newer `pending` version does not
 displace it, and an operation keeps releasing the confirmed one.
 
 - **`pending`:** a version created by an agent or a service, any new version not made by a person, an
   intake entry outside the agreement rule (16.11). Releasable only into `display` for confirmation (`409
-  sealed-pending` otherwise), the one release a holder makes without a `SealedConfirm`. Who counts as a
+  sealed-pending` otherwise), one of the two releases a holder makes without a `SealedConfirm` (the other: a policy confirmation as below, subject to Q12). Who counts as a
   person is open (Q6; recommendation: only the approval channel, never an MCP identity of kind person).
 - **`active`:** a version with a valid `SealedConfirm` over scope, sid, `n` and blob hash; holders release
-  nothing else. Its bytes are built only by the signing side, never from host data: by the CLI from the blob
+  nothing else except the two cases named under `pending`. Its bytes are built only by the signing side, never from host data: by the CLI from the blob
   it encrypted itself, otherwise by the signer tool from the blob the interactive holder decrypted and shows
   in `display`, with that blob's hash. A person's create or `seal` includes producing it (`confirmed.by:
   "signer"`, PR 6); until it exists the version is `pending`. A policy confirmation (intake under the
@@ -1904,7 +1904,7 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   an operation of scope A naming a ref of scope B, and one of scope A signed by B's signer.
 - **Revocation.** A holder enforces every signed `SealedRevoke` it holds (`revoke-op`, `lock`, `unlock`,
   `delete`, verified like an operation) before its other checks; it keeps every one, deletions forever, and
-  per sid the `lock` or `unlock` with the greatest signed `at` holds. They reach it
+  per sid the `lock` or `unlock` with the greatest signed `at` holds, `lock` on a tie, and a statement whose `at` lies beyond the holder's clock plus 5 minutes is refused; the host derives `locked` by the same rule (16.6). They reach it
   through the host, so an active root can withhold them: against it only the **holder stop** works, set by
   a person on the holder itself without the host (PR 4: refuses every release until lifted there), or
   switching the host off at the provider. Signers sending revocations straight to holders, and a freshness
