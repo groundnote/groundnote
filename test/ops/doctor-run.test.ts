@@ -209,6 +209,7 @@ describe("groundnote doctor", () => {
       "extraction-failed": "skip",
       "extraction-token-limit": "skip",
       "extraction-cap": "skip",
+      "extraction-batch": "skip",
       quality: "skip",
       "notion-verification": "skip",
     });

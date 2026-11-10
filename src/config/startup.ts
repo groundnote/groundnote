@@ -253,13 +253,17 @@ export function checkConnectorSecrets(config: Pick<Config, "connectors">, raw: R
 }
 
 /**
- * The key of the internal extraction runner (D355): without it the runner would stay off without a word and
- * jobs would pile up until `extraction-overdue` hours later. An empty value counts as missing.
+ * The key of the internal extraction runner (D355) and of the batch runner (D415), which runs in the service whichever
+ * runner takes the live jobs: without it the runner would stay off without a word and jobs would pile up until
+ * `extraction-overdue` hours later. An empty value counts as missing.
  */
 export function checkExtractionSecret(config: Pick<Config, "memory">, raw: RawEnv): void {
   const e = config.memory.extraction;
-  if (!e.enabled || e.runner !== "internal" || e.api_key_env === undefined) return;
-  if ((raw[e.api_key_env] ?? "") === "") throw new StartupError("extraction-secret-missing", `${e.api_key_env} is required by memory.extraction with runner internal`);
+  const batch = Object.values(config.memory.scopes).some((s) => s.extraction_batch);
+  if (!e.enabled || (e.runner !== "internal" && !batch) || e.api_key_env === undefined) return;
+  if ((raw[e.api_key_env] ?? "") === "") {
+    throw new StartupError("extraction-secret-missing", `${e.api_key_env} is required by memory.extraction with ${e.runner === "internal" ? "runner internal" : "extraction_batch"}`);
+  }
 }
 
 export function loadStartup(raw: RawEnv): Startup {

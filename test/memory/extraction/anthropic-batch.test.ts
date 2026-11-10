@@ -126,12 +126,12 @@ describe("anthropicBatchClient.submit", () => {
   });
 });
 
-const ended = { id: ID, type: "message_batch", processing_status: "ended", expires_at: "2026-11-10T22:00:00Z", ended_at: "2026-11-09T23:00:00Z", results_url: "https://example.org/x" };
+const ended = { id: ID, type: "message_batch", processing_status: "ended", created_at: "2026-11-09T22:00:00Z", request_counts: { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 0 }, expires_at: "2026-11-10T22:00:00Z", ended_at: "2026-11-09T23:00:00Z", results_url: "https://example.org/x" };
 
 describe("anthropicBatchClient.status, list and cancel", () => {
   it("reads the processing state and reports a batch the provider no longer knows", async () => {
     const { batch, calls } = client((call) => (call.url.endsWith(ID) ? new Response(JSON.stringify(ended), { status: 200 }) : new Response("{}", { status: 404 })));
-    expect(await batch.status(ID)).toEqual({ id: ID, processing_status: "ended", expires_at: "2026-11-10T22:00:00Z", ended_at: "2026-11-09T23:00:00Z" });
+    expect(await batch.status(ID)).toEqual({ id: ID, processing_status: "ended", created_at: "2026-11-09T22:00:00Z", request_counts: { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 0 }, expires_at: "2026-11-10T22:00:00Z", ended_at: "2026-11-09T23:00:00Z" });
     await expect(batch.status("msgbatch_gone")).rejects.toMatchObject({ reason: "not-found" });
     expect(calls.map((c) => [c.method, c.url])).toEqual([
       ["GET", `${ANTHROPIC_BATCHES_URL}/${ID}`],
@@ -143,7 +143,7 @@ describe("anthropicBatchClient.status, list and cancel", () => {
   it("lists one page with the cursor of the page before (api/messages/batches/list)", async () => {
     const page = { data: [ended], has_more: true, first_id: ID, last_id: ID };
     const { batch, calls } = client(() => new Response(JSON.stringify(page), { status: 200 }));
-    expect(await batch.list()).toEqual({ batches: [{ id: ID, processing_status: "ended", expires_at: "2026-11-10T22:00:00Z", ended_at: "2026-11-09T23:00:00Z" }], has_more: true, last_id: ID });
+    expect(await batch.list()).toEqual({ batches: [{ id: ID, processing_status: "ended", created_at: "2026-11-09T22:00:00Z", request_counts: { processing: 0, succeeded: 1, errored: 0, canceled: 0, expired: 0 }, expires_at: "2026-11-10T22:00:00Z", ended_at: "2026-11-09T23:00:00Z" }], has_more: true, last_id: ID });
     await batch.list({ after_id: ID, limit: 1000 });
     expect(calls.map((c) => [c.method, c.url])).toEqual([
       ["GET", ANTHROPIC_BATCHES_URL],
@@ -259,6 +259,16 @@ describe("anthropicBatchClient.collect", () => {
     expect(unattributed).toBe(2);
     expect(deleted).toBe(true);
     expect(calls.map((c) => c.method)).toEqual(["GET", "DELETE"]);
+  });
+
+  it("sums the paid usage of the lines that reach no job, without an id or repeating one", async () => {
+    const paid = { type: "succeeded", message: message(answerText, { input_tokens: 1000, output_tokens: 100 }) };
+    const body = jsonl({ result: paid }, { custom_id: "job1_w1", result: paid }, { custom_id: "job1_w1", result: paid }, { custom_id: "job2_w1", result: { type: "expired" } });
+    const { batch } = client((call) => (call.method === "DELETE" ? new Response(deletedBody, { status: 200 }) : new Response(body, { status: 200 })));
+    const { unattributed, unattributed_usage: usage } = await batch.collect(ID);
+    expect(unattributed).toBe(2);
+    expect(usage).toMatchObject({ input_tokens: 2000, output_tokens: 200 });
+    expect(usage?.cost_usd).toBeCloseTo((2 * 0.5 * (1000 * 4 + 100 * 20)) / 1_000_000, 10);
   });
 
   it("reads a line nested 10 000 deep as unreadable with its paid usage, next to a valid line", async () => {

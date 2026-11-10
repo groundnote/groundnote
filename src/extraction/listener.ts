@@ -6,11 +6,11 @@ import { currentProfileHash, providerAllowed, type ExtractionSettings } from "./
  * The job of a stored source version, in the writer's transaction (docs/memory.md §2): a version and its
  * job exist together or not at all. Only `run` is available on the connection, so the next id is taken
  * in the same statement, and a repeat changes nothing through the unique key. A stored version is always on the `live`
- * lane, so a fresh mail never waits for a batch (D415).
+ * lane, so a fresh mail never waits for a batch; only `backfill` passes the `batch` lane (D415).
  */
 const INSERT_JOB = `
 INSERT INTO extraction_job (seq, id, source_id, source_version, profile_hash, state, outcome, lane, created_at, updated_at)
-SELECT coalesce(max(seq), 0) + 1, ? || '-j' || printf('%04d', coalesce(max(seq), 0) + 1), ?, ?, ?, ?, ?, 'live', ?, ? FROM extraction_job WHERE true
+SELECT coalesce(max(seq), 0) + 1, ? || '-j' || printf('%04d', coalesce(max(seq), 0) + 1), ?, ?, ?, ?, ?, ?, ?, ? FROM extraction_job WHERE true
 ON CONFLICT (source_id, source_version, profile_hash) DO NOTHING`;
 
 /** A job that ends at once still is the one result of its version; everything else waits for a runner. */
@@ -26,7 +26,7 @@ export class ExtractionListener implements SourceVersionListener {
     private readonly now: () => Date,
   ) {}
 
-  stored(tx: WriteConnection, event: SourceVersionStored): void {
+  stored(tx: WriteConnection, event: SourceVersionStored, lane: "live" | "batch" = "live"): void {
     const hash = currentProfileHash(this.settings);
     if (hash === null) return;
     const outcome = initialOutcome(this.settings, event);
@@ -38,6 +38,7 @@ export class ExtractionListener implements SourceVersionListener {
       hash,
       outcome === null ? "queued" : outcome.state,
       outcome === null ? null : JSON.stringify(outcome),
+      lane,
       at,
       at,
     );

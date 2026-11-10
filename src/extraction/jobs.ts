@@ -12,7 +12,7 @@ import {
   type RejectCode,
   type Usage,
 } from "../contracts/extraction.js";
-import { EXTRACTION_SOURCE_KINDS, type ExtractionSourceKind } from "../config/memory/index.js";
+import { BATCH_PRICE_FACTOR, EXTRACTION_SOURCE_KINDS, extractionBatchOn, type ExtractionSourceKind } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
 import { ExtractionListener } from "./listener.js";
@@ -189,37 +189,46 @@ const KIND_OF_JOB = "(SELECT kind FROM source WHERE id = extraction_job.source_i
 /**
  * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). The cap counts as
  * reached for a kind once the booked cost leaves no room for one reservation of it, so a meeting that no longer fits
- * this month holds no mail. Answers whether every kind is held. A cap of 0 holds every job, which is how an operator
- * pauses a scope without losing a version.
+ * this month holds no mail. While batch is on for the scope (`batchOn`) a job of the `batch` lane is measured at the
+ * batch price it will be booked at (D415). Answers whether every kind of both lanes is held. A cap of 0 holds every
+ * job, which is how an operator pauses a scope without losing a version.
  */
-export function applyBudget(db: Db, cap: ClaimCap, now: Date): boolean {
+export function applyBudget(db: Db, cap: ClaimCap, now: Date, batchOn = false): boolean {
   const spent = spentUsd(db, cap.zone, now);
-  const held = JSON.stringify(EXTRACTION_SOURCE_KINDS.filter((k) => spent >= cap.usd || spent + cap.reserveUsd[k] > cap.usd));
+  const heldAt = (factor: number): string[] => EXTRACTION_SOURCE_KINDS.filter((k) => spent >= cap.usd || spent + cap.reserveUsd[k] * factor > cap.usd);
+  const live = heldAt(1);
+  const batch = batchOn ? heldAt(BATCH_PRICE_FACTOR) : live;
+  const heldOf = `(SELECT value FROM json_each(CASE WHEN lane = 'batch' THEN ? ELSE ? END))`;
   db.prepare(
     `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ?
-     WHERE (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?)) AND ${KIND_OF_JOB} IN (SELECT value FROM json_each(?))`,
-  ).run(iso(now), iso(now), held);
-  db.prepare(`UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ? WHERE state = 'budget' AND ${KIND_OF_JOB} NOT IN (SELECT value FROM json_each(?))`).run(
+     WHERE (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?)) AND ${KIND_OF_JOB} IN ${heldOf}`,
+  ).run(iso(now), iso(now), JSON.stringify(batch), JSON.stringify(live));
+  db.prepare(`UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ? WHERE state = 'budget' AND ${KIND_OF_JOB} NOT IN ${heldOf}`).run(
     iso(now),
-    held,
+    JSON.stringify(batch),
+    JSON.stringify(live),
   );
-  return (JSON.parse(held) as string[]).length === EXTRACTION_SOURCE_KINDS.length;
+  return live.length === EXTRACTION_SOURCE_KINDS.length && batch.length === EXTRACTION_SOURCE_KINDS.length;
 }
 
 /**
  * The due jobs in their order up to the first that does not fit: booked cost, the reservation of every job claimed
  * now and the reservation of each job taken stay within the cap. Stopping there keeps the order; a claimed job's
- * reservation goes with its lease, whether it ends, waits for a retry or runs out. A `batched` job is not claimed and
- * holds no reservation here.
+ * reservation goes with its lease, whether it ends, waits for a retry or runs out. A `batched` job holds no reservation
+ * of its own: its open batch holds one for all its jobs until it is collected (`batchReservedUsd`). A job taken for a
+ * batch reserves at `factor` (D415).
  */
-function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date): JobRow[] {
+function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date, factor: number): JobRow[] {
   const claimed = db
     .prepare(`SELECT ${KIND_OF_JOB} AS kind, count(*) AS n FROM extraction_job WHERE state = 'claimed' GROUP BY 1`)
     .all() as { kind: string | null; n: number }[];
-  let held = spentUsd(db, cap.zone, now) + claimed.reduce((sum, c) => sum + c.n * cap.reserveUsd[extractionKindOf(c.kind, "claimed")], 0);
+  let held =
+    spentUsd(db, cap.zone, now) +
+    batchReservedUsd(db) +
+    claimed.reduce((sum, c) => sum + c.n * cap.reserveUsd[extractionKindOf(c.kind, "claimed")], 0);
   const taken: JobRow[] = [];
   for (const row of due) {
-    const reserve = cap.reserveUsd[row.source_kind];
+    const reserve = cap.reserveUsd[row.source_kind] * factor;
     // Stop rather than skip: smaller jobs behind would overtake a large one for as long as they keep coming. Only the
     // reservations of running jobs block it, and they go with their leases; booked cost holds a kind in `budget` instead.
     if (held + reserve > cap.usd) break;
@@ -229,11 +238,23 @@ function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date): Jo
   return taken;
 }
 
+/** The reservation every open batch of the scope holds of the cap until it is collected or given up (D415). */
+export function batchReservedUsd(db: Db): number {
+  return (
+    db.prepare("SELECT coalesce(sum(reserved_usd), 0) AS usd FROM extraction_batch WHERE state IN ('submitting','in_progress','canceling','ended')").get() as {
+      usd: number;
+    }
+  ).usd;
+}
+
+/** The lane a job takes, `null` for both. */
+export type LaneFilter = "live" | "batch" | null;
+
 /**
  * Marks up to `limit` due jobs of the current profile as claimed, as many as `cap` has room for; nothing else can take
- * them now. A `batched` job is never due. With `skipBatchLane`, while batch is on for the scope, the jobs of the
- * `batch` lane wait for the batch runner; with batch off the single claim takes both lanes, so switching it off
- * strands no job (D415).
+ * them now. A `batched` job is never due. With `lane: "live"`, while batch is on for the scope, the jobs of the
+ * `batch` lane wait for the batch runner, which claims with `lane: "batch"`; with batch off the single claim takes
+ * both lanes (`null`), so switching it off strands no job (D415). A batch claim reserves at the batch price.
  */
 export function claimDue(
   db: Db,
@@ -243,17 +264,18 @@ export function claimDue(
   cap: ClaimCap,
   leaseSeconds: number,
   now: Date,
-  { skipBatchLane = false }: { skipBatchLane?: boolean } = {},
+  lane: LaneFilter = null,
 ): { row: JobRow; token: string }[] {
   return db.transaction(() => {
     const due = db
       .prepare(
         `SELECT ${COLUMNS} FROM extraction_job WHERE profile_hash = ? AND (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?))
-           AND (? = 0 OR lane = 'live')
+           AND (? IS NULL OR lane = ?)
          ORDER BY seq LIMIT ?`,
       )
-      .all(hash, iso(now), skipBatchLane ? 1 : 0, limit) as (Omit<JobRow, "source_kind"> & { source_kind: string | null })[];
-    const rows = withinCap(db, cap, due.map(parsedRow), now);
+      .all(hash, iso(now), lane, lane, limit) as (Omit<JobRow, "source_kind"> & { source_kind: string | null })[];
+    // A batch is booked at `BATCH_PRICE_FACTOR` of every rate, so half of the most a job can cost is still the most it can be booked at.
+    const rows = withinCap(db, cap, due.map(parsedRow), now, lane === "batch" ? BATCH_PRICE_FACTOR : 1);
     return rows.map((row) => {
       const lease = newLease();
       const until = iso(plusSeconds(now, leaseSeconds));
@@ -296,6 +318,105 @@ export function holdForRetry(db: Db, id: string, mark: string, token: string, re
   return until;
 }
 
+/** The lane of a job (D415): `live` for the single claim, `batch` for the batch runner while batch is on for the scope. */
+export type Lane = "live" | "batch";
+
+/** After this many transient failures in a batch a job leaves the `batch` lane for the single claim (D415). */
+export const BATCH_FAILURES_TO_LIVE = 2;
+
+/**
+ * Claimed jobs of the batch lane go into a new batch of the scope in one transaction: the batch row in `submitting`,
+ * which from then on holds their reservation, and each job `batched` under it without a lease. The provider id follows
+ * once the provider answers (`batchSubmitted`); a row that never gets one is given up by the batch runner.
+ */
+export function markBatched(db: Db, batch: { id: string; requests: number; reserved_usd: number }, jobs: readonly { id: string; token: string }[], now: Date): boolean {
+  return db.transaction(() => {
+    db.prepare("INSERT INTO extraction_batch (id, provider_id, state, requests, reserved_usd, submitted_at) VALUES (?, NULL, 'submitting', ?, ?, ?)").run(
+      batch.id,
+      batch.requests,
+      batch.reserved_usd,
+      iso(now),
+    );
+    const mark = db.prepare(
+      "UPDATE extraction_job SET state = 'batched', batch_id = ?, lease_sha256 = NULL, lease_until = NULL, updated_at = ? WHERE id = ? AND state = 'claimed' AND lane = 'batch' AND lease_sha256 = ?",
+    );
+    for (const job of jobs) {
+      if (mark.run(batch.id, iso(now), job.id, leaseHash(job.token)).changes !== 1) throw new TypeError(`job ${job.id} lost its lease before its batch`);
+    }
+    return true;
+  })();
+}
+
+/** The ids of the jobs one batch holds, in their order. */
+export function jobsOfBatch(db: Db, batchId: string): JobRow[] {
+  const rows = db.prepare(`SELECT ${COLUMNS} FROM extraction_job WHERE state = 'batched' AND batch_id = ? ORDER BY seq`).all(batchId) as (Omit<JobRow, "source_kind"> & {
+    source_kind: string | null;
+  })[];
+  return rows.map(parsedRow);
+}
+
+/** A batched job of `batchId` gets a fresh lease for the delivery of its results; null when it is no longer in that batch. */
+export function reclaimBatched(db: Db, id: string, batchId: string, leaseSeconds: number, now: Date): string | null {
+  const lease = newLease();
+  const changed = db
+    .prepare(
+      "UPDATE extraction_job SET state = 'claimed', batch_id = NULL, lease_sha256 = ?, lease_until = ?, updated_at = ? WHERE id = ? AND state = 'batched' AND batch_id = ?",
+    )
+    .run(lease.sha256, iso(plusSeconds(now, leaseSeconds)), iso(now), id, batchId).changes;
+  return changed === 1 ? lease.token : null;
+}
+
+/**
+ * A claimed job back to `queued` without counting an attempt, keeping its remedy and its count of invalid outputs: the
+ * correction run of a batch job waits for the next batch round instead of being called at once (D415). With `lane`
+ * the job also changes its lane, as a job too large for a batch does.
+ */
+export function releaseClaim(db: Db, id: string, token: string, now: Date, lane: Lane | null = null): boolean {
+  const changed = db
+    .prepare(
+      "UPDATE extraction_job SET state = 'queued', lane = coalesce(?, lane), lease_sha256 = NULL, lease_until = NULL, updated_at = ? WHERE id = ? AND state = 'claimed' AND lease_sha256 = ?",
+    )
+    .run(lane, iso(now), id, leaseHash(token)).changes;
+  if (changed === 1) db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(id);
+  return changed === 1;
+}
+
+/** A batched job of a replaced profile ends as the sweep ends an open one, `failed(profile-replaced)`, revivable by A, B, A. */
+export function replaceBatched(db: Db, id: string, batchId: string, now: Date): boolean {
+  return db.transaction(() => {
+    const held = db.prepare("SELECT 1 FROM extraction_job WHERE id = ? AND state = 'batched' AND batch_id = ?").get(id, batchId);
+    if (held === undefined) return false;
+    finish(db, id, { state: "failed", error: "profile-replaced" }, now);
+    db.prepare("UPDATE extraction_job SET batch_id = NULL WHERE id = ?").run(id);
+    return true;
+  })();
+}
+
+/** A batched job whose batch was canceled or lost at the provider: back to `queued`, no attempt counted, the job did nothing wrong. */
+export function releaseBatched(db: Db, id: string, batchId: string, now: Date): boolean {
+  return (
+    db.prepare("UPDATE extraction_job SET state = 'queued', batch_id = NULL, updated_at = ? WHERE id = ? AND state = 'batched' AND batch_id = ?").run(iso(now), id, batchId)
+      .changes === 1
+  );
+}
+
+/**
+ * A batched job whose request errored, expired or could not be read: a transient failure like a lost lease. After
+ * `BATCH_FAILURES_TO_LIVE` of them the job goes to the `live` lane, so the single claim takes it. Answers whether it did.
+ */
+export function batchFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, batchId: string, error: string, now: Date): boolean {
+  return db.transaction(() => {
+    const held = db.prepare("SELECT 1 FROM extraction_job WHERE id = ? AND state = 'batched' AND batch_id = ?").get(row.id, batchId);
+    if (held === undefined) return false;
+    const toLive = row.attempts + 1 >= BATCH_FAILURES_TO_LIVE;
+    // Out of `batched` first, which alone requires a batch id.
+    db.prepare("UPDATE extraction_job SET state = 'queued' WHERE id = ?").run(row.id);
+    db.prepare("UPDATE extraction_job SET batch_id = NULL, lane = CASE WHEN ? THEN 'live' ELSE lane END WHERE id = ?").run(toLive ? 1 : 0, row.id);
+    transientFailure(db, row, error, now);
+    return toLive;
+  })();
+}
+
 /**
  * Whether a version may go to a model under the connector switch as it stands now (D407): every source
  * but a Notion page; a Notion page only when the ingest connector of this scope that fed it has
@@ -321,7 +442,8 @@ export interface Requeue {
  * Jobs for every stored version that has none under the current profile, after a profile change (§2), and the
  * jobs of the current profile a secret scan of another ruleset rejected (D411). `requeue` also queues again
  * failed jobs whose cause lies outside the version; only the operator's `extraction backfill` sets it, so a
- * restart never reruns a cause nobody fixed.
+ * restart never reruns a cause nobody fixed. Every job it creates, revives or requeues goes on the `batch` lane while
+ * batch is on for the scope, else on `live` (D415).
  */
 export function backfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: Requeue = {}): number {
   const hash = currentProfileHash(settings);
@@ -331,20 +453,21 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
     .all() as { source_id: string; version: number }[];
   const before = (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n;
   const listener = new ExtractionListener(settings, () => now);
+  const lane: Lane = extractionBatchOn(settings.memory, scope) ? "batch" : "live";
   return db.transaction(() => {
     // A profile that comes back (A, B, A) finds its own jobs ended by the sweep: they run again.
     const revived = db
       .prepare(
-        `UPDATE extraction_job SET state = 'queued', outcome = NULL, attempts = 0, invalid_attempts = 0, remedy = NULL, lane = 'live', batch_id = NULL,
+        `UPDATE extraction_job SET state = 'queued', outcome = NULL, attempts = 0, invalid_attempts = 0, remedy = NULL, lane = ?, batch_id = NULL,
            updated_at = ?
          WHERE profile_hash = ? AND state = 'failed'
            AND (json_extract(outcome, '$.error') = 'profile-replaced'
              OR (? AND json_extract(outcome, '$.error') LIKE '${DELIVER_FAILED}:%')
              OR (? AND json_extract(outcome, '$.error') = '${LEASE_EXPIRED}'))`,
       )
-      .run(iso(now), hash, requeue.faults === true ? 1 : 0, requeue.expired === true ? 1 : 0).changes;
-    const secret = requeueSecretRejected(db, hash, settings.ruleset, now);
-    for (const v of versions) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) });
+      .run(lane, iso(now), hash, requeue.faults === true ? 1 : 0, requeue.expired === true ? 1 : 0).changes;
+    const secret = requeueSecretRejected(db, hash, settings.ruleset, now, lane);
+    for (const v of versions) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) }, lane);
     return revived + secret + (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n - before;
   })();
 }
@@ -355,7 +478,7 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
  * next call finds nothing. The entries of the first run go, since a shorter rerun would leave rows beside its own;
  * the usage stays, it was spent.
  */
-export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now: Date): number {
+export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now: Date, lane: Lane = "live"): number {
   return db.transaction(() => {
     const ids = db
       .prepare(
@@ -367,11 +490,11 @@ export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now
     const entries = db.prepare("DELETE FROM extraction_entry WHERE job_id = ?");
     const queue = db.prepare(
       `UPDATE extraction_job SET state = 'queued', outcome = NULL, remedy = NULL, attempts = 0, invalid_attempts = 0, rejected_code = NULL,
-         rejected_ruleset = NULL, lane = 'live', batch_id = NULL, updated_at = ? WHERE id = ?`,
+         rejected_ruleset = NULL, lane = ?, batch_id = NULL, updated_at = ? WHERE id = ?`,
     );
     for (const id of ids) {
       entries.run(id);
-      queue.run(iso(now), id);
+      queue.run(lane, iso(now), id);
     }
     return ids.length;
   })();
@@ -449,10 +572,60 @@ export function kindHealth(db: Db, hash: string | null): Record<ExtractionSource
   return out;
 }
 
+/**
+ * A re-extraction after a profile change stands still once no job of the current profile has ended for this long while
+ * its first job is older: a batch takes up to 24 hours and its correction run another round.
+ */
+export const STALL_HOURS = 2 * RESULT_DEADLINE_HOURS;
+
+const RESULT_STATES = "('done','empty','skipped','failed','budget','rejected_output')";
+
+/**
+ * Per stored version: first extractions overdue since `cutoff`, and the versions an older profile extracted, without
+ * and with a result of the current profile. A profile change makes every stored version due again at once; that is
+ * progress to report, not a deadline missed.
+ */
+function versionHealth(db: Db, hash: string, cutoff: string): { first: number; open: number; done: number } {
+  return db
+    .prepare(
+      `SELECT coalesce(sum(NOT reextraction AND NOT ended AND fetched_at <= ?), 0) AS first, coalesce(sum(reextraction AND NOT ended), 0) AS open,
+         coalesce(sum(reextraction AND ended), 0) AS done
+       FROM (
+         SELECT v.fetched_at,
+           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash <> ?) AS reextraction,
+           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash = ?
+             AND j.state IN ${RESULT_STATES}) AS ended
+         FROM (SELECT id AS source_id, 1 AS version, fetched_at FROM source WHERE kind <> 'manual'
+               UNION ALL SELECT source_id, version, fetched_at FROM source_version) v)`,
+    )
+    .get(cutoff, hash, hash) as { first: number; open: number; done: number };
+}
+
+/**
+ * No re-extraction job of the current profile ended within `STALL_HOURS`, and the oldest of them was created before
+ * that. Only jobs of versions an older profile extracted count: a fresh mail ending on the live lane is no progress of
+ * the re-extraction.
+ */
+function reextractionStalled(db: Db, hash: string, now: Date): boolean {
+  const since = iso(new Date(now.getTime() - STALL_HOURS * 3_600_000));
+  const row = db
+    .prepare(
+      `SELECT min(created_at) AS first, max(CASE WHEN state IN ${RESULT_STATES} THEN updated_at END) AS last FROM extraction_job j
+       WHERE profile_hash = ? AND EXISTS (SELECT 1 FROM extraction_job o WHERE o.source_id = j.source_id AND o.source_version = j.source_version AND o.profile_hash <> ?)`,
+    )
+    .get(hash, hash) as { first: string | null; last: string | null };
+  return row.first !== null && row.first <= since && (row.last === null || row.last < since);
+}
+
 export interface ExtractionHealth {
   states: Partial<Record<JobState, number>>;
-  /** Versions stored more than `RESULT_DEADLINE_HOURS` ago without a result of the current profile: `doctor` red. */
+  /**
+   * Versions stored more than `RESULT_DEADLINE_HOURS` ago without a result of the current profile: `doctor` red. A
+   * version an older profile extracted counts only while its re-extraction stands still (`STALL_HOURS`).
+   */
   overdue: number;
+  /** Versions an older profile extracted: still without a result of the current profile, and with one. */
+  reextraction: { open: number; done: number };
   over_volume: number;
   /** Failed jobs of the current profile by error code; a `deliver-failed:` code is a fault of the service. */
   failed: Record<string, number>;
@@ -464,21 +637,8 @@ export function health(db: Db, hash: string | null, zone: string, now: Date): Ex
     (db.prepare("SELECT state, count(*) AS n FROM extraction_job GROUP BY state").all() as { state: JobState; n: number }[]).map((r) => [r.state, r.n]),
   ) as Partial<Record<JobState, number>>;
   const cutoff = iso(new Date(now.getTime() - RESULT_DEADLINE_HOURS * 3_600_000));
-  const overdue =
-    hash === null
-      ? 0
-      : (
-          db
-            .prepare(
-              `SELECT count(*) AS n FROM (
-                 SELECT id AS source_id, 1 AS version, fetched_at FROM source WHERE kind <> 'manual'
-                 UNION ALL SELECT source_id, version, fetched_at FROM source_version) v
-               WHERE v.fetched_at <= ? AND NOT EXISTS (
-                 SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash = ?
-                   AND j.state IN ('done','empty','skipped','failed','budget','rejected_output'))`,
-            )
-            .get(cutoff, hash) as { n: number }
-        ).n;
+  const versions = hash === null ? { first: 0, open: 0, done: 0 } : versionHealth(db, hash, cutoff);
+  const overdue = versions.first + (hash !== null && versions.open > 0 && reextractionStalled(db, hash, now) ? versions.open : 0);
   const overVolume = (db.prepare("SELECT count(*) AS n FROM extraction_job WHERE over_volume = 1").get() as { n: number }).n;
   const failed =
     hash === null
@@ -489,5 +649,5 @@ export function health(db: Db, hash: string | null, zone: string, now: Date): Ex
              WHERE state = 'failed' AND profile_hash = ? GROUP BY 1 ORDER BY 1`,
           )
           .all(hash) as { error: string; n: number }[]);
-  return { states, overdue, over_volume: overVolume, failed: Object.fromEntries(failed.map((r) => [r.error, r.n])), spent_usd_month: spentUsd(db, zone, now) };
+  return { states, overdue, reextraction: { open: versions.open, done: versions.done }, over_volume: overVolume, failed: Object.fromEntries(failed.map((r) => [r.error, r.n])), spent_usd_month: spentUsd(db, zone, now) };
 }

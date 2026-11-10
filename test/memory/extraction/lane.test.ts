@@ -48,7 +48,7 @@ afterEach(() => {
   db.close();
 });
 
-const claimed = (skipBatchLane = false): string[] => claimDue(db, HASH, "internal", 10, { usd: 10, reserveUsd: NO_RESERVE, zone: "Europe/Berlin" }, 900, NOW, { skipBatchLane }).map(({ row }) => row.id);
+const claimed = (skipBatchLane = false): string[] => claimDue(db, HASH, "internal", 10, { usd: 10, reserveUsd: NO_RESERVE, zone: "Europe/Berlin" }, 900, NOW, skipBatchLane ? "live" : null).map(({ row }) => row.id);
 const stateOf = (id: string): unknown => db.prepare("SELECT state FROM extraction_job WHERE id = ?").pluck().get(id);
 const laneOf = (id: string): unknown => db.prepare("SELECT state, lane, batch_id FROM extraction_job WHERE id = ?").get(id);
 
@@ -72,7 +72,7 @@ describe("the lane of an extraction job (D415)", () => {
     expect(stateOf("acme-j0001")).toBe("failed");
   });
 
-  it("puts a revived job back on the live lane outside its old batch until the switch exists", () => {
+  it("puts a revived job back on the live lane outside its old batch while batch is off for the scope", () => {
     const settings = settingsWith();
     const hash = currentProfileHash(settings) ?? "";
     job(5, "failed", { profile_hash: hash, lane: "batch", batch_id: "b1", outcome: JSON.stringify({ state: "failed", error: "profile-replaced" }) });
@@ -80,7 +80,7 @@ describe("the lane of an extraction job (D415)", () => {
     expect(laneOf("acme-j0005")).toEqual({ state: "queued", lane: "live", batch_id: null });
   });
 
-  it("puts a requeued secret rejection back on the live lane outside its old batch until the switch exists", () => {
+  it("puts a requeued secret rejection back on the live lane outside its old batch while batch is off for the scope", () => {
     job(5, "rejected_output", {
       lane: "batch",
       batch_id: "b1",
