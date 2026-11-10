@@ -47,7 +47,7 @@ const STATUS = {
   states: { queued: 1 },
   overdue: 2,
   reextraction: { open: 0, done: 0 },
-  batches: { open: 0, oldest_submitted_at: null as string | null, undeleted: 0, lost: 0 },
+  batches: { open: 0, oldest_submitted_at: null as string | null, undeleted: 0, lost: 0, failing: [] as { id: string; failures: number; last_error: string | null }[] },
   over_volume: 0,
   failed: { "deliver-failed:TypeError": 1, "token-limit:400000": 2, "token-limit:100000": 13 },
   spent_usd_month: 0,
@@ -162,6 +162,16 @@ describe("doctor lines of the memory phase", () => {
       message: "acme: 0 open (oldest 0 h), 1 not deleted (no new batch until deleted), 0 lost",
     });
     expect(byId(checkMemory(facts({ extraction: [batches({ lost: 1 })] })))["extraction-batch"]?.status).toBe("warn");
+  });
+
+  it("fails extraction-batch once an open batch failed 10 steps in a row, naming scope, batch, count and last error", () => {
+    const failing = (failures: number) => ({ ...STATUS, overdue: 0, batches: { ...STATUS.batches, open: 1, failing: [{ id: "b1f2", failures, last_error: "SqliteError:SQLITE_CONSTRAINT_CHECK" }] } });
+    expect(byId(checkMemory(facts({ extraction: [failing(9)] })))["extraction-batch"]?.status).toBe("ok");
+    expect(byId(checkMemory(facts({ extraction: [failing(10)] })))["extraction-batch"]).toMatchObject({
+      status: "fail",
+      message: "acme: batch b1f2 failed 10 steps in a row (last SqliteError:SQLITE_CONSTRAINT_CHECK)",
+      remedy: expect.stringContaining("extraction-batch-call-failed") as unknown,
+    });
   });
 
   it("skips every line without an answer of the ops socket, and is ok when all is quiet", () => {

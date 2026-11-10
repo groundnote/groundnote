@@ -9,7 +9,7 @@ import { currentProfileHash, type ExtractionSettings } from "../../../src/extrac
 import { ExtractionService } from "../../../src/extraction/service.js";
 import { jsonLogger } from "../../../src/log.js";
 import { insert } from "../../support/db.js";
-import { commitment, MODEL, result, seedMeeting, settingsWith, world, type World } from "./setup.js";
+import { commitment, MODEL, result, seedMeeting, settingsWith, USAGE, world, type World } from "./setup.js";
 
 // D415, third step: the batch runner submits the batch lane, collects, delivers through `deliver` and deletes.
 const PRICE = { input_usd_per_mtok: 3, output_usd_per_mtok: 15 };
@@ -201,6 +201,61 @@ describe("the batch runner (D415)", () => {
     expect(jobOf(w.db)).toMatchObject({ state: "done", batch_id: null });
     expect(api.calls).toEqual(["POST batches", "GET batch", "GET results", "DELETE batch"]);
     expect(w.logs.join("\n")).not.toContain("SqliteError");
+  });
+
+  it("counts a failing step in the batch row with the database code, never the message, and sets the count back once a step holds", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    // The write of the ended state fails as the CHECK did in the paid probe; the message carries a value that must not leak.
+    w.db.exec("CREATE TRIGGER fail_end BEFORE UPDATE OF state ON extraction_batch WHEN NEW.state = 'ended' BEGIN SELECT RAISE(ABORT, 'value 2026-03-12T13:00:00+00:00'); END");
+    api.end();
+    await runner.tick();
+    await runner.tick();
+    const failing = (): unknown => w.db.prepare("SELECT state, failures, last_error FROM extraction_batch").get();
+    expect(failing()).toEqual({ state: "in_progress", failures: 2, last_error: "SqliteError:SQLITE_CONSTRAINT_TRIGGER" });
+    expect(batchHealth(w.db, w.now.at).failing).toEqual([{ id: expect.stringMatching(/^b[0-9a-f]{16}$/) as unknown, failures: 2, last_error: "SqliteError:SQLITE_CONSTRAINT_TRIGGER" }]);
+    const logged = w.logs.filter((l) => l.includes("extraction-batch-call-failed"));
+    expect(logged).toHaveLength(2);
+    expect(logged[1]).toContain('"code":"SQLITE_CONSTRAINT_TRIGGER"');
+    expect(w.logs.join("\n")).not.toContain("2026-03-12T13:00:00+00:00");
+    w.db.exec("DROP TRIGGER fail_end");
+    await runner.tick();
+    expect(failing()).toEqual({ state: "deleted", failures: 0, last_error: null });
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+  });
+
+  it("gives a batch up after 60 failed steps in a row: deletes it at the provider first, books its reservation, queues its job on the live lane, which then delivers", async () => {
+    const api = setup();
+    const runner = runnerOf(api);
+    await runner.tick();
+    w.db.exec("CREATE TRIGGER fail_end BEFORE UPDATE OF state ON extraction_batch WHEN NEW.state = 'ended' BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    api.end();
+    for (let i = 0; i < 60; i += 1) await runner.tick();
+    expect(w.db.prepare("SELECT state, failures FROM extraction_batch").get()).toEqual({ state: "in_progress", failures: 60 });
+    expect(api.count("DELETE batch")).toBe(0);
+    // Every local write of the give-up fails, as the step did: the DELETE at the provider still holds.
+    w.db.exec("CREATE TRIGGER fail_all BEFORE UPDATE ON extraction_batch BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    await runner.tick();
+    expect(api.count("DELETE batch")).toBe(1);
+    expect([...api.batches.values()][0]?.deleted).toBe(true);
+    expect(jobOf(w.db)).toMatchObject({ state: "batched" });
+    expect(w.logs.some((l) => l.includes("extraction-batch-give-up-failed"))).toBe(true);
+    w.db.exec("DROP TRIGGER fail_all");
+    await runner.tick();
+    // The provider no longer knows the batch: its DELETE counts as done, the row is given up locally.
+    expect(w.db.prepare("SELECT state FROM extraction_batch").pluck().get()).toBe("deleted");
+    expect(jobOf(w.db)).toMatchObject({ state: "queued", lane: "live", batch_id: null, attempts: 0 });
+    expect(usageOf(w.db).usd).toBe(3);
+    expect(w.logs.some((l) => l.includes("extraction-batch-given-up") && l.includes("SqliteError:SQLITE_CONSTRAINT_TRIGGER"))).toBe(true);
+    // A later run of the single claim extracts the source after all.
+    const [job] = await w.service.claim({ runner: "internal", scopes: ["acme"], limit: 5 });
+    if (job === undefined) throw new Error("the job was not queued again");
+    expect(job.job).toBe("acme-j0001");
+    const answer = await w.service.deliver(job.job, { lease: job.lease, windows: job.windows.map((win) => ({ index: win.pack.window.index, output: result() })), usage: USAGE });
+    expect(answer.ok).toBe(true);
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(w.proposals.proposals).toHaveLength(1);
   });
 
   it("names the links a batch delivery's proposals dropped in the done outcome, as the single claim does (D416)", async () => {

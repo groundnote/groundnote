@@ -392,11 +392,15 @@ export function replaceBatched(db: Db, id: string, batchId: string, now: Date): 
   })();
 }
 
-/** A batched job whose batch was canceled or lost at the provider: back to `queued`, no attempt counted, the job did nothing wrong. */
-export function releaseBatched(db: Db, id: string, batchId: string, now: Date): boolean {
+/**
+ * A batched job whose batch was canceled, lost at the provider or given up: back to `queued`, no attempt counted, the job
+ * did nothing wrong. With `lane` the job also changes its lane, as the jobs of a batch given up take the single claim.
+ */
+export function releaseBatched(db: Db, id: string, batchId: string, now: Date, lane: Lane | null = null): boolean {
   return (
-    db.prepare("UPDATE extraction_job SET state = 'queued', batch_id = NULL, updated_at = ? WHERE id = ? AND state = 'batched' AND batch_id = ?").run(iso(now), id, batchId)
-      .changes === 1
+    db
+      .prepare("UPDATE extraction_job SET state = 'queued', batch_id = NULL, lane = coalesce(?, lane), updated_at = ? WHERE id = ? AND state = 'batched' AND batch_id = ?")
+      .run(lane, iso(now), id, batchId).changes === 1
   );
 }
 
