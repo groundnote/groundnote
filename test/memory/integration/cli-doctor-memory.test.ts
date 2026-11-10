@@ -157,7 +157,10 @@ describe("doctor lines of the memory phase", () => {
     expect(inTime["extraction-batch"]).toMatchObject({ status: "ok", message: "acme: 1 open (oldest 10 h), 0 not deleted, 0 lost" });
     const late = byId(checkMemory(facts({ extraction: [batches({ open: 1, oldest_submitted_at: "2026-11-06T10:00:00.000Z" })] })));
     expect(late["extraction-batch"]).toMatchObject({ status: "warn", message: "acme: 1 open (oldest 26 h), 0 not deleted, 0 lost" });
-    expect(byId(checkMemory(facts({ extraction: [batches({ undeleted: 1 })] })))["extraction-batch"]?.status).toBe("warn");
+    expect(byId(checkMemory(facts({ extraction: [batches({ undeleted: 1 })] })))["extraction-batch"]).toMatchObject({
+      status: "warn",
+      message: "acme: 0 open (oldest 0 h), 1 not deleted (no new batch until deleted), 0 lost",
+    });
     expect(byId(checkMemory(facts({ extraction: [batches({ lost: 1 })] })))["extraction-batch"]?.status).toBe("warn");
   });
 

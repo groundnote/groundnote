@@ -4,7 +4,7 @@ import type { ClaimedJob, Usage } from "../contracts/extraction.js";
 import type { Db } from "../db/connection.js";
 import { hasTombstone } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
-import { BatchCallError, type BatchRequest, type BatchResult, type CollectedBatch, type ExtractionBatchClient } from "./anthropic-batch.js";
+import { BatchCallError, type BatchRequest, type BatchResult, type BatchStatus, type CollectedBatch, type ExtractionBatchClient } from "./anthropic-batch.js";
 import { messageParams } from "./anthropic.js";
 import {
   batchFailure,
@@ -17,6 +17,7 @@ import {
   releaseBatched,
   releaseClaim,
   replaceBatched,
+  transientFailure,
   type JobRow,
 } from "./jobs.js";
 import { currentProfileHash, type ExtractionSettings } from "./profile.js";
@@ -26,11 +27,13 @@ import { addUsage } from "./usage.js";
 /**
  * The batch runner (D415): backfill and re-extraction of the scopes with batch on go over the Message Batches API at
  * half the price. Per scope and tick it first moves its open batches on, read from the database so a new process takes
- * over where the last one stopped, then submits a new one when none is open. It claims through the service with every
- * check of the single claim and delivers through the unchanged `deliver`, so a batch result passes the same checks as
- * any other. Model text lives only in memory between collect and delivery; the batch is deleted at the provider right
- * after its results are read, since batches are not eligible for zero data retention and are kept 29 days otherwise.
- * Logs carry ids, counts and codes only.
+ * over where the last one stopped, whether or not the scope still has batch on and whether or not extraction is still
+ * enabled; only a new submission needs the switch. It claims through the service with every check of the single claim
+ * and delivers through the unchanged `deliver`, so a batch result passes the same checks as any other. Model text lives
+ * only in memory between collect and delivery; the batch is deleted at the provider right after its results are read,
+ * since batches are not eligible for zero data retention and are kept 29 days otherwise. A batch that ends without its
+ * results read books its whole reservation as spent, so the cap is never underestimated. Logs carry ids, counts and
+ * codes only.
  */
 
 /** Jobs per submission and scope; with up to a few windows each this keeps a batch far below `BATCH_REQUESTS_MAX`. */
@@ -42,10 +45,14 @@ export const BATCH_JOBS_MAX = 100;
 export const BATCH_REQUESTS_MAX = 500;
 /** Below this many output tokens per window a job does not fit a batch and takes the single claim (`too-large`). */
 export const BATCH_MIN_WINDOW_TOKENS = 1000;
-/** A batch without a provider id this long after its row was written is given up: the submit never answered. */
+/** A batch without a provider id this long after its row was written is searched for at the provider. */
 export const SUBMIT_GRACE_MS = 10 * 60_000;
+/** How long a row without a provider id waits for a candidate batch to end, after which it is lost: 24 hours and some. */
+export const ORPHAN_WAIT_MS = 25 * 3_600_000;
 /** Failed reads of an ended batch before it is deleted unread and its jobs count a failure. */
 export const COLLECT_FAILURES_MAX = 3;
+/** The provider keeps a batch this long; a lost one older than that can no longer hold anything (`doctor`). */
+export const PROVIDER_RETENTION_DAYS = 29;
 
 export interface BatchRow {
   id: string;
@@ -65,9 +72,12 @@ export interface BatchRunnerDeps {
   now: () => Date;
 }
 
-/** A request id holds the job's number and the window, no scope and no text: `j0001_w1`. */
-function customId(job: string, window: number): string {
-  return `${job.slice(job.lastIndexOf("-j") + 1)}_w${String(window)}`;
+/**
+ * A request id holds the local batch id, the job's number and the window, no scope and no text: `b1f…_j0001_w1`. The
+ * batch id is random, so a result names the batch it belongs to, which finds an orphaned batch without a guess.
+ */
+export function customId(batch: string, job: string, window: number): string {
+  return `${batch}_${job.slice(job.lastIndexOf("-j") + 1)}_w${String(window)}`;
 }
 
 /** Bytes of a request bound its input tokens from above, the output schema included. */
@@ -77,7 +87,8 @@ function requestBytes(model: string, prompt: ClaimedJob["windows"][number]["prom
 
 const OPEN = "('submitting','in_progress','canceling','ended','collected')";
 
-function openBatches(db: Db): BatchRow[] {
+/** Every batch row of the scope that still needs a step; the batch runner and the start (`hasOpenBatches`) read it. */
+export function openBatches(db: Db): BatchRow[] {
   return db.prepare(`SELECT id, provider_id, state, requests, reserved_usd, submitted_at FROM extraction_batch WHERE state IN ${OPEN} ORDER BY submitted_at, id`).all() as BatchRow[];
 }
 
@@ -105,9 +116,16 @@ function failureOf(result: BatchResult | undefined): string {
   return `batch-${result.type}`;
 }
 
+const callError = (error: unknown): string => (error instanceof BatchCallError ? error.message : errorClass(error));
+
+/** Why a running batch must end before its results are delivered, or null. */
+type EndReason = "no-jobs" | "profile-replaced" | "switched-off" | "forgotten";
+
 export class BatchRunner {
   /** Failed reads per batch; a restart begins the count anew, which only delays the give-up. */
   private readonly collectFailures = new Map<string, number>();
+  /** Provider batches read once and found to be no orphan of this service. */
+  private readonly notOurs = new Set<string>();
 
   constructor(private readonly deps: BatchRunnerDeps) {}
 
@@ -126,87 +144,130 @@ export class BatchRunner {
 
   private async advance(scope: string, db: Db): Promise<void> {
     for (const row of openBatches(db)) {
-      if (row.provider_id === null) {
-        this.giveUpUnsubmitted(scope, db, row);
-        continue;
+      try {
+        if (row.provider_id === null) await this.findSubmitted(scope, db, row);
+        else if (row.state === "collected") await this.remove(scope, db, row, row.provider_id);
+        else await this.poll(scope, db, row, row.provider_id);
+      } catch (error) {
+        if (error instanceof BatchCallError && error.reason === "not-found") this.lost(scope, db, row, "not-found");
+        else this.deps.log.warn("extraction-batch-call-failed", { scope, batch: row.id, error: callError(error) });
       }
-      if (row.state === "collected") {
-        await this.remove(scope, db, row, row.provider_id);
-        continue;
-      }
-      await this.poll(scope, db, row, row.provider_id);
-    }
-  }
-
-  /** A row the submit never answered for (a crash or a lost answer): its jobs count a failure; a batch made after all is orphaned, see D415. */
-  private giveUpUnsubmitted(scope: string, db: Db, row: BatchRow): void {
-    if (this.deps.now().getTime() - Date.parse(row.submitted_at) < SUBMIT_GRACE_MS) return;
-    this.failJobs(scope, db, row.id, jobsOfBatch(db, row.id), "batch-submit-unknown");
-    setState(db, row.id, "lost");
-    this.deps.log.warn("extraction-batch-lost", { scope, batch: row.id, reason: "submit-unknown" });
-  }
-
-  /** Cancels a batch whose scope switched batch off or one of whose sources was forgotten; collects an ended one. */
-  private async poll(scope: string, db: Db, row: BatchRow, providerId: string): Promise<void> {
-    try {
-      const jobs = jobsOfBatch(db, row.id);
-      const hash = currentProfileHash(this.deps.settings);
-      // No job left means its profile was replaced before: the batch only waits for its DELETE.
-      if (jobs.length === 0 || jobs.some((j) => j.profile_hash !== hash)) {
-        await this.dropReplaced(scope, db, row, providerId, jobs);
-        return;
-      }
-      if (row.state === "in_progress") {
-        const reason = !extractionBatchOn(this.deps.settings.memory, scope) ? "switched-off" : jobsOfBatch(db, row.id).some((j) => hasTombstone(db, `source/${j.source_id}`)) ? "forgotten" : null;
-        if (reason !== null) {
-          await this.deps.client.cancel(providerId);
-          setState(db, row.id, "canceling");
-          this.deps.log.info("extraction-batch-cancel", { scope, batch: row.id, reason });
-        }
-      }
-      const status = await this.deps.client.status(providerId);
-      if (status.processing_status !== "ended") return;
-      setState(db, row.id, "ended", status.ended_at ?? this.deps.now().toISOString());
-      await this.collect(scope, db, row, providerId);
-    } catch (error) {
-      if (error instanceof BatchCallError && error.reason === "not-found") {
-        this.lost(scope, db, row);
-        return;
-      }
-      this.deps.log.warn("extraction-batch-call-failed", { scope, batch: row.id, error: error instanceof BatchCallError ? error.message : errorClass(error) });
     }
   }
 
   /**
-   * A profile change while a batch runs (§2): its results would extract under the old profile, so the batch is canceled
-   * and deleted unread, and its jobs end `failed(profile-replaced)` like the open jobs the sweep ends. The provider
-   * deletes a batch only once it has ended, so the DELETE is repeated each tick until the cancel took effect.
+   * A row the submit never answered for (a crash, a timeout, a 5xx): after `SUBMIT_GRACE_MS` the provider's batches
+   * created in the row's window are read for a `custom_id` of this row, which only a batch of this submission can carry.
+   * A match is taken over; while a candidate has not ended the row waits, up to `ORPHAN_WAIT_MS`; then it is lost.
    */
-  private async dropReplaced(scope: string, db: Db, row: BatchRow, providerId: string, jobs: readonly JobRow[]): Promise<void> {
-    const now = this.deps.now();
-    if (row.state === "in_progress") {
-      await this.deps.client.cancel(providerId);
+  private async findSubmitted(scope: string, db: Db, row: BatchRow): Promise<void> {
+    const age = this.deps.now().getTime() - Date.parse(row.submitted_at);
+    if (age < SUBMIT_GRACE_MS) return;
+    const found = await this.searchOrphan(row);
+    if (typeof found === "object") {
+      db.prepare("UPDATE extraction_batch SET provider_id = ?, state = 'in_progress' WHERE id = ? AND state = 'submitting'").run(found.id, row.id);
+      this.deps.log.info("extraction-batch-adopted", { scope, batch: row.id });
+      return;
+    }
+    if (found === "pending" && age < ORPHAN_WAIT_MS) return;
+    this.lost(scope, db, row, "submit-unknown");
+  }
+
+  private async searchOrphan(row: BatchRow): Promise<{ id: string } | "pending" | "none"> {
+    const from = Date.parse(row.submitted_at) - 60_000;
+    const until = Date.parse(row.submitted_at) + SUBMIT_GRACE_MS;
+    let pending = false;
+    let after: string | undefined;
+    for (;;) {
+      const page = await this.deps.client.list({ limit: 100, ...(after === undefined ? {} : { after_id: after }) });
+      for (const b of page.batches) {
+        const created = Date.parse(b.created_at);
+        if (created < from || created > until || this.notOurs.has(b.id)) continue;
+        if (b.processing_status !== "ended") {
+          pending = true;
+          continue;
+        }
+        const { results } = await this.deps.client.results(b.id);
+        if ([...results.keys()].some((id) => id.startsWith(`${row.id}_`))) return { id: b.id };
+        this.notOurs.add(b.id);
+      }
+      // Newest first: a page that reaches before the window ends the search.
+      const oldest = page.batches.at(-1);
+      if (!page.has_more || page.last_id === null || oldest === undefined || Date.parse(oldest.created_at) < from) return pending ? "pending" : "none";
+      after = page.last_id;
+    }
+  }
+
+  /**
+   * The state first: a batch that ended meanwhile is collected, not canceled. A batch that must end early (no job left,
+   * a replaced profile, batch switched off, a forgotten source) is canceled; a refusal of the cancel, as for a batch that
+   * just ended, is logged and the next tick reads the state again.
+   */
+  private async poll(scope: string, db: Db, row: BatchRow, providerId: string): Promise<void> {
+    let status = await this.deps.client.status(providerId);
+    const jobs = jobsOfBatch(db, row.id);
+    const reason = this.endReason(scope, db, jobs);
+    if (reason !== null && status.processing_status === "in_progress") {
+      const canceled = await this.cancel(scope, row, providerId, reason);
+      if (canceled === null) return;
+      status = canceled;
       setState(db, row.id, "canceling");
-      this.deps.log.info("extraction-batch-cancel", { scope, batch: row.id, reason: "profile-replaced" });
     }
-    for (const job of jobs) replaceBatched(db, job.id, row.id, now);
+    if (status.processing_status !== "ended") return;
+    setState(db, row.id, "ended", status.ended_at ?? this.deps.now().toISOString());
+    // A batch without jobs is one whose jobs ended elsewhere and whose reservation is booked: only the DELETE is left.
+    if (jobs.length === 0) await this.remove(scope, db, row, providerId);
+    else await this.collect(scope, db, row, providerId, jobs, reason === "profile-replaced");
+  }
+
+  private endReason(scope: string, db: Db, jobs: readonly JobRow[]): EndReason | null {
+    if (jobs.length === 0) return "no-jobs";
+    const hash = currentProfileHash(this.deps.settings);
+    if (jobs.some((j) => j.profile_hash !== hash)) return "profile-replaced";
+    if (!extractionBatchOn(this.deps.settings.memory, scope)) return "switched-off";
+    if (jobs.some((j) => hasTombstone(db, `source/${j.source_id}`))) return "forgotten";
+    return null;
+  }
+
+  private async cancel(scope: string, row: BatchRow, providerId: string, reason: EndReason): Promise<BatchStatus | null> {
     try {
-      await this.deps.client.remove(providerId);
-      setState(db, row.id, "deleted", now.toISOString());
+      const status = await this.deps.client.cancel(providerId);
+      this.deps.log.info("extraction-batch-cancel", { scope, batch: row.id, reason });
+      return status;
     } catch (error) {
-      this.deps.log.info("extraction-batch-delete-waits", { scope, batch: row.id, error: error instanceof BatchCallError ? error.message : errorClass(error) });
+      if (error instanceof BatchCallError && error.reason === "not-found") throw error;
+      this.deps.log.warn("extraction-batch-cancel-refused", { scope, batch: row.id, reason, error: callError(error) });
+      return null;
     }
   }
 
-  /** The provider no longer knows the batch: its jobs go back to the queue without an attempt counted. */
-  private lost(scope: string, db: Db, row: BatchRow): void {
+  /**
+   * The batch ends without its results read: its whole reservation is booked as spent, since what ran is unknown, and
+   * its jobs go back (a replaced profile's end `failed(profile-replaced)`).
+   */
+  private lost(scope: string, db: Db, row: BatchRow, reason: "not-found" | "submit-unknown"): void {
     const now = this.deps.now();
-    for (const job of jobsOfBatch(db, row.id)) releaseBatched(db, job.id, row.id, now);
-    setState(db, row.id, "lost");
-    this.deps.log.warn("extraction-batch-lost", { scope, batch: row.id, reason: "not-found" });
+    const jobs = jobsOfBatch(db, row.id);
+    const hash = currentProfileHash(this.deps.settings);
+    db.transaction(() => {
+      this.bookReserved(db, row, jobs);
+      for (const job of jobs) {
+        if (job.profile_hash !== hash) replaceBatched(db, job.id, row.id, now);
+        else if (reason === "submit-unknown") this.failJobs(scope, db, row.id, [job], "batch-submit-unknown");
+        else releaseBatched(db, job.id, row.id, now);
+      }
+      setState(db, row.id, "lost");
+    })();
+    this.deps.log.warn("extraction-batch-lost", { scope, batch: row.id, reason });
   }
 
-  private async collect(scope: string, db: Db, row: BatchRow, providerId: string): Promise<void> {
+  private bookReserved(db: Db, row: BatchRow, jobs: readonly JobRow[]): void {
+    const first = jobs[0];
+    if (first === undefined || row.reserved_usd <= 0) return;
+    recordJobUsage(db, first.id, { input_tokens: 0, output_tokens: 0, cost_usd: row.reserved_usd }, this.deps.settings.zone, this.deps.now());
+  }
+
+  private async collect(scope: string, db: Db, row: BatchRow, providerId: string, jobs: readonly JobRow[], replaced: boolean): Promise<void> {
     let collected: CollectedBatch;
     try {
       collected = await this.deps.client.collect(providerId);
@@ -214,19 +275,26 @@ export class BatchRunner {
       if (error instanceof BatchCallError && error.reason === "not-found") throw error;
       const failures = (this.collectFailures.get(row.id) ?? 0) + 1;
       this.collectFailures.set(row.id, failures);
-      this.deps.log.warn("extraction-batch-collect-failed", { scope, batch: row.id, failures, error: error instanceof BatchCallError ? error.message : errorClass(error) });
+      this.deps.log.warn("extraction-batch-collect-failed", { scope, batch: row.id, failures, error: callError(error) });
       if (failures < COLLECT_FAILURES_MAX) return;
-      // The results stay unread: deleting them ends the 29 days at the provider, the jobs count a failure and run again.
+      // The results stay unread: deleting them ends the 29 days at the provider, the reservation counts as spent.
       this.collectFailures.delete(row.id);
-      this.failJobs(scope, db, row.id, jobsOfBatch(db, row.id), "batch-unreadable");
-      setState(db, row.id, "collected");
+      const now = this.deps.now();
+      db.transaction(() => {
+        this.bookReserved(db, row, jobs);
+        if (replaced) for (const job of jobs) replaceBatched(db, job.id, row.id, now);
+        else this.failJobs(scope, db, row.id, jobs, "batch-unreadable");
+        setState(db, row.id, "collected");
+      })();
       await this.remove(scope, db, row, providerId);
       return;
     }
     this.collectFailures.delete(row.id);
-    const jobs = jobsOfBatch(db, row.id);
     const expected = new Set<string>();
-    for (const job of jobs) await this.settle(scope, db, row.id, job, collected.results, expected);
+    for (const job of jobs) {
+      if (replaced) this.bookReplaced(db, row.id, job, collected.results, expected);
+      else await this.settle(scope, db, row.id, job, collected.results, expected);
+    }
     // Paid lines no job of this batch can take, a foreign id or none, still count against the cap of the scope.
     const foreign = [...collected.results].filter(([id]) => !expected.has(id));
     const stray = sum([collected.unattributed_usage ?? undefined, ...foreign.map(([, r]) => usageOf(r))]);
@@ -239,28 +307,32 @@ export class BatchRunner {
     if (!collected.deleted) this.deps.log.warn("extraction-batch-delete-failed", { scope, batch: row.id });
   }
 
-  /** One job of a collected batch: delivered when every window succeeded, else its paid usage booked and a failure counted. */
-  private async settle(scope: string, db: Db, batchId: string, job: JobRow, results: ReadonlyMap<string, BatchResult>, expected: Set<string>): Promise<void> {
-    const now = this.deps.now();
-    const windows = windowsOf(db, job.id).map((index) => {
-      const id = customId(job.id, index);
+  private windows(db: Db, batchId: string, job: JobRow, results: ReadonlyMap<string, BatchResult>, expected: Set<string>): { index: number; result: BatchResult | undefined }[] {
+    return windowsOf(db, job.id).map((index) => {
+      const id = customId(batchId, job.id, index);
       expected.add(id);
       return { index, result: results.get(id) };
     });
+  }
+
+  /** A job of a replaced profile: what ran of it is paid and booked, nothing is delivered, the job ends `failed(profile-replaced)`. */
+  private bookReplaced(db: Db, batchId: string, job: JobRow, results: ReadonlyMap<string, BatchResult>, expected: Set<string>): void {
+    const usage = sum(this.windows(db, batchId, job, results, expected).map((w) => usageOf(w.result)));
+    const now = this.deps.now();
+    db.transaction(() => {
+      if (usage !== null) recordJobUsage(db, job.id, usage, this.deps.settings.zone, now);
+      replaceBatched(db, job.id, batchId, now);
+    })();
+  }
+
+  /** One job of a collected batch: delivered when every window succeeded, else its paid usage booked and a failure counted. */
+  private async settle(scope: string, db: Db, batchId: string, job: JobRow, results: ReadonlyMap<string, BatchResult>, expected: Set<string>): Promise<void> {
+    const now = this.deps.now();
+    const windows = this.windows(db, batchId, job, results, expected);
     const usage = sum(windows.map((w) => usageOf(w.result)));
     const outputs = windows.flatMap((w) => (w.result?.type === "succeeded" ? [{ index: w.index, output: w.result.text }] : []));
     if (windows.length > 0 && outputs.length === windows.length && usage !== null) {
-      const token = reclaimBatched(db, job.id, batchId, this.deps.settings.memory.extraction.claim_seconds, now);
-      if (token === null) return;
-      try {
-        const answer = await this.deps.service.deliver(job.id, { lease: token, windows: outputs, usage });
-        if (!answer.ok) this.deps.log.warn("extraction-batch-deliver-refused", { scope, job: job.id, error: answer.error });
-        // The correction run waits for the next batch round with the remedy the job keeps.
-        else if (answer.response.retry !== null) releaseClaim(db, job.id, token, this.deps.now());
-      } catch (error) {
-        // `deliver` has counted the attempt.
-        this.deps.log.warn("extraction-batch-deliver-failed", { scope, job: job.id, error: errorClass(error) });
-      }
+      await this.deliver(scope, db, batchId, job, outputs, usage);
       return;
     }
     if (usage !== null) recordJobUsage(db, job.id, usage, this.deps.settings.zone, now);
@@ -272,18 +344,53 @@ export class BatchRunner {
     this.failJobs(scope, db, batchId, [job], failureOf(failed.find((w) => w.result?.type !== "canceled")?.result));
   }
 
+  /**
+   * Through the unchanged `deliver`. Its usage is paid whatever the answer: a job no longer in this batch, or an answer
+   * that refuses before booking, still books it here, and a refused job counts a failure instead of holding its lease.
+   */
+  private async deliver(scope: string, db: Db, batchId: string, job: JobRow, outputs: { index: number; output: string }[], usage: Usage): Promise<void> {
+    const now = this.deps.now();
+    const token = reclaimBatched(db, job.id, batchId, this.deps.settings.memory.extraction.claim_seconds, now);
+    if (token === null) {
+      if (jobById(db, job.id) !== undefined) recordJobUsage(db, job.id, usage, this.deps.settings.zone, now);
+      return;
+    }
+    const booked = this.usageRows(db, job.id);
+    try {
+      const answer = await this.deps.service.deliver(job.id, { lease: token, windows: outputs, usage });
+      if (!answer.ok) {
+        this.deps.log.warn("extraction-batch-deliver-refused", { scope, job: job.id, error: answer.error });
+        if (this.usageRows(db, job.id) === booked) recordJobUsage(db, job.id, usage, this.deps.settings.zone, this.deps.now());
+        const row = jobById(db, job.id);
+        if (row?.state === "claimed" && row.lease_until !== null) transientFailure(db, row, `batch-deliver-${answer.error}`, this.deps.now());
+      } else if (answer.response.retry !== null) {
+        // The correction run waits for the next batch round with the remedy the job keeps.
+        releaseClaim(db, job.id, token, this.deps.now());
+      }
+    } catch (error) {
+      // `deliver` has booked the usage and counted the attempt.
+      this.deps.log.warn("extraction-batch-deliver-failed", { scope, job: job.id, error: errorClass(error) });
+    }
+  }
+
+  private usageRows(db: Db, job: string): number {
+    return db.prepare("SELECT count(*) FROM extraction_usage WHERE job_id = ?").pluck().get(job) as number;
+  }
+
   private failJobs(scope: string, db: Db, batchId: string, jobs: readonly JobRow[], reason: string): void {
     for (const job of jobs) {
       if (batchFailure(db, job, batchId, reason, this.deps.now())) this.deps.log.info("extraction-batch-fallback", { scope, job: job.id, reason });
     }
   }
 
+  /** The DELETE, repeated by every tick while the row stands `collected`; until it holds no new batch of the scope is submitted. */
   private async remove(scope: string, db: Db, row: BatchRow, providerId: string): Promise<void> {
     try {
       await this.deps.client.remove(providerId);
-      setState(db, row.id, "deleted");
+      setState(db, row.id, "deleted", this.deps.now().toISOString());
     } catch (error) {
-      this.deps.log.warn("extraction-batch-delete-failed", { scope, batch: row.id, error: error instanceof BatchCallError ? error.message : errorClass(error) });
+      if (row.state !== "collected") setState(db, row.id, "collected", this.deps.now().toISOString());
+      this.deps.log.warn("extraction-batch-delete-failed", { scope, batch: row.id, error: callError(error) });
     }
   }
 
@@ -292,6 +399,7 @@ export class BatchRunner {
     if (reserves === undefined) return;
     const now = this.deps.now();
     const claimed = await this.deps.service.claimBatch(scope, "batch", BATCH_JOBS_MAX);
+    const id = `b${randomBytes(8).toString("hex")}`;
     const requests: BatchRequest[] = [];
     const taken: { id: string; token: string }[] = [];
     let reserved = 0;
@@ -308,15 +416,14 @@ export class BatchRunner {
         releaseClaim(db, job.job, job.lease, now);
         continue;
       }
-      for (const w of job.windows) requests.push({ custom_id: customId(job.job, w.pack.window.index), prompt: w.prompt, maxTokens: perWindow });
+      for (const w of job.windows) requests.push({ custom_id: customId(id, job.job, w.pack.window.index), prompt: w.prompt, maxTokens: perWindow });
       taken.push({ id: job.job, token: job.lease });
       const row = jobById(db, job.job);
       // The claim held the cap at this reservation (`claimDue` with the batch lane); the batch holds it on until collected.
       reserved += (row === undefined ? Math.max(...Object.values(reserves)) : reserves[row.source_kind]) * BATCH_PRICE_FACTOR;
     }
     if (taken.length === 0) return;
-    const id = `b${randomBytes(8).toString("hex")}`;
-    // Written before the call: a crash after the provider made the batch leaves a row to resume or give up, never jobs without one.
+    // Written before the call: a crash after the provider made the batch leaves a row to find it again or give it up, never jobs without one.
     markBatched(db, { id, requests: requests.length, reserved_usd: reserved }, taken, now);
     let created: { id: string; expires_at: string };
     try {
@@ -325,18 +432,30 @@ export class BatchRunner {
       this.submitFailed(scope, db, id, error);
       return;
     }
-    db.prepare("UPDATE extraction_batch SET provider_id = ?, state = 'in_progress', expires_at = ? WHERE id = ? AND state = 'submitting'").run(created.id, created.expires_at, id);
+    const changed = db
+      .prepare("UPDATE extraction_batch SET provider_id = ?, state = 'in_progress', expires_at = ? WHERE id = ? AND state = 'submitting'")
+      .run(created.id, created.expires_at, id).changes;
+    if (changed === 0) {
+      // The row was given up meanwhile (its reservation booked, its jobs back): the batch is taken over without jobs,
+      // which cancels and deletes it unread.
+      db.prepare("UPDATE extraction_batch SET provider_id = ?, state = 'canceling', expires_at = ? WHERE id = ?").run(created.id, created.expires_at, id);
+      this.deps.log.warn("extraction-batch-late", { scope, batch: id });
+      return;
+    }
     this.deps.log.info("extraction-batch-submitted", { scope, batch: id, jobs: taken.length, requests: requests.length });
   }
 
   /**
-   * An answer of the provider that refuses the batch, or a refusal before the call, made none: the jobs count a failure
-   * and the row goes. Any other failure (no answer, a timeout, an unreadable answer) may have made one; the row then
-   * waits `SUBMIT_GRACE_MS` for nothing and is given up.
+   * Only a refusal of the provider (4xx) or one before the call made no batch: the jobs count a failure and the row goes.
+   * Anything else (no answer, a timeout, a 5xx, an unreadable answer) may have made one; the row then waits for
+   * `findSubmitted`.
    */
   private submitFailed(scope: string, db: Db, id: string, error: unknown): void {
-    const refused = error instanceof BatchCallError && (error.reason === "http" || error.reason === "not-found" || (error.reason === "too-large" && error.status === null));
-    this.deps.log.warn("extraction-batch-submit-failed", { scope, batch: id, error: error instanceof BatchCallError ? error.message : errorClass(error), refused });
+    const status = error instanceof BatchCallError ? error.status : null;
+    const refused =
+      error instanceof BatchCallError &&
+      (((error.reason === "http" || error.reason === "not-found") && status !== null && status >= 400 && status < 500) || (error.reason === "too-large" && status === null));
+    this.deps.log.warn("extraction-batch-submit-failed", { scope, batch: id, error: callError(error), refused });
     if (!refused) return;
     db.transaction(() => {
       this.failJobs(scope, db, id, jobsOfBatch(db, id), "batch-submit-failed");
@@ -349,18 +468,25 @@ export class BatchRunner {
 export interface BatchHealth {
   open: number;
   oldest_submitted_at: string | null;
-  /** Read, but the DELETE at the provider failed so far. */
+  /** Read, but the DELETE at the provider failed so far; such a row holds back every new batch of the scope. */
   undeleted: number;
+  /** Lost within the provider's 29 days, while it may still hold them. */
   lost: number;
 }
 
-export function batchHealth(db: Db): BatchHealth {
+export function batchHealth(db: Db, now: Date): BatchHealth {
+  const since = new Date(now.getTime() - PROVIDER_RETENTION_DAYS * 86_400_000).toISOString();
   const row = db
     .prepare(
       `SELECT coalesce(sum(state IN ('submitting','in_progress','canceling','ended')), 0) AS open,
          min(CASE WHEN state IN ('submitting','in_progress','canceling','ended') THEN submitted_at END) AS oldest,
-         coalesce(sum(state = 'collected'), 0) AS undeleted, coalesce(sum(state = 'lost'), 0) AS lost FROM extraction_batch`,
+         coalesce(sum(state = 'collected'), 0) AS undeleted, coalesce(sum(state = 'lost' AND submitted_at >= ?), 0) AS lost FROM extraction_batch`,
     )
-    .get() as { open: number; oldest: string | null; undeleted: number; lost: number };
+    .get(since) as { open: number; oldest: string | null; undeleted: number; lost: number };
   return { open: row.open, oldest_submitted_at: row.oldest, undeleted: row.undeleted, lost: row.lost };
+}
+
+/** Whether a scope file holds a batch that still needs the provider; the start then requires the batch key (D415). */
+export function hasOpenBatches(db: Db): boolean {
+  return openBatches(db).length > 0;
 }

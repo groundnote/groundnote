@@ -20,7 +20,7 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
     states: h.states,
     overdue: h.overdue,
     reextraction: h.reextraction,
-    batches: batchHealth(db),
+    batches: batchHealth(db, now),
     over_volume: h.over_volume,
     failed: h.failed,
     spent_usd_month: h.spent_usd_month,

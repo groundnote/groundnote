@@ -41,6 +41,7 @@ interface FakeBatch {
   status: "in_progress" | "canceling" | "ended";
   canceled: boolean;
   deleted: boolean;
+  created_at: string;
 }
 
 /** The Message Batches API in memory: answers by method and path, records every call; nothing leaves the process. */
@@ -53,6 +54,17 @@ class FakeApi {
   deleteFailures = 0;
   /** The batch is made, but the answer never arrives. */
   lostAnswer = false;
+  /** No batch is made and no answer arrives. */
+  noAnswer = false;
+  /** The submit is answered with this HTTP status and makes no batch. */
+  submitStatus: number | null = null;
+  /** A cancel is refused with this HTTP status. */
+  cancelStatus: number | null = null;
+  resultsFailures = 0;
+  /** Runs after the provider made the batch, before it answers. */
+  onSubmit: (() => void) | null = null;
+
+  constructor(private readonly clock: () => Date) {}
 
   readonly fetch = ((url: string, init: RequestInit) => Promise.resolve(this.route(url, init))) as typeof fetch;
 
@@ -65,17 +77,25 @@ class FakeApi {
   }
 
   private status(id: string, b: FakeBatch): Response {
-    return Response.json({ id, processing_status: b.status, expires_at: "2026-03-13T12:00:00Z", ended_at: b.status === "ended" ? "2026-03-12T13:00:00Z" : null });
+    return Response.json({ id, processing_status: b.status, created_at: b.created_at, expires_at: "2026-03-13T12:00:00Z", ended_at: b.status === "ended" ? "2026-03-12T13:00:00Z" : null });
   }
 
   private route(url: string, init: RequestInit): Response {
     const method = init.method ?? "GET";
     const [, id, action] = url.slice(ANTHROPIC_BATCHES_URL.length).split("/");
     this.calls.push(`${method} ${action ?? (id === undefined ? "batches" : "batch")}`);
+    if (id === undefined && method === "GET") {
+      const live = [...this.batches].filter(([, b]) => !b.deleted).reverse();
+      const data = live.map(([bid, b]) => ({ id: bid, processing_status: b.status, created_at: b.created_at, expires_at: "2026-03-13T12:00:00Z", ended_at: null }));
+      return Response.json({ data, has_more: false, last_id: data.at(-1)?.id ?? null });
+    }
     if (id === undefined) {
+      if (this.noAnswer) throw new TypeError("fetch failed");
+      if (this.submitStatus !== null) return new Response("{}", { status: this.submitStatus });
       const body = JSON.parse(init.body as string) as { requests: FakeBatch["requests"] };
       const made = `msgbatch_${String(this.batches.size + 1)}`;
-      this.batches.set(made, { requests: body.requests, status: "in_progress", canceled: false, deleted: false });
+      this.batches.set(made, { requests: body.requests, status: "in_progress", canceled: false, deleted: false, created_at: this.clock().toISOString() });
+      this.onSubmit?.();
       if (this.lostAnswer) throw new TypeError("fetch failed");
       return Response.json({ id: made, expires_at: "2026-03-13T12:00:00Z" });
     }
@@ -90,11 +110,16 @@ class FakeApi {
       return Response.json({ id, type: "message_batch_deleted" });
     }
     if (action === "cancel") {
+      if (this.cancelStatus !== null) return new Response("{}", { status: this.cancelStatus });
       b.canceled = true;
       b.status = "ended";
       return this.status(id, b);
     }
     if (action !== "results") return this.status(id, b);
+    if (this.resultsFailures > 0) {
+      this.resultsFailures -= 1;
+      return new Response("{}", { status: 500 });
+    }
     const round = [...this.batches.keys()].indexOf(id) + 1;
     const lines = b.requests.map((r) => JSON.stringify({ custom_id: r.custom_id, result: b.canceled ? { type: "canceled" } : this.answer(r.custom_id, round) }));
     if (this.strayLine) lines.push(JSON.stringify({ result: succeeded() }));
@@ -121,7 +146,7 @@ function runnerOf(api: FakeApi, settings = w.settings, service = w.service): Bat
 function setup(settings = batchSettings(), meetings: string[] = ["jamie:m1"]): FakeApi {
   w = world(settings);
   for (const id of meetings) seedMeeting(w.db, id);
-  return new FakeApi();
+  return new FakeApi(() => w.now.at);
 }
 
 const jobOf = (db: Db, source = "jamie:m1"): Record<string, unknown> =>
@@ -168,9 +193,9 @@ describe("the batch runner (D415)", () => {
     expect(JSON.parse(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get() as string)).toEqual({ state: "done", entries: 1, links_dropped: 2 });
   });
 
-  it("gives a batch up whose submit never answered once the grace has passed, and counts its jobs a failure", async () => {
+  it("gives a batch up whose submit never answered and that the provider does not list, books its reservation and counts its jobs a failure", async () => {
     const api = setup();
-    api.lostAnswer = true;
+    api.noAnswer = true;
     const runner = runnerOf(api);
     await runner.tick();
     expect(batchRow(w.db)).toMatchObject({ provider_id: null, state: "submitting" });
@@ -182,6 +207,90 @@ describe("the batch runner (D415)", () => {
     await runner.tick();
     expect(jobOf(w.db)).toMatchObject({ state: "retry_wait", attempts: 1, batch_id: null });
     expect(batchRow(w.db)).toMatchObject({ state: "lost" });
+    expect(usageOf(w.db).usd).toBe(3);
+  });
+
+  it("finds the batch of a lost submit answer by its custom_ids once it has ended, takes it over and delivers", async () => {
+    const api = setup();
+    api.lostAnswer = true;
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.lostAnswer = false;
+    later(11);
+    await runner.tick();
+    expect(batchRow(w.db)).toMatchObject({ provider_id: null, state: "submitting" });
+    api.end();
+    await runner.tick();
+    expect(batchRow(w.db)).toMatchObject({ provider_id: "msgbatch_1", state: "in_progress" });
+    await runner.tick();
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(api.count("DELETE batch")).toBe(1);
+  });
+
+  it("counts a 5xx of the submit as no answer and only a 4xx as a refusal", async () => {
+    const api = setup();
+    api.submitStatus = 500;
+    await runnerOf(api).tick();
+    expect(batchRow(w.db)).toMatchObject({ provider_id: null, state: "submitting" });
+    expect(jobOf(w.db)).toMatchObject({ state: "batched" });
+    const refused = setup();
+    refused.submitStatus = 400;
+    await runnerOf(refused).tick();
+    expect(batchRow(w.db)).toBeUndefined();
+    expect(jobOf(w.db)).toMatchObject({ state: "retry_wait", attempts: 1 });
+  });
+
+  it("cancels and deletes a batch whose submit answered after its row was given up", async () => {
+    const api = setup();
+    api.onSubmit = () => {
+      w.db.prepare("UPDATE extraction_job SET state = 'queued', batch_id = NULL").run();
+      w.db.prepare("UPDATE extraction_batch SET state = 'lost'").run();
+    };
+    const runner = runnerOf(api);
+    await runner.tick();
+    expect(batchRow(w.db)).toMatchObject({ provider_id: "msgbatch_1", state: "canceling" });
+    api.onSubmit = null;
+    await runner.tick();
+    expect(api.calls.slice(0, 4)).toEqual(["POST batches", "GET batch", "POST cancel", "DELETE batch"]);
+    expect(w.db.prepare("SELECT state FROM extraction_batch WHERE provider_id = 'msgbatch_1'").pluck().get()).toBe("deleted");
+  });
+
+  it("books the whole reservation of a batch deleted unread after three failed reads", async () => {
+    const api = setup();
+    api.resultsFailures = 3;
+    const runner = runnerOf(api);
+    await runner.tick();
+    api.end();
+    for (let i = 0; i < 3; i += 1) await runner.tick();
+    expect(usageOf(w.db).usd).toBe(3);
+    expect(jobOf(w.db)).toMatchObject({ state: "retry_wait", attempts: 1 });
+    expect(api.count("DELETE batch")).toBe(1);
+  });
+
+  it("books the paid usage of a delivery the service refuses and lets the job count a failure instead of holding its lease", async () => {
+    const api = setup();
+    const refusing = { claimBatch: w.service.claimBatch.bind(w.service), deliver: () => Promise.resolve({ ok: false as const, error: "windows-incomplete" as const }) };
+    const runner = runnerOf(api, w.settings, refusing as unknown as ExtractionService);
+    await runner.tick();
+    api.end();
+    await runner.tick();
+    expect(usageOf(w.db).usd).toBeCloseTo(BATCH_COST, 10);
+    expect(jobOf(w.db)).toMatchObject({ state: "retry_wait", attempts: 1 });
+  });
+
+  it("asks the state before a cancel: an ended batch is collected, a refused cancel waits for the next tick", async () => {
+    const api = setup();
+    await runnerOf(api).tick();
+    const off = batchSettings({ on: false });
+    api.cancelStatus = 409;
+    await runnerOf(api, off, serviceOf(off)).tick();
+    expect(api.count("POST cancel")).toBe(1);
+    expect(jobOf(w.db)).toMatchObject({ state: "batched" });
+    api.end();
+    await runnerOf(api, off, serviceOf(off)).tick();
+    expect(api.count("POST cancel")).toBe(1);
+    expect(jobOf(w.db)).toMatchObject({ state: "done" });
+    expect(api.count("DELETE batch")).toBe(1);
   });
 
   it("resumes an open batch from the database after a restart", async () => {
@@ -196,7 +305,7 @@ describe("the batch runner (D415)", () => {
 
   it("delivers the jobs that succeeded, counts a failure for the others and books the usage of a line without id", async () => {
     const api = setup(batchSettings(), ["jamie:m1", M2]);
-    api.answer = (id) => (id === "j0002_w1" ? { type: "errored", error: { type: "error", error: { type: "overloaded_error", message: "x" } } } : succeeded());
+    api.answer = (id) => (id.endsWith("_j0002_w1") ? { type: "errored", error: { type: "error", error: { type: "overloaded_error", message: "x" } } } : succeeded());
     api.strayLine = true;
     const runner = runnerOf(api);
     await runner.tick();
@@ -279,7 +388,7 @@ describe("the batch runner (D415)", () => {
     api.end();
     await runner.tick();
     expect(batchRow(w.db)).toMatchObject({ state: "collected" });
-    expect(batchHealth(w.db)).toMatchObject({ open: 0, undeleted: 1 });
+    expect(batchHealth(w.db, w.now.at)).toMatchObject({ open: 0, undeleted: 1 });
     await runner.tick();
     expect(batchRow(w.db)).toMatchObject({ state: "deleted" });
     expect(api.count("DELETE batch")).toBe(2);
@@ -291,10 +400,14 @@ describe("the batch runner (D415)", () => {
     await runner.tick();
     api.batches.clear();
     await runner.tick();
-    // Back in the queue without an attempt counted, and in the next batch of the same tick.
+    // Back in the queue without an attempt counted, and in the next batch of the same tick; what ran is unknown, so
+    // the whole reservation of 3 USD counts as spent.
     expect(jobOf(w.db)).toMatchObject({ state: "batched", attempts: 0 });
     expect(api.count("POST batches")).toBe(2);
-    expect(batchHealth(w.db)).toMatchObject({ open: 1, lost: 1 });
+    expect(batchHealth(w.db, w.now.at)).toMatchObject({ open: 1, lost: 1 });
+    expect(usageOf(w.db).usd).toBe(3);
+    // Past the provider's 29 days a lost batch holds nothing any more and no longer warns.
+    expect(batchHealth(w.db, new Date(w.now.at.getTime() + 30 * 86_400_000))).toMatchObject({ lost: 0 });
   });
 
   it("sends no batch for a scope whose providers_allowed lacks the provider", async () => {
@@ -324,27 +437,39 @@ describe("the batch runner (D415)", () => {
     expect((await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 5 })).map((j) => j.job)).toEqual(["acme-j0002"]);
     await runnerOf(api).tick();
     expect(jobOf(w.db)).toMatchObject({ state: "batched" });
-    expect(api.batches.get("msgbatch_1")?.requests.map((r) => r.custom_id)).toEqual(["j0001_w1"]);
+    expect(api.batches.get("msgbatch_1")?.requests.map((r) => r.custom_id.replace(/^b[0-9a-f]{16}_/, ""))).toEqual(["j0001_w1"]);
     api.end();
     await runnerOf(api).tick();
     expect(jobOf(w.db)).toMatchObject({ state: "done" });
     expect(jobOf(w.db, M2)).toMatchObject({ state: "claimed", lane: "live" });
   });
 
-  it("cancels and deletes a running batch after a profile change, its jobs end failed(profile-replaced)", async () => {
+  it("cancels a running batch after a profile change, books what ran without delivering, deletes it, its jobs end failed(profile-replaced)", async () => {
     const api = setup();
     await runnerOf(api).tick();
     const changed = batchSettings({ model: "claude-opus-5-5" });
     await runnerOf(api, changed, serviceOf(changed)).tick();
-    // Canceled and deleted unread; the new profile's backfill job goes into a new batch in the same tick.
-    expect(api.calls).toEqual(["POST batches", "POST cancel", "DELETE batch", "POST batches"]);
-    expect(api.count("GET results")).toBe(0);
+    // The new profile's backfill job goes into a new batch in the same tick.
+    expect(api.calls).toEqual(["POST batches", "GET batch", "POST cancel", "GET results", "DELETE batch", "POST batches"]);
+    expect(w.proposals.proposals).toHaveLength(0);
     expect(w.db.prepare("SELECT state, batch_id, json_extract(outcome, '$.error') AS error FROM extraction_job WHERE id = 'acme-j0001'").get()).toEqual({
       state: "failed",
       batch_id: null,
       error: "profile-replaced",
     });
     expect(w.db.prepare("SELECT state FROM extraction_batch WHERE provider_id = 'msgbatch_1'").pluck().get()).toBe("deleted");
+  });
+
+  it("books the usage of a batch that ended before the profile change, and delivers nothing of it", async () => {
+    const api = setup();
+    await runnerOf(api).tick();
+    api.end();
+    const changed = batchSettings({ model: "claude-opus-5-5" });
+    await runnerOf(api, changed, serviceOf(changed)).tick();
+    expect(api.count("POST cancel")).toBe(0);
+    expect(w.proposals.proposals).toHaveLength(0);
+    expect(w.db.prepare("SELECT sum(cost_usd) FROM extraction_usage WHERE job_id = 'acme-j0001'").pluck().get()).toBeCloseTo(BATCH_COST, 10);
+    expect(w.db.prepare("SELECT json_extract(outcome, '$.error') FROM extraction_job WHERE id = 'acme-j0001'").pluck().get()).toBe("profile-replaced");
   });
 
   it("writes the batch lane for backfill, revived and requeued jobs while the switch is on", () => {

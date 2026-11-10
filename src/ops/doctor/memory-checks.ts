@@ -150,13 +150,13 @@ function checkBatches(statuses: readonly ExtractionStatus[] | null, now: Date): 
   if (used.length === 0) return ok("extraction-batch", "no batch open, undeleted or lost");
   const hours = (at: string | null): number => (at === null ? 0 : Math.floor((now.getTime() - Date.parse(at)) / 3_600_000));
   const line = (s: ExtractionStatus): string =>
-    `${s.scope}: ${String(s.batches.open)} open (oldest ${String(hours(s.batches.oldest_submitted_at))} h), ${String(s.batches.undeleted)} not deleted, ${String(s.batches.lost)} lost`;
+    `${s.scope}: ${String(s.batches.open)} open (oldest ${String(hours(s.batches.oldest_submitted_at))} h), ${String(s.batches.undeleted)} not deleted${s.batches.undeleted > 0 ? " (no new batch until deleted)" : ""}, ${String(s.batches.lost)} lost`;
   const troubled = used.filter((s) => hours(s.batches.oldest_submitted_at) > BATCH_WARN_HOURS || s.batches.undeleted > 0 || s.batches.lost > 0);
   if (troubled.length > 0) {
     return warn(
       "extraction-batch",
       troubled.map(line).join("; "),
-      "see the service log (extraction-batch-*); a DELETE is repeated every tick, a lost batch's jobs run again; an orphaned batch is deleted in the Console",
+      "see the service log (extraction-batch-*); the service repeats a failed DELETE every tick while it runs with the batch key, a lost batch's jobs run again; a batch the provider still lists after a lost one is deleted in the Console",
     );
   }
   return ok("extraction-batch", used.map(line).join("; "));

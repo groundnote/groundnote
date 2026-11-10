@@ -601,14 +601,19 @@ function versionHealth(db: Db, hash: string, cutoff: string): { first: number; o
     .get(cutoff, hash, hash) as { first: number; open: number; done: number };
 }
 
-/** No job of the current profile ended within `STALL_HOURS`, and its oldest was created before that. */
+/**
+ * No re-extraction job of the current profile ended within `STALL_HOURS`, and the oldest of them was created before
+ * that. Only jobs of versions an older profile extracted count: a fresh mail ending on the live lane is no progress of
+ * the re-extraction.
+ */
 function reextractionStalled(db: Db, hash: string, now: Date): boolean {
   const since = iso(new Date(now.getTime() - STALL_HOURS * 3_600_000));
   const row = db
     .prepare(
-      `SELECT min(created_at) AS first, max(CASE WHEN state IN ${RESULT_STATES} THEN updated_at END) AS last FROM extraction_job WHERE profile_hash = ?`,
+      `SELECT min(created_at) AS first, max(CASE WHEN state IN ${RESULT_STATES} THEN updated_at END) AS last FROM extraction_job j
+       WHERE profile_hash = ? AND EXISTS (SELECT 1 FROM extraction_job o WHERE o.source_id = j.source_id AND o.source_version = j.source_version AND o.profile_hash <> ?)`,
     )
-    .get(hash) as { first: string | null; last: string | null };
+    .get(hash, hash) as { first: string | null; last: string | null };
   return row.first !== null && row.first <= since && (row.last === null || row.last < since);
 }
 

@@ -482,6 +482,12 @@ describe("acceptance §2", () => {
     expect(at("2026-03-20T13:00:00Z")).toMatchObject({ overdue: 0, reextraction: { open: 1, done: 0 } });
     expect(at("2026-03-22T11:59:00Z").overdue).toBe(0);
     expect(at("2026-03-22T12:00:01Z")).toMatchObject({ overdue: 1, reextraction: { open: 1, done: 0 } });
+    // A fresh mail that ends meanwhile on the live lane is no progress of the re-extraction.
+    seedMeeting(w.db, "jamie:m9");
+    w.db
+      .prepare("INSERT INTO extraction_job (seq, id, source_id, source_version, profile_hash, state, outcome, created_at, updated_at) VALUES (90, 'acme-j0090', 'jamie:m9', 1, ?, 'empty', ?, ?, ?)")
+      .run(hash, JSON.stringify({ state: "empty" }), "2026-03-22T11:00:00Z", "2026-03-22T11:30:00Z");
+    expect(at("2026-03-22T12:00:01Z")).toMatchObject({ overdue: 1, reextraction: { open: 1, done: 0 } });
   });
 
   it("an output that follows an injection in the source never adopts anything itself: it goes through ProposalPort as a proposal", async () => {

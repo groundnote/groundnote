@@ -42,7 +42,8 @@ import { KnowledgeService } from "../knowledge/service.js";
 import { liveFor } from "../knowledge/live.js";
 import type { Logger } from "../log.js";
 import { QualityGate } from "../quality/gate.js";
-import { BatchRunner } from "../extraction/batch.js";
+import { StartupError } from "../config/errors.js";
+import { BatchRunner, hasOpenBatches } from "../extraction/batch.js";
 import { ModelRunner } from "../extraction/runner.js";
 import { batchClient as batchClientOf, internalModel } from "./models.js";
 import { duplicateCandidates } from "../search/duplicates.js";
@@ -340,6 +341,21 @@ export function proposalLinks(config: Config, log: Logger): FileProposalLink {
   };
 }
 
+/**
+ * A batch still open at the provider needs the batch runner, whatever the switches say: without it the batch would stay
+ * with the provider up to 29 days and its jobs `batched` (D415). So a start without the batch key while a scope file
+ * holds such a row fails with the reason, instead of running on without the runner.
+ */
+function refuseOpenBatches(config: Config, scopes: MemoryDeps["scopes"]): void {
+  const held = config.scopes.map((s) => s.name).filter((scope) => scopes.exists(scope) && hasOpenBatches(scopes.open(scope)));
+  if (held.length === 0) return;
+  const e = config.memory.extraction;
+  throw new StartupError(
+    "extraction-batch-key-missing",
+    `scope(s) ${held.join(", ")} hold open Message Batches: memory.extraction needs provider anthropic, a model and the key ${e.api_key_env ?? "api_key_env"} names to collect or cancel them`,
+  );
+}
+
 export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const { config, scopes, now, log } = deps;
   const open = (scope: string): Db => scopes.open(scope);
@@ -408,6 +424,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const internal = model === null ? null : new ModelRunner({ jobs: extraction, model, scopes: config.scopes.map((s) => s.name), name: "internal", log });
   // D415: the batch runner runs in the service for backfill and re-extraction, also beside the subscription runner.
   const batchClient = batchClientOf({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
+  if (batchClient === null) refuseOpenBatches(config, scopes);
   const batch = batchClient === null ? null : new BatchRunner({ service: extraction, client: batchClient, scopes, settings: extractionSettings, log, now });
   const tick = async (): Promise<void> => {
     for (const scope of config.scopes.map((s) => s.name)) await kick(scope);

@@ -31,15 +31,15 @@ export function internalModel(deps: ModelDeps): ExtractionModel | null {
 }
 
 /**
- * The Message Batches client of the batch runner (D415), only while some scope has `extraction_batch` on; null
- * otherwise, so no batch is ever sent for a scope that did not switch it on. It runs in the service whichever runner
+ * The Message Batches client of the batch runner (D415), whenever provider, model, key and price are there: also with
+ * every scope switched off and with extraction disabled, since a batch still open at the provider must be collected or
+ * canceled and deleted; only a new submission needs the switch of its scope. It runs in the service whichever runner
  * takes the live jobs, with the key `api_key_env` names, read through the same `secret` as the internal model's, and
  * the price the server books every runner at (`priceOf`, the configured price or the model's list price).
  */
 export function batchClient(deps: ModelDeps): ExtractionBatchClient | null {
   const e = deps.config.memory.extraction;
-  if (!Object.values(deps.config.memory.scopes).some((s) => s.extraction_batch)) return null;
-  if (!e.enabled || e.provider !== "anthropic" || e.model === undefined || e.api_key_env === undefined) return null;
+  if (e.provider !== "anthropic" || e.model === undefined || e.api_key_env === undefined) return null;
   const price = priceOf(e);
   const apiKey = deps.secret(e.api_key_env);
   if (price === undefined || apiKey === undefined || apiKey === "") return null;

@@ -51,6 +51,8 @@ export interface BatchRequest {
 export interface BatchStatus {
   id: string;
   processing_status: "in_progress" | "canceling" | "ended";
+  /** When the provider made the batch; the batch runner finds a batch whose submit answer was lost by it. */
+  created_at: string;
   expires_at: string;
   ended_at: string | null;
 }
@@ -91,6 +93,11 @@ export interface ExtractionBatchClient {
    * the DELETE failed; `remove` repeats it.
    */
   collect(id: string, signal?: AbortSignal): Promise<CollectedBatch>;
+  /**
+   * Reads the results of an ended batch and deletes nothing: only to tell by its `custom_id`s whether a batch is the one a
+   * lost submit answer left behind, which `collect` then reads and deletes.
+   */
+  results(id: string, signal?: AbortSignal): Promise<Omit<CollectedBatch, "deleted">>;
   /** DELETE of a batch; one the provider no longer knows counts as deleted. */
   remove(id: string, signal?: AbortSignal): Promise<void>;
 }
@@ -107,6 +114,7 @@ const Created = z.object({ id: z.string().regex(BATCH_ID), expires_at: z.string(
 const Batch = z.object({
   id: z.string().regex(BATCH_ID),
   processing_status: z.enum(["in_progress", "canceling", "ended"]),
+  created_at: z.string(),
   expires_at: z.string(),
   ended_at: z.string().nullable(),
 });
@@ -344,6 +352,8 @@ export function anthropicBatchClient(deps: AnthropicBatchDeps): ExtractionBatchC
         return { ...collected, deleted: false };
       }
     },
+
+    results: read,
 
     remove,
   };

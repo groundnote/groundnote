@@ -26,6 +26,7 @@ export type StartupRefusal =
   | "connector-token-shared"
   | "connector-secret-too-short"
   | "extraction-secret-missing"
+  | "extraction-batch-key-missing"
   | "feeder-secret-reused";
 
 /**
