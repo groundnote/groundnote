@@ -114,11 +114,16 @@ recovery key; the pinned recipient sets; the release audit (who saw what for whi
 | A14 | DMS keeps copies (OCR text, archive version, thumbnails, trash, its own backups) | The DMS adapter scrubs all known copies and reports each; scrub only after the sealed copy is fully verified | the DMS's own backups until their retention ends |
 | A15 | Root registers its own key holder, or swaps a recipient, to receive future seals and re-seals | Recipient sets are signed by a pinned signer and pinned on every holder and in the CLI; whoever encrypts off the host uses only the pinned set; holders check every blob's stanzas against it; re-seal runs only on a newly signed epoch (4.6, 5.8) | blobs sealed **on** the host while root is present (root sees those values at intake anyway) |
 | A16 | Host forges what a person approves (operation text, Touch ID prompt) | The signer renders the operation from the bytes it signs; the interactive holder shows the signed operation in its own window before the Touch ID prompt (with `age-plugin-se` the prompt text itself is the plugin's, S2b); only the requester is host-asserted and labelled so (5.6) | a person signing an operation without reading it |
+| A18 | A forged document makes autonomous sealing hide a genuine one (a letter with a deadline carrying a valid-looking MRZ line or ID number is sealed and leaves the DMS) | Sealing **moves, never deletes**: the full original lives in the blob, the stub keeps the original's DMS id, correspondent, document type, date and page count and stays findable; autonomous document sealing needs, besides D and V, a **metadata plausibility check** (the DMS type is one the kind allows, the page count is within the kind's range, the correspondent is not of a class the operator marks as never sealed, such as courts and authorities), otherwise the candidate is held for a person; every autonomously sealed document appears in the weekly digest with correspondent, date and page count; `restore` writes the original back into the DMS (11.3, 13) | a forged document that passes the plausibility check stays sealed until a person reads the digest; its stub still shows correspondent and date |
+| A19 | The extraction provider (subscription or API) sees what a document says | Documents are not held back (operator decision 2026-11-10); values with a checksum and MRZ lines are replaced at intake before any model sees them (11.1) | everything else in the document (name, address, other content) reaches the extraction provider like any other source |
 | A17 | Root uses intake as an equality oracle: it feeds guesses of a value as a repeated source and watches whether a new version appears (a date of birth is about 36,500 guesses) | Nothing compares a new value with a stored one: a hit in a masked-identical repeat only creates one candidate per source for a person, keeps no value, and looks the same to the host for an equal and a changed value; a new source version always seals new `pending` versions (11.1; the comparing alternative is O18) | — |
 
 **Residual risks to accept explicitly**: A9 and A10 within open operations (the price of automatic
 releases), A12 for the sink `caller`, A14 for DMS backups, A15 for values sealed on a host root controls,
-and plaintext from before the retroactive pass until scrub plus backup retention. The security review
+plaintext from before the retroactive pass until scrub plus backup retention, **A18** for a forged
+document that passes the plausibility check, and **A19**: sensitive documents go to extraction like every
+other source, only their checksummed values and MRZ lines masked (an operator decision: no approval brake
+before extraction). The security review
 should test A9–A11 and A15–A17 against sections 4.6, 5.4 and 5.6.
 
 ## 4. Cryptography
@@ -780,6 +785,12 @@ In a scope with detection `autonomous` or `partial`, in this order:
 5. Write a `sealed_candidate` row (no value; for intake candidates the placeholder is the location, so no
    character offsets are stored).
 
+Masking never loses a value: the detector's hit is sealed in the same step that masks it (step 4), so the
+value exists in the sealed store before the masked text is written; if sealing fails (no pinned epoch,
+holder set invalid), intake keeps the request out of storage and retries, it never writes the masked text
+without the sealed value. This runs at every detection level except `off`, without a person and at no
+cost, and it is the only step before extraction: nothing else holds a source or a document back.
+
 So the scope file, its WAL, every backup copy, every export, every index, the extractor and JEV receive
 neither the value of anything that arrives after the feature is on nor a hash over it. What remains on the
 host is the incoming request in memory while intake runs (A9). **One exception:** the corrected source
@@ -796,7 +807,10 @@ search queries (12) still run.
 | V cross-check | an independent judge: another method than D (a model or a rule set), with no access to D's reasoning | the stored text, which already carries the placeholder, and the entity candidates of `entity_resolve`; never the value, so a model may run at an external provider | `verdict`: kind plausible yes/no, subject entity or `unresolved` |
 | Policy | code, no model (as `docs/approval-modes.md` M1) | D, V, the scope level | `outcome`, `state`, entry status |
 
-Document images never go to a model: documents are detected by DMS metadata and MRZ text only.
+Detection of documents uses DMS metadata, page count and MRZ text only; V never sees an image. The
+document itself is **not held back** from extraction: its text (and its image, where the operator's
+extraction or DMS classifier takes images) goes the way of every other source, with checksummed values
+and MRZ lines already replaced (A19).
 
 ### 11.3 Levels per scope (`sealed.scopes.<s>.detection`)
 
@@ -805,7 +819,7 @@ alias, form `value`.
 
 | Level | At intake | Agreement rule holds | Otherwise | Originals outside Groundnote (DMS, mailbox) |
 |---|---|---|---|---|
-| `autonomous` | replaced and sealed | entry `active` (`policy`), candidate `final` | entry `pending`, candidate `held` for a person | scrubbed by the adapter after full verification, documents excepted |
+| `autonomous` | replaced and sealed | entry `active` (`policy`), candidate `final` | entry `pending`, candidate `held` for a person | scrubbed by the adapter after full verification (for `strict` blobs in the interactive holder's next batch, no decision), documents included: the DMS keeps a findable stub (13) |
 | `partial` (recommended default) | replaced and sealed | entry `active` (`policy`), candidate `held` until a person approves | entry `pending`, candidate `held` | scrubbed only after a person approves |
 | `off` | stored as today | — | — | — |
 
@@ -814,8 +828,13 @@ page; a signer signs a `restore` operation for exactly that ref (5.4); the host 
 for an entry whose candidate is dismissed (5.5), writes a new source version with the original text under
 the intake allowance for that sid (11.1), and the sealed entry is deleted. Approving makes it `final`. Always
 a person, in every level (like mandatory exceptions, `docs/approval-modes.md` §5.4, not configurable): V
-disagrees, subject unresolved or ambiguous, form `document`, the first retroactive pass of a scope, any
-candidate in a rule a person confirmed. This reads the requirement "partial: scrub the original only after
+disagrees, subject unresolved or ambiguous, a document that fails the **metadata plausibility check**
+(A18: DMS type not allowed for the kind, page count outside the kind's range, correspondent of a class
+marked never-sealed), the first retroactive pass of a scope, any candidate in a rule a person confirmed.
+**Documents** follow the level like values (operator decision 2026-11-10, no approval brake): with
+`autonomous` a plausible document is sealed and its original scrubbed without a person; it is moved,
+never deleted (the blob holds the complete original, the stub keeps it findable), listed in the weekly
+digest, and a person can `restore` it, which writes the original back into the DMS. This reads the requirement "partial: scrub the original only after
 approval" as: Groundnote's own copy is never stored plain, and the approval decides finality and the
 originals outside (O14).
 
@@ -854,7 +873,7 @@ passages, `search_log`, older backups and exports.
 | DMS attachment feeder | a document carrying the stub marker yields no text and nothing in memory, miss `sealed-stub` (13) | `src/attachments/paperless.ts` |
 | Secret scan | unchanged; additionally each sealed detector runs at proposal intake: a hit is `422 sealed-value-detected`, nothing stored, a content-free finding row (pattern of `secret_finding`) | `src/decision/policy/intake.ts`, `secrets.ts` |
 | **Search query** | the sealed detectors and `findSecrets` run on the query text, its terms and variants **before** stages b and c and before `search_log`: a hit replaces the span by `⟦<kind>⟧` in everything that follows (JEV request body, `search_log.terms`, `variants`, the input hash over the masked form) and the answer carries `query_masked: true`; a value cannot be searched for (there is no hash to match) | `src/search/rerank/stage-c.ts:223-235`, `src/search/rerank/jev-client.ts:148`, `:340`, `src/search/search.ts:793`, `src/search/terms.ts` |
-| Extraction | packs carry placeholders only; a job for a source with an unresolved candidate waits for V | `src/extraction/jobs.ts`, `pack.ts` |
+| Extraction | packs carry placeholders only; no job waits for V or a person (values are already sealed at intake); documents are not held back (A19) | `src/extraction/jobs.ts`, `pack.ts` |
 | Search stages a, b | sealed tables are never indexed; stored text carries placeholders; masked retroactive spans are replaced before indexing | `src/search/lexical/`, `semantic/` |
 | JEV (stage c, quote support) | placeholders only; retroactive candidates withheld like secrets (D406) | `src/search/search.ts:438-456`, `src/extraction/support.ts` |
 | Prompts (MCP prompts, instructions) | never contain values; tool descriptions carry the sink and handling rule | `src/mcp/prompts.ts`, `instructions.ts` |
@@ -875,6 +894,13 @@ const DmsStub = z.object({
   document_date: IsoDate.nullable(),
   valid_until: IsoDate.nullable(),       // drives renewal reminders in the DMS
   sealed_at: IsoInstant,
+  original: z.object({                   // keeps a wrongly sealed document findable (A18)
+    doc_id: z.string(),
+    correspondent: z.string().nullable(),// omitted for kinds whose correspondent reveals special-category data
+    document_type: z.string().nullable(),
+    created: IsoDate.nullable(),
+    page_count: z.number().int().positive(),
+  }).strict(),
 }).strict();
 
 interface DmsAdapter {
@@ -883,13 +909,15 @@ interface DmsAdapter {
   fetchOriginal(docId: string): Promise<{ bytes: Uint8Array; mediaType: string; ocrText: string | null }>;
   writeStub(docId: string, stub: DmsStub): Promise<{ stubDocId: string }>;
   scrubOriginal(docId: string): Promise<{ removed: Array<"original" | "archive" | "thumbnail" | "ocr-text" | "notes" | "trash">; complete: boolean }>;
+  restoreOriginal(stubDocId: string, original: { bytes: Uint8Array; mediaType: string }): Promise<{ docId: string }>; // restore after a false positive (11.3)
   onSealedDeleted(event: { type: "sealed-deleted"; ref: SealedRef; at: IsoInstant; reason_code: string }): Promise<{ acknowledged: boolean }>; // G7
   hints(since: IsoInstant): AsyncIterable<{ docId: string; hint: SealedKind | "unknown" }>;                                                // G9
 }
 ```
 
 Order per document: fetch → detect (DMS type, MRZ) → seal (OCR text replaced at intake, 11.1) → full
-verification (10) → write stub → scrub after a person approves (documents are never autonomous, 11.3) →
+verification (10) → write stub → scrub (with `autonomous` after the plausibility check without a person,
+with `partial` after a person approves, 11.3) →
 mark `scrubbed` only when `complete` is true. The stub holds no number and no image. What the adapter
 cannot reach (the DMS's own backups, a consumption mailbox, a scanner's outbox) is listed by the adapter's
 documentation and named on the approval page. OCR text that Groundnote already took over from the DMS
@@ -1030,9 +1058,9 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | 7 | **recovery**: recovery signer, `groundnote sealed recover`, `canary` kind and one canary entry per scope and chain, drill with `sealed.recovery_attested_at` and doctor `sealed-recovery`, re-seal after loss of the interactive holder | with the interactive holder removed: the recovery signer signs the next epoch and every holder accepts it; a `strict` canary is read on an offline machine with `age -d` and the paper identity and re-sealed to the new interactive recipient; a release of it then works with the new Touch ID key; doctor fails `sealed-recovery` after 365 days |
 | 8 | maintenance: lock, versions, shred, delete via redaction targets, revocation list, restore replay, recovery export with `sealed_export_log`, deletion events with outbox and event feed (13), doctor | delete → restore of an older copy → entry deleted again and holders refuse; a deletion produces exactly one content-free event, redelivered until acknowledged; deletion page names backup expiry and open recovery exports |
 | 9 | detectors (checksums verified against official specifications), intake masking of the whole request, canonical mask for hashes and repeats, query masking, `search_log` masking, intake refusal `sealed-value-detected`, JEV withholding | byte test (scope file with WAL and free pages, copy backup, export, extraction pack, JEV request body of a fake client) for a mail through a feeder **and through the lane path**, with the value also in the **title**; `source_lane.request_json` holds no value; **no hash over the value**: a test value drawn from a small space (10^4 candidates around a fixed prefix) is ingested, the raw-text hash and every window hash is computed for each candidate, and none equals any stored hash column (`fulltext_sha256`, `content_sha`, dedup keys); an identical repeat writes nothing; a masked-identical repeat with a hit creates one `recheck` candidate per source (a second read adds none) and keeps no value; the host's observable state is the same for an equal and a changed value (oracle test); a new source version yields new `pending` versions and operations keep releasing the last confirmed one; a search query holding the value leaves it neither in the JEV request body nor in `search_log` |
-| 10 | agent chain V, levels, `held`/`final`, dismiss and `restore` with the intake allowance | V never receives the value (test on its payload); the agreement rule alone makes an entry `active`; `restore` is refused unless the candidate is dismissed and the operation names exactly that ref; the restored version is not sealed again, another value in the same text is |
+| 10 | agent chain V, levels, `held`/`final`, dismiss and `restore` with the intake allowance, metadata plausibility check for documents | V never receives the value (test on its payload); the agreement rule alone makes an entry `active`; with `autonomous` a plausible document is sealed and scrubbed without a person, a document of a never-sealed correspondent class, a disallowed DMS type or an out-of-range page count is held; no extraction job waits for V; `restore` is refused unless the candidate is dismissed and the operation names exactly that ref; the restored version is not sealed again, another value in the same text is |
 | 11 | retroactive pass, masks on every read path including `history.jsonl`, version-level scrub including copies and hashes over raw text (after O1), doctor `sealed-scrub-pending` | dry run writes nothing; in a scope with detection `off` it counts and the real run is refused; after the pass no read path and no export shows the value; a candidate masked longer than the limit fails doctor; after scrub the byte test and the no-hash test of PR 9 pass for the old data too; `REDACTION_COLUMNS` classifies every hash and copy column |
-| 12 | DMS: contract, Paperless-ngx reference adapter (`onSealedDeleted`, `hints`), stub marker in the attachment feeder, hints (G9) with their dry run and the approval action `seal`, executor variant with the required read-only check if O17 keeps it | stub written, original scrubbed with `complete: true`, nothing scrubbed before full verification; a mail naming a stub document stores no text, title or stub field (byte test); the adapter's `onSealedDeleted` updates the stub; a hint without a detector hit makes a candidate for a person, never a seal, and the person's signed `seal` seals it; the hint dry run writes nothing; an executor report before full verification or approval is refused, one whose read-only check fails stays `pending`, one with `complete: false` leaves the candidate open |
+| 12 | DMS: contract, Paperless-ngx reference adapter (`onSealedDeleted`, `hints`, `restoreOriginal`), stub with `original` metadata, stub marker in the attachment feeder, hints (G9) with their dry run and the approval action `seal`, executor variant with the required read-only check if O17 keeps it | stub written with the original's DMS id, correspondent, type, date and page count and findable in the DMS by them, original scrubbed with `complete: true`, nothing scrubbed before full verification; `restore` puts the original document back into the DMS byte-identical; a mail naming a stub document stores no text, title or stub field (byte test); the adapter's `onSealedDeleted` updates the stub; a hint without a detector hit makes a candidate for a person, never a seal, and the person's signed `seal` seals it; the hint dry run writes nothing; an executor report before full verification or approval is refused, one whose read-only check fails stays `pending`, one with `complete: false` leaves the candidate open |
 | 13 | profile fields in Groundnote: `entity_field`, `graph.profile_fields` (refuses sealed kinds), section `sealed` in `entity_knowledge` | profile fields round trip with versions and redaction; a profile key named like a sealed kind fails config validation; `entity_knowledge` lists `SealedMeta` and never a value |
 | 14 | stats, cap suggestions, reconcile, operator guide `docs/sealed.md` with the loss path of section 15 | weekly counts per tier, holder and sink; a forged host row without a journal line raises the event; the guide and its loss path walked through once on a clean install |
 
@@ -1040,7 +1068,7 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 
 | # | Question | Recommendation |
 |---|---|---|
-| O1 | Scrubbing data from before the feature needs a version-level tombstone (redaction removes whole targets), and later autonomous passes a **machine** path to it; redaction decisions 2 and 3 allow one transition and persons only (`docs/redaction.md` §0) | version-level tombstone, by a person in batches; a machine path only for the agreement rule and never for documents; if not accepted, every retroactive scrub waits for a person |
+| O1 | Scrubbing data from before the feature needs a version-level tombstone (redaction removes whole targets), and later autonomous passes a **machine** path to it; redaction decisions 2 and 3 allow one transition and persons only (`docs/redaction.md` §0) | version-level tombstone, by a person in batches; a machine path only for the agreement rule (documents additionally need the plausibility check, A18); if not accepted, every retroactive scrub waits for a person |
 | O2 | Tables in the scope file or a separate sealed file per scope | scope file (6.1) |
 | O3 | Key-holder channel: HTTPS long poll on a private listener with signed messages, or ssh with a forced command as in the unlock agent | HTTPS: no shell account on the host, one auth model for both holder kinds |
 | O4 | Threat model: "root on the host" was out of scope; sealed entries promise protection against a **passive** root for stored data, and limits by signed operations, holder checks and events against an **active** one | accept and state it in `threat-model.md` |
@@ -1080,7 +1108,7 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | — | Key flow, loss, rotation, recovery | 4.6, 5.6, 5.8 |
 | — | PR order with acceptance, open decisions | 17, 18 |
 
-## 20. Changes after the security review (2026-11-09)
+## 20. Changes after the security review (2026-11-09) and operator decisions (2026-11-10)
 
 | Finding | Change | Sections |
 |---|---|---|
@@ -1112,3 +1140,6 @@ No sealed entry can be created before signed recipient chains exist, so PR 2 com
 | R18 equality oracle | default option B: no comparison; a hit in a masked-identical repeat makes one `recheck` candidate per source for a person, no value kept; a new source version always makes `pending` versions; option A as O18 with its residual risk | 3 (A17), 6.2, 11.1, 17 PR 9, O18 |
 | R14 (second part) | section 4.3 on the strict chain; `RecipientSet` as a discriminated union over `tier` with `z.partialRecord` | 4.3, 4.6 |
 | R19, R20 | PR references of the DMS row, no duplicate `onSealedDeleted`; the hint dry run runs D and V and counts both at every detection level | 13, 17 PR 12, 20 |
+| Operator decision 2026-11-10: Touch ID | Secretive stays the signer; the interactive holder's key comes from the existing `age-plugin-se` (`tag` recipients, Touch ID access control), an own companion only if spike S2b fails | 4.2, 4.3, 5.6, 15, 17 PR 1 and 6, O9, O16 |
+| Operator decision 2026-11-10: third parties | lawful basis per scope (household exemption for private scopes; contract, legal obligation or legitimate interest for company scopes), no consent step; national copy rules stay an operator note | 16, 19 |
+| Operator decision 2026-11-10: no approval brake | documents follow the detection level like values and go to extraction unheld (A19); checksummed values and MRZ lines stay masked and sealed at intake, never lost; a forged document is bounded by the plausibility check, move-not-delete with a findable stub, the weekly digest and `restore` into the DMS (A18); this replaces "documents always a person" from the review round (S12 in the DMS plan) | 3, 11.1–11.3, 12, 13, 17 PR 10 and 12, O1 |
