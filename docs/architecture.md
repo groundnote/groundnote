@@ -1769,7 +1769,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 2 |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version` | `entry_id`, `n`, `valid_until`, `document_date` (`Day`), `media_type`, `size_bucket`, `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
-| `sealed_version_subject` | `entry_id`, `n`, `seq`, `subject_type`, `subject_ref` (encoding below), `subject_label`, `by`, `at` | `src/sealed/store.ts`: `seq` 1 in the version's transaction (the subject sealed into the envelope), later rows on a resolution by a person on the approval channel (PR 10) or on a rename of the entity (service) | schema; 3, 10 |
+| `sealed_version_subject` | `entry_id`, `n`, `seq`, `subject_type`, `subject_ref` (encoding below), `subject_label`, `by`, `at` | `src/sealed/store.ts`: `seq` 1 in the version's transaction (the subject sealed into the envelope), later rows only on a person's act on the approval channel: a resolution (PR 10) or a person's `confirm` of the entity that sets its confirmed name (`src/structure/review.ts` calls the store in the review's transaction); every label is a confirmed name, below | schema; 3, 10 |
 | `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: service, on a signed holder re-seal upload | schema; 3, 2 |
 | `sealed_blob_check` | `entry_id`, `n`, `gen`, `blob_sha256`, `verify_kind` (`structural`, `full`), `ok`, `holder_id`, `statement` (`SealedAttest`), `signature` (the holder's, 16.6), `checked_at` | service, storing what a holder signed | schema; 2, 4, 6 |
 | `sealed_event` | `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 5, 6, 8, 10, 12 |
@@ -1799,16 +1799,58 @@ const Subject = z.discriminatedUnion("type", [                // PR 3; no label 
 **Subject per version** (decided 2026-11-10): the subject belongs to a version and lives in appended
 `sealed_version_subject` rows; the current subject is the row with the highest `seq`. `subject_ref` is
 `entity/<id>` for `entity`, `<system>:<key>` for `external` (the first colon separates; `system` holds none)
-and null for `unresolved`; `subject_label` is the entity's name as of the row, null for the other types.
-Row `seq` 1 is the subject sealed into the envelope, which never changes. An `unresolved` subject is
+and null for `unresolved`; `subject_label` is a confirmed name of the entity (below), null for the other
+types. Row `seq` 1 is the subject sealed into the envelope, which never changes. An `unresolved` subject is
 resolved by an appended row, and so is a renamed entity (a new label under the same id); neither makes a
-new version, so a version sealed at intake stays `n = 1`. **A rename reaches sealed entries only through a
-person** (PR 3): the rename of the entity itself stays as today (`entity_update`, [graph.md](graph.md) §9,
-effective at once), but for an entity that is the subject of a sealed version it raises the mandatory
-exception `sealed-subject` of the structure adoption ([structure-adoption.md](structure-adoption.md) §3
-gains it with PR 3, a new ruleset), and the new `sealed_version_subject` row is appended only when a person
-adopts the rename on the approval channel; a rename a person reverts appends none. Even then the version
-is not releasable outside `display` until a new `SealedConfirm` carries the new label (16.6, 16.8).
+new version, so a version sealed at intake stays `n = 1`.
+
+**Confirmed name** (PR 3, B8). An entity's confirmed name and confirmed aliases as of an instant are those
+of its newest version up to then that a person confirmed: a version with a person's `review` `confirm`
+([graph.md](graph.md) §12, [structure-adoption.md](structure-adoption.md) §8) or a version
+`change = 'confirm'`. A version the policy adopted (`structure_adoption`), a pending agent version and the
+state a `revert` restores count only once a person confirmed them: an `entity_update` is effective at once
+and adopted in modes A and B (graph.md §4, structure-adoption.md §2), so the current name proves nothing. A
+subject row's label is **confirmed** when it equals the entity's confirmed name at the row's `at`.
+
+- **Row `seq` 1 and a resolution** take the entity's confirmed name, never its current one. An entity
+  without one (created by an agent or a feeder and not yet confirmed, adopted or pending) gets its current
+  name, and the seal or the resolution itself raises `sealed-subject`.
+- **`sealed-subject`** is a mandatory exception of the structure adoption, never adopted
+  ([structure-adoption.md](structure-adoption.md) §3 gains it with PR 3, a new ruleset). An `entity_update`
+  that changes the name of an entity that is the subject of a sealed version raises it and stays pending;
+  a `same_as` link with such an end lists it beside `duplicate`, and the page names which end survives
+  (`to_ref`). A seal or a resolution raises it from the store: `/approval/structure` lists the entity under
+  it, computed on read from the subject rows, `entity_version` and `review` (no `structure_classification`
+  row, which classifies writes, structure-adoption.md §4). Every listing shows the label, who gave the name
+  (`changed_by` of the entity version that brought it) and when (`changed_at`), the sealed entries
+  concerned by kind and ref (never a value), and the forms `confirm` and `revert` on the current version.
+- **Later rows** come only from a person's act on the approval channel: a resolution (PR 10), or a
+  `confirm` of the entity that sets its confirmed name. The store then appends a row with that name to
+  every version whose current subject is the entity, unless its current label is confirmed and equal; a
+  rename a person reverts appends none.
+- **Matching at sealing.** V and the store's subject resolution (16.11) match only confirmed names and
+  confirmed aliases, and follow a merge only through a `same_as` link a person confirmed; otherwise the
+  value stays `unresolved`.
+
+A release outside `display` needs the current row's label confirmed and equal to the label of a new
+`SealedConfirm` (16.6, 16.8). Every path that changes an entity's id, name or assignment:
+
+| Path (who; when effective) | Changes | Sealed entries |
+|---|---|---|
+| `entity_update` name (`propose`; at once, adopted in modes A/B, else pending) | current name | before a seal: none, the seal copies the confirmed name; for a sealed subject (between seal and first confirmation, after it, between two versions): `sealed-subject`, pending, a row only on a person's `confirm`, which outdates every confirmation with the old label (16.8) |
+| `entity_update` aliases (`propose`; as above) | aliases | no row; used at sealing only once confirmed |
+| `entity_move` (`propose`; at once or a move request) | parent | none: the label is the name, not the path |
+| type | — | no path changes it (`entity_update` has no type, graph.md §9.2; trigger `state-changed`); a new one is a contract change |
+| `entity_create` by an agent or a feeder (`propose`; adopted or pending, `unconfirmed`) | new entity, no confirmed name | as subject of a seal or a resolution: current name and `sealed-subject`; nothing released outside `display` until a person confirmed the name |
+| `same_as` merge (`propose`; always `review`, `duplicate`) | which entity `entity_resolve` answers for the merged name | no row follows a merge: a version keeps its subject's id and that entity's confirmed name; matching follows only a link a person confirmed |
+| split | — | no path splits an entity; since no row follows a merge, none would have to change |
+| resolution of `unresolved` (person, approval, PR 10) | subject | the confirmed name; without one the current name and `sealed-subject` |
+| `confirm` (person, approval, `decide`) | confirmed name | the only path that appends a rename row, as above |
+| `revert`, archive (person, approval) | current name, status | no row; a restored name counts only if a person confirmed it before |
+| tombstone of the entity (`redact`) | name and aliases marked | `subject_label` marked (`MARK`); no seal, resolution or row for it any more; no confirmation's label equals the marked one, so nothing is released outside `display` (Q16) |
+| restore from a backup | everything after the restore point | graph and sealed tables come from one scope file and stay consistent; holders keep their hash pins and the greatest confirmation `at`, so a restored older label is refused (`label-mismatch`, 16.8), fail-closed |
+| `sources import`, feeders | sources; entities only through the graph functions as agent writes (structure-adoption.md §2) | as `entity_create` and `entity_update` |
+| host under active root | any row, any label | residual (16.6) |
 
 No sealed table is in an FTS, lexical, vector or passage index or in `DERIVED_PURGES`. **Classification**
 (with each table's PR): every column of every table is classified. `REDACTION_COLUMNS` holds only tables a
@@ -1875,7 +1917,7 @@ const RecipientSet = z.discriminatedUnion("tier", [                     // -set;
 // chainShape: holders unique; strict: no always-on; standard: exactly one always-on (Q9), at least one interactive and one recovery
 const SealedConfirm = z.object({ ...Signed, sid: Sid, n: N, blob_sha256: Sha256, subject: Subject,     // -confirm, by a signer
   subject_label: z.string().min(1).max(200).optional(), at: Instant }).strict()
-  .superRefine(labelOnlyForEntity); // subject and label: what the person confirmed; the operation's signed label must equal it (16.8)
+  .superRefine(labelOnlyForEntity); // subject and label: what the person confirmed; the label is host data (16.6); the operation's signed label must equal the newest one's (16.8)
 const SealedAttest = z.object({ ...Signed, sid: Sid, n: N, blob_sha256: Sha256, holder: HolderId,         // -attest, by a holder
   verify_kind: z.enum(["structural", "full"]), ok: z.boolean(), at: Instant }).strict();
   // proof of verification only: the DMS scrub waits for a full one (16.6); never a reason to release
@@ -1920,14 +1962,20 @@ newer `pending` version does not displace it, and an operation keeps releasing t
   signer signature, never an MCP identity of kind `person` (Q6 decided).
 - **`active`, `confirmed.by: signer`:** a version with a valid `SealedConfirm` of a signer over instance,
   scope, sid, `n`, blob hash, subject and label; the only state a holder releases into a sink other than
-  `display`, and only while the current subject row's label equals the confirmation's (a rename a person
-  adopted needs a new confirmation from `display`; until then `409 sealed-unconfirmed`, fail-closed). Its
-  bytes are built only by the signing side, never from host data: by the CLI from the blob it encrypted
+  `display`. The host lets a release there pass only while the current subject row's label is confirmed
+  (16.4) and equals the label of that version's confirmation with the greatest `at` (a rename a person
+  confirmed needs a new confirmation from `display`; until then `409 sealed-unconfirmed`, fail-closed). This
+  comparison is the host's, and the signer tool's when it signs an operation (16.8); the holder has no
+  subject rows and compares only the operation's signed label with the confirmation (16.8). The bytes are
+  built only by the signing side: `n`, blob hash and subject id by the CLI from the blob it encrypted
   itself, otherwise by the signer tool from the blob the interactive holder decrypted and shows in
-  `display`, with that blob's hash. **Subject of the confirmation** (R19): for an `unresolved` envelope the
+  `display`, with that blob's hash. **The label is the one part that is host data:** the envelope holds
+  none (16.5), so the signer tool takes the current subject row's label from the host and shows it as
+  stated by the host, beside row `seq` 1's label, marked when they differ or when the label is not
+  confirmed, with who gave it and when (16.4). **Subject of the confirmation** (R19): for an `unresolved` envelope the
   person chooses the subject in the signer tool, which shows it from the bytes it signs; for a resolved
   envelope the confirmation's subject must equal the envelope's, and holder and signer tool refuse another.
-  The signer tool keeps its own list of the (scope, sid, `n`, blob hash) it confirmed and refuses a
+  The signer tool keeps its own list of the (scope, sid, `n`, blob hash, label, `at`) it confirmed and refuses a
   confirmation of a known (scope, sid, `n`) with another hash, except through a holder-signed mapping (Q13).
   A person's create or `manual-seal` includes producing it (`confirmed.by: "signer"`, PR 6); until it
   exists the version is `pending`.
@@ -1955,7 +2003,12 @@ newer `pending` version does not displace it, and an operation keeps releasing t
 - **Residual** (A9-like). Under active root the intake itself is host-controlled: what arrives, what is
   sealed and what a policy confirmation marks are the host's word. Every release outside `display` is
   protected all the same, because before it a person confirmed the content the interactive holder showed;
-  `display` shows a value only to that person on the holder.
+  `display` shows a value only to that person on the holder. The name beside it is the host's word as well:
+  under active root the label in a `SealedConfirm` and the label sealed into row `seq` 1 come from the host,
+  so it can put another name beside a value. The holder binds the operation's label to the confirmation's,
+  not to the person the value belongs to, and a person who confirms a value in `display` under a name the
+  host chose is not caught. Without active root the confirmed-name rule (16.4) closes the paths through
+  `entity_update`, aliases, merges and entities an agent created.
 - **`locked`** (PR 8): a signed `SealedRevoke` `lock`; the host answers `423`, holders enforce it (16.8).
 - **Verification** (PR 4, 6): the always-on holder fully verifies every new `standard` blob within minutes,
   the interactive holder the `strict` blobs at one Touch ID each, in batches; doctor `sealed-unverified`
@@ -1980,10 +2033,10 @@ const SealedOperation = z.object({                                      // names
   ...Signed, op: OpId,
   purpose: z.object({ code: PurposeCode, note: z.string().max(200) }),  // code allowed in scope; note scanned
   refs: z.array(z.object({ ref: SealedRef, kind: SealedKind, subject: Subject,
-          subject_label: z.string().min(1).max(200).optional(),          // current label, present iff subject.type is "entity" (Q11)
+          subject_label: z.string().min(1).max(200).optional(),          // current row's label, a confirmed name (16.4); present iff subject.type is "entity" (Q11)
           sealed_label: z.string().min(1).max(200).optional(),           // label of row seq 1, present iff it differs
-          relabeled: z.object({ by: z.string().max(80), at: Instant }).strict().optional(), // the adopted rename, with sealed_label
-        }).strict().superRefine(labelOnlyForEntity))
+          relabeled: z.object({ by: z.string().max(80), at: Instant }).strict().optional(), // the rename that brought the label (16.8)
+        }).strict().superRefine(refLabels))                              // labelOnlyForEntity, and relabeled present iff sealed_label is
           .min(1).max(50),                                              // every ref in `scope`; versions allowed
   requesters: z.array(GrantId).min(1).max(5),
   sinks: z.array(z.union([z.literal("display"), z.literal("caller"), z.literal("restore"),
@@ -2002,17 +2055,23 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   signed ref entry and `op.scope`, never with the host's request, and the subject id (type and ref): the
   envelope's where it is not `unresolved`, otherwise the subject of the signer's `SealedConfirm` of that
   version; any difference is refused (`envelope-mismatch`).
-- **`subject_label`** (Q11, B7). The signed label of a ref must equal the `subject_label` of the signer's
-  `SealedConfirm` of that version, otherwise the holder refuses (`label-mismatch`); the host refuses
-  earlier with `409 sealed-unconfirmed` when the current subject row's label differs from the
-  confirmation's. A label reaches a subject row only after a person adopted the rename (`sealed-subject`,
-  16.4) and a release only after a new confirmation from `display`, so neither a rename nor a later one
-  passes silently. Signer tool and holder window show beside the label the label sealed into row `seq` 1,
-  marked when they differ, with who renamed (`by`) and when (`relabeled`). Residual: a rename comes from
-  whoever may call `entity_update`, an agent with `propose` included, or from a host under active root; it
-  binds only through two acts of a person (adopting the rename, confirming in `display`), and a person who
-  accepts a misleading rename twice is not caught. It is no free-text label in the sense of 16.4: no
-  caller types it into a sealed entry, the store copies it from the entity, and `external` and
+- **`subject_label`** (Q11, B7, B8). The signed label of a ref must equal the `subject_label` of that
+  version's signer `SealedConfirm` with the greatest `at`, otherwise the holder refuses (`label-mismatch`).
+  The holder keeps per (scope, sid, `n`) the greatest confirmation `at` it has seen, refuses a confirmation
+  older than that or with an `at` beyond its clock plus 5 minutes, and compares signed bytes only. The host
+  refuses earlier with `409 sealed-unconfirmed` when the current subject row's label is not confirmed or
+  differs from that confirmation's (16.6), and the signer tool refuses to sign an operation whose ref label
+  differs from the label of its own newest confirmation of that version (for an unversioned ref, of that
+  sid), where its list (16.6) holds one. A label reaches a subject row only as a confirmed name (16.4) and a
+  release only after a new confirmation from `display`, so neither a rename before the seal nor one after
+  it passes silently. Signer tool and holder window show beside the label the label sealed into row `seq`
+  1, marked when they differ, with who renamed and when: `sealed_label` and `relabeled` stand only together
+  (`refLabels`); `relabeled.by` is the `changed_by` of the entity version that brought the label, `at` its
+  `changed_at`, and the person who confirmed it is the row's `by`. Residual: a rename comes from whoever may
+  call `entity_update`, an agent with `propose` included, or from a host under active root (16.6); it binds
+  only through two acts of a person (confirming the name, confirming in `display`), and a person who
+  accepts a misleading name twice is not caught. It is no free-text label in the sense of 16.4: no caller
+  types it into a sealed entry, the store copies the entity's confirmed name, and `external` and
   `unresolved` subjects have none.
 - **Scope.** Host and holder refuse an operation with a ref outside `op.scope`, a purpose code not allowed
   there, a signature not by that scope's strict-chain signers and an envelope of another scope; PR 4 tests
@@ -2037,7 +2096,8 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   state. Entry-level codes go only to a grant with `read`; without it the answer is `release-denied`.
 - **Holder:** the checks of proposal §5.6 step 3 on its own state, plus the revocations and their freshness,
   the scope binding, the signed ref entry, for every sink but `display` a signer's `SealedConfirm` (`unconfirmed`
-  otherwise, also for a policy confirmation), the hash pin (16.6) and, before every release, the integrity
+  otherwise, also for a policy confirmation) whose label, of the confirmation with the greatest `at`, equals
+  the ref's signed label (`label-mismatch`, above), the hash pin (16.6) and, before every release, the integrity
   manifest (proposal §3.1 item 2); a journal line
   before decrypting; the always-on holder
   refuses every `restore`. The interactive holder asks one Touch ID per blob, journals exit code and error
@@ -2065,7 +2125,7 @@ command, would give holders an account. The `auth_key` only authenticates the ch
 holder makes (attestations, outcomes, delivery and end reports, re-seal mappings) carries a signature with
 the `signing_key` of its entry in the signed chain (16.5), and host and holders check it with that key.
 Paths `/keyholder/v1/*` carry release requests (`GET /keyholder/v1/requests`: release id, ref with version,
-sink, the signed operation, the signer's `SealedConfirm` (none for `display`), revocations, the
+sink, the signed operation, the signer's `SealedConfirm` with the greatest `at` the host holds (none for `display`), revocations, the
 host-asserted requester, blob, epoch), outcomes, re-seal uploads, `sealed-verify` results
 and attestations, recipient sets and signatures (PR 2), and the host's report for the signed integrity
 manifest (proposal §3.1 item 2, PR 4). Message schemas, sub-paths, holder journal and answer signature:
@@ -2137,9 +2197,9 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 
 | HTTP | `error` | PR |
 |---|---|---|
-| 400 · 404 · 409 | `ref-invalid` · `sealed-unknown`, `version-unknown` · `sealed-pending`, `sealed-unconfirmed` (a policy-confirmed version outside `display`, 16.6) | 5 |
+| 400 · 404 · 409 | `ref-invalid` · `sealed-unknown`, `version-unknown` · `sealed-pending`, `sealed-unconfirmed` (outside `display`: a policy-confirmed version, or a current subject label that is not confirmed or differs from the label of the confirmation with the greatest `at`, 16.4, 16.6) | 5 |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
-| 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from the confirmation's, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `revocations-stale` (16.8), `replay`, `operation` | 4 |
+| 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `revocations-stale` (16.8), `replay`, `operation` | 4 |
 | 202 · 410 · 422 · 503 | `release-pending` · `release-expired`, `release-consumed` · `purpose-sensitive` · `holder-unavailable` | 4 |
 | 422 | `sealed-value-detected` (a proposal holds a sealed kind; nothing stored, a content-free finding row) | 9 |
 | 409 · CLI | `dms-not-ready` · `detection-off` (`sealed sweep` without `--dry-run` at detection `off`) | 12 · 11 |
@@ -2154,7 +2214,8 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
   stages b and c and `search_log`. Without a `sealed` block no detector runs; at detection `off` nothing
   is refused or sealed at intake and the detectors only count in a dry run (Q5 decided).
 - **Levels** (PR 10, O14): under the agreement rule (D hit with a valid checksum, V agrees, the subject
-  resolves, form `value`) a new entry is `active` with `confirmed.by: policy` (`autonomous`: candidate
+  resolves exactly or by alias over confirmed names and aliases only, else it stays `unresolved` (16.4),
+  form `value`) a new entry is `active` with `confirmed.by: policy` (`autonomous`: candidate
   `final`; `partial`: `held` until a person approves), otherwise `pending` and `held`; both restorable by a
   signed `dismiss` and a `restore` operation. A policy-confirmed value is masked and its copy scrubbed, but
   released outside `display` only after a person confirmed it there (16.6). V never sees a value; no
@@ -2200,9 +2261,9 @@ its strict chain and its digest matches the holder's list, freshness only from t
 most one always-on holder per chain, stated in the signed `RecipientSet`; caps bound unattended releases,
 the signer tool shows the bound of all releasing holders (16.5, 16.8) · Q10 `max_document_bytes` on
 `POST /v1/sealed` and `…/versions` · Q11 `subject_label` in the operation's ref and in the `SealedConfirm`,
-equal or refused (`label-mismatch`); a rename reaches a subject row only after a person adopted it
-(`sealed-subject`) and a release only after a new confirmation; both labels shown with who renamed when
-(16.4, 16.6, 16.8) · Q12 a policy confirmation makes a
+equal to the confirmation with the greatest `at` or refused (`label-mismatch`); a subject row takes only
+a confirmed name, a rename reaches one only after a person confirmed it (`sealed-subject`) and a release
+only after a new confirmation; both labels shown with who renamed when (16.4, 16.6, 16.8) · Q12 a policy confirmation makes a
 version `active` for sealing, masking and the DMS clean-up but is never a reason to release; every sink
 but `display` needs a signer's `SealedConfirm` (16.6) · Q13 holder-signed hash mapping, checked with the
 holder's `signing_key` · Q14 per served scope a signature of a signer of that scope's strict chain on the
@@ -2243,6 +2304,18 @@ outside `display` (16.6).
   (proposal §6.2, §6.3).
 - B7 label binding: the operation's signed `subject_label` must equal the one of the signer's
   `SealedConfirm`; a rename of the subject entity raises `sealed-subject` and reaches a subject row only
-  after a person adopted it, and a release only after a new confirmation from `display`; signer tool and
+  after a person confirmed it, and a release only after a new confirmation from `display`; signer tool and
   holder window show the sealed label beside it (proposal §5.4, §8: an agent's rename via `entity_update`
   made the signer sign another person's name beside the right id).
+- B8 confirmed names: a subject row, row `seq` 1 and a resolution included, takes only the entity's
+  confirmed name (its newest version a person confirmed by `review` `confirm` or a `confirm` version, never
+  an adopted or pending one); an entity without one, also one an agent created, gets its current name and
+  the seal itself raises `sealed-subject`, listed with who gave the name and when; V and the store's
+  resolution match only confirmed names and aliases and merges a person confirmed, else `unresolved`; no
+  row follows a merge, no path splits an entity or changes its type, an entity tombstone stops releases
+  outside `display`; the host and the signer tool compare the current label with the confirmation's, the
+  holder the operation's label with the confirmation of the greatest `at`; under active root the label is
+  host data (16.4, 16.6, 16.8; proposal §8, §11.2: an agent renamed the subject before the seal, adopted at
+  once, or added an alias that steered V to another entity, and another person's value was sealed and
+  released under a wrong name without a marking). The schema of `sealed_version_subject` stays as it is:
+  whether a label is confirmed is derived from `entity_version` and `review` at the row's `at`.
