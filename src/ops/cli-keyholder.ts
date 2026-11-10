@@ -21,7 +21,7 @@ const HOLDER_ID = /^h-[a-z0-9]{8}$/;
 
 const Holder = z
   .object({
-    id: z.string(),
+    id: HolderId,
     kind: z.enum(["always-on", "interactive"]),
     recipient_fingerprint: z.string(),
     auth_key_fingerprint: z.string(),
