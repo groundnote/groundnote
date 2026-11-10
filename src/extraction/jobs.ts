@@ -6,11 +6,13 @@ import {
   profileHash,
   rulesetProfileHash,
   RulesetVersion,
+  TOKEN_LIMIT,
   type ExtractionOutcome,
   type JobState,
   type RejectCode,
   type Usage,
 } from "../contracts/extraction.js";
+import { EXTRACTION_SOURCE_KINDS, type ExtractionSourceKind } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
 import { ExtractionListener } from "./listener.js";
@@ -33,12 +35,27 @@ export interface JobRow {
   remedy: string | null;
   over_volume: number;
   created_at: string;
+  /** `source.kind`, written once at intake; it picks the token limit and the reservation of the job. */
+  source_kind: ExtractionSourceKind;
 }
 
-const COLUMNS = "id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at";
+const COLUMNS = `id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at,
+  (SELECT kind FROM source WHERE id = extraction_job.source_id) AS source_kind`;
+
+/** The kind of a stored source; a job of a missing source or of `manual` breaks an invariant of intake. */
+export function extractionKindOf(kind: string | null, job: string): ExtractionSourceKind {
+  const known = EXTRACTION_SOURCE_KINDS.find((k) => k === kind);
+  if (known === undefined) throw new TypeError(`job ${job} has a source of no extraction kind`);
+  return known;
+}
+
+function parsedRow(row: Omit<JobRow, "source_kind"> & { source_kind: string | null }): JobRow {
+  return { ...row, source_kind: extractionKindOf(row.source_kind, row.id) };
+}
 
 export function jobById(db: Db, id: string): JobRow | undefined {
-  return db.prepare(`SELECT ${COLUMNS} FROM extraction_job WHERE id = ?`).get(id) as JobRow | undefined;
+  const row = db.prepare(`SELECT ${COLUMNS} FROM extraction_job WHERE id = ?`).get(id) as (Omit<JobRow, "source_kind"> & { source_kind: string | null }) | undefined;
+  return row === undefined ? undefined : parsedRow(row);
 }
 
 export function newLease(): { token: string; sha256: string } {
@@ -158,44 +175,85 @@ export function spentUsd(db: Db, zone: string, now: Date): number {
 }
 
 /**
- * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). A cap
- * of 0 holds every job, which is how an operator pauses a scope without losing a version.
+ * The monthly cap of a scope and what each claimed job holds of it until it ends: the most a job of its kind can
+ * be booked at (`maxCostUsd`), so jobs leased at the same time cannot pass the cap together.
  */
-export function applyBudget(db: Db, capUsd: number, zone: string, now: Date): boolean {
-  const over = spentUsd(db, zone, now) >= capUsd;
-  if (over) {
-    db.prepare(
-      `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ?
-       WHERE state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?)`,
-    ).run(iso(now), iso(now));
-  } else {
-    db.prepare("UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ? WHERE state = 'budget'").run(iso(now));
-  }
-  return over;
+export interface ClaimCap {
+  usd: number;
+  reserveUsd: Readonly<Record<ExtractionSourceKind, number>>;
+  zone: string;
+}
+
+const KIND_OF_JOB = "(SELECT kind FROM source WHERE id = extraction_job.source_id)";
+
+/**
+ * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). The cap counts as
+ * reached for a kind once the booked cost leaves no room for one reservation of it, so a meeting that no longer fits
+ * this month holds no mail. Answers whether every kind is held. A cap of 0 holds every job, which is how an operator
+ * pauses a scope without losing a version.
+ */
+export function applyBudget(db: Db, cap: ClaimCap, now: Date): boolean {
+  const spent = spentUsd(db, cap.zone, now);
+  const held = JSON.stringify(EXTRACTION_SOURCE_KINDS.filter((k) => spent >= cap.usd || spent + cap.reserveUsd[k] > cap.usd));
+  db.prepare(
+    `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ?
+     WHERE (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?)) AND ${KIND_OF_JOB} IN (SELECT value FROM json_each(?))`,
+  ).run(iso(now), iso(now), held);
+  db.prepare(`UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ? WHERE state = 'budget' AND ${KIND_OF_JOB} NOT IN (SELECT value FROM json_each(?))`).run(
+    iso(now),
+    held,
+  );
+  return (JSON.parse(held) as string[]).length === EXTRACTION_SOURCE_KINDS.length;
 }
 
 /**
- * Marks up to `limit` due jobs of the current profile as claimed; nothing else can take them now. A `batched` job is
- * never due. With `skipBatchLane`, while batch is on for the scope, the jobs of the `batch` lane wait for the batch
- * runner; with batch off the single claim takes both lanes, so switching it off strands no job (D415).
+ * The due jobs in their order up to the first that does not fit: booked cost, the reservation of every job claimed
+ * now and the reservation of each job taken stay within the cap. Stopping there keeps the order; a claimed job's
+ * reservation goes with its lease, whether it ends, waits for a retry or runs out. A `batched` job is not claimed and
+ * holds no reservation here.
+ */
+function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date): JobRow[] {
+  const claimed = db
+    .prepare(`SELECT ${KIND_OF_JOB} AS kind, count(*) AS n FROM extraction_job WHERE state = 'claimed' GROUP BY 1`)
+    .all() as { kind: string | null; n: number }[];
+  let held = spentUsd(db, cap.zone, now) + claimed.reduce((sum, c) => sum + c.n * cap.reserveUsd[extractionKindOf(c.kind, "claimed")], 0);
+  const taken: JobRow[] = [];
+  for (const row of due) {
+    const reserve = cap.reserveUsd[row.source_kind];
+    // Stop rather than skip: smaller jobs behind would overtake a large one for as long as they keep coming. Only the
+    // reservations of running jobs block it, and they go with their leases; booked cost holds a kind in `budget` instead.
+    if (held + reserve > cap.usd) break;
+    held += reserve;
+    taken.push(row);
+  }
+  return taken;
+}
+
+/**
+ * Marks up to `limit` due jobs of the current profile as claimed, as many as `cap` has room for; nothing else can take
+ * them now. A `batched` job is never due. With `skipBatchLane`, while batch is on for the scope, the jobs of the
+ * `batch` lane wait for the batch runner; with batch off the single claim takes both lanes, so switching it off
+ * strands no job (D415).
  */
 export function claimDue(
   db: Db,
   hash: string,
   runner: string,
   limit: number,
+  cap: ClaimCap,
   leaseSeconds: number,
   now: Date,
   { skipBatchLane = false }: { skipBatchLane?: boolean } = {},
 ): { row: JobRow; token: string }[] {
   return db.transaction(() => {
-    const rows = db
+    const due = db
       .prepare(
         `SELECT ${COLUMNS} FROM extraction_job WHERE profile_hash = ? AND (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?))
            AND (? = 0 OR lane = 'live')
          ORDER BY seq LIMIT ?`,
       )
-      .all(hash, iso(now), skipBatchLane ? 1 : 0, limit) as JobRow[];
+      .all(hash, iso(now), skipBatchLane ? 1 : 0, limit) as (Omit<JobRow, "source_kind"> & { source_kind: string | null })[];
+    const rows = withinCap(db, cap, due.map(parsedRow), now);
     return rows.map((row) => {
       const lease = newLease();
       const until = iso(plusSeconds(now, leaseSeconds));
@@ -368,6 +426,27 @@ export function rehashProfiles(db: Db, settings: ExtractionSettings): Rehash | n
     db.prepare("DELETE FROM extraction_rehash").run();
     return { jobs, rulesets: [...used].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))) };
   })();
+}
+
+/** Per kind of source: jobs waiting for or holding a claim (a `batched` job belongs to its batch), and failed jobs of `hash` by the token limit they ran into. */
+export function kindHealth(db: Db, hash: string | null): Record<ExtractionSourceKind, { open: number; token_limit: Record<string, number> }> {
+  const out = Object.fromEntries(EXTRACTION_SOURCE_KINDS.map((k) => [k, { open: 0, token_limit: {} }])) as Record<
+    ExtractionSourceKind,
+    { open: number; token_limit: Record<string, number> }
+  >;
+  const open = db
+    .prepare(`SELECT ${KIND_OF_JOB} AS kind, count(*) AS n FROM extraction_job WHERE state IN ('queued','claimed','retry_wait','budget') GROUP BY 1`)
+    .all() as { kind: string | null; n: number }[];
+  for (const o of open) out[extractionKindOf(o.kind, "open")].open = o.n;
+  if (hash === null) return out;
+  const ended = db
+    .prepare(
+      `SELECT ${KIND_OF_JOB} AS kind, substr(json_extract(outcome, '$.error'), ?) AS tokens, count(*) AS n FROM extraction_job
+       WHERE state = 'failed' AND profile_hash = ? AND json_extract(outcome, '$.error') GLOB ? GROUP BY 1, 2`,
+    )
+    .all(TOKEN_LIMIT.length + 2, hash, `${TOKEN_LIMIT}:[0-9]*`) as { kind: string | null; tokens: string; n: number }[];
+  for (const e of ended) out[extractionKindOf(e.kind, "failed")].token_limit[e.tokens] = e.n;
+  return out;
 }
 
 export interface ExtractionHealth {

@@ -1,3 +1,4 @@
+import { EXTRACTION_SOURCE_KINDS, type TokensPerKind } from "../config/memory/index.js";
 import {
   INVALID_OUTPUT_RETRIES,
   type ClaimedJob,
@@ -146,10 +147,12 @@ export class ModelRunner implements ExtractionRunner {
 export class ModelExtractionProbe implements ExtractionProbe {
   constructor(
     private readonly model: ExtractionModel,
-    private readonly maxTokens: number,
+    private readonly maxTokens: TokensPerKind,
   ) {}
 
   async extract(pack: ContextPack): Promise<{ outcome: ExtractionOutcome; entries: readonly ExtractedEntry[] }> {
+    const kind = EXTRACTION_SOURCE_KINDS.find((k) => k === pack.source.kind);
+    if (kind === undefined) throw new TypeError(`no token limit for a source of kind ${pack.source.kind}`);
     const frame = {
       bounds: pack.window,
       segments: pack.segments.map((s) => ({ ...s, start_s: 0, timed: false })),
@@ -162,7 +165,7 @@ export class ModelExtractionProbe implements ExtractionProbe {
     let prompt = renderPrompt(pack);
     let issues: string[] = [];
     for (let attempt = 0; attempt <= INVALID_OUTPUT_RETRIES; attempt += 1) {
-      const answer = await this.model.complete(prompt, { maxTokens: this.maxTokens, schema: outputSchema() });
+      const answer = await this.model.complete(prompt, { maxTokens: this.maxTokens[kind], schema: outputSchema() });
       const checked = checkWindow(frame, answer.text);
       if (checked.ok) {
         const entries = dedupeAcrossWindows(checked.entries).map((c) => c.entry);
