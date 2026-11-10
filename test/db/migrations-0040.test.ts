@@ -63,7 +63,7 @@ function ordinaryTables(db: Db): string[] {
   return (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
 }
 
-describe("migration 0040 on a fresh file and on a file at version 38", () => {
+describe("migration 0040 on a fresh file and on a file at version 39", () => {
   it("a fresh file reaches version 40 with the six tables", () => {
     const db = emptyScope();
     expect(schemaVersion(db)).toBe(40);
@@ -75,7 +75,7 @@ describe("migration 0040 on a fresh file and on a file at version 38", () => {
 
   it("keeps every row of a filled file, and a second run changes nothing", () => {
     const db = openConnection(":memory:", { mustExist: false });
-    migrate(db, scopeMigrations.filter((m) => m.version <= 38), (v) => {
+    migrate(db, scopeMigrations.filter((m) => m.version <= 39), (v) => {
       insert(db, "meta", { singleton: 1, scope: "acme", schema_version: v, created_at: AT });
     });
     seed(db);
@@ -157,6 +157,9 @@ describe("the guards of 0040", () => {
     expect(probe("sealed_entry", entry(3, { origin: "intake:beta-c0001" }))).toBe("sealed-not-in-scope");
     expect(probe("sealed_entry", entry(3, { origin: "intake:acme-c01" }))).toBe("sealed-not-in-scope");
     expect(probe("sealed_entry", entry(3, { origin: "dms:paperless:4711" }))).toBeNull();
+    for (const origin of ["dms:Paperless:4711", "dms:paperless:", "dms:p:4711", "dms:paperless:Rechnung März", `dms:paperless:${"9".repeat(129)}`]) {
+      expect(probe("sealed_entry", entry(3, { origin })), origin).toMatch(/CHECK/);
+    }
     expect(probe("sealed_entry", entry(3, { origin: "someone" }))).toMatch(/CHECK/);
     expect(probe("sealed_recipient_set", recipientSet("strict", 2, {}, "beta"))).toBe("sealed-not-in-scope");
     const hash = (db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = 'acme-s0001'").get() as { blob_sha256: string }).blob_sha256;
@@ -228,12 +231,34 @@ describe("the guards of 0040", () => {
     const hash = (db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = 'acme-s0001'").get() as { blob_sha256: string }).blob_sha256;
     expect(probe("sealed_blob_check", blobCheck("acme-s0001", 1, 1, "f".repeat(64), { verify_kind: "full" }))).toBe("sealed-blob-mismatch");
     expect(probe("sealed_blob_check", blobCheck("acme-s0001", 1, 1, hash, { verify_kind: "full" }))).toMatch(/CHECK/);
-    expect(probe("sealed_blob_check", blobCheck("acme-s0001", 1, 1, hash, { ok: 0 }))).toMatch(/CHECK|UNIQUE/);
+    // A full attestation under its own key: the statement is valid, one column says otherwise.
+    const full = (statement: Record<string, unknown>, columns: SealedRow = {}): SealedRow =>
+      blobCheck("acme-s0001", 1, 1, hash, {
+        verify_kind: "full",
+        statement: JSON.stringify({ v: 1, instance: "acme", scope: "acme", sid: "s0001", n: 1, blob_sha256: hash, holder: "h-a1b2c3d4", verify_kind: "full", ok: true, at: AT, ...statement }),
+        ...columns,
+      });
+    expect(probe("sealed_blob_check", full({}))).toBeNull();
+    expect(probe("sealed_blob_check", full({}, { ok: 0 }))).toMatch(/CHECK/);
+    expect(probe("sealed_blob_check", full({ n: 2 }))).toMatch(/CHECK/);
+    expect(probe("sealed_blob_check", full({ holder: "h-zzzzzzzz" }))).toMatch(/CHECK/);
     expect(probe("sealed_blob_check", blobCheck("acme-s0001", 1, 1, hash, { holder_id: "holder-1" }))).toMatch(/CHECK/);
     expect(probe("sealed_blob_check", blobCheck("acme-s0001", 1, 1, hash, { signature: "sig" }))).toMatch(/CHECK/);
     expect(probe("sealed_recipient_set", recipientSet("strict", 2, { signer_fingerprint: "SHA256:kurz" }))).toMatch(/CHECK/);
     expect(probe("sealed_recipient_set", recipientSet("strict", 2, { statement: JSON.stringify({ scope: "acme", tier: "standard", epoch: 2 }) }))).toMatch(/CHECK/);
     expect(sha256(ageBlob("erfundener Wert"))).toBe(hash);
+  });
+
+  it("only `blob` takes a BLOB, and integer columns take integers only", () => {
+    const bytes = Buffer.from("person:1", "utf8");
+    expect(probe("sealed_entry", entry(3, { created_by: bytes }))).toMatch(/CHECK/);
+    expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { created_by: bytes }))).toMatch(/CHECK/);
+    expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { media_type: Buffer.from("text/plain") }))).toMatch(/CHECK|sealed-version-form/);
+    expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { size_bucket: 256.5 }))).toMatch(/CHECK|sealed-version-form/);
+    expect(probe("sealed_version_subject", subject("acme-s0002", 1, 3, { by: bytes }))).toMatch(/CHECK|sealed-subject-transition/);
+    expect(probe("sealed_recipient_set", recipientSet("strict", 2, { received_at: Buffer.from(AT) }))).toMatch(/CHECK/);
+    expect(probe("sealed_blob", blob("acme-s0001", 1, 2, ageBlob("x"), { tier: Buffer.from("standard") }))).toMatch(/CHECK|FOREIGN KEY/);
+    expect(probe("sealed_entry", entry(3, { created_by: 7 }))).toBeNull();
   });
 });
 
@@ -286,6 +311,11 @@ describe("ops migration 0040: key_holder", () => {
     db.prepare("UPDATE key_holder SET revoked_at = '2026-11-10T10:00:00Z' WHERE id = 'h-a1b2c3d4'").run();
     expect(failure(() => db.prepare("UPDATE key_holder SET revoked_at = '2026-11-10T11:00:00Z' WHERE id = 'h-a1b2c3d4'").run())).toBe("key-holder-revoke-only");
     expect(db.prepare("SELECT revoked_at FROM key_holder").get()).toEqual({ revoked_at: "2026-11-10T10:00:00Z" });
+    insert(db, "key_holder", holder({ id: "h-00000009" }));
+    expect(failure(() => db.prepare("UPDATE key_holder SET revoked_at = '2099-01-01T00:00:00Z' WHERE id = 'h-00000009'").run())).toBe("key-holder-revoked-ahead");
+    expect(failure(() => insert(db, "key_holder", holder({ id: "h-0000000a", revoked_at: "2099-01-01T00:00:00Z" })))).toBe("key-holder-revoked-ahead");
+    const soon = new Date(Date.now() + 60_000).toISOString();
+    db.prepare("UPDATE key_holder SET revoked_at = ? WHERE id = 'h-00000009'").run(soon);
     db.close();
   });
 
@@ -301,6 +331,9 @@ describe("ops migration 0040: key_holder", () => {
     expect(bad({ auth_key: "ssh-ed25519 AAAA erfunden@host" })).toMatch(/CHECK/);
     expect(bad({ auth_key: "ssh-rsa AAAAB3Nza" })).toMatch(/CHECK/);
     expect(bad({ auth_key: "ecdsa-sha2-nistp256 AAAAE2Vj===" })).toMatch(/CHECK/);
+    expect(bad({ auth_key: "ssh-ed25519 ==" })).toMatch(/CHECK/);
+    expect(bad({ auth_key: "ecdsa-sha2-nistp256 =" })).toMatch(/CHECK/);
+    expect(failure(() => db.prepare("INSERT INTO key_holder (id, kind, recipient, auth_key, enrolled_at, revoked_at) VALUES ('h-00000003', 'recovery', 'age1qerfunden', ?, ?, NULL)").run(Buffer.from("ssh-ed25519 AAAA"), AT))).toMatch(/CHECK/);
     expect(bad({ id: "h-00000002", auth_key: "ecdsa-sha2-nistp256 AAAAE2VjZHNh==" })).toBeNull();
     expect(bad({ enrolled_at: "2026-11-10" })).toMatch(/CHECK/);
     db.close();

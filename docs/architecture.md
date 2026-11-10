@@ -1828,7 +1828,7 @@ scope file except the `sealed_candidate*` tables are in `EXPORTED_TABLES`, `seal
 column; the `sealed_candidate*` tables are in `NOT_EXPORTED_TABLES`, and `location` is readable only on the
 approval channel; the ops tables are never exported. This breaks export consumers, so the sealed tables come
 with the next free export format number when the schema PR lands, like a migration number (Q3; proposal §12
-named `groundnote-export/3`, which D410 took, and `/4` is planned by D411-F1). Ciphertext leaves only through
+named `groundnote-export/3`, which D410 took; the schema PR took `/4`, D419, and D411-F1 takes the next free number, `/5`). Ciphertext leaves only through
 `groundnote sealed recovery-export` (PR 8), logged with a destroy-by date. **Redaction targets** (PR 8; [redaction.md](redaction.md) §3.6 extends its registry then):
 `sealed/<scope>/<sid>@<n>`, `sealed-blob/<scope>/<sid>@<n>#<gen>` and `sealed/<scope>/<sid>` with the new
 category `sealed-delete`, which also needs a signed `SealedRevoke` `delete` (journaled, replayed on every

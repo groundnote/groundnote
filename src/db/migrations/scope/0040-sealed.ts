@@ -32,6 +32,19 @@ const SEALED_KIND = (column: string): string =>
 /** The first 22 bytes of every binary age file: `age-encryption.org/v1` and a line feed. */
 const AGE_HEADER = "X'6167652d656e6372797074696f6e2e6f72672f76310a'";
 const SCOPE = "(SELECT scope FROM meta)";
+/** `<system>:<key>` of an external subject (§16.4): system `^[a-z][a-z0-9-]{1,39}$`, the first colon, key `^[A-Za-z0-9._:-]{1,128}$`. */
+const SYSTEM_KEY = (e: string): string => `instr(${e}, ':') BETWEEN 3 AND 41
+    AND substr(${e}, 1, instr(${e}, ':') - 1) GLOB '[a-z]*'
+    AND substr(${e}, 1, instr(${e}, ':') - 1) NOT GLOB '*[^a-z0-9-]*'
+    AND length(${e}) - instr(${e}, ':') BETWEEN 1 AND 128
+    AND substr(${e}, instr(${e}, ':') + 1) NOT GLOB '*[^A-Za-z0-9._:-]*'`;
+/** No STRICT tables in this repo: a CHECK binds the storage class, so only `sealed_blob.blob` holds a BLOB. */
+const TYPED = (text: readonly string[], integer: readonly string[], nullableText: readonly string[] = []): string =>
+  `CHECK (${[
+    ...text.map((c) => `typeof(${c}) = 'text'`),
+    ...integer.map((c) => `typeof(${c}) = 'integer'`),
+    ...nullableText.map((c) => `typeof(${c}) IN ('text','null')`),
+  ].join(" AND ")})`;
 
 /**
  * The schema of sealed entries (architecture.md §16.4, D419): the six scope-file tables the schema PR fixes ahead of PR 2.
@@ -55,6 +68,7 @@ CREATE TABLE sealed_recipient_set (
   signer_fingerprint TEXT NOT NULL CHECK (${SSH_FINGERPRINT("signer_fingerprint")}),
   received_at TEXT NOT NULL CHECK (${INSTANT("received_at")}),
   CHECK (json_extract(statement, '$.tier') IS tier AND json_extract(statement, '$.epoch') IS epoch),
+  ${TYPED(["tier", "statement", "signature", "signer_fingerprint", "received_at"], ["epoch"])},
   PRIMARY KEY (tier, epoch)) WITHOUT ROWID;
 CREATE TRIGGER sealed_recipient_set_in_scope BEFORE INSERT ON sealed_recipient_set
 WHEN json_extract(NEW.statement, '$.scope') IS NOT ${SCOPE}
@@ -68,9 +82,12 @@ CREATE TABLE sealed_entry (
   seq INTEGER NOT NULL UNIQUE CHECK (seq >= 1),
   kind TEXT NOT NULL CHECK (${SEALED_KIND("kind")}),
   form TEXT NOT NULL CHECK (form IN ('value','document')),
-  origin TEXT NOT NULL CHECK (origin IN ('person','agent','service','client') OR origin GLOB 'intake:?*' OR origin GLOB 'dms:?*:?*'),
+  -- dms:<adapter>:<doc> has the shape of an external subject, no free text
+  origin TEXT NOT NULL CHECK (origin IN ('person','agent','service','client') OR origin GLOB 'intake:?*'
+    OR (origin GLOB 'dms:*' AND ${SYSTEM_KEY("substr(origin, 5)")})),
   created_at TEXT NOT NULL CHECK (${INSTANT("created_at")}),
-  created_by TEXT NOT NULL CHECK (length(created_by) > 0));
+  created_by TEXT NOT NULL CHECK (length(created_by) > 0),
+  ${TYPED(["id", "kind", "form", "origin", "created_at", "created_by"], ["seq"])});
 CREATE TRIGGER sealed_entry_in_scope BEFORE INSERT ON sealed_entry
 WHEN NEW.id IS NOT ${SCOPE} || '-s' || printf('%04d', NEW.seq)
 BEGIN SELECT RAISE(ABORT, 'sealed-not-in-scope'); END;
@@ -93,6 +110,7 @@ CREATE TABLE sealed_version (
   size_bucket INTEGER NOT NULL CHECK (size_bucket > 0),
   created_at TEXT NOT NULL CHECK (${INSTANT("created_at")}),
   created_by TEXT NOT NULL CHECK (length(created_by) > 0),
+  ${TYPED(["entry_id", "created_at", "created_by"], ["n", "size_bucket"], ["valid_until", "document_date", "media_type"])},
   PRIMARY KEY (entry_id, n)) WITHOUT ROWID;
 CREATE TRIGGER sealed_version_contiguous BEFORE INSERT ON sealed_version
 WHEN NEW.n <> 1 + coalesce((SELECT max(n) FROM sealed_version WHERE entry_id = NEW.entry_id), 0)
@@ -117,12 +135,8 @@ CREATE TABLE sealed_version_subject (
   CHECK ((subject_type = 'unresolved') = (subject_ref IS NULL)),
   CHECK ((subject_type = 'entity') = (subject_label IS NOT NULL)),
   CHECK (subject_type <> 'entity' OR subject_ref GLOB 'entity/?*'),
-  CHECK (subject_type <> 'external' OR (
-    instr(subject_ref, ':') BETWEEN 3 AND 41
-    AND substr(subject_ref, 1, instr(subject_ref, ':') - 1) GLOB '[a-z]*'
-    AND substr(subject_ref, 1, instr(subject_ref, ':') - 1) NOT GLOB '*[^a-z0-9-]*'
-    AND length(subject_ref) - instr(subject_ref, ':') BETWEEN 1 AND 128
-    AND substr(subject_ref, instr(subject_ref, ':') + 1) NOT GLOB '*[^A-Za-z0-9._:-]*')),
+  CHECK (subject_type <> 'external' OR (${SYSTEM_KEY("subject_ref")})),
+  ${TYPED(["entry_id", "subject_type", "by", "at"], ["n", "seq"], ["subject_ref", "subject_label"])},
   FOREIGN KEY (entry_id, n) REFERENCES sealed_version(entry_id, n),
   PRIMARY KEY (entry_id, n, seq)) WITHOUT ROWID;
 CREATE INDEX sealed_version_subject_ref ON sealed_version_subject(subject_ref) WHERE subject_ref IS NOT NULL;
@@ -150,6 +164,7 @@ CREATE TABLE sealed_blob (
   blob BLOB NOT NULL CHECK (typeof(blob) = 'blob' AND substr(blob, 1, 22) = ${AGE_HEADER}),
   blob_sha256 TEXT NOT NULL CHECK (${SHA256("blob_sha256")}),
   FOREIGN KEY (entry_id, n) REFERENCES sealed_version(entry_id, n),
+  ${TYPED(["entry_id", "tier", "blob_sha256"], ["n", "gen", "epoch"])},
   FOREIGN KEY (tier, epoch) REFERENCES sealed_recipient_set(tier, epoch),
   PRIMARY KEY (entry_id, n, gen)) WITHOUT ROWID;
 CREATE INDEX sealed_blob_chain ON sealed_blob(tier, epoch);
@@ -171,6 +186,7 @@ CREATE TABLE sealed_blob_check (
   CHECK (json_extract(statement, '$.n') IS n AND json_extract(statement, '$.blob_sha256') IS blob_sha256
     AND json_extract(statement, '$.verify_kind') IS verify_kind AND json_extract(statement, '$.holder') IS holder_id
     AND json_type(statement, '$.ok') = CASE ok WHEN 1 THEN 'true' ELSE 'false' END),
+  ${TYPED(["entry_id", "blob_sha256", "verify_kind", "holder_id", "statement", "signature", "checked_at"], ["n", "gen", "ok"])},
   FOREIGN KEY (entry_id, n, gen) REFERENCES sealed_blob(entry_id, n, gen),
   PRIMARY KEY (entry_id, n, gen, holder_id, verify_kind)) WITHOUT ROWID;  -- one attestation of each kind per holder and blob
 CREATE TRIGGER sealed_blob_check_in_scope BEFORE INSERT ON sealed_blob_check
