@@ -155,9 +155,13 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   provider's 404 (`lost`), counts in the row: `failures` plus one and `last_error`, in a statement of its own, and the
   log `extraction-batch-call-failed` names the class and, for a database error, its `code`
   (`SQLITE_CONSTRAINT_CHECK`), never the message, which may carry values. A step that holds sets the count back to 0;
-  a failed read keeps its own count of three (`COLLECT_FAILURES_MAX`, in memory) and a failed DELETE counts.
-  At `BATCH_STEP_FAILURES_GIVE_UP` (60, about an hour of the minute tick) the runner gives a row with a provider id up
-  instead of stepping it: first the provider, cancel (a refusal, as for a batch that has ended, is logged with class
+  a failed read keeps its own count of three (`COLLECT_FAILURES_MAX`, in memory) and a failed DELETE counts. A
+  failure of the bookkeeping itself (marking a row lost, resetting the count) counts in its row too, so it never stops
+  the other rows or the tick's submission.
+  Every tick tries the step first, however high the count, so an outage of the transport alone never deletes a healthy
+  batch unread. When the step of a row with a provider id fails once more after `BATCH_STEP_FAILURES_GIVE_UP` (60,
+  about an hour of the minute tick) failures in a row, the runner gives the row up (a row past that count whose
+  give-up did not finish repeats only the give-up): first the provider, cancel (a refusal, as for a batch that has ended, is logged with class
   and code and passed over) and DELETE (404 counts
   as deleted; a refusal, as for a batch still canceling, waits for the next tick), so no local write that may fail
   itself stands before the DELETE; then, as for a batch that ends without its results read, its whole reservation is
@@ -166,7 +170,8 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   `deleted`. Log `extraction-batch-given-up` with the count and the last error. The reservation is booked whole on
   top of whatever the provider may already have billed for the batch: a deliberate overestimate, so the cap is never
   underestimated. A row without a provider id (a submit never answered) is never given up on its count, since only the
-  search knows the batch the provider may have made: it counts its failed searches (`doctor` turns red from 10), keeps
+  search knows the batch the provider may have made: it counts its failed searches, a 404 of the list too (`doctor`
+  turns red from 10), keeps
   searching every tick, and only `findSubmitted` ends it, after a search that completed, as before.
 - **Delivery.** A job is delivered once every window `succeeded`, through the unchanged `deliver` with every check
   (tombstone, newer version, token limit, output checks, quota). A `custom_id` (`<batch>_j0001_w1`: the random local

@@ -115,8 +115,9 @@ Anthropic's Message Batches API at half the price. Fresh source versions still t
 - A batch reserves its cost at the cap like single jobs. A job that fails twice in a batch moves to the normal claim.
 - `doctor` shows the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`. The line
   fails once a batch's steps have failed 10 times in a row (`batches.failing` names it with its last error); fix the
-  cause from the service log (`extraction-batch-call-failed`). After 60 failed steps the service deletes the batch at
-  the provider, books its reservation as spent and queues its jobs again for the normal claim.
+  cause from the service log (`extraction-batch-call-failed`). When a step fails once more after 60 failed steps in a
+  row, the service deletes the batch at the provider, books its reservation as spent and queues its jobs again for the
+  normal claim. A batch whose submit never answered is never given up this way: it keeps searching for its batch.
 - Turn it off with `false` and a restart. A start without the key while a scope still holds an open batch fails with
   `extraction-batch-key-missing`: keep the key until `extraction status` shows no open batch.
 

@@ -79,7 +79,7 @@ The status columns follow `docs/cli.md` §6 (full conditions there). "Fix" is wh
 | `extraction-overdue` | No overdue extraction job | Check the extraction runner: `groundnote extraction status <scope>` |
 | `extraction-failed` | No job ended by a service fault or a lost lease | `groundnote extraction backfill <scope> --expired` |
 | `extraction-token-limit` | No job ended at the token limit of its kind of source | Raise `memory.extraction.max_tokens_per_job` for that kind |
-| `extraction-batch` | No batch open longer than 25 h, none left undeleted or lost | Read the service log (`extraction-batch-*`); keep the API key until the batch is deleted |
+| `extraction-batch` | No batch open longer than 25 h, none left undeleted or lost, none with 10 or more failed steps in a row (that one fails the line) | Read the service log (`extraction-batch-*`); keep the API key until the batch is deleted |
 | `quality` | The nightly quality run (if configured) is recent and green | Look at the named scope's last run |
 | `notion-verification` | No Notion verification token waits | Enter the token in Notion (`groundnote notion verification` shows it), then set the connector's webhook secret |
 
