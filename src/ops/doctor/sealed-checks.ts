@@ -126,9 +126,19 @@ function floorLines(scope: string, sealed: SealedConfig, head: StrictRecipientSe
   ];
 }
 
-function tierLines(scope: string, tier: Tier, hasStandard: boolean): Line[] {
+/** `stored`: the scope file holds standard epochs; `hasStandard`: one of them counts. */
+function tierLines(scope: string, tier: Tier, stored: boolean, hasStandard: boolean): Line[] {
   if (tier === "strict" && hasStandard) {
     return [{ status: "fail", message: `${scope}: tier strict, but a standard chain is stored`, remedy: `set sealed.scopes.${scope}.tier to standard; a stored chain is never removed` }];
+  }
+  if (tier === "standard" && stored && !hasStandard) {
+    return [
+      {
+        status: "fail",
+        message: `${scope}: tier standard, but no standard epoch counts (each is voided or names a voided strict epoch)`,
+        remedy: `draft, sign and submit a standard rebase on base 0 (\`groundnote sealed chain draft ${scope} --tier standard --rebase 0\`): it builds on the newest strict epoch, which needs pin evidence, and gets its own once an interactive holder of that strict epoch confirms it; a next epoch 1 is not possible, the number is taken`,
+      },
+    ];
   }
   if (tier === "standard" && !hasStandard) {
     return [
@@ -192,7 +202,7 @@ async function scopeLines(facts: SealedRecipientsFacts, instance: string, sealed
   if (strictHead?.tier !== "strict") {
     return [{ status: "fail", message: `${scope}: sealed, but no strict chain is stored`, remedy: `draft, sign and submit strict epoch 1 of ${scope} (\`groundnote sealed chain draft ${scope} --tier strict\`, then \`sealed chain submit\`)` }];
   }
-  const lines = [...tierLines(scope, tier, hasStandard), ...floorLines(scope, sealed, strictHead)];
+  const lines = [...tierLines(scope, tier, standard.epochs.length > 0, hasStandard), ...floorLines(scope, sealed, strictHead)];
   if (keygenOk) {
     const problem = await recheck({ keygen: facts.keygen, instance, scope }, strict.epochs, standard.epochs);
     if (problem !== null) lines.push({ status: "fail", message: `${scope}: ${problem}`, remedy: rebase });

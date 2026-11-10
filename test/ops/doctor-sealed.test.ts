@@ -172,7 +172,16 @@ describe("doctor sealed-recipients", () => {
     const sealed: SealedConfig = { ...SEALED, scopes: { acme: { tier: "standard", detection: "off" } } };
     const finding = await checkSealedRecipients(facts(answer, sealed));
     expect(finding.status).toBe("fail");
-    expect(finding.message).toContain("acme: tier standard, but no standard chain is stored");
+    expect(finding.message).toContain("acme: tier standard, but no standard epoch counts");
+    expect(finding.remedy).toContain("groundnote sealed chain draft acme --tier standard --rebase 0");
+
+    // The named fix leads to pin evidence: the strict bootstrap confirmed, a standard rebase on 0 confirmed by its holder.
+    const confirm = (tier: Tier, epoch: number, set: object) => signStatement(holderKey, "groundnote-sealed-pin", { v: 1, instance: "inst-a", scope: "acme", tier, epoch, set_sha256: epochSha256(canonicalJson(set)), holder: interactive.holder, at: "2026-11-10T10:00:45Z" });
+    expect(await submitPinConfirm({ db, ctx, tier: "strict", epoch: 2, signed: confirm("strict", 2, fresh), now: NOW })).toMatchObject({ ok: true });
+    const rebased = { ...standard, epoch: 2, strict_epoch: 2, supersedes: { base: 0, base_sha256: null, voided: [epochSha256(canonicalJson(standard))] } };
+    expect(await submitEpoch({ db, ctx, scopeTier: "standard", signed: signStatement(online, SET, rebased), now: NOW })).toMatchObject({ ok: true });
+    expect(await submitPinConfirm({ db, ctx, tier: "standard", epoch: 2, signed: confirm("standard", 2, rebased), now: NOW })).toMatchObject({ ok: true });
+    expect(await checkSealedRecipients(facts(answerOf(db, "standard"), sealed))).toMatchObject({ status: "ok" });
   });
 
   it("fails without an executable ssh-keygen and names the path", async () => {
