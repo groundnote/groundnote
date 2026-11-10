@@ -14,6 +14,7 @@ import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCa
 
 const Signer = z.object({ role: z.enum(["online", "recovery"]), ssh_fingerprint: z.string(), key: z.string() }).strict();
 const RecipientOut = z.object({ holder: z.string(), kind: z.string(), recipient: z.string(), fingerprint: z.string() }).strict();
+const Confirmation = z.object({ holder: z.string(), statement: z.string(), signature: z.string(), received_at: z.string() }).strict();
 const Epoch = z
   .object({
     tier: z.enum(["standard", "strict"]),
@@ -23,8 +24,10 @@ const Epoch = z
     signer_fingerprint: z.string(),
     signer_role: z.enum(["online", "recovery"]),
     received_at: z.string(),
+    voided_by: z.number().int().nullable(),
     signers: z.object({ before: z.array(Signer), after: z.array(Signer) }).strict(),
     recipients: z.object({ before: z.array(RecipientOut), after: z.array(RecipientOut) }).strict(),
+    confirmations: z.array(Confirmation),
   })
   .strict();
 const ChainAnswer = z.object({ instance: z.string(), scope: z.string(), tier: z.enum(["standard", "strict"]), epochs: z.array(Epoch) }).strict();
@@ -74,9 +77,11 @@ function readText(path: string, what: string): string {
 }
 
 async function draft(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
-  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, tier: { type: "string" }, from: { type: "string" }, out: { type: "string" } } });
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, tier: { type: "string" }, from: { type: "string" }, out: { type: "string" }, rebase: { type: "string" } } });
   const scope = scopeOf(positionals, 1, "sealed chain draft needs exactly one scope");
   if (values.tier !== "strict" && values.tier !== "standard") throw new CommandUsageError("--tier strict|standard is required");
+  if (values.rebase !== undefined && !/^(0|[1-9]\d{0,8})$/.test(values.rebase)) throw new CommandUsageError("--rebase needs the number of the epoch to build on");
+  const rebase = values.rebase === undefined ? {} : { rebase: Number(values.rebase) };
   if (values.from === undefined) throw new CommandUsageError("--from <recipients.json> is required");
   let input: unknown;
   try {
@@ -86,7 +91,7 @@ async function draft(args: string[], io: CommandIo, ops: () => OpsCall): Promise
     throw error;
   }
   if (input === null || typeof input !== "object" || Array.isArray(input)) throw new CommandUsageError(`${values.from} must hold an object with recipients`);
-  const answer = answerOf(DraftAnswer, await callOps(ops, "sealedChainDraft", { params: { scope }, body: { ...input, tier: values.tier } }), "draft");
+  const answer = answerOf(DraftAnswer, await callOps(ops, "sealedChainDraft", { params: { scope }, body: { ...input, tier: values.tier, ...rebase } }), "draft");
   const out = resolve(io.cwd, values.out ?? `${scope}-${answer.tier}-${String(answer.epoch)}.json`);
   writeNew(out, answer.statement);
   emit(io, values.json, { ...answer, file: out }, () => {
@@ -128,6 +133,8 @@ async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<
     io.stderr(`${scope} (tier ${answer.tier}, instance ${answer.instance}): ${String(answer.epochs.length)} epochs\n`);
     for (const e of answer.epochs) {
       io.stderr(`${e.tier} epoch ${String(e.epoch)}, signed by ${e.signer_role} signer ${e.signer_fingerprint}, received ${e.received_at}\n`);
+      if (e.voided_by !== null) io.stderr(`  voided by epoch ${String(e.voided_by)}\n`);
+      io.stderr(`  confirmed by:${e.confirmations.length === 0 ? " none" : ` ${e.confirmations.map((confirm) => confirm.holder).join(", ")}`}\n`);
       showSigners(io, "old", e.signers.before);
       showSigners(io, "new", e.signers.after);
       showRecipients(io, "old", e.recipients.before);
@@ -142,7 +149,13 @@ async function exportChain(args: string[], io: CommandIo, ops: () => OpsCall): P
   const scope = scopeOf(positionals, 1, "sealed chain export needs exactly one scope");
   const answer = answerOf(ChainAnswer, await callOps(ops, "sealedChain", { params: { scope } }), "chain");
   const out = resolve(io.cwd, values.out ?? `${scope}-sealed-chain.json`);
-  const epochs = answer.epochs.map((e) => ({ tier: e.tier, epoch: e.epoch, statement: e.statement, signature: e.signature }));
+  const epochs = answer.epochs.map((e) => ({
+    tier: e.tier,
+    epoch: e.epoch,
+    statement: e.statement,
+    signature: e.signature,
+    confirmations: e.confirmations.map((confirm) => ({ statement: confirm.statement, signature: confirm.signature })),
+  }));
   writeNew(out, `${JSON.stringify({ format: CHAIN_EXPORT_FORMAT, instance: answer.instance, scope, epochs }, null, 2)}\n`);
   emit(io, values.json, { scope, file: out, epochs: epochs.length }, () => {
     io.stderr(`exported ${String(epochs.length)} epochs of ${scope} to ${out}\n`);

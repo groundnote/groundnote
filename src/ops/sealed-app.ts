@@ -4,7 +4,7 @@ import type { SealedConfig } from "../config/sealed.js";
 import type { ScopeStore } from "../db/scope-store.js";
 import type { Logger } from "../log.js";
 import type { SealedContext } from "../sealed/chain.js";
-import { draftEpoch, DraftRequest, listEpochs, submitEpoch, type EpochOut } from "../sealed/chain-store.js";
+import { draftEpoch, DraftRequest, listEpochs, submitEpoch, submitPinConfirm, type EpochOut } from "../sealed/chain-store.js";
 
 /** The `sealed` block as the service runs it; null when the block is absent, and then every route answers `sealed-off`. */
 export interface SealedOps {
@@ -30,6 +30,7 @@ export interface ChainAnswer {
 }
 
 const Submit = z.object({ statement: z.string().min(1), signature: z.string().min(1) }).strict();
+const ConfirmTarget = z.object({ tier: z.enum(["standard", "strict"]), epoch: z.string().regex(/^[1-9]\d{0,8}$/).transform(Number) }).strict();
 
 function fail(status: number, error: string, extra: object = {}): Response {
   return Response.json({ error, ...extra }, { status });
@@ -57,8 +58,8 @@ function resolveScope(deps: SealedRouteDeps, scope: string): Resolved {
 }
 
 /**
- * `sealed chain draft|submit|show|export` over the ops socket (architecture.md §16.5, D421). Draft and show write nothing;
- * submit stores an epoch only through `src/sealed/chain-store.ts`.
+ * `sealed chain draft|submit|show|export` over the ops socket (architecture.md §16.5, D421), and the interactive holder's
+ * pin confirmation (D423). Draft and show write nothing; submit and confirm store only through `src/sealed/chain-store.ts`.
  */
 export function registerSealed(app: Hono, deps: SealedRouteDeps): void {
   app.get("/ops/sealed/:scope/chain", (c) => {
@@ -95,5 +96,25 @@ export function registerSealed(app: Hono, deps: SealedRouteDeps): void {
     const { stored } = result;
     deps.log.info("sealed-epoch-stored", { scope: resolved.scope, tier: stored.tier, epoch: stored.epoch });
     return c.json({ scope: resolved.scope, tier: stored.tier, epoch: stored.epoch, signer_fingerprint: stored.signerFingerprint, signer_role: stored.signerRole }, 201);
+  });
+
+  app.post("/ops/sealed/:scope/chain/:tier/:epoch/confirm", async (c) => {
+    const resolved = resolveScope(deps, c.req.param("scope"));
+    if (!resolved.ok) return resolved.response;
+    const target = ConfirmTarget.safeParse({ tier: c.req.param("tier"), epoch: c.req.param("epoch") });
+    if (!target.success) return fail(400, "validation-failed", { issues: target.error.issues });
+    const parsed = Submit.safeParse(await body(c));
+    if (!parsed.success) return fail(400, "validation-failed", { issues: parsed.error.issues });
+    const db = deps.scopes.open(resolved.scope);
+    const signed = { bytes: Buffer.from(parsed.data.statement, "utf8"), signature: parsed.data.signature };
+    const result = await submitPinConfirm({ db, ctx: resolved.ctx, ...target.data, signed, now: deps.now() });
+    if (!result.ok) {
+      deps.log.info("sealed-pin-confirm-refused", { scope: resolved.scope, code: result.code });
+      return fail(result.code === "sealed-epoch-unknown" ? 404 : 409, result.code);
+    }
+    deps.scopes.recordWrite(resolved.scope);
+    const { stored } = result;
+    deps.log.info("sealed-pin-confirm-stored", { scope: resolved.scope, tier: stored.tier, epoch: stored.epoch });
+    return c.json({ scope: resolved.scope, tier: stored.tier, epoch: stored.epoch, holder: stored.holder }, 201);
   });
 }

@@ -92,7 +92,14 @@ export const SealedSigner = z.object({ key: SshPublicKey, role: z.enum(["online"
 export type SealedSigner = z.infer<typeof SealedSigner>;
 export type SignerRole = SealedSigner["role"];
 
-const ChainHead = { ...Signed, epoch: z.number().int().min(1), recipients: z.array(Recipient).min(2), created_at: Instant };
+/**
+ * A rebase (D423): the epoch builds on `base` of its chain and voids `base+1 … epoch−1`, whose set hashes `voided` lists in
+ * that order. The voided rows stay stored; nobody pins, confirms or seals to them. `base` 0 is checked as epoch 1.
+ */
+export const Supersedes = z.object({ base: z.number().int().min(0), base_sha256: Sha256.nullable(), voided: z.array(Sha256).min(1) }).strict();
+export type Supersedes = z.infer<typeof Supersedes>;
+
+const ChainHead = { ...Signed, epoch: z.number().int().min(1), recipients: z.array(Recipient).min(2), created_at: Instant, supersedes: Supersedes.optional() };
 
 export const StrictRecipientSet = z.object({
   ...ChainHead,
@@ -122,7 +129,8 @@ function duplicated(values: readonly string[]): boolean {
 
 /**
  * Holders and recipients unique, signer keys by their blob; strict: no always-on, at least one online and one recovery signer, signers unique;
- * standard: exactly one always-on (Q9); both: at least one interactive and one recovery recipient.
+ * standard: exactly one always-on (Q9); both: at least one interactive and one recovery recipient; a rebase lists exactly
+ * `epoch − base − 1` voided hashes and has `base_sha256` null exactly when `base` is 0 (D423).
  */
 export function chainShape(set: RecipientSetShape, ctx: z.core.$RefinementCtx): void {
   const issue = (message: string): void => {
@@ -132,6 +140,11 @@ export function chainShape(set: RecipientSetShape, ctx: z.core.$RefinementCtx): 
   if (duplicated(set.recipients.map((recipient) => recipient.recipient))) issue("sealed-chain-recipient-twice");
   if (countOf(set, "interactive") < 1) issue("sealed-chain-without-interactive");
   if (countOf(set, "recovery") < 1) issue("sealed-chain-without-recovery");
+  const supersedes = set.supersedes;
+  if (supersedes !== undefined) {
+    if (supersedes.voided.length !== set.epoch - supersedes.base - 1) issue("sealed-supersedes-count");
+    if ((supersedes.base === 0) !== (supersedes.base_sha256 === null)) issue("sealed-supersedes-base");
+  }
   if (set.tier === "standard") {
     if (countOf(set, "always-on") !== 1) issue("sealed-chain-always-on-count");
     return;
@@ -203,7 +216,8 @@ export const SealedRevocationHead = z.object({
 
 /**
  * The interactive holder's confirmation that a person compared old and new fingerprints in its window (D420): signed
- * with its `signing_key` from the previous epoch of the same chain, over the SHA-256 of the canonical set bytes.
+ * with its `signing_key` from the epoch the confirmed one builds on (its `base` for a rebase), at strict epoch 1 from that
+ * epoch itself (D423), over the SHA-256 of the canonical set bytes.
  */
 export const SealedPinConfirm = z.object({
   ...Signed,

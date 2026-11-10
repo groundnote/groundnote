@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AGE_HEADER, encryptFile } from "../../src/keys/age.js";
-import type { PinnedChains, SealedContext, SignedBytes, VerifiedEpoch } from "../../src/sealed/chain.js";
-import { blobTierAllowed, canonicalJson, chainFor, parseSignedStatement, pinDecision, recipientFingerprint, signerChanges, verifyNextEpoch, verifyPinConfirm, verifyScopeStatement } from "../../src/sealed/chain.js";
+import type { PinnedChains, PinnedEpoch, SealedContext, SignedBytes, VerifiedEpoch } from "../../src/sealed/chain.js";
+import { blobTierAllowed, canonicalJson, epochSha256,chainFor, parseSignedStatement, pinDecision, recipientFingerprint, signerChanges, verifyNextEpoch, verifyPinConfirm, verifyScopeStatement } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import type { Recipient, StandardRecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, x25519Recipient } from "../helpers/sealed-keys.js";
@@ -63,7 +63,8 @@ async function code(pinned: PinnedChains, signed: SignedBytes): Promise<string |
   return result.ok ? null : result.code;
 }
 
-const pinnedStrict = (): PinnedChains => ({ strict: strictSet(1) });
+const pin = <S extends StrictRecipientSet | StandardRecipientSet>(set: S): PinnedEpoch<S> => ({ set, sha256: epochSha256(canonicalJson(set)) });
+const pinnedStrict = (): PinnedChains => ({ strict: pin(strictSet(1)) });
 
 describe("sealed chains: verifyNextEpoch", () => {
   it("strict epoch 1 is self-signed by one of its signers and names signer and role", async () => {
@@ -126,8 +127,8 @@ describe("sealed chains: verifyNextEpoch", () => {
     expect(await code(pinnedStrict(), signStatement(online, SET, standardSet(1, { strict_epoch: 2 })))).toBe("sealed-strict-epoch-mismatch");
     const epoch = await verified(pinnedStrict(), signStatement(online, SET, standardSet(1)));
     expect(epoch.bootstrap).toBe(false);
-    expect(epoch.confirmers?.tier).toBe("strict");
-    expect(await code({ ...pinnedStrict(), standard: standardSet(1) }, signStatement(online, SET, standardSet(1)))).toBe("sealed-epoch-not-next");
+    expect(epoch.confirmers.tier).toBe("strict");
+    expect(await code({ ...pinnedStrict(), standard: pin(standardSet(1)) }, signStatement(online, SET, standardSet(1)))).toBe("sealed-epoch-not-next");
   });
 });
 

@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import type * as Chain from "../../src/sealed/chain.js";
-import type { SealedContext } from "../../src/sealed/chain.js";
-import { submitEpoch } from "../../src/sealed/chain-store.js";
+import type { SealedContext, SignedBytes } from "../../src/sealed/chain.js";
+import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
+import { submitEpoch, submitPinConfirm } from "../../src/sealed/chain-store.js";
 import type { Recipient, StandardRecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, tagRecipient, x25519Recipient } from "../helpers/sealed-keys.js";
 import type { SshTestKey } from "../helpers/sealed-keys.js";
@@ -35,6 +36,7 @@ const NOW = new Date("2026-11-10T10:01:00Z");
 let online: SshTestKey;
 let online2: SshTestKey;
 let recovery: SshTestKey;
+let interactiveKey: SshTestKey;
 let interactive: Recipient;
 let alwaysOn: Recipient;
 let recoveryHolder: Recipient;
@@ -43,7 +45,8 @@ beforeAll(async () => {
   online = sshKey("ecdsa");
   online2 = sshKey("ed25519");
   recovery = sshKey("ed25519");
-  interactive = recipientEntry("interactive", tagRecipient(), sshKey("ecdsa").publicKey);
+  interactiveKey = sshKey("ecdsa");
+  interactive = recipientEntry("interactive", tagRecipient(), interactiveKey.publicKey);
   alwaysOn = recipientEntry("always-on", tagRecipient(), sshKey("ed25519").publicKey);
   recoveryHolder = recipientEntry("recovery", await x25519Recipient());
 });
@@ -99,5 +102,48 @@ describe("submitEpoch while another submission is stored", () => {
     expect(rows(db)).toEqual(["strict 1", "strict 2"]);
     const signer = (db.prepare("SELECT statement FROM sealed_recipient_set WHERE epoch = 2").get() as { statement: string }).statement;
     expect(signer).toContain(online2.publicKey.split(" ")[1]);
+  });
+});
+
+describe("pin confirmation and rebase while the other is stored (D423)", () => {
+  const stray = (): StrictRecipientSet => ({ ...strictSet(2, online.publicKey), created_at: "2026-11-10T10:00:01Z" });
+  const sha = (set: StrictRecipientSet): string => epochSha256(canonicalJson(set));
+  const rebase = (): StrictRecipientSet => ({ ...strictSet(3, online.publicKey), supersedes: { base: 1, base_sha256: sha(strictSet(1, online.publicKey)), voided: [sha(stray())] } });
+  const confirmOf = (set: StrictRecipientSet): SignedBytes =>
+    signStatement(interactiveKey, "groundnote-sealed-pin", { v: 1, instance: "inst-a", scope: "acme", tier: "strict", epoch: set.epoch, set_sha256: sha(set), holder: interactive.holder, at: "2026-11-10T10:00:30Z" });
+
+  async function withStray(): Promise<Db> {
+    const db = emptyScope();
+    await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(online, SET, strictSet(1, online.publicKey)), now: NOW });
+    expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(online, SET, stray()), now: NOW })).toMatchObject({ ok: true });
+    return db;
+  }
+
+  function hold(): () => void {
+    let release = (): void => undefined;
+    gate.hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    return release;
+  }
+
+  it("refuses a confirmation whose epoch a rebase voided while its signatures were checked", async () => {
+    const db = await withStray();
+    const release = hold();
+    const late = submitPinConfirm({ db, ctx, tier: "strict", epoch: 2, signed: confirmOf(stray()), now: NOW });
+    expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(recovery, SET, rebase()), now: NOW })).toMatchObject({ ok: true });
+    release();
+    expect(await late).toEqual({ ok: false, code: "sealed-epoch-voided" });
+    expect(db.prepare("SELECT count(*) AS n FROM sealed_pin_confirm").get()).toEqual({ n: 0 });
+  });
+
+  it("refuses a rebase whose voided epoch was confirmed while its signature was checked", async () => {
+    const db = await withStray();
+    const release = hold();
+    const late = submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(recovery, SET, rebase()), now: NOW });
+    expect(await submitPinConfirm({ db, ctx, tier: "strict", epoch: 2, signed: confirmOf(stray()), now: NOW })).toMatchObject({ ok: true });
+    release();
+    expect(await late).toEqual({ ok: false, code: "sealed-void-pinned" });
+    expect(rows(db)).toEqual(["strict 1", "strict 2"]);
   });
 });
