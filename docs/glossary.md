@@ -254,3 +254,21 @@ identifiers that change; substance changes are D59–D66 in [abweichungen.md](ab
 | `GET /freigabe/ausnahmen?bereich=` · `GET /freigabe/automatisch?bereich=&seit=` | `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` | |
 | MCP `regel_zuruecknehmen` (`kennung`, `grund`) | MCP `rule_retract` (`ref` with `@n`, `reason`) | CLI `groundnote rule retract` |
 | `409 nicht-automatisch` · `422 geheimnis-erkannt` | `409 not-auto-adopted` · `422 secret-detected` | |
+
+## Sealed entries ([architecture.md](architecture.md) §16, status: specified, not built)
+
+Terms of [proposals/sealed-vault.md](proposals/sealed-vault.md), added ahead of PR 2 of its §17. Identifier
+rule (decision O13, **open**): every identifier of the feature begins with `sealed`; the bare words `seal`,
+`unsealed` and `redaction_seal` stay the tombstone's. Nothing of the feature is called vault: "vault" is
+the key directory's second copy (above) and the feeders' token vault (`src/feeders/token-vault.ts`),
+both readable by the service.
+
+| German | English | Notes |
+|---|---|---|
+| versiegelter Eintrag | sealed entry (`sealed_entry`, id `<scope>-s<nnnn>`) | ref `groundnote:sealed/<scope>/<sid>[@<n>]`, internal `sealed/<scope>/<sid>@<n>`; one age file per version (`sealed_version`, `sealed_blob`); the whole is the sealed store (`src/sealed/`) |
+| Schlüsselhalter | key holder (`key_holder`) | kinds `always-on`, `interactive`, `recovery`; decrypts on its own machine and never sends a key |
+| Unterzeichner | signer | a person's SSH signing key (Secretive, Touch ID), never the login key; plus an offline recovery signer; listed only in the strict chain |
+| Empfängerkette · Epoche · Stufe | recipient chain (`sealed_recipient_set`) · epoch · tier `standard` · `strict` | the strict chain is the trust root (`signers`, `kind_floors`) |
+| Vorgang | operation (`sealed_operation`, `op-<12>`) | signed statement: purpose, refs, requesters, sinks, `max_releases`, `not_after` |
+| Entsiegelung | release (`sealed_release`, `sealed_release_outcome`) | only inside an operation; sinks `endpoint:<id>`, `display`, `caller`, `restore` |
+| Siegel (des Grabsteins) | tombstone seal (`redaction_seal`) | **not** a sealed entry; closes a redaction tombstone (redaction.md §1). Deleting a sealed entry writes such a tombstone; prose says "tombstone seal" versus "sealed entry" |
