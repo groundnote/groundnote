@@ -21,9 +21,10 @@ export type PinStoreCode = "sealed-pin-store-permissions" | "sealed-pin-store-co
 export class PinStoreError extends Error {
   constructor(
     readonly code: PinStoreCode,
-    message: string,
+    /** The message without the code, for a CLI that prints `code: detail` itself. */
+    readonly detail: string,
   ) {
-    super(`${code}: ${message}`);
+    super(`${code}: ${detail}`);
   }
 }
 

@@ -2143,8 +2143,8 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   (`groundnote-sealed-expect/1`: `instance`, `scope`, `signers` as `{role, fingerprint}` with the full
   `SshFingerprint`, `recipients` as `{kind, fingerprint}` with the full hex fingerprint, `signing_keys` as `{kind,
   fingerprint}` with the full `SshFingerprint`, `kind_floors` as in the epoch; a regular file of the own user, closed to
-  group and others) or are typed with echo per group, one per line, an empty line ending each group: the first 16
-  characters after `SHA256:` of a signer's or signing key's fingerprint, the first 20 hex characters of a recipient's,
+  group and others) or are typed with echo per group, one per line, an empty line ending each group: at least the first 16 characters after `SHA256:` (typed or pasted with or without `SHA256:`, up to the whole value)
+  of a signer's or signing key's fingerprint, at least the first 20 hex characters of a recipient's,
   a floored kind by name. The
   person takes an online signer's fingerprint from the own key (`ssh-keygen -lf` of the public key Secretive shows),
   an interactive or always-on recipient's from that device (the SHA-256 hex of the recipient `age-plugin-se` prints
@@ -2154,25 +2154,28 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   only with `--expect`; without it the bootstrap is `sealed-first-use-unchecked` (exit 1). Of an epoch's exported
   confirmations at most one per interactive holder of the confirmer epoch is checked with `ssh-keygen`. Before an
   epoch is pinned the CLI shows old and new signers, recipients with the `SshFingerprint` of every interactive and
-  always-on holder's `signing_key` and, for strict, kind floors, and then under `CHANGES` every new holder, new or
-  removed recipient, new or changed signing key and added or dropped floor against the pinned epoch it builds on (for
+  always-on holder's `signing_key` and, for strict, kind floors, and then under `CHANGES` every new holder, a holder's
+  changed kind, new or removed recipient, new or changed signing key and added or dropped floor against the pinned epoch it builds on (for
   a standard epoch without one the pinned strict epoch; `src/sealed/epoch-changes.ts`); `sealed chain show` shows
   the same against the stored epoch it builds on. An online signer's epoch with a new recipient or a new or changed
-  signing key needs, instead of `ja`, the first 16 characters after `SHA256:` of each such signing key and the first
+  signing key needs, instead of `ja`, at least the first 16 characters after `SHA256:` (typed or pasted with or without `SHA256:`, up to the whole value) of each such signing key and at least the first
   20 hex characters of each new recipient's fingerprint, typed from the holder's device; a wrong value is the alarm
   `sealed-pin-value-mismatch`. `sealed chain draft` runs on the host, which writes the draft the person signs, so
   before `ssh-keygen -Y sign` the person copies the draft to the own machine and runs `groundnote sealed chain verify
-  --scope <s> --instance <name> --file <draft>`: for a file without `format` it shows the unsigned draft against the
-  own pin with every change called out and checks nothing cryptographically. A recovery signer's epoch is pinned at once; an online signer's
+  --scope <s> --instance <name> --draft --file <draft>`: only with `--draft` is a file without `format` taken as an
+  unsigned draft (without it, it is `sealed-export-invalid`); it shows the draft against the own pin with every change and
+  every voided epoch called out and checks nothing cryptographically, and a draft that forks the pin (`sealed-chain-fork`),
+  builds on an epoch older than the pin (`sealed-epoch-not-next`) or names another strict epoch than the pinned one
+  (`sealed-strict-epoch-mismatch`) is an alarm with exit 3. A recovery signer's epoch is pinned at once; an online signer's
   epoch only with a holder's `SealedPinConfirm` from the export and a typed `ja` after old and new signers
-  (`signerView`) and recipients were shown; without a confirmation it waits. The pin store (`src/sealed/pin-store.ts`)
+  (`signerView`) and recipients were shown; without a confirmation it waits. Strict and standard run apart as far as `verifyNextEpoch` lets them: a strict epoch that waits stops only strict and the standard epochs naming a later strict epoch; a standard epoch that waits holds strict as well, since it verifies only while the strict epoch it names is the pinned one and a later strict pin would leave it unpinnable for good; a recovery signer's standard rebase that voids the waiting epoch frees strict at once. The pin store (`src/sealed/pin-store.ts`)
   keeps per instance, scope and tier one file of JSON lines `{tier, epoch, sha256, set}` under
   `$XDG_CONFIG_HOME/groundnote/sealed-pins/<instance>/<scope>/` (default `~/.config/…`, `--pin-dir`), `<instance>`
   always the operator's `--instance`, directories 0700,
   files 0600, all of the own user, written by rename under a lock file; it pins only a `VerifiedEpoch` and refuses a fork
   (`sealed-chain-fork`) and an epoch that does not build on its pin. `sealed chain verify` does the same without
-  prompts or writes. The CLI and a holder encrypt only to the recipients of the pinned epoch (`encryptionRecipients`),
-  so a holder the host registered without a signed epoch gets nothing.
+  prompts or writes. The CLI and a holder encrypt only to the recipients of the pinned epoch (`encryptionRecipients`,
+  added with its first caller in PR 3/4), so a holder the host registered without a signed epoch gets nothing.
 - **Scope binding.** A holder may sit in the chains of several scopes; it pins the chains per scope and
   verifies every statement only for its `instance` and against the strict chain of exactly its `scope`.
 - A blob goes to the chain `max(scope tier, kind min_tier)` and records `tier` and `epoch`; holders refuse

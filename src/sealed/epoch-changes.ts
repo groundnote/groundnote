@@ -3,7 +3,8 @@ import type { RecipientSet } from "./statements.js";
 
 /**
  * What an epoch changes against the epoch it builds on (architecture.md §16.5, D424), for `sealed chain show`, `pin` and
- * `verify`: new and removed holders and recipients, new and changed signing keys, added and dropped kind floors. A new
+ * `verify`: new and removed holders and recipients, a holder's changed kind, new and changed signing keys, added and
+ * dropped kind floors. A new
  * recipient and a new or changed signing key carry the value a person types from the holder's device before an online
  * signer's epoch is pinned, since the host drafted the epoch and its signer may not have seen the keys.
  */
@@ -29,13 +30,14 @@ export function epochChanges(before: RecipientSet | null, after: RecipientSet): 
   const old = before?.recipients ?? [];
   const holders = new Set(old.map((r) => r.holder));
   for (const r of after.recipients) {
+    const was = old.find((o) => o.holder === r.holder);
     if (!holders.has(r.holder)) changes.push({ text: `new holder ${r.holder} (${r.kind})` });
+    if (was !== undefined && was.kind !== r.kind) changes.push({ text: `changed kind of ${r.holder} ${was.kind} -> ${r.kind}` });
     if (!old.some((o) => o.fingerprint === r.fingerprint)) {
       changes.push({ text: `new recipient ${r.kind} ${r.holder} ${r.fingerprint}`, typed: { label: `the ${r.kind} recipient of ${r.holder}`, shape: "hex", value: r.fingerprint } });
     }
     if (r.kind === "recovery") continue;
     const key = sshFingerprint(r.signing_key);
-    const was = old.find((o) => o.holder === r.holder);
     const wasKey = was === undefined || was.kind === "recovery" ? undefined : sshFingerprint(was.signing_key);
     if (wasKey === key) continue;
     const text = wasKey === undefined ? `new signing key of ${r.holder} ${key}` : `changed signing key of ${r.holder} ${wasKey} -> ${key}`;

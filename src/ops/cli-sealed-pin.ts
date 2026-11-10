@@ -14,16 +14,17 @@ import type { RecipientSet, SealedSigner, StrictRecipientSet } from "../sealed/s
 import { JSON_FLAG } from "./cli-args.js";
 import { cliConfigPath } from "./cli-credentials.js";
 import { CommandError, CommandUsageError, EXIT, type CommandIo } from "./cli-io.js";
-import { compareFirstUse, printMismatch, readExpectation, typeExpectation, type Expectation } from "./cli-sealed-first-use.js";
+import { compareFirstUse, printMismatch, readExpectation, typeExpectation, TYPED_PROMPT, typedMatches, typedValue, type Expectation } from "./cli-sealed-first-use.js";
 
 /**
  * `groundnote sealed chain pin|verify` (architecture.md §16.5, cli.md, D424): local, without the ops socket. Fetches the
  * export of a scope's chains over `ssh` or reads it from a file, checks every epoch after the own pin with
- * `verifyNextEpoch` against the local pin store, and pins what `pinDecision` allows: a bootstrap after every signer and
- * every recipient matched values from outside the host (`--expect` or typed), an online signer's epoch with a holder's
- * `SealedPinConfirm` and a typed `ja`, a recovery signer's epoch at once. The instance is the operator's `--instance`,
- * never the export's, and a remote stays bound to the instance it was first pinned for. A fork against the pin store, a
- * foreign instance and a first-use mismatch are an alarm and pin nothing.
+ * `verifyNextEpoch` against the local pin store, and pins what `pinDecision` allows: a bootstrap after every signer, every
+ * recipient, every holder's signing key and every kind floor matched values from outside the host (`--expect` or typed),
+ * an online signer's epoch with a holder's `SealedPinConfirm` and a typed `ja` or the typed changed values, a recovery
+ * signer's epoch at once. The instance is the operator's `--instance`, never the export's, and a remote stays bound to
+ * the instance it was first pinned for. A fork against the pin store, a foreign instance and a first-use mismatch are an
+ * alarm and pin nothing more.
  */
 
 /** The file `export` writes and `pin` and `verify` read: every epoch and confirmation as signed, nothing the host derived. */
@@ -35,9 +36,6 @@ export const SYSTEM_SSH = "/usr/bin/ssh";
 const SSH_TARGET = /^(?:[A-Za-z0-9._][A-Za-z0-9._-]{0,63}@)?[A-Za-z0-9_][A-Za-z0-9._-]{0,252}$/;
 const REMOTE_TIMEOUT_MS = 60_000;
 const MAX_EXPORT_BYTES = 16 * 1024 * 1024;
-const SSH_PREFIX = "SHA256:";
-const TYPED_SSH_CHARS = 16;
-const TYPED_HEX_CHARS = 20;
 
 const SignedPair = z.object({ statement: z.string(), signature: z.string() }).strict();
 const ExportedEpoch = z.object({ tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1), statement: z.string(), signature: z.string(), confirmations: z.array(SignedPair) }).strict();
@@ -134,10 +132,13 @@ function readExportFile(path: string): string {
   }
 }
 
-type Loaded = { kind: "export"; data: z.infer<typeof ExportFile> } | { kind: "draft"; set: RecipientSet };
+type Loaded = { kind: "export"; data: z.infer<typeof ExportFile> } | { kind: "draft"; set: RecipientSet; sha256: string };
 
-/** The export, or for `verify --file` an unsigned draft as `sealed chain draft` wrote it (no `format`), shown only. */
-async function loadExport(mode: Mode, values: { remote?: string; file?: string }, scope: string, io: CommandIo, ssh: string): Promise<Loaded> {
+/**
+ * The export, or with `verify --draft --file` an unsigned draft as `sealed chain draft` wrote it (no `format`), shown
+ * only. A file without `format` is a draft only on `--draft`, so an export the host stripped is never shown as one.
+ */
+async function loadExport(values: { remote?: string; file?: string; draft?: boolean }, scope: string, io: CommandIo, ssh: string): Promise<Loaded> {
   let text: string;
   if (values.remote !== undefined) {
     if (!SSH_TARGET.test(values.remote)) throw new CommandUsageError("--remote needs [user@]host without a leading -");
@@ -151,31 +152,44 @@ async function loadExport(mode: Mode, values: { remote?: string; file?: string }
   } catch {
     throw new CommandError("sealed-export-invalid", "the export is not JSON");
   }
-  if (mode === "verify" && values.file !== undefined && typeof value === "object" && value !== null && !("format" in value)) {
-    const draft = parseSignedStatement("groundnote-sealed-set", Buffer.from(text, "utf8"));
-    if (!draft.ok) throw new CommandError(draft.code, "the file is neither an export nor a draft of sealed chain draft");
+  if (values.draft === true) {
+    const bytes = Buffer.from(text, "utf8");
+    const draft = parseSignedStatement("groundnote-sealed-set", bytes);
+    if (!draft.ok) throw new CommandError(draft.code, "the file is no draft of sealed chain draft");
     if (draft.statement.scope !== scope) throw new CommandError("sealed-wrong-scope", `the draft is of scope ${draft.statement.scope}`);
-    return { kind: "draft", set: draft.statement };
+    return { kind: "draft", set: draft.statement, sha256: epochSha256(bytes) };
   }
   const parsed = ExportFile.safeParse(value);
-  if (!parsed.success) throw new CommandError("sealed-export-invalid", `the export is no ${CHAIN_EXPORT_FORMAT}`);
+  if (!parsed.success) throw new CommandError("sealed-export-invalid", `the export is no ${CHAIN_EXPORT_FORMAT} (an unsigned draft needs verify --draft)`);
   if (parsed.data.scope !== scope) throw new CommandError("sealed-wrong-scope", `the export is of scope ${parsed.data.scope}`);
   return { kind: "export", data: parsed.data };
 }
 
 /**
- * `verify --file <draft>` before `ssh-keygen -Y sign`: the draft against the own pin, with every change called out. The
- * host wrote the draft, so this is what the person compares before signing; nothing is checked cryptographically.
+ * `verify --draft --file <draft>` before `ssh-keygen -Y sign`: the draft against the own pin, with every change and every
+ * voided epoch called out. The host wrote the draft, so this is what the person compares before signing; nothing is
+ * checked cryptographically. A draft that voids a pin, builds on an epoch older than the pin or names another strict
+ * epoch than the pinned one would be refused by `pin`, so it is an alarm here already.
  */
-function showDraft(io: CommandIo, store: PinStore, set: RecipientSet): void {
+function showDraft(io: CommandIo, store: PinStore, set: RecipientSet, sha256: string): void {
   const base = baseOf(set);
   const pins = store.history(set.tier);
-  const strictAt = (n: number): StrictRecipientSet | undefined => store.history("strict").flatMap((pin) => (pin.set.tier === "strict" && pin.set.epoch === n ? [pin.set] : []))[0];
+  const strictPins = store.history("strict").flatMap((pin) => (pin.set.tier === "strict" ? [pin.set] : []));
+  const strictAt = (n: number): StrictRecipientSet | undefined => strictPins.find((pinned) => pinned.epoch === n);
   const before = base === 0 ? (set.tier === "standard" ? (strictAt(set.strict_epoch) ?? null) : null) : (pins.find((pin) => pin.set.epoch === base)?.set ?? null);
   io.stderr(`draft of ${set.tier} epoch ${String(set.epoch)}, unsigned: compare it, then sign it with ssh-keygen -Y sign\n`);
+  if (set.supersedes !== undefined) {
+    const voided = set.supersedes.voided.map((_, i) => base + 1 + i).map((n) => `${String(n)}${pins.some((pin) => pin.set.epoch === n) ? " (pinned here)" : ""}`);
+    io.stderr(`  rebase on epoch ${String(base)}, voids epochs ${voided.join(", ")}\n`);
+  }
   if (base !== 0 && before === null) io.stderr(`  epoch ${String(base)} it builds on is not pinned here: everything below counts as new\n`);
   const signers = set.tier === "strict" ? { before: before?.tier === "strict" ? before.signers : [], after: set.signers } : { before: [], after: strictAt(set.strict_epoch)?.signers ?? [] };
   showSet(io, signers, before, set);
+  const at = { tier: set.tier, epoch: set.epoch };
+  if (pins.some((pin) => chainFork(pin, set, sha256))) throw new Alarm("sealed-chain-fork", at);
+  if (base < (pins.at(-1)?.set.epoch ?? 0)) throw new Alarm("sealed-epoch-not-next", at);
+  const strictNow = strictPins.at(-1)?.epoch;
+  if (set.tier === "standard" && strictNow !== undefined && set.strict_epoch !== strictNow) throw new Alarm("sealed-strict-epoch-mismatch", at);
 }
 
 function candidatesOf(epochs: readonly ExportedEpoch[]): Candidate[] {
@@ -246,10 +260,8 @@ async function typedChanges(walk: Walk, epoch: VerifiedEpoch, changes: readonly 
   const typed = changes.flatMap((change) => (change.typed === undefined ? [] : [change.typed]));
   if (typed.length === 0) return false;
   for (const value of typed) {
-    const ssh = value.shape === "ssh";
-    const want = ssh ? value.value.slice(SSH_PREFIX.length, SSH_PREFIX.length + TYPED_SSH_CHARS) : value.value.slice(0, TYPED_HEX_CHARS);
-    const line = await ask(walk.io, `first ${ssh ? `${String(TYPED_SSH_CHARS)} characters after ${SSH_PREFIX}` : `${String(TYPED_HEX_CHARS)} hex characters`} of ${value.label}'s fingerprint, from the holder's device: `);
-    if ((ssh ? line : line.toLowerCase()) !== want) {
+    const line = await ask(walk.io, `${value.label}: ${TYPED_PROMPT[value.shape]}, from the holder's device: `);
+    if (!typedMatches(value.shape, typedValue(value.shape, line), value.value)) {
       walk.io.stderr(`  typed value does not match ${value.label}\n`);
       throw new Alarm("sealed-pin-value-mismatch", { tier: epoch.set.tier, epoch: epoch.set.epoch });
     }
@@ -262,7 +274,10 @@ async function ask(io: CommandIo, prompt: string): Promise<string> {
   return (await io.stdin.readLine(prompt)).trim();
 }
 
-/** First use: every signer and recipient against the expectation file or typed values; any difference is an alarm. */
+/**
+ * First use: every signer, recipient, holder's signing key and kind floor against the expectation file or typed values;
+ * any difference is an alarm.
+ */
 async function firstUseMatches(walk: Walk, epoch: VerifiedEpoch): Promise<void> {
   const expectation = walk.expectation ?? (await typeExpectation((prompt) => ask(walk.io, prompt)));
   const result = compareFirstUse(epoch.set, expectation);
@@ -347,15 +362,47 @@ function decline(walk: Walk, at: { tier: string; epoch: number }, code: string):
   return false;
 }
 
-/** Strict and standard interleaved: a standard epoch goes first while it names the strict epoch pinned now. */
+const strictEpochOf = (candidate: Candidate): number => (candidate.set.tier === "standard" ? candidate.set.strict_epoch : candidate.set.epoch);
+
+function skipAll(walk: Walk, rest: readonly Candidate[], reason: (candidate: Candidate) => string): void {
+  for (const candidate of rest) walk.report.skipped.push({ tier: candidate.set.tier, epoch: candidate.set.epoch, reason: reason(candidate) });
+}
+
+/**
+ * Strict and standard as far apart as the contract lets them run. A standard epoch verifies only while the strict epoch
+ * it names is the pinned one (`verifyNextEpoch`), so it goes first while it names that one. A strict epoch that waits
+ * stops strict only: standard epochs naming the pinned strict epoch go on, those naming a later one wait for it. A
+ * standard epoch that waits holds strict as well, since a later strict pin would leave it naming a strict epoch that is
+ * no longer the pinned one, and it could never be pinned; a recovery signer's standard rebase that voids it frees strict.
+ */
 async function walkChains(walk: Walk, strict: Candidate[], standard: Candidate[]): Promise<void> {
   for (;;) {
     const nextStandard = standard[0];
-    const useStandard = nextStandard !== undefined && (strict.length === 0 || (nextStandard.set.tier === "standard" && nextStandard.set.strict_epoch === walk.pinned.strict?.set.epoch));
+    const useStandard = nextStandard !== undefined && (strict.length === 0 || strictEpochOf(nextStandard) === walk.pinned.strict?.set.epoch);
     const next = useStandard ? standard.shift() : strict.shift();
     if (next === undefined) return;
-    if (!(await step(walk, next))) {
-      for (const rest of [...strict, ...standard]) walk.report.skipped.push({ tier: rest.set.tier, epoch: rest.set.epoch, reason: "builds on an epoch not pinned" });
+    if (await step(walk, next)) continue;
+    if (next.set.tier === "standard" || walk.report.declined !== null) {
+      skipAll(walk, standard, () => "builds on an epoch not pinned");
+      skipAll(walk, strict, () => (walk.report.declined === null ? `waits until standard epoch ${String(next.set.epoch)} is pinned, which names the pinned strict epoch` : "builds on an epoch not pinned"));
+      return;
+    }
+    skipAll(walk, strict, () => "builds on an epoch not pinned");
+    await standardAlone(walk, standard);
+    return;
+  }
+}
+
+/** The standard chain after strict stopped: on while its epochs name the pinned strict epoch (or an older one: an alarm). */
+async function standardAlone(walk: Walk, standard: Candidate[]): Promise<void> {
+  const at = walk.pinned.strict?.set.epoch ?? 0;
+  for (const [i, candidate] of standard.entries()) {
+    if (strictEpochOf(candidate) > at) {
+      skipAll(walk, standard.slice(i), (rest) => `waits for strict epoch ${String(strictEpochOf(rest))}`);
+      return;
+    }
+    if (!(await step(walk, candidate))) {
+      skipAll(walk, standard.slice(i + 1), () => "builds on an epoch not pinned");
       return;
     }
   }
@@ -376,22 +423,13 @@ function printReport(io: CommandIo, json: boolean | undefined, mode: Mode, repor
   if (report.pinned.length === 0 && report.skipped.length === 0 && report.alarm === null && report.declined === null) io.stderr("nothing new to pin\n");
 }
 
-function storeCall<T>(run: () => T): T {
-  try {
-    return run();
-  } catch (error) {
-    if (error instanceof PinStoreError) throw new CommandError(error.code, error.message);
-    throw error;
-  }
-}
-
 /** The instance is the operator's: the export must name it, and a known remote must have been pinned for it. */
 function checkInstance(io: CommandIo, root: string, remote: string | undefined, instance: string, exported: string): void {
   if (exported !== instance) {
     io.stderr(`  the export names instance ${exported}, --instance is ${instance}\n`);
     throw new Alarm("sealed-instance-mismatch");
   }
-  const known = remote === undefined ? undefined : storeCall(() => rememberedInstance(root, remote));
+  const known = remote === undefined ? undefined : rememberedInstance(root, remote);
   if (known !== undefined && known !== instance) {
     io.stderr(`  ${String(remote)} was first pinned for instance ${known}\n`);
     throw new Alarm("sealed-remote-instance-mismatch");
@@ -400,8 +438,26 @@ function checkInstance(io: CommandIo, root: string, remote: string | undefined, 
 
 /** The first pin run over a remote binds it to the operator's instance; the check before the walk saw it unbound or equal. */
 function bindRemote(root: string, remote: string, instance: string): void {
-  const bound = storeCall(() => rememberRemote(root, remote, instance));
+  const bound = rememberRemote(root, remote, instance);
   if (!bound.ok) throw new Alarm(bound.code);
+}
+
+async function walkExport(input: Omit<Walk, "pinned" | "strictHistory">, exported: z.infer<typeof ExportFile>): Promise<void> {
+  const { store, report } = input;
+  const strictHistory = store.history("strict").flatMap((pin) => (pin.set.tier === "strict" ? [pin.set] : []));
+  const all = candidatesOf(exported.epochs);
+  const strict = chainAfterPin(store, "strict", all, report);
+  const standard = chainAfterPin(store, "standard", all, report);
+  await walkChains({ ...input, pinned: store.pinned(), strictHistory }, strict, standard);
+}
+
+/**
+ * A run that stops without an alarm (pin store, terminal, input): a pin store error becomes `code: message` with exit 1,
+ * and what was pinned before it is still reported, on stderr, so the person knows where the chain stands.
+ */
+function stopped(io: CommandIo, mode: Mode, report: Report, error: unknown): unknown {
+  if (report.pinned.length > 0) printReport(io, false, mode, report);
+  return error instanceof PinStoreError ? new CommandError(error.code, error.detail) : error;
 }
 
 async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): Promise<number> {
@@ -409,7 +465,7 @@ async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): P
     args,
     strict: true,
     allowPositionals: true,
-    options: { ...JSON_FLAG, scope: { type: "string" }, instance: { type: "string" }, remote: { type: "string" }, file: { type: "string" }, expect: { type: "string" }, "ssh-keygen": { type: "string" }, "pin-dir": { type: "string" } },
+    options: { ...JSON_FLAG, scope: { type: "string" }, instance: { type: "string" }, remote: { type: "string" }, file: { type: "string" }, draft: { type: "boolean" }, expect: { type: "string" }, "ssh-keygen": { type: "string" }, "pin-dir": { type: "string" } },
   });
   if (positionals.length > 0) throw new CommandUsageError(`sealed chain ${mode} takes no positional arguments`);
   const scope = ScopeName.safeParse(values.scope);
@@ -417,31 +473,25 @@ async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): P
   const instance = ScopeName.safeParse(values.instance);
   if (!instance.success) throw new CommandUsageError("--instance <name> with the instance's name is required");
   if ((values.remote === undefined) === (values.file === undefined)) throw new CommandUsageError("exactly one of --remote <[user@]host> and --file <export> is required");
+  if (values.draft === true && (mode !== "verify" || values.file === undefined)) throw new CommandUsageError("--draft only with sealed chain verify --file <draft>");
   const keygen = trustedSshKeygen(values["ssh-keygen"] ?? IMAGE_SSH_KEYGEN);
   if (!keygen.ok) throw new CommandError(keygen.code, keygen.detail);
   const expectation = values.expect === undefined ? undefined : readExpectation(resolve(io.cwd, values.expect), instance.data, scope.data);
-  const loaded = await loadExport(mode, values, scope.data, io, ssh);
+  const loaded = await loadExport(values, scope.data, io, ssh);
   const root = values["pin-dir"] === undefined ? join(dirname(cliConfigPath(io)), "sealed-pins") : resolve(io.cwd, values["pin-dir"]);
   const report: Report = { pinned: [], skipped: [], alarm: null, declined: null };
   try {
     checkInstance(io, root, values.remote, instance.data, loaded.kind === "export" ? loaded.data.instance : loaded.set.instance);
-    const store = storeCall(() => openPinStore({ root, instance: instance.data, scope: scope.data, create: mode === "pin" }));
+    const store = openPinStore({ root, instance: instance.data, scope: scope.data, create: mode === "pin" });
     if (loaded.kind === "draft") {
-      showDraft(io, store, loaded.set);
+      showDraft(io, store, loaded.set, loaded.sha256);
       return EXIT.ok;
     }
-    const exported = loaded.data;
-    const strictHistory = store.history("strict").flatMap((pin) => (pin.set.tier === "strict" ? [pin.set] : []));
-    const ctx = { keygen: keygen.path, instance: instance.data, scope: scope.data };
-    const walk: Walk = { mode, io, ctx, expectation, store, pinned: store.pinned(), strictHistory, report };
-    const all = candidatesOf(exported.epochs);
-    const strict = chainAfterPin(store, "strict", all, report);
-    const standard = chainAfterPin(store, "standard", all, report);
-    await walkChains(walk, strict, standard);
+    await walkExport({ mode, io, ctx: { keygen: keygen.path, instance: instance.data, scope: scope.data }, expectation, store, report }, loaded.data);
     if (mode === "pin" && values.remote !== undefined) bindRemote(root, values.remote, instance.data);
   } catch (error) {
-    if (!(error instanceof Alarm)) throw error;
-    report.alarm = { code: error.code, ...error.at };
+    if (error instanceof Alarm) report.alarm = { code: error.code, ...error.at };
+    else throw stopped(io, mode, report, error);
   }
   printReport(io, values.json, mode, report);
   if (report.alarm !== null) return EXIT.verifyFailed;

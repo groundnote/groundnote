@@ -8,6 +8,7 @@ import { runCommand } from "../../src/ops/cli-run.js";
 import { EXPECT_FORMAT } from "../../src/ops/cli-sealed-first-use.js";
 import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "../../src/ops/cli-sealed-pin.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
+import { epochChanges } from "../../src/sealed/epoch-changes.js";
 import { openPinStore } from "../../src/sealed/pin-store.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import type { Recipient, RecipientSet, StandardRecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
@@ -150,7 +151,7 @@ describe("sealed chain pin", () => {
     const right = harness(dir, typed());
     expect(await pin(args(dir, file), right.io)).toBe(EXIT.ok);
     expect(right.prompts).toHaveLength(13);
-    expect(right.prompts[0]).toContain("online signer 1: first 16 characters after SHA256:");
+    expect(right.prompts[0]).toContain("online signer 1: the first 16 or more characters after SHA256: of its fingerprint (with or without SHA256:)");
     expect(pinned(dir)).toEqual([1]);
   });
 
@@ -234,7 +235,7 @@ describe("sealed chain pin", () => {
     expect(await pin(args(dir, confirmed), declined.io)).toBe(EXIT.failed);
     expect(declined.err()).toContain("sealed-pin-declined");
     expect(pinned(dir)).toEqual([1, 2]);
-    const yes = harness(dir, ["ja", alwaysOn.fingerprint.slice(0, 20), key16(alwaysOn.signing_key)]);
+    const yes = harness(dir, ["ja", alwaysOn.fingerprint, `SHA256:${key16(alwaysOn.signing_key)}`]);
     expect(await pin(args(dir, confirmed), yes.io)).toBe(EXIT.ok);
     expect(yes.prompts).toHaveLength(3);
     expect(yes.err()).toContain(`! new signing key of ${alwaysOn.holder} ${sshFingerprint(alwaysOn.signing_key)}`);
@@ -361,8 +362,10 @@ describe("sealed chain pin", () => {
     const swapped: StandardRecipientSet = { ...standardSet(2, 1), recipients: [interactive, { ...alwaysOn, signing_key: newKey.publicKey }, recoveryHolder] };
     const draft = join(dir, "acme-standard-2.json");
     writeFileSync(draft, canonicalJson(swapped));
+    await expect(verify(args(dir, draft), harness(dir).io)).rejects.toThrow("an unsigned draft needs verify --draft");
+    await expect(pin([...args(dir, draft), "--draft"], harness(dir).io)).rejects.toThrow("--draft only with sealed chain verify");
     const shown = harness(dir);
-    expect(await verify(args(dir, draft), shown.io)).toBe(EXIT.ok);
+    expect(await verify([...args(dir, draft), "--draft"], shown.io)).toBe(EXIT.ok);
     expect(shown.err()).toContain("draft of standard epoch 2, unsigned");
     expect(shown.err()).toContain(`! changed signing key of ${alwaysOn.holder} ${sshFingerprint(alwaysOn.signing_key)} -> ${sshFingerprint(newKey.publicKey)}`);
     const file = exportFile(dir, [{ set: strictSet(1), by: online }, { set: standard1, by: online, confirmed: true }, { set: swapped, by: online, confirmed: true }]);
@@ -372,9 +375,88 @@ describe("sealed chain pin", () => {
     expect(justJa.prompts[0]).toContain(`the signing key of always-on holder ${alwaysOn.holder}`);
     const standardPins = (): number[] => openPinStore({ root: join(dir, "pins"), instance: "inst-a", scope: "acme", create: false }).history("standard").map((p) => p.set.epoch);
     expect(standardPins()).toEqual([1]);
-    const right = harness(dir, [key16(newKey.publicKey)]);
+    const wrongStrict = join(dir, "acme-standard-2-wrong.json");
+    writeFileSync(wrongStrict, canonicalJson({ ...swapped, strict_epoch: 2 }));
+    const named = harness(dir);
+    expect(await verify([...args(dir, wrongStrict), "--draft"], named.io)).toBe(EXIT.verifyFailed);
+    expect(named.err()).toContain("ALARM sealed-strict-epoch-mismatch at standard epoch 2");
+    const right = harness(dir, [sshFingerprint(newKey.publicKey)]);
     expect(await pin(args(dir, file), right.io)).toBe(EXIT.ok);
     expect(right.prompts).toHaveLength(1);
     expect(standardPins()).toEqual([1, 2]);
+  });
+
+  it("a typed or pasted fingerprint counts with or without SHA256:, as its start or whole, never shorter than the least length", async () => {
+    const dir = tempDir("groundnote-pin-");
+    const file = exportFile(dir, [{ set: strictSet(1), by: online }]);
+    const short = harness(dir, typed().map((value, i) => (i === 0 ? value.slice(0, 15) : value)));
+    expect(await pin(args(dir, file), short.io)).toBe(EXIT.verifyFailed);
+    expect(short.err()).toContain("ALARM sealed-first-use-mismatch");
+    const forms = [
+      sshFingerprint(online.publicKey), "", sshFingerprint(recovery.publicKey).slice(7, 30), "",
+      interactive.fingerprint, "", "", recoveryHolder.fingerprint.slice(0, 32).toUpperCase(), "",
+      `SHA256:${key16(interactive.signing_key)}`, "", "", "",
+    ];
+    expect(await pin(args(dir, file), harness(dir, forms).io)).toBe(EXIT.ok);
+    expect(pinned(dir)).toEqual([1]);
+  });
+
+  it("a waiting strict epoch lets standard epochs naming the pinned strict epoch go on; a waiting standard epoch holds strict", async () => {
+    const dir = tempDir("groundnote-pin-");
+    const base: Exported[] = [{ set: strictSet(1), by: online }, { set: standardSet(1, 1), by: recovery }];
+    expect(await pin(args(dir, exportFile(dir, base)), harness(dir, typed()).io)).toBe(EXIT.ok);
+    const run = harness(dir);
+    const file = exportFile(dir, [...base, { set: strictSet(2), by: online }, { set: standardSet(2, 1), by: recovery }, { set: standardSet(3, 2), by: recovery }]);
+    expect(await pin(args(dir, file), run.io)).toBe(EXIT.ok);
+    expect(run.err()).toContain("skipped strict epoch 2: waits for a holder's SealedPinConfirm");
+    expect(run.err()).toContain("pinned standard epoch 2 (recovery-signer)");
+    expect(run.err()).toContain("skipped standard epoch 3: waits for strict epoch 2");
+    const standardPins = openPinStore({ root: join(dir, "pins"), instance: "inst-a", scope: "acme", create: false }).history("standard").map((p) => p.set.epoch);
+    expect([pinned(dir), standardPins]).toEqual([[1], [1, 2]]);
+    const held = tempDir("groundnote-pin-");
+    expect(await pin(args(held, exportFile(held, [{ set: strictSet(1), by: online }])), harness(held, typed()).io)).toBe(EXIT.ok);
+    const holding = harness(held);
+    expect(await pin(args(held, exportFile(held, [{ set: strictSet(1), by: online }, { set: standardSet(1, 1), by: online }, { set: strictSet(2), by: recovery }])), holding.io)).toBe(EXIT.ok);
+    expect(holding.err()).toContain("skipped strict epoch 2: waits until standard epoch 1 is pinned");
+    expect(pinned(held)).toEqual([1]);
+  });
+
+  it("an unsigned strict rebase on base 0 shown as a draft is an alarm, with the pinned epochs it voids", async () => {
+    const dir = tempDir("groundnote-pin-");
+    expect(await pin(args(dir, exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: recovery }])), harness(dir, typed()).io)).toBe(EXIT.ok);
+    const draft = join(dir, "acme-strict-3.json");
+    writeFileSync(draft, canonicalJson(strictSet(3, { supersedes: { base: 0, base_sha256: null, voided: [sha(strictSet(1)), sha(strictSet(2))] } })));
+    const run = harness(dir);
+    expect(await verify([...args(dir, draft), "--draft"], run.io)).toBe(EXIT.verifyFailed);
+    expect(run.err()).toContain("rebase on epoch 0, voids epochs 1 (pinned here), 2 (pinned here)");
+    expect(run.err()).toContain("ALARM sealed-chain-fork at strict epoch 3");
+    expect(pinned(dir)).toEqual([1, 2]);
+  });
+
+  it("a pin file open to others and a lock left behind end as code: message with exit 1, after reporting what was pinned", async () => {
+    const dir = tempDir("groundnote-pin-");
+    expect(await pin(args(dir, exportFile(dir, [{ set: strictSet(1), by: online }])), harness(dir, typed()).io)).toBe(EXIT.ok);
+    const run = (file: string): Promise<{ code: number; err: string }> => {
+      const h = harness(dir);
+      return runCommand(["sealed", "chain", "pin", ...args(dir, file)], h.io, () => () => Promise.reject(new Error("no ops"))).then((code) => ({ code, err: h.err() }));
+    };
+    const strictFile = join(dir, "pins", "inst-a", "acme", "strict.jsonl");
+    chmodSync(strictFile, 0o644);
+    const open = await run(exportFile(dir, [{ set: strictSet(1), by: online }]));
+    expect(open.code).toBe(EXIT.failed);
+    expect(open.err).toContain(`sealed-pin-store-permissions: ${strictFile} is open to group or others (chmod 600)`);
+    chmodSync(strictFile, 0o600);
+    writeFileSync(join(dir, "pins", "inst-a", "acme", "standard.lock"), "");
+    const busy = await run(exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: recovery }, { set: standardSet(1, 2), by: recovery }]));
+    expect(busy.code).toBe(EXIT.failed);
+    expect(busy.err).toContain("pinned strict epoch 2 (recovery-signer)\n");
+    expect(busy.err).toMatch(/sealed-pin-store-busy: \S+standard\.lock exists/);
+    expect(pinned(dir)).toEqual([1, 2]);
+  });
+
+  it("CHANGES name a holder whose kind changed under the same holder id", () => {
+    const moved = { ...interactive, kind: "always-on" as const };
+    const texts = epochChanges(strictSet(1), strictSet(2, { recipients: [moved, recoveryHolder] })).map((change) => change.text);
+    expect(texts).toContain(`changed kind of ${interactive.holder} interactive -> always-on`);
   });
 });

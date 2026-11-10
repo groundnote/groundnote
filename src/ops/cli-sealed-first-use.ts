@@ -55,12 +55,29 @@ const GROUPS: readonly { what: string; shape: Shape; source: string }[] = [
 
 const shapeOf = (what: string): Shape => GROUPS.find((group) => group.what === what)?.shape ?? "name";
 
+/** What the prompts ask for: a start of at least the least length, or the whole value as copied. */
+export const TYPED_PROMPT: Record<"ssh" | "hex", string> = {
+  ssh: `the first ${String(SIGNER_CHARS)} or more characters after ${SIGNER_PREFIX} of its fingerprint (with or without ${SIGNER_PREFIX})`,
+  hex: `the first ${String(RECIPIENT_CHARS)} or more hex characters of its fingerprint`,
+};
+
+/** A typed or pasted value as the full one is written: `SHA256:` added when it was left out, hex in lower case. */
+export function typedValue(shape: "ssh" | "hex", line: string): string {
+  if (shape === "hex") return line.toLowerCase();
+  return line.startsWith(SIGNER_PREFIX) ? line : `${SIGNER_PREFIX}${line}`;
+}
+
+/** A start counts only at its least length, so a short one never matches by accident; longer counts while it fits. */
+export function typedMatches(shape: "ssh" | "hex", typed: string, full: string): boolean {
+  return typed.length >= LEAST[shape] && full.startsWith(typed);
+}
+
 /** Reads `--expect`: a regular file of the own user, closed to group and others, of this instance and scope. */
 export function readExpectation(path: string, instance: string, scope: string): Expectation {
   try {
     checkPrivate(path, "file");
   } catch (error) {
-    if (error instanceof PinStoreError) throw new CommandError("sealed-expect-permissions", error.message);
+    if (error instanceof PinStoreError) throw new CommandError("sealed-expect-permissions", error.detail);
     if (error instanceof Error && "code" in error && error.code === "ENOENT") throw new CommandError("sealed-expect-invalid", `cannot read the expectation ${path}`);
     throw error;
   }
@@ -92,27 +109,23 @@ function exported(set: RecipientSet): Entry[] {
 /** Typed values: per role and kind one line each, an empty line ends the group. Echoed, these are no secrets. */
 export async function typeExpectation(ask: (prompt: string) => Promise<string>): Promise<Expectation> {
   const typed: Entry[] = [];
-  const asked: Record<Shape, string> = {
-    ssh: `first ${String(SIGNER_CHARS)} characters after ${SIGNER_PREFIX} of its fingerprint`,
-    hex: `first ${String(RECIPIENT_CHARS)} hex characters of its fingerprint`,
-    name: "the kind's name",
-  };
+  const asked: Record<Shape, string> = { ...TYPED_PROMPT, name: "the kind's name" };
   for (const group of GROUPS) {
     for (let n = 1; ; n++) {
       const line = await ask(`${group.what} ${String(n)}: ${asked[group.shape]}, ${group.source} (empty line: no more): `);
       if (line === "") break;
-      typed.push({ what: group.what, value: group.shape === "ssh" ? `${SIGNER_PREFIX}${line}` : group.shape === "hex" ? line.toLowerCase() : line });
+      typed.push({ what: group.what, value: group.shape === "name" ? line : typedValue(group.shape, line) });
     }
   }
   return typed;
 }
 
-/** A typed start counts only at its full length, so a short one never matches by accident; a kind only as a whole. */
+/** A fingerprint as its start or whole (`typedMatches`), a kind only as a whole. */
 function covers(expected: Entry, actual: Entry): boolean {
   if (expected.what !== actual.what) return false;
   const shape = shapeOf(expected.what);
   if (shape === "name") return expected.value === actual.value;
-  return expected.value.length >= LEAST[shape] && actual.value.startsWith(expected.value);
+  return typedMatches(shape, expected.value, actual.value);
 }
 
 /** Matches expectation and export one to one; returns what the export holds unexpected and what it lacks. */

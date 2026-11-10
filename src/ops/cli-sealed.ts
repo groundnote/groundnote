@@ -99,7 +99,7 @@ async function draft(args: string[], io: CommandIo, ops: () => OpsCall): Promise
   writeNew(out, answer.statement);
   emit(io, values.json, { ...answer, file: out }, () => {
     io.stderr(`drafted ${answer.tier} epoch ${String(answer.epoch)} of ${scope} to ${out}\n`);
-    io.stderr(`check it on your own machine first: groundnote sealed chain verify --scope ${scope} --instance <name> --file ${out}\n`);
+    io.stderr(`check it on your own machine first: groundnote sealed chain verify --scope ${scope} --instance <name> --draft --file ${out}\n`);
     io.stderr(`sign it on the signer's machine: ssh-keygen -Y sign -n ${answer.namespace} -f <signer key> ${out}\n`);
     io.stderr(`then: groundnote sealed chain submit ${scope} ${out}\n`);
   });
