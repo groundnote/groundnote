@@ -4,15 +4,16 @@ import { ScopeName } from "../config/scope-name.js";
 import { checkPrivate, PinStoreError } from "../sealed/pin-store.js";
 import { sshFingerprint } from "../sealed/ssh-signature.js";
 import type { RecipientSet } from "../sealed/statements.js";
-import { Sha256, SshFingerprint } from "../sealed/statements.js";
+import { SealedKind, Sha256, SshFingerprint } from "../sealed/statements.js";
 import { CommandError, type CommandIo } from "./cli-io.js";
 
 /**
  * The first-use comparison of `sealed chain pin` (architecture.md §16.5, D424): at a bootstrap every signer and every
- * recipient of the epoch is compared against values from outside the host, from an expectation file (`--expect`) or
- * typed. The host's root knows the public recovery key, so comparing recovery alone would pin a chain with its own online
- * signer and holders. Both sides are compared as sets: a value of the export nobody expected and an expected value the
- * export lacks are both a mismatch.
+ * recipient of the epoch, every holder's signing key and every kind floor is compared against values from outside the
+ * host, from an expectation file (`--expect`) or typed. The host's root knows the public recovery key, so comparing
+ * recovery alone would pin a chain with its own online signer and holders; a holder's signing key it swapped would let it
+ * sign that holder's `SealedPinConfirm`; a floor it dropped would move a kind into the standard chain. Both sides are
+ * compared as sets: a value of the export nobody expected and an expected value the export lacks are both a mismatch.
  */
 
 export const EXPECT_FORMAT = "groundnote-sealed-expect/1";
@@ -26,6 +27,8 @@ const ExpectFile = z.object({
   scope: ScopeName,
   signers: z.array(z.object({ role: z.enum(["online", "recovery"]), fingerprint: SshFingerprint }).strict()),
   recipients: z.array(z.object({ kind: z.enum(["interactive", "always-on", "recovery"]), fingerprint: Sha256 }).strict()),
+  signing_keys: z.array(z.object({ kind: z.enum(["interactive", "always-on"]), fingerprint: SshFingerprint }).strict()),
+  kind_floors: z.partialRecord(SealedKind, z.literal("strict")),
 }).strict();
 
 /** One value to compare: `what` names role or kind, `value` is a full fingerprint or, typed, its start. */
@@ -36,13 +39,21 @@ export interface Entry {
 
 export type Expectation = readonly Entry[];
 
-const GROUPS = [
-  { what: "online signer", signer: true, source: "from your own key (ssh-keygen -lf, Secretive)" },
-  { what: "recovery signer", signer: true, source: "from paper" },
-  { what: "interactive recipient", signer: false, source: "from age-plugin-se on that device" },
-  { what: "always-on recipient", signer: false, source: "from age-plugin-se on that device" },
-  { what: "recovery recipient", signer: false, source: "from paper" },
-] as const;
+type Shape = "ssh" | "hex" | "name";
+const LEAST: Record<Shape, number> = { ssh: SIGNER_PREFIX.length + SIGNER_CHARS, hex: RECIPIENT_CHARS, name: 0 };
+
+const GROUPS: readonly { what: string; shape: Shape; source: string }[] = [
+  { what: "online signer", shape: "ssh", source: "from your own key (ssh-keygen -lf, Secretive)" },
+  { what: "recovery signer", shape: "ssh", source: "from paper" },
+  { what: "interactive recipient", shape: "hex", source: "from age-plugin-se on that device" },
+  { what: "always-on recipient", shape: "hex", source: "from age-plugin-se on that device" },
+  { what: "recovery recipient", shape: "hex", source: "from paper" },
+  { what: "interactive signing key", shape: "ssh", source: "from the holder's key on that device (ssh-keygen -lf, Secretive)" },
+  { what: "always-on signing key", shape: "ssh", source: "from the holder's key on that device (ssh-keygen -lf)" },
+  { what: "kind floor", shape: "name", source: "from your own list of kinds that stay strict" },
+];
+
+const shapeOf = (what: string): Shape => GROUPS.find((group) => group.what === what)?.shape ?? "name";
 
 /** Reads `--expect`: a regular file of the own user, closed to group and others, of this instance and scope. */
 export function readExpectation(path: string, instance: string, scope: string): Expectation {
@@ -65,33 +76,43 @@ export function readExpectation(path: string, instance: string, scope: string): 
   return [
     ...parsed.data.signers.map((s) => ({ what: `${s.role} signer`, value: s.fingerprint })),
     ...parsed.data.recipients.map((r) => ({ what: `${r.kind} recipient`, value: r.fingerprint })),
+    ...parsed.data.signing_keys.map((k) => ({ what: `${k.kind} signing key`, value: k.fingerprint })),
+    ...Object.keys(parsed.data.kind_floors).map((kind) => ({ what: "kind floor", value: kind })),
   ];
 }
 
-/** What the export holds: every signer by `SshFingerprint`, every recipient by its hex fingerprint. */
+/** What the export holds: signers and signing keys by `SshFingerprint`, recipients by hex fingerprint, floors by kind. */
 function exported(set: RecipientSet): Entry[] {
   const signers = set.tier === "strict" ? set.signers.map((s) => ({ what: `${s.role} signer`, value: sshFingerprint(s.key) })) : [];
-  return [...signers, ...set.recipients.map((r) => ({ what: `${r.kind} recipient`, value: r.fingerprint }))];
+  const floors = set.tier === "strict" ? Object.keys(set.kind_floors).map((kind) => ({ what: "kind floor", value: kind })) : [];
+  const keys = set.recipients.flatMap((r) => (r.kind === "recovery" ? [] : [{ what: `${r.kind} signing key`, value: sshFingerprint(r.signing_key) }]));
+  return [...signers, ...set.recipients.map((r) => ({ what: `${r.kind} recipient`, value: r.fingerprint })), ...keys, ...floors];
 }
 
 /** Typed values: per role and kind one line each, an empty line ends the group. Echoed, these are no secrets. */
 export async function typeExpectation(ask: (prompt: string) => Promise<string>): Promise<Expectation> {
   const typed: Entry[] = [];
+  const asked: Record<Shape, string> = {
+    ssh: `first ${String(SIGNER_CHARS)} characters after ${SIGNER_PREFIX} of its fingerprint`,
+    hex: `first ${String(RECIPIENT_CHARS)} hex characters of its fingerprint`,
+    name: "the kind's name",
+  };
   for (const group of GROUPS) {
-    const chars = group.signer ? `${String(SIGNER_CHARS)} characters after ${SIGNER_PREFIX}` : `${String(RECIPIENT_CHARS)} hex characters`;
     for (let n = 1; ; n++) {
-      const line = await ask(`${group.what} ${String(n)}: first ${chars} of its fingerprint, ${group.source} (empty line: no more): `);
+      const line = await ask(`${group.what} ${String(n)}: ${asked[group.shape]}, ${group.source} (empty line: no more): `);
       if (line === "") break;
-      typed.push({ what: group.what, value: group.signer ? `${SIGNER_PREFIX}${line}` : line.toLowerCase() });
+      typed.push({ what: group.what, value: group.shape === "ssh" ? `${SIGNER_PREFIX}${line}` : group.shape === "hex" ? line.toLowerCase() : line });
     }
   }
   return typed;
 }
 
-/** A typed start counts only at its full length, so a short one never matches by accident. */
+/** A typed start counts only at its full length, so a short one never matches by accident; a kind only as a whole. */
 function covers(expected: Entry, actual: Entry): boolean {
-  const least = expected.what.endsWith("signer") ? SIGNER_PREFIX.length + SIGNER_CHARS : RECIPIENT_CHARS;
-  return expected.what === actual.what && expected.value.length >= least && actual.value.startsWith(expected.value);
+  if (expected.what !== actual.what) return false;
+  const shape = shapeOf(expected.what);
+  if (shape === "name") return expected.value === actual.value;
+  return expected.value.length >= LEAST[shape] && actual.value.startsWith(expected.value);
 }
 
 /** Matches expectation and export one to one; returns what the export holds unexpected and what it lacks. */

@@ -1,15 +1,16 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import type { PinnedChains, SealedContext, VerifiedEpoch, VerifiedPinConfirm } from "../sealed/chain.js";
-import { chainFork, effectiveChain, epochSha256, parseSignedStatement, pinDecision, signerView, verifyNextEpoch, verifyPinConfirm } from "../sealed/chain.js";
+import { baseOf, chainFork, effectiveChain, epochSha256, parseSignedStatement, pinDecision, signerView, verifyNextEpoch, verifyPinConfirm } from "../sealed/chain.js";
 import { trustedSshKeygen } from "../sealed/keygen-path.js";
 import { openPinStore, PinStoreError, rememberedInstance, rememberRemote, type PinStore } from "../sealed/pin-store.js";
 import { IMAGE_SSH_KEYGEN, sshFingerprint } from "../sealed/ssh-signature.js";
-import type { RecipientSet, StrictRecipientSet } from "../sealed/statements.js";
+import { epochChanges, type EpochChange } from "../sealed/epoch-changes.js";
+import type { RecipientSet, SealedSigner, StrictRecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { cliConfigPath } from "./cli-credentials.js";
 import { CommandError, CommandUsageError, EXIT, type CommandIo } from "./cli-io.js";
@@ -34,6 +35,9 @@ export const SYSTEM_SSH = "/usr/bin/ssh";
 const SSH_TARGET = /^(?:[A-Za-z0-9._][A-Za-z0-9._-]{0,63}@)?[A-Za-z0-9_][A-Za-z0-9._-]{0,252}$/;
 const REMOTE_TIMEOUT_MS = 60_000;
 const MAX_EXPORT_BYTES = 16 * 1024 * 1024;
+const SSH_PREFIX = "SHA256:";
+const TYPED_SSH_CHARS = 16;
+const TYPED_HEX_CHARS = 20;
 
 const SignedPair = z.object({ statement: z.string(), signature: z.string() }).strict();
 const ExportedEpoch = z.object({ tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1), statement: z.string(), signature: z.string(), confirmations: z.array(SignedPair) }).strict();
@@ -76,10 +80,16 @@ class Alarm extends Error {
   }
 }
 
+/**
+ * No forwarding whatever the operator's ssh config says: a forwarded agent would let root on the host ask Secretive for a
+ * signature, a forwarded port or X11 display would open the operator's machine to it.
+ */
+export const SSH_OPTIONS = ["-a", "-x", "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "BatchMode=yes"] as const;
+
 /** Fetches the export with `ssh` without a shell: fixed arguments, `--` before the target, the scope already validated. */
 function fetchRemote(ssh: string, target: string, scope: string): Promise<string> {
   return new Promise((done, fail) => {
-    const args = ["-o", "BatchMode=yes", "--", target, "groundnote", "sealed", "chain", "export", scope, "--stdout"];
+    const args = [...SSH_OPTIONS, "--", target, "groundnote", "sealed", "chain", "export", scope, "--stdout"];
     const child = spawn(ssh, args, { shell: false, stdio: ["ignore", "pipe", "pipe"], timeout: REMOTE_TIMEOUT_MS });
     const out: Buffer[] = [];
     let size = 0;
@@ -97,24 +107,43 @@ function fetchRemote(ssh: string, target: string, scope: string): Promise<string
     });
     child.on("close", (code) => {
       if (size > MAX_EXPORT_BYTES) fail(new CommandError("sealed-remote-failed", "the export is larger than 16 MiB"));
-      else if (code !== 0) fail(new CommandError("sealed-remote-failed", `ssh ${target} exited with ${String(code)}${err === "" ? "" : `: ${err.trim()}`}`));
+      else if (code !== 0) fail(new CommandError("sealed-remote-failed", `ssh ${target} exited with ${String(code)}${err === "" ? "" : `: ${printable(err)}`}`));
       else done(Buffer.concat(out).toString("utf8"));
     });
   });
 }
 
-async function loadExport(values: { remote?: string; file?: string }, scope: string, io: CommandIo, ssh: string): Promise<z.infer<typeof ExportFile>> {
+/** The host's stderr without control characters, so it cannot move the cursor or recolour the operator's terminal. */
+function printable(text: string): string {
+  return text.replace(/\p{Cc}/gu, " ").trim();
+}
+
+/** At most 16 MiB, checked on the open file before it is read. */
+function readExportFile(path: string): string {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    throw new CommandUsageError(`cannot read the export ${path}`);
+  }
+  try {
+    if (fstatSync(fd).size > MAX_EXPORT_BYTES) throw new CommandError("sealed-export-invalid", "the export is larger than 16 MiB");
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+type Loaded = { kind: "export"; data: z.infer<typeof ExportFile> } | { kind: "draft"; set: RecipientSet };
+
+/** The export, or for `verify --file` an unsigned draft as `sealed chain draft` wrote it (no `format`), shown only. */
+async function loadExport(mode: Mode, values: { remote?: string; file?: string }, scope: string, io: CommandIo, ssh: string): Promise<Loaded> {
   let text: string;
   if (values.remote !== undefined) {
     if (!SSH_TARGET.test(values.remote)) throw new CommandUsageError("--remote needs [user@]host without a leading -");
     text = await fetchRemote(ssh, values.remote, scope);
   } else {
-    const path = resolve(io.cwd, values.file ?? "");
-    try {
-      text = readFileSync(path, "utf8");
-    } catch {
-      throw new CommandUsageError(`cannot read the export ${path}`);
-    }
+    text = readExportFile(resolve(io.cwd, values.file ?? ""));
   }
   let value: unknown;
   try {
@@ -122,10 +151,31 @@ async function loadExport(values: { remote?: string; file?: string }, scope: str
   } catch {
     throw new CommandError("sealed-export-invalid", "the export is not JSON");
   }
+  if (mode === "verify" && values.file !== undefined && typeof value === "object" && value !== null && !("format" in value)) {
+    const draft = parseSignedStatement("groundnote-sealed-set", Buffer.from(text, "utf8"));
+    if (!draft.ok) throw new CommandError(draft.code, "the file is neither an export nor a draft of sealed chain draft");
+    if (draft.statement.scope !== scope) throw new CommandError("sealed-wrong-scope", `the draft is of scope ${draft.statement.scope}`);
+    return { kind: "draft", set: draft.statement };
+  }
   const parsed = ExportFile.safeParse(value);
   if (!parsed.success) throw new CommandError("sealed-export-invalid", `the export is no ${CHAIN_EXPORT_FORMAT}`);
   if (parsed.data.scope !== scope) throw new CommandError("sealed-wrong-scope", `the export is of scope ${parsed.data.scope}`);
-  return parsed.data;
+  return { kind: "export", data: parsed.data };
+}
+
+/**
+ * `verify --file <draft>` before `ssh-keygen -Y sign`: the draft against the own pin, with every change called out. The
+ * host wrote the draft, so this is what the person compares before signing; nothing is checked cryptographically.
+ */
+function showDraft(io: CommandIo, store: PinStore, set: RecipientSet): void {
+  const base = baseOf(set);
+  const pins = store.history(set.tier);
+  const strictAt = (n: number): StrictRecipientSet | undefined => store.history("strict").flatMap((pin) => (pin.set.tier === "strict" && pin.set.epoch === n ? [pin.set] : []))[0];
+  const before = base === 0 ? (set.tier === "standard" ? (strictAt(set.strict_epoch) ?? null) : null) : (pins.find((pin) => pin.set.epoch === base)?.set ?? null);
+  io.stderr(`draft of ${set.tier} epoch ${String(set.epoch)}, unsigned: compare it, then sign it with ssh-keygen -Y sign\n`);
+  if (base !== 0 && before === null) io.stderr(`  epoch ${String(base)} it builds on is not pinned here: everything below counts as new\n`);
+  const signers = set.tier === "strict" ? { before: before?.tier === "strict" ? before.signers : [], after: set.signers } : { before: [], after: strictAt(set.strict_epoch)?.signers ?? [] };
+  showSet(io, signers, before, set);
 }
 
 function candidatesOf(epochs: readonly ExportedEpoch[]): Candidate[] {
@@ -153,19 +203,58 @@ function chainAfterPin(store: PinStore, tier: RecipientSet["tier"], all: readonl
   return after.filter((entry) => entry.voidedBy === null);
 }
 
-function showEpoch(walk: Walk, epoch: VerifiedEpoch): void {
-  const { io } = walk;
-  const view = signerView(epoch, (n) => walk.strictHistory.find((set) => set.epoch === n));
-  io.stderr(`${epoch.set.tier} epoch ${String(epoch.set.epoch)}, signed by ${epoch.signer.role} signer ${epoch.signer.fingerprint}\n`);
-  for (const [label, signers] of [["old", view.before], ["new", view.after]] as const) {
-    io.stderr(`  ${label} signers:${signers.length === 0 ? " none" : ""}\n`);
-    for (const s of signers) io.stderr(`    ${s.role.padEnd(8)} ${sshFingerprint(s.key)}\n`);
+/** Old and new signers, recipients with signing keys and kind floors, then every change against `before`, called out. */
+function showSet(io: CommandIo, signers: { before: readonly SealedSigner[]; after: readonly SealedSigner[] }, before: RecipientSet | null, set: RecipientSet): EpochChange[] {
+  for (const [label, list] of [["old", signers.before], ["new", signers.after]] as const) {
+    io.stderr(`  ${label} signers:${list.length === 0 ? " none" : ""}\n`);
+    for (const s of list) io.stderr(`    ${s.role.padEnd(8)} ${sshFingerprint(s.key)}\n`);
   }
-  for (const [label, set] of [["old", epoch.previous], ["new", epoch.set]] as const) {
-    const recipients = set?.recipients ?? [];
+  for (const [label, shown] of [["old", before], ["new", set]] as const) {
+    const recipients = shown?.recipients ?? [];
     io.stderr(`  ${label} recipients:${recipients.length === 0 ? " none" : ""}\n`);
-    for (const r of recipients) io.stderr(`    ${r.kind.padEnd(11)} ${r.holder} ${r.fingerprint}\n`);
+    for (const r of recipients) io.stderr(`    ${r.kind.padEnd(11)} ${r.holder} ${r.fingerprint}${r.kind === "recovery" ? "" : ` signing key ${sshFingerprint(r.signing_key)}`}\n`);
   }
+  if (set.tier === "strict") {
+    for (const [label, shown] of [["old", before], ["new", set]] as const) {
+      const floors = shown?.tier === "strict" ? Object.keys(shown.kind_floors).sort() : [];
+      io.stderr(`  ${label} kind floors (strict):${floors.length === 0 ? " none" : ` ${floors.join(", ")}`}\n`);
+    }
+  }
+  const changes = epochChanges(before, set);
+  io.stderr(`  CHANGES:${changes.length === 0 ? " none" : ""}\n`);
+  for (const change of changes) io.stderr(`    ! ${change.text}\n`);
+  return changes;
+}
+
+/** What `epoch` is compared against: the pinned epoch it builds on, for a standard one without it the pinned strict epoch. */
+function baselineOf(epoch: VerifiedEpoch): RecipientSet | null {
+  if (epoch.bootstrap) return null;
+  return epoch.previous ?? epoch.confirmers;
+}
+
+function showEpoch(walk: Walk, epoch: VerifiedEpoch): EpochChange[] {
+  const view = signerView(epoch, (n) => walk.strictHistory.find((set) => set.epoch === n));
+  walk.io.stderr(`${epoch.set.tier} epoch ${String(epoch.set.epoch)}, signed by ${epoch.signer.role} signer ${epoch.signer.fingerprint}\n`);
+  return showSet(walk.io, view, baselineOf(epoch), epoch.set);
+}
+
+/**
+ * An online signer's epoch with a new recipient or a new or changed signing key: the person types the start of each such
+ * fingerprint from the holder's device instead of `ja`, because the host drafted the epoch. A wrong value is an alarm.
+ */
+async function typedChanges(walk: Walk, epoch: VerifiedEpoch, changes: readonly EpochChange[]): Promise<boolean> {
+  const typed = changes.flatMap((change) => (change.typed === undefined ? [] : [change.typed]));
+  if (typed.length === 0) return false;
+  for (const value of typed) {
+    const ssh = value.shape === "ssh";
+    const want = ssh ? value.value.slice(SSH_PREFIX.length, SSH_PREFIX.length + TYPED_SSH_CHARS) : value.value.slice(0, TYPED_HEX_CHARS);
+    const line = await ask(walk.io, `first ${ssh ? `${String(TYPED_SSH_CHARS)} characters after ${SSH_PREFIX}` : `${String(TYPED_HEX_CHARS)} hex characters`} of ${value.label}'s fingerprint, from the holder's device: `);
+    if ((ssh ? line : line.toLowerCase()) !== want) {
+      walk.io.stderr(`  typed value does not match ${value.label}\n`);
+      throw new Alarm("sealed-pin-value-mismatch", { tier: epoch.set.tier, epoch: epoch.set.epoch });
+    }
+  }
+  return true;
 }
 
 async function ask(io: CommandIo, prompt: string): Promise<string> {
@@ -182,9 +271,17 @@ async function firstUseMatches(walk: Walk, epoch: VerifiedEpoch): Promise<void> 
   throw new Alarm("sealed-first-use-mismatch", { tier: epoch.set.tier, epoch: epoch.set.epoch });
 }
 
+/**
+ * The first confirmation that counts. Only one per interactive holder of the confirmer epoch reaches `ssh-keygen`, so an
+ * export padded with confirmations costs at most one check per holder.
+ */
 async function firstConfirm(walk: Walk, epoch: VerifiedEpoch, raw: ExportedEpoch): Promise<VerifiedPinConfirm | undefined> {
+  const open = new Set(epoch.confirmers.recipients.flatMap((r) => (r.kind === "interactive" ? [r.holder] : [])));
   for (const pair of raw.confirmations) {
-    const checked = await verifyPinConfirm(walk.ctx, epoch, { bytes: Buffer.from(pair.statement, "utf8"), signature: pair.signature });
+    const bytes = Buffer.from(pair.statement, "utf8");
+    const parsed = parseSignedStatement("groundnote-sealed-pin", bytes);
+    if (!parsed.ok || !open.delete(parsed.statement.holder)) continue;
+    const checked = await verifyPinConfirm(walk.ctx, epoch, { bytes, signature: pair.signature });
     if (checked.ok) return checked.confirm;
     walk.io.stderr(`  a confirmation of ${epoch.set.tier} epoch ${String(epoch.set.epoch)} does not count: ${checked.code}\n`);
   }
@@ -212,7 +309,7 @@ async function step(walk: Walk, candidate: Candidate): Promise<boolean> {
   const verified = await verifyNextEpoch(walk.ctx, walk.pinned, { bytes: candidate.bytes, signature: candidate.raw.signature });
   if (!verified.ok) throw new Alarm(verified.code, at);
   const epoch = verified.epoch;
-  showEpoch(walk, epoch);
+  const changes = showEpoch(walk, epoch);
   const confirm = await firstConfirm(walk, epoch, candidate.raw);
   const decision = pinDecision(epoch, null, { personConfirmed: false, ...(confirm === undefined ? {} : { confirm }) });
   if (decision.action === "refuse") throw new Alarm(decision.code, at);
@@ -221,14 +318,18 @@ async function step(walk: Walk, candidate: Candidate): Promise<boolean> {
     return false;
   }
   if (decision.action === "ask-person") {
-    if (walk.mode === "verify" && walk.expectation === undefined) return record(walk, epoch, "needs the first-use comparison");
+    if (walk.mode === "verify" && walk.expectation === undefined) {
+      walk.report.declined ??= { ...at, code: "sealed-first-use-unchecked" };
+      return record(walk, epoch, "first use not checked, needs --expect");
+    }
     await firstUseMatches(walk, epoch);
     take(walk, epoch, "first-use-confirmed");
     return true;
   }
   if (decision.ground === "holder-confirmed") {
-    if (walk.mode === "verify") return record(walk, epoch, "needs ja");
-    if ((await ask(walk.io, `pin ${at.tier} epoch ${String(at.epoch)}? type ja: `)) !== "ja") return decline(walk, at, "sealed-pin-declined");
+    if (walk.mode === "verify") return record(walk, epoch, changes.some((change) => change.typed !== undefined) ? "needs the changed values typed" : "needs ja");
+    const typed = await typedChanges(walk, epoch, changes);
+    if (!typed && (await ask(walk.io, `pin ${at.tier} epoch ${String(at.epoch)}? type ja: `)) !== "ja") return decline(walk, at, "sealed-pin-declined");
   }
   if (walk.mode === "verify") return record(walk, epoch, decision.ground);
   take(walk, epoch, decision.ground);
@@ -319,12 +420,17 @@ async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): P
   const keygen = trustedSshKeygen(values["ssh-keygen"] ?? IMAGE_SSH_KEYGEN);
   if (!keygen.ok) throw new CommandError(keygen.code, keygen.detail);
   const expectation = values.expect === undefined ? undefined : readExpectation(resolve(io.cwd, values.expect), instance.data, scope.data);
-  const exported = await loadExport(values, scope.data, io, ssh);
+  const loaded = await loadExport(mode, values, scope.data, io, ssh);
   const root = values["pin-dir"] === undefined ? join(dirname(cliConfigPath(io)), "sealed-pins") : resolve(io.cwd, values["pin-dir"]);
   const report: Report = { pinned: [], skipped: [], alarm: null, declined: null };
   try {
-    checkInstance(io, root, values.remote, instance.data, exported.instance);
+    checkInstance(io, root, values.remote, instance.data, loaded.kind === "export" ? loaded.data.instance : loaded.set.instance);
     const store = storeCall(() => openPinStore({ root, instance: instance.data, scope: scope.data, create: mode === "pin" }));
+    if (loaded.kind === "draft") {
+      showDraft(io, store, loaded.set);
+      return EXIT.ok;
+    }
+    const exported = loaded.data;
     const strictHistory = store.history("strict").flatMap((pin) => (pin.set.tier === "strict" ? [pin.set] : []));
     const ctx = { keygen: keygen.path, instance: instance.data, scope: scope.data };
     const walk: Walk = { mode, io, ctx, expectation, store, pinned: store.pinned(), strictHistory, report };

@@ -22,11 +22,11 @@ const AT = "2026-11-10T10:00:00Z";
 let online: SshTestKey;
 let recovery: SshTestKey;
 let interactiveKey: SshTestKey;
-let interactive: Recipient;
-let alwaysOn: Recipient;
+let interactive: Extract<Recipient, { kind: "interactive" }>;
+let alwaysOn: Extract<Recipient, { kind: "always-on" }>;
 let recoveryHolder: Extract<Recipient, { kind: "recovery" }>;
 let rootOnline: SshTestKey;
-let rootHolder: Recipient;
+let rootHolder: Extract<Recipient, { kind: "interactive" }>;
 
 beforeAll(async () => {
   online = sshKey("ecdsa");
@@ -112,17 +112,24 @@ function harness(dir: string, answers: string[] = []): Harness {
 }
 
 const signer16 = (key: SshTestKey): string => sshFingerprint(key.publicKey).slice(7, 23);
-/** The person's typed values for `strictSet(1)`, per group online, recovery signer, interactive, always-on, recovery recipient. */
-const typed = (onlineKey: SshTestKey = online, holder: Recipient = interactive): string[] => [signer16(onlineKey), "", signer16(recovery), "", holder.fingerprint.slice(0, 20), "", "", recoveryHolder.fingerprint.slice(0, 20), ""];
+const key16 = (key: string): string => sshFingerprint(key).slice(7, 23);
+/**
+ * The person's typed values for `strictSet(1)`, per group: online and recovery signer; interactive, always-on and recovery
+ * recipient; interactive and always-on signing key; kind floors.
+ */
+const typed = (onlineKey: SshTestKey = online, holder: Extract<Recipient, { kind: "interactive" }> = interactive): string[] => [
+  signer16(onlineKey), "", signer16(recovery), "", holder.fingerprint.slice(0, 20), "", "", recoveryHolder.fingerprint.slice(0, 20), "", key16(holder.signing_key), "", "", "",
+];
 const { pin, verify } = chainPinCommands("/nonexistent/ssh");
 const pinned = (dir: string, instance = "inst-a"): number[] => openPinStore({ root: join(dir, "pins"), instance, scope: "acme", create: false }).history("strict").map((p) => p.set.epoch);
 const args = (dir: string, file: string, instance = "inst-a"): string[] => ["--scope", "acme", "--instance", instance, "--file", file, "--pin-dir", join(dir, "pins")];
 
 /** An expectation file as the operator writes it from own key, devices and paper; 0600 unless `mode` says otherwise. */
-function expectFile(dir: string, onlineKey: SshTestKey, recipients: readonly Recipient[], mode = 0o600): string {
+function expectFile(dir: string, onlineKey: SshTestKey, recipients: readonly Recipient[], mode = 0o600, floors: Record<string, "strict"> = {}): string {
   const path = join(dir, `expect-${String(Math.random()).slice(2)}.json`);
   const signers = [{ role: "online", fingerprint: sshFingerprint(onlineKey.publicKey) }, { role: "recovery", fingerprint: sshFingerprint(recovery.publicKey) }];
-  writeFileSync(path, JSON.stringify({ format: EXPECT_FORMAT, instance: "inst-a", scope: "acme", signers, recipients: recipients.map((r) => ({ kind: r.kind, fingerprint: r.fingerprint })) }));
+  const keys = recipients.flatMap((r) => (r.kind === "recovery" ? [] : [{ kind: r.kind, fingerprint: sshFingerprint(r.signing_key) }]));
+  writeFileSync(path, JSON.stringify({ format: EXPECT_FORMAT, instance: "inst-a", scope: "acme", signers, recipients: recipients.map((r) => ({ kind: r.kind, fingerprint: r.fingerprint })), signing_keys: keys, kind_floors: floors }));
   chmodSync(path, mode);
   return path;
 }
@@ -142,7 +149,7 @@ describe("sealed chain pin", () => {
     expect(pinned(dir)).toEqual([]);
     const right = harness(dir, typed());
     expect(await pin(args(dir, file), right.io)).toBe(EXIT.ok);
-    expect(right.prompts).toHaveLength(9);
+    expect(right.prompts).toHaveLength(13);
     expect(right.prompts[0]).toContain("online signer 1: first 16 characters after SHA256:");
     expect(pinned(dir)).toEqual([1]);
   });
@@ -227,9 +234,10 @@ describe("sealed chain pin", () => {
     expect(await pin(args(dir, confirmed), declined.io)).toBe(EXIT.failed);
     expect(declined.err()).toContain("sealed-pin-declined");
     expect(pinned(dir)).toEqual([1, 2]);
-    const yes = harness(dir, ["ja", "ja"]);
+    const yes = harness(dir, ["ja", alwaysOn.fingerprint.slice(0, 20), key16(alwaysOn.signing_key)]);
     expect(await pin(args(dir, confirmed), yes.io)).toBe(EXIT.ok);
-    expect(yes.prompts).toHaveLength(2);
+    expect(yes.prompts).toHaveLength(3);
+    expect(yes.err()).toContain(`! new signing key of ${alwaysOn.holder} ${sshFingerprint(alwaysOn.signing_key)}`);
     expect(pinned(dir)).toEqual([1, 2, 3]);
     expect(openPinStore({ root: join(dir, "pins"), instance: "inst-a", scope: "acme", create: false }).pinned().standard?.set.epoch).toBe(1);
   });
@@ -250,8 +258,9 @@ describe("sealed chain pin", () => {
   it("verify shows what pinning would do and writes nothing", async () => {
     const dir = tempDir("groundnote-pin-");
     const run = harness(dir);
-    expect(await verify(args(dir, exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: recovery }])), run.io)).toBe(EXIT.ok);
-    expect(run.err()).toContain("would pin strict epoch 1 (needs the first-use comparison)");
+    expect(await verify(args(dir, exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: recovery }])), run.io)).toBe(EXIT.failed);
+    expect(run.err()).toContain("would pin strict epoch 1 (first use not checked, needs --expect)");
+    expect(run.err()).toContain("sealed-first-use-unchecked: strict epoch 1 not pinned");
     expect(run.err()).toContain("would pin strict epoch 2 (recovery-signer)");
     expect(existsSync(join(dir, "pins"))).toBe(false);
   });
@@ -264,7 +273,7 @@ describe("sealed chain pin", () => {
     chmodSync(ssh, 0o755);
     const run = harness(dir, typed());
     expect(await chainPinCommands(ssh).pin(["--scope", "acme", "--instance", "inst-a", "--remote", "ops@host.example.org"], run.io)).toBe(EXIT.ok);
-    expect(readFileSync(join(dir, "ssh-args"), "utf8").trimEnd().split("\n")).toEqual(["-o", "BatchMode=yes", "--", "ops@host.example.org", "groundnote", "sealed", "chain", "export", "acme", "--stdout"]);
+    expect(readFileSync(join(dir, "ssh-args"), "utf8").trimEnd().split("\n")).toEqual(["-a", "-x", "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "BatchMode=yes", "--", "ops@host.example.org", "groundnote", "sealed", "chain", "export", "acme", "--stdout"]);
     expect(openPinStore({ root: join(dir, ".config", "groundnote", "sealed-pins"), instance: "inst-a", scope: "acme", create: false }).pinned().strict?.set.epoch).toBe(1);
     for (const target of ["-oProxyCommand=touch", "ops@-oProxyCommand=x", "host;rm"]) {
       const refused = harness(dir);
@@ -292,5 +301,80 @@ describe("sealed chain pin", () => {
     expect(await chainPinCommands(ssh).pin(remote("inst-a"), served2.io)).toBe(EXIT.verifyFailed);
     expect(served2.err()).toContain("ALARM sealed-instance-mismatch");
     expect(existsSync(join(dir, "pins", "inst-b"))).toBe(false);
+  });
+  it("a holder whose signing key root swapped is an alarm at first use, so root never confirms for that holder (S1)", async () => {
+    const dir = tempDir("groundnote-pin-");
+    const rootKey = sshKey("ecdsa");
+    const swapped = { ...interactive, signing_key: rootKey.publicKey };
+    const first = strictSet(1, { recipients: [swapped, recoveryHolder] });
+    const second = strictSet(2, { recipients: [swapped, rootHolder, recoveryHolder] });
+    const confirm = signStatement(rootKey, "groundnote-sealed-pin", { v: 1, instance: "inst-a", scope: "acme", tier: "strict", epoch: 2, set_sha256: sha(second), holder: interactive.holder, at: AT });
+    const path = exportFile(dir, [{ set: first, by: online }, { set: second, by: online }]);
+    const raw = JSON.parse(readFileSync(path, "utf8")) as { epochs: { confirmations: unknown[] }[] };
+    raw.epochs[1]?.confirmations.push({ statement: Buffer.from(confirm.bytes).toString("utf8"), signature: confirm.signature });
+    writeFileSync(path, JSON.stringify(raw));
+    const fromFile = harness(dir, ["ja"]);
+    expect(await pin([...args(dir, path), "--expect", expectFile(dir, online, [interactive, recoveryHolder])], fromFile.io)).toBe(EXIT.verifyFailed);
+    expect(fromFile.err()).toContain(`in the export, not expected: interactive signing key ${sshFingerprint(rootKey.publicKey)}`);
+    const byHand = harness(dir, typed());
+    expect(await pin(args(dir, path), byHand.io)).toBe(EXIT.verifyFailed);
+    expect(byHand.err()).toContain(`expected, not in the export: interactive signing key SHA256:${key16(interactive.signing_key)}`);
+    expect(pinned(dir)).toEqual([]);
+  });
+
+  it("a kind floor root dropped is an alarm at first use, and later epochs show old and new floors (S3)", async () => {
+    const dir = tempDir("groundnote-pin-");
+    const plain = exportFile(dir, [{ set: strictSet(1), by: online }]);
+    const dropped = harness(dir);
+    expect(await pin([...args(dir, plain), "--expect", expectFile(dir, online, [interactive, recoveryHolder], 0o600, { medical: "strict" })], dropped.io)).toBe(EXIT.verifyFailed);
+    expect(dropped.err()).toContain("expected, not in the export: kind floor medical");
+    const floored = strictSet(1, { kind_floors: { medical: "strict" } });
+    const chain = exportFile(dir, [{ set: floored, by: online }, { set: strictSet(2), by: recovery }]);
+    const shown = harness(dir);
+    expect(await verify([...args(dir, chain), "--expect", expectFile(dir, online, [interactive, recoveryHolder], 0o600, { medical: "strict" })], shown.io)).toBe(EXIT.ok);
+    expect(shown.err()).toContain("  old kind floors (strict): medical\n  new kind floors (strict): none");
+  });
+
+  it("an export file over 16 MiB is refused, and padded confirmations reach ssh-keygen once per holder (S6)", async () => {
+    const dir = tempDir("groundnote-pin-");
+    const big = join(dir, "big.json");
+    writeFileSync(big, Buffer.alloc(16 * 1024 * 1024 + 1, 32));
+    await expect(pin(args(dir, big), harness(dir).io)).rejects.toThrow("larger than 16 MiB");
+    expect(await pin(args(dir, exportFile(dir, [{ set: strictSet(1), by: online }])), harness(dir, typed()).io)).toBe(EXIT.ok);
+    const path = exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: online }]);
+    const forged = signStatement(sshKey("ecdsa"), "groundnote-sealed-pin", { v: 1, instance: "inst-a", scope: "acme", tier: "strict", epoch: 2, set_sha256: sha(strictSet(2)), holder: interactive.holder, at: AT });
+    const stranger = signStatement(sshKey("ecdsa"), "groundnote-sealed-pin", { v: 1, instance: "inst-a", scope: "acme", tier: "strict", epoch: 2, set_sha256: sha(strictSet(2)), holder: "h-zzzzzzzz", at: AT });
+    const raw = JSON.parse(readFileSync(path, "utf8")) as { epochs: { confirmations: unknown[] }[] };
+    for (const signed of [forged, forged, stranger, forged]) raw.epochs[1]?.confirmations.push({ statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature });
+    writeFileSync(path, JSON.stringify(raw));
+    const run = harness(dir);
+    expect(await pin(args(dir, path), run.io)).toBe(EXIT.ok);
+    expect(run.err().split("does not count")).toHaveLength(2);
+    expect(run.err()).toContain("skipped strict epoch 2: waits for a holder's SealedPinConfirm");
+  });
+  it("an online epoch that swaps a holder's signing key pins only after its start was typed from the device, a draft shows it first", async () => {
+    const dir = tempDir("groundnote-pin-");
+    const standard1 = standardSet(1, 1);
+    const first = exportFile(dir, [{ set: strictSet(1), by: online }, { set: standard1, by: online, confirmed: true }]);
+    expect(await pin(args(dir, first), harness(dir, [...typed(), alwaysOn.fingerprint.slice(0, 20), key16(alwaysOn.signing_key)]).io)).toBe(EXIT.ok);
+    const newKey = sshKey("ed25519");
+    const swapped: StandardRecipientSet = { ...standardSet(2, 1), recipients: [interactive, { ...alwaysOn, signing_key: newKey.publicKey }, recoveryHolder] };
+    const draft = join(dir, "acme-standard-2.json");
+    writeFileSync(draft, canonicalJson(swapped));
+    const shown = harness(dir);
+    expect(await verify(args(dir, draft), shown.io)).toBe(EXIT.ok);
+    expect(shown.err()).toContain("draft of standard epoch 2, unsigned");
+    expect(shown.err()).toContain(`! changed signing key of ${alwaysOn.holder} ${sshFingerprint(alwaysOn.signing_key)} -> ${sshFingerprint(newKey.publicKey)}`);
+    const file = exportFile(dir, [{ set: strictSet(1), by: online }, { set: standard1, by: online, confirmed: true }, { set: swapped, by: online, confirmed: true }]);
+    const justJa = harness(dir, ["ja"]);
+    expect(await pin(args(dir, file), justJa.io)).toBe(EXIT.verifyFailed);
+    expect(justJa.err()).toContain("ALARM sealed-pin-value-mismatch at standard epoch 2");
+    expect(justJa.prompts[0]).toContain(`the signing key of always-on holder ${alwaysOn.holder}`);
+    const standardPins = (): number[] => openPinStore({ root: join(dir, "pins"), instance: "inst-a", scope: "acme", create: false }).history("standard").map((p) => p.set.epoch);
+    expect(standardPins()).toEqual([1]);
+    const right = harness(dir, [key16(newKey.publicKey)]);
+    expect(await pin(args(dir, file), right.io)).toBe(EXIT.ok);
+    expect(right.prompts).toHaveLength(1);
+    expect(standardPins()).toEqual([1, 2]);
   });
 });

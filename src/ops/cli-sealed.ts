@@ -3,6 +3,10 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
+import { baseOf, parseSignedStatement } from "../sealed/chain.js";
+import { epochChanges } from "../sealed/epoch-changes.js";
+import { sshFingerprint } from "../sealed/ssh-signature.js";
+import type { RecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "./cli-sealed-pin.js";
@@ -95,6 +99,7 @@ async function draft(args: string[], io: CommandIo, ops: () => OpsCall): Promise
   writeNew(out, answer.statement);
   emit(io, values.json, { ...answer, file: out }, () => {
     io.stderr(`drafted ${answer.tier} epoch ${String(answer.epoch)} of ${scope} to ${out}\n`);
+    io.stderr(`check it on your own machine first: groundnote sealed chain verify --scope ${scope} --instance <name> --file ${out}\n`);
     io.stderr(`sign it on the signer's machine: ssh-keygen -Y sign -n ${answer.namespace} -f <signer key> ${out}\n`);
     io.stderr(`then: groundnote sealed chain submit ${scope} ${out}\n`);
   });
@@ -119,9 +124,31 @@ function showSigners(io: CommandIo, label: string, signers: readonly z.infer<typ
   for (const s of signers) io.stderr(`    ${s.role.padEnd(8)} ${s.ssh_fingerprint}\n`);
 }
 
-function showRecipients(io: CommandIo, label: string, recipients: readonly z.infer<typeof RecipientOut>[]): void {
-  io.stderr(`  ${label} recipients:${recipients.length === 0 ? " none" : ""}\n`);
-  for (const r of recipients) io.stderr(`    ${r.kind.padEnd(11)} ${r.holder} ${r.fingerprint}\n`);
+function setOf(statement: string): RecipientSet | null {
+  const parsed = parseSignedStatement("groundnote-sealed-set", Buffer.from(statement, "utf8"));
+  return parsed.ok ? parsed.statement : null;
+}
+
+/**
+ * Recipients with the signing key of every holder that signs, and each change against the epoch it builds on (for a
+ * standard epoch on base 0 the strict epoch it names): the person signs drafts the host prepared, so a swapped key must
+ * show here.
+ */
+function showRecipients(io: CommandIo, sets: readonly RecipientSet[], set: RecipientSet | null): void {
+  if (set === null) {
+    io.stderr("  the stored statement does not parse: compare nothing from it\n");
+    return;
+  }
+  const base = baseOf(set);
+  const before = (base === 0 ? (set.tier === "standard" ? sets.find((s) => s.tier === "strict" && s.epoch === set.strict_epoch) : undefined) : sets.find((s) => s.tier === set.tier && s.epoch === base)) ?? null;
+  for (const [label, shown] of [["old", before], ["new", set]] as const) {
+    const recipients = shown?.recipients ?? [];
+    io.stderr(`  ${label} recipients:${recipients.length === 0 ? " none" : ""}\n`);
+    for (const r of recipients) io.stderr(`    ${r.kind.padEnd(11)} ${r.holder} ${r.fingerprint}${r.kind === "recovery" ? "" : ` signing key ${sshFingerprint(r.signing_key)}`}\n`);
+  }
+  const changes = epochChanges(before, set);
+  io.stderr(`  CHANGES:${changes.length === 0 ? " none" : ""}\n`);
+  for (const change of changes) io.stderr(`    ! ${change.text}\n`);
 }
 
 async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
@@ -130,14 +157,14 @@ async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<
   const answer = answerOf(ChainAnswer, await callOps(ops, "sealedChain", { params: { scope } }), "chain");
   emit(io, values.json, answer, () => {
     io.stderr(`${scope} (tier ${answer.tier}, instance ${answer.instance}): ${String(answer.epochs.length)} epochs\n`);
+    const sets = answer.epochs.flatMap((e) => setOf(e.statement) ?? []);
     for (const e of answer.epochs) {
       io.stderr(`${e.tier} epoch ${String(e.epoch)}, signed by ${e.signer_role} signer ${e.signer_fingerprint}, received ${e.received_at}\n`);
       if (e.voided_by !== null) io.stderr(`  voided by epoch ${String(e.voided_by)}\n`);
       io.stderr(`  confirmed by:${e.confirmations.length === 0 ? " none" : ` ${e.confirmations.map((confirm) => confirm.holder).join(", ")}`}\n`);
       showSigners(io, "old", e.signers.before);
       showSigners(io, "new", e.signers.after);
-      showRecipients(io, "old", e.recipients.before);
-      showRecipients(io, "new", e.recipients.after);
+      showRecipients(io, sets, setOf(e.statement));
     }
   });
   return EXIT.ok;
