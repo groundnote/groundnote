@@ -258,7 +258,7 @@ identifiers that change; substance changes are D59–D66 in [abweichungen.md](ab
 ## Sealed entries ([architecture.md](architecture.md) §16, status: specified, not built)
 
 Terms of [proposals/sealed-vault.md](proposals/sealed-vault.md), added ahead of PR 2 of its §17. Identifier
-rule (decision O13, **open**): every identifier of the feature begins with `sealed`; the bare words `seal`,
+rule (decision O13, decided (a) on 2026-11-10): every identifier of the feature begins with `sealed`; the bare words `seal`,
 `unsealed` and `redaction_seal` stay the tombstone's. Nothing of the feature is called vault: "vault" is
 the key directory's second copy (above) and the feeders' token vault (`src/feeders/token-vault.ts`),
 both readable by the service.
