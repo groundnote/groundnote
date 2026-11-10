@@ -190,6 +190,12 @@ describe("architecture", () => {
     expect(importers).toContain("src/http/routes/export.ts");
   });
 
+  it("the import closure of src/sealed/** holds no file of src/keys/**, so MCP may import it under AT1 (§16.2, D422)", () => {
+    const sealed = files.filter(inDir("src/sealed"));
+    expect(sealed).toContain("src/sealed/blob-structure.ts");
+    expect([...closure(graph, sealed)].filter(inDir("src/keys"))).toEqual([]);
+  });
+
   it("AT1c: the closure of src/structure/policy/** stays out of the person path, approval, http and mcp", () => {
     const reached = [...closure(graph, files.filter(isStructurePolicy))];
     const allowedDecision = new Set(["src/decision/policy/secrets.ts", "src/decision/policy/ruleset.ts"]);

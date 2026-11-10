@@ -1,17 +1,17 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { AgeRecipient, RecipientSet, SealedConfirm, SealedPinConfirm, SshPublicKey } from "../../src/sealed/statements.js";
-import { fakeEd25519, sshKey } from "../helpers/sealed-keys.js";
+import { fakeEd25519, sshKey, tagRecipient, x25519Recipient } from "../helpers/sealed-keys.js";
 import type { Recipient } from "../../src/sealed/statements.js";
 
 const KEY = fakeEd25519(1);
 const KEY2 = fakeEd25519(2);
-const BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+const RECIPIENTS = [...Array.from({ length: 4 }, () => tagRecipient()), ...(await Promise.all(Array.from({ length: 4 }, () => x25519Recipient())))];
 const HOLDERS = ["h-aaaaaaaa", "h-bbbbbbbb", "h-cccccccc", "h-dddddddd", "h-eeeeeeee", "h-ffffffff"] as const;
 const KINDS = ["always-on", "interactive", "recovery"] as const;
 
 function entry(kind: Recipient["kind"], holder: string, i: number): Recipient {
-  const base = { holder, recipient: `age1test${BECH32.charAt(i)}`, fingerprint: "a".repeat(64) };
+  const base = { holder, recipient: RECIPIENTS[i] ?? "", fingerprint: "a".repeat(64) };
   return kind === "recovery" ? { ...base, kind } : { ...base, kind, signing_key: KEY };
 }
 
@@ -73,9 +73,11 @@ describe("sealed statements", () => {
     for (const variant of [`${KEY}=`, `${KEY}==`, `ecdsa-sha2-nistp256 ${blob}`]) {
       expect(SshPublicKey.safeParse(variant).success).toBe(false);
     }
-    expect(AgeRecipient.safeParse("age1testq").success).toBe(true);
-    expect(AgeRecipient.safeParse("AGE1TESTQ").success).toBe(false);
-    expect(AgeRecipient.safeParse("age1tesTq").success).toBe(false);
+    const tag = RECIPIENTS[0] ?? "";
+    expect(AgeRecipient.safeParse(tag).success).toBe(true);
+    expect(AgeRecipient.safeParse(tag.toUpperCase()).success).toBe(false);
+    const letter = 8 + tag.slice(8).search(/[a-z]/);
+    expect(AgeRecipient.safeParse(`${tag.slice(0, letter)}${tag.charAt(letter).toUpperCase()}${tag.slice(letter + 1)}`).success).toBe(false);
     const i = entry("interactive", "h-aaaaaaaa", 1);
     const twice = set("strict", [i, entry("recovery", "h-bbbbbbbb", 2), { ...i, holder: "h-cccccccc" }]);
     expect(RecipientSet.safeParse(twice).error?.issues.map((issue) => issue.message)).toContain("sealed-chain-recipient-twice");

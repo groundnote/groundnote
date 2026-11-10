@@ -1681,7 +1681,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D420, D421.
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D420, D421, D422, D423.
 
 ### 16.1 Invariants of the sealed store
 
@@ -1710,7 +1710,11 @@ named by their PR. **AT-S1** (PR 3): no file in `src/search/**`, `src/extraction
 imports `src/sealed/store.ts` (transitive closure as AT1, Q1 decided). **AT-S2** (PR 9): every
 source writer (feeders, the lane path, `/v1/sources`, the Notion connector, attachment text including OCR
 text from a DMS) passes `intake.ts`. `age-encryption` stays imported only by `src/keys/age.ts`; host-side
-encryption to `age1tag1…` uses typage's `TagRecipient`, no plugin, no native code.
+encryption to `age1tag1…` uses typage's `TagRecipient`, no plugin, no native code (`encryptToRecipients`, PR 2d).
+The import closure of `src/sealed/**` holds no file of `src/keys/**` (architecture test, D422), so MCP may import
+`statements.ts` under AT1; the age header and recipients are read by `src/sealed/age-header.ts` and
+`src/sealed/age-recipient.ts`, plain parsing without key material. A later need of `src/keys` is decided by the cut of
+that PR.
 
 ### 16.3 Configuration `sealed` (PR 2 and later)
 
@@ -1873,7 +1877,12 @@ const CandidateId = z.string().regex(/^[a-z][a-z0-9-]{1,39}-c\d{4,}$/);         
 const HolderId = z.string().regex(/^h-[a-z0-9]{8}$/);                  // instance-wide, not bound to a scope
 const SshPublicKey = z.string().regex(/^(ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+={0,2}$/); // one OpenSSH line, no comment
 const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);  // as `ssh-keygen -lf` prints it; every *_fingerprint of a signer
-const HolderKey = { holder: HolderId, recipient: z.string().regex(/^age1(?:tag1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/), // bech32, lower case
+const AgeRecipient = z.string().regex(/^age1(?:tag1)?[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/)  // bech32, lower case
+  .superRefine((recipient, ctx) => {                                    // checksum, zero padding, 32 or 33 bytes, point (D422)
+    const decoded = decodeAgeRecipient(recipient);
+    if (!decoded.ok) ctx.addIssue({ code: "custom", message: decoded.code });
+  });
+const HolderKey = { holder: HolderId, recipient: AgeRecipient,
   fingerprint: Sha256 };                                                // SHA-256 of the recipient string (D420)
 const Recipient = z.discriminatedUnion("kind", [
   z.object({ ...HolderKey, kind: z.literal("always-on"), signing_key: SshPublicKey }).strict(),
@@ -1925,7 +1934,33 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
 - `strict` lists no always-on recipient; `standard` exactly one always-on (Q9), at least one interactive and
   one recovery recipient; the signed `RecipientSet` states this (`chainShape`), so holders, CLI and
   enrolment refuse a chain that breaks it. Epochs count per chain (exactly previous + 1); a host-registered holder is inert
-  until a signed epoch names it. The structural blob check: proposal §4.6.
+  until a signed epoch names it.
+- **Recipients** (PR 2d, D422; `decodeAgeRecipient`, `src/sealed/age-recipient.ts`): plain bech32 (BIP 173) in lower
+  case with a valid checksum and zero padding; HRP `age` carries 32 X25519 bytes in canonical form (read with bit 255,
+  below 2^255 − 19) and not of small order (libsodium's blocklist below p: 0, 1, the two points of order 8, p − 1;
+  typage cannot encrypt to them), HRP `age1tag` a compressed P-256 point of 33 bytes on the curve (typage's `TagRecipient`); every other HRP (`age1pq`, `age1tagpq`, plugins) is
+  refused (`sealed-recipient-not-bech32`, `-checksum`, `-hrp`, `-length`, `-point`). `encryptToRecipients`
+  (`src/keys/age.ts`) refuses an empty list, a recipient twice and every recipient `decodeAgeRecipient` refuses
+  (`sealed-age-recipients-invalid`).
+- **Structural blob check** (PR 2d, D422; `checkBlobStructure(blob, set)`, `src/sealed/blob-structure.ts`, proposal
+  §4.6), against the set of the chain and epoch the blob names, without a key. The header is read by an own strict
+  parser (`src/sealed/age-header.ts`: version line, stanzas, MAC line; printable lines, canonical unpadded base64,
+  a 32-byte MAC, at least 32 payload bytes; the MAC is not checked). No line or body longer than the known stanzas
+  need: lines of at most 105 characters (`-> p256tag <tag> <share>`), a body of one line and at most 32 bytes; the
+  parser stops reading as soon as one is longer (`sealed-age-header-length`), so a huge stanza costs no memory, and a
+  post-quantum stanza ends there too.
+  The parser stops at the first stanza beyond the set's recipient count, before reading it (`sealed-blob-stanza-count`), so a huge header costs no memory.
+  Only `X25519` (one 32-byte argument) and `p256tag` (a 4-byte tag and a 65-byte share) stanzas with a 32-byte body;
+  one stanza per recipient; as many `p256tag` stanzas as the set has `age1tag1…` recipients; every tag equal to
+  `HMAC-SHA256(key "age-encryption.org/p256tag", share ‖ SHA-256(point)[0:4])[0:4]` of a distinct recipient. Alarm
+  codes: `sealed-blob-header` (with the parser's `sealed-age-header-*` code), `sealed-blob-stanza-type` (scrypt, grease,
+  plugin, any other type within the lengths), `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`, `sealed-blob-recipient-types`,
+  `sealed-blob-unknown-tag`, `sealed-blob-tag-twice`; success counts `x25519` and `p256tag` and names in
+  `tagsAddressed` the holders the tags address. **Limit:** X25519 stanzas name no recipient, so a swapped X25519
+  recipient passes; a tag is computed from public data, so any sealer (the host, a client with `sealed-write`) can
+  wrap a stanza to a foreign P-256 key and give it a pinned holder's tag, and it passes too. `tagsAddressed` means
+  "addressed by the tag", never "able to decrypt"; only the checking holder's own unwrap (full verify, PR 4) proves
+  its own stanza, and the recovery drill the recovery stanza (proposal §5.8). Nothing calls the check before PR 4.
 - **Pinning** (PR 2, D420; `pinDecision`). Strict epoch 1 is signed by one of its own signers and pinned on
   every holder and in the CLI only after a person compared its fingerprints there (trust on first use). A
   later strict epoch needs a signer of the previous strict epoch; a standard epoch a signer of the strict
