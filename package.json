@@ -26,6 +26,8 @@
     "test": "vitest run",
     "dev": "tsx watch src/ops/cli.ts serve",
     "test:security": "vitest run test/security",
+    "docs:config": "tsx scripts/config-reference.ts",
+    "docs:config:check": "tsx scripts/config-reference.ts --check",
     "mutation": "stryker run",
     "eval:lexical": "NODE_OPTIONS=--expose-gc tsx eval/lexical/run.ts",
     "eval:structure": "tsx eval/structure/run.ts",

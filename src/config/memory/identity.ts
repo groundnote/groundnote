@@ -63,8 +63,12 @@ const LocalPart = z.string().regex(/^[a-z0-9._-]{1,64}$/);
 /** Key `memory.identity`. */
 export const IdentityConfig = z
   .object({
-    freemail_domains: z.array(Hostname).max(200).default([]),
-    role_local_parts: z.array(LocalPart).max(200).default([]),
+    freemail_domains: z.array(Hostname).max(200).default([]).meta({
+      description: "Domains added to the built-in freemail list; an address there never identifies an organisation.",
+    }),
+    role_local_parts: z.array(LocalPart).max(200).default([]).meta({
+      description: "Local parts added to the built-in role list (`info`, `support` …); such an address identifies only the organisation.",
+    }),
   })
   .strict();
 export type IdentityConfig = z.infer<typeof IdentityConfig>;

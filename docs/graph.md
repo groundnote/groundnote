@@ -3,7 +3,7 @@
 **Status: built** (slices G1–G8; the agent guide G9 is [agents.md](agents.md)). Architect draft of 2026-11-05. Extends [architecture.md](architecture.md) (§14
 links here) and becomes part of the binding contract once accepted. Source: the German contract,
 `datenmodell.md` section "Wissensgraph" (rules G1–G8) and `api-vertrag.md` section H, decided by
-Ruben on 2026-11-05. Places where this file departs from it are D59–D66 in
+the maintainers on 2026-11-05. Places where this file departs from it are D59–D66 in
 [abweichungen.md](abweichungen.md); new terms are in [glossary.md](glossary.md).
 
 A small graph **inside each scope file**: entities in one tree of any depth, with history, and links
@@ -661,7 +661,7 @@ Each slice ends green on `pnpm lint && pnpm typecheck && pnpm test` and is one c
 | G6 | Bundles | **bundle with path**: head rule with a confirmed `concerns` link → `head.entities[0].path` root-first and `entity` group; proposed link below / above `proposed_min_confidence` (and with `null`) absent / present with `proposed: true`; rejected absent; `contradicts` group; `same-relation` via ancestor; `entity` filter finds a rule at customer Y for an object below Y; `line` with "(of which 1 proposed)"; slice-6 fixtures without graph data unchanged |
 | G7 | `src/structure/`, review and archive routes, approval pages | confirm single and with pending moves; `parent-unconfirmed`; revert of a move restores path and closure; revert of a create archives; revert into an archived parent → `parent-archived`; link confirm/reject; reasons required; review of an older version → `version-outdated`; second review → `already-decided`; archive with children → `has-children`, with `cascade` bottom-up; CSRF missing/wrong → 403; MCP JWT → 401; service grant → 403; "Structure changes" section and page escape content; AT1, AT2b, AT3, AT5 |
 | G8 | HTTP routes (§10) | each route maps to the tool function; same codes with the HTTP status of §8; `api` create → `created_by = 'import'`; scope checks as 5.2 |
-| G9 | E2E "head of division" + `docs/agents.md` (dokumentar) | over MCP: resolve → create organisation, head of division, 7 departments, teams, project, customer, object; typo resolve finds the department; duplicate refused; move a department; person confirms on the structure page; feeder stores a mail; `file_incoming_mail` flow proposes `belongs_to`; person confirms; `search_rules` bundle shows the path. `docs/agents.md` holds the guide and example dialogues incl. this hierarchy; a test checks that every tool and prompt name it mentions exists |
+| G9 | E2E "head of division" + `docs/agents.md` | over MCP: resolve → create organisation, head of division, 7 departments, teams, project, customer, object; typo resolve finds the department; duplicate refused; move a department; person confirms on the structure page; feeder stores a mail; `file_incoming_mail` flow proposes `belongs_to`; person confirms; `search_rules` bundle shows the path. `docs/agents.md` holds the guide and example dialogues incl. this hierarchy; a test checks that every tool and prompt name it mentions exists |
 
 ## 15. Open questions
 

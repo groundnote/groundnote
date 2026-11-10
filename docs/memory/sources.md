@@ -32,7 +32,7 @@ there is no OCR of Groundnote's own. Contract: [docs/memory.md](../memory.md) §
 | D327 | (measure 7) Text of scanned UG receipts from Paperless. | Only for `POST /v1/sources` requests whose attachment names `paperless:<id>` and has no text, for a scope the Paperless feeder serves, and only for a grant in its mandatory list `grants`. A miss leaves the attachment a name and never fails the request. | Without the list any caller allowed to store in the scope could have Paperless read any document id for it (confused deputy). |
 | D328 | "An architecture test finds no database access in `src/connectors/**`." | Read as `src/connectors/<system>/**`: the Notion package has no import that reaches the database (`test/connectors/notion/boundary.test.ts`). The runtime under `src/connectors/runtime/**` is the host that stores, as the package table gives it to `sources`. Notion is called with `POST` only for search and data source queries, both reads. | The contract puts the runtime under `src/connectors/runtime/**` itself; the rule is meant for the system packages. |
 | D329 | A mail becomes a source. | A raw mail without Message-ID (`mail-no-id`), without a readable date (`mail-no-date`) or without text (`mail-no-text`) is refused and counted, the cursor moves past it. Notion attachments are names only (no download). Notion segments keep their text and their heading path (D402); `anchor` has no field and is dropped. | Same behaviour as the Graph feeder; a Notion file URL is signed and short-lived, and fetching it is a second read path. |
-| D330 | Only the files of the package line. | Changes in foreign files approved by the coordinator: types in `src/decision/policy/source-refresh.ts:92`, `src/domain/provenance.ts:17` and `:44`, the `notion` variant in `src/domain/proposal-schemas.ts`, the type of `src/ops/doctor/feeder-checks.ts:18`; files handed to `sources`: `src/decision/policy/sender.ts`, `src/feeders/graph-client.ts`, `src/feeders/graph-worker.ts`, `src/feeders/mail-parse.ts`. They are not yet in `ownership.json`, so the ownership check names them. | Needed for the new kind and for one parser of all raw mails. |
+| D330 | Only the files of the package line. | Changes in foreign files approved by the maintainers: types in `src/decision/policy/source-refresh.ts:92`, `src/domain/provenance.ts:17` and `:44`, the `notion` variant in `src/domain/proposal-schemas.ts`, the type of `src/ops/doctor/feeder-checks.ts:18`; files handed to `sources`: `src/decision/policy/sender.ts`, `src/feeders/graph-client.ts`, `src/feeders/graph-worker.ts`, `src/feeders/mail-parse.ts`. They are not yet in `ownership.json`, so the ownership check names them. | Needed for the new kind and for one parser of all raw mails. |
 
 ## For the integration
 
@@ -47,7 +47,7 @@ there is no OCR of Groundnote's own. Contract: [docs/memory.md](../memory.md) §
 - The Notion verification token is kept in `memory_cursor` (`webhook-verification`) until a secret is set; the operator needs a
   way to read it (CLI or `doctor`).
 - `notion` is still missing in the kinds of package `kinds` (`classify.ts` injection scan, `views.ts`), in `identity` and in
-  `output`; reported to the coordinator.
+  `output`; reported to the maintainers.
 
 ## Open points
 

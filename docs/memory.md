@@ -2,8 +2,8 @@
 
 **Status: specified 2026-11-06, binding for the code, not built.** This file extends [architecture.md](architecture.md)
 the way [graph.md](graph.md) and [approval-modes.md](approval-modes.md) do; what they say holds unless a section here says
-otherwise. Source of the contract: the German `gedaechtnis.md` of the operator's knowledge base, branch `docs/wissensdienst-vertrag`,
-its twelve decisions, the operator's answers and the decisions on intelligence of 2026-11-06, worked in below as the current state. Names and shapes are in code (`src/contracts/*.ts`, `src/config/memory/*.ts`); this
+otherwise. Source of the contract: the German `gedaechtnis.md`,
+its twelve decisions, the maintainers' answers and the decisions on intelligence of 2026-11-06, worked in below as the current state. Names and shapes are in code (`src/contracts/*.ts`, `src/config/memory/*.ts`); this
 file gives only the rules a type cannot carry. §1–§12 keep the numbering of the German decisions, and code comments cite
 them. Departures are in the last section. Vendor facts were read in the vendors' documentation on 2026-11-06.
 
@@ -284,7 +284,7 @@ over that system's MCP with its own rights, never the server. A scope has at mos
 
 - Gmail, Proton and Graph deliver the same Message-ID: one mail from two mailboxes stays one source.
 - One reader per mailbox: a program that already reads one reports to Groundnote through the interface package `sources`
-  provides, instead of a second reader next to it. ClickUp comments as a source: see "Gaps for the coordinator".
+  provides, instead of a second reader next to it. ClickUp comments as a source: see "Gaps for the maintainers".
 - **Acceptance.** Per feeder the set of tests Graph has (`docs/feeders.md` §20): first sync, lost notification, double delivery,
   deleted message, wrong scope (`unrouted`, P9); a mail arriving in Gmail and Outlook is one source.
 - **Price.** Proton depends on a running machine, Gmail on a Pub/Sub topic and a daily renewal, and every feeder is one more set
@@ -387,7 +387,7 @@ data accepts the result. The working rules for the sessions are in [memory/READM
 
 - **Ownership is exclusive.** A package changes only what `docs/memory/ownership.json` gives it, and `scripts/check-ownership.mjs`
   checks its branch against that map. The map decides over any list in prose. A contract change goes to package 0 as an addendum
-  through the coordinator, and all branches follow.
+  through the maintainers, and all branches follow.
 - **Against contracts, not against each other.** The seams are the ports in `src/contracts/ports.ts`, with fakes in
   `src/contracts/fakes/` and fixtures in `test/fixtures/contracts/`. Only the integration connects real implementations. Package 5
   reaches package 1 through `EntryStatePort` and `EntryReadPort`, package 6 reaches packages 3 and 5 through `ExtractionProbe` and
@@ -481,8 +481,8 @@ an empty budget neither switches the check off nor sends everything to a person.
 Each use is switched per scope in `memory.scopes.<s>.jev_uses` (`support`, `relation`), off by default, and needs the scope's
 `reranker` and `typesafe` in its `providers_allowed`. Attachments never go to JEV.
 
-**Operator's answers of 2026-11-06.** `jev_uses` is its own switch per scope beside the reranker, so widening what leaves the server
-is always a separate step; the operator turns it on for `hq`. `partial` marks the statement only and holds a proposal, as `unsupported`
+**Maintainer answers of 2026-11-06.** `jev_uses` is its own switch per scope beside the reranker, so widening what leaves the server
+is always a separate step; the operator turns it on per scope. `partial` marks the statement only and holds a proposal, as `unsupported`
 does; the decision named only `unsupported`.
 
 **Autonomy has priority.** The aim is to adopt as much as possible without a person, and autonomy comes from the approval modes, not
@@ -511,11 +511,11 @@ the read-only HTML pages of the approval surface (knowledge page, open items, ti
 Package 4 reads PDFs with a text layer and takes scanned text from a document store; package 5 holds the coverage verdict, evidence
 strength and the `why` line.
 
-## Gaps for the coordinator
+## Gaps for the maintainers
 
 **ClickUp comments as a source.** Decision 8 of the German contract lists comments of configured lists as a source, off by default,
 but no package row owns them. `clickup` is reserved as a source kind (`SOURCE_KINDS`) and nothing more exists: no feeder, no config
-key, no route. It is built only after the coordinator assigns it to a package.
+key, no route. It is built only after the maintainers assign it to a package.
 
 **Gap report.** Package `view` lists a gap report, but neither contract defines it, so it has no schema or port yet. Package `view`
 proposes the definition.

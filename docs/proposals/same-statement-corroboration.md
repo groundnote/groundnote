@@ -109,7 +109,7 @@ Test plan (red first):
 - Counter: the bundle shows "2 sources" only after confirmation, the recheck clock moves (extend existing tests).
 - Migration: existing rows stay, the new value is allowed, the `ref` CHECK holds; ownership check.
 
-## Open questions for Ruben
+## Open questions for the maintainers
 
 1. Recurring duties: each month's payment duty stays its own entry (recommended). Should the approval page
    bundle them as a series (follow-up PR, own contract), or, because of Q17 ("one-off"), do they not belong in

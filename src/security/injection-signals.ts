@@ -197,7 +197,7 @@ function phraseHit(text: string): boolean {
 }
 
 /**
- * A decode that is, as a whole, a mail address and nothing else: local part, `@`, domain (coordinator's
+ * A decode that is, as a whole, a mail address and nothing else: local part, `@`, domain (maintainer
  * decision on re-check A2-2). `max@example.org;list=news` is none, since `;` and `=` can carry words.
  */
 const ADDRESS = /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/u;
@@ -245,7 +245,7 @@ function joinedText(text: string): string {
 }
 
 /**
- * A readable decode inside a URL token (coordinator's decisions A2 and on its re-check): it counts as outside
+ * A readable decode inside a URL token (maintainer decisions A2 and on its re-check): it counts as outside
  * a URL. A JSON document is judged by its strings joined, so single words that form a sentence count; a
  * decode that is wholly a mail address counts only through the phrase rules. A JWT is judged on its own,
  * see {@link jwtCounts}.
@@ -267,7 +267,7 @@ function urlDecodeCounts(text: string): boolean {
 const JWT = /(?<![\w-])eyJ[\w-]*\.[\w-]+\.[\w-]*/gu;
 
 /**
- * Whether the header and claims of a JWT in a URL count (coordinator's decision on re-check A2-1): claims are
+ * Whether the header and claims of a JWT in a URL count (maintainer decision on re-check A2-1): claims are
  * ids, addresses and numbers and read as text throughout, so the share decides nothing there; only the phrase
  * rules over the joined strings of header and payload do. `undefined` when the header is no JSON object with
  * `alg`: then the token is no JWT and its runs are judged as any other. The signature is not judged here.

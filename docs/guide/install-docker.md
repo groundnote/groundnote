@@ -1,0 +1,199 @@
+# Install with Docker (production)
+
+This guide sets up a production instance from the container image. For a throwaway test on your
+own machine use [Quickstart](quickstart.md). Without Docker see [Install without Docker](install-bare-metal.md).
+
+The result: one container behind Cloudflare Access, three volumes, and a nightly backup timer.
+
+> [!NOTE]
+> There is no published image before the first release. Build it from the repository (step 1).
+> The image runs as the unprivileged user `10001` and holds the service, `sqlite3`, `age` and Litestream.
+
+## Prerequisites
+
+- A Linux host with Docker, on a disk you have encrypted (LUKS or a cloud volume). Groundnote does not
+  encrypt its SQLite files and refuses to start without `at_rest` in the config. See
+  [Install without Docker](install-bare-metal.md#encrypt-the-disk) for the disk part.
+- A Cloudflare account with Cloudflare Access (Zero Trust) and a hostname you control, for example
+  `groundnote.example.org`.
+- An HTTPS ping URL from a dead-man switch service. `backup nightly` calls it only after a successful backup.
+- `git`, `openssl`.
+
+## Steps
+
+1. Build the image from a checkout.
+
+   ```sh
+   git clone https://github.com/groundnote/groundnote.git && cd groundnote
+   docker build -t groundnote .
+   ```
+
+2. Create the Cloudflare Access applications. Use three applications with **separate audiences**,
+   one each for `/mcp`, `/approval` and the rest of `/v1/*`. Enable **Managed OAuth** on the MCP
+   application. If you use feeders, add a bypass policy for `/v1/events/*`, because a provider
+   cannot log in; the service checks the signature itself. Note the team domain
+   (`https://<team>.cloudflareaccess.com`) and the three audience tags. Background:
+   [configuration reference, Cloudflare Access](../configuration.md#production-cloudflare-access).
+
+3. Write the configuration. It holds no secrets. `<team>` is your Cloudflare team name and each
+   `aud_…` value is the audience tag of the matching application. `<dead-man ping URL>` is the URL from the prerequisites.
+
+   ```sh
+   mkdir -p /srv/groundnote && cat > /srv/groundnote/groundnote.json <<'EOF'
+   {
+     "instance": "example",
+     "zone": "Europe/Berlin",
+     "public_url": "https://groundnote.example.org",
+     "scopes": [{ "name": "sales", "providers_allowed": [] }],
+     "access": {
+       "team_domain": "https://<team>.cloudflareaccess.com",
+       "aud_mcp": "<audience tag of the MCP application>",
+       "aud_approval": "<audience tag of the approval application>",
+       "aud_api": "<audience tag of the API application>"
+     },
+     "backup": {
+       "kind": "copy",
+       "directory": "/backups",
+       "deadman_url": "<dead-man ping URL>",
+       "retention_days": 30
+     },
+     "at_rest": { "kind": "volume", "attested_at": "<today, YYYY-MM-DD>" }
+   }
+   EOF
+   ```
+
+   Before you write the date, check that the host disk under Docker's volumes is encrypted
+   ([Install without Docker, Encrypt the disk](install-bare-metal.md#encrypt-the-disk)). Inside a container `doctor`
+   cannot see it, so it fails `at-rest` without `attested_at`. `<today, YYYY-MM-DD>` is the day you checked, for example
+   `2026-11-09`. Renew it at least yearly (older than 365 days fails again).
+
+   `zone` is an IANA time zone name. `scopes` lists the scopes that may exist; a scope file is only created in step 6.
+   Without an `approval` block every scope runs mode C (every proposal waits for a person); see
+   [Approval and autonomy](approval-and-autonomy.md).
+
+4. Create the secrets once and keep them in an env file that only root can read. The values must differ and have at least 32 characters.
+
+   ```sh
+   umask 077
+   printf 'GROUNDNOTE_SESSION_SECRET=%s\nGROUNDNOTE_OPS_TOKEN=%s\n' \
+     "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > /srv/groundnote/groundnote.env
+   ```
+
+5. Start the container. Do not set any `GROUNDNOTE_DEV_*` variable: in this mode they refuse the start.
+
+   ```sh
+   docker run -d --name groundnote --restart unless-stopped \
+     -p 127.0.0.1:8794:8794 \
+     -v groundnote-data:/data -v groundnote-backups:/backups -v groundnote-keys:/keys \
+     -v /srv/groundnote/groundnote.json:/app/groundnote.json:ro \
+     --env-file /srv/groundnote/groundnote.env \
+     -e GROUNDNOTE_CONFIG=/app/groundnote.json -e GROUNDNOTE_KEY_DIR=/keys \
+     -e GROUNDNOTE_AUTH_MODE=cloudflare-access \
+     groundnote
+   ```
+
+   Point your Cloudflare route (for example a Cloudflare Tunnel) at `http://127.0.0.1:8794`. The tunnel
+   setup itself is Cloudflare's and is not described here.
+
+6. Create the scope, the keys and the first grant. `key create` needs the scope to exist.
+   `anna@example.org` is the person who may read, propose and decide.
+
+   ```sh
+   docker exec groundnote groundnote scope create sales
+   docker exec groundnote groundnote key create --instance
+   docker exec groundnote groundnote key create --scope sales
+   docker exec groundnote groundnote grants add --kind person --email anna@example.org \
+     --scope sales --rights read,propose,decide
+   ```
+
+7. Copy each key identity to a vault (password manager, offline medium). The identities are in the
+   volume `groundnote-keys`; list them with `docker exec groundnote groundnote key list`.
+
+   > [!CAUTION]
+   > A lost key volume without a second copy makes every backup unreadable. Never store the keys in
+   > the same backup as the data.
+
+8. Schedule the nightly backup on the **host**. Create `/etc/systemd/system/groundnote-nightly.service`:
+
+   ```ini
+   [Unit]
+   Description=Groundnote nightly backup, restore probe and dead-man ping
+   After=docker.service
+
+   [Service]
+   Type=oneshot
+   ExecStart=/usr/bin/docker exec groundnote groundnote backup nightly --json
+   ```
+
+   and `/etc/systemd/system/groundnote-nightly.timer`:
+
+   ```ini
+   [Unit]
+   Description=Daily Groundnote backup
+
+   [Timer]
+   OnCalendar=*-*-* 03:30:00 Europe/Berlin
+   RandomizedDelaySec=15min
+   Persistent=true
+
+   [Install]
+   WantedBy=timers.target
+   ```
+
+   ```sh
+   systemctl daemon-reload && systemctl enable --now groundnote-nightly.timer
+   ```
+
+   The 03:30 time exists once on both daylight-saving change days. `doctor` accepts a backup or
+   probe up to 26 hours old, so a run may slip by two hours. Both files follow
+   [`examples/systemd/`](../../examples/systemd/groundnote-nightly.timer); there the service runs the host binary instead of `docker exec`.
+   `docker exec` sets the ops token from the container's own environment, so no token goes into the unit.
+
+9. Pick up the backup folder with your own backup tool (restic, borg, snapshots). The folder
+   `/backups` holds only ciphertext; its volume is `groundnote-backups`. Find the host path with
+   `docker volume inspect groundnote-backups`.
+
+## Expected output
+
+`docker ps` shows the container as `healthy` after about 20 seconds. Before the first nightly run `doctor`
+ends with exit code 3: `backup-age` and `restore-probe` fail until that run has happened. `at-rest` also fails
+until you set `at_rest.attested_at` (step 3): in a container `doctor` cannot see the host's disk encryption.
+After the first run and the attestation `doctor` ends with exit code 0; `at-rest` then stays `warn`, because
+the attestation is your statement, not a measurement.
+
+## Check
+
+```sh
+curl -sf https://groundnote.example.org/health
+docker exec groundnote groundnote backup nightly --json
+docker exec groundnote groundnote doctor
+```
+
+- `/health` answers without login.
+- The first `backup nightly` run writes the first copies, runs the restore probe and pings the
+  dead-man URL. It prints `"deadman":"sent"` when all went well.
+- Run `doctor` after it. Every line should be `ok`, or `warn` with a reason you accept. What each line
+  means: [Operations](operations.md#doctor-lines).
+- Connect a client: [Connect MCP clients](mcp-clients.md).
+
+## Update the image
+
+Back up first, then rebuild and replace the container with the same volumes. Migrations run when the
+new version starts. Details and the way back: [Backup, restore, upgrade](backup-restore-upgrade.md#upgrade).
+
+```sh
+docker exec groundnote groundnote backup nightly --json
+git pull --ff-only && docker build -t groundnote .
+docker stop groundnote && docker rm groundnote
+```
+
+Then run the `docker run` command of step 5 again.
+
+## Roll back
+
+- Remove the instance but keep the data: `docker rm -f groundnote`. The volumes stay.
+- Remove everything, data included: `docker rm -f groundnote` and
+  `docker volume rm groundnote-data groundnote-backups groundnote-keys`.
+- A failed update: [Backup, restore, upgrade](backup-restore-upgrade.md#roll-back).
+
+Security background: [Security checklist](security.md). All settings: [Configuration reference](configuration-reference.md).

@@ -1,7 +1,7 @@
 # D411: the classification ruleset leaves the extraction profile (2026-11-09)
 
 Status: **accepted**, built in `feat/decouple-secret-ruleset-from-profile` on top of D410. Decisions of the
-coordinator and Ruben:
+maintainers:
 
 - **E1 = A:** the server rewrites the stored `profile_hash` of existing jobs to the new formula (migration 0034 sets the
   marker, `rehashProfiles` rewrites); no double validity of old and new hashes. Built: not as a loop in the composition root, but
@@ -138,7 +138,7 @@ and the start step; 5 requeue in `backfill` and its count; 6 fingerprint; 7 docs
 
 ## Open questions
 
-1. Hold #41 until this PR is merged (otherwise its deploy re-extracts everything)? Still open for the coordinator.
+1. Hold #41 until this PR is merged (otherwise its deploy re-extracts everything)? Still open for the maintainers.
 2. Answered: F1, see "Follow-up". 3. Answered: F2, value kept. 4. Answered: F3, five codes.
 
 Not built from the cut: `health` by code (optional), and test 13, the dry run against copies of the production scope

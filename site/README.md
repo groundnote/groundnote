@@ -1,25 +1,36 @@
 # groundnote.dev
 
 The static website: a landing page in English and German, the legal pages and the rendered
-documentation. It has no JavaScript in the browser, and a small Cloudflare Worker serves the files
-and sets the security headers. This folder is independent of the repository root: it has its own
+documentation. A small Cloudflare Worker serves the files and sets the security headers.
+
+The landing page and the legal pages have no JavaScript. The documentation pages load one file of
+our own, `/docs.js`, and nothing else: it adds the copy button to code blocks, the search over all
+documentation pages and the marker for the current section in the contents list. Every page works
+without it; the search link then leads to the list of all pages. For this the content security
+policy allows `script-src 'self'` and `connect-src 'self'` (the search loads
+`/docs/search-index.json`, which the build writes); inline scripts stay blocked, and
+`pnpm --dir site check` fails on any script that is not an empty `<script src="/…">`. This folder is independent of the repository root: it has its own
 `pnpm-workspace.yaml` and lockfile.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `build.mjs` | Renders `src/` and `../docs/` into `dist/`, copies the marks, graphics and fonts |
+| `build.mjs` | Renders `src/` and `../docs/` into `dist/`, copies the marks, graphics and fonts, writes the search index and `/llms.txt` (from `../llms.txt`, with absolute links) |
 | `src/content/en.mjs`, `de.mjs` | All text of the landing page, privacy, legal and 404 pages |
 | `src/templates.mjs` | The HTML of every page |
 | `src/site.css` | The only stylesheet, including light and dark colours |
 | `src/legal.json` | Operator data for the legal notice and the privacy notice |
 | `src/docs-nav.mjs` | Documentation menu with summaries, English and German; every file in `docs/` must be listed or excluded here |
-| `src/markdown.mjs` | Markdown to HTML: GitHub-style heading ids and link rewriting |
+| `src/markdown.mjs` | Markdown to HTML: GitHub-style heading ids, link rewriting, GitHub alerts (`> [!NOTE]` …), numbered steps and labelled code blocks |
+| `src/markdown.test.mjs` | Tests of the Markdown rendering |
+| `src/search-index.mjs` | Splits a rendered page into the sections of the search index |
+| `src/page-rules.mjs` | The inline style and script rule that `check-links.mjs` applies |
+| `src/docs.js` | The only browser script: copy buttons, search, current section |
 | `src/content/svg-de.mjs` | German text of the diagrams; the build makes `/img/de/` from `assets/readme/` and stops on a missing text |
 | `src/img/` | German recording, phone versions of the recording and the raw run behind them (`demo-search-de.source.md`) |
 | `tools/demo-svg.mjs` | Writes the SVGs in `src/img/` from the lines of the runs; run it by hand after a new run |
-| `check-links.mjs` | Checks links, anchors and repository paths in `dist/` |
+| `check-links.mjs` | Checks links, anchors and repository paths in `dist/`, including `llms.txt` |
 | `worker/` | The Worker and its tests |
 | `wrangler.jsonc` | Worker, assets and custom domains |
 
@@ -28,7 +39,7 @@ and sets the security headers. This folder is independent of the repository root
 ```sh
 pnpm --dir site install
 pnpm --dir site build     # stops if docs/ and the menu disagree or the quickstart left the README
-pnpm --dir site test      # Worker tests
+pnpm --dir site test      # Worker and Markdown tests
 pnpm --dir site check     # links, anchors, repository paths, no inline style or script
 pnpm --dir site dev       # local Worker with the assets on http://localhost:8787, no login needed
 ```

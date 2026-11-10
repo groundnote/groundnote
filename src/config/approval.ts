@@ -70,10 +70,19 @@ export const Address = z
 
 const ScopePolicy = z
   .object({
-    mode: z.enum(MODES),
-    classes: z.record(z.string(), z.enum(["auto", "review"])).optional(),
-    /** Exact addresses, no domains (docs/feeders.md §14). */
-    internal_participants: z.array(Address).max(200).default([]),
+    mode: z.enum(MODES).meta({ description: "Approval mode of this scope; overrides `approval.mode`." }),
+    classes: z
+      .record(z.string(), z.enum(["auto", "review"]))
+      .optional()
+      .meta({
+        description:
+          "Verdict per sensitive class (`personal-data`, `legal`, `pricing`, `access`); unset classes are `auto` in `autonomous`, else `review`. Not allowed in `manual`.",
+      }),
+    internal_participants: z
+      .array(Address)
+      .max(200)
+      .default([])
+      .meta({ description: "Exact addresses, no domains, of people whose meeting speech counts as internal (docs/feeders.md §14)." }),
   })
   .strict();
 
@@ -83,19 +92,34 @@ const ScopePolicy = z
  */
 export const ApprovalConfig = z
   .object({
-    mode: z.enum(MODES),
-    scopes: z.record(z.string(), ScopePolicy).default({}),
-    max_auto_per_day: z.number().int().min(0).max(10_000).default(20),
-    max_auto_structure_per_day: z.number().int().min(0).max(100_000).default(200),
-    max_auto_structure_per_grant_per_day: z.number().int().min(0).max(100_000).default(50),
-    amount_threshold_eur: z.number().min(0).max(1_000_000_000).default(1000),
-    subtree_max_nodes: z.number().int().min(1).max(100_000).default(DEFAULT_SUBTREE_MAX_NODES),
-    internal_senders: z.array(z.union([Domain, Address])).max(200).default([]),
-    authserv_ids: z.array(Domain).max(10).default([]),
-    model_classifier: z.literal(false).default(false),
-    digest: z.null().default(null),
-    /** Days an untouched proposal stays in the queues before it expires (§7, D393); `null`: never. */
-    proposal_ttl_days: z.number().int().min(1).max(365).nullable().default(14),
+    mode: z.enum(MODES).meta({ description: "Approval mode of every scope without its own: `autonomous` (A), `classified` (B) or `manual` (C)." }),
+    scopes: z.record(z.string(), ScopePolicy).default({}).meta({ description: "Settings per scope, keyed by a configured scope name." }),
+    max_auto_per_day: z.number().int().min(0).max(10_000).default(20).meta({
+      description: "Rules adopted automatically per scope and day in the instance zone; beyond it proposals wait for a person (`daily-limit`); `0` never adopts.",
+    }),
+    max_auto_structure_per_day: z.number().int().min(0).max(100_000).default(200).meta({
+      description: "Entities and links adopted automatically per scope and day in modes A and B.",
+    }),
+    max_auto_structure_per_grant_per_day: z.number().int().min(0).max(100_000).default(50).meta({
+      description: "Entities and links adopted automatically per grant, scope and day in modes A and B.",
+    }),
+    amount_threshold_eur: z.number().min(0).max(1_000_000_000).default(1000).meta({
+      description: "Amount from which a proposal's money mention counts as `payment` (always waits for a person); a smaller amount counts as `pricing`.",
+    }),
+    subtree_max_nodes: z.number().int().min(1).max(100_000).default(DEFAULT_SUBTREE_MAX_NODES).meta({
+      description: "Entities a move may carry before it waits for a person (`large-subtree`); applies without the block too.",
+    }),
+    internal_senders: z.array(z.union([Domain, Address])).max(200).default([]).meta({
+      description: "Lower-case domains or addresses whose authenticated mail counts as internal; empty makes every mail external. Needs `authserv_ids`.",
+    }),
+    authserv_ids: z.array(Domain).max(10).default([]).meta({
+      description: "authserv-ids of your mail servers whose topmost `Authentication-Results` header is trusted for `internal_senders`.",
+    }),
+    model_classifier: z.literal(false).default(false).meta({ description: "Reserved; only `false`: no model decides on adoption (D81)." }),
+    digest: z.null().default(null).meta({ description: "Reserved; only `null`: there is no daily digest (D82)." }),
+    proposal_ttl_days: z.number().int().min(1).max(365).nullable().default(14).meta({
+      description: "Days an untouched proposal stays in the queues before it expires (D393); `null`: never.",
+    }),
   })
   .strict();
 export type ApprovalConfig = z.infer<typeof ApprovalConfig>;

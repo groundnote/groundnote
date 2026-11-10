@@ -64,7 +64,7 @@ Branch `feat/memory-identity`, scope migration 0014, departures D301–D310.
   `entity_path` answer only, so every other answer that embeds `EntityOut` keeps its shape. A redacted
   identifier is left out.
 
-## Handovers (agreed with the coordinator)
+## Handovers (agreed with the maintainers)
 
 - `src/approval/structure-views.ts` (reason text), `src/db/migrations/scope/index.ts` (m0014),
   `src/db/redaction-columns.ts`, `src/redaction/derived.ts`, `test/db/redaction-schema.test.ts`,

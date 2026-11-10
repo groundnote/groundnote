@@ -1,0 +1,395 @@
+# Extraction: let a model read your sources
+
+Extraction reads the mails, meeting transcripts and (optionally) Notion pages that Groundnote has stored and
+files **proposals** from them: rules, notes, facts, commitments and more. Each proposal carries a quote from the
+source. A quote that cannot be found in the stored text is refused. Extraction never confirms anything: what
+happens to a proposal next is decided by your [approval mode](approval-and-autonomy.md).
+
+Extraction is **off by default**. Without it, Groundnote still stores and searches what people and agents file.
+
+## How it works
+
+- Every stored source version gets one extraction job, created in the same write as the version.
+- A long source is cut into overlapping windows. The model sees one window at a time, in a frame that the
+  server builds. The model has no tools.
+- Code checks every output: quote found, schema valid, references only to what the server offered. An invalid
+  output gets one more attempt with the reason; after that the job ends as `rejected_output`.
+- A changed setting that is part of the profile (model, kinds, prompt version) creates new jobs for every
+  source version. A new secret ruleset creates no new jobs; it only queues again the jobs rejected as
+  `secret-detected` under another ruleset.
+
+Background: [Memory](../memory.md) section 2 and [extraction package report](../memory/extraction.md).
+
+## Choose a runner
+
+`memory.extraction.runner` is `external` (default) or `internal`.
+
+| | `external` | `internal` |
+|---|---|---|
+| Where the model is called | A separate program outside the service | Inside the Groundnote service |
+| Billing | Your Claude subscription (`claude -p` on the runner machine) | Anthropic API, pay per token |
+| Price in config | Optional for a model with a built-in list price, otherwise required | **Required** (`price`) |
+| Secret | A service token with the right `extract` | An API key in the environment |
+| Cost counted against the monthly cap | Yes, at the configured or list price (the runner reports `cost_usd: null`) | Yes, from the reported usage |
+
+Which model names have a built-in list price: `claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`
+(`src/config/memory/prices.ts`, prices of 2026-10-06). For any other model name, enabling extraction is refused
+(`extraction-needs-price`) unless you set `price` yourself.
+
+> [!WARNING]
+> Both runners send source text to Anthropic. Anthropic must be in `providers_allowed` of every scope that
+> should be extracted, or its jobs end as `skipped` with reason `provider-not-allowed`. A subscription has other
+> data terms than an API account with zero data retention. Settle them before you switch a scope on. See
+> [Security checklist](security.md) and [Providers](../providers.md).
+
+> [!NOTE]
+> The code accepts `provider` values `anthropic`, `openai` and `local`, but both runners shipped today call
+> Anthropic models (API or the `claude` command line tool).
+
+What is sent: the text of the source in windows, and for a mail also the readable text of its attachments (text layer
+or OCR). A proposal that quotes an attachment always goes to a person, in every approval mode.
+
+## Settings
+
+All keys sit under `memory` in `groundnote.json`. Every key has a default.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `extraction.enabled` | `false` | Master switch. |
+| `extraction.runner` | `"external"` | `"external"` or `"internal"`. |
+| `extraction.provider` | `"anthropic"` | Must be in the scope's `providers_allowed`. |
+| `extraction.model` | none | **Required** when enabled. Part of the profile. |
+| `extraction.api_key_env` | none | Internal only, required there. Name of an environment variable; must start with `GROUNDNOTE_EXTRACTION_`. |
+| `extraction.price` | none | US dollars per million tokens: `input_usd_per_mtok` and `output_usd_per_mtok`; optional `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok` (default: the model's list rate, else the input price for reads and twice the input price for writes). Required for `internal`. |
+| `extraction.kinds` | all eight | Which entry kinds to extract: `rule`, `note`, `fact`, `resolution`, `commitment`, `question`, `trait`, `event`. |
+| `extraction.max_tokens_per_job` | per kind | Input (cached input included) plus output of all model calls of one job, per kind of source. Defaults: `jamie` 400000, `mail` 100000, `chat` 400000, `notion` 400000. `{"mail": 150000}` changes one kind, a single number sets all four. 1000 to 2000000 each. |
+| `extraction.claim_seconds` | `900` | Lease of a claimed job; must cover all windows of the longest source. 60 to 3600. |
+| `budgets.extraction_usd_month` | `10` | Monthly cap in US dollars **per scope**. |
+| `scopes.<scope>.budgets.extraction_usd_month` | none | Overrides the cap for one scope. |
+| `scopes.<scope>.extraction_batch` | `false` | Backfill and re-extraction of this scope over the batch API, see below. |
+
+At the cap, jobs wait in state `budget` and are released later. Nothing is dropped. The cap bounds what an honest
+runner spends. It does not police a runner that reports a wrong cost
+([extraction package report](../memory/extraction.md), "Known limits").
+
+> [!TIP]
+> A job that reaches `max_tokens_per_job` ends as `failed(token-limit:<limit>)`. `<limit>` stands for the limit that
+> was in force. Backfill does not queue such a job again, because it would spend the same tokens. Raise the limit for
+> versions stored afterwards.
+
+### Per connector: `extract`
+
+An ingest connector for Notion has `extract`: `"off"` (default) or `"all"`. Pages are searchable and quotable
+without extraction, so leave it `off` unless you want proposals from them. Before this release the value was a
+boolean; `true` is now `"all"` and `false` is `"off"`. Mails and meetings from feeders are always extracted while
+extraction is enabled. See [Sources overview](connectors/README.md).
+
+```json
+{
+  "connectors": [
+    {
+      "id": "notion-main",
+      "kind": "ingest",
+      "system": "notion",
+      "scope": "sales",
+      "roots": ["workspace"],
+      "extract": "all",
+      "token_env": "GROUNDNOTE_CONNECTOR_NOTION_SALES"
+    }
+  ]
+}
+```
+
+A job for a page of a connector with `extract: "off"` ends as `skipped` with reason `connector-extract-off`.
+
+### Backfill over the batch API: `extraction_batch`
+
+With `memory.scopes.<scope>.extraction_batch: true` the service runs backfill and re-extraction of that scope over
+Anthropic's Message Batches API at half the price. Fresh source versions still take the normal claim of your runner.
+
+- It needs `memory.extraction.api_key_env` and `provider: "anthropic"`, also beside the external runner: the batch
+  runs inside the service with that key. Without `api_key_env` in the config the start is refused (`extraction-batch-needs-key`), with the variable unset
+  or empty it is refused with `extraction-secret-missing`.
+- Batches are not eligible for zero data retention. The provider keeps a batch until the service deletes it right
+  after collecting, at most 29 days. Decide this per scope, as for the runner.
+- A batch reserves its cost at the cap like single jobs. A job that fails twice in a batch moves to the normal claim.
+- `doctor` shows the line `extraction-batch`, and `extraction status` the fields `reextraction` and `batches`.
+- Turn it off with `false` and a restart. A start without the key while a scope still holds an open batch fails with
+  `extraction-batch-key-missing`: keep the key until `extraction status` shows no open batch.
+
+## Prerequisites
+
+- A running instance with at least one scope and an instance key ([Quickstart](quickstart.md)).
+- `groundnote.json` is read at start. Every change below needs a restart of the service.
+- Anthropic is listed in `providers_allowed` of each scope to extract, for example
+  `{"name": "sales", "providers_allowed": ["anthropic"]}`.
+- A decision on data terms (see the warning above).
+- For `internal`: an Anthropic API key. For `external`: a machine with the `claude` command line tool signed in
+  to a subscription, Node.js, and a copy of the built Groundnote files (the runner is
+  `dist/extraction/external-main.js`).
+
+## Steps
+
+Pick one runner. `<scope>` stands for the name of one of your scopes, for example `sales`.
+
+### Option A: internal runner (API)
+
+1. Put the key into the env file from [install-docker.md](install-docker.md) (step 4, for example
+   `/srv/groundnote/groundnote.env`). The variable name must start with `GROUNDNOTE_EXTRACTION_`. Add one line,
+   `GROUNDNOTE_EXTRACTION_API_KEY=<your Anthropic API key>`, where `<your Anthropic API key>` is the key from your
+   Anthropic console. Edit the file with an editor, not with a command that puts the key into your shell history.
+   Never write the key into `groundnote.json`.
+
+2. Add the settings. The price is required. The numbers below are the list price of `claude-sonnet-5-5` in the
+   code; check your own price list.
+
+   ```json
+   {
+     "scopes": [
+       { "name": "sales", "providers_allowed": ["anthropic"] }
+     ],
+     "memory": {
+       "extraction": {
+         "enabled": true,
+         "runner": "internal",
+         "provider": "anthropic",
+         "model": "claude-sonnet-5-5",
+         "api_key_env": "GROUNDNOTE_EXTRACTION_API_KEY",
+         "price": { "input_usd_per_mtok": 2, "output_usd_per_mtok": 10 }
+       },
+       "budgets": { "extraction_usd_month": 10 }
+     }
+   }
+   ```
+
+3. Recreate the container. `docker restart` does not read a changed env file, and the start would stop with
+   `extraction-secret-missing`. Remove the container and run the `docker run` command of step 5 in
+   [install-docker.md](install-docker.md) again. The volumes keep your data.
+
+   ```sh
+   docker stop groundnote && docker rm groundnote
+   ```
+
+The service runs the internal runner on its own timer, two jobs per tick. A missing key variable or a missing
+price means no internal runner starts; `enabled` with `runner: internal` but without `api_key_env` or `price`
+refuses the start.
+
+### Option B: external runner (subscription)
+
+1. Add the settings. `price` is optional for the three model names with a list price.
+
+   ```json
+   {
+     "scopes": [
+       { "name": "sales", "providers_allowed": ["anthropic"] }
+     ],
+     "memory": {
+       "extraction": {
+         "enabled": true,
+         "runner": "external",
+         "provider": "anthropic",
+         "model": "claude-sonnet-5-5"
+       }
+     }
+   }
+   ```
+
+2. Restart the service.
+
+   ```sh
+   docker restart groundnote
+   ```
+
+3. Create a service grant that has only the right `extract` and only the scopes the runner serves. The token is
+   printed once. Save it to a file readable only by the runner's user.
+
+   ```sh
+   docker exec groundnote groundnote grants add --kind service --scope sales --rights extract --label "extraction runner" > runner.token
+   chmod 600 runner.token
+   ```
+
+4. On the runner machine, run one tick. `GROUNDNOTE_URL` is the public address of your instance, and the last
+   arguments are the scope names to serve. One tick claims up to `GROUNDNOTE_LIMIT` jobs (default 2, at most 10)
+   and ends.
+
+   ```sh
+   GROUNDNOTE_URL=https://groundnote.example.org GROUNDNOTE_TOKEN_FILE=/opt/groundnote/runner.token \
+     node /opt/groundnote/dist/extraction/external-main.js sales
+   ```
+
+   Optional variables: `GROUNDNOTE_MODEL` (passed to `claude`), `GROUNDNOTE_CLAUDE` (path of the `claude`
+   tool), `GROUNDNOTE_RUNNER` (name in the logs).
+
+5. Schedule the tick every few minutes, for example with cron or with the launchd example in
+   [../../examples/runner](../../examples/runner/README.md) (`run.sh` and `launchd.plist`).
+
+> [!CAUTION]
+> The runner token can claim jobs and deliver results for its scopes. Treat it as a secret. A leaked token cannot
+> read or confirm anything else, but it can report false costs and push the scope to its cap
+> ([extraction package report](../memory/extraction.md), "Known limits").
+
+### Fill in what was stored before
+
+New source versions get jobs automatically. For versions stored before you switched extraction on, queue jobs once
+per scope:
+
+1. Backfill.
+
+   ```sh
+   docker exec groundnote groundnote extraction backfill sales
+   ```
+
+## Expected output
+
+`groundnote extraction status sales --json` prints one line; here it is formatted for reading (values are illustrative):
+
+```json
+{
+  "scope": "sales",
+  "enabled": true,
+  "profile_hash": "…",
+  "states": {
+    "queued": 3,
+    "done": 41,
+    "empty": 12
+  },
+  "overdue": 0,
+  "reextraction": {
+    "open": 0,
+    "done": 0
+  },
+  "batches": {
+    "open": 0,
+    "oldest_submitted_at": null,
+    "undeleted": 0,
+    "lost": 0
+  },
+  "over_volume": 0,
+  "failed": {},
+  "spent_usd_month": 0.84,
+  "cap_usd_month": 10,
+  "max_tokens_per_job": 400000,
+  "reserve_usd_job": 1.2,
+  "source_kinds": {
+    "mail": {
+      "max_tokens_per_job": 100000,
+      "reserve_usd_job": 0.3,
+      "open": 3,
+      "token_limit": {}
+    },
+    "jamie": {
+      "max_tokens_per_job": 400000,
+      "reserve_usd_job": 1.2,
+      "open": 0,
+      "token_limit": {}
+    },
+    "chat": {
+      "max_tokens_per_job": 400000,
+      "reserve_usd_job": 1.2,
+      "open": 0,
+      "token_limit": {}
+    },
+    "notion": {
+      "max_tokens_per_job": 400000,
+      "reserve_usd_job": 1.2,
+      "open": 0,
+      "token_limit": {}
+    }
+  }
+}
+```
+
+- `enabled: true` means the profile is complete and extraction runs for this scope.
+- `states` counts jobs by state: `queued`, `claimed`, `retry_wait`, `budget`, `done`, `empty`, `skipped`,
+  `failed`, `rejected_output`.
+- `spent_usd_month` and `cap_usd_month` show the month's spending against the cap.
+- `max_tokens_per_job` and `reserve_usd_job` are the largest limit and reservation over the kinds of source;
+  `source_kinds` shows them per kind, with open jobs and failed jobs by the token limit they ran into.
+- `reextraction` counts versions an older profile extracted, `batches` the scope's batches (see the batch section).
+- `groundnote extraction backfill sales --json` prints `{"scope":"sales","created":<number>}`.
+
+## Check
+
+1. Show the status. The command exits with 1 while any job is overdue (a stored version without a result after
+   24 hours).
+
+   ```sh
+   docker exec groundnote groundnote extraction status sales
+   ```
+
+2. Run the doctor. These lines concern extraction: `extraction-overdue`, `extraction-failed` (jobs ended by a fault
+   of the service or a lost lease) and `extraction-token-limit`.
+
+   ```sh
+   docker exec groundnote groundnote doctor
+   ```
+
+3. Open the approval page and look for new proposals ([Approval and autonomy](approval-and-autonomy.md)).
+
+### When the doctor warns about stuck jobs
+
+| Line | Cause | What to do |
+|---|---|---|
+| `extraction-overdue` (fail) | No runner is claiming, or it is slow. | Check the runner: schedule, token, usage limit. |
+| `extraction-failed`, code `lease-expired` | The runner let the lease run out once more after the last retry delay, for example at its subscription usage limit, or `claim_seconds` is too short. | Fix the runner, then `extraction backfill <scope> --expired`. |
+| `extraction-failed`, code `deliver-failed:<class>` | An unexpected error inside the service. `<class>` is the error class. | Read the service log line `extraction-deliver-failed`, fix the cause, then `extraction backfill <scope>`. |
+| `extraction-token-limit` | A job hit `max_tokens_per_job`. | Raise the limit; the old jobs stay failed and the line turns ok. |
+
+```sh
+docker exec groundnote groundnote extraction backfill sales --expired
+```
+
+`--expired` queues only `lease-expired` jobs of the current profile, with attempts reset. Neither a start nor the
+first claim does this on its own, because a runner that cannot finish within `claim_seconds` would hit the same
+limit again.
+
+## Roll back
+
+1. Stop new jobs: set `"enabled": false` under `memory.extraction`, then restart.
+
+   ```sh
+   docker restart groundnote
+   ```
+
+2. For an external runner, remove its schedule and disable its grant. Find the grant id with `grants list`
+   (it looks like `service:3`).
+
+   ```sh
+   docker exec groundnote groundnote grants list --scope sales
+   docker exec groundnote groundnote grants disable service:3
+   ```
+
+3. For an internal runner, remove the `GROUNDNOTE_EXTRACTION_API_KEY` line from the env file and recreate the
+   container as in step 3 of Option A (`docker stop groundnote && docker rm groundnote`, then the `docker run` of
+   [install-docker.md](install-docker.md) step 5). Do this after step 1, or the start fails on the missing key.
+
+Proposals that extraction already filed stay. Reject them on the approval page, or let them expire after
+`approval.proposal_ttl_days`. Jobs already waiting stay in the database and run again if you switch extraction on
+with the same profile.
+
+## What it costs
+
+Groundnote does not publish a measured price per mail or meeting. What the code and docs support:
+
+- The cap: 10 US dollars per scope and month unless you change it. Spending is visible in `extraction status`.
+- Prices per million tokens in the code: `claude-fable-5-1` 10 input / 50 output, `claude-opus-5-5` 4 / 20,
+  `claude-sonnet-5-5` 2 / 10. Both runners report how much input was read from or written to the cache, and
+  it is booked at the cache rates: the model's list rates, or `price.cache_read_usd_per_mtok` and
+  `cache_write_usd_per_mtok` (default: the input price for reads, twice the input price for writes). A batch costs half.
+- Size: in practice test 3, one window took about 22,000 tokens. At the `claude-sonnet-5-5` list input price that
+  is about 0.04 US dollars per window as an order of magnitude (arithmetic, not a measurement). A long meeting has
+  several windows.
+- With the `external` runner a subscription has no price per call, but the number booked against the cap is still
+  computed, so the cap holds for every runner.
+
+Start with a low cap, watch `spent_usd_month` for a week, then adjust.
+
+## Known limits
+
+- The `claude` tool is started with tools, MCP servers and settings switched off. Its flags were checked against one
+  version of the tool (2026-11-07). A different version can behave differently.
+- A model call that fails halfway books nothing for the windows that already ran, and the job is retried.
+- Retries after a lost lease wait 1 minute, 10 minutes, 1 hour, 6 hours and 1 day, then the job fails.
+
+Related: [Configuration reference](configuration-reference.md), [Operations](operations.md),
+[Security checklist](security.md).

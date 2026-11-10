@@ -9,7 +9,7 @@ sessions that build at the same time. Where the two differ, the contract and
 - **Ownership is exclusive.** Change only what `ownership.json` gives your package, plus
   `test/memory/<package>/**`, `docs/memory/<package>.md`, tests that mirror a source file you own
   (`test/x/y.test.ts` or `test/x/y-*.test.ts` for `src/x/y.ts`) and new migrations in your blocks.
-  A new dependency is a request to the coordinator, except in `sources`, which owns `package.json`.
+  A new dependency is a request to the maintainers, except in `sources`, which owns `package.json`.
 - **Build against contracts, not against each other.** Your seams are the ports in
   `src/contracts/ports.ts`. Only the integration connects real implementations.
 - **Registration files are not yours:** migration indexes, `src/http/app.ts`, `src/mcp/server.ts`, the
@@ -62,4 +62,4 @@ name departures from D271 on only inside your block, so cite the contract's by s
 ## Contract changes
 
 Nothing under `src/contracts/`, `src/config/memory/` or in `docs/memory.md` changes on your branch. A
-needed change goes to the coordinator as an addendum to package 0, and all branches follow.
+needed change goes to the maintainers as an addendum to package 0, and all branches follow.
