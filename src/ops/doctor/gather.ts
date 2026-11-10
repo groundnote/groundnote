@@ -64,7 +64,7 @@ import { checkStageBModel, checkStageCBudget, type SemanticStage } from "./stage
 import { IMAGE_SSH_KEYGEN } from "../../sealed/ssh-signature.js";
 import { ChainAnswer } from "../cli-sealed.js";
 import { KeyholderList } from "../cli-keyholder.js";
-import { checkSealedRecipients, UNKNOWN_SHAPE, type ChainFetch, type HoldersFetch, type SealedScopeChain } from "./sealed-checks.js";
+import { checkSealedRecipients, HOLDERS_UNKNOWN_SHAPE, UNKNOWN_SHAPE, type ChainFetch, type HoldersFetch, type SealedScopeChain } from "./sealed-checks.js";
 import type { DoctorSystem } from "./system.js";
 
 /**
@@ -421,7 +421,7 @@ async function askHolders(io: GatherIo, chains: SealedScopeChain[] | null): Prom
   if (chains === null) return null;
   try {
     const parsed = KeyholderList.safeParse(await io.remote.keyholders());
-    return parsed.success ? { ok: true, holders: parsed.data.holders } : { ok: false, code: UNKNOWN_SHAPE };
+    return parsed.success ? { ok: true, holders: parsed.data.holders } : { ok: false, code: HOLDERS_UNKNOWN_SHAPE };
   } catch (error) {
     if (error instanceof CommandError) return { ok: false, code: error.code };
     throw error;

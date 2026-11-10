@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { SealedConfig } from "../../src/config/sealed.js";
 import type { Db } from "../../src/db/connection.js";
-import { checkSealedRecipients, UNKNOWN_SHAPE, type SealedRecipientsFacts } from "../../src/ops/doctor/sealed-checks.js";
+import { checkSealedRecipients, HOLDERS_UNKNOWN_SHAPE, UNKNOWN_SHAPE, type SealedRecipientsFacts } from "../../src/ops/doctor/sealed-checks.js";
 import { failure } from "../../src/ops/cli-http.js";
 import { ChainAnswer } from "../../src/ops/cli-sealed.js";
 import { canonicalJson, epochSha256, type SealedContext, type Tier } from "../../src/sealed/chain.js";
@@ -146,13 +146,34 @@ describe("doctor sealed-recipients", () => {
     const listed = (holders: ReturnType<typeof holder>[]) => checkSealedRecipients(facts(answer, SEALED, { holders: { ok: true, holders } }));
     expect(await listed([holder(interactive.holder), holder("h-revoked1", "revoked")])).toMatchObject({ status: "ok" });
     const stray = await listed([holder(interactive.holder), holder("h-strayaa1")]);
-    expect(stray).toMatchObject({ status: "warn", message: "key holder h-strayaa1 is registered, but no epoch that counts names it in any sealed scope" });
+    expect(stray).toMatchObject({ status: "warn", message: "key holder h-strayaa1 is registered, but the newest epoch of no sealed chain names it" });
     expect(stray.remedy).toContain("groundnote keyholder disable h-strayaa1");
     expect(stray.remedy).toContain("groundnote sealed chain draft <scope>");
     const unknownScope = await checkSealedRecipients({ ...facts(null), holders: { ok: true, holders: [holder("h-strayaa1")] } });
     expect(unknownScope.message).not.toContain("h-strayaa1");
     const refused = await checkSealedRecipients(facts(answer, SEALED, { holders: { ok: false, code: "sealed-off" } }));
     expect(refused).toMatchObject({ status: "warn", message: "the service gave no key holder list (sealed-off)" });
+    const unreadable = await checkSealedRecipients(facts(answer, SEALED, { holders: { ok: false, code: HOLDERS_UNKNOWN_SHAPE } }));
+    expect(unreadable.remedy).toContain("run the CLI of the service's version");
+  });
+
+  it("counts a holder as named only by the newest epoch that counts, so one a later epoch dropped is warned for", async () => {
+    const db = await confirmed();
+    const successor = recipientEntry("interactive", tagRecipient(), sshKey("ecdsa").publicKey);
+    const dropped = strictSet(2, { recipients: [successor, recoveryHolder] });
+    expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(recovery, SET, dropped), now: NOW })).toMatchObject({ ok: true });
+    const holders = [interactive.holder, successor.holder].map((id) => ({ id, kind: "interactive", status: "active" as const }));
+    const finding = await checkSealedRecipients(facts(answerOf(db), SEALED, { holders: { ok: true, holders } }));
+    expect(finding.status).toBe("warn");
+    expect(finding.message).toContain(`key holder ${interactive.holder} is registered, but the newest epoch of no sealed chain names it`);
+    expect(finding.message).not.toContain(`key holder ${successor.holder}`);
+  });
+
+  it("names at most 20 unnamed holders one by one and counts the rest (S2)", async () => {
+    const holders = Array.from({ length: 23 }, (_, i) => ({ id: `h-many${String(i).padStart(4, "0")}`, kind: "interactive", status: "active" as const }));
+    const finding = await checkSealedRecipients(facts(answerOf(await confirmed()), SEALED, { holders: { ok: true, holders } }));
+    expect(finding.message.match(/key holder h-many\d{4} is registered/g)).toHaveLength(20);
+    expect(finding.message).toContain("… and 3 more key holders that the newest epoch of no sealed chain names");
   });
 
   it("fails when an epoch does not pass the check from epoch 1", async () => {
