@@ -140,10 +140,10 @@ describe("groundnote export", () => {
     return { calls: () => calls, slept };
   }
 
-  it("waits Retry-After on 503 export-running and then writes the archive (D432)", async () => {
+  it.each(["export-running", "answers-busy"])("waits Retry-After on 503 %s and then writes the archive (D432)", async (code) => {
     const f = await keyedAccessApp();
     const c = capture({ GROUNDNOTE_URL: "http://127.0.0.1:8794", GROUNDNOTE_ACCESS_JWT: await person(f) }, f);
-    const busy = busyThen(c, 2, "export-running");
+    const busy = busyThen(c, 2, code);
 
     expect(await runCommand(["export", "acme", "--out", "a.tar.gz.age"], c.io, () => noOps)).toBe(0);
 

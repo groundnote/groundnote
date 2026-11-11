@@ -41,8 +41,9 @@ const exportCommand: OpsHandler = async (args, io) => {
     if (response.ok) break;
     const body: unknown = await response.json().catch(() => undefined);
     const error = failure(response.status, body);
-    // Another export of the instance is built or sent (D432): a wait, like `source-busy` in `sources import`.
-    if (error.code !== "export-running" || waited >= MAX_WAITS) throw error;
+    // Another export is being built, or the archive does not fit the budget of unsent answers beside the others (D432):
+    // a wait, like `source-busy` in `sources import`.
+    if ((error.code !== "export-running" && error.code !== "answers-busy") || waited >= MAX_WAITS) throw error;
     await sleepOf(io)(waitSeconds(response) * MS_PER_S);
   }
   const data = Buffer.from(await response.arrayBuffer());
