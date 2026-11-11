@@ -3157,7 +3157,7 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - The CLI encrypts only to its own pin, never to a set the host sends.
   - The host cannot see an envelope. A client may seal another scope, sid or kind into it; this is caught only
     by the holder (`envelope-mismatch`). **Binding for PR 4:** full verification compares the envelope with
-    `sealed_entry`, `sealed_version` and row `seq` 1.
+    `sealed_entry`, `sealed_version` and row `seq` 1, field by field: `v`, `scope`, `sid`, `version`, `kind`, `form`, `subject` (against row `seq` 1), `media_type`, `valid_until`, `document_date` and the pad: the length of the padded plaintext equals `size_bucket`. `media_type` is needed because the host stores the client's claim unseen and a release hands the document out under `sealed_version.media_type`; an envelope with another type would be shown or opened as something it is not (a PDF declared, HTML inside).
   - `next` shows a `sealed-write` grant the number of entries of the scope.
 
 - **Built** (branch `feat/sealed-cli-create`, 2026-11-11).
@@ -3181,24 +3181,37 @@ before the code review. Decisions: the end of this section. The cut builds on D4
     plus 16 KiB for the header (`AGE_HEADER_ALLOWANCE`, about a hundred stanzas); about 4/3 × `max_document_bytes` +
     100 KiB, 26.8 MiB at the ceiling. The route holds a host document to `max_document_bytes` and a client blob to
     `clientBlobLimit` (`413`). `BodyReads` reserves with the new limit.
-  - **Memory, to be confirmed by the security review of 3e:** the parse stage holds about six copies of the body (now up
-    to about 4/3 N), so a host document at the ceiling counts about 8 N + 6.3 N, counted as 15 N (about 600 MiB for the
-    two documents of an instance, was 13 N and 520 MiB); a client blob holds no envelope, base64 or ciphertext on the
-    host (about 9.3 N).
+  - **Memory** (S1 of the 3e security review, decided by the orchestrator: the bound stated as it is): `BodyReads`
+    counts bytes, not documents. Per grant it holds one body of the limit L, per instance 2 L, with L ≈ 4/3 N plus about
+    100 KiB (N = `max_document_bytes`). A host document holds every byte of its body at most about 12.3 times (the
+    copies of 3d: the parse path over the body, then the file's bytes, base64, JSON, padded plaintext and ciphertext); a
+    client blob fewer (about 7, no envelope, base64 or ciphertext on the host). The instance bound is therefore about
+    12.3 × 2 L ≈ 12.3 × 8/3 N ≈ 33 N, about 660 MiB at the ceiling of 20 MiB: three host documents of about 0.89 N from
+    three grants fit into 2 L at once and reach it. Before 3e it was counted as 13 N for two documents of N (520 MiB);
+    with the larger limit that count no longer holds.
   - CLI `src/ops/cli-sealed-create.ts`: the value from stdin (at a terminal without echo), any positional argument is a
     usage error. `--file` needs `--media-type <type/subtype>` (not named in the cut: the host takes the type as given
     and never sniffs it); `--pin-dir` as on `sealed chain pin`. `comparePin`: another hash under a pinned epoch is the
     alarm `sealed-chain-fork`, an epoch above the pin or an empty pin `sealed-pin-behind` (exit 1), an epoch below it
-    the alarm `sealed-host-behind-pin`; both alarms exit 3 with `{error, message}` on stdout under `--json`. The CLI
-    also applies the pinned strict epoch's floor (`sealed-kind-floor`) before it encrypts, and zeroes the padded
-    plaintext and the document's bytes after the encryption.
+    the alarm `sealed-host-behind-pin`. A host that offers `standard` for a kind the pinned strict epoch floors is the
+    alarm `sealed-host-below-floor` (S2 and S3 of the 3e security review), checked first: the floor binds every holder,
+    so the host broke the contract. Every alarm exits 3, seals and sends nothing, leaves the pin unchanged and prints
+    `{error, message}` as the one line on stdout under `--json`, as in D424. The CLI zeroes the padded plaintext and the
+    document's bytes after the encryption.
   - **Binding for PR 4** (security review of the cut): the host cannot see the envelope of a client blob, so a client
     may seal another scope, sid, kind or subject into it; only the holder catches that (`envelope-mismatch`). The full
-    verification of PR 4 compares the envelope with `sealed_entry`, `sealed_version` and row `seq` 1.
+    verification of PR 4 compares the envelope with `sealed_entry`, `sealed_version` and row `seq` 1, field by field:
+    `v`, `scope`, `sid`, `version`, `kind`, `form`, `subject` (against row `seq` 1), `media_type`, `valid_until`, `document_date` and the pad: the length of the padded plaintext equals `size_bucket`. `media_type` is needed because the host stores the client's claim unseen and a release hands the document out under `sealed_version.media_type`; an envelope with another type would be shown or opened as something it is not (a PDF declared, HTML inside).
+  - **To check in PR 4** (S6 of the 3e security review): a client can wrap single stanzas with a wrong file key, which
+    `checkBlobStructure` cannot see. PR 4 reports an entry that only some holders can open.
   - `next` shows a grant with `sealed-write` the number of entries of the scope (the sid); accepted in the cut.
+  - A grant with `sealed-write` but without `read` learns from a deliberately wrong sid whether a subject can be sealed:
+    `409 sealed-entry-moved` comes after the subject check, where an unknown, foreign or hidden subject answers the
+    uniform `404`. That tells it what a `201` on the host path tells it as well; accepted (S5 of the 3e security
+    review).
   - Proof: `test/ops/sealed-create.test.ts` (CLI round trip against the in-process host with origin `client` and
     `size_bucket` 256, the value in no argument, answer, log, request body or pin file; pin behind; fork and host behind
-    with exit 3; a value as argument; `next`; off and scope off; a stanza too many, a wrong epoch, a moved sid and a
+    with exit 3; a host below the pinned floor with exit 3 and nothing sent; a value as argument; `next`; off and scope off; a stanza too many, a wrong epoch, a moved sid and a
     wrong padding without a write), `test/ops/sealed-create-document.test.ts` (a document of `max_document_bytes` and a
     value sealed by the CLI, decrypted with the recovery holder's test identity and checked by `parseEnvelope`: content,
     padding, `size_bucket`, origin `client`; a client blob of `clientBlobLimit` and one byte more (`413`); `403` before

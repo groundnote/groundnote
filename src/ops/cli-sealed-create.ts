@@ -29,10 +29,17 @@ type NextAnswer = z.infer<typeof NextAnswer>;
 export type PinCheck =
   | { ok: true; pinned: PinnedEpoch }
   | { ok: false; code: "sealed-pin-behind"; message: string }
-  | { ok: false; alarm: "sealed-host-behind-pin" | "sealed-chain-fork"; message: string };
+  | { ok: false; alarm: "sealed-host-behind-pin" | "sealed-chain-fork" | "sealed-host-below-floor"; message: string };
 
-/** The host's head against the pin store: equal epoch and hash, or one of the three refusals of 16.13 3e. */
-export function comparePin(store: PinStore, next: NextAnswer): PinCheck {
+/**
+ * The host's head against the pin store: equal epoch and hash, or one of the refusals of 16.13 3e. A host that offers
+ * standard for a kind the pinned strict epoch floors breaks the floor every holder enforces: an alarm as in D424.
+ */
+export function comparePin(store: PinStore, kind: string, next: NextAnswer): PinCheck {
+  const strict = store.pinned().strict;
+  if (next.tier === "standard" && strict !== undefined && !blobTierAllowed(strict.set, kind, "standard").ok) {
+    return { ok: false, alarm: "sealed-host-below-floor", message: `the pinned strict epoch ${String(strict.set.epoch)} floors ${kind}, the host offered standard` };
+  }
   const history = store.history(next.tier);
   const at = `${next.tier} epoch ${String(next.epoch)}`;
   const same = history.find((pin) => pin.set.epoch === next.epoch);
@@ -104,14 +111,6 @@ function openStore(io: CommandIo, pinDir: string | undefined, instance: string, 
   return fromStore(() => openPinStore({ root, instance, scope, create: false }));
 }
 
-/** The pinned strict epoch's own floor: a kind it floors is never sealed to standard, whatever the host answers. */
-function checkFloor(store: PinStore, kind: string, next: NextAnswer): void {
-  const strict = store.pinned().strict;
-  if (next.tier === "standard" && strict !== undefined && !blobTierAllowed(strict.set, kind, "standard").ok) {
-    throw new CommandError("sealed-kind-floor", `the pinned strict epoch ${String(strict.set.epoch)} floors ${kind}; the host offered standard`);
-  }
-}
-
 async function sealTo(pinned: PinnedEpoch, content: EnvelopeContent): Promise<Buffer> {
   const plain = sealEnvelope(content);
   try {
@@ -140,16 +139,13 @@ export async function sealedCreate(args: string[], io: CommandIo): Promise<numbe
   const reply = await callApi(io, credential, "sealedNext", { params: { scope }, query: { kind } });
   const next = NextAnswer.safeParse(reply.body);
   if (!next.success) throw new CommandError("unexpected-response", "next answer has an unknown shape");
-  const check = fromStore(() => comparePin(store, next.data));
+  const check = fromStore(() => comparePin(store, kind, next.data));
   if (!check.ok && "alarm" in check) {
     io.stderr(`ALARM ${check.alarm}: ${check.message}; nothing sealed, the pin stays\n`);
     if (values.json === true) io.stdout(`${JSON.stringify({ error: check.alarm, message: check.message })}\n`);
     return EXIT.verifyFailed;
   }
   if (!check.ok) throw new CommandError(check.code, check.message);
-  fromStore(() => {
-    checkFloor(store, kind, next.data);
-  });
 
   const common = { v: 1 as const, scope, sid: next.data.sid, version: 1, kind, subject };
   const dates = { ...(validUntil === undefined ? {} : { valid_until: validUntil }), ...(documentDate === undefined ? {} : { document_date: documentDate }) };

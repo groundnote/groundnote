@@ -8,7 +8,7 @@ import { sealEnvelope } from "../../src/sealed/envelope.js";
 import type { RecipientSet } from "../../src/sealed/statements.js";
 import { seedEntity } from "../graph/support.js";
 import { tempDir } from "../support/db.js";
-import { chainKeys, pinEpoch, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { run, stdinOf, URL_BASE } from "./support/cli-harness.js";
 
@@ -58,8 +58,10 @@ function pinStore(lines: { set: RecipientSet }[]): string {
   const root = tempDir("groundnote-pins-");
   const dir = join(root, "inst-a", "acme");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const text = lines.map(({ set }) => `${JSON.stringify({ tier: set.tier, epoch: set.epoch, sha256: epochSha256(canonicalJson(set)), set })}\n`).join("");
-  if (text !== "") writeFileSync(join(dir, "strict.jsonl"), text, { mode: 0o600 });
+  for (const tier of ["strict", "standard"] as const) {
+    const own = lines.filter(({ set }) => set.tier === tier);
+    if (own.length > 0) writeFileSync(join(dir, `${tier}.jsonl`), own.map(({ set }) => `${JSON.stringify({ tier, epoch: set.epoch, sha256: epochSha256(canonicalJson(set)), set })}\n`).join(""), { mode: 0o600 });
+  }
   return root;
 }
 
@@ -131,6 +133,28 @@ describe("groundnote sealed create", () => {
     expect(r.code).toBe(3);
     expect(r.err).toContain("ALARM sealed-host-behind-pin");
     expect(count(h)).toEqual({ n: 0 });
+  });
+
+  it("raises the alarm sealed-host-below-floor with exit 3 when the host offers standard for a kind the pin floors, and sends nothing", async () => {
+    // A host whose kind lacks the strict min_tier and whose strict head floors nothing offers its standard head; the
+    // strict epoch the CLI pinned floors the kind.
+    const h = await host({ scopes: { acme: { tier: "standard" } }, kinds: { "tax-id": { form: "value" } } }, false);
+    const db = h.f.stores.scopes.open("acme");
+    await pinEpoch(db, keys, strictSet(keys, 1));
+    await pinEpoch(db, keys, standardSet(keys, 1, 1));
+    const root = pinStore([{ set: strictSet(keys, 1, { "tax-id": "strict" }) }, { set: standardSet(keys, 1, 1) }]);
+    const sent: string[] = [];
+    const fetchApp: typeof fetch = (input, init) => {
+      sent.push(init?.method ?? "GET");
+      return h.fetchApp(input, init);
+    };
+    const r = await run(create(h, root).argv, { env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt }, fetch: fetchApp, stdin: stdinOf(VALUE) });
+    expect(r.code).toBe(3);
+    expect(r.err).toContain("ALARM sealed-host-below-floor");
+    expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-host-below-floor" });
+    expect(sent).toEqual(["GET"]);
+    expect(count(h)).toEqual({ n: 0 });
+    expect(r.out + r.err).not.toContain(VALUE);
   });
 
   it("refuses a value as an argument", async () => {
