@@ -4,7 +4,8 @@ import { ScopeName } from "./scope-name.js";
 
 /**
  * The `sealed` block of `groundnote.json` (architecture.md §16.3, D421), with the keys PR 2b needs: the tier of each
- * scope, the form, floor and `valid_until` of each kind, and the entity types a subject may have (PR 3b). The host's `ssh-keygen` is the image path and has no key (D420, D421).
+ * scope, the form, floor and `valid_until` of each kind, the entity types a subject may have (PR 3b) and the body limit of a
+ * document (PR 3d). The host's `ssh-keygen` is the image path and has no key (D420, D421).
  * Without the block nothing is sealed, no scope has a tier and every `sealed` route answers `sealed-off`. Detection stays
  * `off` until PR 9 brings a detector.
  */
@@ -29,7 +30,14 @@ const SealedKindConfig = z
     }),
     valid_until: z.boolean().optional().meta({ description: "`true` lets an entry of the kind carry a `valid_until` day, such as the expiry of an ID card." }),
   })
-  .strict();
+  .strict()
+  .superRefine((kind, ctx) => {
+    // A document never goes to the standard chain, so the floor (O5) is the signed `kind_floors` the holders enforce (16.13 3d).
+    if (kind.form === "document" && kind.min_tier !== "strict") ctx.addIssue({ code: "custom", path: ["min_tier"], message: "a `document` kind needs `min_tier: \"strict\"`" });
+  });
+
+/** The default and the ceiling of `max_document_bytes`: the memory one request may hold, base64 and envelope aside (16.13 3d). */
+export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
 export const SealedConfig = z
   .object({
@@ -40,6 +48,13 @@ export const SealedConfig = z
       .min(1)
       .default(["person", "organisation"])
       .meta({ description: "Entity types a sealed entry may name as its subject; `person` and `organisation` unless set." }),
+    max_document_bytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_DOCUMENT_BYTES)
+      .default(MAX_DOCUMENT_BYTES)
+      .meta({ description: "Body limit in bytes of `POST /v1/sealed`, the multipart of a document included; 20 MiB unless set, never more." }),
   })
   .strict();
 export type SealedConfig = z.infer<typeof SealedConfig>;

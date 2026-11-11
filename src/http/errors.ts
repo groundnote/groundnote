@@ -59,6 +59,7 @@ export type ErrorCode =
   | "backup-too-large"
   | "sealed-off"
   | "sealed-scope-off"
+  | "sealed-media-type"
   | SealCode
   | ExtractionError
   | "internal";

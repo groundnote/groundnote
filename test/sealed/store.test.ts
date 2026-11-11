@@ -33,7 +33,7 @@ const NOW = new Date("2026-11-10T10:01:00Z");
 const VALUE = "ERFUNDEN-TESTWERT-0042";
 const CONFIG = SealedConfig.parse({
   scopes: { acme: { tier: "standard" } },
-  kinds: { "tax-id": { form: "value", min_tier: "strict" }, "id-card-no": { form: "value", valid_until: true }, "id-card-scan": { form: "document" } },
+  kinds: { "tax-id": { form: "value", min_tier: "strict" }, "id-card-no": { form: "value", valid_until: true }, "id-card-scan": { form: "document", min_tier: "strict" } },
 });
 const SEAL: SealContext = { scope: "acme", scopeTier: "standard", config: CONFIG };
 const deps = { encrypt: encryptToRecipients };

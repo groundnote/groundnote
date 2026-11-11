@@ -169,15 +169,22 @@ function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   };
 }
 
-function limitBodies(): MiddlewareHandler<AppEnv> {
+/**
+ * The body limit of each path, counted while the body streams and before any route parses it: a declared
+ * `content-length` above it is refused at once, a body without one is counted chunk by chunk and held in memory only.
+ */
+function limitBodies(config: Config): MiddlewareHandler<AppEnv> {
   const tooLarge = (): never => {
     throw new ApiError(413, "payload-too-large");
   };
   const sources = bodyLimit({ maxSize: SOURCES_BODY_LIMIT, onError: tooLarge });
+  // Without the `sealed` block the route answers `409 sealed-off` before it reads a body (16.13 3d).
+  const sealed = bodyLimit({ maxSize: config.sealed?.max_document_bytes ?? BODY_LIMIT, onError: tooLarge });
   const other = bodyLimit({ maxSize: BODY_LIMIT, onError: tooLarge });
   return (c, next) => {
     // The event routes read their own limit, after the checks that come first (docs/feeders.md §8.1, §8.2).
     if (EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path)) return next();
+    if (c.req.path === "/v1/sealed") return sealed(c, next);
     return c.req.path === "/v1/sources" ? sources(c, next) : other(c, next);
   };
 }
@@ -194,7 +201,7 @@ export function createApp(deps: AppDeps): App {
   const app = new Hono<AppEnv>();
   app.use("*", authenticate(routeDeps));
   app.use("*", limitRates(routeDeps));
-  app.use("*", limitBodies());
+  app.use("*", limitBodies(deps.config));
 
   registerHealth(app, routeDeps);
   registerWellKnown(app, routeDeps);

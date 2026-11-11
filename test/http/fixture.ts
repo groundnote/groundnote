@@ -10,7 +10,7 @@ import { BackupLock } from "../../src/backup/lock.js";
 import type { RunAnswer } from "../../src/backup/schemas.js";
 import { feederSecrets, type FeederSecrets } from "../../src/config/feeders.js";
 import { FeederCounters } from "../../src/feeders/ops-tables.js";
-import { createApp, type App } from "../../src/http/app.js";
+import { createApp, type App, type AppDeps } from "../../src/http/app.js";
 import { jsonLogger, type Logger } from "../../src/log.js";
 import type { OpsStore } from "../../src/db/ops-store.js";
 import type { ScopeStore } from "../../src/db/scope-store.js";
@@ -68,6 +68,8 @@ export interface FixtureOptions {
   env?: RawEnv;
   /** Ports of the memory runtime a test replaces, such as a recording knowledge port. */
   memory?: Partial<MemoryRuntime>;
+  /** The sealed store's encryption; a test wraps `encryptToRecipients` to look at the request while it is sealed. */
+  sealEncrypt?: AppDeps["sealEncrypt"];
 }
 
 /** The real memory runtime of a test app: no reranker, no network, secrets from `env`. */
@@ -142,7 +144,7 @@ function build(
   const config = parseConfig({ ...validConfig(), ...options.config });
   const secrets = feederSecrets(config, env);
   const app = createApp({
-    sealEncrypt: encryptToRecipients,
+    sealEncrypt: options.sealEncrypt ?? encryptToRecipients,
     env: parseEnv(env),
     config,
     feederSecrets: secrets,
