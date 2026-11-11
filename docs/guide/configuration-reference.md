@@ -460,7 +460,8 @@ keys you choose (a scope name, a status name).
 | `sealed.scopes.<key>.tier` | string | yes |  | one of `"standard"`, `"strict"` | Which recipient chains the scope has: `strict` only the strict chain, `standard` also the standard chain with one always-on holder. |
 | `sealed.scopes.<key>.detection` | string | no | `"off"` | `"off"` | Detection of sealed values at intake; only `off` until detectors are built. |
 | `sealed.kinds` | map of object | yes |  | keys: pattern `^[a-z][a-z0-9-]{1,39}$` | Kinds of sealed entries by name, such as `tax-id`, with their form and floor. |
-| `sealed.kinds.<key>.form` | string | yes |  | one of `"value"`, `"document"` | `value` for a short value such as a tax ID, `document` for a file such as an ID card scan. |
-| `sealed.kinds.<key>.min_tier` | string | no |  | `"strict"` | `strict` keeps the kind off the standard chain in every scope; drafts of the strict chain carry it as `kind_floors`. |
+| `sealed.kinds.<key>.form` | string | yes |  | one of `"value"`, `"document"` | `value` for a short value such as a tax ID, `document` for a file such as an ID card scan; a `document` kind needs `min_tier: "strict"`. |
+| `sealed.kinds.<key>.min_tier` | string | no |  | `"strict"` | `strict` keeps the kind off the standard chain in every scope; drafts of the strict chain carry it as `kind_floors`. Required for a `document` kind. |
 | `sealed.kinds.<key>.valid_until` | boolean | no |  |  | `true` lets an entry of the kind carry a `valid_until` day, such as the expiry of an ID card. |
 | `sealed.subject_types` | array of string | no | `"person"`, `"organisation"` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | Entity types a sealed entry may name as its subject; `person` and `organisation` unless set. |
+| `sealed.max_document_bytes` | integer | no | `20971520` | 1 to 20971520 | Largest document in bytes on `POST /v1/sealed`; its multipart body may be 16 KiB larger, a JSON value keeps 256 KiB. 20 MiB unless set, never more. |
