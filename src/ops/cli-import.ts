@@ -29,8 +29,9 @@ export interface ImportAnswer {
 
 /** The body limit of `POST /v1/sources`; a message over it costs no request. */
 const BODY_MAX_BYTES = 10 * 1024 * 1024;
-const MAX_WAITS = 5;
-const MS_PER_S = 1000;
+/** How often a command waits on `Retry-After` before it gives up: `sources import` per message, `export` per call. */
+export const MAX_WAITS = 5;
+export const MS_PER_S = 1000;
 /** A 429 that names no time: the service's window is a minute. */
 const DEFAULT_WAIT_S = 60;
 const MAX_WAIT_S = 300;
@@ -58,12 +59,12 @@ function messagesOf(format: string, bytes: Buffer, scope: string): Message[] {
   return messages.length === 0 ? [{ ok: false, code: "import-unparsable" }] : messages;
 }
 
-function waitSeconds(response: Response): number {
+export function waitSeconds(response: Response): number {
   const header = response.headers.get("retry-after") ?? "";
   return /^\d{1,6}$/.test(header) ? Math.min(Number(header), MAX_WAIT_S) : DEFAULT_WAIT_S;
 }
 
-function sleepOf(io: CommandIo): (ms: number) => Promise<void> {
+export function sleepOf(io: CommandIo): (ms: number) => Promise<void> {
   return io.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
 }
 
