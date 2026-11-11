@@ -1,8 +1,8 @@
 /**
  * The bound on the bodies `POST /v1/sealed` holds at once (architecture.md §16.13 3d, S2), after the pattern of
  * `EventReads`: before the first byte is read a request reserves its declared length, or its whole limit when it declares
- * none, per grant and over the instance, and gives it back in a `finally` after the seal. Bytes count as body bytes; the
- * memory one of them costs while it is parsed and sealed is the factor of 16.13 3d.
+ * none, per grant and over the instance, and gives it back in a `finally` after the seal. Bytes count as body bytes; one
+ * of them costs up to 13 bytes of memory while it is parsed and sealed (the counted copies of 16.13 3d).
  */
 export class DocumentReads {
   private total = 0;

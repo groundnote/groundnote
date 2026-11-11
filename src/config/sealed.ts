@@ -24,9 +24,12 @@ const SealedScope = z
 
 const SealedKindConfig = z
   .object({
-    form: z.enum(["value", "document"]).meta({ description: "`value` for a short value such as a tax ID, `document` for a file such as an ID card scan." }),
+    form: z.enum(["value", "document"]).meta({
+      description: "`value` for a short value such as a tax ID, `document` for a file such as an ID card scan; a `document` kind needs `min_tier: \"strict\"`.",
+    }),
     min_tier: z.literal("strict").optional().meta({
-      description: "`strict` keeps the kind off the standard chain in every scope; drafts of the strict chain carry it as `kind_floors`.",
+      description:
+        "`strict` keeps the kind off the standard chain in every scope; drafts of the strict chain carry it as `kind_floors`. Required for a `document` kind.",
     }),
     valid_until: z.boolean().optional().meta({ description: "`true` lets an entry of the kind carry a `valid_until` day, such as the expiry of an ID card." }),
   })

@@ -92,8 +92,9 @@ function valueRequest(raw: Buffer): CreateRequest {
   let body: unknown;
   try {
     body = JSON.parse(raw.toString("utf8"));
-  } catch {
-    throw new ApiError(400, "validation-failed", { message: "body is not valid JSON" });
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new ApiError(400, "validation-failed", { message: "body is not valid JSON" });
+    throw error;
   }
   const parsed = CreateValue.safeParse(body);
   if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(parsed.error) });
