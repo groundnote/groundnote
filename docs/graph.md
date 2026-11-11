@@ -629,7 +629,10 @@ evidence, the duplicate candidates the create overrode, and for links both ends 
 statement, source title) with type, confidence and reason; plus forms with `target` = the current
 version, `csrf`, and (archive) `version`; an entity's `confirm` form shows, for each version it confirms,
 the name, the aliases and the `changed_by`, since from PR 3 it sets the confirmed name (architecture.md
-§16.4). The rule page (`/approval/rules/:id`) lists the rule's
+§16.4). In a scope under `sealed.scopes` the page also lists the entities under `sealed-subject`, computed on
+read, with their names, the confirmed name, the differing code points, `changed_by`, `changed_at`, the sealed
+entries by kind and ref (never a value) and the forms `confirm` and `revert` on the current version
+([structure-adoption.md](structure-adoption.md) §9, architecture.md §16.13 3c). The rule page (`/approval/rules/:id`) lists the rule's
 pending `concerns` links with their own confirm/reject forms (G8).
 
 | Verdict | On | Effect (one transaction; `search_log` operation `review_structure`) |

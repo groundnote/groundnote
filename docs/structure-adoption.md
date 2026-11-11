@@ -152,8 +152,8 @@ The form sends the size it showed, counted when the page was built.
   `subtree_size` was sent and differs from today's → 409 `version-outdated` (the page shows a stale request
   with only `decline`); it has pending versions → 409 `entity-pending` (decide them first; a confirm or
   a rename does not make the request stale); from PR 3, in a scope under `sealed.scopes` only, it has a confirmed
-  name its name or aliases differ from, or it is listed under `sealed-subject` → 409 `name-unconfirmed` (confirm
-  the entity on its own first; the apply's `review` has `via = 'move'` in every scope and never sets a confirmed
+  name its name or aliases differ from, or it is listed under `sealed-subject` (below §9, the listing on the
+  structure page) → 409 `name-unconfirmed` (confirm the entity on its own first; the apply's `review` has `via = 'move'` in every scope and never sets a confirmed
   name, architecture.md §16.4); then the checks a revert makes for a new place (`parent-archived`, `cycle`, `depth-limit`,
   `duplicate-candidate`). It writes the next version as the agent's move (`change = 'move'`, the
   request's `channel`, `changed_by` = `requested_by`, its `reason`), the closure, and a person's
@@ -257,11 +257,24 @@ rule it names. An entity belongs to the source its `evidence` names, else to the
 link. Everything else is grouped under "No source named". An item is **not** preselected when it has an
 exception other than `parent-unconfirmed` (it shows its reason, the form is the look), unusual characters in a name,
 an injection signal or a similar entity, or when its parent is neither settled nor preselected
-in this or an earlier form, or, from PR 3c, when it would be refused with `name-unconfirmed` (below); so the
-forms as shown, sent from the top, are never refused. Until 3c (architecture.md §16.13), a form in a scope under
-`sealed.scopes` can still preselect such an item, and the whole form is then refused with `name-unconfirmed`. `scope-question` is never
+in this or an earlier form, or, in a scope under `sealed.scopes`, when it would be refused with `name-unconfirmed`
+(below; the row says "Confirm its name on its own first"); so the forms as shown, sent from the top, are never
+refused. When the subjects of sealed entries cannot be read, no entity is preselected and the page says so
+(fail-closed, architecture.md §16.13 3c). `scope-question` is never
 preselected (D253): what a scope is about is answered one by one, and what is below a new top-level entity follows
 once it is confirmed. The single forms below stay.
+
+**Names of sealed subjects** (architecture.md §16.4, §16.13 3c). In a scope under `sealed.scopes` the page lists,
+above the move requests, every entity listed under `sealed-subject`: it is the current subject of a sealed version
+and has no confirmed name, or its name or aliases differ from the confirmed ones, or a current label differs from
+the confirmed name. Archived and redacted entities are not listed. The listing is computed on read from the subject
+rows, `entity_version` and `review`, and shows the name now, the aliases, the confirmed name (or none), who gave the
+name and when (`changed_by`, `changed_at`), the sealed entries by kind and ref, never a value, and the forms `confirm`
+("Confirm this name", `POST /v1/reviews` on the current version, approval channel, `decide`, CSRF) and, where a
+pending or adopted version can be taken back, `revert`. Where the name now differs from the confirmed name or from a
+label, the page shows the differing code points of both after their common start and end (`U+0410` where the
+confirmed name has `U+0041`), since letters that look alike read the same (homoglyphs). Outside `sealed.scopes`
+nothing of this reads a sealed table.
 
 `POST /v1/reviews/bulk`, approval channel, right `decide`, CSRF as for reviews, form fields `target`
 (repeated) and `csrf`, or JSON `{targets: string[]}` with the `csrf` header. 1–500 targets of one scope,

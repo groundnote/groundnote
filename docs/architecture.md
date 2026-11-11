@@ -2699,7 +2699,7 @@ the plausibility check (A18).
 
 ### 16.13 Cut of PR 3 (D428)
 
-**Status: 3a and 3b built; 3c–3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
+**Status: 3a, 3b and 3c built; 3d and 3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
 migration of 16.4 (`review.via`, #87) are built as five sub-PRs in the order below. Each ends with `pnpm lint`,
 `pnpm typecheck`, `pnpm test`, its docs (this section, cli.md, glossary where named) and a security review
 before the code review. Decisions: the end of this section. The cut builds on D427 (#103, B4).
@@ -2788,7 +2788,7 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   target), every other refused second row with `already-decided`; migration 0043 also writes
   `review_redaction_only` again with `via` among the kept columns. `reviewStructure` takes `via` as a required
   argument. `/approval/auto` reads the verdict of a target's newest review by `seq`, so a second row does not
-  double an adoption. Until 3c, §9 can still preselect an item that bulk refuses with `name-unconfirmed`.
+  double an adoption. Since 3c, §9 never preselects an item that bulk refuses with `name-unconfirmed`.
 
 **3b Store and `POST /v1/sealed` for values.**
 
@@ -2920,7 +2920,7 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 - **Decided after the 3b review** (orchestrator, 2026-11-11, technical; D428):
   - *Deferred:* `isSealedSubject` (via `classify.ts`) reads `sealed_version_subject` also in scopes outside
     `sealed.scopes`. This has no effect, since a scope outside `sealed.scopes` that holds sealed rows does not start
-    (`sealed-scope-removed`). The switch through `IntakeDeps` and `PolicyContext` comes with 3c or a cut of its own.
+    (`sealed-scope-removed`). The switch through `IntakeDeps` and `PolicyContext` comes with a cut of its own (not in 3c, see its build note).
   - *External subject key:* the contract format of `key` (16.4) stays; numeric ids are allowed. **Binding for PR 6**
     (detection): the detector also checks `subject.key` and refuses a key that matches a sealed kind (pattern plus
     check digit, such as a tax id). Residual until then: a grant with `sealed-write` could store an identifier in
@@ -2946,6 +2946,26 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - When the subjects read fails, the item waits (fail-closed).
   - Condition from the security review of 3a (2026-11-11): the listing shows the difference between the current
     and the confirmed name visibly, against homoglyphs.
+- **Built** (branch `feat/sealed-listing`, 2026-11-11). `src/sealed/subjects.ts` gains `listedUnderSealedSubject`
+  (the entity is the current subject of a sealed version and has no confirmed name, or its name or aliases differ
+  from the confirmed ones, or a current label differs from the confirmed name) and `nameUnconfirmed` (that, or the
+  first condition of 3a), which `review.ts` (via `bulk`, where the bulk check of 3a lives; `bulk.ts` is unchanged)
+  and `move-requests.ts` call in a scope under `sealed.scopes`. The page: `src/approval/sealed-listing.ts` (the read)
+  and `src/approval/sealed-views.ts` (the section "Names of sealed subjects"); archived and redacted entities are
+  not listed; `revert` is offered only where a pending or adopted version can be taken back, since otherwise it
+  answers `already-decided`. Homoglyphs: where the name now differs from the confirmed name or from a label, the
+  page shows the differing code points of both after their common start and end (`U+0410` where the confirmed name
+  has `U+0041`), and the pill "Unusual characters" as on the other items. §9: `preselected` takes the held entities;
+  a held row says "Confirm its name on its own first". Fail-closed: when the read of the listing throws, the page
+  logs `sealed-listing-error` (the error's name only), says that the subjects could not be read and preselects no
+  entity; bulk and move check again in their own transaction, and a failed read there rolls it back. Off: without
+  the `sealed` block or outside `sealed.scopes` the route reads no sealed table and preselects as before. Not done
+  here: R10 (`isSealedSubject` outside `sealed.scopes`, below) stays deferred, since the switch needs `sealedScope`
+  in `IntakeDeps` and `PolicyContext` and so every caller of the intake (HTTP, MCP, memory runtime, feeders,
+  identity) and some 25 test files: a cut of its own. Proof: `test/structure/sealed-listing.test.ts` (listing,
+  revived entity after a split, bulk and move, homoglyph code points, escaping, fail-closed),
+  `test/approval/sealed-listing.test.ts` (page without a value, no preselection, off state). UI: designer acceptance
+  against DESIGN.md is still open.
 
 **3d Documents.**
 
