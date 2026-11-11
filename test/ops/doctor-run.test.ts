@@ -154,6 +154,7 @@ async function doctor(args: string[], env: Record<string, string>, cwd: string, 
       notionVerification: () => remote.notionVerification?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       sealedChain: (scope) => remote.sealedChain?.(scope) ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       keyholders: () => remote.keyholders?.() ?? Promise.resolve({ holders: [] }),
+      grants: () => (asked.push("grants"), remote.grants?.() ?? Promise.resolve({ grants: [] })),
       health: (c) => (asked.push("health"), remote.health?.(c) ?? Promise.resolve({ ok: true, service: "groundnote", instance: "example", version: "0.1.0" })),
       apiStatus: (c) => (asked.push("status"), remote.apiStatus?.(c) ?? Promise.resolve({ instance: "example" })),
     },
@@ -215,6 +216,7 @@ describe("groundnote doctor", () => {
       quality: "skip",
       "notion-verification": "skip",
       "sealed-recipients": "skip",
+      "agent-grants": "ok",
     });
     expect(report.checks.find((f) => f.id === "stage-b-model")?.message).toBe("stage b is disabled");
     expect(report.checks.find((f) => f.id === "stage-c-budget")?.message).toBe("stage c is disabled");
@@ -230,6 +232,51 @@ describe("groundnote doctor", () => {
     expect(r.err).toMatch(/^ok {4}config-file/m);
     expect(r.err).toContain("doctor: 0 fail, 0 warn");
     for (const secret of [OPS_TOKEN, API_TOKEN]) expect(r.err).not.toContain(secret);
+  });
+
+  it("agent-grants reads GET /ops/grants and the service's auth_mode of GET /ops/status, naming a gna_ grant by fingerprint only", async () => {
+    const h = await host();
+    const hash = createHash("sha256").update(`gna_${"x".repeat(43)}`).digest("hex");
+    const bearer = { id: "agent:2", kind: "agent", auth: "agent-bearer", identity: null, fingerprint: `sha256:${hash.slice(0, 12)}`, scopes: ["acme"], rights: ["read"], label: "night run", active: true, created_at: FRESH, disabled_at: null, expires_at: "2026-12-01T12:00:00.000Z", expired: false };
+    const remoteOf = (mode: OpsStatus["auth_mode"]) => ({ opsStatus: () => Promise.resolve({ ...opsStatus(h), auth_mode: mode }), grants: () => Promise.resolve({ grants: [bearer] }) });
+    expect(h.env).not.toHaveProperty("GROUNDNOTE_AUTH_MODE");
+    // Bare metal: cli.env has no GROUNDNOTE_AUTH_MODE, so only the service's own answer names the mode.
+    const access = await doctor(["--json"], h.env, h.base, remoteOf("cloudflare-access"));
+    const finding = DoctorReport.parse(JSON.parse(access.out)).checks.find((f) => f.id === "agent-grants");
+    expect(finding).toMatchObject({ status: "warn", remedy: expect.stringContaining("groundnote grants disable agent:2") as unknown });
+    expect(finding?.message).toContain(`agent-bearer grants in cloudflare-access mode, which reads no gna_ bearer (a mode switch or a restore): agent:2 (sha256:${hash.slice(0, 12)})`);
+    expect(access.out).not.toContain(hash);
+    expect(access.out).not.toContain("night run");
+    expect(access.asked).toContain("grants");
+    const dev = await doctor(["--json"], { ...h.env, GROUNDNOTE_AUTH_MODE: "cloudflare-access" }, h.base, remoteOf("dev-token"));
+    expect(byId(dev)["agent-grants"]).toBe("ok");
+    const older = await doctor(["--json"], { ...h.env, GROUNDNOTE_AUTH_MODE: "dev-token" }, h.base, remoteOf(undefined));
+    const unknown = DoctorReport.parse(JSON.parse(older.out)).checks.find((f) => f.id === "agent-grants");
+    expect(unknown).toMatchObject({ status: "warn", message: expect.stringContaining("the service reports no auth mode (an older version)") as unknown });
+    const silent = await doctor(["--json"], h.env, h.base, { opsStatus: remoteOf("cloudflare-access").opsStatus, grants: () => Promise.reject(new CommandError("ops-unreachable", "gone")) });
+    expect(byId(silent)["agent-grants"]).toBe("skip");
+  });
+
+  it("agent-grants in the human report carries no control character, label or common name from a service answer", async () => {
+    const h = await host();
+    const base = { kind: "agent", scopes: ["acme"], rights: ["read"], active: true, created_at: FRESH, disabled_at: null, expired: false };
+    const hostile = { ...base, id: "agent:3\u001b]0;owned\u0007", auth: "access-agent", identity: "evil\u001b[2J.access", fingerprint: null, label: "lbl-zq7\r\nok agent-grants", expires_at: "2026-11-06T12:00:00.000Z" };
+    const env = { ...h.env, GROUNDNOTE_AUTH_MODE: "cloudflare-access" };
+    const r = await doctor([], env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)), grants: () => Promise.resolve({ grants: [hostile] }) });
+    const text = r.out + r.err;
+    expect(text).toContain("expires within 7 days: unexpected value at 2026-11-06T12:00:00.000Z");
+    expect(text).not.toMatch(/owned|evil|\.access|ok agent-grants|lbl-zq7/);
+    for (const c of ["\u001b", "\u0007", "\r"]) expect(text).not.toContain(c);
+    const badInstant = { ...hostile, id: "agent:4", expires_at: "2026-11-06T12:00:00.000Z\u001b[2J" };
+    const unreadable = await doctor(["--json"], env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)), grants: () => Promise.resolve({ grants: [badInstant] }) });
+    const checks = DoctorReport.parse(JSON.parse(unreadable.out)).checks;
+    expect(checks.find((f) => f.id === "ops-socket")?.status).toBe("ok");
+    expect(checks.find((f) => f.id === "agent-grants")).toMatchObject({
+      status: "warn",
+      message: "the service answered GET /ops/grants in a form this CLI does not read (grant-answer-unknown)",
+      remedy: "run the CLI of the service's version (see version)",
+    });
+    expect(unreadable.out).not.toContain("\u001b");
   });
 
   it("a rejected ops token and a rejected api credential are fail findings, exit 3", async () => {

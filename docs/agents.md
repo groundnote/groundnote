@@ -56,7 +56,21 @@ Seven prompts give a ready-made procedure: `prepare_reply` (starts with `search_
 `restructure`, `where_does_this_belong`, and `import_from_connector`, the token-costly one-off import of named Microsoft 365
 mails or chats through a connector ([m365.md](m365.md), way 3). In a client that supports prompts, start with the prompt
 instead of improvising the call order. A grant with only `propose` cannot read; the tools that
-read answer `channel-not-allowed` for it.
+read answer `channel-not-allowed` for it. An agent grant sees fewer of them (below).
+
+### Agent grants
+
+An **agent grant** (`agent:<n>`) is a program's own read-only identity on `/mcp`, without a person who signs in
+([Connect an MCP client](guide/mcp-clients.md#a-program-of-its-own-agent-grant), [architecture.md](architecture.md)
+§5.4). It is served only the twelve tools that read: `scopes`, `search_rules`, `read_rule`, `provenance`,
+`open_proposals`, `entity_resolve`, `entity_tree`, `entity_path`, `link_list`, `entity_knowledge`, `timeline` and
+`open_items`, and of the seven prompts only `prepare_reply`, the one whose steps name no other tool. Every other
+tool is unknown to it (`MCP error -32602: Tool <name> not found`), so it never proposes, creates, moves or links. The
+server instructions, the description of `entity_resolve` and the `next` steps of graph answers are the same for
+every caller and may still name a tool such as `entity_create`; with an agent grant, skip such a step and tell the
+person what a person would have to do. Its `search_rules` runs no check before quoting: every head carries
+`unchecked: off` and `stages.check` is `off`. The grant expires (at most 90 days); after that every call answers
+`unauthorized`, and only the operator can give a new one.
 
 Entity types are configured per instance (`graph.entity_types`; default `organisation`,
 `department`, `project`, `customer`, `object`, `person`, `case`, `topic`, `partner`, `authority`,

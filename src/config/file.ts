@@ -43,7 +43,7 @@ const Access = z
     aud_approval: z.string().min(1).meta({ description: "Audience tag of the Access application in front of `/approval`; must differ from every other `aud_*`." }),
     aud_api: z.string().min(1).meta({ description: "Audience tag of the Access application in front of the rest of `/v1`; must differ from every other `aud_*`." }),
     aud_mcp_agent: z.string().min(1).optional().meta({
-      description: "Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails`, never for anyone else's grant. Needs `agent_emails`; must differ from the other three.",
+      description: "Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails` or for a Cloudflare service token with an agent grant (D433), never for anyone else's grant. Needs `agent_emails`; must differ from the other three.",
     }),
     agent_emails: z.array(AgentEmail).min(1).max(20).refine((emails) => new Set(emails).size === emails.length, {
       message: "must not repeat an address",

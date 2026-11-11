@@ -534,6 +534,11 @@ describe("GET /ops/status", () => {
     });
   });
 
+  it.each(["cloudflare-access", "dev-token"] as const)("reports the service's auth mode as auth_mode in %s mode, for doctor's agent-grants (§5.4)", async (mode) => {
+    const status = OpsStatus.parse(await (await fixture({ authMode: mode }).get("/ops/status")).json());
+    expect(status.auth_mode).toBe(mode);
+  });
+
   it("reports a locked scope with its reason", async () => {
     const { f } = await backupFixture();
     f.stores.scopes.close();

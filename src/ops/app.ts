@@ -70,7 +70,7 @@ export interface OpsDeps {
   /** Shared with the public app: a redaction takes it too (docs/redaction.md 5.5). */
   lock: BackupLock;
   token: string;
-  /** `GROUNDNOTE_AUTH_MODE` of the service: `POST /ops/grants` refuses `agent-bearer` in `cloudflare-access` (§5.4). */
+  /** `GROUNDNOTE_AUTH_MODE` of the service: `POST /ops/grants` refuses `agent-bearer` in `cloudflare-access` (§5.4), `GET /ops/status` reports it as `auth_mode`. */
   authMode: AuthMode;
   ops: OpsStore;
   scopes: ScopeStore;
@@ -305,6 +305,7 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         last_probe: runOut(deps.ops.lastBackupRun("probe")),
       },
       scopes,
+      auth_mode: deps.authMode,
       usage: { reranker_month_usd: spentThisMonthUsd(deps.ops, deps.now(), deps.facts.zone), reranker_month_usd_by_grant: spentPerGrantThisMonthUsd(deps.ops, deps.now(), deps.facts.zone) },
       storage: { handles: [{ file: "ops.sqlite", ...storagePragmasOf(deps.ops.db) }, ...deps.scopes.storagePragmas()] },
       keys: deps.ops.listKeys(undefined).map((key) => ({
