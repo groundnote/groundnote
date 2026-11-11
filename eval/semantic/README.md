@@ -9,10 +9,23 @@ pnpm eval:semantic                          # variants a, ab, abc
 pnpm eval:semantic -- --variants a,ab       # without stage c (no network)
 pnpm eval:semantic -- --scale 20000,50000   # plus nearest() latency over random vectors
 pnpm eval:semantic -- --model-dir <dir>     # default ~/.groundnote-eval/models
+pnpm eval:semantic -- --model <id>          # any id of src/search/semantic/models.ts, default bge-m3
+pnpm eval:semantic -- --out <name>          # results/<name>.md and .json, default latest
+pnpm eval:semantic -- --no-answer-extra     # plus the 26 no-answer queries of no-answer-extra.json
+pnpm eval:semantic -- --sweep 0.3,0.4,0.5,0.6,0.7 --no-answer-extra   # stage c threshold sweep (JEV)
 ```
 
-- **Model:** `<model dir>/Xenova/bge-m3/…` with the pinned files of `src/search/semantic/models.ts`
-  (`groundnote model fetch`). Without them the run stops with a message.
+- **Sweep:** one abc run at reranker threshold 0 and limit 50 with the c score of every head; each
+  threshold then filters that list (`atThreshold`), which is what a run at that threshold returns
+  on the `api` channel (a `message` keeps one weak head when c drops all). One JEV call per query
+  instead of one per threshold. Expected cost for 206 queries about 0.07 USD; the cap of 0.5 USD
+  of the run's ops file stops it.
+- **No-answer extra:** invented questions checked by topic words against `corpus.json`; kept apart
+  from `eval/lexical/data/queries.json` so the lexical results do not move.
+
+- **Model:** `<model dir>/<repo>/…` with the pinned files of `src/search/semantic/models.ts`
+  (`groundnote model fetch --model <id>`). Without them the run stops with a message. Model
+  comparison of 2026-11-11: `results/model-comparison.md`.
 - **Scope file:** built in a temp directory through the db layer (v1 proposed, v2 confirmed,
   superseded or expired rules get a superseded version with `valid_until`), lexical index via
   `reindexRule`, vectors via `missingVectors` and `writeVectors` in batches like the indexer.

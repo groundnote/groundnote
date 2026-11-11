@@ -18,14 +18,19 @@ import { SearchRequest } from "../../src/search/schemas.js";
 import { NO_STAGES, search, type SearchRunSettings, type SearchStages } from "../../src/search/search.js";
 import { EmbedderHandle, type Embedder } from "../../src/search/semantic/embedder.js";
 import { INDEX_BATCH } from "../../src/search/semantic/indexer.js";
-import { modelSpec, type ModelSpec } from "../../src/search/semantic/models.js";
+import { MODELS, type ModelId, type ModelSpec } from "../../src/search/semantic/models.js";
 import { SemanticStage } from "../../src/search/semantic/stage-b.js";
 import { textSha256 } from "../../src/search/semantic/text.js";
 import { loadTransformersEmbedder } from "../../src/search/semantic/transformers-embedder.js";
 import { missingVectors, nearest, writeVectors } from "../../src/search/semantic/vector-store.js";
 import { insert, jamieSource, openStores, ruleRow, version, type Stores } from "../../test/support/db.js";
 
-export const SPEC: ModelSpec = modelSpec("bge-m3");
+/** `--model <id>` of a runner, default bge-m3; refuses an id the model table does not know. */
+export function specOf(id: string | undefined): ModelSpec {
+  const wanted = id ?? "bge-m3";
+  if (!Object.hasOwn(MODELS, wanted)) throw new Error(`--model must be one of ${Object.keys(MODELS).join(", ")}`);
+  return MODELS[wanted as ModelId];
+}
 
 export interface EvalRule {
   id: string;
@@ -129,7 +134,8 @@ export function buildScopes(dataDir: string, rules: readonly EvalRule[], config:
 
 /** Writes the vectors of every current, not rejected version, in batches like the indexer. */
 export async function embedAll(db: Db, embedder: Embedder, now: Date): Promise<number> {
-  const missing = missingVectors(db, SPEC);
+  const spec = embedder.model;
+  const missing = missingVectors(db, spec);
   let written = 0;
   for (let i = 0; i < missing.length; i += INDEX_BATCH) {
     const batch = missing.slice(i, i + INDEX_BATCH);
@@ -137,7 +143,7 @@ export async function embedAll(db: Db, embedder: Embedder, now: Date): Promise<n
     const rows = batch.map((m, j) => {
       const vector = vectors[j];
       if (vector === undefined) throw new Error("embedder returned fewer vectors than texts");
-      return { seq: m.seq, version: m.version, model: SPEC.id, dims: SPEC.dims, textSha256: textSha256(m.text), vector };
+      return { seq: m.seq, version: m.version, model: spec.id, dims: spec.dims, textSha256: textSha256(m.text), vector };
     });
     written += writeVectors(db, rows, now).written;
   }
@@ -147,7 +153,7 @@ export async function embedAll(db: Db, embedder: Embedder, now: Date): Promise<n
 // ---------- configuration and stages ----------
 
 /** A `groundnote.json` with stage b (and c when asked) on for every scope, parsed by the real parser. */
-export function evalConfig(scopes: readonly string[], modelDir: string, reranker: boolean): Config {
+export function evalConfig(scopes: readonly string[], modelDir: string, reranker: boolean, model: ModelId = "bge-m3", threshold?: number): Config {
   return parseConfig({
     instance: "eval",
     zone: "Europe/Berlin",
@@ -155,21 +161,21 @@ export function evalConfig(scopes: readonly string[], modelDir: string, reranker
     scopes: scopes.map((name) => ({ name, providers_allowed: reranker ? ["local", "typesafe"] : ["local"], reranker })),
     access: { team_domain: "https://example.cloudflareaccess.com", aud_mcp: "aud-mcp", aud_approval: "aud-approval", aud_api: "aud-api" },
     search: {
-      semantic: { enabled: true, model: "bge-m3", model_dir: modelDir },
-      reranker: reranker ? { enabled: true, monthly_cap_usd: 0.5 } : { enabled: false },
+      semantic: { enabled: true, model, model_dir: modelDir },
+      reranker: reranker ? { enabled: true, monthly_cap_usd: 0.5, ...(threshold === undefined ? {} : { threshold }) } : { enabled: false },
     },
     backup: { kind: "litestream", target: "s3://bucket/groundnote", prefix: "eval", deadman_url: "https://hc.example.org/ping/abc", retention_days: 30 },
     at_rest: { kind: "volume" },
   });
 }
 
-/** Loads bge-m3 from `modelDir` through the real loader (checksums included). */
-export async function loadEmbedder(modelDir: string): Promise<EmbedderHandle> {
-  const handle = new EmbedderHandle(SPEC, () => loadTransformersEmbedder(SPEC, modelDir));
+/** Loads `spec` from `modelDir` through the real loader (checksums included). */
+export async function loadEmbedder(modelDir: string, spec: ModelSpec): Promise<EmbedderHandle> {
+  const handle = new EmbedderHandle(spec, () => loadTransformersEmbedder(spec, modelDir));
   const state = await handle.ready;
   if (state.state !== "ready") {
     throw new Error(
-      `model ${SPEC.id} not usable in ${modelDir} (${state.state === "failed" ? state.reason : state.state}). Expected <dir>/${SPEC.repo}/... ` +
+      `model ${spec.id} not usable in ${modelDir} (${state.state === "failed" ? `${state.reason}: ${state.detail}` : state.state}). Expected <dir>/${spec.repo}/... ` +
         "with the pinned files; download with `groundnote model fetch` or pass --model-dir.",
     );
   }
@@ -233,6 +239,8 @@ export interface QueryResult {
   q: EvalQuery;
   /** evaluation ids of the bundle heads, in order */
   ranked: string[];
+  /** stage-c score of each head in `ranked`, null where c did not score it */
+  scores: (number | null)[];
   ms: number;
   b: string;
   c: string;
@@ -245,22 +253,36 @@ function headId(ref: string): string {
 /** Stage errors of a run go to stderr, next to the progress lines. */
 const STAGE_ERRORS = jsonLogger((line) => process.stderr.write(line));
 
-export async function runVariant(built: Built, settings: SearchRunSettings, stages: SearchStages, queries: readonly EvalQuery[]): Promise<QueryResult[]> {
+export async function runVariant(built: Built, settings: SearchRunSettings, stages: SearchStages, queries: readonly EvalQuery[], limit = 10): Promise<QueryResult[]> {
   const out: QueryResult[] = [];
   for (const q of queries) {
-    const request = SearchRequest.parse({ scopes: q.scopes, cross_scope: q.scopes.length > 1, text: q.text.slice(0, 20000), limit: 10 });
+    const request = SearchRequest.parse({ scopes: q.scopes, cross_scope: q.scopes.length > 1, text: q.text.slice(0, 20000), limit });
     const t0 = performance.now();
     const res = await search({ scopes: built.stores.scopes, settings, stages, now: () => new Date(q.at), log: STAGE_ERRORS }, { grantId: "eval", channel: "api" }, request);
     const ms = performance.now() - t0;
     out.push({
       q,
       ranked: res.bundles.map((b) => built.toEval.get(headId(b.head.ref)) ?? "?"),
+      scores: res.bundles.map((b) => b.head.rank.reranker),
       ms,
       b: res.stages.b.state === "ran" ? (res.stages.b.reason === null ? "ran" : `ran: ${res.stages.b.reason}`) : `${res.stages.b.state}: ${res.stages.b.reason ?? ""}`,
       c: res.stages.c.state === "ran" ? "ran" : `${res.stages.c.state}: ${res.stages.c.reason ?? ""}`,
     });
   }
   return out;
+}
+
+/**
+ * What a run with reranker threshold `t` would return, from one run at threshold 0 with a large
+ * limit: stage c orders its heads by score and drops those below the threshold, unscored heads keep
+ * their place after them, so filtering the ranked list and cutting it to `limit` is the same result.
+ * Holds for the `api` channel only (a message keeps one weak head when c drops all).
+ */
+export function atThreshold(results: readonly QueryResult[], t: number, limit = 10): QueryResult[] {
+  return results.map((r) => {
+    const keep = r.ranked.map((id, i) => ({ id, score: r.scores[i] ?? null })).filter((h) => h.score === null || h.score >= t).slice(0, limit);
+    return { ...r, ranked: keep.map((h) => h.id), scores: keep.map((h) => h.score) };
+  });
 }
 
 export function stagesFor(variant: Variant, b: SemanticStage, c: RerankStage | null): SearchStages {
@@ -367,6 +389,8 @@ export interface CosineReport {
   answerableBest: Record<string, number>;
   /** per threshold: share of no-answer queries still with a b neighbour ≥ t, share of answerable queries whose best relevant rule is ≥ t, mean b neighbours ≥ t */
   thresholds: { t: number; noAnswerKept: number; relevantKept: number; meanNeighboursNoAnswer: number; meanNeighboursAnswerable: number }[];
+  /** Stage b alone over the current vectors of the query's scopes (the measure of stages-b-c.md §14.8, whose "Recall@5" is Hit@5). */
+  bOnly: { recall5: number; hit5: number; mrr: number };
 }
 
 function dist(xs: readonly number[]): Record<string, number> {
@@ -376,18 +400,18 @@ function dist(xs: readonly number[]): Record<string, number> {
 /** Embeds every query once (as stage b does) and reads the cosines of the scope's rule vectors. */
 export async function cosineReport(built: Built, embedder: Embedder, queries: readonly EvalQuery[]): Promise<CosineReport> {
   const noAnswer: number[][] = [];
-  const answerable: { all: number[]; relevant: number }[] = [];
+  const answerable: { all: number[]; relevant: number; ranked: string[]; wanted: string[] }[] = [];
   for (const q of queries) {
     const [vector] = await embedder.embed([q.text.slice(0, 20000)], "query");
     if (vector === undefined) throw new Error("embedder returned no query vector");
     const scored = q.scopes.flatMap((scope) => {
       const db = built.stores.scopes.open(scope);
-      return nearest(db, SPEC, vector, Number.MAX_SAFE_INTEGER, false).map((n) => ({ id: built.toEval.get(n.ruleId) ?? "?", cosine: n.cosine }));
+      return nearest(db, embedder.model, vector, Number.MAX_SAFE_INTEGER, false).map((n) => ({ id: built.toEval.get(n.ruleId) ?? "?", cosine: n.cosine }));
     });
     const cosines = scored.map((s) => s.cosine).sort((a, b) => b - a).slice(0, 50);
     const relevant = Object.keys(q.relevant);
     if (relevant.length === 0) noAnswer.push(cosines);
-    else answerable.push({ all: cosines, relevant: Math.max(-1, ...scored.filter((s) => relevant.includes(s.id)).map((s) => s.cosine)) });
+    else answerable.push({ all: cosines, relevant: Math.max(-1, ...scored.filter((s) => relevant.includes(s.id)).map((s) => s.cosine)), ranked: [...scored].sort((a, b) => b.cosine - a.cosine).map((s) => s.id), wanted: relevant });
   }
   return {
     noAnswerBest: dist(noAnswer.map((c) => c[0] ?? -1)),
@@ -401,6 +425,14 @@ export async function cosineReport(built: Built, embedder: Embedder, queries: re
       meanNeighboursNoAnswer: avg(noAnswer.map((c) => c.filter((x) => x >= t).length)),
       meanNeighboursAnswerable: avg(answerable.map((a) => a.all.filter((x) => x >= t).length)),
     })),
+    bOnly: {
+      recall5: avg(answerable.map((a) => a.wanted.filter((id) => a.ranked.slice(0, 5).includes(id)).length / a.wanted.length)),
+      hit5: avg(answerable.map((a) => (a.ranked.slice(0, 5).some((id) => a.wanted.includes(id)) ? 1 : 0))),
+      mrr: avg(answerable.map((a) => {
+        const i = a.ranked.findIndex((id) => a.wanted.includes(id));
+        return i < 0 ? 0 : 1 / (i + 1);
+      })),
+    },
   };
 }
 

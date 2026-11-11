@@ -105,10 +105,10 @@ async function main(): Promise<void> {
   }
   let stages: SearchStages = NO_STAGES;
   if (!process.argv.includes("--lexical-only")) {
-    const handle = await loadEmbedder(arg("--model-dir") ?? join(homedir(), ".groundnote-eval", "models"));
+    const spec = MODELS["bge-m3"];
+    const handle = await loadEmbedder(arg("--model-dir") ?? join(homedir(), ".groundnote-eval", "models"), spec);
     const ready = await handle.ready;
     if (ready.state !== "ready") throw new Error("embedder not ready");
-    const spec = MODELS["bge-m3"];
     const missing = missingPassageVectors(db, spec);
     for (let i = 0; i < missing.length; i += 16) {
       const batch = missing.slice(i, i + 16);
