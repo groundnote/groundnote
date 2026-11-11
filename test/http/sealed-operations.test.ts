@@ -1,10 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Right } from "../../src/db/ops-store.js";
 import { canonicalJson } from "../../src/sealed/chain.js";
+import { submitEpoch } from "../../src/sealed/chain-store.js";
 import { seedEntity } from "../graph/support.js";
-import { sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
+import { signStatement, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
 import { insert, NOW } from "../support/db.js";
-import { chainKeys, pinEpoch, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { CHAIN_CTX, chainKeys, pinEpoch, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 
 // The operation routes of the host (architecture.md §16.10, §16.14 4b). Names, notes and values are invented.
@@ -208,6 +209,22 @@ describe("POST /v1/sealed/operations/:op/{signature,revoke}", () => {
     const lowered = await app({ release: { operation_max_days: 3 } });
     lowered.stores.scopes.open("acme").prepare("INSERT INTO sealed_operation (op, statement, drafted_by, drafted_at) VALUES (?, ?, 'person:1', ?)").run(op, text, NOW.toISOString());
     expect(await error(await request(lowered, "POST", `/v1/sealed/operations/${op}/signature?scope=acme`, { signature: sign(keys.online, text) }))).toEqual([422, "sealed-operation-lifetime"]);
+  });
+
+  it("checks signature and revoke-op only against the current strict sealing head, never a signer only an older epoch names", async () => {
+    const f = await app();
+    const { op, text } = await drafted(f);
+    // Strict epoch 2 replaces the online signer; a signer change needs the recovery signer, which also gives it pin evidence (D423).
+    const successor = sshKey("ed25519");
+    const epoch2 = { ...strictSet(keys, 2, { "tax-id": "strict" }), signers: [{ key: successor.publicKey, role: "online" as const }, { key: keys.recovery.publicKey, role: "recovery" as const }] };
+    const stored = await submitEpoch({ db: f.stores.scopes.open("acme"), ctx: CHAIN_CTX, scopeTier: "standard", signed: signStatement(keys.recovery, "groundnote-sealed-set", epoch2), now: NOW });
+    expect(stored.ok).toBe(true);
+    const signature = `/v1/sealed/operations/${op}/signature?scope=acme`;
+    const revoke = `/v1/sealed/operations/${op}/revoke?scope=acme`;
+    expect(await error(await request(f, "POST", signature, { signature: sign(keys.online, text) }))).toEqual([403, "sealed-operation-signer"]);
+    expect(await error(await request(f, "POST", revoke, revokeOf(keys.online, op)))).toEqual([403, "sealed-operation-signer"]);
+    expect((await request(f, "POST", signature, { signature: sign(successor, text) })).status).toBe(200);
+    expect((await request(f, "POST", revoke, revokeOf(successor, op))).status).toBe(200);
   });
 
   it("stores a revoke-op once, signed by the strict chain, for this operation and not in the future", async () => {
