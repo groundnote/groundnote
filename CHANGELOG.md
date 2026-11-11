@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Agent grants (architecture.md §5.4, D433, slices G1 to G3): a new grant kind `agent` with rights `read` only and a
+  mandatory expiry, `expires_in_days` from 1 to 90 (`expires_at` on every grant, `expired` in the list). Created with
+  `groundnote grants add --kind agent`, as `access-agent` (the common name of a Cloudflare service token) or, in
+  `dev-token` mode only, as `agent-bearer` with a `gna_` token printed once. An agent authenticates on `/mcp` only; an
+  expired, disabled or unknown agent is 401. Changed answers: a Cloudflare service token without an agent grant is now
+  401 on `/mcp` (was 403), a `gn_` bearer on `/mcp` and a `gna_` bearer on `api` or `approval` are 401, and the start
+  refuses a `GROUNDNOTE_DEV_MCP_TOKEN` in `gn_` or `gna_` format with `dev-token-format`. Classification ruleset `r14`:
+  `sec-groundnote` also rejects a `gna_` bearer in a source or a proposal; stored `secret-detected` rejections run
+  again once under `r14`.
 - Optional agent application on the MCP channel (architecture.md §5.1, D431): `access.aud_mcp_agent` with
   `access.agent_emails` (both or neither). A JWT valid for that audience is accepted on `/mcp` only and only for a
   listed e-mail, else 401, also when a person grant exists for the e-mail or the token names `aud_mcp` as well;
