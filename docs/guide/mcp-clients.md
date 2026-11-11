@@ -128,15 +128,28 @@ logs in depends on the mode: behind Cloudflare Access with a Cloudflare service 
    into the shell, so the values stand in no command line), and point the helper at it:
 
    ```sh
-   umask 077
-   mkdir -p ~/.config/groundnote-agent
-   printf '{"CF-Access-Client-Id":"%s","CF-Access-Client-Secret":"%s"}\n' \
-     "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" > ~/.config/groundnote-agent/access-headers.json
-   claude mcp add-json groundnote "{\"type\":\"http\",\"url\":\"https://groundnote.example.org/mcp\",\"headersHelper\":\"cat $HOME/.config/groundnote-agent/access-headers.json\"}"
+   ( umask 077
+     mkdir -p ~/.config/groundnote-agent
+     printf '{"CF-Access-Client-Id":"%s","CF-Access-Client-Secret":"%s"}\n' \
+       "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" > ~/.config/groundnote-agent/access-headers.json )
+   claude mcp add-json --scope user groundnote "{\"type\":\"http\",\"url\":\"https://groundnote.example.org/mcp\",\"headersHelper\":\"cat $HOME/.config/groundnote-agent/access-headers.json\"}"
    ```
 
+   The parentheses keep `umask 077` to these lines, so your shell creates its other files as before. Add the server
+   with `--scope user`: in the default scope (local), Claude Code runs a `headersHelper` only after you have trusted
+   the folder, and a run without that trust, such as `claude -p` in a new folder, connects without the headers. `claude mcp get groundnote` shows the server as connected; any other
+   status means the headers did not reach Groundnote (see the check below).
+
    In Cursor or VS Code put the same two entries under `headers` instead of `Authorization`, never as literal
-   values. Cursor reads them from the environment it starts in:
+   values. Cursor reads them from the environment it starts in, so export the two variables from step 1 and start
+   Cursor from that shell:
+
+   ```sh
+   export CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET
+   cursor .   # the shell command of Cursor; starting it from the Dock does not pass the variables
+   ```
+
+   and in its configuration:
 
    ```json
    "headers": {
@@ -195,10 +208,10 @@ Only for a local instance. Never publish the port of a `dev-token` instance on a
    Save it to a file only you can read, outside any project folder, so that no commit or sync picks it up:
 
    ```sh
-   umask 077
-   mkdir -p ~/.config/groundnote-agent
-   docker exec groundnote groundnote grants add --kind agent --scope sales --expires-in 30 \
-     --label "support bot" > ~/.config/groundnote-agent/agent.token
+   ( umask 077
+     mkdir -p ~/.config/groundnote-agent
+     docker exec groundnote groundnote grants add --kind agent --scope sales --expires-in 30 \
+       --label "support bot" > ~/.config/groundnote-agent/agent.token )
    ```
 
    Expected output, on the error stream:
@@ -214,11 +227,14 @@ Only for a local instance. Never publish the port of a `dev-token` instance on a
    so neither the command line nor Claude Code's configuration holds the token:
 
    ```sh
-   umask 077
-   printf '{"Authorization":"Bearer %s"}\n' "$(cat ~/.config/groundnote-agent/agent.token)" \
-     > ~/.config/groundnote-agent/bearer-headers.json
-   claude mcp add-json groundnote "{\"type\":\"http\",\"url\":\"http://127.0.0.1:8794/mcp\",\"headersHelper\":\"cat $HOME/.config/groundnote-agent/bearer-headers.json\"}"
+   ( umask 077
+     printf '{"Authorization":"Bearer %s"}\n' "$(cat ~/.config/groundnote-agent/agent.token)" \
+       > ~/.config/groundnote-agent/bearer-headers.json )
+   claude mcp add-json --scope user groundnote "{\"type\":\"http\",\"url\":\"http://127.0.0.1:8794/mcp\",\"headersHelper\":\"cat $HOME/.config/groundnote-agent/bearer-headers.json\"}"
    ```
+
+   As behind Access, `--scope user` lets the helper run without a trusted folder, and `claude mcp get groundnote`
+   shows the server as connected.
 
 **Check.** Call `scopes` over MCP. The header goes to curl on standard input (`-H @-`), so the token never stands
 in a command line that `ps` shows:
@@ -239,6 +255,12 @@ active   agent:1 agent-bearer sha256:3f2a9c0b1d4e scopes=sales rights=read "supp
 A `gna_` token works only in `dev-token` mode and only on `/mcp`. If you later switch to `cloudflare-access`,
 `/mcp` reads no bearer at all and `grants add` without `--access-common-name` answers
 `agent-bearer-needs-dev-token`; `groundnote doctor` names every `agent-bearer` grant left over (`agent-grants`).
+
+**Renew** before `expires`, which `groundnote doctor` names 7 days ahead (`agent-grants`): create a new grant with
+the same redirection as in step 1 (it overwrites `agent.token` with the new token), then write `bearer-headers.json`
+again as in step 2, so that the client sends the new token from its next connection on. Then lock the old grant
+with `docker exec groundnote groundnote grants disable agent:1`; the new one has its own id (`created grant agent:3,
+…`).
 
 **Roll back:** `docker exec groundnote groundnote grants disable agent:1`, delete
 `~/.config/groundnote-agent/agent.token` and `~/.config/groundnote-agent/bearer-headers.json`, and remove the server

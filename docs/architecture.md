@@ -1612,12 +1612,15 @@ const OpsStatus = z.object({
     rotated_at: Instant.nullable(), discarded_at: Instant.nullable(), rotation_requested: z.boolean() })).optional(),   // never an identity
   auth_mode: z.enum(["cloudflare-access", "dev-token"]).optional(),   // GROUNDNOTE_AUTH_MODE of the service (OpsDeps.authMode), for doctor's agent-grants (5.4); absent from a service before G5
 });
-const GrantOut = z.object({ id: z.string(), kind: z.enum(["person", "service"]),
-  auth: z.enum(["email", "access-service", "bearer"]),
-  identity: z.string().nullable(),                    // e-mail or Access common name; null for bearer
-  fingerprint: z.string().nullable(),                 // bearer only: "sha256:" + first 12 hex of the stored hash
-  scopes: z.array(ScopeName), rights: z.array(z.enum(["read", "propose", "decide"])),
-  label: z.string().nullable(), active: z.boolean(), created_at: Instant, disabled_at: Instant.nullable() });
+const GrantOut = z.object({ id: z.string(), kind: z.enum(["person", "service", "agent"]),
+  auth: z.enum(["email", "access-service", "bearer", "access-agent", "agent-bearer"]),
+  identity: z.string().nullable(),                    // e-mail or Access common name; null for bearer and agent-bearer
+  fingerprint: z.string().nullable(),                 // bearer and agent-bearer only: "sha256:" + first 12 hex of the stored hash
+  scopes: z.array(ScopeName),
+  rights: z.array(z.enum(["read", "propose", "decide", "redact", "extract", "handoff", "sealed-write"])),
+  label: z.string().nullable(), active: z.boolean(), created_at: Instant, disabled_at: Instant.nullable(),
+  expires_at: Instant.nullable(),                     // agent grants only (5.4)
+  expired: z.boolean() });                            // grantExpired of the auth path at the ops listener's clock
 ```
 
 ### 11.1 Backup run (`src/backup/run.ts`, `POST /ops/backup/run`)

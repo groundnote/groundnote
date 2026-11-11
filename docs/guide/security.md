@@ -65,14 +65,14 @@ A **grant** gives a person or a service access to named scopes with named rights
 | Extraction runner | `extract` | Nothing else ([Extraction](extraction.md)). |
 
 ```sh
-umask 077
-mkdir -p ~/.config/groundnote-service
-docker exec groundnote groundnote grants add --kind service --scope sales --rights read --label "support agent" > ~/.config/groundnote-service/support-agent.token
+( umask 077
+  mkdir -p ~/.config/groundnote-service
+  docker exec groundnote groundnote grants add --kind service --scope sales --rights read --label "report script" > ~/.config/groundnote-service/report-script.token )
 docker exec groundnote groundnote grants list
 docker exec groundnote groundnote grants disable service:3
 ```
 
-The token file is readable only by you (`umask 077`) and lies outside any project folder, so that no commit or sync
+The token file is readable only by you (`umask 077`, kept to these lines by the parentheses) and lies outside any project folder, so that no commit or sync
 picks it up. `service:3` stands for the id printed by `grants list`. Service tokens are shown once and stored only as SHA-256
 hashes. A leaked token is disabled with `grants disable`.
 
