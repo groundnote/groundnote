@@ -81,6 +81,34 @@ describe("doctor agent-grants (architecture.md §5.4, D433)", () => {
     expect(finding.remedy).not.toContain("\u001b");
   });
 
+  it("draws the 7-day line at the millisecond: exactly 7 days warns, 7 days and 1 ms is ok", () => {
+    const edge = new Date(NOW.getTime() + 7 * DAY).toISOString();
+    const past = new Date(NOW.getTime() + 7 * DAY + 1).toISOString();
+    expect(checkAgentGrants(facts([agent("agent:4", { expires_at: edge })]))).toMatchObject({ status: "warn", message: `expires within 7 days: agent:4 at ${edge}` });
+    expect(checkAgentGrants(facts([agent("agent:4", { expires_at: past })]))).toEqual({
+      id: "agent-grants",
+      status: "ok",
+      message: "1 active agent grant, none expires within 7 days",
+      remedy: null,
+    });
+  });
+
+  it("names an expiring or expired grant without its label, common name or e-mail", () => {
+    const grants = [
+      agent("agent:4", { expires_at: at(1), identity: "0123456789abcdef0123456789abcdef.access" }),
+      agent("agent:6", { expires_at: at(-1), expired: true, identity: "runner@example.org", label: "support bot" }),
+    ];
+    const finding = checkAgentGrants(facts(grants, "dev-token"));
+    expect(finding.status).toBe("warn");
+    expect(`${finding.message} ${finding.remedy ?? ""}`).not.toMatch(/night runner|support bot|0123456789abcdef0123456789abcdef|runner@example\.org/);
+  });
+
+  it("shows an id or fingerprint with a line break or another control character as unexpected value", () => {
+    const finding = checkAgentGrants(facts([bearer("agent:1\n", { fingerprint: `sha256:${HASH_PREFIX}\n` }), bearer("agent:2\r", { fingerprint: `sha256:${HASH_PREFIX}\u0007` })]));
+    expect(finding.message).toBe("agent-bearer grants in cloudflare-access mode, which reads no gna_ bearer (a mode switch or a restore): unexpected value, unexpected value");
+    for (const c of ["\n", "\r", "\u0007"]) expect(`${finding.message} ${finding.remedy ?? ""}`).not.toContain(c);
+  });
+
   it("skips without a host or without an answer from the service", () => {
     expect(checkAgentGrants({ ...facts([]), host: false })).toMatchObject({ status: "skip", message: "no Groundnote host here" });
     expect(checkAgentGrants(facts(null))).toMatchObject({ status: "skip", message: "the service did not answer (see ops-socket)" });

@@ -252,6 +252,21 @@ describe("groundnote doctor", () => {
     expect(byId(silent)["agent-grants"]).toBe("skip");
   });
 
+  it("agent-grants in the human report carries no control character, label or common name from a service answer", async () => {
+    const h = await host();
+    const base = { kind: "agent", scopes: ["acme"], rights: ["read"], active: true, created_at: FRESH, disabled_at: null, expired: false };
+    const hostile = { ...base, id: "agent:3\u001b]0;owned\u0007", auth: "access-agent", identity: "evil\u001b[2J.access", fingerprint: null, label: "lbl-zq7\r\nok agent-grants", expires_at: "2026-11-06T12:00:00.000Z" };
+    const env = { ...h.env, GROUNDNOTE_AUTH_MODE: "cloudflare-access" };
+    const r = await doctor([], env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)), grants: () => Promise.resolve({ grants: [hostile] }) });
+    const text = r.out + r.err;
+    expect(text).toContain("expires within 7 days: unexpected value at 2026-11-06T12:00:00.000Z");
+    expect(text).not.toMatch(/owned|evil|\.access|ok agent-grants|lbl-zq7/);
+    for (const c of ["\u001b", "\u0007", "\r"]) expect(text).not.toContain(c);
+    const badInstant = { ...hostile, id: "agent:4", expires_at: "2026-11-06T12:00:00.000Z\u001b[2J" };
+    const skipped = await doctor(["--json"], env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)), grants: () => Promise.resolve({ grants: [badInstant] }) });
+    expect(DoctorReport.parse(JSON.parse(skipped.out)).checks.find((f) => f.id === "agent-grants")).toMatchObject({ status: "skip", message: "the service did not answer (see ops-socket)" });
+  });
+
   it("a rejected ops token and a rejected api credential are fail findings, exit 3", async () => {
     const h = await host();
     const r = await doctor(["--json"], h.env, h.base, {
