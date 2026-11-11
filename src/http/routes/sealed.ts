@@ -188,26 +188,26 @@ function sealedBusy(): ApiError {
 }
 
 /**
- * The limit of this caller's body, decided before a byte is read: the document limit only for a multipart from a grant
- * with `sealed-write` (checked before) and at least one scope under `sealed.scopes`; JSON, another type or none 256 KiB.
+ * Whether this caller's body gets the document limit and a place in the budget, decided before a byte is read: only a
+ * multipart from a grant with `sealed-write` (checked before) and at least one scope under `sealed.scopes`; JSON,
+ * another type or none get 256 KiB.
  */
-function bodyLimitOf(caller: Caller, sealed: SealedConfig, multipart: boolean): number {
-  const vault = caller.grant.scopes.some((scope) => isSealedScope(sealed, scope));
-  return multipart && vault ? sealed.max_document_bytes + MULTIPART_OVERHEAD : BODY_LIMIT;
+function documentLimitApplies(caller: Caller, sealed: SealedConfig, multipart: boolean): boolean {
+  return multipart && caller.grant.scopes.some((scope) => isSealedScope(sealed, scope));
 }
 
 /**
  * `POST /v1/sealed` (architecture.md §16.10, §16.13 3b, 3d; api, right `sealed-write`): a value as JSON or a document as
  * multipart, sealed to the sealing head of its chain, answered 201 with `SealedMeta`. Before a byte is read: off without
- * the `sealed` block (409), the right for the grant (403), the limit, and a place in the budget (503). The route reads its
+ * the `sealed` block (409), the right for the grant (403), the limit, and for a document a place in the budget (503). The route reads its
  * body itself within the limit and `BODY_READ_TIMEOUT_MS`, zeroes it and the document's bytes once the seal is done, and
  * gives the place back. The grant's scope is checked before the scope's sealed state; no answer and no log line holds the
  * content.
  */
 export function registerSealedRoutes(app: App, deps: RouteDeps): void {
   const sealed = deps.config.sealed;
-  const perGrant = Math.max(BODY_LIMIT, (sealed?.max_document_bytes ?? 0) + MULTIPART_OVERHEAD);
-  const reads = new DocumentReads(perGrant, DOCUMENTS_PER_INSTANCE * perGrant);
+  const documentLimit = (sealed?.max_document_bytes ?? 0) + MULTIPART_OVERHEAD;
+  const reads = new DocumentReads(documentLimit, DOCUMENTS_PER_INSTANCE * documentLimit);
   app.post(SEALED_PATH, async (c) => {
     if (sealed === undefined) throw new ApiError(409, "sealed-off");
     const caller = callerOf(c);
@@ -215,8 +215,11 @@ export function registerSealedRoutes(app: App, deps: RouteDeps): void {
     authorizeScopes(caller, { operation: "seal", scopes: "grant", crossScope: true }, deps.log);
     const contentType = c.req.header("content-type") ?? "";
     const multipart = isMultipart(contentType);
-    const limit = bodyLimitOf(caller, sealed, multipart);
-    const release = reads.admit(caller.grant.id, bytesToReserve(c.req.raw, limit));
+    const document = documentLimitApplies(caller, sealed, multipart);
+    const limit = document ? documentLimit : BODY_LIMIT;
+    const reserve = bytesToReserve(c.req.raw, limit);
+    // Only a document reserves from the budget; a body of up to 256 KiB runs without it, as on every other route (S5).
+    const release = document ? reads.admit(caller.grant.id, reserve) : (): void => undefined;
     if (release === undefined) throw sealedBusy();
     let raw: Buffer | undefined;
     let request: CreateRequest | undefined;
