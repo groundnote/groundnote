@@ -3,7 +3,7 @@ import { chmodSync, lstatSync, realpathSync, renameSync, symlinkSync, writeFileS
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startOpsListener, type OpsListener } from "../../src/ops/app.js";
+import { grantOut, startOpsListener, type OpsListener } from "../../src/ops/app.js";
 import { BackupRefused } from "../../src/backup/directory.js";
 import { RestoreRefused } from "../../src/backup/restore.js";
 import { ProbeAnswer, RunAnswer } from "../../src/backup/schemas.js";
@@ -485,6 +485,24 @@ describe("GET /ops/grants", () => {
       },
       expect.objectContaining({ id: "service:3", auth: "access-service", identity: "cn.example", fingerprint: null }),
     ]);
+  });
+
+  it("shows an agent bearer grant by its fingerprint only, like a service bearer", () => {
+    const hash = createHash("sha256").update("gna_example").digest("hex");
+    const out = grantOut({
+      id: "agent:4", kind: "agent", auth: "agent-bearer", identity: hash, scopes: ["acme"], rights: ["read"], label: null,
+      active: true, createdAt: "2026-11-05T12:00:00.000Z", disabledAt: null, expiresAt: "2026-11-06T12:00:00.000Z",
+    });
+    expect(GrantList.parse({ grants: [out] }).grants[0]).toMatchObject({ kind: "agent", auth: "agent-bearer", identity: null, fingerprint: `sha256:${hash.slice(0, 12)}` });
+    expect(JSON.stringify(out)).not.toContain(hash);
+  });
+
+  it("shows an access-agent grant by its common name, without a fingerprint, like an access service", () => {
+    const out = grantOut({
+      id: "agent:5", kind: "agent", auth: "access-agent", identity: "runner.example", scopes: ["acme"], rights: ["read"], label: null,
+      active: true, createdAt: "2026-11-05T12:00:00.000Z", disabledAt: null, expiresAt: "2026-11-06T12:00:00.000Z",
+    });
+    expect(GrantList.parse({ grants: [out] }).grants[0]).toMatchObject({ kind: "agent", auth: "access-agent", identity: "runner.example", fingerprint: null });
   });
 
   it("includes disabled grants with all=true and filters by scope", async () => {

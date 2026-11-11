@@ -579,8 +579,8 @@ row with `kind = 'run'` whose `result.ops.ok` is true (`ops_backup_at` in `GET /
 **Feeder tables** (`migrations/ops/0005-feeders.ts`, feeders.md §5.7; writer `src/feeders/ops-tables.ts`): `feeder_job`,
 `feeder_subscription`, `feeder_watch`, `feeder_cursor`. Ids and codes only, never content; operational state, not append-only.
 
-**Agent grants** (D433, specified, not built; section 5.4, slice G1): the ops migration `0045-agent-grants` (the
-next free number when it is built) rebuilds `grant`, because SQLite cannot change a table CHECK in place:
+**Agent grants** (D433; section 5.4, slice G1 built): the ops migration `0043-agent-grants` rebuilds `grant`,
+because SQLite cannot change a table CHECK in place:
 `grant_new` with the columns and CHECKs below, every row copied unchanged with `expires_at` NULL, `DROP TABLE grant`
 (its implicit delete fires no trigger), `ALTER TABLE grant_new RENAME TO grant`, then the index
 `grant_active_identity` and the three triggers of `grant` created again: `grant_disable_only` and `grant_no_delete`
@@ -588,7 +588,7 @@ of 0001 and `grant_redact_person_only` of 0005, which the drop takes with it as 
 `REFERENCES grant` in `src/db/migrations/`); `search_log.grant_id` and `ai_usage.grant_id` hold the id as text.
 
 ```sql
--- 0045-agent-grants: differences to 0001; every other column, CHECK, the index, grant_no_delete and
+-- 0043-agent-grants: differences to 0001; every other column, CHECK, the index, grant_no_delete and
 -- grant_redact_person_only (0005) as before; expires_at is the last column
   id TEXT NOT NULL UNIQUE,                         -- <kind>:<seq>, e.g. person:2, service:3, agent:4
   kind TEXT NOT NULL CHECK (kind IN ('person','service','agent')),
@@ -597,12 +597,19 @@ of 0001 and `grant_redact_person_only` of 0005, which the drop takes with it as 
   expires_at TEXT CHECK (expires_at IS NULL OR expires_at GLOB '????-??-??T??:??:??*Z'),   -- UTC instant; agents only
   CHECK ((kind = 'agent') = (auth IN ('access-agent','agent-bearer'))),
   CHECK ((kind = 'agent') = (expires_at IS NOT NULL)),
-  CHECK (kind <> 'agent' OR (rights = '["read"]' AND julianday(expires_at) > julianday(created_at))),
+  CHECK (auth NOT IN ('bearer','agent-bearer') OR (length(identity) = 64 AND identity NOT GLOB '*[^0-9a-f]*')),
+  CHECK (kind <> 'agent' OR (rights = '["read"]' AND coalesce(
+    strftime('%Y-%m-%dT%H:%M:%fZ', created_at) = created_at AND strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) = expires_at
+    AND julianday(expires_at) > julianday(created_at), 0))),
 -- grant_disable_only: the same trigger plus `AND NEW.expires_at IS OLD.expires_at`
 ```
 
 `(kind = 'person') = (auth = 'email')`, the `decide` CHECK and `grant_redact_person_only` stay, so person and service
-rows mean what they meant and a service with `redact` is still refused. The store, not its caller, sets
+rows mean what they meant and a service with `redact` is still refused. A bearer identity, of a service or an agent,
+is 64 lowercase hex, the only form `bearerIdentity` stores, so a token in plaintext is refused; every stored service
+bearer row already has it, and a row that had not would stop the migration with nothing changed. `julianday()` and
+`strftime()` are NULL for a value that is no date and a CHECK lets NULL pass, so the agent CHECK coalesces to 0, and
+the `strftime` round trip admits only the `toISOString` form (a day SQLite would roll over, such as `11-31`, is refused). The store, not its caller, sets
 `expires_at`: from `expiresInDays` (5.4) as `created_at` plus n × 24 h, both from one reading of its clock. An agent grant expires in place: it stays `active = 1` until `grants disable`, and the scope check refuses
 it from `expires_at` on (section 5.2 step 1). The unique index therefore refuses a second active agent grant for
 the same common name (`409 grant-exists`) until the first is disabled; a common name may hold one active service
@@ -732,7 +739,7 @@ dev token. Both a JWT header and a bearer on one request → 401. Dev tokens are
   frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`. All output is
   escaped (`hono/html`).
 
-### 5.4 Agent grants (D433, specified, not built; slices G1–G5 in 15.6)
+### 5.4 Agent grants (D433, specified; slice G1 built, G2–G5 not built; slices in 15.6)
 
 An agent grant lets a program read on `mcp` in its own name, without a person who signs in. It has a grant kind of
 its own (`agent`, id `agent:<seq>`), two auth kinds of its own and its own list of operations. It never reaches a
@@ -1951,7 +1958,7 @@ scope migration 0009, D135–D140. Search stage c has one threshold per use sinc
 | Bulk confirm of a structure | Built per source, with adoption in modes A and B and move requests | [structure-adoption.md](structure-adoption.md) |
 | Relevance threshold re-measure | Measure `coverage` / `matched_terms` cut-offs on real data before any default for `search.min_coverage` | D67, search/lexical.md |
 
-### 15.6 Agent grants on `mcp` (specified: section 5.4, D433; slices G1–G5, not built)
+### 15.6 Agent grants on `mcp` (specified: section 5.4, D433; G1 built, G2–G5 not built)
 
 **Scope.** A read-only grant kind `agent` with required expiry, reached by a Cloudflare service token behind Access
 and by a `gna_` bearer only without Access (`dev-token`), on `mcp` only. **Order.** G1 to G3 in sequence; G4 and G5 after G3, in either order. Until G3
@@ -1961,7 +1968,7 @@ marked built in part), then the code.
 
 | Slice | Files | Proof |
 |---|---|---|
-| **G1** storage | `src/db/migrations/ops/0045-agent-grants.ts` (next free number), `src/db/migrations/ops/index.ts`, `src/db/ops-store.ts` (kinds, auth kinds, `expiresAt` on `Grant`, `expiresInDays` on `NewGrant`: the store sets `expires_at = created_at + n × 24 h` from one reading of its clock), section 4.2 | migration test: an ops file with person and service grants, active and disabled, migrates with row count and every column unchanged; `grant_disable_only`, `grant_no_delete` and `grant_redact_person_only` still refuse, so a service with `redact` is still refused; the CHECKs refuse an agent without `expires_at`, with `expires_at` not after `created_at`, with rights other than `["read"]`, with auth `bearer`, a service with `agent-bearer` and a person with `expires_at`; the store creates (with `expiresInDays` 1 and 90; 0, 91 and 1.5 throw; `expires_at` is exactly n × 24 h after `created_at` under a fixed clock), finds, lists and disables an agent grant |
+| **G1** storage | `src/db/migrations/ops/0043-agent-grants.ts` (the next free ops number; `migrate` refuses an ops number added later below one already applied with `MigrationGapError`, so the manifest migration of §16.14, planned as ops 0043 before, takes 0044), `src/db/migrations/ops/index.ts`, `src/db/ops-store.ts` (kinds, auth kinds, `expiresAt` on `Grant`, `expiresInDays` on `NewGrant`: the store sets `expires_at = created_at + n × 24 h` from one reading of its clock), section 4.2; because `grantOut` maps every grant: `kind` and `auth` of `GrantOut` in `src/ops/schemas.ts` take the new values and an `agent-bearer` grant shows only its fingerprint (`src/ops/app.ts`); `expires_at` and `expired` stay G2. **Built** | migration test: an ops file with person and service grants, active and disabled, migrates with row count and every column unchanged; `grant_disable_only`, `grant_no_delete` and `grant_redact_person_only` still refuse, so a service with `redact` is still refused; the CHECKs refuse an agent without `expires_at`, with `expires_at` not after `created_at`, with rights other than `["read"]`, with auth `bearer`, a service with `agent-bearer` and a person with `expires_at`; the store creates (with `expiresInDays` 1 and 90; 0, 91 and 1.5 throw; `expires_at` is exactly n × 24 h after `created_at` under a fixed clock), finds, lists and disables an agent grant |
 | **G2** ops route and CLI | `src/ops/app.ts`, `src/ops/schemas.ts`, `src/ops/cli-grants.ts` (`grantLine` shows the fingerprint for `agent-bearer` as for `bearer`; today only `auth === "bearer"` gets it, `src/ops/cli-grants.ts:100`), `src/ops/cli-help.ts`, `docs/cli.md` §1 (stdout rule b) and §5 | `test/ops/`: the token is printed once and only its hash is stored, `expires_at` is creation plus n days in UTC, `--rights` and `--expires-in 0` or `91` exit 2, a body with `rights` or an unknown key is `400`, `agent-bearer` in `cloudflare-access` mode is `400 agent-bearer-needs-dev-token`, a second active grant for one common name is `409`, `grants list` shows `expires_at`, `expired` and the fingerprint of an `agent-bearer` grant, never its identity hash, `grants disable agent:<n>` |
 | **G3** authentication | `src/auth/identity.ts` (`credentialKind` answers `"agent"` for `access-agent` and `agent-bearer`; today it answers `"service"` for every auth but `email`, `src/auth/identity.ts:12`), `src/auth/credentials.ts`, `src/auth/service-bearer.ts` (agent format), `src/auth/scope-check.ts` (`identifyCaller` with the clock, `AGENT_OPERATIONS` without `read_knowledge`), `src/http/app.ts`, `src/config/env.ts` (`dev-token-format`); the D431 names of 5.4 "Names" | `test/auth/agent-grant.test.ts`: every row of the error table of 5.4 in both modes; a `gna_` bearer in `cloudflare-access` mode is `401`; an agent never reaches a person grant or a service grant with the same identity string; a service grant's token on `mcp` is `401`; expiry at the exact instant; disable takes effect on the next request; `test/auth/agent-audience.test.ts` (D431) green with only the renamed identifiers changed |
 | **G4** MCP surface | `src/mcp/server.ts`, `src/mcp/prompts.ts`, `src/knowledge/service.ts` (`page(…, cache)`), `src/mcp/tools/entity-knowledge.ts`, `src/auth/scope-check.ts` (`read_knowledge` joins `AGENT_OPERATIONS`) | `test/mcp/`: `tools/list` of an agent equals the tools of `AGENT_OPERATIONS`; `tools/call` of `propose_rule` is an unknown tool; the prompt texts of an agent name only its tools; a search writes `search_log` with `agent:<n>` and stage c spend under that grant; an agent's request bucket is separate from a person's; `test/knowledge/`: an agent's `entity_knowledge` leaves `knowledge_page` and `knowledge_page_ref` unchanged, also with a stale row, and starts no summary with a writer injected and `memory.knowledge_page.summary` on, while a person's read still writes the cache |
@@ -3579,7 +3586,7 @@ below (F4 and F5 by the operator).
   is a manual proof named per sub-PR: on the MacBook for a signer with Secretive and Touch ID; on the always-on
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
-- **Migrations.** The next free scope number is 0045 (0043 and 0044 are taken, 16.13), the next free ops number 0043.
+- **Migrations.** The next free scope number is 0045 (0043 and 0044 are taken, 16.13), the next free ops number 0044 (0043 is taken by the agent grants, D433).
 - **Authentication.** 4b (right `sealed-release`), 4d-1 (channel), 4g (release audit on `approval`) and 4h (the direct
   path, which takes signed statements from the network) touch authentication and the approval channel; issue #82
   covers them as it covered 3b (AGENTS.md).
@@ -3673,7 +3680,7 @@ never touch the same files at the same time.
 | 4d-1 channel on the host | 4a | – | `sealed.channel.listen` | – |
 | 4d-2 holder process | 4d-1 | – | holder file: base keys, `state_dir`, `heartbeat.deadman_url`, `notifier_url` | always-on holder's machine, reboot |
 | 4e full verification | 4d-2 | – | holder file: `identity`, `age` | always-on holder's machine |
-| 4f-1 integrity manifest | 4c, 4d-2 | ops 0043 | – | MacBook, Touch ID |
+| 4f-1 integrity manifest | 4c, 4d-2 | ops 0044 | – | MacBook, Touch ID |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
 | 4g release on the host | 4b, 4d-1 | scope 0046 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
@@ -3988,7 +3995,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
   the PAM files, sudoers, polkit rules, the systemd units of Groundnote and its backup, the members of the `docker`
   group, owner and mode of the Docker socket, and the list of setuid files; per served scope a signature of a signer of
   that scope's strict chain over the same bytes, `seq` above the last accepted (Q14).
-- Migration ops `0043-sealed-manifest` (instance-wide): the manifest as signed and its signatures (proposed).
+- Migration ops `0044-sealed-manifest` (instance-wide): the manifest as signed and its signatures (proposed).
 - Report (F6, decided): a **root-owned reporter** on the host OS (a systemd timer) gathers the values the non-root
   container cannot read and writes them to a file mounted read-only into the container; the service adds the image
   digest and serves the report on `GET /keyholder/v1/integrity`. **Residual** (S7): the reporter runs as root, so an

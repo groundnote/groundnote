@@ -110,7 +110,7 @@ const DERIVED_GROUP = ["vec_rule", "rule_fts", "rejected_fts", "lex_word", "lex_
 /** Section 3.2: operator data, check names, ids and enums, and the three tables of ops migration 0005. */
 const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {
   meta: ["created_at"],
-  grant: ["id", "kind", "auth", "identity", "scopes", "rights", "label", "created_at", "disabled_at"],
+  grant: ["id", "kind", "auth", "identity", "scopes", "rights", "label", "created_at", "disabled_at", "expires_at"],
   backup_state: ["scope", "created_at", "counted_at", "verified_at", "verify_result", "verified_counts", "last_backup_at", "probed_at", "probe_result", "exported_at", "export_sha256", "last_copy_key_id", "last_copy_sha256", "proven_key_id", "proven_at"],
   backup_run: ["kind", "backup_kind", "started_at", "finished_at", "result"],
   ai_usage: ["month", "provider", "model", "scope", "grant_id", "updated_at"],

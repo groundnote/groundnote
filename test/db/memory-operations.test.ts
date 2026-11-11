@@ -162,7 +162,7 @@ describe("logAccess", () => {
   function subject(): { caller: Caller; db: Db } {
     const s = openStores(tempDir());
     stores.push(s);
-    const grant = s.ops.createGrant({ kind: "service", auth: "bearer", identity: "runner", scopes: ["acme"], rights: ["read"], label: null });
+    const grant = s.ops.createGrant({ kind: "service", auth: "bearer", identity: "a".repeat(64), scopes: ["acme"], rights: ["read"], label: null });
     s.scopes.create("acme");
     return { caller: mcpCaller(grant), db: s.scopes.open("acme") };
   }
