@@ -687,7 +687,7 @@ Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SH
 | POST | `/v1/events/jamie/:feeder` | none, HMAC signature | — | `202 {accepted: true}`; `401`, `404` (feeders.md §8.1) |
 | POST | `/v1/events/graph/:feeder`, `/v1/events/graph/:feeder/lifecycle` | none, `clientState` per item | — | `?validationToken` → `200 text/plain`; `202 {accepted: true}`, also when a check fails; `404`, `503` (feeders.md §8.2) |
 | POST | `/mcp` | mcp | read/propose | Streamable HTTP, stateless; `GET`/`DELETE /mcp` → 405 |
-| POST | `/v1/sources` | api | propose | `SourceRequest` → 201 `{created: true, id, version}` / 200 `{created: false, id, version}` (feeders.md §6.1) |
+| POST | `/v1/sources` | api | propose | `SourceRequest` → 201 `{created: true, id, version}` / 200 `{created: false, id, version}` (feeders.md §6.1); before a byte is read: the right for the grant (403), a declared length over 10 MiB (413), a place in the read budget (503 `source-busy`); the body has 90 s (408), see 6.2 |
 | GET | `/v1/sources/:id?scope=&include=&version=` | api | propose | own sources, or the caller's own lane of another grant's id (6.2a) → 200 `SourceOut`; otherwise the same 404 |
 | POST | `/v1/proposals` | api | propose | `ProposalRequest` → 201 `ProposalCreated` |
 | GET | `/v1/proposals?scope=` | api | read | → `{scope, proposals: ProposalSummary[]}` in the order by value (D395) |
@@ -765,6 +765,19 @@ attachment list by position) → **200**, `created: false`; nothing is written. 
 D123, D124): a changed repeat from the same feeder is a new source version (201 with `version`, then the rule
 follow-up of §13 there); `auth` and `thread` stay fixed (`409 source-conflict`); a repeat from another grant works on
 its own lane and gets the answers an unknown id would get.
+
+**Reading the body** (D429). The route reads its own body. Before the first byte it checks, in this order: the right
+`propose` for the grant on its channel, grant-wide (`403 channel-not-allowed`; the answer depends on the grant and the
+channel alone, never on a scope the body names), the query (400), a declared `content-length` over 10 MiB (413), and a
+place in the read budget. The budget counts body bytes: a request reserves its declared length, or the whole 10 MiB
+when it declares none, per grant up to 20 MiB and per instance up to 30 MiB; it gives the place back in a `finally` once
+the request is answered, with success or an error. Without a place the answer is `503 source-busy` with `Retry-After:
+90` and `retry_after_s: 90`. The body has 90 s to arrive (`408 read-timeout`; 10 MiB in that time needs about 0.9
+Mbit/s), over 10 MiB while it streams is `413`. Memory per body byte while the body is parsed, measured with Node 22:
+the read buffer 1, the decoded string 1 (2 once a single character lies outside Latin-1), the parsed value from about 0
+for long strings up to about 21 for a body of empty objects (`[{},{},…]`), so 24 at most; the instance's budget thus
+holds at most about 720 MiB, a text body about 120 MiB. The scope check of the body's `scope` stays after the shape, as
+before.
 
 #### 6.2a Reading a stored source back (`GET /v1/sources/:id`, D92)
 
@@ -1041,14 +1054,15 @@ Body `ErrorBody`. Codes are stable API.
 | 429 | `rate-limited` | over a `limits` budget (section 3); header `Retry-After` in seconds |
 | 422 | `quote-not-found` · `source-unknown` · `reference-unknown` · `source-rule-limit` | 6.3, 15.4a |
 | 503 | `scope-locked` | 4.3 |
-| 400 | `request-aborted` | the sender went away while its body was read (feeders.md §8; `POST /v1/sealed`, 16.13 3d) |
-| 408 | `read-timeout` | a body did not arrive within its read time (feeders.md §8; `POST /v1/sealed` 90 s, 16.13 3d) |
+| 400 | `request-aborted` | the sender went away while its body was read (feeders.md §8; `POST /v1/sealed`, 16.13 3d; `POST /v1/sources`, 6.2) |
+| 408 | `read-timeout` | a body did not arrive within its read time (feeders.md §8; `POST /v1/sealed` 90 s, 16.13 3d; `POST /v1/sources` 90 s, 6.2) |
 | 400 | `sealed-kind-unknown` · `sealed-form-mismatch` · `sealed-valid-until-not-allowed` · `sealed-subject-type` · `sealed-subject-unresolved` · `sealed-media-type` | `POST /v1/sealed` (16.13 3b, 3d); a grant without `read` gets `404 sealed-subject-unknown` instead of `sealed-subject-type` |
 | 404 | `sealed-subject-unknown` | `POST /v1/sealed`: no such entity in the scope; for a grant without `read` also its type, archive or tombstone (16.13 3b) |
 | 409 | `sealed-off` · `sealed-scope-off` | no `sealed` block; a scope outside `sealed.scopes` (16.5, 16.13) |
 | 409 | `sealed-no-sealing-head` · `sealed-kind-floor` · `sealed-head-moved` · `sealed-entry-moved` · `sealed-subject-archived` · `redacted` | `POST /v1/sealed`: no sealing head of the chain, a kind the pinned strict head floors, head or seq moved between prepare and commit, subject archived or redacted (16.13 3b; the last two as `404 sealed-subject-unknown` for a grant without `read`) |
 | 409 | `name-unconfirmed` | bulk confirm or move request of an entity in a scope under `sealed.scopes` whose name or aliases differ from its confirmed ones; with `current` (16.4, 16.13 3a) |
 | 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place; header `Retry-After` and `retry_after_s` (16.13 3d) |
+| 503 | `source-busy` | `POST /v1/sources`: the grant's or the instance's read budget has no place for the body (6.2, D429); header `Retry-After` and `retry_after_s` in seconds |
 | 500 | `internal` | logged with a request id, no details in the body |
 | ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |
 | ops | `sealed-off` (409) · `sealed-scope-off` (409) · `sealed-epoch-unknown` (404) · every other refusal of an epoch or a pin confirmation (409, codes of 16.5) | `sealed chain …` (16.5) |

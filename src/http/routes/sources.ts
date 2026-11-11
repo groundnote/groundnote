@@ -1,16 +1,29 @@
+import type { Context } from "hono";
 import { z } from "zod";
-import { checkAccess, logAccess } from "../../auth/scope-check.js";
+import { authorizeScopes, checkAccess, logAccess } from "../../auth/scope-check.js";
 import type { SourceVersionListener } from "../../contracts/ports.js";
 import { storeAndRefresh } from "../../decision/policy/source-refresh.js";
 import { notifyStored } from "../../feeders/ingest.js";
 import { searchSettings } from "../../domain/rules.js";
 import { readOwnSource } from "../../domain/source-read.js";
 import { checkSourceContent, checkSourceShape, MAIL_NO_TEXT, SOURCE_CONTROL_CHAR, SourceQuery, type SourceCheck, type SourceRequest } from "../../domain/source-schemas.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
-import { ApiError, readJson, validationFailed } from "../errors.js";
+import { callerOf, SOURCES_BODY_LIMIT, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { BodyReads } from "../body-reads.js";
+import { ApiError, parseJson, validationFailed } from "../errors.js";
+import { bytesToReserve, readWithin } from "../event-reads.js";
 
 /** One answer for every conflict (docs/feeders.md §6.1, cases 2, 6, 9): the reason goes to the process log only. */
 export const SOURCE_CONFLICT_MESSAGE = "this source id cannot be stored again with this request";
+
+export const SOURCES_PATH = "/v1/sources";
+/** The time a body has to arrive; 10 MiB in it needs about 0.9 Mbit/s (architecture.md 6.2, D429). */
+export const SOURCES_READ_TIMEOUT_MS = 90_000;
+/**
+ * Bodies at the full limit a grant and the instance read and store at once (architecture.md 6.2, D429). A parsed body
+ * costs up to 24 bytes of memory per body byte, so the instance's budget stays under about 720 MiB.
+ */
+export const SOURCES_PER_GRANT = 2;
+export const SOURCES_PER_INSTANCE = 3;
 
 /** docs/feeders.md §6.1a: fixed texts and field paths, never a value. */
 function refused(check: Exclude<SourceCheck, { ok: true }>): ApiError {
@@ -20,6 +33,16 @@ function refused(check: Exclude<SourceCheck, { ok: true }>): ApiError {
   }
   if (check.code === MAIL_NO_TEXT) return new ApiError(422, check.code, { message: "a mail needs text or an attachment with text" });
   return new ApiError(422, check.code, { message: "the source is over source_max_bytes or a segment is over segment_max_bytes" });
+}
+
+function sourceBusy(): ApiError {
+  const seconds = Math.ceil(SOURCES_READ_TIMEOUT_MS / 1000);
+  return new ApiError(
+    503,
+    "source-busy",
+    { message: `Other sources are being stored. Try again in ${String(seconds)} s.`, retry_after_s: seconds },
+    { "retry-after": String(seconds) },
+  );
 }
 
 /** `new_version=refuse`: what `sources import` sends, so a file can only add a source or repeat one (docs/feeders.md §16.3). */
@@ -40,50 +63,69 @@ async function withAttachmentText(request: SourceRequest, grant: string, memory:
   return enriched.ok ? enriched.request : request;
 }
 
+/** Stores a body the route has read: its shape, the scope check, its content, then one transaction. */
+async function storeSource(c: Context<AppEnv>, deps: RouteDeps, memory: SourcesMemory, refuseNewVersion: boolean, body: unknown): Promise<Response> {
+  const caller = callerOf(c);
+  const shaped = checkSourceShape(body, deps.config.limits);
+  if (!shaped.ok) throw refused(shaped);
+  const access = checkAccess(caller, { operation: "store_source", scopes: [shaped.request.scope], crossScope: false }, deps);
+  // After the access check: a caller without the right never makes Groundnote ask the document store.
+  // Readable text is judged after it: an attachment's text may come from the store only.
+  const checked = checkSourceContent(await withAttachmentText(shaped.request, caller.grant.id, memory, deps.config.limits));
+  if (!checked.ok) throw refused(checked);
+  const request = checked.request;
+  const db = access.dbs.get(request.scope);
+  if (db === undefined) throw new Error("checked scope has no handle");
+  const at = deps.now();
+  const result = db.transaction(() => {
+    const outcome = storeAndRefresh(db, request, {
+      feeder: caller.grant.id,
+      now: at,
+      search: searchSettings(deps.config),
+      approval: deps.config.approval,
+      log: deps.log,
+      refuseNewVersion,
+      release: deps.memory.release,
+    });
+    notifyStored(memory.listener, db, { scope: request.scope, result: outcome, extract: true });
+    logAccess([db], {
+      caller,
+      operation: "store_source",
+      outcome: outcome.ok ? (outcome.stored.created ? 201 : 200) : 409,
+      crossScope: false,
+      refs: [`source/${request.source.id}`],
+      at,
+    });
+    return outcome;
+  })();
+  if (!result.ok) {
+    deps.log.warn("source-conflict", { grant: caller.grant.id, scope: request.scope, reason: result.conflict });
+    throw new ApiError(409, "source-conflict", { message: SOURCE_CONFLICT_MESSAGE });
+  }
+  if (result.foreignCopy) deps.log.info("source-foreign-copy", { grant: caller.grant.id, scope: request.scope });
+  if (result.refresh?.wroteVersions === true || result.passages) deps.scopes.recordWrite(request.scope);
+  return c.json(result.stored, result.stored.created ? 201 : 200);
+}
+
 export function registerSources(app: App, deps: RouteDeps, memory: SourcesMemory = {}): void {
-  app.post("/v1/sources", async (c) => {
+  const reads = new BodyReads(SOURCES_PER_GRANT * SOURCES_BODY_LIMIT, SOURCES_PER_INSTANCE * SOURCES_BODY_LIMIT);
+  // Before a byte is read (architecture.md 6.2, D429): the right for the grant (403), a declared length over the limit
+  // (413) and a place in the budget (503). The route reads its own body within the limit and the time, and gives the
+  // place back once the request is done.
+  app.post(SOURCES_PATH, async (c) => {
     const caller = callerOf(c);
+    // Scope-independent: the 403 depends on the grant's rights and the channel alone, never on a scope the body names.
+    authorizeScopes(caller, { operation: "store_source", scopes: "grant", crossScope: true }, deps.log);
     const query = SourceStoreQuery.safeParse(c.req.query());
     if (!query.success) throw validationFailed(query.error);
-    const shaped = checkSourceShape(await readJson(c), deps.config.limits);
-    if (!shaped.ok) throw refused(shaped);
-    const access = checkAccess(caller, { operation: "store_source", scopes: [shaped.request.scope], crossScope: false }, deps);
-    // After the access check: a caller without the right never makes Groundnote ask the document store.
-    // Readable text is judged after it: an attachment's text may come from the store only.
-    const checked = checkSourceContent(await withAttachmentText(shaped.request, caller.grant.id, memory, deps.config.limits));
-    if (!checked.ok) throw refused(checked);
-    const request = checked.request;
-    const db = access.dbs.get(request.scope);
-    if (db === undefined) throw new Error("checked scope has no handle");
-    const at = deps.now();
-    const result = db.transaction(() => {
-      const outcome = storeAndRefresh(db, request, {
-        feeder: caller.grant.id,
-        now: at,
-        search: searchSettings(deps.config),
-        approval: deps.config.approval,
-        log: deps.log,
-        refuseNewVersion: query.data.new_version === "refuse",
-        release: deps.memory.release,
-      });
-      notifyStored(memory.listener, db, { scope: request.scope, result: outcome, extract: true });
-      logAccess([db], {
-        caller,
-        operation: "store_source",
-        outcome: outcome.ok ? (outcome.stored.created ? 201 : 200) : 409,
-        crossScope: false,
-        refs: [`source/${request.source.id}`],
-        at,
-      });
-      return outcome;
-    })();
-    if (!result.ok) {
-      deps.log.warn("source-conflict", { grant: caller.grant.id, scope: request.scope, reason: result.conflict });
-      throw new ApiError(409, "source-conflict", { message: SOURCE_CONFLICT_MESSAGE });
+    const release = reads.admit(caller.grant.id, bytesToReserve(c.req.raw, SOURCES_BODY_LIMIT));
+    if (release === undefined) throw sourceBusy();
+    try {
+      const raw = await readWithin(c.req.raw, SOURCES_BODY_LIMIT, SOURCES_READ_TIMEOUT_MS);
+      return await storeSource(c, deps, memory, query.data.new_version === "refuse", parseJson(raw.toString("utf8")));
+    } finally {
+      release();
     }
-    if (result.foreignCopy) deps.log.info("source-foreign-copy", { grant: caller.grant.id, scope: request.scope });
-    if (result.refresh?.wroteVersions === true || result.passages) deps.scopes.recordWrite(request.scope);
-    return c.json(result.stored, result.stored.created ? 201 : 200);
   });
 
   app.get("/v1/sources/:id", (c) => {

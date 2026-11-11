@@ -36,6 +36,7 @@ export type ErrorCode =
   | "source-conflict"
   | "source-control-char"
   | "source-too-large"
+  | "source-busy"
   | "mail-no-text"
   | "source-rule-limit"
   | "payload-too-large"
@@ -170,7 +171,11 @@ export function toErrorResponse(error: unknown, context: ErrorContext): Response
 
 /** Reads a JSON body; malformed JSON is `400 validation-failed`. */
 export async function readJson(c: Context): Promise<unknown> {
-  const text = await c.req.text();
+  return parseJson(await c.req.text());
+}
+
+/** Parses a JSON text a route has read itself; malformed JSON is `400 validation-failed`. */
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch (error) {
