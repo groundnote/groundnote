@@ -74,6 +74,27 @@ describe("ops migration 0045: agent grants", () => {
     expect(() => insert(db, "grant", { ...service, identity: "a".repeat(64) })).toThrow(/UNIQUE constraint/);
   });
 
+  it("takes over a stored service bearer hash and refuses a bearer identity that is no SHA-256 hex", () => {
+    const db = upgraded();
+    expect(db.prepare("SELECT identity FROM grant WHERE id = 'service:3'").pluck().get()).toBe("a".repeat(64));
+    const service = { seq: 10, id: "service:10", kind: "service", auth: "bearer", scopes: '["acme"]', rights: '["read"]', label: null, active: 1, created_at: AT, disabled_at: null };
+    for (const identity of [`gn_${"A".repeat(43)}`, "c".repeat(63), "c".repeat(65), "C".repeat(64)]) {
+      expect(() => insert(db, "grant", { ...service, identity })).toThrow(/CHECK constraint/);
+    }
+    insert(db, "grant", { ...service, identity: "c".repeat(64) });
+    insert(db, "grant", { ...service, seq: 11, id: "service:11", auth: "access-service", identity: "gn_looks-like-a-token.example" });
+  });
+
+  it("refuses to migrate an ops file whose service bearer row holds no SHA-256 hex, and leaves it as it was", () => {
+    const db = atVersion(42);
+    insert(db, "grant", { seq: 1, id: "service:1", kind: "service", auth: "bearer", identity: `gn_${"A".repeat(43)}`, scopes: '["acme"]', rights: '["read"]', label: null, active: 1, created_at: AT, disabled_at: null });
+    expect(() => {
+      migrate(db, opsMigrations, () => undefined);
+    }).toThrow(/CHECK constraint/);
+    expect(db.prepare("SELECT schema_version FROM meta").pluck().get()).toBe(42);
+    expect(db.prepare("SELECT identity FROM grant").pluck().all()).toEqual([`gn_${"A".repeat(43)}`]);
+  });
+
   it("accepts an agent row with read, an expiry after creation and an agent auth kind", () => {
     const db = upgraded();
     insert(db, "grant", agent);
@@ -90,6 +111,11 @@ describe("ops migration 0045: agent grants", () => {
     ["an agent whose expires_at matches the pattern but is no date", { expires_at: "2026-13-45T12:00:00Z" }],
     ["an agent whose expires_at has text before its Z", { expires_at: "2026-11-06T12:00:00 never Z" }],
     ["an agent whose created_at is no date", { created_at: "not a date" }],
+    ["an agent whose expires_at is a day SQLite would roll over", { expires_at: "2026-11-31T12:00:00.000Z" }],
+    ["an agent whose expires_at has no milliseconds", { expires_at: "2026-11-06T12:00:00Z" }],
+    ["an agent whose created_at is no toISOString instant", { created_at: "2026-11-05 12:00:00" }],
+    ["an agent bearer whose identity is the token in plaintext", { identity: `gna_${"A".repeat(43)}` }],
+    ["an agent bearer whose identity is upper-case hex", { identity: "B".repeat(64) }],
     ["an agent with read and propose", { rights: '["read","propose"]' }],
     ["an agent with propose only", { rights: '["propose"]' }],
     ["an agent with auth bearer", { auth: "bearer" }],

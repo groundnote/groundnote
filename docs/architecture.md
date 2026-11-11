@@ -597,12 +597,19 @@ of 0001 and `grant_redact_person_only` of 0005, which the drop takes with it as 
   expires_at TEXT CHECK (expires_at IS NULL OR expires_at GLOB '????-??-??T??:??:??*Z'),   -- UTC instant; agents only
   CHECK ((kind = 'agent') = (auth IN ('access-agent','agent-bearer'))),
   CHECK ((kind = 'agent') = (expires_at IS NOT NULL)),
-  CHECK (kind <> 'agent' OR (rights = '["read"]' AND julianday(expires_at) > julianday(created_at))),
+  CHECK (auth NOT IN ('bearer','agent-bearer') OR (length(identity) = 64 AND identity NOT GLOB '*[^0-9a-f]*')),
+  CHECK (kind <> 'agent' OR (rights = '["read"]' AND coalesce(
+    strftime('%Y-%m-%dT%H:%M:%fZ', created_at) = created_at AND strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) = expires_at
+    AND julianday(expires_at) > julianday(created_at), 0))),
 -- grant_disable_only: the same trigger plus `AND NEW.expires_at IS OLD.expires_at`
 ```
 
 `(kind = 'person') = (auth = 'email')`, the `decide` CHECK and `grant_redact_person_only` stay, so person and service
-rows mean what they meant and a service with `redact` is still refused. The store, not its caller, sets
+rows mean what they meant and a service with `redact` is still refused. A bearer identity, of a service or an agent,
+is 64 lowercase hex, the only form `bearerIdentity` stores, so a token in plaintext is refused; every stored service
+bearer row already has it, and a row that had not would stop the migration with nothing changed. `julianday()` and
+`strftime()` are NULL for a value that is no date and a CHECK lets NULL pass, so the agent CHECK coalesces to 0, and
+the `strftime` round trip admits only the `toISOString` form (a day SQLite would roll over, such as `11-31`, is refused). The store, not its caller, sets
 `expires_at`: from `expiresInDays` (5.4) as `created_at` plus n × 24 h, both from one reading of its clock. An agent grant expires in place: it stays `active = 1` until `grants disable`, and the scope check refuses
 it from `expires_at` on (section 5.2 step 1). The unique index therefore refuses a second active agent grant for
 the same common name (`409 grant-exists`) until the first is disabled; a common name may hold one active service

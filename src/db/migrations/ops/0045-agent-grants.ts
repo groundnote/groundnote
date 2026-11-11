@@ -6,6 +6,8 @@ import type { Migration } from "../../migrate.js";
  * so `grant` is rebuilt; every row is copied unchanged with `expires_at` NULL. The implicit delete of `DROP TABLE`
  * fires no trigger, and it takes the index and all three triggers of `grant` with it, so they are created again:
  * `grant_disable_only` (0001, now also over `expires_at`), `grant_no_delete` (0001) and `grant_redact_person_only` (0005).
+ * A bearer identity (`bearer`, `agent-bearer`) must be SHA-256 hex, the only form `bearerIdentity` stores, so a token
+ * in plaintext never lands in the table.
  */
 export const migration: Migration = {
   version: 45,
@@ -26,7 +28,12 @@ CREATE TABLE grant_new (
   CHECK ((active = 1) = (disabled_at IS NULL)),
   CHECK ((kind = 'agent') = (auth IN ('access-agent','agent-bearer'))),
   CHECK ((kind = 'agent') = (expires_at IS NOT NULL)),
-  CHECK (kind <> 'agent' OR (rights = '["read"]' AND julianday(expires_at) > julianday(created_at))));
+  CHECK (auth NOT IN ('bearer','agent-bearer') OR (length(identity) = 64 AND identity NOT GLOB '*[^0-9a-f]*')),
+  -- julianday() and strftime() are NULL for a value that is no date, and a CHECK lets NULL pass: coalesce to 0.
+  -- The strftime round trip admits only the toISOString form, so a normalised date such as 02-30 is refused too.
+  CHECK (kind <> 'agent' OR (rights = '["read"]' AND coalesce(
+    strftime('%Y-%m-%dT%H:%M:%fZ', created_at) = created_at AND strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) = expires_at
+    AND julianday(expires_at) > julianday(created_at), 0))));
 INSERT INTO grant_new (seq, id, kind, auth, identity, scopes, rights, label, active, created_at, disabled_at, expires_at)
   SELECT seq, id, kind, auth, identity, scopes, rights, label, active, created_at, disabled_at, NULL FROM grant;
 DROP TABLE grant;
