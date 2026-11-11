@@ -1041,20 +1041,29 @@ Body `ErrorBody`. Codes are stable API.
 | 429 | `rate-limited` | over a `limits` budget (section 3); header `Retry-After` in seconds |
 | 422 | `quote-not-found` · `source-unknown` · `reference-unknown` · `source-rule-limit` | 6.3, 15.4a |
 | 503 | `scope-locked` | 4.3 |
+| 400 | `request-aborted` | the sender went away while its body was read (feeders.md §8; `POST /v1/sealed`, 16.13 3d) |
+| 408 | `read-timeout` | a body did not arrive within its read time (feeders.md §8; `POST /v1/sealed` 90 s, 16.13 3d) |
+| 400 | `sealed-kind-unknown` · `sealed-form-mismatch` · `sealed-valid-until-not-allowed` · `sealed-subject-type` · `sealed-subject-unresolved` · `sealed-media-type` | `POST /v1/sealed` (16.13 3b, 3d); a grant without `read` gets `404 sealed-subject-unknown` instead of `sealed-subject-type` |
+| 404 | `sealed-subject-unknown` | `POST /v1/sealed`: no such entity in the scope; for a grant without `read` also its type, archive or tombstone (16.13 3b) |
+| 409 | `sealed-off` · `sealed-scope-off` | no `sealed` block; a scope outside `sealed.scopes` (16.5, 16.13) |
+| 409 | `sealed-no-sealing-head` · `sealed-kind-floor` · `sealed-head-moved` · `sealed-entry-moved` · `sealed-subject-archived` · `redacted` | `POST /v1/sealed`: no sealing head of the chain, a kind the pinned strict head floors, head or seq moved between prepare and commit, subject archived or redacted (16.13 3b; the last two as `404 sealed-subject-unknown` for a grant without `read`) |
+| 409 | `name-unconfirmed` | bulk confirm or move request of an entity in a scope under `sealed.scopes` whose name or aliases differ from its confirmed ones; with `current` (16.4, 16.13 3a) |
+| 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place; header `Retry-After` and `retry_after_s` (16.13 3d) |
 | 500 | `internal` | logged with a request id, no details in the body |
 | ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |
+| ops | `sealed-off` (409) · `sealed-scope-off` (409) · `sealed-epoch-unknown` (404) · every other refusal of an epoch or a pin confirmation (409, codes of 16.5) | `sealed chain …` (16.5) |
 
 A `401` on `/v1/events/*` has no `remedy` and no `WWW-Authenticate`: a grant would not help the sender (feeders.md §8, D128).
 
-The codes of the sealed store are in section 16.10; they join this table with the PR that builds them.
+The codes of the sealed store are in section 16.10; they join this table with the PR that builds them (built: 2c to 3d).
 
 In MCP, scope errors are tool results with `isError: true` and the same `error` code; input
 rejected by the SDK's schema check is an `isError` result with the text "Input validation error"
 (deviation D45). A request to `/mcp` with a foreign `Origin` → `403 csrf-failed`. Failures of the
 JWKS fetch are `500 internal`, not 401. A configured scope without a file → `503 scope-locked`.
 
-Startup refusals (process exits ≠ 0, no HTTP): `team-domain-not-https`, `public-url-not-https`
-and the other reasons of section 3.
+Startup refusals (process exits ≠ 0, no HTTP): `team-domain-not-https`, `public-url-not-https`,
+`sealed-scope-removed` (16.13 3b) and the other reasons of section 3.
 
 ## 7. Search stage a (`search/`)
 
@@ -1743,7 +1752,7 @@ const Sealed = z.object({
     dms: z.object({ types, pages, channels }).strict().optional(),       // plausibility, pages = [min, max] (PR 10)
   }).strict()),
   subject_types: z.array(EntityType),                                    // default person, organisation (PR 3)
-  max_document_bytes: z.number().int().min(1).max(20 MiB),               // default 20 MiB, body limit of POST /v1/sealed and POST /v1/sealed/:scope/:sid/versions only (Q10 decided; ceiling 16.13 3d)
+  max_document_bytes: z.number().int().min(1).max(20 MiB),               // default 20 MiB, file limit of a document on POST /v1/sealed and POST /v1/sealed/:scope/:sid/versions only; the multipart body may be 16 KiB more (Q10 decided; ceiling 16.13 3d)
   purposes: z.record(PurposeCode, z.object({                             // PR 4; a configurable map: O7
     basis: z.enum(["art-6-1-b", "art-6-1-c", "art-6-1-f", "art-2-2-c"]),
     scopes: z.array(ScopeName).optional() }).strict()),                  // set: usable only where op.scope is listed
@@ -2506,7 +2515,7 @@ announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
 
 | Route | Channel, right | Does | PR |
 |---|---|---|---|
-| `POST /v1/sealed` | api, `sealed-write` | create `{scope, kind, subject, value}`, a multipart document (body limit `max_document_bytes`, only on this route and the next), or `{…, blob, epoch}` sealed by the client → 201 `SealedMeta` | 3 |
+| `POST /v1/sealed` | api, `sealed-write` | create `{scope, kind, subject, value}`, a multipart document (file limit `max_document_bytes`, the body 16 KiB more, only multipart on this route and the next), or `{…, blob, epoch}` sealed by the client → 201 `SealedMeta` | 3 |
 | `POST /v1/sealed/:scope/:sid/versions` | api, `sealed-write` | new content version; same bodies and body limit as `POST /v1/sealed` (a subject is resolved by an appended `sealed_version_subject` row, not here, 16.4) | 8 |
 | `GET /v1/sealed?scope=&subject=&kind=` · `GET /v1/sealed/resolve?ref=` | api, `read` | metadata, 50 per page · of one ref | 5 |
 | `POST /v1/sealed/operations` · `GET /v1/sealed/operations/:op?scope=` | api, `sealed-release` · `read` | draft → 201 with `op`, refs with kind and subject only for `read` (the signer tool reads the signed bytes) · the operation and its remaining releases | 4 |
@@ -3002,9 +3011,11 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 - Security review:
   - No disk spool.
   - Memory is bounded per request and per instance (S2 of the 3d review, below): a document of N body bytes is held
-    as the raw body (N), the parser's buffer and the `File` (up to 2 N), the file's bytes (N), base64 (4/3 N), the
-    canonical JSON (4/3 N), the padded plaintext (4/3 N) and the ciphertext (≈ 4/3 N), together at most about
-    9.3 N, counted as 10 N. Seals run one per scope through the queue of 3b.
+    as the raw body (N), its copy in the `Request` that `parseBody` reads (N), that request's `arrayBuffer()` (N), the
+    `Response` over it in Hono's `bufferToFormData` (N), the parser's buffer and the `File` (up to 2 N), the file's
+    bytes (N), base64 (4/3 N), the canonical JSON (4/3 N), the padded plaintext (4/3 N) and the ciphertext
+    (≈ 4/3 N), together at most about 12.3 N, counted as 13 N (review R1). Seals run one per scope through the queue
+    of 3b.
   - Neither the file name nor a sniffed type is stored.
 - **Built** (branch `feat/sealed-documents`, 2026-11-11). Built: `max_document_bytes` (`src/config/sealed.ts`) with a
   ceiling of 20 MiB, so the bound of the security review holds for every config; the refusal of a `document` kind
@@ -3033,8 +3044,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
     declared length, or its whole limit when it declares none, per grant and over the instance, and gives it back in a
     `finally` after the seal, also after a refusal. Per grant one body at the full limit (`max_document_bytes +
     16 KiB`), per instance `DOCUMENTS_PER_INSTANCE` = 2 of them. A JSON value and any other body of up to 256 KiB
-    reserves nothing (S5 of the review): slow documents never hold a value off; read time and 413 stay. With the factor 10 above, the documents in flight hold at most
-    about 2 × 20 MiB × 10 ≈ 400 MiB at the ceiling. No place: `503 sealed-busy` with `Retry-After: 90` and
+    reserves nothing (S5 of the review): slow documents never hold a value off; read time and 413 stay. With the
+    factor 13 above, the documents in flight hold at most about 2 × 20 MiB × 13 ≈ 520 MiB at the ceiling. No place: `503 sealed-busy` with `Retry-After: 90` and
     `retry_after_s` (a place is free at the latest after one read's time).
   - The multipart is parsed in memory by Hono's `parseBody` (`hono/utils/body`, the runtime's `formData()`) on a
     fresh `Request` over the route's own buffer, so the route's request keeps no `bodyCache`; no file is written. The
@@ -3046,7 +3057,9 @@ before the code review. Decisions: the end of this section. The cut builds on D4
     second `/`) and lies inside it; anything else is `400 sealed-media-type`. The file name is never read.
   - **Plaintext copies** (S4, spike S6): the route zeroes its raw body and the file's bytes after the seal, and
     `prepareSeal` the padded plaintext. Not zeroable and left to the garbage collector: the stream's chunks inside
-    the read, the parser's buffer and the `File` of `formData()`, the base64 and JSON strings.
+    the read, the copy of the raw body in the `Request` handed to `parseBody`, that request's `arrayBuffer()`, the
+    `Response` over it in Hono's `bufferToFormData`, the parser's buffer and the `File` of `formData()`, the base64
+    and JSON strings (review R1, decided by the orchestrator: the code stays, the copies are counted).
   - No migration, no new right. Proof: `test/http/sealed-document.test.ts` (round trip with the holder's
     identity, byte test over the data dir with `-wal`, a `VACUUM INTO` copy and an export, a document of the limit and
     of the limit + 1, a body over limit and overhead as a stream and by `content-length`, an endless stream stopped
