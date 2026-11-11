@@ -173,7 +173,7 @@ function runOut(run: BackupRun | undefined): BackupRunOut | null {
 
 /** A bearer grant shows a fingerprint of its stored hash, never the hash or a token (cli.md §5). */
 export function grantOut(grant: Grant): GrantOut {
-  const bearer = grant.auth === "bearer";
+  const bearer = grant.auth === "bearer" || grant.auth === "agent-bearer";
   return {
     id: grant.id,
     kind: grant.kind,

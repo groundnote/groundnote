@@ -96,6 +96,85 @@ describe("OpsStore grants", () => {
   });
 });
 
+const DAY = 86_400_000;
+const after = (ms: number): string => new Date(NOW.getTime() + ms).toISOString();
+
+const agent = {
+  kind: "agent" as const,
+  auth: "access-agent" as const,
+  identity: "runner.example",
+  scopes: ["beta", "acme"],
+  rights: ["read"] as ["read"],
+  label: "nightly",
+  expiresAt: after(30 * DAY),
+};
+
+describe("OpsStore agent grants (D433)", () => {
+  it("creates, finds, lists and disables an agent grant, and keeps its expiry", () => {
+    const ops = open();
+    ops.createGrant(person);
+    const created = ops.createGrant(agent);
+    expect(created).toEqual({
+      id: "agent:2", kind: "agent", auth: "access-agent", identity: "runner.example", scopes: ["acme", "beta"], rights: ["read"],
+      label: "nightly", active: true, createdAt: NOW.toISOString(), disabledAt: null, expiresAt: after(30 * DAY),
+    });
+    expect(ops.getGrant("person:1")?.expiresAt).toBeNull();
+    expect(ops.findActiveGrant("access-agent", "runner.example")).toEqual(created);
+    expect(ops.findActiveGrant("access-service", "runner.example")).toBeUndefined();
+    expect(ops.listGrants({ scope: "beta" }).map((g) => g.id)).toEqual(["person:1", "agent:2"]);
+    expect(ops.disableGrant("agent:2")).toMatchObject({ active: false, disabledAt: NOW.toISOString(), expiresAt: after(30 * DAY) });
+    expect(ops.findActiveGrant("access-agent", "runner.example")).toBeUndefined();
+  });
+
+  it("stores an agent bearer by its hash, like a service bearer", () => {
+    const ops = open();
+    const identity = bearerIdentity("gna_example");
+    expect(ops.createGrant({ ...agent, auth: "agent-bearer", identity }).id).toBe("agent:1");
+    expect(ops.findActiveGrant("agent-bearer", identity)?.kind).toBe("agent");
+    expect(ops.findActiveGrant("bearer", identity)).toBeUndefined();
+  });
+
+  it("refuses a second active agent grant for one common name until the first is disabled; a service grant may share it", () => {
+    const ops = open();
+    ops.createGrant({ kind: "service", auth: "access-service", identity: "runner.example", scopes: ["acme"], rights: ["read"], label: null });
+    expect(ops.createGrant(agent).id).toBe("agent:2");
+    expect(() => ops.createGrant(agent)).toThrow(expect.objectContaining({ code: "SQLITE_CONSTRAINT_UNIQUE" }));
+    ops.disableGrant("agent:2");
+    expect(ops.createGrant(agent).id).toBe("agent:3");
+    expect(ops.listGrants().map((g) => g.id)).toEqual(["service:1", "agent:3"]);
+  });
+
+  it("takes an expiry after creation and up to 90 days of 24 h later", () => {
+    const ops = open();
+    expect(ops.createGrant({ ...agent, identity: "a.example", expiresAt: after(90 * DAY) }).expiresAt).toBe(after(90 * DAY));
+    expect(ops.createGrant({ ...agent, identity: "b.example", expiresAt: after(1) }).expiresAt).toBe(after(1));
+  });
+
+  it.each([
+    ["90 days and a millisecond", after(90 * DAY + 1)],
+    ["the instant of creation", NOW.toISOString()],
+    ["before creation", after(-DAY)],
+    ["without milliseconds", "2026-11-06T12:00:00Z"],
+    ["with an offset", "2026-11-06T13:00:00.000+01:00"],
+    ["not a date", "tomorrow"],
+  ])("refuses an expiry %s and stores nothing", (_name, expiresAt) => {
+    const ops = open();
+    expect(() => ops.createGrant({ ...agent, expiresAt })).toThrow(RangeError);
+    expect(ops.listGrants({ all: true })).toEqual([]);
+  });
+
+  it("finds an expired agent grant as active, with the expiry that marks it expired", () => {
+    let at = NOW;
+    const ops = OpsStore.open(tempDir(), () => at);
+    opened.push(ops);
+    ops.createGrant({ ...agent, expiresAt: after(DAY) });
+    at = new Date(NOW.getTime() + 2 * DAY);
+    const found = ops.findActiveGrant("access-agent", "runner.example");
+    expect(found).toMatchObject({ id: "agent:1", active: true, expiresAt: after(DAY) });
+    expect(Date.parse(found?.expiresAt ?? "")).toBeLessThanOrEqual(at.getTime());
+  });
+});
+
 describe("OpsStore backup_state", () => {
   it("never lowers the remembered version count", () => {
     const ops = open();
