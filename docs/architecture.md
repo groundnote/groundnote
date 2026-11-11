@@ -805,7 +805,7 @@ const AccessAgentGrant = z.object({ ...AgentBase, auth: z.literal("access-agent"
 // 400 agent-bearer-needs-dev-token when OpsDeps.authMode (env.authMode, passed in by src/main.ts) is cloudflare-access
 
 // src/ops/schemas.ts, GrantOut (GET /ops/grants): kind and auth take the new values, plus
-//   expires_at: Instant.nullable(), expired: z.boolean()     // expired: expires_at ≤ now of the ops listener
+//   expires_at: Instant.nullable(), expired: z.boolean()     // expired: expires_at ≤ now of the ops listener, or unreadable (grantExpired, 5.2)
 ```
 
 The body has no `rights`: the route sets `["read"]`, and a body that names rights fails `.strict()`. Renewal is a
@@ -1545,7 +1545,7 @@ owns the data directory can connect, and the public listener has no ops routes.
 | `GET /ops/vector-index` | → 200 `[{scope, model, total, embedded, other_model, running, last_error}]` |
 | `POST /ops/backup/verify` | `{scope?}` → 200 `{ok, scopes: [{scope, ok, checked_at, sources: [{source, ok, checks: [{check, ok, detail?}], counts}], exceptions}]}`; a named scope without file → 400 `scope-unknown`; no scope → every created scope |
 | `GET /ops/status` | → 200 `OpsStatus` (below): the service's own facts for `groundnote doctor`; no verdicts except what only the service can compute |
-| `GET /ops/grants?scope=&all=` | → 200 `{grants: GrantOut[]}` in `seq` order; default active only, `all=true` includes disabled; `scope` filters to grants that hold it; `expires_at` (null but for agents) and `expired` (`expires_at` ≤ the listener's clock) on every grant (5.4) |
+| `GET /ops/grants?scope=&all=` | → 200 `{grants: GrantOut[]}` in `seq` order; default active only, `all=true` includes disabled; `scope` filters to grants that hold it; `expires_at` (null but for agents) and `expired` (`expires_at` ≤ the listener's clock or unreadable, the rule of the auth path) on every grant (5.4) |
 | `POST /ops/backup/run` | `{}` → 200 `RunAnswer` (11.1); `409 backup-running`, `409 backup-directory-invalid` |
 | `POST /ops/backup/probe` | `{scope?}` → 200 `ProbeAnswer` (11.2); a named scope without file → 400 `scope-unknown`; `409 backup-running`, `409 backup-directory-invalid`, `409 export-directory-invalid`; `409` with the code of a `RestoreRefused` |
 | `POST /ops/backup/reseeded` | `{scope}` → 200 `{scope, purged}`: compacts the file, every `litestream` state of the scope becomes `purged` ([redaction.md](redaction.md) 4.5); a reader in the way → `409 litestream-running`; `409 backup-running`; a scope without file → 400 `scope-unknown` |
