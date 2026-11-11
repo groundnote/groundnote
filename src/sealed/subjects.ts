@@ -98,18 +98,22 @@ export function sealedSubject(db: Db, entryId: string, n: number): SubjectRow | 
   return raw === undefined ? undefined : toRow(raw);
 }
 
-/** The earliest version since which the entity has its current name, with its channel. */
-function nameGiver(db: Db, entityId: string): { changed_by: string; changed_at: string; channel: string } | undefined {
+/**
+ * The version that gave the entity `name`, with its channel: the earliest of the newest run of versions carrying it. Without
+ * `name` the current name; a name no version carries has no giver.
+ */
+function nameGiver(db: Db, entityId: string, name?: string): { changed_by: string; changed_at: string; channel: string } | undefined {
   const versions = db.prepare("SELECT name, changed_by, changed_at, channel FROM entity_version WHERE id = ? ORDER BY version DESC").all(entityId) as {
     name: string;
     changed_by: string;
     changed_at: string;
     channel: string;
   }[];
-  const current = versions[0];
-  if (current === undefined) return undefined;
-  const since = versions.findIndex((version) => version.name !== current.name);
-  return versions[(since === -1 ? versions.length : since) - 1] ?? current;
+  const target = name ?? versions[0]?.name;
+  const start = versions.findIndex((version) => version.name === target);
+  if (start === -1) return undefined;
+  const end = versions.findIndex((version, index) => index > start && version.name !== target);
+  return versions[(end === -1 ? versions.length : end) - 1];
 }
 
 /** Who gave the entity its current name and when: `changed_by` and `changed_at` of the earliest version since it has it. */
@@ -119,11 +123,12 @@ export function nameGivenBy(db: Db, entityId: string): { changedBy: string; chan
 }
 
 /**
- * `named` of an operation's ref (16.8): who gave the name and when, only where an agent version gave it (channel `mcp` or
- * `api`, graph.md §12); a name a person set on the approval channel has none.
+ * `named` of an operation's ref (16.8, D418): who gave the signed label and when, from the version that gave exactly that
+ * label, not the entity's current name. Set for every channel but `approval`, so a giver that is not a person's act on
+ * the approval page is always shown; a label a person set there has none.
  */
-export function agentNamed(db: Db, entityId: string): { by: string; at: string } | undefined {
-  const giver = nameGiver(db, entityId);
+export function labelNamed(db: Db, entityId: string, label: string): { by: string; at: string } | undefined {
+  const giver = nameGiver(db, entityId, label);
   if (giver === undefined || giver.channel === "approval") return undefined;
   return { by: giver.changed_by, at: giver.changed_at };
 }

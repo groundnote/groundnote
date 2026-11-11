@@ -7,9 +7,10 @@ import type { Db } from "../../db/connection.js";
 import { DraftRequest, draftOperation, readOperation, submitRevoke, submitSignature, type DraftCode, type OperationsContext, type SubmitCode } from "../../sealed/operations.js";
 import type { SealedOperation } from "../../sealed/statements.js";
 import { OpId } from "../../sealed/statements.js";
-import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { ApiError } from "../errors.js";
-import { issuesOf, SEALED_PATH } from "./sealed.js";
+import { readWithin } from "../event-reads.js";
+import { BODY_READ_TIMEOUT_MS, issuesOf, SEALED_PATH } from "./sealed.js";
 
 export const OPERATIONS_PATH = `${SEALED_PATH}/operations`;
 
@@ -29,6 +30,7 @@ const STATUS: Readonly<Record<Code, 400 | 403 | 404 | 409 | 422>> = {
   "sealed-operation-revoke-exists": 409,
   "sealed-operation-revoke-target": 422,
   "sealed-no-sealing-head": 409,
+  "sealed-head-moved": 409,
   "sealed-statement-future": 422,
   "sealed-statement-not-canonical": 400,
   "sealed-statement-invalid": 400,
@@ -50,13 +52,25 @@ const ScopeQuery = z.object({ scope: ScopeName }).strict();
 const Signature = z.object({ signature: z.string().min(1).max(4096) }).strict();
 const Revoke = z.object({ statement: z.string().min(1).max(4096), signature: z.string().min(1).max(4096) }).strict();
 
+/** The operation routes read their body themselves (`limitBodies` of app.ts), only after `rightFirst` (16.13, S2 of 4b). */
+export function isOperationsPath(path: string): boolean {
+  return path === OPERATIONS_PATH || path.startsWith(`${OPERATIONS_PATH}/`);
+}
+
+/** Read within `BODY_LIMIT` and `BODY_READ_TIMEOUT_MS`, as `POST /v1/sealed` reads a JSON value. */
 async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
+  const raw = await readWithin(c.req.raw, BODY_LIMIT, BODY_READ_TIMEOUT_MS);
   try {
-    return await c.req.json();
+    return JSON.parse(raw.toString("utf8"));
   } catch (error) {
     if (error instanceof SyntaxError) throw new ApiError(400, "validation-failed", { message: "body is not valid JSON" });
     throw error;
   }
+}
+
+/** Scope-independent and before a query, a param or a byte of the body is read: the 403 depends on rights and channel alone (R8, S2). */
+function rightFirst(c: Context<AppEnv>, operation: Operation, deps: RouteDeps): void {
+  authorizeScopes(callerOf(c), { operation, scopes: "grant", crossScope: true }, deps.log);
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -112,8 +126,7 @@ export function registerSealedOperations(app: App, deps: RouteDeps): void {
 
   app.post(OPERATIONS_PATH, async (c) => {
     const { sealed, keygen } = sealedOff();
-    // Scope-independent, before a byte is read: the 403 depends on the grant's rights and the channel alone (16.13).
-    authorizeScopes(callerOf(c), { operation: "draft_operation", scopes: "grant", crossScope: true }, deps.log);
+    rightFirst(c, "draft_operation", deps);
     const { scope, ...request } = parse(Draft, await jsonBody(c));
     const s = scoped(c, deps, sealed, keygen, "draft_operation", scope);
     const drafted = s.db.transaction(() => draftOperation(s.db, s.ctx, request, s.caller.grant.id, deps.now()))();
@@ -125,6 +138,7 @@ export function registerSealedOperations(app: App, deps: RouteDeps): void {
 
   app.get(`${OPERATIONS_PATH}/:op`, (c) => {
     const { sealed, keygen } = sealedOff();
+    rightFirst(c, "read_operation", deps);
     const { scope } = parse(ScopeQuery, c.req.query());
     const op = opParam(c);
     const s = scoped(c, deps, sealed, keygen, "read_operation", scope);
@@ -141,6 +155,7 @@ export function registerSealedOperations(app: App, deps: RouteDeps): void {
 
   app.post(`${OPERATIONS_PATH}/:op/signature`, async (c) => {
     const { sealed, keygen } = sealedOff();
+    rightFirst(c, "sign_operation", deps);
     const { scope } = parse(ScopeQuery, c.req.query());
     const op = opParam(c);
     const s = scoped(c, deps, sealed, keygen, "sign_operation", scope);
@@ -153,6 +168,7 @@ export function registerSealedOperations(app: App, deps: RouteDeps): void {
 
   app.post(`${OPERATIONS_PATH}/:op/revoke`, async (c) => {
     const { sealed, keygen } = sealedOff();
+    rightFirst(c, "sign_operation", deps);
     const { scope } = parse(ScopeQuery, c.req.query());
     const op = opParam(c);
     const s = scoped(c, deps, sealed, keygen, "sign_operation", scope);

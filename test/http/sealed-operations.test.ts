@@ -1,7 +1,12 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Right } from "../../src/db/ops-store.js";
-import { canonicalJson } from "../../src/sealed/chain.js";
-import { submitEpoch } from "../../src/sealed/chain-store.js";
+import { SealedConfig } from "../../src/config/sealed.js";
+import { jsonLogger } from "../../src/log.js";
+import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
+import { submitEpoch, submitPinConfirm } from "../../src/sealed/chain-store.js";
+import { submitSignature } from "../../src/sealed/operations.js";
+import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
+import { mergeEntities } from "../../src/structure/merge.js";
 import { seedEntity } from "../graph/support.js";
 import { signStatement, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
 import { insert, NOW } from "../support/db.js";
@@ -134,15 +139,40 @@ describe("POST /v1/sealed/operations (draft)", () => {
     expect(((await body(response)) as { refs: unknown[] }).refs).toEqual([{ ref: f.ref }]);
   });
 
-  it("sets sealed_label only where the label differs, and named only for an agent version", async () => {
+  it("sets sealed_label only where the label differs, and named from the giver of the signed label, not of the current name", async () => {
     const f = await app();
     insert(f.stores.scopes.open("acme"), "sealed_version_subject", { entry_id: "acme-s0001", n: 1, seq: 2, subject_type: "entity", subject_ref: `entity/${f.entity}`, subject_label: "Erika Muster", by: "person:1", at: "2026-11-01T11:00:00Z" });
     entityVersion(f, 3, { name: "Erika Muster" });
-    entityVersion(f, 4, { name: "Erika Beispiel", change: "revert", channel: "approval", changed_by: "person:1" });
+    // The current name comes back by a person's revert on the approval page; the signed label is still the agent's.
+    entityVersion(f, 4, { name: "Erika Beispiel", change: "revert", channel: "approval", changed_by: "person:1", changed_at: "2026-11-01T12:00:00Z" });
     const { text } = await drafted(f);
     const ref = (JSON.parse(text) as { refs: Record<string, unknown>[] }).refs[0];
-    expect(ref).toMatchObject({ subject_label: "Erika Muster", sealed_label: "Erika Beispiel" });
+    expect(ref).toMatchObject({ subject_label: "Erika Muster", sealed_label: "Erika Beispiel", named: { by: "service:7", at: "2026-11-01T11:00:00Z" } });
+  });
+
+  it("sets no named where a person gave the signed label on the approval page", async () => {
+    const f = await app();
+    entityVersion(f, 3, { name: "Erika Muster" });
+    entityVersion(f, 4, { name: "Erika Beispiel", change: "revert", channel: "approval", changed_by: "person:1", changed_at: "2026-11-01T12:00:00Z" });
+    const ref = (JSON.parse((await drafted(f)).text) as { refs: Record<string, unknown>[] }).refs[0];
+    expect(ref).toMatchObject({ subject_label: "Erika Beispiel" });
     expect(ref).not.toHaveProperty("named");
+    expect(ref).not.toHaveProperty("sealed_label");
+  });
+
+  it("takes a ref without @n as its newest version and keeps the ref as given", async () => {
+    const f = await app();
+    const ref = (JSON.parse((await drafted(f, { refs: [{ ref: "groundnote:sealed/acme/s0001" }] })).text) as { refs: Record<string, unknown>[] }).refs[0];
+    expect(ref).toEqual({ ref: "groundnote:sealed/acme/s0001", kind: "tax-id", subject: { type: "entity", ref: `entity/${f.entity}` }, subject_label: "Erika Beispiel", named: { by: "person:1", at: "2026-11-01T10:00:00Z" } });
+  });
+
+  it("refuses a subject a person merged away through mergeEntities", async () => {
+    const f = await app();
+    const db = f.stores.scopes.open("acme");
+    const into = seedEntity(db, { name: "Erika B. Beispiel", type: "person", status: "active" });
+    const context = { scope: "acme", grantId: "person:1", identity: ANNA, now: NOW, zone: "Europe/Berlin", maxDepth: 5, approval: undefined, sealedScope: false, log: jsonLogger(() => undefined, () => NOW) };
+    expect(mergeEntities(db, { from: f.entity, into, reason: "dieselbe Person" }, context).ok).toBe(true);
+    expect(await error(await request(f, "POST", "/v1/sealed/operations", draft(f)))).toEqual([409, "sealed-subject-archived"]);
   });
 
   it("refuses an archived and a merged-away subject with 409 sealed-subject-archived; without read 404 sealed-unknown", async () => {
@@ -237,5 +267,74 @@ describe("POST /v1/sealed/operations/:op/{signature,revoke}", () => {
     expect((await request(f, "POST", path, revokeOf(keys.online, op))).status).toBe(200);
     expect(await error(await request(f, "POST", path, revokeOf(keys.recovery, op)))).toEqual([409, "sealed-operation-revoke-exists"]);
     expect(f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_operation_revoke").get()).toEqual({ n: 1 });
+  });
+});
+
+/** The clock of `pinEpoch` (test/support/sealed-chain.ts): a pin confirmation is dated after its epoch. */
+const PINNED_AT = new Date("2026-11-10T10:01:00Z");
+
+/** Pins strict epoch 1 of `scope` with the given keys and its interactive holder's confirmation. */
+async function pinStrict(f: AppFixture, scope: string, chain: ChainKeys): Promise<void> {
+  const ctx = { ...CHAIN_CTX, scope };
+  const set = { ...strictSet(chain, 1), scope };
+  const db = f.stores.scopes.open(scope);
+  expect(await submitEpoch({ db, ctx, scopeTier: "strict", signed: signStatement(chain.online, "groundnote-sealed-set", set), now: PINNED_AT })).toMatchObject({ ok: true });
+  const confirm = { v: 1, instance: "inst-a", scope, tier: "strict", epoch: 1, set_sha256: epochSha256(canonicalJson(set)), holder: chain.interactive.holder, at: "2026-11-10T10:00:00Z" };
+  expect(await submitPinConfirm({ db, ctx, tier: "strict", epoch: 1, signed: signStatement(chain.interactiveKey, "groundnote-sealed-pin", confirm), now: PINNED_AT })).toMatchObject({ ok: true });
+}
+
+describe("the operation routes: order, contract codes, races", () => {
+  it("answers sealed-off and sealed-scope-off on GET, signature and revoke too", async () => {
+    const off = await app({ sealed: null });
+    const f = await app({ sealed: { scopes: { acme: { tier: "standard" } }, purposes: SEALED.purposes } });
+    const routes: [string, string, unknown][] = [
+      ["GET", "/v1/sealed/operations/op-aaaaaaaaaaaa?scope=", undefined],
+      ["POST", "/v1/sealed/operations/op-aaaaaaaaaaaa/signature?scope=", { signature: "x" }],
+      ["POST", "/v1/sealed/operations/op-aaaaaaaaaaaa/revoke?scope=", { statement: "x", signature: "x" }],
+    ];
+    for (const [method, path, payload] of routes) {
+      expect(await error(await request(off, method, `${path}acme`, payload)), path).toEqual([409, "sealed-off"]);
+      expect(await error(await request(f, method, `${path}beta`, payload)), path).toEqual([409, "sealed-scope-off"]);
+    }
+  });
+
+  it("answers 409 sealed-no-sealing-head for a signature and a revoke-op in a scope without a strict sealing head", async () => {
+    const f = await app();
+    const { op, text } = await drafted(f);
+    f.stores.scopes.open("beta").prepare("INSERT INTO sealed_operation (op, statement, drafted_by, drafted_at) VALUES (?, ?, 'person:1', ?)").run(op, text, NOW.toISOString());
+    expect(await error(await request(f, "POST", `/v1/sealed/operations/${op}/signature?scope=beta`, { signature: sign(keys.online, text) }))).toEqual([409, "sealed-no-sealing-head"]);
+    expect(await error(await request(f, "POST", `/v1/sealed/operations/${op}/revoke?scope=beta`, revokeOf(keys.online, op)))).toEqual([409, "sealed-no-sealing-head"]);
+  });
+
+  it("refuses a signer pinned for scope beta on an operation of acme", async () => {
+    const f = await app();
+    const beta = await chainKeys();
+    await pinStrict(f, "beta", beta);
+    const { op, text } = await drafted(f);
+    expect(await error(await request(f, "POST", `/v1/sealed/operations/${op}/signature?scope=acme`, { signature: sign(beta.online, text) }))).toEqual([403, "sealed-operation-signer"]);
+    expect(await error(await request(f, "POST", `/v1/sealed/operations/${op}/revoke?scope=acme`, revokeOf(beta.online, op)))).toEqual([403, "sealed-operation-signer"]);
+  });
+
+  it("refuses with 409 sealed-head-moved when a strict epoch is pinned while ssh-keygen checks the signature", async () => {
+    const f = await app();
+    const { op, text } = await drafted(f);
+    const db = f.stores.scopes.open("acme");
+    const ctx = { ...CHAIN_CTX, config: SealedConfig.parse(SEALED) };
+    const pending = submitSignature({ db, ctx, op, signature: sign(keys.online, text), now: NOW });
+    // The head was read before the await; epoch 2, signed by the recovery signer, has pin evidence at once (D423).
+    const epoch2 = { ...strictSet(keys, 2, { "tax-id": "strict" }), signers: [{ key: sshKey("ed25519").publicKey, role: "online" as const }, { key: keys.recovery.publicKey, role: "recovery" as const }] };
+    db.prepare("INSERT INTO sealed_recipient_set (tier, epoch, statement, signature, signer_fingerprint, received_at) VALUES ('strict', 2, ?, ?, ?, ?)").run(canonicalJson(epoch2), signStatement(keys.recovery, "groundnote-sealed-set", epoch2).signature, sshFingerprint(keys.recovery.publicKey), NOW.toISOString());
+    expect(await pending).toEqual({ ok: false, code: "sealed-head-moved" });
+    expect(db.prepare("SELECT count(*) AS n FROM sealed_operation_signature").get()).toEqual({ n: 0 });
+  });
+
+  it("checks the right before the query, the op and a byte of the body: 403, never 400 or 413", async () => {
+    const f = await app({ rights: ["read"] });
+    const berta = { email: "berta@example.org" };
+    const large = { signature: "x".repeat(300 * 1024) };
+    expect((await request(f, "POST", "/v1/sealed/operations/not-an-op/signature", large, berta)).status).toBe(403);
+    expect((await request(f, "POST", "/v1/sealed/operations/not-an-op/revoke?scope=", { statement: "x" }, berta)).status).toBe(403);
+    const reader = await app({ rights: ["sealed-release"] });
+    expect((await request(reader, "GET", "/v1/sealed/operations/not-an-op", undefined, berta)).status).toBe(403);
   });
 });

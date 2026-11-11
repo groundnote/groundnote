@@ -13,7 +13,7 @@ import { notInFuture, operationLifetime, verifyOperation } from "./operation.js"
 import { SEALED_REF } from "./ref.js";
 import type { SealedOperation, SshFingerprint } from "./statements.js";
 import { GrantId, SealedRef, Sink } from "./statements.js";
-import { agentNamed, currentSubject, sealedSubject, type SubjectRow } from "./subjects.js";
+import { labelNamed, currentSubject, sealedSubject, type SubjectRow } from "./subjects.js";
 
 /**
  * Operations on the host (architecture.md §16.8, §16.14 4b, D434): the only writer of `sealed_operation`,
@@ -58,6 +58,7 @@ export type SubmitCode =
   | "sealed-operation-revoke-target"
   | "sealed-no-sealing-head"
   | "sealed-statement-future"
+  | "sealed-head-moved"
   | "sealed-operation-lifetime";
 
 const OP_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -115,7 +116,7 @@ function refEntry(db: Db, scope: string, ref: string): { ok: true; entry: RefEnt
   // A merge archives the given-up entity (16.4), so one status check refuses both (P12).
   const status = db.prepare("SELECT status FROM entity_current WHERE id = ?").get(entityId) as { status: string } | undefined;
   if (status === undefined || status.status === "archived") return failure("sealed-subject-archived");
-  const named = agentNamed(db, entityId);
+  const named = labelNamed(db, entityId, current.label);
   return {
     ok: true,
     entry: {
@@ -177,9 +178,24 @@ function strictHead(db: Db): ReturnType<typeof sealingHead>["strict"] {
 }
 
 /**
+ * Inserts once in one write transaction, after the `ssh-keygen` check that ran outside it: refused when a row was stored
+ * meanwhile, or when the strict sealing head is no longer the epoch the signature was checked against (`sealed-head-moved`),
+ * so a signer that an epoch pinned meanwhile removed never lands (review R4 of 4b).
+ */
+function storeOnce(db: Db, checkedSha256: string, exists: () => boolean, existsCode: SubmitCode, insert: () => void): SubmitCode | null {
+  return db
+    .transaction((): SubmitCode | null => {
+      if (exists()) return existsCode;
+      if (strictHead(db)?.sha256 !== checkedSha256) return "sealed-head-moved";
+      insert();
+      return null;
+    })
+    .immediate();
+}
+
+/**
  * Stores a signer's signature over the stored bytes (16.10: the signed statement alone decides): checked with
- * `verifyOperation` against the sealing head of the strict chain and with the lifetime under `operation_max_days`. The
- * signature check awaits `ssh-keygen`, so the insert checks again for a signature stored meanwhile.
+ * `verifyOperation` against the sealing head of the strict chain and with the lifetime under `operation_max_days`.
  */
 export async function submitSignature(input: { db: Db; ctx: OperationsContext; op: string; signature: string; now: Date }): Promise<{ ok: true; fingerprint: SshFingerprint } | Failure<SubmitCode>> {
   const { db, ctx, op, now } = input;
@@ -192,14 +208,10 @@ export async function submitSignature(input: { db: Db; ctx: OperationsContext; o
   const verified = await verifyOperation(ctx, strict.set, { bytes: Buffer.from(row.statement, "utf8"), signature: input.signature });
   if (!verified.ok) return verified;
   if (!operationLifetime(verified.statement, now, ctx.config.release.operation_max_days).ok) return failure("sealed-operation-lifetime");
-  const stored = db
-    .transaction((): boolean => {
-      if (signed()) return false;
-      db.prepare("INSERT INTO sealed_operation_signature (op, signature, signer_fingerprint, signed_at) VALUES (?, ?, ?, ?)").run(op, input.signature, verified.signer.fingerprint, now.toISOString());
-      return true;
-    })
-    .immediate();
-  return stored ? { ok: true, fingerprint: verified.signer.fingerprint } : failure("sealed-operation-signed");
+  const refused = storeOnce(db, strict.sha256, signed, "sealed-operation-signed", () => {
+    db.prepare("INSERT INTO sealed_operation_signature (op, signature, signer_fingerprint, signed_at) VALUES (?, ?, ?, ?)").run(op, input.signature, verified.signer.fingerprint, now.toISOString());
+  });
+  return refused === null ? { ok: true, fingerprint: verified.signer.fingerprint } : failure(refused);
 }
 
 /**
@@ -219,12 +231,8 @@ export async function submitRevoke(input: { db: Db; ctx: OperationsContext; op: 
   const future = notInFuture(verified.statement.at, now);
   if (!future.ok) return future;
   const text = Buffer.from(signed.bytes).toString("utf8");
-  const stored = db
-    .transaction((): boolean => {
-      if (revoked()) return false;
-      db.prepare("INSERT INTO sealed_operation_revoke (op, statement, signature, signer_fingerprint, received_at) VALUES (?, ?, ?, ?, ?)").run(op, text, signed.signature, verified.signer.fingerprint, now.toISOString());
-      return true;
-    })
-    .immediate();
-  return stored ? { ok: true, fingerprint: verified.signer.fingerprint } : failure("sealed-operation-revoke-exists");
+  const refused = storeOnce(db, strict.sha256, revoked, "sealed-operation-revoke-exists", () => {
+    db.prepare("INSERT INTO sealed_operation_revoke (op, statement, signature, signer_fingerprint, received_at) VALUES (?, ?, ?, ?, ?)").run(op, text, signed.signature, verified.signer.fingerprint, now.toISOString());
+  });
+  return refused === null ? { ok: true, fingerprint: verified.signer.fingerprint } : failure(refused);
 }
