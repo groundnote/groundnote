@@ -1,4 +1,5 @@
 import { isAbsolute, join } from "node:path";
+import { hasBearerFormat } from "../auth/service-bearer.js";
 import { StartupError } from "./errors.js";
 
 export type AuthMode = "cloudflare-access" | "dev-token";
@@ -200,6 +201,10 @@ export function parseEnv(raw: RawEnv): Env {
   };
   if (!EMAIL.test(dev.identity)) {
     throw new StartupError("invalid-env", "GROUNDNOTE_DEV_IDENTITY must be an email address");
+  }
+  // The MCP reader takes a bearer in either format for a grant (§5.1, D433), so the dev token must have neither.
+  if (hasBearerFormat(dev.mcpToken)) {
+    throw new StartupError("dev-token-format", "GROUNDNOTE_DEV_MCP_TOKEN must not have the format of a gn_ or gna_ bearer");
   }
   assertDistinct([
     ["GROUNDNOTE_OPS_TOKEN", common.opsToken],

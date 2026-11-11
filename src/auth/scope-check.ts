@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "../db/connection.js";
-import type { Grant, OpsStore, Right } from "../db/ops-store.js";
+import type { Grant, GrantKind, OpsStore, Right } from "../db/ops-store.js";
 import type { ScopeStore } from "../db/scope-store.js";
 import type { Logger } from "../log.js";
 import { credentialKind, type Channel, type Credential } from "./identity.js";
@@ -91,7 +91,32 @@ export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {
   api: ["read", "propose", "extract", "handoff", "sealed-write"],
 };
 
-const PERSON_ONLY: ReadonlySet<Channel> = new Set(["mcp", "approval"]);
+/**
+ * The grant kinds each channel admits (§5.1). The readers already keep a service off `mcp` and an agent off `approval`
+ * and `api`; this is the guard behind them.
+ */
+const CHANNEL_KINDS: Readonly<Record<Channel, readonly GrantKind[]>> = {
+  mcp: ["person", "agent"],
+  approval: ["person"],
+  api: ["person", "service"],
+};
+
+/**
+ * The operations an agent grant may run (§5.4), an allow-list rather than a rule over the right, so a read operation
+ * added later stays closed to agents until it is listed. `read_knowledge` joins with the read-only page (slice G4).
+ */
+export const AGENT_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
+  "list_scopes",
+  "search",
+  "read_rule",
+  "provenance",
+  "list_proposals",
+  "resolve_entity",
+  "read_entity",
+  "list_links",
+  "read_timeline",
+  "read_open",
+]);
 
 export type AccessErrorCode =
   | "unauthorized"
@@ -117,35 +142,46 @@ export interface Caller {
   credential: Credential;
 }
 
-function deny(log: Logger, channel: Channel, grant: Grant | undefined, error: AccessError): never {
-  log.warn("access-denied", { grant: grant?.id ?? null, channel, code: error.code });
+function deny(log: Logger, channel: Channel, grant: Grant | undefined, error: AccessError, reason?: string): never {
+  log.warn("access-denied", { grant: grant?.id ?? null, channel, code: error.code, ...(reason === undefined ? {} : { reason }) });
   throw error;
 }
 
 function findGrant(ops: OpsStore, credential: Credential): Grant | undefined {
   const grant = ops.findActiveGrant(credential.auth, credential.identity);
   if (grant === undefined) return undefined;
-  if (credential.auth === "bearer" && !hashesEqual(grant.identity, credential.identity)) return undefined;
+  const hashed = credential.auth === "bearer" || credential.auth === "agent-bearer";
+  if (hashed && !hashesEqual(grant.identity, credential.identity)) return undefined;
   return grant;
 }
 
+/** An agent grant whose `expires_at` is not after now, or cannot be read as an instant, has expired (§5.2 step 1). */
+export function grantExpired(grant: Grant, now: Date): boolean {
+  if (grant.kind !== "agent" && grant.expiresAt === null) return false;
+  const expiresAt = Date.parse(grant.expiresAt ?? "");
+  return !(expiresAt > now.getTime());
+}
+
 /**
- * Step 1: a verified credential (or none) → the caller with its active grant. `agents` are the e-mails of
- * `access.agent_emails` (D431): an agent proposes on `mcp` but never decides on `approval`.
+ * Step 1: a verified credential (or none) → the caller with its active grant. `agentApplicationEmails` are the
+ * e-mails of `access.agent_emails` (D431): such a person proposes on `mcp` but never decides on `approval`.
  */
 export function identifyCaller(
   credential: Credential | undefined,
   channel: Channel,
-  deps: { ops: OpsStore; log: Logger; agents: ReadonlySet<string> },
+  deps: { ops: OpsStore; log: Logger; agentApplicationEmails: ReadonlySet<string>; now: () => Date },
 ): Caller {
   const grant = credential === undefined ? undefined : findGrant(deps.ops, credential);
   if (credential === undefined || grant === undefined) {
     return deny(deps.log, channel, undefined, new AccessError(401, "unauthorized"));
   }
-  if (PERSON_ONLY.has(channel) && credentialKind(credential) !== "person") {
+  if (grantExpired(grant, deps.now())) {
+    return deny(deps.log, channel, grant, new AccessError(401, "unauthorized"), "grant-expired");
+  }
+  if (!CHANNEL_KINDS[channel].includes(credentialKind(credential))) {
     return deny(deps.log, channel, grant, new AccessError(403, "channel-not-allowed"));
   }
-  if (channel === "approval" && credential.auth === "email" && deps.agents.has(credential.identity)) {
+  if (channel === "approval" && credential.auth === "email" && deps.agentApplicationEmails.has(credential.identity)) {
     return deny(deps.log, channel, grant, new AccessError(403, "channel-not-allowed"));
   }
   return { channel, grant, credential };
@@ -166,7 +202,7 @@ export interface Access {
   dbs: Map<string, Db>;
 }
 
-/** Steps 2–4: scopes in the grant, one scope unless `cross_scope`, right fits channel and grant. */
+/** Steps 2–4: scopes in the grant, one scope unless `cross_scope`, right fits channel and grant, an agent's operation listed. */
 export function authorizeScopes(caller: Caller, request: ScopedRequest, log: Logger): string[] {
   const fail = (status: 400 | 403, code: AccessErrorCode): never =>
     deny(log, caller.channel, caller.grant, new AccessError(status, code));
@@ -180,6 +216,7 @@ export function authorizeScopes(caller: Caller, request: ScopedRequest, log: Log
   if (!CHANNEL_MAX_RIGHTS[caller.channel].includes(right) || !caller.grant.rights.includes(right)) {
     fail(403, "channel-not-allowed");
   }
+  if (caller.grant.kind === "agent" && !AGENT_OPERATIONS.has(request.operation)) fail(403, "channel-not-allowed");
   return scopes;
 }
 
