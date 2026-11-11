@@ -104,6 +104,9 @@ export const GrantOut = z.object({
   active: z.boolean(),
   created_at: Instant,
   disabled_at: Instant.nullable(),
+  /** Set for an agent grant only (§5.4); `expired` is `expires_at ≤ now` of the ops listener. */
+  expires_at: Instant.nullable(),
+  expired: z.boolean(),
 });
 export type GrantOut = z.infer<typeof GrantOut>;
 

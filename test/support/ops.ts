@@ -37,6 +37,8 @@ export interface OpsFixtureOptions {
   feeders?: FeederOps;
   memory?: MemoryOps;
   sealed?: SealedOps | null;
+  /** Defaults to `dev-token`. */
+  authMode?: OpsDeps["authMode"];
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -63,6 +65,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
   const base = { dataDir: stores.dataDir, zone: "Europe/Berlin", backup, scopes: stores.scopes, ops: stores.ops, runner, now, lexical: DEFAULT_OPTIONS, keyDir };
   const app = createOpsApp({
     token,
+    authMode: options.authMode ?? "dev-token",
     lock: new BackupLock(),
     ops: stores.ops,
     scopes: stores.scopes,

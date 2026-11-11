@@ -7,7 +7,7 @@ import { grantOut, startOpsListener, type OpsListener } from "../../src/ops/app.
 import { BackupRefused } from "../../src/backup/directory.js";
 import { RestoreRefused } from "../../src/backup/restore.js";
 import { ProbeAnswer, RunAnswer } from "../../src/backup/schemas.js";
-import { GrantList, OpsStatus } from "../../src/ops/schemas.js";
+import { GrantList, OpsStatus, type GrantOut } from "../../src/ops/schemas.js";
 import { MAX_ISSUES } from "../../src/domain/schemas.js";
 import { failure } from "../../src/ops/cli-http.js";
 import { keyedDirectory } from "../support/keys.js";
@@ -252,6 +252,103 @@ describe("POST /ops/grants", () => {
   });
 });
 
+describe("POST /ops/grants for agents (architecture.md §5.4, slice G2)", () => {
+  async function withScopes(options: OpsFixtureOptions = {}): Promise<OpsFixture> {
+    const f = fixture(options);
+    await f.post("/ops/scopes", { name: "acme" });
+    await f.post("/ops/scopes", { name: "beta" });
+    return f;
+  }
+  const bearerBody = { kind: "agent", auth: "agent-bearer", scopes: ["acme"], expires_in_days: 7 };
+  const accessBody = { kind: "agent", auth: "access-agent", common_name: "runner.access", scopes: ["acme", "beta"], expires_in_days: 90, label: "nightly agent" };
+
+  it("returns a gna_ bearer once with expires_at, stores only its SHA-256 and never logs it", async () => {
+    const f = await withScopes();
+    const response = await f.post("/ops/grants", bearerBody);
+    expect(response.status).toBe(201);
+    const body = await json(response);
+    expect(Object.keys(body).sort()).toEqual(["expires_at", "id", "token"]);
+    expect(body).toMatchObject({ id: "agent:1", expires_at: "2026-11-12T12:00:00.000Z" });
+    const token = body.token;
+    if (typeof token !== "string") throw new Error("token missing");
+    expect(token).toMatch(/^gna_[A-Za-z0-9_-]{43}$/);
+
+    const hash = createHash("sha256").update(token).digest("hex");
+    expect(f.stores.ops.getGrant("agent:1")).toMatchObject({
+      kind: "agent", auth: "agent-bearer", identity: hash, rights: ["read"], createdAt: "2026-11-05T12:00:00.000Z", expiresAt: "2026-11-12T12:00:00.000Z",
+    });
+    const dump = JSON.stringify(f.stores.ops.db.prepare("SELECT * FROM grant").all());
+    expect(dump).not.toContain(token);
+    expect(dump).not.toContain(token.slice(4));
+    expect(f.logs.join("")).toContain("grant-created");
+    expect(f.logs.join("")).not.toContain(token);
+    expect(f.logs.join("")).not.toContain(hash);
+
+    const listing = await (await f.get("/ops/grants")).text();
+    expect(listing).not.toContain(token);
+    expect(listing).not.toContain(hash);
+    const second = await json(await f.post("/ops/grants", bearerBody));
+    expect(second).toMatchObject({ id: "agent:2" });
+    expect(second.token).not.toBe(token);
+  });
+
+  it("creates an access-agent grant without a token; it may share its common name with a service grant", async () => {
+    const f = await withScopes();
+    const service = await f.post("/ops/grants", { kind: "service", auth: "access-service", common_name: "runner.access", scopes: ["acme"], rights: ["propose"] });
+    expect(service.status).toBe(201);
+    const response = await f.post("/ops/grants", accessBody);
+    expect(response.status).toBe(201);
+    expect(await json(response)).toEqual({ id: "agent:2", expires_at: "2027-02-03T12:00:00.000Z" });
+    expect(f.stores.ops.getGrant("agent:2")).toMatchObject({ auth: "access-agent", identity: "runner.access", rights: ["read"], scopes: ["acme", "beta"], label: "nightly agent" });
+  });
+
+  it.each([
+    ["expires_in_days 0", { ...bearerBody, expires_in_days: 0 }],
+    ["expires_in_days 91", { ...bearerBody, expires_in_days: 91 }],
+    ["expires_in_days 1.5", { ...bearerBody, expires_in_days: 1.5 }],
+    ["expires_in_days as a string", { ...bearerBody, expires_in_days: "7" }],
+    ["no expires_in_days", { kind: "agent", auth: "agent-bearer", scopes: ["acme"] }],
+    ["rights", { ...bearerBody, rights: ["read"] }],
+    ["rights on access-agent", { ...accessBody, rights: ["read"] }],
+    ["an unknown key", { ...bearerBody, identity: "x" }],
+    ["no auth", { kind: "agent", scopes: ["acme"], expires_in_days: 7 }],
+    ["access-agent without common_name", { kind: "agent", auth: "access-agent", scopes: ["acme"], expires_in_days: 7 }],
+    ["agent with a service auth", { kind: "agent", auth: "bearer", scopes: ["acme"], expires_in_days: 7 }],
+  ])("answers 400 validation-failed for %s and stores nothing", async (_name, body) => {
+    const f = await withScopes();
+    const response = await f.post("/ops/grants", body);
+    expect(response.status).toBe(400);
+    expect((await json(response)).error).toBe("validation-failed");
+    expect(f.stores.ops.listGrants({ all: true })).toEqual([]);
+  });
+
+  it("answers 409 grant-exists for a second active agent grant of one common name, until the first is disabled", async () => {
+    const f = await withScopes();
+    expect((await f.post("/ops/grants", accessBody)).status).toBe(201);
+    const again = await f.post("/ops/grants", { ...accessBody, expires_in_days: 1 });
+    expect(again.status).toBe(409);
+    expect(await json(again)).toEqual({ error: "grant-exists" });
+    expect((await f.post("/ops/grants/agent:1/disable")).status).toBe(200);
+    expect(await json(await f.post("/ops/grants", accessBody))).toMatchObject({ id: "agent:2" });
+  });
+
+  it("refuses agent-bearer in cloudflare-access mode with 400 agent-bearer-needs-dev-token; access-agent still works", async () => {
+    const f = await withScopes({ authMode: "cloudflare-access" });
+    const response = await f.post("/ops/grants", bearerBody);
+    expect(response.status).toBe(400);
+    expect(await json(response)).toEqual({ error: "agent-bearer-needs-dev-token" });
+    expect(f.stores.ops.listGrants({ all: true })).toEqual([]);
+    expect((await f.post("/ops/grants", accessBody)).status).toBe(201);
+  });
+
+  it("answers scope-unknown for an agent on a scope without a file", async () => {
+    const f = await withScopes();
+    const response = await f.post("/ops/grants", { ...bearerBody, scopes: ["gamma"] });
+    expect(response.status).toBe(400);
+    expect(await json(response)).toEqual({ error: "scope-unknown" });
+  });
+});
+
 describe("POST /ops/grants/:id/disable", () => {
   it("disables for good", async () => {
     const f = fixture();
@@ -482,6 +579,7 @@ describe("GET /ops/grants", () => {
       {
         id: "service:2", kind: "service", auth: "bearer", identity: null, fingerprint: `sha256:${hash.slice(0, 12)}`,
         scopes: ["acme", "beta"], rights: ["read"], label: "feeder", active: true, created_at: "2026-11-05T12:00:00.000Z", disabled_at: null,
+        expires_at: null, expired: false,
       },
       expect.objectContaining({ id: "service:3", auth: "access-service", identity: "cn.example", fingerprint: null }),
     ]);
@@ -492,7 +590,7 @@ describe("GET /ops/grants", () => {
     const out = grantOut({
       id: "agent:4", kind: "agent", auth: "agent-bearer", identity: hash, scopes: ["acme"], rights: ["read"], label: null,
       active: true, createdAt: "2026-11-05T12:00:00.000Z", disabledAt: null, expiresAt: "2026-11-06T12:00:00.000Z",
-    });
+    }, FIXTURE_NOW);
     expect(GrantList.parse({ grants: [out] }).grants[0]).toMatchObject({ kind: "agent", auth: "agent-bearer", identity: null, fingerprint: `sha256:${hash.slice(0, 12)}` });
     expect(JSON.stringify(out)).not.toContain(hash);
   });
@@ -501,8 +599,29 @@ describe("GET /ops/grants", () => {
     const out = grantOut({
       id: "agent:5", kind: "agent", auth: "access-agent", identity: "runner.example", scopes: ["acme"], rights: ["read"], label: null,
       active: true, createdAt: "2026-11-05T12:00:00.000Z", disabledAt: null, expiresAt: "2026-11-06T12:00:00.000Z",
-    });
+    }, FIXTURE_NOW);
     expect(GrantList.parse({ grants: [out] }).grants[0]).toMatchObject({ kind: "agent", auth: "access-agent", identity: "runner.example", fingerprint: null });
+  });
+
+  it("lists an agent grant with expires_at and marks it expired from that instant on, by the clock of the ops listener", async () => {
+    let now = FIXTURE_NOW;
+    const f = fixture({ now: () => now });
+    await f.post("/ops/scopes", { name: "acme" });
+    const created = await json(await f.post("/ops/grants", { kind: "agent", auth: "agent-bearer", scopes: ["acme"], expires_in_days: 1 }));
+    const token = String(created.token);
+    const hash = createHash("sha256").update(token).digest("hex");
+    const listed = async (): Promise<{ text: string; grant: GrantOut | undefined }> => {
+      const text = await (await f.get("/ops/grants")).text();
+      return { text, grant: GrantList.parse(JSON.parse(text)).grants[0] };
+    };
+    const before = await listed();
+    expect(before.grant).toMatchObject({ id: "agent:1", auth: "agent-bearer", identity: null, fingerprint: `sha256:${hash.slice(0, 12)}`, expires_at: "2026-11-06T12:00:00.000Z", expired: false });
+    expect(before.text).not.toContain(token);
+    expect(before.text).not.toContain(hash);
+    now = new Date("2026-11-06T11:59:59.999Z");
+    expect((await listed()).grant?.expired).toBe(false);
+    now = new Date("2026-11-06T12:00:00.000Z");
+    expect((await listed()).grant).toMatchObject({ active: true, expired: true });
   });
 
   it("includes disabled grants with all=true and filters by scope", async () => {
