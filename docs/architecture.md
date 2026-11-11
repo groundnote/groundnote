@@ -1830,11 +1830,13 @@ version (highest version number) that a `review` `confirm` with `via = 'single'`
 version's: an older confirmed name never counts again (a person who confirms A, then B, then A again
 has confirmed the third version; the first one's review, its aliases included, never counts again). Who
 confirmed and when are that review's
-`decided_by` and `decided_at`. A version the policy adopted (`structure_adoption`), a pending version, a
-`revert` version and an `archive` version are never a confirmation; an `entity_update` is effective at once
-and adopted in modes A and B (graph.md §4, structure-adoption.md §2), so the current name proves nothing.
-A split (D301) resets it: only `single` confirmations of versions after the entity's newest revival
-(`entity_split.revived_version`) count, so a revived entity inherits no confirmed name from before the merge (16.13 3a).
+`decided_by` and `decided_at`. Adopting a version by policy (`structure_adoption`), leaving it pending, or
+writing a `revert` or an `archive` version is never a confirmation. A later `single` `confirm` of a `revert`
+version counts like any other. An `entity_update` is effective at once and adopted in modes A and B
+(graph.md §4, structure-adoption.md §2), so the current name proves nothing. A split (D301) resets it: only
+`single` confirmations from the entity's newest revival on count. That is version ≥
+`entity_split.revived_version`, the `revert` version `splitEntity` writes itself. So a revived entity inherits
+no confirmed name from before the merge, and a single confirm of the revived version gives it one (16.13 3a).
 
 - **`review.via`** (`single` · `bulk` · `move` · `copy`): a column of the graph's `review` table, added by a graph
   migration of PR 3 (not 0040) and set by the path that writes the row. `src/structure/review.ts`
@@ -1843,7 +1845,7 @@ A split (D301) resets it: only `single` confirmations of versions after the enti
   [structure-adoption.md](structure-adoption.md) §8; `/approval/auto` has no `confirm` form) writes
   `single`; `src/structure/bulk.ts` (`POST /v1/reviews/bulk`,
   structure-adoption.md §9) writes `bulk`; `src/structure/move-requests.ts` (the apply, §5) writes `move`; `src/structure/merge.ts`
-  (`copyStanding`, the link reviews a merge copies, D301) writes `copy`, which never confirms a name and stands
+  (`copyStanding`, the link reviews that a merge or a split copies through `copyLink`, D301) writes `copy`, which never confirms a name and stands
   only on a `link/…` target (fixed by the maintainers 2026-11-11, 16.13 B1).
   Rows from before PR 3 keep `via` null, which is no `single` confirmation: their path is unknown, so an
   entity confirmed only before PR 3 has no confirmed name (fail-closed) until a person confirms its current
@@ -1922,7 +1924,7 @@ version's `SealedConfirm` with the greatest `at` (16.6, 16.8). Every path that c
 | `entity_create` by an agent or a feeder (`propose`; adopted or pending, `unconfirmed`) | new entity, no confirmed name | as subject of a seal or a resolution: current name and `sealed-subject`; nothing released outside `display` until a person confirmed the name |
 | `same_as` merge (`propose`; always `review`, `duplicate`) | which entity `entity_resolve` answers for the merged name | no row follows a merge: a version keeps its subject's id and that entity's confirmed name; matching follows only a link a person confirmed; lists read through `merged_from` from PR 5, rows unchanged, nothing released through it |
 | merge (person, `/approval/identity`, D301; `mergeEntities`, `mergeBatch`) | the given-up entity is archived (`archive` version); its identifiers and open links move to the target, which gets no new version | no row follows: a version keeps its subject's id and label; an archived entity is no subject of a new seal (16.13 A6) and V excludes it; lists read through `merged_from` from PR 5, nothing released through it; a link review `copyStanding` copies never confirms a name (16.13 B1) |
-| split (person, `/approval/identity`, D301; `splitEntity`) | revives the given-up entity by a `revert` version with its state before the merge and moves back what the merge moved | the revived entity has no confirmed name: only `single` confirmations after its newest revival count (above), so a person confirms it singly again; where it is a subject it is listed under `sealed-subject`; no row follows; fail-closed (16.13 3a) |
+| split (person, `/approval/identity`, D301; `splitEntity`) | revives the given-up entity by a `revert` version with its state before the merge and moves back what the merge moved | the revived entity has no confirmed name: only `single` confirmations from its newest revival on count (version ≥ `revived_version`, above), so a person confirms it singly again; where it is a subject it is listed under `sealed-subject`; no row follows; fail-closed (16.13 3a) |
 | resolution of `unresolved` (person, approval, PR 10) | subject | the confirmed name; without one the current name and `sealed-subject` |
 | single confirmation (person, approval, `decide`; `review.ts`, `via = 'single'`) | confirmed name | the only path that appends a rename row, and only where the confirmed name differs from a current label |
 | bulk confirm, apply of a move request (person, approval, `decide`; `bulk.ts`, `move-requests.ts`, `via` `bulk` · `move`) | status, parent | never a confirmed name; `409 name-unconfirmed` only where the entity has a confirmed name its name or aliases differ from or is listed under `sealed-subject`; no row |
@@ -2741,8 +2743,9 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   `move`; `src/structure/merge.ts` `copyStanding` is a fourth writer and writes `copy`, never a confirmation
   (B1). New, read only: `src/graph/confirmed-name.ts`, `confirmedName(db, entityId)` → `{ version, name,
   aliases, decidedBy, decidedAt } | null` (16.4: the highest version number with a `single` `confirm`, never
-  `decided_at`, and only versions after the entity's newest split revival, `entity_split.revived_version`, so a
-  revived entity inherits no confirmed name, B2).
+  `decided_at`, and only versions ≥ `entity_split.revived_version` of the entity's newest split, the `revert`
+  version `splitEntity` writes itself (`merge.ts:375`, `:382`). So a revived entity inherits no confirmed name
+  and gets one from a single confirm of the revived version, B2).
 - Migration 0043: `ALTER TABLE review ADD COLUMN via TEXT CHECK (via IS NULL OR via IN ('single','bulk','move','copy'))`,
   `review_once` rebuilt unique on (`target`, `via`), triggers `review_via_set` and `review_via_admit` as 16.4
   states them; `review_via_admit` also refuses `copy` on a target other than `link/…`. Existing rows keep `via` null.
@@ -2764,6 +2767,7 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - bulk and move refuse an entity whose confirmed name differs;
   - a pre-0043 scope file keeps its rows and admits one `single` confirm;
   - a split of an entity confirmed before the merge leaves `confirmedName` null;
+  - a single confirm after the split (of the revived `revert` version) gives a confirmed name;
   - a merge copy writes `copy`, never on an entity target, and never confirms;
   - a scope outside `sealed.scopes` answers review, bulk and move exactly as before PR 3 (C1);
   - contract test for `name-unconfirmed`.
@@ -2787,8 +2791,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   auth change (AGENTS.md).
 - Files:
   - `src/sealed/envelope.ts`: `SealedEnvelope` of proposal §4.5 plus a field `pad` of spaces. The envelope is
-    serialized as canonical JSON (16.5) and padded to 256 bytes for values. `parseEnvelope` is strict and
-    imports no key.
+    serialized as canonical JSON (16.5) and, for a value, padded to the next multiple of 256 bytes;
+    `size_bucket` is that padded length in bytes. `parseEnvelope` is strict and imports no key.
   - `src/sealed/chain.ts`: `encryptionRecipients(pinned: PinnedEpoch): string[]`, the recipients in set order
     (16.5, "with its first caller").
   - `src/sealed/store.ts`: the only writer of `sealed_entry`, `sealed_version`, `sealed_version_subject` and
@@ -2814,11 +2818,19 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   (PR 8) add `prepareVersion`.
 - Choice of chain: `max(scope tier, kind min_tier)`. The blob records `tier` and the epoch of that chain's
   sealing head.
-- `sealed-subject` (B5: here, not in 3c, so that 3b lands safely on its own). `src/structure/policy/classify.ts`
-  adds it to `STRUCTURE_EXCEPTIONS`, ruleset `s3`, and reads `src/sealed/subjects.ts`, whose closure holds no file
-  AT1c forbids. It is raised for an `entity_update` that renames a sealed subject, and for a `same_as` link with
-  such an end (beside `duplicate`, with `to_ref`). Such a write waits for a person and is never adopted.
-  `classes.sealed-subject` is refused with `mandatory-exception-not-configurable`. Docs: structure-adoption.md §3.
+- `sealed-subject` (B5: here, not in 3c, so that 3b lands safely on its own):
+  - `STRUCTURE_EXCEPTIONS` in `src/config/approval.ts` gains it, under ruleset `s3`.
+  - `src/structure/policy/classify.ts` raises it and reads `src/sealed/subjects.ts`, whose closure holds no file
+    AT1c forbids. It is raised for an `entity_update` that renames a sealed subject, and for a `same_as` link
+    with such an end (beside `duplicate`, with `to_ref`). Such a write waits for a person and is never adopted.
+  - `classes.sealed-subject` is refused with `mandatory-exception-not-configurable`.
+  - Only the host raises it. `REASONS` of `src/security/model-output.ts` leaves it out, as it leaves out
+    `injection` and `secret`, so a model can never claim it.
+  - Docs: structure-adoption.md §3.
+- Rename rows (R3, moved here from 3c, since `store.ts` is the only writer of `sealed_version_subject`):
+  `src/structure/review.ts` calls `store.appendConfirmedLabel(db, entityId, ctx)` in the review's transaction for
+  a `single` confirm whose confirmed name differs. It appends one row to every version whose current subject is
+  the entity and whose current label differs.
 - Subject:
   - `entity`: same scope, type in `subject_types`, not archived (`409 sealed-subject-archived`), not redacted
     (`redacted`). Label of row `seq` 1: `confirmedName()?.name`, else the current name, read in the commit
@@ -2851,6 +2863,9 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - row `seq` 1 carries the confirmed name, or the current name when the entity has none;
   - an agent's rename of a sealed subject stays pending in modes A, B and C and is never adopted;
     `classes.sealed-subject` is refused;
+  - `test/security/model-output.test.ts`: a model output that names `sealed-subject` as a reason is refused;
+  - one single confirm appends rows only where the label differs; confirming the unchanged name and a revert
+    append none;
   - AT-S1 joins the architecture tests; D422 stays green;
   - every new column is classified.
 - Proof: the test files `test/sealed/store.test.ts`, `envelope.test.ts`, `test/http/sealed-create.test.ts` and
@@ -2864,17 +2879,16 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - Head and seq are read again in the commit.
   - The kind floor holds.
   - The scope is checked before existence (5.2).
-  - A label is never caller data.
+  - A label is never caller data. It reaches a later row only through a person's single confirm, in the same
+    transaction.
+  - `sealed-subject` is raised by the host alone; no model output can name it (`model-output.ts`).
   - Neither `encrypt` nor `store.ts` comes into the closure of `src/search/**`, `src/extraction/**` or
     `src/export/**`.
   - No FTS, index or `DERIVED_PURGES` entry for a sealed table.
 
-**3c The sealing flow: listing and rename rows.** The exception itself comes with 3b (B5).
+**3c The sealing flow: listing and page.** The exception and the rename rows come with 3b (B5, R3).
 
 - Files:
-  - `src/structure/review.ts`: a `single` confirm whose confirmed name differs calls
-    `store.appendConfirmedLabel(db, entityId, ctx)` in the review's transaction. It appends one row to every
-    version whose current subject is the entity and whose current label differs.
   - `bulk.ts` and `move-requests.ts`: the second condition of `name-unconfirmed`.
   - The structure page under `src/approval/`: the listing computed on read, with label, `changed_by`,
     `changed_at`, sealed entries by kind and ref, and the forms `confirm` and `revert` on the current version.
@@ -2883,13 +2897,10 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 - No migration. Errors: `name-unconfirmed` extended; the existing review codes.
 - Tests:
   - a seal of an entity without a confirmed name is listed, and so is a revived entity after a split;
-  - one single confirm appends rows only where the label differs;
-  - confirming the unchanged name and a revert append none;
   - bulk and move refuse a listed entity;
   - the page shows no value.
 - Proof: the tests above. UI: designer acceptance against DESIGN.md before the review.
 - Security review:
-  - A label reaches a row only through a person's single confirm, in the same transaction.
   - The listing has no value and escapes all output.
   - CSRF and `decide` unchanged.
   - When the subjects read fails, the item waits (fail-closed).
@@ -2904,7 +2915,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - the parser works in memory only, never on a temp file;
   - the file name is dropped;
   - `media_type` is checked against the CHECK of 0040 (`400 sealed-media-type`);
-  - the envelope is padded to 64 KiB, with `content_b64`.
+  - the envelope, with `content_b64`, is padded to the next multiple of 64 KiB; `size_bucket` is that padded
+    length in bytes.
 - Tests: document round trip; byte test for a document; limit and limit + 1; no file in the temp directory
   during parsing.
 - Security review:
@@ -2919,8 +2931,12 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   argv. It runs on the operator's machine with an API grant that holds `sealed-write`.
 - Steps:
   1. `GET /v1/sealed/:scope/next?kind=` (api, `sealed-write`, new) → `{sid, tier, epoch, set_sha256}`.
-  2. The pinned epoch of that tier in the CLI's own pin store (16.5, D424) must equal epoch and hash; otherwise
-     exit with `sealed-pin-behind` (remedy: `sealed chain pin`) or `sealed-chain-fork`.
+  2. The pinned epoch of that tier in the CLI's own pin store (16.5, D424) must equal epoch and hash. Otherwise
+     the CLI stops with one of three codes:
+     - host ahead of the pin: `sealed-pin-behind` (remedy: `sealed chain pin`);
+     - host behind the pin, its sealing head older than the pinned epoch: the alarm `sealed-host-behind-pin`,
+       exit 3, as the alarms of D424;
+     - another hash under a pinned epoch number: `sealed-chain-fork`.
   3. The CLI builds the envelope with `envelope.ts` and encrypts with
      `encryptToRecipients(encryptionRecipients(pin))`.
   4. It sends `POST /v1/sealed` `{scope, kind, subject, sid, epoch, form, media_type?, blob, valid_until?,
@@ -2972,7 +2988,7 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 - B1: `merge.ts` `copyStanding` is the fourth writer of `review`. It writes `via = 'copy'`, which never confirms
   a name and stands only on a `link/…` target (16.4).
 - B2: the identity merge and split of D301 stand in the path table of 16.4. A split revives the given-up entity
-  without a confirmed name; `confirmedName` counts only versions after its newest revival (3a).
+  without a confirmed name; `confirmedName` counts only versions ≥ its newest `revived_version` (3a).
 - B3: no new export format number. No release has shipped one (CHANGELOG `[0.1.0] - Unreleased`, no release
   tag), so `review.via` joins the current unreleased format.
 - B4: the cut goes up after D427 (#103); rebased onto it, D428 named in the introduction of §16.
