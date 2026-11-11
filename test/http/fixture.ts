@@ -29,7 +29,7 @@ export const CHALLENGE = `Bearer resource_metadata="${PUBLIC_URL}/.well-known/oa
 type SigningKey = Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
 
 export interface SignOptions {
-  aud?: string;
+  aud?: string | string[];
   iss?: string;
   expiresInS?: number;
   notBeforeInS?: number;

@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import type { Credential } from "./identity.js";
 
 export interface AccessJwtSettings {
@@ -40,13 +40,25 @@ export async function verifyAccessJwt(
   audience: string,
   settings: AccessJwtSettings,
 ): Promise<Credential | undefined> {
+  return (await verifyAccessToken(token, [audience], settings))?.credential;
+}
+
+/**
+ * `verifyAccessJwt` for a token that may carry any of several AUDs, in one signature check; also returns
+ * the verified `aud` claim, so the caller decides by the audience the signature covers (D431).
+ */
+export async function verifyAccessToken(
+  token: string,
+  audiences: readonly string[],
+  settings: AccessJwtSettings,
+): Promise<{ credential: Credential; audiences: readonly string[] } | undefined> {
   const now = settings.now();
   let payload;
   try {
     ({ payload } = await jwtVerify(token, settings.keys, {
       algorithms: ["RS256"],
       issuer: settings.teamDomain,
-      audience,
+      audience: [...audiences],
       clockTolerance: CLOCK_TOLERANCE_S,
       requiredClaims: ["exp"],
       currentDate: now,
@@ -57,6 +69,13 @@ export async function verifyAccessJwt(
   }
   // jose checks `iat` only together with `maxTokenAge`; a token issued in the future is forged or skewed (R5).
   if (payload.iat !== undefined && payload.iat > Math.floor(now.getTime() / 1000) + CLOCK_TOLERANCE_S) return undefined;
+  const credential = credentialOf(payload);
+  if (credential === undefined) return undefined;
+  // jose has already refused a token whose `aud` names none of `audiences`.
+  return { credential, audiences: typeof payload.aud === "string" ? [payload.aud] : (payload.aud ?? []) };
+}
+
+function credentialOf(payload: JWTPayload): Credential | undefined {
   const email = payload.email;
   if (typeof email === "string" && email !== "") {
     return ASCII_EMAIL.test(email) ? { auth: "email", identity: email.toLowerCase() } : undefined;

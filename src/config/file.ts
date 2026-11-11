@@ -29,16 +29,37 @@ const HttpUrl = z.url({ protocol: /^https?$/ }).refine((url) => !url.endsWith("/
   message: "must not end with a slash",
 });
 
+/** Matched against the lowercased printable-ASCII identity of a JWT; an address that cannot match is refused. */
+const AgentEmail = z
+  .string()
+  .regex(/^[\x21-\x7e]+$/, "must be printable ASCII")
+  .regex(/^[^@]+@[^@]+$/, "must be an e-mail address")
+  .refine((email) => email === email.toLowerCase(), { message: "must be lowercase" });
+
 const Access = z
   .object({
     team_domain: HttpUrl.meta({ description: "Your Cloudflare Access team URL; its JWKS and issuer verify the `Cf-Access-Jwt-Assertion` header." }),
     aud_mcp: z.string().min(1).meta({ description: "Audience tag of the Access application in front of `/mcp`." }),
-    aud_approval: z.string().min(1).meta({ description: "Audience tag of the Access application in front of `/approval`; must differ from the other two." }),
-    aud_api: z.string().min(1).meta({ description: "Audience tag of the Access application in front of the rest of `/v1`; must differ from the other two." }),
+    aud_approval: z.string().min(1).meta({ description: "Audience tag of the Access application in front of `/approval`; must differ from every other `aud_*`." }),
+    aud_api: z.string().min(1).meta({ description: "Audience tag of the Access application in front of the rest of `/v1`; must differ from every other `aud_*`." }),
+    aud_mcp_agent: z.string().min(1).optional().meta({
+      description: "Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails`, never for anyone else's grant. Needs `agent_emails`; must differ from the other three.",
+    }),
+    agent_emails: z.array(AgentEmail).min(1).max(20).refine((emails) => new Set(emails).size === emails.length, {
+      message: "must not repeat an address",
+    }).optional().meta({
+      description: "The only e-mails a JWT with `aud_mcp_agent` may carry; lowercase. Each still needs its own person grant. Needs `aud_mcp_agent`.",
+    }),
   })
   .strict()
   .refine((a) => new Set([a.aud_mcp, a.aud_approval, a.aud_api]).size === 3, {
     message: "aud_mcp, aud_approval and aud_api must differ",
+  })
+  .refine((a) => (a.aud_mcp_agent === undefined) === (a.agent_emails === undefined), {
+    message: "aud_mcp_agent and agent_emails go together",
+  })
+  .refine((a) => a.aud_mcp_agent === undefined || ![a.aud_mcp, a.aud_approval, a.aud_api].includes(a.aud_mcp_agent), {
+    message: "aud_mcp_agent must differ from aud_mcp, aud_approval and aud_api",
   });
 
 const AbsolutePath = z.string().refine(isAbsolute, { message: "must be an absolute path" });

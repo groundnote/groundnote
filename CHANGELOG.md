@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Optional agent application on the MCP channel (architecture.md §5.1, D431): `access.aud_mcp_agent` with
+  `access.agent_emails` (both or neither). A JWT valid for that audience is accepted on `/mcp` only and only for a
+  listed e-mail, else 401, also when a person grant exists for the e-mail or the token names `aud_mcp` as well;
+  `approval` and `api` never accept it, and a listed e-mail gets `403 channel-not-allowed` on `approval` with any
+  audience. Without the two keys nothing changes.
+
 - Sealed store for values (architecture.md §16.13 3b): `POST /v1/sealed` (api, new right `sealed-write`, also in the
   maxima of `mcp` and `approval`) seals a value only to the recipients of the sealing head of its chain
   (`max(scope tier, kind min_tier)`) and answers 201 with `SealedMeta`, status `pending`. The envelope is padded to
