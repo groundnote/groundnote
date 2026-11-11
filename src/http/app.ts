@@ -95,6 +95,13 @@ export interface RouteDeps extends AppDeps {
 
 export const BODY_LIMIT = 256 * 1024;
 export const SOURCES_BODY_LIMIT = 10 * 1024 * 1024;
+/** What a multipart document may add to `max_document_bytes`: boundaries, part headers and the other fields (16.13 3d). */
+export const MULTIPART_OVERHEAD = 16 * 1024;
+
+/** The body is `multipart/form-data`, by the media type of its `content-type` alone. */
+export function isMultipart(contentType: string | undefined): boolean {
+  return contentType?.split(";")[0]?.trim().toLowerCase() === "multipart/form-data";
+}
 
 const DECISION_PATH = /^\/v1\/rules\/[^/]+\/decision$/;
 /** The export is the whole scope incl. rejected rules: approval channel, persons with `decide` (D71). */
@@ -178,13 +185,16 @@ function limitBodies(config: Config): MiddlewareHandler<AppEnv> {
     throw new ApiError(413, "payload-too-large");
   };
   const sources = bodyLimit({ maxSize: SOURCES_BODY_LIMIT, onError: tooLarge });
-  // Without the `sealed` block the route answers `409 sealed-off` before it reads a body (16.13 3d).
-  const sealed = bodyLimit({ maxSize: config.sealed?.max_document_bytes ?? BODY_LIMIT, onError: tooLarge });
   const other = bodyLimit({ maxSize: BODY_LIMIT, onError: tooLarge });
+  // Only a multipart document gets the document limit; without the `sealed` block the route answers `409 sealed-off`
+  // before it reads a body, so the small limit stays (16.13 3d).
+  const sealedMax = config.sealed === undefined ? BODY_LIMIT : config.sealed.max_document_bytes + MULTIPART_OVERHEAD;
+  const document = bodyLimit({ maxSize: sealedMax, onError: tooLarge });
   return (c, next) => {
     // The event routes read their own limit, after the checks that come first (docs/feeders.md §8.1, §8.2).
     if (EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path)) return next();
-    if (c.req.path === "/v1/sealed") return sealed(c, next);
+    // The content type picks the limit before a byte is read: JSON, another type or none keeps the small one.
+    if (c.req.path === "/v1/sealed" && isMultipart(c.req.header("content-type"))) return document(c, next);
     return c.req.path === "/v1/sources" ? sources(c, next) : other(c, next);
   };
 }

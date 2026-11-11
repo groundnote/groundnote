@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { vacuumInto } from "../../src/backup/snapshot.js";
 import { SealedConfig } from "../../src/config/sealed.js";
 import { buildExport } from "../../src/export/export.js";
+import { BODY_LIMIT, MULTIPART_OVERHEAD } from "../../src/http/app.js";
 import { decryptBuffer, encryptToRecipients } from "../../src/keys/age.js";
 import { parseEnvelope } from "../../src/sealed/envelope.js";
 import { seedEntity } from "../graph/support.js";
@@ -19,7 +20,9 @@ const ANNA = "anna@example.org";
 const BOUNDARY = "erfundene-grenze-3d";
 const FILE_NAME = "ausweis-erfunden-0815.pdf";
 const MARKER = "ERFUNDENES-DOKUMENT-0815";
-const LIMIT = 128 * 1024;
+/** Above the 256 KiB of a JSON body, so a test tells the two limits apart. */
+const LIMIT = 512 * 1024;
+const MULTIPART = `multipart/form-data; boundary=${BOUNDARY}`;
 const SEALED = {
   scopes: { acme: { tier: "standard" } },
   kinds: { "id-card-scan": { form: "document", min_tier: "strict" }, "tax-id": { form: "value", min_tier: "strict" } },
@@ -93,11 +96,12 @@ function streamOf(bytes: Buffer, endless = false): { stream: ReadableStream<Uint
   return { stream, pulled: () => offset };
 }
 
-async function send(f: Fixture, payload: Buffer | ReadableStream<Uint8Array>, headers: Record<string, string> = {}): Promise<Response> {
+/** `contentType` null sends none. */
+async function send(f: Fixture, payload: Buffer | ReadableStream<Uint8Array>, headers: Record<string, string> = {}, contentType: string | null = MULTIPART): Promise<Response> {
   const jwt = await f.sign({ email: ANNA }, { aud: AUD.api });
   const init: RequestInit = {
     method: "POST",
-    headers: { "cf-access-jwt-assertion": jwt, "content-type": `multipart/form-data; boundary=${BOUNDARY}`, ...headers },
+    headers: { "cf-access-jwt-assertion": jwt, ...(contentType === null ? {} : { "content-type": contentType }), ...headers },
     body: payload,
     duplex: "half",
   };
@@ -176,22 +180,48 @@ describe("POST /v1/sealed with a document", () => {
     for (const file of exported.files) expect(holdsDocument(Buffer.from(file.content), document), file.name).toBe(false);
   });
 
-  it("takes a body of exactly max_document_bytes and refuses one byte more with 413, counted while it streams", async () => {
+  it("takes a document of exactly max_document_bytes and refuses one byte more with 413; the body is counted while it streams", async () => {
     const f = await app();
-    const empty = multipart(fields(f, Buffer.alloc(0))).length;
-    const atLimit = multipart(fields(f, documentOf(LIMIT - empty)));
-    const overLimit = multipart(fields(f, documentOf(LIMIT - empty + 1)));
-    expect([atLimit.length, overLimit.length]).toEqual([LIMIT, LIMIT + 1]);
+    const atLimit = multipart(fields(f, documentOf(LIMIT)));
+    expect(atLimit.length).toBeGreaterThan(LIMIT);
+    expect(atLimit.length).toBeLessThanOrEqual(LIMIT + MULTIPART_OVERHEAD);
     expect((await send(f, streamOf(atLimit).stream)).status).toBe(201);
-    const over = await send(f, streamOf(overLimit).stream);
+    const over = await send(f, streamOf(multipart(fields(f, documentOf(LIMIT + 1)))).stream);
     expect(over.status).toBe(413);
     expect(await body(over)).toMatchObject({ error: "payload-too-large" });
-    expect((await send(f, overLimit, { "content-length": String(LIMIT + 1) })).status).toBe(413);
+    const bodyOver = multipart(fields(f, documentOf(LIMIT + MULTIPART_OVERHEAD)));
+    expect((await send(f, streamOf(bodyOver).stream)).status).toBe(413);
+    expect((await send(f, bodyOver, { "content-length": String(bodyOver.length) })).status).toBe(413);
     // A body without end: only a count while it streams can stop it, a parser would wait for its last byte.
     const endless = streamOf(Buffer.alloc(0), true);
     expect((await send(f, endless.stream)).status).toBe(413);
-    expect(endless.pulled()).toBeLessThanOrEqual(LIMIT + 2 * 16 * 1024);
+    expect(endless.pulled()).toBeLessThanOrEqual(LIMIT + MULTIPART_OVERHEAD + 2 * 16 * 1024);
     expect(f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_entry").get()).toEqual({ n: 1 });
+  });
+
+  it("keeps 256 KiB for a JSON value, another content type and none, before it reads, with a document limit set", async () => {
+    const f = await app();
+    expect(LIMIT).toBeGreaterThan(BODY_LIMIT);
+    const json = (size: number): Buffer => {
+      const request = { scope: "acme", kind: "tax-id", subject: { type: "entity", ref: `entity/${f.entity}` }, value: "" };
+      const bare = Buffer.byteLength(JSON.stringify(request));
+      return Buffer.from(JSON.stringify({ ...request, value: "x".repeat(size - bare) }));
+    };
+    const [atLimit, overLimit] = [json(BODY_LIMIT), json(BODY_LIMIT + 1)];
+    expect([atLimit.length, overLimit.length]).toEqual([BODY_LIMIT, BODY_LIMIT + 1]);
+    // At the limit the body reaches the route, whose schema refuses a value that long.
+    const reached = await send(f, streamOf(atLimit).stream, {}, "application/json");
+    expect(reached.status).toBe(400);
+    expect(await body(reached)).toMatchObject({ error: "validation-failed" });
+    for (const type of ["application/json", "text/plain", null]) {
+      const response = await send(f, streamOf(overLimit).stream, {}, type);
+      expect(response.status, String(type)).toBe(413);
+      expect(await body(response)).toMatchObject({ error: "payload-too-large" });
+    }
+    expect((await send(f, overLimit, { "content-length": String(BODY_LIMIT + 1) }, "application/json")).status).toBe(413);
+    const endless = streamOf(Buffer.alloc(0), true);
+    expect((await send(f, endless.stream, {}, "application/json")).status).toBe(413);
+    expect(endless.pulled()).toBeLessThanOrEqual(BODY_LIMIT + 2 * 16 * 1024);
   });
 
   it("writes no file into the temp directory while it reads, parses and seals the document", async () => {

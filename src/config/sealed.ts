@@ -54,7 +54,9 @@ export const SealedConfig = z
       .min(1)
       .max(MAX_DOCUMENT_BYTES)
       .default(MAX_DOCUMENT_BYTES)
-      .meta({ description: "Body limit in bytes of `POST /v1/sealed`, the multipart of a document included; 20 MiB unless set, never more." }),
+      .meta({
+        description: "Largest document in bytes on `POST /v1/sealed`; its multipart body may be 16 KiB larger, a JSON value keeps 256 KiB. 20 MiB unless set, never more.",
+      }),
   })
   .strict();
 export type SealedConfig = z.infer<typeof SealedConfig>;

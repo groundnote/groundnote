@@ -464,4 +464,4 @@ keys you choose (a scope name, a status name).
 | `sealed.kinds.<key>.min_tier` | string | no |  | `"strict"` | `strict` keeps the kind off the standard chain in every scope; drafts of the strict chain carry it as `kind_floors`. |
 | `sealed.kinds.<key>.valid_until` | boolean | no |  |  | `true` lets an entry of the kind carry a `valid_until` day, such as the expiry of an ID card. |
 | `sealed.subject_types` | array of string | no | `"person"`, `"organisation"` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | Entity types a sealed entry may name as its subject; `person` and `organisation` unless set. |
-| `sealed.max_document_bytes` | integer | no | `20971520` | 1 to 20971520 | Body limit in bytes of `POST /v1/sealed`, the multipart of a document included; 20 MiB unless set, never more. |
+| `sealed.max_document_bytes` | integer | no | `20971520` | 1 to 20971520 | Largest document in bytes on `POST /v1/sealed`; its multipart body may be 16 KiB larger, a JSON value keeps 256 KiB. 20 MiB unless set, never more. |
