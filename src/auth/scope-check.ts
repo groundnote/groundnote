@@ -129,17 +129,23 @@ function findGrant(ops: OpsStore, credential: Credential): Grant | undefined {
   return grant;
 }
 
-/** Step 1: a verified credential (or none) → the caller with its active grant. */
+/**
+ * Step 1: a verified credential (or none) → the caller with its active grant. `agents` are the e-mails of
+ * `access.agent_emails` (D431): an agent proposes on `mcp` but never decides on `approval`.
+ */
 export function identifyCaller(
   credential: Credential | undefined,
   channel: Channel,
-  deps: { ops: OpsStore; log: Logger },
+  deps: { ops: OpsStore; log: Logger; agents?: ReadonlySet<string> },
 ): Caller {
   const grant = credential === undefined ? undefined : findGrant(deps.ops, credential);
   if (credential === undefined || grant === undefined) {
     return deny(deps.log, channel, undefined, new AccessError(401, "unauthorized"));
   }
   if (PERSON_ONLY.has(channel) && credentialKind(credential) !== "person") {
+    return deny(deps.log, channel, grant, new AccessError(403, "channel-not-allowed"));
+  }
+  if (channel === "approval" && credential.auth === "email" && deps.agents?.has(credential.identity) === true) {
     return deny(deps.log, channel, grant, new AccessError(403, "channel-not-allowed"));
   }
   return { channel, grant, credential };

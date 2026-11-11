@@ -99,11 +99,50 @@ describe("agent audience on the MCP channel", () => {
     await expectUnauthorized(await get(f, "/mcp", await f.sign({ email: "bob@example.org" }, { aud: AUD.mcp })));
   });
 
+  it("accepts a token with both MCP audiences for a listed agent only", async () => {
+    const f = await app();
+    fullPerson(f);
+    f.person(AGENT);
+    await expectMcpReached(await get(f, "/mcp", await f.sign({ email: AGENT }, { aud: [AUD.mcp, AGENT_AUD] })));
+    await expectUnauthorized(await get(f, "/mcp", await f.sign({ email: PERSON }, { aud: [AGENT_AUD, AUD.mcp] })));
+  });
+
+  it.each([
+    ["a non-ASCII e-mail", { email: "agënt@example.org" }],
+    ["neither email nor common_name", { sub: "x" }],
+  ])("answers 401 for the agent AUD with %s", async (_label, claims) => {
+    const f = await app();
+    f.person(AGENT);
+    f.person("agënt@example.org");
+    await expectUnauthorized(await get(f, "/mcp", await f.sign(claims, { aud: AGENT_AUD })));
+    await expectUnauthorized(await get(f, "/mcp", await f.sign(claims, { aud: [AUD.mcp, AGENT_AUD] })));
+  });
+
   it("refuses the agent AUD when no agent application is configured", async () => {
     const f = await app(access());
     f.person(AGENT);
     await expectUnauthorized(await get(f, "/mcp", await f.sign({ email: AGENT }, { aud: AGENT_AUD })));
     await expectMcpReached(await get(f, "/mcp", await f.sign({ email: AGENT }, { aud: AUD.mcp })));
+  });
+});
+
+describe("agent identities on the approval channel", () => {
+  it("refuses a listed agent with 403 even with its own grant and the approval AUD", async () => {
+    const f = await app();
+    fullPerson(f);
+    f.person(AGENT, ["acme"], ["read", "propose", "decide"]);
+    for (const aud of [AUD.approval, [AUD.approval, AGENT_AUD]]) {
+      const response = await get(f, "/approval", await f.sign({ email: AGENT }, { aud }));
+      expect(response.status).toBe(403);
+    }
+    expect((await get(f, "/v1/rules/acme-0001/decision", await f.sign({ email: AGENT }, { aud: AUD.approval }))).status).toBe(403);
+    expect((await get(f, "/approval", await f.sign({ email: PERSON }, { aud: AUD.approval }))).status).toBe(200);
+  });
+
+  it("lets the same address decide when it is not listed", async () => {
+    const f = await app(access());
+    f.person(AGENT, ["acme"], ["read", "propose", "decide"]);
+    expect((await get(f, "/approval", await f.sign({ email: AGENT }, { aud: AUD.approval }))).status).toBe(200);
   });
 });
 

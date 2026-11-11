@@ -641,10 +641,11 @@ The key set has explicit fetch limits: `cooldownDuration` 60 s (no refetch for a
 sooner), `cacheMaxAge` 10 min, `timeoutDuration` 5 s. Identity: string `email` → person
 (printable ASCII only, else 401; lowercased, auth `email`); no `email` but `common_name` → service (auth `access-service`); else 401.
 Agent application (optional, `access.aud_mcp_agent` with `access.agent_emails`, D431): on `mcp` only, a JWT is
-first checked against `aud_mcp_agent`; if it is valid for it, it is accepted only with an `email` in
-`agent_emails`, else 401, even if it also names `aud_mcp` and even if a grant exists for that e-mail. The listed
-e-mail still needs its own active person grant. `approval` and `api` never accept `aud_mcp_agent`. Without the
-two keys the channel accepts `aud_mcp` alone, as before.
+verified once against both `aud_mcp_agent` and `aud_mcp`; if its verified `aud` names `aud_mcp_agent`, it is
+accepted only with an `email` in `agent_emails`, else 401, even if it also names `aud_mcp` and even if a grant
+exists for that e-mail. The listed e-mail still needs its own active person grant. `approval` and `api` never
+accept `aud_mcp_agent`, and an e-mail in `agent_emails` is refused on `approval` with any AUD (§5.2 step 1).
+Without the two keys the channel accepts `aud_mcp` alone, as before.
 Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SHA-256 hex (auth
 `bearer`). Both a JWT header and a bearer on one request → 401. Dev tokens are compared with
 `timingSafeEqual` on SHA-256 digests.
@@ -654,7 +655,8 @@ Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SH
 1. **Identity → active grant** (`grant` row with matching `auth`+`identity`, `active = 1`). Else
    **401** `unauthorized`; on `/mcp` and `/v1/*` with header
    `WWW-Authenticate: Bearer resource_metadata="<public_url>/.well-known/oauth-protected-resource"`.
-   Wrong identity kind for the channel (service on `mcp`/`approval`) → **403 channel-not-allowed**.
+   Wrong identity kind for the channel (service on `mcp`/`approval`) → **403 channel-not-allowed**;
+   so is an e-mail in `access.agent_emails` on `approval` (D431).
 2. Parse the body/query (Zod; **400 validation-failed**). Every requested scope — from parameters
    **and** from the id of every ref — must be in `grant.scopes`. Else **403 scope-not-allowed**,
    identical whether the scope exists or not.

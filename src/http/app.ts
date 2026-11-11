@@ -2,7 +2,7 @@ import type { JWTVerifyGetKey } from "jose";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
-import { authSettings, readCredential, type AuthSettings } from "../auth/credentials.js";
+import { agentIdentities, authSettings, readCredential, type AuthSettings } from "../auth/credentials.js";
 import type { Channel } from "../auth/identity.js";
 import type { MountGuard } from "../backup/directory.js";
 import type { BackupLock } from "../backup/lock.js";
@@ -122,6 +122,7 @@ export function callerOf(c: { get(key: "caller"): Caller | undefined }): Caller 
 }
 
 function authenticate(deps: RouteDeps): MiddlewareHandler<AppEnv> {
+  const identify = { ops: deps.ops, log: deps.log, agents: agentIdentities(deps.auth) };
   return async (c, next) => {
     const channel = channelOf(c.req.path);
     if (channel !== undefined) {
@@ -131,7 +132,7 @@ function authenticate(deps: RouteDeps): MiddlewareHandler<AppEnv> {
         deps.auth,
         deps.now,
       );
-      c.set("caller", identifyCaller(credential, channel, deps));
+      c.set("caller", identifyCaller(credential, channel, identify));
     }
     await next();
   };
