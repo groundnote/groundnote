@@ -276,7 +276,7 @@ name and when (`changed_by`, `changed_at`), the sealed entries by kind and ref, 
 pending or adopted version can be taken back, `revert`. Letters that look alike read the same (homoglyphs), so a
 block "Check this name" names, for the confirmed name, a differing label and every differing alias, the letter that
 differs, its script and its code point ("letter 1 is Cyrillic А (U+0410), the confirmed name has Latin A (U+0041)"),
-and "Name now" marks the differing letters. Names, aliases and labels stand in `<bdi>`. The intro of the page and the
+and "Name now" and "Also called" mark the differing letters. Names, aliases and labels stand in `<bdi>`. The intro of the page and the
 section on `GET /approval` count the names that wait. Outside `sealed.scopes` nothing of this reads a sealed table.
 
 `POST /v1/reviews/bulk`, approval channel, right `decide`, CSRF as for reviews, form fields `target`

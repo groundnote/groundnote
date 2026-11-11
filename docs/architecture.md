@@ -2751,8 +2751,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   states them; `review_via_admit` also refuses `copy` on a target other than `link/…`. Existing rows keep `via` null.
 - Only in scopes under `sealed.scopes` (C1): bulk and move refuse with `409 name-unconfirmed` (remedy "Confirm
   the entity on its own first.") when the entity has a confirmed name that its current name or aliases differ
-  from, and `review.ts` admits a single confirm with nothing pending. The second condition ("listed under
-  `sealed-subject`") comes with 3c. Existing codes stay: `already-decided`, `version-outdated`.
+  from, and `review.ts` admits a single confirm with nothing pending. Since 3c also the second condition ("listed
+  under `sealed-subject`") holds. Existing codes stay: `already-decided`, `version-outdated`.
 - Registries: `review.via` is classified in `test/db/redaction-schema.test.ts` (a path value, no personal data).
   No new export format number (B3): no release has shipped an export format yet (CHANGELOG `[0.1.0] -
   Unreleased`, no release tag on 2026-11-11), so `via` joins the current unreleased format and CHANGELOG notes
@@ -2973,7 +2973,10 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   identity) and some 25 test files: a cut of its own. Proof: `test/structure/sealed-listing.test.ts` (listing,
   revived entity after a split, bulk and move, homoglyph code points, escaping, fail-closed),
   `test/approval/sealed-listing.test.ts` (page without a value, no preselection, off state). UI: designer acceptance
-  against `src/approval/style.ts` (no DESIGN.md in the repository), findings D1–D11 taken over.
+  against `src/approval/style.ts` (no DESIGN.md in the repository), findings D1–D15 taken over; the designer gave the
+  acceptance in round 3, D11 (the raw keys of the kinds) stays open as a "kann". The third condition of the listing
+  (a label differs while name and aliases equal the confirmed ones) is tested with a subject row written directly.
+  The ref `groundnote:sealed/<scope>/<sid>@<n>` comes from one helper, `src/sealed/ref.ts`.
 - **Binding for later PRs** (security review of 3c, 2026-11-11):
   - *PR 4:* the release refuses a subject entity that is archived or was merged away, not only a label that differs:
     such an entity falls out of this listing, so no person is asked about its name again.
