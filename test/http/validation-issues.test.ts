@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { bearerIdentity } from "../../src/db/ops-store.js";
-import { MAX_ISSUES } from "../../src/http/errors.js";
+import { capIssues, MAX_ISSUES } from "../../src/domain/schemas.js";
 import { newServiceToken } from "../../src/ops/app.js";
 import { jamieRequest } from "../domain/sources-fixtures.js";
 import { accessApp, type AppFixture } from "./fixture.js";
@@ -8,6 +8,22 @@ import { accessApp, type AppFixture } from "./fixture.js";
 const fixtures: AppFixture[] = [];
 afterEach(() => {
   for (const f of fixtures.splice(0)) f.close();
+});
+
+describe("capIssues (architecture.md 6.6, D429)", () => {
+  const issues = (n: number): { path: string[] }[] => Array.from({ length: n }, (_, i) => ({ path: [String(i)] }));
+
+  it("leaves exactly 20 issues as they are, without a count", () => {
+    expect(capIssues({ message: "m", issues: issues(20) })).toEqual({ message: "m", issues: issues(20) });
+  });
+
+  it("keeps the first 20 of 21 and adds the count and truncated", () => {
+    expect(capIssues({ issues: issues(21) })).toEqual({ issues: issues(20), issues_total: 21, truncated: true });
+  });
+
+  it("leaves an answer without issues alone", () => {
+    expect(capIssues({ message: "m" })).toEqual({ message: "m" });
+  });
 });
 
 describe("400 validation-failed lists at most 20 issues (architecture.md 6.6, D429)", () => {

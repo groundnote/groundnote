@@ -91,9 +91,11 @@ export function declaredLength(request: Request, limit: number): number | undefi
 }
 
 /**
- * Reads at most `limit` bytes within `timeoutMs`. Over the limit is `413` and past the time `408`, both
- * cancel the stream, which ends the connection; a sender that went away is `400`, for nobody to read.
- * `beforeHold` sees each chunk's size before the chunk is held; an `ApiError` it throws ends the read the same way.
+ * Reads at most `limit` bytes within `timeoutMs`. Over the limit is `413` and past the time `408`; both cancel
+ * the stream and answer with `connection: close`, so the server ends the connection instead of reading the rest
+ * of the body as a next request; a sender that went away is `400`, for nobody to read. `beforeHold` sees each
+ * chunk's size before the chunk is held; an `ApiError` it throws cancels the stream too, and carries its own
+ * `connection: close`.
  */
 export async function readWithin(request: Request, limit: number, timeoutMs: number, beforeHold?: (bytes: number) => void): Promise<Buffer> {
   if (request.body === null) return Buffer.alloc(0);

@@ -7,6 +7,7 @@ import { AccessError } from "../auth/scope-check.js";
 import { bearerChallenge } from "../auth/challenge.js";
 import { ScopeLockedError, ScopeNotCreatedError } from "../db/scope-store.js";
 import type { QuoteDiagnosis } from "../domain/quote-check.js";
+import { capIssues } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
 import type { ExtractionError } from "../contracts/extraction.js";
 import type { SealCode } from "../sealed/store.js";
@@ -87,16 +88,6 @@ export interface ErrorExtra {
   retry_after_s?: number;
   /** Why a quote was not found (D133): enums and numbers. */
   diagnosis?: QuoteDiagnosis;
-}
-
-/** The issues an answer lists: a body with many invalid fields would otherwise make an answer far larger than itself. */
-export const MAX_ISSUES = 20;
-
-/** `extra` with at most `MAX_ISSUES` issues, and their count and `truncated` when there were more. */
-function capIssues(extra: ErrorExtra): ErrorExtra {
-  const issues = extra.issues;
-  if (issues === undefined || issues.length <= MAX_ISSUES) return extra;
-  return { ...extra, issues: issues.slice(0, MAX_ISSUES), issues_total: issues.length, truncated: true };
 }
 
 /** An expected failure with a stable code; never logged as an internal error. */

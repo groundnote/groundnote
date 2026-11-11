@@ -35,13 +35,14 @@ function refused(check: Exclude<SourceCheck, { ok: true }>): ApiError {
   return new ApiError(422, check.code, { message: "the source is over source_max_bytes or a segment is over segment_max_bytes" });
 }
 
-function sourceBusy(): ApiError {
+/** `reading`: refused while the body streams, so the rest of it must not be read as a next request. */
+function sourceBusy(reading = false): ApiError {
   const seconds = Math.ceil(SOURCES_READ_TIMEOUT_MS / 1000);
   return new ApiError(
     503,
     "source-busy",
     { message: `Other sources are being stored. Try again in ${String(seconds)} s.`, retry_after_s: seconds },
-    { "retry-after": String(seconds) },
+    { "retry-after": String(seconds), ...(reading ? { connection: "close" } : {}) },
   );
 }
 
@@ -123,7 +124,7 @@ export function registerSources(app: App, deps: RouteDeps, memory: SourcesMemory
     const reservation = reads.admit(caller.grant.id, declared ?? 0);
     if (reservation === undefined) throw sourceBusy();
     const grow = (bytes: number): void => {
-      if (!reservation.grow(bytes)) throw sourceBusy();
+      if (!reservation.grow(bytes)) throw sourceBusy(true);
     };
     try {
       const raw = await readWithin(c.req.raw, declared ?? SOURCES_BODY_LIMIT, SOURCES_READ_TIMEOUT_MS, declared === undefined ? grow : undefined);

@@ -1073,9 +1073,10 @@ Body `ErrorBody`. Codes are stable API.
 | ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |
 | ops | `sealed-off` (409) · `sealed-scope-off` (409) · `sealed-epoch-unknown` (404) · every other refusal of an epoch or a pin confirmation (409, codes of 16.5) | `sealed chain …` (16.5) |
 
-`issues`, on every code of every route of the public listener (JSON and the approval pages), lists at most the first
-20; with more, `issues_total` counts all of them and `truncated` is `true` (D429), so an answer stays small whatever the
-body held. The ops listener is unchanged.
+`issues`, on every code of every route of the public and the ops listener (JSON and the approval pages, the structure
+review included), lists at most the first 20; with more, `issues_total` counts all of them and `truncated` is `true`
+(D429), so an answer stays small whatever the body held. One function does it (`capIssues` in `domain/schemas.ts`), and
+`ErrorBody` admits at most 20, so the CLI reads every such answer as its code.
 
 A `401` on `/v1/events/*` has no `remedy` and no `WWW-Authenticate`: a grant would not help the sender (feeders.md §8, D128).
 

@@ -13,7 +13,7 @@ import { tombstoneOf } from "../domain/redacted.js";
 import { searchSettings } from "../domain/rules.js";
 import { BULK_DECISION_PATH, rejectableException } from "../decision/bulk.js";
 import { todayIn } from "../domain/time.js";
-import { Day, RuleId, ScopeName } from "../domain/schemas.js";
+import { capIssues, Day, RuleId, ScopeName } from "../domain/schemas.js";
 import { isSealedScope } from "../config/sealed.js";
 import { scopeOfEntityId } from "../graph/ids.js";
 import { groupBySource, openMoveRequests, pendingConcerns, pendingStructure, structureSummary } from "../structure/pending.js";
@@ -99,7 +99,7 @@ export async function approvalErrorPage(c: Context<AppEnv>, error: unknown, deps
 
 /** A refused structure review sent by an approval form, as a page (same codes as the JSON body). */
 export function structureErrorPage(c: Context<AppEnv>, error: StructureError, deps: RouteDeps): Response | Promise<Response> {
-  const issues = ErrorJson.shape.issues.parse(error.issues) ?? [];
+  const issues = ErrorJson.shape.issues.parse(capIssues({ issues: error.issues }).issues) ?? [];
   return renderError(c, { status: error.status, code: error.code, message: error.message, current: error.current, issues }, deps);
 }
 

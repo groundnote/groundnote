@@ -12,7 +12,7 @@ type FetchHandler = Parameters<typeof createAdaptorServer>[0]["fetch"];
 
 /**
  * Node's defaults (60 s, 300 s, checked every 30 s) let a silent client keep a connection for 330 s.
- * 120 s bound every other request; `POST /v1/sources` (10 MiB in 90 s, architecture.md 6.2) and the
+ * 120 s bounds every other request; `POST /v1/sources` (10 MiB in 90 s, architecture.md 6.2) and the
  * event routes read their bodies within their own, shorter time (docs/feeders.md §8).
  */
 export const HEADERS_TIMEOUT_MS = 20_000;

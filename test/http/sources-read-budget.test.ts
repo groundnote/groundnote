@@ -110,8 +110,16 @@ describe("POST /v1/sources: the read budget (D429)", () => {
       const busy = await send(f, token, probe());
       expect(busy.status).toBe(503);
       expect(busy.headers.get("retry-after")).toBe("90");
+      // Refused while its body streams: the rest of it must not be read as a next request.
+      expect(busy.headers.get("connection")).toBe("close");
       expect(await busy.json()).toEqual(BUSY);
     });
+    // A declared length is refused before a byte is read, so its endless body is never pulled.
+    let pulled = 0;
+    const declared = await send(f, token, endless(() => (pulled += 1)), { "content-length": "100" });
+    expect(declared.status).toBe(503);
+    expect(await declared.json()).toEqual(BUSY);
+    expect(pulled).toBe(0);
     // Another grant is not held by this one's budget.
     expect((await send(f, bearer(f), probe())).status).toBe(201);
     holder.finish(JSON.stringify(mailRequest()));
@@ -124,6 +132,15 @@ describe("POST /v1/sources: the read budget (D429)", () => {
     const response = await send(f, bearer(f), probe(), { "content-length": "10" });
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({ error: "payload-too-large" });
+  });
+
+  it("a declared length one byte over 10 MiB is 413 before a byte is read", { timeout: 5_000 }, async () => {
+    const f = await setup();
+    let pulled = 0;
+    const response = await send(f, bearer(f), endless(() => (pulled += 1)), { "content-length": String(SOURCES_BODY_LIMIT + 1) });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "payload-too-large" });
+    expect(pulled).toBe(0);
   });
 
   it("the instance holds three bodies at the full limit, and a refused body gives its place back", async () => {
