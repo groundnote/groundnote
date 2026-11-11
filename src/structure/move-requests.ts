@@ -3,6 +3,7 @@ import type { Db } from "../db/connection.js";
 import { REDACTED_TEXT } from "../db/redaction-columns.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { moveInClosure } from "../graph/closure.js";
+import { differsFromConfirmed } from "../graph/confirmed-name.js";
 import { entityRef } from "../graph/ids.js";
 import { isSettled, loadEntity, pendingVersions } from "../graph/read.js";
 import { releaseChildren } from "./policy/adopt.js";
@@ -81,6 +82,8 @@ function apply(db: Db, row: RequestRow, context: StructureContext, reason: strin
   const { size } = db.prepare("SELECT count(*) AS size FROM entity_closure WHERE ancestor_id = ?").get(entity.id) as { size: number };
   if (shownSize !== undefined && shownSize !== size) return { ok: false, error: structureError("version-outdated", { current, message: `the subtree now has ${String(size)} entities` }) };
   if (pendingVersions(db, entity.id).length > 0) return { ok: false, error: structureError("entity-pending", { current }) };
+  // The apply's review never sets a confirmed name, so it may not pass over one that differs (architecture.md §16.4, C1).
+  if (context.sealedScope && differsFromConfirmed(db, entity)) return { ok: false, error: structureError("name-unconfirmed", { current }) };
   const place = checkNewPlace(db, context, entity, row.to_parent);
   if (place !== null) return { ok: false, error: place };
   const version = entity.version + 1;
@@ -91,7 +94,7 @@ function apply(db: Db, row: RequestRow, context: StructureContext, reason: strin
   ).run(version, row.to_parent, row.channel, row.requested_by, context.now.toISOString(), row.reason, entity.id);
   moveInClosure(db, entity.id, row.to_parent);
   const target = entityRef(entity.id, version);
-  insertReview(db, context, { target, verdict: "confirm", reason, newVersion: null });
+  insertReview(db, context, { target, verdict: "confirm", reason, newVersion: null, via: "move" });
   decide(db, row, context, "applied", reason, version);
   // A yes owns what it stands on (§8), so the entity is a person's now, as far as an active entity may stand there (graph.md §12).
   const moved = loadEntity(db, entity.id);

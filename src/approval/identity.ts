@@ -11,6 +11,7 @@ import { callerOf, type App, type AppEnv, type RouteDeps } from "../http/app.js"
 import { ApiError, readForm, readJson } from "../http/errors.js";
 import { pendingStructure, type PendingEntity } from "../structure/pending.js";
 import type { IdentityConfig } from "../config/memory/identity.js";
+import { isSealedScope } from "../config/sealed.js";
 import { mergeCandidates, type MergeCluster, type MergeSignal } from "../identity/candidates.js";
 import { dismissCluster, mergeBatch, splitEntity, type MergeError, type MergeErrorCode, type MergeRequest, type MergeResult } from "../structure/merge.js";
 import type { StructureContext } from "../structure/review.js";
@@ -277,6 +278,7 @@ function context(caller: Caller, scope: string, deps: RouteDeps): StructureConte
     zone: deps.config.zone,
     maxDepth: deps.config.graph.max_depth,
     approval: deps.config.approval,
+    sealedScope: isSealedScope(deps.config.sealed, scope),
     log: deps.log,
   };
 }

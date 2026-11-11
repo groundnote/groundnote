@@ -26,6 +26,7 @@ function setup(): GraphFixture & { ctx: StructureContext } {
     zone: "Europe/Berlin",
     maxDepth: f.deps.graph.max_depth,
     approval: undefined,
+    sealedScope: false,
     log: { info: () => undefined, warn: () => undefined, error: () => undefined },
   };
   return { ...f, ctx };
@@ -42,7 +43,7 @@ function review(s: Setup, target: string, verdict: ReviewRequest["verdict"], rea
   if (!parsed.ok) throw new Error(parsed.error.code);
   const resolved = targetOf(parsed.request.target);
   if (resolved === null) throw new Error("no target");
-  return reviewStructure(s.db, resolved, parsed.request, s.ctx);
+  return reviewStructure(s.db, resolved, parsed.request, s.ctx, "single");
 }
 
 function confirmed(s: Setup, id: string): void {

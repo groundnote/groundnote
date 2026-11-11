@@ -34,7 +34,7 @@ export function identityWorld(mode: Mode = "autonomous"): IdentityWorld {
   const log = jsonLogger(() => undefined);
   const open = (scope: string): Db => f.stores.scopes.open(scope);
   const port = new IdentityService({ open, graph: f.deps.graph, identity: IdentityConfig.parse({}), approval, zone: "Europe/Berlin", publicUrl: f.deps.publicUrl, now: () => NOW, log });
-  const person: StructureContext = { scope: "acme", grantId: "person:7", identity: "anna@example.org", now: NOW, zone: "Europe/Berlin", maxDepth: f.deps.graph.max_depth, approval, log };
+  const person: StructureContext = { scope: "acme", grantId: "person:7", identity: "anna@example.org", now: NOW, zone: "Europe/Berlin", maxDepth: f.deps.graph.max_depth, approval, sealedScope: false, log };
   return { f, port, person, open };
 }
 

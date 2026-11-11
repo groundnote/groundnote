@@ -55,7 +55,7 @@ function link(s: Setup, from: string, to: string, type = "concerns", verdict: "c
   });
   if (verdict !== null) {
     const { n } = s.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS n FROM review").get() as { n: number };
-    insert(s.db, "review", { seq: n, id: `acme-r${String(n).padStart(4, "0")}`, target: `link/${id}`, verdict, decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: "2026-11-02T10:00:00Z", reason: verdict === "reject" ? "no" : null, new_version: null });
+    insert(s.db, "review", { via: "single", seq: n, id: `acme-r${String(n).padStart(4, "0")}`, target: `link/${id}`, verdict, decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: "2026-11-02T10:00:00Z", reason: verdict === "reject" ? "no" : null, new_version: null });
   }
   return id;
 }

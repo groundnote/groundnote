@@ -249,7 +249,7 @@ describe("a chain of merged duplicates (docs/redaction.md section 2)", () => {
   const merged = (db: Db, seq: number, from: string, to: string, reason: string): void => {
     const id = `acme-l${String(seq).padStart(4, "0")}`;
     insert(db, "link", { follows_proposal: 0, seq, id, from_ref: `entity/${from}`, to_ref: `entity/${to}`, type: "same_as", origin: "proposed", confidence: 0.9, reason, evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
-    insert(db, "review", { seq: seq + 10, id: `acme-r${String(seq + 10).padStart(4, "0")}`, target: `link/${id}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: null, new_version: null });
+    insert(db, "review", { via: "single", seq: seq + 10, id: `acme-r${String(seq + 10).padStart(4, "0")}`, target: `link/${id}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: null, new_version: null });
   };
 
   /** Letters `canaryWord()` never uses, so no trigram is shared with the canary seeded beside it. */

@@ -204,6 +204,7 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
       ...frame("seq", "id", "target", "verdict", "decided_by", "decided_by_identity", "decided_at"),
       { name: "reason", removedBy: { entity: "MARK", link: "MARK" }, nullable: true, token: "text", show: "reason" },
       { name: "new_version" },
+      { name: "via" },
     ],
   },
   {

@@ -150,9 +150,10 @@ The form sends the size it showed, counted when the page was built.
 - `apply`, one transaction: a decided request → 409 `already-decided`; the entity left `from_parent`, or
   `subtree_size` was sent and differs from today's → 409 `version-outdated` (the page shows a stale request
   with only `decline`); it has pending versions → 409 `entity-pending` (decide them first; a confirm or
-  a rename does not make the request stale); from PR 3, it has a confirmed name its name or aliases differ
-  from, or it is listed under `sealed-subject` → 409 `name-unconfirmed` (confirm the entity on its own
-  first; the apply's `review` has `via = 'move'` and never sets a confirmed name, architecture.md §16.4); then the checks a revert makes for a new place (`parent-archived`, `cycle`, `depth-limit`,
+  a rename does not make the request stale); from PR 3, in a scope under `sealed.scopes` only, it has a confirmed
+  name its name or aliases differ from, or it is listed under `sealed-subject` → 409 `name-unconfirmed` (confirm
+  the entity on its own first; the apply's `review` has `via = 'move'` in every scope and never sets a confirmed
+  name, architecture.md §16.4); then the checks a revert makes for a new place (`parent-archived`, `cycle`, `depth-limit`,
   `duplicate-candidate`). It writes the next version as the agent's move (`change = 'move'`, the
   request's `channel`, `changed_by` = `requested_by`, its `reason`), the closure, and a person's
   `review` `confirm` on that version: the history says who asked and who decided. If the entity was
@@ -237,9 +238,10 @@ say: adopted structure is marked, say "auto-adopted"; a request waits for a pers
 - `entity/<id>@<current>`, `confirm`, with no pending version: `review` rows on the adopted versions and,
   if `unconfirmed`, the version `confirm`, `active`. This also works after a revert while earlier adoptions are open.
   From PR 3 this `confirm` writes `via = 'single'` and sets the confirmed name (architecture.md §16.4), so every page
-  that offers it shows the name, the aliases and the `changed_by` of each version it confirms; it is accepted also
-  when the current version has a `confirm` with `via` `bulk`, `move` or null (from before PR 3). Every other second
-  review of the same target is 409 `already-decided`.
+  that offers it shows the name, the aliases and the `changed_by` of each version it confirms. In a scope under
+  `sealed.scopes` only, it is accepted also when nothing is pending or the current version has a `confirm` with `via`
+  `bulk`, `move` or null (from before PR 3): it then writes one `single` row on the current version and changes no
+  status. Every other second review of the same target is 409 `already-decided`.
 
 While a machine keeps writing, each write can answer a person's step (a new pending version, a new child): the person then
 revokes the grant, which is the answer to a machine working against them (threat model).
@@ -262,8 +264,8 @@ once it is confirmed. The single forms below stay.
 `POST /v1/reviews/bulk`, approval channel, right `decide`, CSRF as for reviews, form fields `target`
 (repeated) and `csrf`, or JSON `{targets: string[]}` with the `csrf` header. 1–500 targets of one scope,
 else 400 `validation-failed`. Only `confirm`. From PR 3 each row has `via = 'bulk'`, which never sets a
-confirmed name, and an item whose entity has a confirmed name its name or aliases differ from, or which is
-listed under `sealed-subject`, is refused with 409 `name-unconfirmed` (architecture.md §16.4). One transaction, parents first; any refusal rolls all back
+confirmed name, and in a scope under `sealed.scopes` an item whose entity has a confirmed name its name or aliases
+differ from, or which is listed under `sealed-subject`, is refused with 409 `name-unconfirmed` (architecture.md §16.4). One transaction, parents first; any refusal rolls all back
 and is answered as `POST /v1/reviews` answers it (`current` names the item). One `search_log` row
 `review_structure`; it counts once against `decisions_per_minute` (D148). A form is answered by a
 redirect to `/approval/structure?scope=…&done=bulk&n=<count>`.
