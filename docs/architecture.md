@@ -2612,7 +2612,7 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 |---|---|---|
 | 400 · 404 · 409 | `ref-invalid` · `sealed-unknown`, `version-unknown` · `sealed-pending`, `sealed-unconfirmed` (outside `display`: a policy-confirmed version, or a current subject label that is not confirmed or differs from the label of the confirmation with the greatest `at`, 16.4, 16.6) | 5 |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
-| 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `revocations-stale` (16.8), `replay`, `operation` | 4 |
+| 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `replay`, `operation` | 4 |
 | 202 · 410 · 422 · 503 | `release-pending` · `release-expired`, `release-consumed` · `purpose-sensitive` · `holder-unavailable` | 4 |
 | 422 | `sealed-value-detected` (a proposal holds a sealed kind; nothing stored, a content-free finding row) | 9 |
 | 409 · CLI | `dms-not-ready` · `detection-off` (`sealed sweep` without `--dry-run` at detection `off`) | 12 · 11 |
@@ -3292,16 +3292,20 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 protocol; the key-holder channel; the reference always-on holder with caps, journal and replay refusal; the sinks
 `endpoint` and `caller`; notifier events; full `sealed-verify` of `standard` blobs and doctor `sealed-unverified`; the
 host hardening of proposal §3.1: signed integrity manifest, root-session push and its setup guide), together with what
-16.5–16.9, D425, D427 and the build notes of 16.13 bind to PR 4, is cut into ten sub-PRs, 4a–4j. Each ends like a
-sub-PR of 16.13: `pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs (this section, cli.md, glossary, the operator
-guide where named) and a security review before the code review. The deviation number D433 is provisional (D431 is
-taken by #121, D432 goes to a parallel PR); the coordinator fixes it when this cut lands.
+16.5–16.9, D425, D427 and the build notes of 16.13 bind to PR 4, is cut into twelve sub-PRs: 4a–4c, 4d-1, 4d-2, 4e,
+4f-1, 4f-2, 4g–4j. Each ends like a sub-PR of 16.13: `pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs (this
+section, cli.md, glossary, the operator guide where named) and a security review before the code review. The deviation
+number D433 is provisional (D431 is taken by #121, D432 goes to a parallel PR); the coordinator fixes it when this cut
+lands. Revised after the security review and the coordinator's review of 2026-11-11 (B1, B2, R1–R11, S3–S8; decisions
+F1, F2, F3, F6 below).
 
 **Rules for every sub-PR** (those of 16.13, and):
 
 - **Off by default.** Without the `sealed` block the channel listener does not open and every new `/v1/sealed/…` route
   answers `409 sealed-off`, a scope outside `sealed.scopes` `409 sealed-scope-off`. A holder process starts only with
   its own config file on its own machine and serves only scopes whose pinned chains name it.
+- **Config keys only with their reader** (R11). A key of `groundnote.json` or of the holder's file is admitted in the
+  sub-PR that reads it, never earlier; until then the strict schema refuses it (16.3).
 - **Nothing in production.** The `sealed` block stays absent in production until PR 8 (16.3). No sub-PR runs a holder
   against a production instance or releases real data; manual proofs run against a test instance with invented values
   of non-public kinds (`tax-id`, `id-card-no`, 16.13). No sub-PR tags a version: everything lands under `[Unreleased]`.
@@ -3310,10 +3314,12 @@ taken by #121, D432 goes to a parallel PR); the coordinator fixes it when this c
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
 - **Migrations.** The next free scope number is 0045 (0043 and 0044 are taken, 16.13), the next free ops number 0043.
-- **Authentication.** 4b (right `sealed-release`), 4d (channel) and 4g (release audit on `approval`) touch
+- **Authentication.** 4b (right `sealed-release`), 4d-1 (channel) and 4g (release audit on `approval`) touch
   authentication and the approval channel; issue #82 covers them as it covered 3b (AGENTS.md).
-- **No release outside `display` without a signer's `SealedConfirm`** (Q12, 16.6). No path of PR 4 writes one (PR 6),
-  so outside tests no release of PR 4 reaches a sink; tests sign confirmations with an invented test signer (F1).
+- **`SealedConfirm` only as a test fixture** (R8, F1). No route, CLI or channel path of PR 4 writes a `confirm` row
+  of `sealed_event`; its writer stays the holder flow of PR 6. Tests insert a `SealedConfirm` signed by an invented
+  test signer directly as a fixture row, as 3c wrote a subject row directly. So outside tests no release of PR 4
+  reaches a sink other than `display` (Q12, 16.6), and `display` has no holder before PR 6.
 
 **What PR 4 must contain** (P1–P20, each with its source):
 
@@ -3340,8 +3346,12 @@ taken by #121, D432 goes to a parallel PR); the coordinator fixes it when this c
 - P6 The full verification compares the envelope with `sealed_entry`, `sealed_version` and row `seq` 1, field by
   field: `v`, `scope`, `sid`, `version`, `kind`, `form`, `subject` (against row `seq` 1), `media_type`, `valid_until`,
   `document_date`, and the length of the padded plaintext equals `size_bucket` (16.13 3e, binding for PR 4).
-- P7 An entry that only some holders can open is reported (16.13 3e, S6 of its security review).
-- P8 A `standard` blob of a kind the pinned strict epoch floors is refused with an alarm (16.5).
+- P7 An entry that only some holders can open is reported (16.13 3e, S6 of its security review). In PR 4 only the
+  always-on holder verifies, and only its own stanza; so until PR 6 (interactive holder) and PR 7 (recovery drill) a
+  client blob with a broken interactive or recovery stanza passes unnoticed. PR 4 builds the report and carries this
+  as a **residual** until then (R6).
+- P8 A `standard` blob of a kind the pinned strict epoch floors is refused with an alarm (16.5), in the release before
+  the decryption (R1).
 - P9 Release on the host: the host order of 16.8, tables `sealed_release`, `sealed_release_outcome`,
   `sealed_release_delivery`, the release routes and the codes of 16.10 marked 4, `release.auto_wait_s` and
   `delivery_ttl_s` (16.3, 16.4, 16.10).
@@ -3350,7 +3360,8 @@ taken by #121, D432 goes to a parallel PR); the coordinator fixes it when this c
   names: an operation of scope A naming a ref of scope B, one of scope A signed by B's signer), ref, requester and
   sink, its own count below `max_releases`, caps, `unconfirmed`, `label-mismatch`, the greatest confirmation `at` and
   confirmations no later than its clock plus 5 minutes, hash pin and rollback (16.6), `envelope-mismatch`, the
-  pre-release check, and `restore` always refused.
+  pre-release check, and `restore` always refused; decisions serial (B1), its state durable (B2, 16.8: it "keeps
+  every one, deletions forever").
 - P11 Sinks `endpoint:<id>` (the holder's own pinned allowlist) and `caller` (through the host once, in memory at most
   `delivery_ttl_s`, never on disk or in a log, `410 release-consumed`) (16.8, proposal §3.1 item 3).
 - P12 A release refuses a subject entity that is archived or was merged away, not only a label that differs (16.13 3c,
@@ -3380,60 +3391,65 @@ taken by #121, D432 goes to a parallel PR); the coordinator fixes it when this c
   marked 4, D420; 16.6, Q13).
 
 **Order and dependencies.** 4a first. Then two lines that may run in parallel: the operations line 4b → 4c and the
-holder line 4d → 4e. 4f (manifest) needs 4c (signing) and 4d (report path); 4g (release on the host) needs 4b and 4d;
-4h (release on the holder) needs 4e, 4f and 4g, so the holder never releases without the manifest check; 4i (direct
-path, receipts) needs 4c and 4h; 4j (re-seal) needs 4h (hash pin). Writing sub-PRs never touch the same files at the
-same time.
+holder line 4d-1 → 4d-2 → 4e. The holder stop and the notifier events come with 4d-2, before the manifest (R2). 4f-1
+(manifest) needs 4c (signing) and 4d-2 (stop, events, report path); 4f-2 (root-session push, setup check) needs 4c;
+4g (release on the host) needs 4b and 4d-1; 4h (direct path, receipts) needs 4c and 4d-2 and comes before the holder
+releases anything (S3); 4i (release on the holder) needs 4e, 4f-1, 4g and 4h; 4j (re-seal) needs 4i. Writing sub-PRs
+never touch the same files at the same time.
 
-| Sub-PR | Needs | Migration | Manual proof |
-|---|---|---|---|
-| 4a contract | – | – | – |
-| 4b host operations | 4a | scope 0045 | – |
-| 4c signer tool | 4a, 4b | – | MacBook, Secretive, Touch ID |
-| 4d channel, holder pins | 4a | – | always-on holder's machine, reboot |
-| 4e full verification | 4d | – | always-on holder's machine |
-| 4f integrity manifest | 4c, 4d | ops 0043 | test machine (root session); MacBook, Touch ID |
-| 4g release on the host | 4b, 4d | scope 0046 | – |
-| 4h release on the holder | 4e, 4f, 4g | – | always-on holder's machine |
-| 4i direct path, receipts | 4c, 4h | – | MacBook, Touch ID, and the always-on holder |
-| 4j re-seal of `standard` | 4h | scope 0047 | always-on holder's machine |
+| Sub-PR | Needs | Migration | Config keys admitted | Manual proof |
+|---|---|---|---|---|
+| 4a contract | – | – | – | – |
+| 4b host operations | 4a | scope 0045 | `purposes`, `release.operation_max_days` | – |
+| 4c signer tool | 4a, 4b | – | – | MacBook, Secretive, Touch ID |
+| 4d-1 channel on the host | 4a | – | `sealed.channel.listen` | – |
+| 4d-2 holder process | 4d-1 | – | holder file: base keys, `state_dir`, `heartbeat_url`, `notifier_url` | always-on holder's machine, reboot |
+| 4e full verification | 4d-2 | – | holder file: `identity`, `age` | always-on holder's machine |
+| 4f-1 integrity manifest | 4c, 4d-2 | ops 0043 | – | MacBook, Touch ID |
+| 4f-2 root-session push | 4c | – | – | disposable test machine |
+| 4g release on the host | 4b, 4d-1 | scope 0046 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
+| 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
+| 4i release on the holder | 4e, 4f-1, 4g, 4h | – | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
+| 4j re-seal of `standard` | 4i | scope 0047 | – | always-on holder's machine |
 
-**4a Contract: statements, config, pure checks.** No route, no migration, no process.
+**4a Contract: statements, pure checks.** No route, no migration, no process, no config key.
 
 - Files:
   - `src/sealed/statements.ts`: `SealedOperation` with `refLabels` (16.8), `SealedRevokeReceipt` (16.5), and the holder
-    statements PR 4 needs, each in a namespace of its own (16.5) and signed with the holder's `signing_key`; names
-    proposed: `SealedReleaseOutcome` (`groundnote-sealed-outcome`: release id, op, ref with version, blob hash,
-    outcome, reason, sink, `decided_at`; proposal §5.6 step 5), `SealedDelivery` (`groundnote-sealed-delivery`),
-    `SealedResealStart`, `SealedResealMap`, `SealedResealEnd` (`groundnote-sealed-reseal-start`, `-map`, `-end`).
-    `SealedManifest` comes with 4f. The channel namespace `groundnote-sealed-channel` stays outside `SEALED_STATEMENTS`,
-    as `groundnote-sealed-enroll` does (D425).
+    statements PR 4 needs, each in a namespace of its own (16.5), each naming its `holder` (`HolderId`) and signed with
+    that holder's `signing_key` (S6); names proposed: `SealedReleaseOutcome` (`groundnote-sealed-outcome`: holder,
+    release id, op, ref with version, blob hash, outcome, reason, sink, `decided_at`; proposal §5.6 step 5),
+    `SealedDelivery` (`groundnote-sealed-delivery`: holder, release id, op, sink, `delivered_at`), `SealedResealStart`,
+    `SealedResealMap`, `SealedResealEnd` (`groundnote-sealed-reseal-start`, `-map`, `-end`). `SealedManifest` comes
+    with 4f-1. The channel namespace `groundnote-sealed-channel` stays outside `SEALED_STATEMENTS`, as
+    `groundnote-sealed-enroll` does (D425).
   - `src/sealed/operation.ts` (new, no key, no `src/keys/**`, D422): `verifyOperation` (signature by a signer of the
     strict chain of `op.scope`, every ref in `op.scope`), `operationLifetime(op, now, maxDays)` with the constant
-    `OPERATION_MAX_DAYS = 7` that config may only lower and `created_at` ≤ now + 5 min, `revocationState(revocations,
-    sid)` (the rule of P14), `notInFuture(at, now)`. Signer tool, host and holder call the same functions.
-  - `src/config/sealed.ts`: `purposes` (16.3) and `release` with `auto_wait_s` (default 20), `operation_max_days`
-    (integer 1 to 7, default 7) and `delivery_ttl_s` (at most 120, default 30); `interactive_ttl_s` stays refused
-    until PR 6.
-  - 16.10: the `release-denied` reason `revocations-stale` leaves the table; it belongs to the revocation head that
-    D427 dropped.
-- Migrations: none. Codes (new, internal, used by 4b, 4c, 4h): `sealed-operation-lifetime`,
-  `sealed-operation-future`, `sealed-statement-future`, `sealed-operation-ref-scope`, `sealed-operation-signer`.
+    `OPERATION_MAX_DAYS = 7` that a configured value may only lower and `created_at` ≤ now + 5 min,
+    `revocationState(revocations, sid)` (the rule of P14), `notInFuture(at, now)`. Signer tool, host and holder call
+    the same functions.
+- Codes (R9): exactly one code for the lifetime of an operation, `sealed-operation-lifetime`, for a `not_after` beyond
+  the bound and for a `created_at` beyond the clock plus 5 minutes, used alike by host (4b), signer tool (4c) and
+  holder (4i; its answer reason stays `operation`, 16.10). Further: `sealed-statement-future` (a revocation or
+  confirmation dated beyond the clock plus 5 minutes; no lifetime), `sealed-operation-ref-scope`,
+  `sealed-operation-signer`.
 - Tests: `test/sealed/operation.test.ts`:
   - canonical round trip of every new statement; every namespace unique, none equal to `groundnote-sealed-enroll`,
-    `groundnote-sealed-channel` or the dropped `groundnote-sealed-revocation-head`;
+    `groundnote-sealed-channel` or the dropped `groundnote-sealed-revocation-head`; an outcome or delivery without
+    `holder` is refused;
   - `refLabels`: a label only for an entity, `sealed_label` and `named` only beside `subject_label`;
-  - lifetime at 7 days and at 7 days + 1 ms, from the clock and from `created_at`; `operation_max_days` 3 lowers it,
-    8 is refused by the config; `created_at` at now + 5 min and + 5 min + 1 ms;
+  - lifetime at 7 days and at 7 days + 1 ms, from the clock and from `created_at`, lowered to 3 days by the argument;
+    `created_at` at now + 5 min and + 5 min + 1 ms; every refusal is `sealed-operation-lifetime`;
   - `lock` and `unlock` with equal `at` give `lock`; `delete` holds after a later `unlock`;
-  - an operation of scope A naming a ref of scope B, and one of scope A signed by B's signer (ed25519 test keys);
-  - a config without `release` or `purposes` behaves as before.
+  - an operation of scope A naming a ref of scope B, and one of scope A signed by B's signer (ed25519 test keys).
 - Proof: the tests above, `pnpm test` green.
 - Security review: no namespace shared; the bound of 7 days never comes from config upwards; instants compared in UTC;
   no code names a value.
 
 **4b Operations on the host.**
 
+- Config (R11): `sealed.purposes` (16.3) and `sealed.release` with `operation_max_days` only (integer 1 to 7, default
+  7), both read here.
 - Rights (`src/auth/`): `sealed-release` in the maxima of `mcp` and `api` (16.7). MCP gets no tool before PR 5.
 - Migration scope `0045-sealed-operations`: `sealed_operation`, `sealed_operation_signature` (at most one row per
   `op`), `sealed_operation_revoke`; append-only triggers; CHECK that `statement` is a JSON object whose `$.op` equals
@@ -3452,12 +3468,13 @@ same time.
 - Codes (new, proposed): `400 sealed-purpose-unknown`, `409 sealed-purpose-not-allowed`, `422 purpose-sensitive` (16.10;
   the note holds what the existing secret and injection scanners find, the sealed detectors join with PR 9), `404
   sealed-operation-unknown`, `409 sealed-operation-signed`, `409 sealed-operation-revoke-exists`, `422
-  sealed-operation-lifetime`; the signature codes of 16.5 reused. Order as in 3d: `409 sealed-off`, the right, the
+  sealed-operation-lifetime` (4a); the signature codes of 16.5 reused. Order as in 3d: `409 sealed-off`, the right, the
   scope before existence (5.2).
 - Tests: `test/sealed/operations.test.ts`, `test/http/sealed-operations.test.ts`: labels from the confirmed name,
   `sealed_label` only where it differs, `named` only for an agent version; archived and merged-away subject refused; a
-  signature by another scope's signer, over other bytes, or a second one refused; 8 days and a lowered bound; `revoke-op`
-  stored once; no draft without `sealed-release`; off and scope off; triggers; a contract test per new code.
+  signature by another scope's signer, over other bytes, or a second one refused; 8 days refused by the config, a
+  lowered bound; `revoke-op` stored once; no draft without `sealed-release`; off and scope off; triggers; a contract
+  test per new code.
 - Proof: the tests above.
 - Security review: labels are host data only; the statement is stored as signed and checked with the image
   `ssh-keygen`; the signature route decides by the signed statement alone (16.10); no existence leak; personal data in
@@ -3476,9 +3493,10 @@ same time.
   Europe/Berlin), asks `ja` and signs with `ssh-keygen -Y sign -n groundnote-sealed-op` from `trustedSshKeygen`, with
   the signer's key, never through a forwarded agent.
 - Local state: `$XDG_CONFIG_HOME/groundnote/sealed-signer/<instance>/<scope>/` beside the pin store (0700, files
-  0600, written by rename under a lock): every revocation it signed; receipts join with 4i.
-- Migrations: none. Codes (CLI): `sealed-op-lifetime`, `sealed-op-label-redacted`, `sealed-op-label-mismatch`,
-  `sealed-op-sid-revoked`, `sealed-statement-not-canonical`; alarm with exit 3: `sealed-instance-mismatch` (D424).
+  0600, written by rename under a lock): every revocation it signed; receipts join with 4h.
+- Migrations: none. Codes (CLI): `sealed-operation-lifetime` (4a), `sealed-op-label-redacted`,
+  `sealed-op-label-mismatch`, `sealed-op-sid-revoked`, `sealed-statement-not-canonical`; alarm with exit 3:
+  `sealed-instance-mismatch` (D424).
 - Tests: `test/ops/sealed-op.test.ts` against the in-process host with an ed25519 test signer: new → sign → stored;
   the host changes the draft between `show` and `sign`; another instance; 7 days + 1 ms; a future `created_at`; the
   redaction marker; a sid in an invented lock list; the output holds only signed values and the marked requester.
@@ -3487,61 +3505,103 @@ same time.
 - Security review: rendering from signed bytes only (S8); no forwarded agent; the `ssh-keygen` path trusted; the bound
   held locally; a draft the host changed is caught.
 
-**4d Key-holder channel and the holder's pins.**
+**4d-1 Key-holder channel on the host** (R4).
 
-- Config (proposed, a new key of 16.3): `sealed.channel.listen` with host and port of a private interface (loopback,
-  RFC 1918, 100.64.0.0/10, fc00::/7; any other address refused); the channel's TLS key is generated into the key
-  directory at the first start with the block, never printed; doctor shows its fingerprint.
-- Files, host:
+- Config (R11, proposed, a new key of 16.3): `sealed.channel.listen` with host and port of a private interface
+  (loopback, RFC 1918, 100.64.0.0/10, fc00::/7; any other address refused). The channel's TLS key is generated into
+  the key directory at the first start with the block, never printed; doctor shows its fingerprint.
+- **Docker** (S6): inside the container the listener binds the container's address, so the bind check does not see
+  where the port is published. The operator guide publishes the channel port only on the private address
+  (`<private address>:<port>:<port>`), never as `<port>:<port>`, which publishes on every interface and passes host
+  firewall rules; the published address is part of the start parameters the manifest covers (4f-1).
+- Files:
   - `src/http/keyholder-channel.ts`: the listener, apart from the public and the ops listener.
-  - `src/sealed/channel.ts`: a message is the canonical `{v, instance, holder, method, path, body_sha256, at, nonce}`,
-    signed with the `auth_key` under `groundnote-sealed-channel`. The host reads the row of the holder id the message
-    names (not revoked), checks only against that `auth_key` with `verifySshSignature`, `at` within 5 minutes, the
-    nonce once in that window (in memory); an unknown, revoked or wrongly signed holder gets the same `401
-    keyholder-auth`.
+  - `src/sealed/channel.ts`: a message signs the canonical `{v, instance, holder, method, path, body_sha256, at,
+    nonce}` with the `auth_key` under `groundnote-sealed-channel`; `path` includes the query. The host compares every
+    signed field with the request itself (S6): `instance` with its config, `method` and `path` with the request line,
+    `body_sha256` with the SHA-256 of the body it read, `holder` with the row it checks against.
+  - **Before any `ssh-keygen` is spawned** (S6) the host checks, in this order and without a process: the body within
+    its limit; the canonical form; `instance`, `method`, `path` and `body_sha256` as above; the holder id names a row
+    of `key_holder` that is not revoked; `at` within 5 minutes; the nonce not yet seen in that window; a free place in
+    the spawn budget (one check per holder at a time, a fixed number per instance). Only then `verifySshSignature`
+    against that holder's `auth_key`, never a lookup by the key (D425 S3); the nonce is taken once the signature holds.
+    An unknown, revoked or wrongly signed holder gets the same `401 keyholder-auth`; no place: `503 keyholder-busy`.
   - Sub-path `GET /keyholder/v1/chains?since=`: the stored sets and pin confirmations of the scopes whose chains name
     the holder; nothing for a holder no epoch names (16.5).
-  - Per holder in memory: last contact, peer address and the `machine` value of its signed hello (P17, F3).
-- Files, holder: `src/holder/` (new). Architecture test AT-S3 (proposed): its import closure holds no `src/db/**`, no
-  route of `src/http/**` and no `src/sealed/store.ts`, and nothing outside it and the CLI imports it.
-  - `config.ts`: `groundnote-holder.json` (instance, holder id, kind `always-on`, host URL and channel key
-    fingerprint, paths of `auth_key`, `signing_key`, identity, `ssh-keygen` and `age`, state directory,
-    `heartbeat_url`; caps, sinks, notifier and pre-release check join in 4h);
-  - `client.ts`, `pins.ts` (P4), `first-use.ts` (a bootstrap only after the comparison with `--expect`, as 2c-1),
-    `heartbeat.ts` (a GET to `heartbeat_url` every 5 minutes while the process runs);
-  - CLI: `groundnote keyholder run --config <file>`, `groundnote keyholder first-use --config <file> --scope <s>
-    --expect <file>`.
-- Doctor: `sealed-holder-same-machine` (warn) where host and the always-on holder of a standard sealing head share a
-  machine as far as the host can tell (signals: F3).
-- Migrations: none. Codes: `401 keyholder-auth`; holder alarms `sealed-chain-fork`, `sealed-first-use-mismatch`
-  (existing), `sealed-channel-key-mismatch` (new); doctor `sealed-holder-same-machine`.
-- Tests: `test/sealed/channel.test.ts`, `test/holder/pins.test.ts`: an enroll signature replayed on the channel and a
-  channel signature at `enroll/finish` are refused (D425 S3); a message naming holder A signed with B's `auth_key` is
-  refused and no lookup by key happens; revoked holder; stale `at`, reused nonce; a public listen address refused; an
-  online signer's epoch pinned only with a confirmation, a recovery signer's at once, a fork alarms and keeps the pin,
-  a bootstrap only after first use; scope binding; no listener without the block; heartbeat sent and stopped with the
-  process; doctor warns for a holder on loopback.
+  - Per holder in memory: last contact, peer address and the `machine` value of its signed hello (P17).
+- Doctor: `sealed-holder-same-machine`, a **warning only** (F3, decided): the peer address is loopback or one of the
+  host's own addresses, or the holder's `machine` value equals the host's machine id. Behind Docker's port publishing
+  the peer address may be the gateway, which says nothing; the warning names the signal it saw.
+- Migrations: none. Codes: `401 keyholder-auth`, `503 keyholder-busy`; doctor `sealed-holder-same-machine`.
+- Tests: `test/sealed/channel.test.ts`: an enroll signature replayed on the channel and a channel signature at
+  `enroll/finish` are refused (D425 S3); a message naming holder A signed with B's `auth_key` is refused and no lookup
+  by key happens; a signed message replayed with another method, path, query, body or instance is refused; an unknown,
+  revoked, stale or replayed message is refused without a spawn (the spawn function is a counted test double); the
+  spawn budget; a public listen address refused; no listener without the block; doctor warns for loopback and for an
+  equal `machine` value, and only warns.
+- Proof: the tests above.
+- Security review: both points of D425 S3; every signed field bound to the request; no process for an
+  unauthenticated message; the TLS pin; the bind check and the published port; no account on the host; nothing served
+  to a holder no epoch names.
+
+**4d-2 The holder process: state, pins, stop, events, heartbeat** (R4; stop and events before the manifest, R2).
+
+- Files: `src/holder/` (new). Architecture test AT-S3 (proposed): its import closure holds no `src/db/**`, no route of
+  `src/http/**` and no `src/sealed/store.ts`, and nothing outside it and the CLI imports it.
+  - `config.ts`, the holder's file `groundnote-holder.json` with the keys read here (R11): instance, holder id, kind
+    `always-on`, host URL and channel key fingerprint, paths of `auth_key`, `signing_key` and `ssh-keygen`, `state_dir`,
+    `heartbeat_url`, `notifier_url`.
+  - `state.ts`, the **durable state of the holder** (B2) in `state_dir`, named in the config's description: the pins
+    per scope and tier (D424 form), `revocations.jsonl` (every `SealedRevoke` as signed, kept forever, 16.8),
+    `hash-pins.json` (the first blob hash per scope, sid and `n`, 16.6), `highest-n.json` (the highest confirmed `n`
+    per sid, rollback), `confirm-at.json` (the greatest confirmation `at` per scope, sid and `n`), `stop` (the holder
+    stop with its reason), `journal.jsonl` (4i) and a `lock` file. Directory 0700, files 0600, all of the holder user;
+    a JSON file is written to a temporary file, synced, renamed and the directory synced; a JSONL file is appended and
+    synced. An exclusive lock on `lock` lets one process use the directory (`sealed-holder-state-busy`); a file that
+    does not parse stops the holder (`sealed-holder-state-corrupt`), never a fresh start.
+  - `client.ts`; `pins.ts` (P4); `first-use.ts` (a bootstrap only after the comparison with `--expect`, as 2c-1);
+    `heartbeat.ts` (a GET to `heartbeat_url` every 5 minutes while the process runs).
+  - `stop.ts` (P15): the stop is a durable state; set by `groundnote keyholder stop --config <file> --reason <text>`
+    on the holder's machine, by the integrity check (4f-1) and by a state it cannot read; lifted only by `keyholder
+    resume` there. While it stands the holder releases and re-seals nothing; it keeps polling, pinning and verifying.
+  - `events.ts`: notifier events of proposal §5.7 to `notifier_url` (every stop, every operation and recipient set it
+    accepts; the release events join with 4i, the re-seal events with 4j) and a daily digest; an event carries code,
+    instance, scope, holder, op, ref, reason and time in UTC, never a value, label or subject (proposed); a failed send
+    is spooled in `state_dir` and retried.
+  - Self-check (S7): at start the holder warns (event `sealed-holder-same-machine`) when the host URL resolves to
+    loopback or to one of its own addresses.
+  - CLI: `groundnote keyholder run --config <file>`, `keyholder first-use --config <file> --scope <s> --expect <file>`,
+    `keyholder stop|resume --config <file>`.
+- Migrations: none. Codes: holder alarms `sealed-chain-fork`, `sealed-first-use-mismatch` (existing),
+  `sealed-channel-key-mismatch`, `sealed-holder-state-busy`, `sealed-holder-state-corrupt`, event
+  `sealed-holder-same-machine`.
+- Tests: `test/holder/pins.test.ts`, `test/holder/state.test.ts`: an online signer's epoch pinned only with a
+  confirmation, a recovery signer's at once, a fork alarms and keeps the pin, a bootstrap only after first use; scope
+  binding; state survives a restart, also a kill between write and rename; a second process on the same `state_dir`
+  refuses; a corrupt file stops the holder; stop and resume survive a restart; files 0600; an event holds no value or
+  label and is spooled while the notifier is down; heartbeat sent and stopped with the process; the self-check.
 - Proof: the tests; manual on the always-on holder's machine: `keyholder run` as the holder user under launchd
-  connects to a test host and pins after first use; after a reboot with FileVault and no automatic login it stays
-  offline until a person logs in, and the heartbeat service raises its alarm after 15 minutes (spike S3 reboot, open
-  in 16.12).
-- Security review: both points of D425 S3; the TLS pin; the bind check; no account on the host; nothing served to a
-  holder no epoch names; holder files 0600 of the holder user.
+  connects to a test host and pins after first use; `keyholder stop` reaches the notifier; after a reboot with
+  FileVault and no automatic login it stays offline until a person logs in, and the heartbeat service raises its alarm
+  after 15 minutes (spike S3 reboot, open in 16.12).
+- Security review: durable state, atomic writes, one process per state; a stop the host cannot lift; events
+  content-free; holder files of the holder user only.
 
 **4e Full verification of `standard` blobs.**
 
+- Config (R11): holder file `identity` and the path of `age` (with `age-plugin-se`), read here.
 - Files, host: sub-paths `GET /keyholder/v1/verify` (blobs of the holder's chains without its `full` attestation, with
   the fields of P6 from `sealed_entry`, `sealed_version`, row `seq` 1 and `sealed_blob`) and `POST
   /keyholder/v1/attestations`; `src/sealed/attestations.ts`, the only writer of `sealed_blob_check`, verifies a
-  `SealedAttest` with the holder's `signing_key` from the signed chain, never the `auth_key`; `SealedMeta.verified`
-  from those rows (16.6).
+  `SealedAttest` with the holder's `signing_key` from the signed chain, never the `auth_key`, and only for the holder
+  the channel authenticated; `SealedMeta.verified` from those rows (16.6).
 - Files, holder: `src/holder/decrypt.ts`, a port: in production `age` with `age-plugin-se`, both spawned by absolute
   path and checked like `trustedSshKeygen`; in tests X25519 through `src/keys/age.ts`. `src/holder/verify.ts`:
-  `checkBlobStructure`, its own unwrap, `parseEnvelope`, the comparison of P6, the floor of P8; it signs `full` with
-  `ok` true or false and zeroes the plaintext.
+  `checkBlobStructure`, the floor of P8 before the decryption, its own unwrap, `parseEnvelope`, the comparison of P6;
+  it signs `full` with `ok` true or false and zeroes the plaintext.
 - P7: doctor `sealed-blob-partly-readable` (fail) for a blob with a `full` `ok` of one holder and a `full` not `ok` of
-  another. In PR 4 only the always-on holder verifies, so it bites with PR 6 (interactive holder) and PR 7 (recovery
-  drill); the always-on holder's own failure raises its alarm at once.
+  another. In PR 4 it cannot fire, since only the always-on holder verifies; the residual of P7 stands until PR 6 and
+  PR 7 (R6). The always-on holder's own failure raises its alarm at once.
 - Doctor: `sealed-unverified` (warn after 24 h, fail after 7 days, per `standard` blob without a valid `full` `ok`;
   `strict` counts from PR 6), `sealed-verify-failed` (fail, a row without `ok`, 16.6).
 - Migrations: none (0040 has `sealed_blob_check`). Codes: `400 sealed-attest-invalid` and the signature codes; holder
@@ -3549,110 +3609,116 @@ same time.
 - Tests: `test/holder/verify.test.ts`, `test/sealed/attestations.test.ts`: client blobs (3e) with another scope, sid,
   version, kind, form, subject, `media_type` (a PDF declared, HTML inside), `valid_until`, `document_date`, or a pad
   that does not match `size_bucket`, each `ok: false` with the alarm; a stanza wrapped with a wrong file key; a
-  `standard` blob of a floored kind; an attestation signed with the `auth_key`; doctor at 24 h − 1 s, 24 h and 7 days;
-  the partial report with two invented holders; the value in no log, attestation or answer.
+  `standard` blob of a floored kind refused without a decryption; an attestation signed with the `auth_key`, or
+  naming another holder; doctor at 24 h − 1 s, 24 h and 7 days; the partial report with two invented holders; the
+  value in no log, attestation or answer.
 - Proof: the tests; manual on the always-on holder's machine: a test blob decrypted with the Secure Enclave key
   without a prompt through the stock plugin, the attestation stored on the test host, no plaintext on disk.
 - Security review: an attestation is never a reason to release; `signing_key`, not `auth_key`; plaintext lifetime
-  (S6); a match against host metadata proves only what the host stored, a mismatch is the alarm; binary paths trusted.
+  (S6 spike); a match against host metadata proves only what the host stored, a mismatch is the alarm; binary paths
+  trusted; the residual of P7 named.
 
-**4f Integrity manifest and root-session push** (proposal §3.1 items 1 and 2).
+**4f-1 Integrity manifest** (proposal §3.1 item 2; R5).
 
 - Statement: `SealedManifest` in `groundnote-sealed-manifest`: `v`, `instance`, `seq`, the image digest from the
-  release build and the start parameters, the fingerprints of root's and the admin's `authorized_keys`, per scope and
-  tier the pinned epoch with its hash, and hashes of `groundnote.json`, `sshd_config`, the PAM files, sudoers, polkit
-  rules, the systemd units of Groundnote and its backup, the members of the `docker` group, owner and mode of the
-  Docker socket, and the list of setuid files; per served scope a signature of a signer of that scope's strict chain
-  over the same bytes, `seq` above the last accepted (Q14).
+  release build and the start parameters (published ports included, 4d-1), the fingerprints of root's and the admin's
+  `authorized_keys`, per scope and tier the pinned epoch with its hash, and hashes of `groundnote.json`, `sshd_config`,
+  the PAM files, sudoers, polkit rules, the systemd units of Groundnote and its backup, the members of the `docker`
+  group, owner and mode of the Docker socket, and the list of setuid files; per served scope a signature of a signer of
+  that scope's strict chain over the same bytes, `seq` above the last accepted (Q14).
 - Migration ops `0043-sealed-manifest` (instance-wide): the manifest as signed and its signatures (proposed).
-- Files: `src/sealed/manifest.ts` (schema and check, no key); the host's report of current values (how it is
-  gathered: F6); sub-path `GET /keyholder/v1/integrity`; CLI `groundnote sealed manifest draft` (ops socket), `sealed
-  manifest verify|sign --file` on the operator's machine (plain values shown before Touch ID), `submit`; holder
-  `src/holder/integrity.ts`: hourly and as a gate for 4h, the epoch values compared with its own pins; a deviation,
-  an unclear answer or a missing report sets the holder stop (4h) until a person lifts it on the holder, and an event.
-  `deploy/pam/` hook (`pam_exec` for `sshd`, `sudo`, `su`, `login`; `optional`, 5 s timeout, a failed push spooled and
-  retried; payload host, account, source address, key fingerprint, time in UTC, never a command) and an operator
-  guide under `docs/guide/`; the setup check on the operator's machine refuses `ForwardAgent yes` for the host (`ssh
-  -G`) and a signer key that is also in `authorized_keys`.
+- Report (F6, decided): a **root-owned reporter** on the host OS (a systemd timer) gathers the values the non-root
+  container cannot read and writes them to a file mounted read-only into the container; the service adds the image
+  digest and serves the report on `GET /keyholder/v1/integrity`. **Residual** (S7): the reporter runs as root, so an
+  active root makes it report the expected values; a signature on the report would need a key on the host, which root
+  holds, so the report is not signed and proves only what the read-only mount shows (no change by the container user).
+  The check catches drift, a careless intruder and every change made through the provider (§3.1 item 2); the
+  provider API check (§3.1 item 2, §5.3) follows after PR 4 as a PR of its own (F6).
+- Files: `src/sealed/manifest.ts` (schema and check, no key); `deploy/integrity-reporter/` (script and units); CLI
+  `groundnote sealed manifest draft` (ops socket), `sealed manifest verify|sign --file` on the operator's machine (plain
+  values shown before Touch ID), `submit`; holder `src/holder/integrity.ts`: hourly and as a gate for 4i, the epoch
+  values compared with its own pins; a deviation, an unclear answer or a missing report sets the holder stop of 4d-2
+  until a person lifts it on the holder, with an event.
 - Codes (proposed): `sealed-manifest-mismatch`, `sealed-manifest-report-missing`, `sealed-manifest-seq`,
-  `sealed-manifest-scope-signature`, the signature codes; setup check `sealed-forward-agent`,
-  `sealed-signer-in-authorized-keys`.
-- Tests (acceptance of proposal §17 PR 4): an image digest, `sshd_config`, `authorized_keys` or a pinned epoch
-  fingerprint that differs, or a missing report, stops releases and raises an event; an unsigned or wrongly signed
-  manifest, a `seq` not above the last, or one signed for only one of two served scopes is refused; the manifest
-  covers sudoers, polkit, `docker` members, socket mode and setuid files; the setup check refuses both cases.
+  `sealed-manifest-scope-signature`, the signature codes.
+- Tests (acceptance of proposal §17 PR 4): an image digest, `sshd_config`, `authorized_keys`, a published port or a
+  pinned epoch fingerprint that differs, or a missing report, sets the stop and raises an event; an unsigned or wrongly
+  signed manifest, a `seq` not above the last, or one signed for only one of two served scopes is refused; the manifest
+  covers sudoers, polkit, `docker` members, socket mode and setuid files.
+- Proof: the tests; manual on the MacBook: a manifest signed with Secretive and Touch ID after the plain values were
+  shown.
+- Security review: the honest limit and the residual above stated in the guide; per-scope signatures and `seq` against
+  replay; the reporter's file not writable by the container.
+
+**4f-2 Root-session push and setup check** (proposal §3.1 item 1; R5).
+
+- Files: `deploy/pam/` hook (`pam_exec` for `sshd`, `sudo`, `su`, `login`; `optional`, 5 s timeout, a failed push
+  spooled and retried; payload host, account, source address, key fingerprint, time in UTC, never a command); an
+  operator guide under `docs/guide/`; the setup check on the operator's machine (`groundnote sealed setup-check`)
+  refuses `ForwardAgent yes` for the host (`ssh -G`) and a signer key of the pinned chains that is also in
+  `authorized_keys`.
+- Migrations: none. Codes (proposed): `sealed-forward-agent`, `sealed-signer-in-authorized-keys`.
+- Tests: the setup check refuses both cases; the hook's payload holds no command; a hook that cannot reach the
+  notifier ends within its timeout with a spooled finding.
 - Proof: manual on a disposable test machine, never the production host: a test root session over SSH, `sudo` and the
-  console reaches the notifier's "fail" endpoint before the shell prompt; with the notifier unreachable the login
-  works and a spooled finding remains. Manual on the MacBook: a manifest signed with Secretive and Touch ID after the
-  plain values were shown.
-- Security review: the honest limit of proposal §3.1 item 2 stated in the guide; the hook can never lock the operator
-  out; no command in the payload; per-scope signatures and `seq` against replay.
+  console reaches the notifier's "fail" endpoint before the shell prompt; with the notifier unreachable the login works
+  and a spooled finding remains.
+- Security review: the hook can never lock the operator out; the limit "PAM logins only" stated (§3.1 item 1).
 
 **4g Release on the host.**
 
+- Config (R11): `release.auto_wait_s` (default 20) and `release.delivery_ttl_s` (at most 120, default 30), read here.
 - Migration scope `0046-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
-  (16.4), append-only, classified (and `sealed_event` if F1 says so).
-- Files: `src/sealed/releases.ts`, the only writer of the three tables; `src/http/routes/sealed-releases.ts`: `POST
-  /v1/sealed/:scope/:sid/releases`, `GET /v1/sealed/releases/:rid?scope=&wait=30`, `GET
-  /v1/sealed/releases?scope=&from=&to=` (approval, `decide`); channel sub-paths `GET /keyholder/v1/requests` (long
-  poll: release id, ref with version, sink, the signed operation verbatim, the signer's `SealedConfirm` with the
-  greatest `at` the host holds, the scope's signed revocations verbatim, the requester as asserted by the host, blob
-  and epoch; 16.9) and `POST /keyholder/v1/outcomes` (`SealedReleaseOutcome` checked with the holder's `signing_key`;
-  for `caller` the plaintext in the same message). `src/sealed/caller-store.ts`: in memory only, one `Buffer` per
-  release, zeroed and dropped after the first fetch or `delivery_ttl_s`; the waiting caller gets it in its own
-  request within `auto_wait_s`, otherwise `202`.
-- Order: 16.8, then the entry and version state, with P12 there; entry-level codes only for a grant with `read`,
-  otherwise `release-denied`. Host cap per grant: a fixed default per grant and 24 hours (proposed: 20), `release-denied`
-  reason `cap`.
+  (16.4), and `sealed_event` in the shape of 16.4 (F1, decided: the confirmation moves here from PR 5); append-only,
+  classified.
+- Files: `src/sealed/releases.ts`, the only writer of the three release tables; `src/sealed/events.ts` reads
+  `sealed_event` (status of a version, the `SealedConfirm` with the greatest `at`) and has no writer in PR 4 (R8);
+  `src/http/routes/sealed-releases.ts`: `POST /v1/sealed/:scope/:sid/releases`, `GET
+  /v1/sealed/releases/:rid?scope=&wait=30`, `GET /v1/sealed/releases?scope=&from=&to=` (approval, `decide`); channel
+  sub-paths `GET /keyholder/v1/requests` (long poll: release id, ref with version, sink, the signed operation verbatim,
+  the signer's `SealedConfirm` with the greatest `at`, the scope's signed revocations verbatim, the requester as
+  asserted by the host, blob and epoch; 16.9) and `POST /keyholder/v1/outcomes` and `/deliveries`.
+- Order: 16.8, then the entry and version state: `409 sealed-pending` and `409 sealed-unconfirmed` (16.6, from PR 5,
+  F1) and P12; entry-level codes only for a grant with `read`, otherwise `release-denied`. Host cap per grant: a fixed
+  default per grant and 24 hours (proposed: 20), `release-denied` reason `cap`.
+- **Delivery path** (R10). An outcome or delivery counts only signed with the `signing_key` of the holder the channel
+  authenticated and naming that holder (S6). `endpoint`: the holder's `SealedDelivery` writes the one
+  `sealed_release_delivery` row; the plaintext never passes the host. `caller`: the plaintext comes in the outcome
+  message and lands in `src/sealed/caller-store.ts`, in memory only, one `Buffer` per release, never logged, zeroed and
+  dropped after the one delivery or after `delivery_ttl_s`. It goes out once: in the answer to the waiting `POST` if
+  the outcome comes within `auto_wait_s`, otherwise in the answer to `GET /v1/sealed/releases/:rid` of the same grant;
+  that answer writes the `sealed_release_delivery` row, every later fetch is `410 release-consumed`.
+- **Plaintext at the caller** (S8): the value goes only to the grant that made the request, in the body of that one
+  answer, with `Cache-Control: no-store` and `handling: "do-not-store"`; the request log keeps the release id, never the
+  body. Beyond that answer the value is the caller's; Groundnote keeps no copy, and MCP's own marking comes with PR 5
+  (16.10). A `rid` of another grant, also one with `sealed-release` on the scope or listed among the requesters,
+  answers like an unknown one (`404 release-unknown`, proposed) and neither gets nor consumes the value.
 - Codes (16.10, PR 4): 403 `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`,
   `operation-revoked`, `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`, `release-denied`;
   202 `release-pending`; 410 `release-expired`, `release-consumed`; 503 `holder-unavailable` (also for `display` and
-  `restore`, which no holder of PR 4 serves); `409 sealed-subject-archived` reused for P12.
-- Tests: every code in order, also for a grant without `read`; a second fetch `410`; the `caller` value gone after
+  `restore`, which no holder of PR 4 serves); 409 `sealed-pending`, `sealed-unconfirmed` (F1);
+  `409 sealed-subject-archived` reused for P12; `404 release-unknown` (proposed).
+- Tests: every code in order, also for a grant without `read`; a version without a confirmation is `sealed-pending`,
+  one whose current label differs from the confirmation's `sealed-unconfirmed` (fixture rows, R8); a second fetch
+  `410`; a fetch by another grant `404` and the value still there for its grant; the `caller` value gone after
   `delivery_ttl_s` (a heap snapshot searched for the invented value's bytes; spike S6) and in no log, request log,
-  `search_log` or Zod issue; exhausted after `max_releases` outcomes; archived and merged-away subject; a fake holder
-  over the channel; off and scope off; the audit only with `decide`.
+  `search_log` or Zod issue; the answer carries `no-store`; an outcome signed by holder A but sent over B's channel
+  refused; exhausted after `max_releases` outcomes; archived and merged-away subject; a fake holder over the channel;
+  off and scope off; the audit only with `decide`.
 - Proof: the tests above.
-- Security review: order without existence leak; plaintext only as a zeroed `Buffer`; outcomes only with the
-  `signing_key`; requester host-asserted; long poll bounded per holder and in time (as D430).
+- Security review: order without existence leak; plaintext only as a zeroed `Buffer`, delivered once to one grant;
+  outcomes and deliveries only signed by the authenticated holder; requester host-asserted; long poll bounded per
+  holder and in time (as D430); no writer of `sealed_event`.
 
-**4h Release on the always-on holder.**
+**4h Direct path and receipts** (Q8, D427; before any release on the holder, S3).
 
-- Files: `src/holder/release.ts`, in this order, first failure answers: replay (release id in the journal) →
-  revocations (P14) → operation signature, scope binding and lifetime (4a) → ref, requester, sink → own count below
-  `max_releases` → caps → holder stop → integrity gate (4f) → tier (`standard` only; `restore` always refused) → for
-  every sink but `display` a signer's `SealedConfirm` (`unconfirmed`), its label against the ref's (`label-mismatch`),
-  the greatest `at` seen and `at` no later than its clock plus 5 minutes → hash pin and rollback (16.6) → blob
-  structure → journal line → decrypt → envelope against the signed ref entry and `op.scope` (`envelope-mismatch`, 16.8)
-  → sink. `src/holder/journal.ts`: hash-chained JSON lines (previous line's SHA-256, release id, op, ref, version,
-  sink, requester, blob hash, `at` in UTC), synced to disk before decrypting. `src/holder/sinks.ts`: `endpoint:<id>`
-  from the holder's allowlist (URL and pinned TLS key), body `groundnote-sealed-endpoint/1` (proposed: `contract`,
-  `release_id`, `op`, `ref`, `kind`, `form`, value or `media_type` and `content_b64`), then `SealedDelivery` to the
-  host; `caller` in the outcome. `src/holder/events.ts`: notifier events of proposal §5.7 (first release per entry and
-  requester, every denial by cap or check, every stop, every operation and recipient set accepted, every re-seal run)
-  and a daily digest; an event carries code, instance, scope, holder, op, ref, reason and time in UTC, never a value,
-  label or subject (proposed). CLI on the holder's machine: `groundnote keyholder stop|resume --config <file>` (P15).
-- Caps: per entry 3 and per scope 20 in 24 hours, per operation `max_releases` (proposal §5.7), set in the holder file
-  only; the host cannot raise them.
-- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped`, `pre-check`, `envelope-mismatch`,
-  `label-mismatch`, `blob-mismatch`, `unconfirmed`, `replay`, `operation`.
-- Tests against a fake host that approves everything (proposal §17 PR 4): no signed operation; ref, requester or sink
-  outside it; beyond `max_releases`; after `not_after`; a journaled release id; each refused. The journal line
-  exists when the decryption fails; `endpoint` plaintext never reaches the fake host (its received bytes searched);
-  no value in logs, the state directory or the temp directory; the two scope tests of 16.8; no confirmation, an older
-  confirmation, a label that differs, `at` + 5 min + 1 ms; another hash and a lower `n`; `lock`, `unlock` and `delete`
-  from invented test signers; `restore`; stop; caps at the boundary; `caller` end to end with 4g.
-- Proof: the tests; manual on the always-on holder's machine: an invented `standard` value released into a local test
-  `endpoint` with the Secure Enclave key, the journal line, the event at the notifier, no plaintext on disk.
-- Security review: fail-closed order on own state; journal before decrypting; replay; requester marked as the host's;
-  endpoint pin; zeroing; events content-free; caps not raisable by the host.
-
-**4i Direct path and receipts** (Q8, D427).
-
-- Files, holder: `src/holder/direct.ts`, a listener on a private interface of the always-on holder's machine (the
-  interactive holder's local socket comes with PR 6); the holder proves its `signing_key` from the signed chain to the
-  signer tool, accepts only a `SealedRevoke` signed by a signer of its scope's strict chain, enforces it at once and
-  answers with a `SealedRevokeReceipt` whose `revoke_sha256` covers the revocation's signed bytes.
+- Config (R11): holder file `direct.listen` (a private interface of the always-on holder's machine), read here.
+- Files, holder: `src/holder/direct.ts`, the listener (the interactive holder's local socket comes with PR 6); the
+  holder proves its `signing_key` from the signed chain to the signer tool, accepts only a `SealedRevoke` signed by a
+  signer of its scope's strict chain, and stores it in `revocations.jsonl` of 4d-2. **The receipt goes out only after
+  that write is synced** (B2): a `SealedRevokeReceipt` whose `revoke_sha256` covers the revocation's signed bytes. The
+  holder also takes the revocations the host relays (`GET /keyholder/v1/revocations?since=`, and with every request of
+  4g) into the same file; a revocation the holder holds binds from then on, also after a restart.
 - Files, signer tool: every revocation `sealed op revoke` signs (and from PR 8 `lock`, `unlock`, `delete`) goes to the
   host and straight to every holder with a `signing_key` in the scope's pinned chains; per revocation the holders whose
   receipt is missing; `groundnote sealed revocations status` warns loudly, names them and the holder stop; after a new
@@ -3660,69 +3726,117 @@ same time.
   signer state directory, never from the host (proposed).
 - Migrations: none. Codes (proposed): `sealed-revoke-unreceipted` (warning), `sealed-receipt-mismatch`, holder
   `sealed-direct-refused`.
-- Tests: a receipt round trip; a receipt of another revocation, holder, instance or scope clears nothing; a receipt
-  signed with the `auth_key` is refused; a message that is no `SealedRevoke`, or one by B's signer, is refused; a new
-  epoch adds a holder that gets the whole list; a revocation the fake host withholds binds over the direct path.
+- Tests: a receipt round trip; no receipt when the sync fails; a receipt of another revocation, holder, instance or
+  scope clears nothing; a receipt signed with the `auth_key` is refused; a message that is no `SealedRevoke`, or one by
+  B's signer, is refused; a new epoch adds a holder that gets the whole list; **a revocation received over the direct
+  path, then a restart of the holder, then a host that withholds it: the holder still refuses** (B2; checked again in
+  4i's release).
 - Proof: manual on the MacBook: `sealed op revoke` signed with Secretive and Touch ID reaches the always-on holder past
   the host, its receipt clears the warning; with the holder unreachable the warning names it and the holder stop.
 - Security review: the path does not depend on the host; the holder pinned by `signing_key`; only revocations
-  accepted; a receipt binds instance, scope, holder and hash; the host cannot clear a warning.
+  accepted; durable before the receipt; a receipt binds instance, scope, holder and hash; the host cannot clear a
+  warning.
 
-**4j Re-seal of `standard` blobs** (P20).
+**4i Release on the always-on holder.**
+
+- Config (R11): holder file `caps`, `endpoints` (allowlist with URL and pinned TLS key) and `pre_release_check`, read
+  here.
+- **Serial decisions** (B1). The holder decides one release at a time per instance: one queue in the one process the
+  lock of 4d-2 admits. Replay, its own counts per operation and the caps are derived from `journal.jsonl` at start and
+  kept in that queue. A release leaves the holder (into a sink or in an outcome) only after its journal line is
+  synced; the state changes of the release (hash pin, highest `n`, greatest confirmation `at`) are synced before as
+  well.
+- Files: `src/holder/release.ts`, in this order, first failure answers: replay (release id in the journal) →
+  revocations of `revocations.jsonl` (P14) → operation signature, scope binding and lifetime (4a) → ref, requester,
+  sink → own count below `max_releases` → caps → holder stop → integrity gate (4f-1) → tier (`standard` only;
+  `restore` always refused) → **kind floor before the decryption** (R1: a `standard` blob whose signed ref names a
+  kind the pinned strict epoch floors is refused, `blobTierAllowed`) → for every sink but `display` a signer's
+  `SealedConfirm` (`unconfirmed`), its label against the ref's (`label-mismatch`), the greatest `at` seen and `at` no
+  later than its clock plus 5 minutes → hash pin and rollback (16.6) → blob structure → journal line, synced →
+  decrypt → envelope against the signed ref entry and `op.scope` (`envelope-mismatch`, 16.8) → sink.
+  `src/holder/journal.ts`: hash-chained JSON lines (previous line's SHA-256, release id, op, ref, version, sink,
+  requester, blob hash, `at` in UTC). `src/holder/sinks.ts`: `endpoint:<id>` from the allowlist, body
+  `groundnote-sealed-endpoint/1` (proposed: `contract`, `release_id`, `op`, `ref`, `kind`, `form`, value or
+  `media_type` and `content_b64`), then `SealedDelivery`; `caller` in the `SealedReleaseOutcome`. Release events of
+  proposal §5.7 through `events.ts` (first release per entry and requester, every denial by cap or check).
+- Caps: per entry 3 and per scope 20 in 24 hours, per operation `max_releases` (proposal §5.7), set in the holder file
+  only; the host cannot raise them.
+- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped`, `pre-check`, `envelope-mismatch`,
+  `label-mismatch`, `blob-mismatch`, `unconfirmed`, `replay`, `operation` (also for `sealed-operation-lifetime`, which
+  the journal and the event name); holder alarm `sealed-blob-floor`.
+- Tests against a fake host that approves everything (proposal §17 PR 4): no signed operation; ref, requester or sink
+  outside it; beyond `max_releases`; after `not_after`; a journaled release id; each refused. **Concurrency** (B1):
+  N requests at once for one operation with `max_releases` 2 give exactly 2 releases; the same release id twice at
+  once gives exactly one. **Floor** (R1): a `standard` blob of a floored kind is refused and the decrypt port is never
+  called. **Restart** (B2): after a restart the journal, counts, hash pins, highest `n`, confirmation `at` and stop
+  hold, and a revocation the fake host now withholds still binds. The journal line exists when the decryption fails;
+  `endpoint` plaintext never reaches the fake host (its received bytes searched); no value in logs, `state_dir` or the
+  temp directory; the two scope tests of 16.8; no confirmation, an older confirmation, a label that differs, `at` +
+  5 min + 1 ms; another hash and a lower `n`; `lock`, `unlock` and `delete` from invented test signers; `restore`;
+  stop; caps at the boundary; `caller` end to end with 4g.
+- Proof: the tests; manual on the always-on holder's machine: an invented `standard` value released into a local test
+  `endpoint` with the Secure Enclave key, the journal line, the event at the notifier, no plaintext on disk.
+- Security review: serial decisions; fail-closed order on durable own state; floor and journal before decrypting;
+  replay; requester marked as the host's; endpoint pin; zeroing; events content-free; caps not raisable by the host.
+
+**4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
 
 - Migration scope `0047-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` (16.4).
 - Files, host: `src/sealed/reseal.ts`, the only writer of both tables and of `sealed_blob` generation > 1; it takes a
   holder upload only to the recipients of the chain's sealing head (`checkBlobStructure`, trigger 0044), with a valid
-  `SealedResealMap`; sub-paths `POST /keyholder/v1/reseal/{start,blob,end}`; a release reads the newest generation.
+  `SealedResealMap` of the authenticated holder; sub-paths `POST /keyholder/v1/reseal/{start,blob,end}`; a release
+  reads the newest generation.
 - Files, holder: `src/holder/reseal.ts`: starts only on a newly pinned standard epoch, decrypts, encrypts to its own
   pin, signs per blob `SealedResealMap` (old → new hash, Q13), and start and end; its hash pin follows the map
-  (16.6). `strict` is re-sealed from PR 6 and PR 7.
-- Codes (proposed): `sealed-reseal-not-pinned`, `sealed-reseal-map-invalid`, `sealed-reseal-run-ended`.
+  (16.6), synced before the upload. **It runs only while the holder stop is not set and the integrity check of 4f-1
+  passes, and halts at once when either changes** (S5); the end report counts what was done. `strict` is re-sealed
+  from PR 6 and PR 7.
+- Codes (proposed): `sealed-reseal-not-pinned`, `sealed-reseal-map-invalid`, `sealed-reseal-run-ended`,
+  `sealed-reseal-halted`.
 - Tests: no re-seal before the pin; the map checked with the `signing_key`, never the `auth_key`; a confirmation
-  carries over only through the map; the hash pin follows; an upload to another set is refused; the end report's
-  count.
+  carries over only through the map; the hash pin follows; an upload to another set is refused; a stop and an
+  integrity deviation each halt a running re-seal; the end report's count.
 - Proof: the tests; manual on the always-on holder's machine with the Secure Enclave key.
-- Security review: Q13; plaintext lifetime; generations; nothing re-sealed to an epoch without pin evidence.
+- Security review: Q13; plaintext lifetime; generations; nothing re-sealed to an epoch without pin evidence, while
+  stopped, or with a failed integrity check.
 
 **What stays for later PRs.**
 
 - PR 5: MCP tools `sealed_operation_propose`, `sealed_release`, `sealed_release_status`; `resolve` and the lists
-  (through `merged_from`); a contract test per error code; `sealed-pending` and `sealed-unconfirmed` unless F1 moves
-  them into 4g.
-- PR 6: the interactive holder, `display`, `user-denied`, `interactive_ttl_s`, the `SealedConfirm` from `display` (the
-  first release outside `display` needs it), the batch full verification of `strict` blobs, its local socket for the
-  direct path, the signer tool's confirmation list, the refusal of public identifiers as kinds (16.3).
-- PR 7: recovery, canary drill, re-seal after the loss of the interactive holder.
+  (through `merged_from`); a contract test per error code.
+- PR 6: the interactive holder, `display`, `user-denied`, `interactive_ttl_s`, the writer of `confirm` rows from
+  `display` (the first real release outside `display` needs it), the batch full verification of `strict` blobs, its
+  local socket for the direct path, the signer tool's confirmation list, the refusal of public identifiers as kinds
+  (16.3); with it the residual of P7 begins to close.
+- PR 7: recovery, canary drill, re-seal after the loss of the interactive holder; the recovery stanza checked.
 - PR 8: signing and routes of `lock`, `unlock`, `delete` (`423 sealed-locked`, `410 sealed-deleted`), versions n > 1,
   the revocation list after a restore, Q16; only then the `sealed` block in production.
 - PR 10: the sink `restore`. PR 11: the test release into `display` with its bound of 1 day and how host and holder
-  recognise it. PR 14: stats, cap suggestions, reconcile.
+  recognise it. PR 14: stats, cap suggestions, reconcile. After PR 4, a PR of its own: the provider API check (F6).
 
 **Proposed in this cut** (technical, for the maintainers; nothing here is decided): the holder statements and their
-namespaces (4a); `src/sealed/operation.ts` shared by signer tool, host and holder; `sealed.channel.listen` and the
-channel message form (4d); `src/holder/` with AT-S3; the decrypt port (4e); the ops table of the manifest (4f); the
-host cap of 20 per grant and 24 hours (4g); the endpoint body and the event content (4h); holder addresses from the
-operator's file (4i); the sub-paths of `/keyholder/v1/*`; every code marked proposed; `revocations-stale` removed.
+namespaces (4a); `src/sealed/operation.ts` shared by signer tool, host and holder; `sealed.channel.listen`, the channel
+message form and its pre-checks (4d-1); `src/holder/` with AT-S3 and the files of `state_dir` (4d-2); the decrypt port
+(4e); the ops table of the manifest and the reporter's form (4f-1); the host cap of 20 per grant and 24 hours and `404
+release-unknown` (4g); holder addresses from the operator's file (4h); the endpoint body and the event content (4d-2,
+4i); the sub-paths of `/keyholder/v1/*`; every code marked proposed.
 
-**Open for the operator or the coordinator** (with recommendation; not decided here):
+**Decided by the coordinator** (2026-11-11, technical):
 
-- F1 (coordinator) No path of PR 4 writes a `SealedConfirm`, and `sealed_event` with the codes `sealed-pending` and
-  `sealed-unconfirmed` belongs to PR 5 (16.4, 16.10). Options: (a) 4g creates `sealed_event` and the host's state check
-  with both codes, the writer of `confirm` staying PR 6, tests inserting signed test rows directly; (b) they stay in
-  PR 5 and the host's state check of PR 4 treats every version as `pending`, so only the holder's `unconfirmed` is
-  tested end to end. Recommendation: (a), so the host order of 16.8 is complete when releases first exist.
-- F2 (coordinator) Re-seal (4j): keep it in PR 4, as the rows of 16.4 say, or move it to PR 7. Recommendation: keep
-  it, last, since a new standard epoch without re-seal leaves old blobs on the removed holder's stanza.
-- F3 (coordinator) Which signals doctor uses for P17: the peer address (loopback or one of the host's own addresses;
-  behind container port publishing the address may be the gateway) and a `machine` value in the holder's signed hello
-  compared with the host's machine id. Recommendation: both, as a warning; root can forge either.
-- F4 (operator) Which service outside the always-on holder's machine takes the heartbeat and the notifier events and
-  forwards the alarm to Signal. Recommendation: a dead-man check of the kind `backup.deadman_url` uses, with a grace
-  of 15 minutes.
-- F5 (operator) A machine for the always-on holder that is not the host's (D427), and a disposable test machine for the
-  root-session proof of 4f, before those manual proofs.
-- F6 (coordinator) Who gathers the host's integrity report (the service runs as a non-root container and cannot read
-  `sshd_config`, sudoers or setuid files itself), and whether the provider API check of proposal §3.1 item 2 and §5.3
-  is part of PR 4. Recommendation: a root-owned reporter on the host OS writes the values to a file mounted read-only
-  into the container; the provider API check as a PR of its own after PR 4, since it needs a provider token on the
-  holder.
+- F1: the `SealedConfirm` moves to 4g: `sealed_event` with its read and the host's codes `sealed-pending` and
+  `sealed-unconfirmed`; no writer in PR 4, test fixtures only (R8).
+- F2: the re-seal of `standard` stays in PR 4, as 4j.
+- F3: a shared machine of host and always-on holder gives a warning only (doctor `sealed-holder-same-machine`, the
+  holder's self-check). **Residual** (S7): both see a misconfiguration, not what root forges; a host in a VM on the
+  holder's machine, reached through a bridge address, or the Docker gateway as peer address passes unseen. The rule of
+  16.8 stands: they must run on separate machines.
+- F6: the integrity report comes from a root-owned reporter (4f-1, residual named there); the provider API check is a
+  PR of its own after PR 4.
+
+**Open for the operator** (with recommendation; not decided here):
+
+- F4: which service outside the always-on holder's machine takes the heartbeat and the notifier events and forwards
+  the alarm to Signal. Recommendation: a dead-man check of the kind `backup.deadman_url` uses, with a grace of 15
+  minutes.
+- F5: a machine for the always-on holder that is not the host's (D427), and a disposable test machine for the
+  root-session proof of 4f-2, before those manual proofs.
