@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows
   refuses a `GROUNDNOTE_DEV_MCP_TOKEN` in `gn_` or `gna_` format with `dev-token-format`. Classification ruleset `r14`:
   `sec-groundnote` also rejects a `gna_` bearer in a source or a proposal; stored `secret-detected` rejections run
   again once under `r14`.
+- MCP surface of an agent grant (architecture.md §5.4, D433, slice G4): an agent lists only its twelve read tools and
+  the prompt `prepare_reply`; any other tool is an unknown tool (`MCP error -32602: Tool <name> not found`) instead of
+  the tool error `channel-not-allowed`. `entity_knowledge` is open to agents and reads the page without writing or
+  pruning the shared page cache and without starting a summary. Persons see every tool and prompt as before.
 - Optional agent application on the MCP channel (architecture.md §5.1, D431): `access.aud_mcp_agent` with
   `access.agent_emails` (both or neither). A JWT valid for that audience is accepted on `/mcp` only and only for a
   listed e-mail, else 401, also when a person grant exists for the e-mail or the token names `aud_mcp` as well;
