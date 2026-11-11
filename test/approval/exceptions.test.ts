@@ -280,6 +280,20 @@ describe("GET /approval/exceptions", () => {
     for (const part of [SECRET_VALUE, "Hund1234", "1234!", "WLAN lautet"]) expect(page).not.toContain(part);
   });
 
+  it("names the grant of a finding as an agent: by its label, by the common name of an access agent, never by a token hash", async () => {
+    const s = await setup();
+    const agent = (auth: "access-agent" | "agent-bearer", identity: string, label: string | null): string =>
+      s.f.stores.ops.createGrant({ kind: "agent", auth, identity, scopes: ["acme"], rights: ["read"], label, expiresInDays: 30 }).id;
+    const hash = "b".repeat(64);
+    const grants = [agent("agent-bearer", "a".repeat(64), "Nachtlauf"), agent("access-agent", "runner.example", null), agent("agent-bearer", hash, null)];
+    const insert = s.db.prepare("INSERT INTO secret_finding (source_id, ruleset, patterns, grant_id, channel, found_at) VALUES (NULL, 'r14', '[\"sec-groundnote\"]', ?, 'mcp', ?)");
+    for (const id of grants) insert.run(id, NOW.toISOString());
+    const page = await s.page("/approval/exceptions?scope=acme");
+    const secrets = page.slice(page.indexOf('id="secrets"'), page.indexOf('id="large-subtree"'));
+    for (const label of ["the agent “Nachtlauf” via mcp.", "the agent “runner.example” via mcp.", "an agent token via mcp."]) expect(secrets).toContain(label);
+    expect(page).not.toContain(hash);
+  });
+
   it("lists a pending agent move of a subtree larger than subtree_max_nodes, and not a small one", async () => {
     const s = await setup({ mode: "autonomous", subtree_max_nodes: 2 });
     const agent = s.f.person("agent@example.org", ["acme"], ["read", "propose"]);
