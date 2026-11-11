@@ -247,7 +247,7 @@ describe("stage c in search() (stages-b-c.md §7–§9)", () => {
     const capped = await run(w.stores, BODY, NOW, SETTINGS, stages);
     expect(capped.stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0.04 USD per grant reached (2026-11, Europe/Berlin)" });
     expect(stable(capped)).toEqual(stable(plain));
-    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", channel: "api" } });
+    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", kind: "service", channel: "api" } });
     expect(other.stages.c.state).toBe("ran");
   });
 
@@ -255,7 +255,7 @@ describe("stage c in search() (stages-b-c.md §7–§9)", () => {
     const w = world();
     const stages = stagesWith(w, new FakeJev([SCORED, SCORED]));
     await run(w.stores, BODY, NOW, SETTINGS, stages);
-    await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", channel: "api" } });
+    await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", kind: "service", channel: "api" } });
     expect(w.stores.ops.db.prepare("SELECT grant_id, calls FROM ai_usage ORDER BY grant_id").all()).toEqual([{ grant_id: "service:1", calls: 1 }, { grant_id: "service:2", calls: 1 }]);
   });
 
@@ -274,7 +274,7 @@ describe("stage c in search() (stages-b-c.md §7–§9)", () => {
     await run(w.stores, BODY, NOW, SETTINGS, stages);
     const same = await run(w.stores, BODY, NOW, SETTINGS, stages);
     expect(same.stages.c.state).toBe("budget");
-    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", channel: "api" } });
+    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", kind: "service", channel: "api" } });
     expect(other.stages.c.state).toBe("ran");
     expect(jev.calls).toHaveLength(2);
   });
@@ -442,7 +442,7 @@ describe("stage c under parallel searches (D267)", () => {
     const jev = slowJev(5);
     const capUsd = 0.001;
     const stages = stageWith(w, jev.fetch, { ...ON, monthly_cap_usd: capUsd, monthly_cap_usd_per_grant: capUsd });
-    const results = await Promise.all(Array.from({ length: 100 }, (_, i) => run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: `service:${String(i % 25)}`, channel: "api" } })));
+    const results = await Promise.all(Array.from({ length: 100 }, (_, i) => run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: `service:${String(i % 25)}`, kind: "service", channel: "api" } })));
     const oneCall = Math.max(...(w.stores.ops.db.prepare("SELECT cost_nusd / calls AS n FROM ai_usage").all() as { n: number }[]).map((row) => row.n));
     expect(jev.seen.most).toBeLessThanOrEqual(RERANK_CALLS_PER_INSTANCE);
     expect(jev.seen.most).toBeGreaterThan(RERANK_CALLS_PER_GRANT);

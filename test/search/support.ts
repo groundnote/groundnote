@@ -21,7 +21,7 @@ export const SETTINGS: SearchRunSettings = {
   lexical: resolveOptions({ synonyms: SYNONYMS, languages: LANGUAGES }),
 };
 
-export const CALLER = { grantId: "service:1", channel: "api" } as const;
+export const CALLER = { grantId: "service:1", kind: "service", channel: "api" } as const;
 
 /** Created scopes `acme` and `beta`, each with source `jamie:m1`. */
 export function searchScopes(): { stores: Stores; acme: Db; beta: Db } {
