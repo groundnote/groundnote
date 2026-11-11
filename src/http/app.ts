@@ -50,6 +50,7 @@ import { registerSources, SOURCES_PATH } from "./routes/sources.js";
 import { registerStatus } from "./routes/status.js";
 import { registerStructure } from "./routes/structure.js";
 import { registerWellKnown } from "./routes/well-known.js";
+import { LARGE_ANSWER_BYTES, OPEN_ANSWERS_PER_GRANT, OpenAnswers } from "./open-answers.js";
 
 export interface AppDeps {
   env: Env;
@@ -75,6 +76,10 @@ export interface AppDeps {
   gmailKeys?: JWTVerifyGetKey;
   /** `encryptToRecipients` of `src/keys/age.ts`: the composition root hands it to the sealed store, which imports no key (D422). */
   sealEncrypt: SealDeps["encrypt"];
+  /** Large answers a grant has open at once (D432); tests bring a smaller bound. */
+  openAnswers?: OpenAnswers;
+  /** Exports the instance builds or sends at once (D432); tests bring their own. */
+  openExports?: OpenAnswers;
 }
 
 export interface AppEnv {
@@ -91,6 +96,8 @@ export interface RouteDeps extends AppDeps {
   proposalProbes: RateLimiter;
   /** Failed quote probes per grant, on both channels: the expensive answer, and one an honest agent seldom gets. */
   quoteRefusals: RateLimiter;
+  openAnswers: OpenAnswers;
+  openExports: OpenAnswers;
 }
 
 export const BODY_LIMIT = 256 * 1024;
@@ -196,6 +203,8 @@ export function createApp(deps: AppDeps): App {
     errors: { publicUrl: deps.config.public_url, log: deps.log },
     proposalProbes: new RateLimiter(deps.config.limits.grant_requests_per_minute, deps.now),
     quoteRefusals: new RateLimiter(deps.config.limits.requests_per_minute, deps.now),
+    openAnswers: deps.openAnswers ?? new OpenAnswers(OPEN_ANSWERS_PER_GRANT, Number.POSITIVE_INFINITY, LARGE_ANSWER_BYTES),
+    openExports: deps.openExports ?? new OpenAnswers(1, 1),
   };
   const app = new Hono<AppEnv>();
   app.use("*", authenticate(routeDeps));

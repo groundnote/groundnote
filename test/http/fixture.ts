@@ -70,6 +70,9 @@ export interface FixtureOptions {
   memory?: Partial<MemoryRuntime>;
   /** The sealed store's encryption; a test wraps `encryptToRecipients` to look at the request while it is sealed. */
   sealEncrypt?: AppDeps["sealEncrypt"];
+  /** The bounds on open answers (D432), smaller in a test. */
+  openAnswers?: AppDeps["openAnswers"];
+  openExports?: AppDeps["openExports"];
 }
 
 /** The real memory runtime of a test app: no reranker, no network, secrets from `env`. */
@@ -145,6 +148,8 @@ function build(
   const secrets = feederSecrets(config, env);
   const app = createApp({
     sealEncrypt: options.sealEncrypt ?? encryptToRecipients,
+    ...(options.openAnswers === undefined ? {} : { openAnswers: options.openAnswers }),
+    ...(options.openExports === undefined ? {} : { openExports: options.openExports }),
     env: parseEnv(env),
     config,
     feederSecrets: secrets,

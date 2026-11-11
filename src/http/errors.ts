@@ -38,6 +38,8 @@ export type ErrorCode =
   | "source-control-char"
   | "source-too-large"
   | "source-busy"
+  | "answers-open"
+  | "export-running"
   | "mail-no-text"
   | "source-rule-limit"
   | "payload-too-large"
