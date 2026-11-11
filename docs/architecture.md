@@ -2953,10 +2953,18 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   and `move-requests.ts` call in a scope under `sealed.scopes`. The page: `src/approval/sealed-listing.ts` (the read)
   and `src/approval/sealed-views.ts` (the section "Names of sealed subjects"); archived and redacted entities are
   not listed; `revert` is offered only where a pending or adopted version can be taken back, since otherwise it
-  answers `already-decided`. Homoglyphs: where the name now differs from the confirmed name or from a label, the
-  page shows the differing code points of both after their common start and end (`U+0410` where the confirmed name
-  has `U+0041`), and the pill "Unusual characters" as on the other items. §9: `preselected` takes the held entities;
-  a held row says "Confirm its name on its own first". Fail-closed: when the read of the listing throws, the page
+  answers `already-decided` (decided by the orchestrator, 2026-11-11), and it says "Revert: archive the new entity"
+  where it would archive, as on the other items. Homoglyphs: one block "Check this name" under the name says, for the
+  confirmed name, for a label that differs from both name and confirmed name, and for every differing alias, which
+  letter differs, in which script and with which code point ("Looks the same but is a different name: letter 1 is
+  Cyrillic А (U+0410), the confirmed name has Latin A (U+0041). Confirm only if that is intended."), compared after
+  the common start and end; known scripts are named, any other is "other". Under "Name now" the differing letters are
+  marked, and every name, alias and label stands in `<bdi>`, so a right-to-left character cannot turn the text around
+  it. The status says "Name changed since confirmed" where a confirmed name exists. §9: `preselected` takes the held
+  entities; a listed entity's box is disabled and links to its listing ("Confirm its name above first"), an entity
+  whose name differs from the confirmed one says "Confirm its name on its own first", and with an unreadable listing
+  every entity says "Not preselected: sealed subjects could not be read" (the server checks again in every case).
+  The intro and `GET /approval` count the names that wait and link to the listing. Fail-closed: when the read of the listing throws, the page
   logs `sealed-listing-error` (the error's name only), says that the subjects could not be read and preselects no
   entity; bulk and move check again in their own transaction, and a failed read there rolls it back. Off: without
   the `sealed` block or outside `sealed.scopes` the route reads no sealed table and preselects as before. Not done
@@ -2965,7 +2973,12 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   identity) and some 25 test files: a cut of its own. Proof: `test/structure/sealed-listing.test.ts` (listing,
   revived entity after a split, bulk and move, homoglyph code points, escaping, fail-closed),
   `test/approval/sealed-listing.test.ts` (page without a value, no preselection, off state). UI: designer acceptance
-  against DESIGN.md is still open.
+  against `src/approval/style.ts` (no DESIGN.md in the repository), findings D1–D11 taken over.
+- **Binding for later PRs** (security review of 3c, 2026-11-11):
+  - *PR 4:* the release refuses a subject entity that is archived or was merged away, not only a label that differs:
+    such an entity falls out of this listing, so no person is asked about its name again.
+  - *PR 9 and 10:* `confirmedSameAs` counts a link review with `via` `bulk` or `move` as confirmed; the resolution
+    must check whether a bulk confirmation of a `same_as` link is enough to follow a merge.
 
 **3d Documents.**
 

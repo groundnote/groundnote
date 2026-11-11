@@ -258,9 +258,11 @@ link. Everything else is grouped under "No source named". An item is **not** pre
 exception other than `parent-unconfirmed` (it shows its reason, the form is the look), unusual characters in a name,
 an injection signal or a similar entity, or when its parent is neither settled nor preselected
 in this or an earlier form, or, in a scope under `sealed.scopes`, when it would be refused with `name-unconfirmed`
-(below; the row says "Confirm its name on its own first"); so the forms as shown, sent from the top, are never
-refused. When the subjects of sealed entries cannot be read, no entity is preselected and the page says so
-(fail-closed, architecture.md §16.13 3c). `scope-question` is never
+(below); so the forms as shown, sent from the top, are never refused. An entity listed under sealed subjects has a
+disabled box and the link "Confirm its name above first"; one whose name differs from its confirmed name says
+"Confirm its name on its own first". When the subjects of sealed entries cannot be read, no entity is preselected,
+each says "Not preselected: sealed subjects could not be read", and the page says so (fail-closed, architecture.md
+§16.13 3c). `scope-question` is never
 preselected (D253): what a scope is about is answered one by one, and what is below a new top-level entity follows
 once it is confirmed. The single forms below stay.
 
@@ -271,10 +273,11 @@ the confirmed name. Archived and redacted entities are not listed. The listing i
 rows, `entity_version` and `review`, and shows the name now, the aliases, the confirmed name (or none), who gave the
 name and when (`changed_by`, `changed_at`), the sealed entries by kind and ref, never a value, and the forms `confirm`
 ("Confirm this name", `POST /v1/reviews` on the current version, approval channel, `decide`, CSRF) and, where a
-pending or adopted version can be taken back, `revert`. Where the name now differs from the confirmed name or from a
-label, the page shows the differing code points of both after their common start and end (`U+0410` where the
-confirmed name has `U+0041`), since letters that look alike read the same (homoglyphs). Outside `sealed.scopes`
-nothing of this reads a sealed table.
+pending or adopted version can be taken back, `revert`. Letters that look alike read the same (homoglyphs), so a
+block "Check this name" names, for the confirmed name, a differing label and every differing alias, the letter that
+differs, its script and its code point ("letter 1 is Cyrillic А (U+0410), the confirmed name has Latin A (U+0041)"),
+and "Name now" marks the differing letters. Names, aliases and labels stand in `<bdi>`. The intro of the page and the
+section on `GET /approval` count the names that wait. Outside `sealed.scopes` nothing of this reads a sealed table.
 
 `POST /v1/reviews/bulk`, approval channel, right `decide`, CSRF as for reviews, form fields `target`
 (repeated) and `csrf`, or JSON `{targets: string[]}` with the `csrf` header. 1–500 targets of one scope,
