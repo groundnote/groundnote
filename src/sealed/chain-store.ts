@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { SealedConfig } from "../config/sealed.js";
 import type { Db } from "../db/connection.js";
 import type { EpochCode, Failure, PinConfirmCode, PinnedChains, PinnedEpoch, SealedContext, SignedBytes, Tier } from "./chain.js";
-import { baseOf, canonicalJson, effectiveChain, epochSha256, parseSignedStatement, pinDecision, recipientFingerprint, verifyNextEpoch, verifyPinConfirm } from "./chain.js";
+import { baseOf, canonicalJson, effectiveChain, epochSha256, FUTURE_SKEW_MS, parseSignedStatement, pinDecision, recipientFingerprint, verifyNextEpoch, verifyPinConfirm } from "./chain.js";
 import { sshFingerprint } from "./ssh-signature.js";
 import type { RecipientSet, SealedSigner, SignerRole, SshFingerprint, Supersedes } from "./statements.js";
 import { AgeRecipient, HolderId, RecipientSet as RecipientSetSchema, SealedSigner as SealedSignerSchema, SshPublicKey, sshKeyBlob } from "./statements.js";
@@ -290,9 +290,6 @@ export async function submitEpoch(input: { db: Db; ctx: SealedContext; scopeTier
 
 export type PinConfirmStoreCode = EpochCode | PinConfirmCode | "sealed-epoch-unknown" | "sealed-epoch-voided" | "sealed-pin-confirm-time" | "sealed-pin-confirm-exists";
 
-/** How long after it arrived a confirmation may say it was signed; as trigger `sealed_pin_confirm_time` (0041). */
-const CONFIRM_SKEW_MS = 5 * 60 * 1000;
-
 /** A rebase voided the stored epoch or, for standard, the strict epoch it was checked against (D423). */
 function voided(chains: Chains, entry: Entry): boolean {
   if (entry.voidedBy !== null) return true;
@@ -321,7 +318,8 @@ export async function submitPinConfirm(input: { db: Db; ctx: SealedContext; tier
   const statement = parseSignedStatement("groundnote-sealed-pin", input.signed.bytes);
   if (!statement.ok) return statement;
   const at = Date.parse(statement.statement.at);
-  if (at < Date.parse(set.created_at) || at > input.now.getTime() + CONFIRM_SKEW_MS) return failure("sealed-pin-confirm-time");
+  // The same 5 minutes as trigger `sealed_pin_confirm_time` (0041), which cannot import the constant.
+  if (at < Date.parse(set.created_at) || at > input.now.getTime() + FUTURE_SKEW_MS) return failure("sealed-pin-confirm-time");
   const { holder, setSha256 } = confirm.confirm;
   const refused = db
     .transaction((): PinConfirmStoreCode | null => {

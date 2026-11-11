@@ -12,6 +12,8 @@ import { ScopeName } from "./scope-name.js";
 
 /** The kind of a sealed entry: a key of `sealed.kinds`, named in envelopes and in the strict chain's `kind_floors`. */
 export const SealedKind = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
+/** The key of `sealed.purposes` (16.3, admitted with its reader in 4b); a signed operation names one (16.8). */
+export const PurposeCode = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
 
 const SealedScope = z
   .object({

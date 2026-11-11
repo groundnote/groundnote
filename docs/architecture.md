@@ -2331,8 +2331,10 @@ const SealedSeal = z.object({ ...Signed, candidate: CandidateId, kind: SealedKin
 const SealedDismiss = z.object({ ...Signed, candidate: CandidateId, sid: Sid, at: Instant }).strict();      // -dismiss
 const SealedRevoke = z.object({ ...Signed, action: z.enum(["revoke-op", "lock", "unlock", "delete"]),
   target: z.union([OpId, Sid]), at: Instant }).strict();                        // -revoke
+const StateId = z.string().regex(/^[0-9a-f]{32}$/);                    // 128 random bits of the holder's state.json (16.14 4d-2, U1)
+const Nonce = z.string().regex(/^[0-9a-f]{64}$/);                      // the signer tool's probe nonce, 32 bytes as in D425
 const SealedRevokeReceipt = z.object({ ...Signed, holder: HolderId, revoke_sha256: Sha256, // PR 4, D427
-  at: Instant }).strict();  // -revoke-receipt, by an always-on or interactive holder with its signing_key; revoke_sha256 over the revocation's signed bytes (16.8)
+  state_id: StateId, at: Instant }).strict();  // -revoke-receipt, by an always-on or interactive holder with its signing_key; revoke_sha256 over the revocation's signed bytes (16.8); state_id its current state (4a, U1)
 const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1),
   set_sha256: Sha256, holder: HolderId, at: Instant }).strict();             // -pin, by the interactive holder (D420)
   // SHA-256 of the set's signed bytes; signed with the signing_key of an interactive holder of the epoch it builds on (the
@@ -2341,7 +2343,42 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   // window; stored from PR 2b (scope migration 0041)
 // SealedOperation: -op (16.8). SealedManifest: -manifest, instance-wide with a `seq` (PR 4); a holder accepts it only with, for
 // every scope it serves, a signature of a signer of that scope's strict chain over the same bytes, and only with a seq above the last it accepted (Q14)
+// Holder statements of PR 4 (4a; names, ids and fields proposed), each signed with the signing_key of the holder it names (S6):
+const ReleaseId = z.string().regex(/^rel-[a-z0-9]{12}$/);  const ResealRunId = z.string().regex(/^rs-[a-z0-9]{12}$/);
+const ReleaseReason = z.enum(["cap", "stopped", "pre-check", "user-denied", "envelope-mismatch", "label-mismatch",
+  "blob-mismatch", "unconfirmed", "replay", "operation"]);               // the reasons of release-denied (16.10), never a value
+const SealedReleaseOutcome = z.object({ ...Signed, holder: HolderId, release_id: ReleaseId, op: OpId,
+  ref: SealedRef /* with @n */, blob_sha256: Sha256, outcome: z.enum(["released", "denied"]),
+  reason: ReleaseReason.nullable(), sink: Sink, decided_at: Instant }).strict(); // -outcome; reason null iff released; `expired` is the host's, unsigned; a caller value travels beside it (T4)
+const SealedDelivery = z.object({ ...Signed, holder: HolderId, release_id: ReleaseId, op: OpId, sink: Sink,
+  delivered_at: Instant }).strict();                                    // -delivery
+const SealedResealStart = z.object({ ...Signed, holder: HolderId, run: ResealRunId, tier: z.enum(["standard", "strict"]),
+  epoch: z.number().int().min(1), set_sha256: Sha256, started_at: Instant }).strict(); // -reseal-start; set_sha256 binds the pinned set as in SealedPinConfirm (D423)
+const SealedResealMap = z.object({ ...Signed, holder: HolderId, run: ResealRunId, sid: Sid, n: N,
+  old_sha256: Sha256, new_sha256: Sha256, at: Instant }).strict();      // -reseal-map (Q13)
+const SealedResealEnd = z.object({ ...Signed, holder: HolderId, run: ResealRunId, count: z.number().int().min(0),
+  ended_at: Instant }).strict();                                        // -reseal-end
+const SealedHolderState = z.object({ ...Signed, holder: HolderId, state_id: StateId, nonce: Nonce,
+  at: Instant }).strict();                                              // -holder-state, the answer to the signer tool's probe (4h)
+const SealedRevocationList = z.object({ ...Signed, holder: HolderId, state_id: StateId,
+  revoke_sha256: z.array(Sha256).max(10_000), at: Instant }).strict();  // -revocation-list, by a signer of the strict chain; strictly ascending; no head, no freshness rule (D427); 10 000 ≈ 670 KB, every revocation of a scope's life
+// Outside SEALED_STATEMENTS: groundnote-sealed-enroll and groundnote-sealed-channel (D425); groundnote-sealed-revocation-head is never used again (D427)
 ```
+
+**Pure checks of operations and revocations** (`src/sealed/operation.ts`, 4a; no key, D422), called alike by signer
+tool, host and holder: `verifyOperation(ctx, strict, signed)` through `verifyScopeStatement` (`src/sealed/chain.ts`, same
+answer with `statement` and `signer` `{fingerprint, role}`; canonical bytes, `instance` and `scope`, every ref in
+`op.scope` by its `precheck` before any `ssh-keygen` is spawned, `sealed-operation-ref-scope`; a signature by a signer of
+`strict`, the pinned strict chain of `op.scope`, otherwise `sealed-operation-signer`; the other signature codes as above);
+`operationLifetime(op, now, maxDays)` (`OPERATION_MAX_DAYS = 7`, `maxDays` only lowers it; `not_after` at most that many
+days after `now` and after `created_at`, `created_at` at most 5 minutes after `now`; each refusal
+`sealed-operation-lifetime`); `notInFuture(at, now)` (`sealed-statement-future` beyond the clock plus 5 minutes); both
+refuse an instant `Date.parse` cannot read (fail-closed). The 5 minutes are one constant, `FUTURE_SKEW_MS` in
+`chain.ts`, shared with the pin-confirmation check of `chain-store.ts`. `verifyScopeStatement` throws for a `strict`
+chain of another instance or scope than its context (a caller's bug, never an answer). `revocationState(revocations,
+scope, sid)`, scope and sid branded (`SealedScopeName`, `SealedSid`) so they cannot be swapped
+(`deleted` forever, else the `lock` or `unlock` with the greatest `at`, `lock` on a tie; revocations of another scope are
+left out, since a sid is named per scope and the holder keeps one revocation file for every scope it serves).
 
 - `strict` lists no always-on recipient; `standard` exactly one always-on (Q9), at least one interactive and
   one recovery recipient; the signed `RecipientSet` states this (`chainShape`), so holders, CLI and
@@ -2595,16 +2632,16 @@ operation for every use.
 ```ts
 const SealedOperation = z.object({                                      // namespace groundnote-sealed-op
   ...Signed, op: OpId,
-  purpose: z.object({ code: PurposeCode, note: z.string().max(200) }),  // code allowed in scope; note scanned
+  purpose: z.object({ code: PurposeCode, note: z.string().max(200) }).strict(), // code allowed in scope; note scanned; PurposeCode like SealedKind (4a)
   refs: z.array(z.object({ ref: SealedRef, kind: SealedKind, subject: Subject,
           subject_label: z.string().min(1).max(200).optional(),          // current row's label, a confirmed name (16.4); present iff subject.type is "entity" (Q11)
           sealed_label: z.string().min(1).max(200).optional(),           // label of row seq 1, present iff it differs
           named: z.object({ by: z.string().max(80), at: Instant }).strict().optional(), // who gave the label and when (16.8)
         }).strict().superRefine(refLabels))                              // labelOnlyForEntity; sealed_label and named only with subject_label
           .min(1).max(50),                                              // every ref in `scope`; versions allowed
-  requesters: z.array(GrantId).min(1).max(5),
+  requesters: z.array(GrantId).min(1).max(5),                            // GrantId: /^(?:person|service):[1-9]\d{0,8}$/ (4a)
   sinks: z.array(z.union([z.literal("display"), z.literal("caller"), z.literal("restore"),
-                          z.string().regex(/^endpoint:[a-z][a-z0-9-]{1,39}$/)])).min(1),
+                          z.string().regex(/^endpoint:[a-z][a-z0-9-]{1,39}$/)])).min(1).max(10), // 10: shown to the signer, caps the bytes (4a)
   max_releases: z.number().int().min(1).max(50), not_after: Instant, created_at: Instant,
 }).strict(); // not_after ≤ operation_max_days
 ```
@@ -2658,8 +2695,8 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   lack of news from a signer, and nothing rests on a daily Touch ID. The holder stop and the caps stay.
   - **Receipt** (PR 4). Every holder with a `signing_key` (`always-on`, `interactive`; a `recovery`
     recipient has none and sends none) answers every revocation it receives over the direct path with a
-    `SealedRevokeReceipt` (16.5): `instance`, `scope`, its `holder` id and `revoke_sha256`, the SHA-256 of the
-    revocation's signed bytes, in its own namespace `groundnote-sealed-revoke-receipt`, apart from
+    `SealedRevokeReceipt` (16.5): `instance`, `scope`, its `holder` id, `revoke_sha256`, the SHA-256 of the
+    revocation's signed bytes, and its current `state_id` (4a, U1), in its own namespace `groundnote-sealed-revoke-receipt`, apart from
     attestation, pin confirmation and release outcome; the dropped head's name and its literal
     `groundnote-sealed-revocation-head` are never used again. The signer tool checks a receipt with that
     holder's `signing_key` from the pinned chain and clears the warning for one revocation and one holder only
@@ -3643,7 +3680,12 @@ never touch the same files at the same time.
 | 4i release on the holder | 4e, 4f-1, 4g, 4h | – | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
 | 4j re-seal of `standard` | 4i | scope 0047 | – | always-on holder's machine |
 
-**4a Contract: statements, pure checks.** No route, no migration, no process, no config key.
+**4a Contract: statements, pure checks** (built 2026-11-11; the schemas in 16.5 and 16.8, the functions below 16.5).
+No route, no migration, no process, no config key. Proposed and built so, open for the review: the ids `ReleaseId`
+(`rel-<12>`), `ResealRunId` (`rs-<12>`, made by the holder), `GrantId` (`person:<n>`, `service:<n>`), `PurposeCode` (the
+form of `SealedKind`, in `src/config/sealed.ts`), `StateId` (32 hex), `Nonce` (64 hex, as in D425); the field names of the
+holder statements in 16.5; the outcome's `reason` as the closed list of 16.10, null exactly when released; a strictly
+ascending `revoke_sha256` in the list; `purpose` strict like every statement object.
 
 - Files:
   - `src/sealed/statements.ts`: `SealedOperation` with `refLabels` (16.8), `SealedRevokeReceipt` (16.5), and the holder
@@ -3663,7 +3705,7 @@ never touch the same files at the same time.
   - `src/sealed/operation.ts` (new, no key, no `src/keys/**`, D422): `verifyOperation` (signature by a signer of the
     strict chain of `op.scope`, every ref in `op.scope`), `operationLifetime(op, now, maxDays)` with the constant
     `OPERATION_MAX_DAYS = 7` that a configured value may only lower and `created_at` ≤ now + 5 min,
-    `revocationState(revocations, sid)` (the rule of P14), `notInFuture(at, now)`. Signer tool, host and holder call
+    `revocationState(revocations, scope, sid)` (the rule of P14), `notInFuture(at, now)`. Signer tool, host and holder call
     the same functions.
 - Codes (R9): exactly one code for the lifetime of an operation, `sealed-operation-lifetime`, for a `not_after` beyond
   the bound and for a `created_at` beyond the clock plus 5 minutes, used alike by host (4b), signer tool (4c) and
@@ -3713,6 +3755,9 @@ never touch the same files at the same time.
   lowered bound; `revoke-op` stored once; no draft without `sealed-release`; off and scope off; triggers; a contract
   test per new code.
 - Proof: the tests above.
+- Conditions from the 4a review: `submitSignature` and `submitRevoke` pass `verifyOperation` only the pinned current
+  strict epoch of `op.scope` (its sealing head), never an older or voided one; the host scans `purpose.note` for values
+  (16.8: the existing secret and injection scanners, the sealed detectors with PR 9) before a draft is stored.
 - Security review: labels are host data only; the statement is stored as signed and checked with the image
   `ssh-keygen`; the signature route decides by the signed statement alone (16.10); no existence leak; personal data in
   `statement` classified; no MCP path.
@@ -3739,6 +3784,9 @@ never touch the same files at the same time.
   redaction marker; a sid in an invented lock list; the output holds only signed values and the marked requester.
 - Proof: manual on the MacBook: an operation signed with the Secretive signer key and Touch ID after the tool showed
   the signed bytes (open spike S8, 16.12), accepted by the test host.
+- Condition from the 4a review (S5): before anything is shown, control and bidi characters are removed from
+  `purpose.note`, `named.by`, `subject_label` and `sealed_label`, on the pattern of `printable` in
+  `src/ops/cli-sealed-pin.ts` and `isInvisible` in `src/security/untrusted.ts`.
 - Security review: rendering from signed bytes only (S8); no forwarded agent; the `ssh-keygen` path trusted; the bound
   held locally; a draft the host changed is caught.
 
@@ -4134,6 +4182,9 @@ never touch the same files at the same time.
   `SealedConfirm` (R15) released into a local test `endpoint` with the Secure Enclave key, the journal line, the event
   at the notifier, no plaintext on disk; then `keyholder stop` while the service runs under launchd and a new release
   request: `release-denied` with reason `stopped`.
+- Conditions from the 4a review: the holder refuses an operation with `now > not_after` by its own check (S2;
+  `operationLifetime` bounds the lifetime only, not the expiry; reason `operation`), and passes `verifyOperation` only
+  the pinned current strict epoch of the ref's scope.
 - Security review: serial decisions; fail-closed order on durable own state; stop and revocations read fresh, again
   before the journal line; operations older than the state refused; floor and journal before decrypting;
   replay; requester marked as the host's; endpoint pin; zeroing; events content-free; caps not raisable by the host.
