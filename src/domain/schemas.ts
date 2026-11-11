@@ -64,11 +64,29 @@ export const Relation = z
   .strict();
 export type Relation = z.infer<typeof Relation>;
 export const Keywords = z.array(z.string().min(2).max(100)).max(30);
+
+/** The issues an error answer lists: a body with many invalid fields would otherwise make an answer far larger than itself. */
+export const MAX_ISSUES = 20;
+
+/**
+ * The fields of an error answer with at most `MAX_ISSUES` issues, and their count and `truncated` when there were more
+ * (architecture.md 6.6, D429). One rule for every answer of the public and the ops listener.
+ */
+export function capIssues<T extends object>(extra: T): T {
+  const issues: unknown = "issues" in extra ? extra.issues : undefined;
+  if (!Array.isArray(issues) || issues.length <= MAX_ISSUES) return extra;
+  const first: readonly unknown[] = issues.slice(0, MAX_ISSUES);
+  return { ...extra, issues: first, issues_total: issues.length, truncated: true };
+}
+
 export const ErrorBody = z.object({
   error: z.string(),
   message: z.string().optional(),
   current: RuleRef.optional(),
-  issues: z.array(z.unknown()).optional(),
+  /** At most `MAX_ISSUES`; with more, `issues_total` counts them and `truncated` is true (architecture.md 6.6, D429). */
+  issues: z.array(z.unknown()).max(MAX_ISSUES).optional(),
+  issues_total: z.number().int().positive().optional(),
+  truncated: z.literal(true).optional(),
   /** The next step; every 401 carries the same one (src/http/errors.ts). */
   remedy: z.string().optional(),
   /** Seconds until the next try, on a 429 (D131). */

@@ -93,7 +93,13 @@ async function store(io: CommandIo, credential: Credential, request: SourceReque
       continue;
     }
     const body = parseAnswer(await response.text());
-    if (!response.ok) return { ok: false, code: failure(response.status, body).code };
+    const code = response.ok ? undefined : failure(response.status, body).code;
+    // The service's read budget is full (architecture.md 6.2, D429): a wait like on 429, not a failure of the message.
+    if (code === "source-busy" && waited < MAX_WAITS) {
+      await sleepOf(io)(waitSeconds(response) * MS_PER_S);
+      continue;
+    }
+    if (code !== undefined) return { ok: false, code };
     const stored = SourceStored.safeParse(body);
     return stored.success ? { ok: true, stored: stored.data } : { ok: false, code: "unexpected-response" };
   }

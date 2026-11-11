@@ -687,7 +687,7 @@ Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SH
 | POST | `/v1/events/jamie/:feeder` | none, HMAC signature | — | `202 {accepted: true}`; `401`, `404` (feeders.md §8.1) |
 | POST | `/v1/events/graph/:feeder`, `/v1/events/graph/:feeder/lifecycle` | none, `clientState` per item | — | `?validationToken` → `200 text/plain`; `202 {accepted: true}`, also when a check fails; `404`, `503` (feeders.md §8.2) |
 | POST | `/mcp` | mcp | read/propose | Streamable HTTP, stateless; `GET`/`DELETE /mcp` → 405 |
-| POST | `/v1/sources` | api | propose | `SourceRequest` → 201 `{created: true, id, version}` / 200 `{created: false, id, version}` (feeders.md §6.1) |
+| POST | `/v1/sources` | api | propose | `SourceRequest` → 201 `{created: true, id, version}` / 200 `{created: false, id, version}` (feeders.md §6.1); before a byte is read: the right for the grant (403), a declared length over 10 MiB (413), a place in the read budget (503 `source-busy`); the body has 90 s (408), see 6.2 |
 | GET | `/v1/sources/:id?scope=&include=&version=` | api | propose | own sources, or the caller's own lane of another grant's id (6.2a) → 200 `SourceOut`; otherwise the same 404 |
 | POST | `/v1/proposals` | api | propose | `ProposalRequest` → 201 `ProposalCreated` |
 | GET | `/v1/proposals?scope=` | api | read | → `{scope, proposals: ProposalSummary[]}` in the order by value (D395) |
@@ -719,8 +719,9 @@ const Relation = z.object({ kind: z.enum(["customer", "product", "supplier"]),
 const Keywords = z.array(z.string().min(2).max(100)).max(30);   // including synonyms
 const Status   = z.enum(["proposed", "confirmed", "superseded", "rejected"]);
 const ErrorBody = z.object({ error: z.string(), message: z.string().optional(),
-                             current: RuleRef.optional(), issues: z.array(z.unknown()).optional(),
-                             remedy: z.string().optional() });
+                             current: RuleRef.optional(), issues: z.array(z.unknown()).max(20).optional(),
+                             issues_total: z.number().int().positive().optional(), truncated: z.literal(true).optional(),
+                             remedy: z.string().optional() });   // issues: the first 20; with more, issues_total and truncated (6.6, D429)
 ```
 
 ### 6.2 Sources
@@ -765,6 +766,24 @@ attachment list by position) → **200**, `created: false`; nothing is written. 
 D123, D124): a changed repeat from the same feeder is a new source version (201 with `version`, then the rule
 follow-up of §13 there); `auth` and `thread` stay fixed (`409 source-conflict`); a repeat from another grant works on
 its own lane and gets the answers an unknown id would get.
+
+**Reading the body** (D429). The route reads its own body. Before the first byte it checks, in this order: the right
+`propose` for the grant on its channel, grant-wide (`403 channel-not-allowed`; the answer depends on the grant and the
+channel alone, never on a scope the body names), the query (400), a declared `content-length` over 10 MiB (413), and a
+place in the read budget (`BodyReads`, `src/http/body-reads.ts`, shared with `POST /v1/sealed`, each route with its
+own bounds). The budget counts body bytes, per grant up to 10 MiB and per instance up to 30 MiB: a grant holds at most a
+third, so only three grants with `propose` together can fill it. A request that declares its length reserves it before
+the first byte and is read only up to it (more is `413`); one that declares none reserves each chunk before the route
+holds it, so it costs only what it sends and a feeder without `content-length` runs as before, and gets `503
+source-busy` while it is read once a budget is full. The place goes back in a `finally` once the request is answered,
+with success or an error. Without a place the answer is `503 source-busy` with `Retry-After: 90` and `retry_after_s:
+90`; `groundnote sources import` waits for it as for a 429. The body has 90 s to arrive (`408 read-timeout`; 10 MiB in
+that time needs about 0.9 Mbit/s). Held heap per body byte once the body is parsed, measured with Node 22: the read
+buffer 1, the decoded string 1 (2 once a single character lies outside Latin-1), the parsed value from about 0 for long
+strings up to about 21 for a body of empty objects (`[{},{},…]`), so 24 at most; the instance's budget thus holds at most
+about 720 MiB of heap, a text body about 120 MiB. Factor and bound are the heap held after parsing: while `JSON.parse`
+runs, the process's resident memory (RSS) peaks higher, by the parser's working memory and garbage not yet collected.
+The scope check of the body's `scope` stays after the shape, as before.
 
 #### 6.2a Reading a stored source back (`GET /v1/sources/:id`, D92)
 
@@ -1027,7 +1046,7 @@ Body `ErrorBody`. Codes are stable API.
 
 | HTTP | `error` | When |
 |---|---|---|
-| 400 | `validation-failed` | body/query/form invalid (`issues`), forbidden transition by request shape |
+| 400 | `validation-failed` | body/query/form invalid (`issues`, at most 20, see below), forbidden transition by request shape |
 | 400 | `source-immutable` · `reason-missing` · `multiple-scopes-without-flag` | see 6.4, 5.2 |
 | 405 | `method-not-allowed` | `GET`/`DELETE /mcp` |
 | 401 | `unauthorized` | no/invalid credential, no active grant (+ `WWW-Authenticate` on `/mcp`, `/v1/*`); `remedy` names the next step (ask the operator for a grant, `groundnote grants add …`) with **one text for every reason**, so the answer never tells a wrong token from a known identity without a grant |
@@ -1041,17 +1060,23 @@ Body `ErrorBody`. Codes are stable API.
 | 429 | `rate-limited` | over a `limits` budget (section 3); header `Retry-After` in seconds |
 | 422 | `quote-not-found` · `source-unknown` · `reference-unknown` · `source-rule-limit` | 6.3, 15.4a |
 | 503 | `scope-locked` | 4.3 |
-| 400 | `request-aborted` | the sender went away while its body was read (feeders.md §8; `POST /v1/sealed`, 16.13 3d) |
-| 408 | `read-timeout` | a body did not arrive within its read time (feeders.md §8; `POST /v1/sealed` 90 s, 16.13 3d) |
+| 400 | `request-aborted` | the sender went away while its body was read (feeders.md §8; `POST /v1/sealed`, 16.13 3d; `POST /v1/sources`, 6.2) |
+| 408 | `read-timeout` | a body did not arrive within its read time (feeders.md §8; `POST /v1/sealed` 90 s, 16.13 3d; `POST /v1/sources` 90 s, 6.2) |
 | 400 | `sealed-kind-unknown` · `sealed-form-mismatch` · `sealed-valid-until-not-allowed` · `sealed-subject-type` · `sealed-subject-unresolved` · `sealed-media-type` | `POST /v1/sealed` (16.13 3b, 3d); a grant without `read` gets `404 sealed-subject-unknown` instead of `sealed-subject-type` |
 | 404 | `sealed-subject-unknown` | `POST /v1/sealed`: no such entity in the scope; for a grant without `read` also its type, archive or tombstone (16.13 3b) |
 | 409 | `sealed-off` · `sealed-scope-off` | no `sealed` block; a scope outside `sealed.scopes` (16.5, 16.13) |
 | 409 | `sealed-no-sealing-head` · `sealed-kind-floor` · `sealed-head-moved` · `sealed-entry-moved` · `sealed-subject-archived` · `redacted` | `POST /v1/sealed`: no sealing head of the chain, a kind the pinned strict head floors, head or seq moved between prepare and commit, subject archived or redacted (16.13 3b; the last two as `404 sealed-subject-unknown` for a grant without `read`) |
 | 409 | `name-unconfirmed` | bulk confirm or move request of an entity in a scope under `sealed.scopes` whose name or aliases differ from its confirmed ones; with `current` (16.4, 16.13 3a) |
 | 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place; header `Retry-After` and `retry_after_s` (16.13 3d) |
+| 503 | `source-busy` | `POST /v1/sources`: the grant's or the instance's read budget has no place for the body (6.2, D429); header `Retry-After` and `retry_after_s` in seconds |
 | 500 | `internal` | logged with a request id, no details in the body |
 | ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |
 | ops | `sealed-off` (409) · `sealed-scope-off` (409) · `sealed-epoch-unknown` (404) · every other refusal of an epoch or a pin confirmation (409, codes of 16.5) | `sealed chain …` (16.5) |
+
+`issues`, on every code of every route of the public and the ops listener (JSON and the approval pages, the structure
+review included), lists at most the first 20; with more, `issues_total` counts all of them and `truncated` is `true`
+(D429), so an answer stays small whatever the body held. One function does it (`capIssues` in `domain/schemas.ts`), and
+`ErrorBody` admits at most 20, so the CLI reads every such answer as its code.
 
 A `401` on `/v1/events/*` has no `remedy` and no `WWW-Authenticate`: a grant would not help the sender (feeders.md §8, D128).
 
@@ -3020,8 +3045,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 - **Built** (branch `feat/sealed-documents`, 2026-11-11). Built: `max_document_bytes` (`src/config/sealed.ts`) with a
   ceiling of 20 MiB, so the bound of the security review holds for every config; the refusal of a `document` kind
   without `min_tier: "strict"` (Zod issue at `kinds.<key>.min_tier`); the route reads its own body (`limitBodies` in
-  `src/http/app.ts` passes `/v1/sealed` through, as it does the event routes); the read budget `DocumentReads`
-  (`src/http/document-reads.ts`); the multipart path of the route; `MediaType` in `envelope.ts`. Decisions of the
+  `src/http/app.ts` passes `/v1/sealed` through, as it does the event routes); the read budget `BodyReads`
+  (`src/http/body-reads.ts`, since D429 shared with `POST /v1/sources`, each route with its own bounds); the multipart path of the route; `MediaType` in `envelope.ts`. Decisions of the
   build, confirmed by the orchestrator (2026-11-11, technical): the ceiling of 20 MiB, the part name `file` with its
   400s, the check against `MediaType`, and the small limit without the `sealed` block. Changed on the orchestrator's
   request: the document limit applies only to `multipart/form-data`. Fixed after the 3d security review (B1, S2–S4):
