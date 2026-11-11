@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -226,6 +227,95 @@ describe("groundnote CLI", () => {
     expect(run.code).toBe(0);
     expect(JSON.parse(run.stdout)).toMatchObject({ id: "service:1", token: expect.stringMatching(/^gn_/) as unknown });
     expect(run.stderr).toBe("");
+  });
+
+  it("prints a gna_ agent bearer once, alone on stdout, and its expiry on stderr", async () => {
+    await cli(["scope", "create", "acme"]);
+    const run = await cli(["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "30", "--label", "nightly"]);
+    expect(run.code).toBe(0);
+    expect(run.stdout).toMatch(/^gna_[A-Za-z0-9_-]{43}\n$/);
+    expect(run.stderr).toBe("created grant agent:1, expires 2026-12-05T12:00:00.000Z\n");
+    expect(f.stores.ops.getGrant("agent:1")).toMatchObject({ auth: "agent-bearer", rights: ["read"], label: "nightly", expiresAt: "2026-12-05T12:00:00.000Z" });
+  });
+
+  it("prints {id, token, expires_at} once under --json for an agent bearer; an access agent has no token", async () => {
+    await cli(["scope", "create", "acme"]);
+    const bearer = await cli(["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "1", "--json"]);
+    expect(bearer).toMatchObject({ code: 0, stderr: "" });
+    expect(JSON.parse(bearer.stdout)).toEqual({ id: "agent:1", token: expect.stringMatching(/^gna_[A-Za-z0-9_-]{43}$/) as unknown, expires_at: "2026-11-06T12:00:00.000Z" });
+    const access = await cli(["grants", "add", "--kind", "agent", "--access-common-name", "runner.access", "--scope", "acme", "--expires-in", "90"]);
+    expect(access).toMatchObject({ code: 0, stdout: "", stderr: "created grant agent:2, expires 2027-02-03T12:00:00.000Z\n" });
+    expect(f.stores.ops.getGrant("agent:2")).toMatchObject({ auth: "access-agent", identity: "runner.access" });
+  });
+
+  it.each([
+    [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7", "--rights", "read"]],
+    [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "0"]],
+    [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "91"]],
+    [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "1.5"]],
+    [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7d"]],
+    [["grants", "add", "--kind", "agent", "--scope", "acme"]],
+    [["grants", "add", "--kind", "agent", "--email", "p@example.org", "--scope", "acme", "--expires-in", "7"]],
+    [["grants", "add", "--kind", "service", "--scope", "acme", "--rights", "read", "--expires-in", "7"]],
+  ])("exits 2 for %j before any request", async (argv) => {
+    await cli(["scope", "create", "acme"]);
+    const run = await cli(argv);
+    expect(run).toMatchObject({ code: 2, stdout: "" });
+    expect(run.stderr).toContain("usage:");
+    expect(f.stores.ops.listGrants({ all: true })).toEqual([]);
+  });
+
+  it("names a mistyped --kind before an --expires-in that only agents take", async () => {
+    const run = await cli(["grants", "add", "--kind", "agnet", "--scope", "acme", "--expires-in", "7"]);
+    expect(run).toMatchObject({ code: 2, stdout: "" });
+    expect(run.stderr).toContain("--kind must be person, service or agent");
+  });
+
+  it("lists agent grants with fingerprint and expiry, never the token or its hash, and disables agent:<n>", async () => {
+    await cli(["scope", "create", "acme"]);
+    const token = (await cli(["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "2"])).stdout.trim();
+    await cli(["grants", "add", "--kind", "agent", "--access-common-name", "runner.access", "--scope", "acme", "--expires-in", "3"]);
+    const hash = createHash("sha256").update(token).digest("hex");
+    const list = await cli(["grants", "list"]);
+    expect(list).toMatchObject({ code: 0, stdout: "" });
+    expect(list.stderr).toBe(
+      `active   agent:1 agent-bearer sha256:${hash.slice(0, 12)} scopes=acme rights=read since 2026-11-05T12:00:00.000Z expires 2026-11-07T12:00:00.000Z\n` +
+        "active   agent:2 access-agent runner.access scopes=acme rights=read since 2026-11-05T12:00:00.000Z expires 2026-11-08T12:00:00.000Z\n",
+    );
+    const json = await cli(["grants", "list", "--json"]);
+    expect(JSON.parse(json.stdout)).toMatchObject({ grants: [{ id: "agent:1", expires_at: "2026-11-07T12:00:00.000Z", expired: false }, { id: "agent:2", expired: false }] });
+    expect([list, json].map((r) => r.stdout + r.stderr).join("")).not.toContain(token);
+    expect(json.stdout).not.toContain(hash);
+    expect(await cli(["grants", "disable", "agent:1"])).toMatchObject({ code: 0, stdout: "", stderr: "disabled grant agent:1\n" });
+    expect((await cli(["grants", "list", "--all"])).stderr).toMatch(/^disabled agent:1 agent-bearer sha256:[0-9a-f]{12} .* – disabled 2026-11-05T12:00:00\.000Z expires 2026-11-07T12:00:00\.000Z\n/);
+  });
+
+  it("marks an expired agent grant in the listing by the clock of the ops listener", async () => {
+    await listener.close();
+    closeStores(f.stores);
+    f = opsFixture({ now: () => new Date("2026-11-08T00:00:00.000Z") });
+    listener = await startOpsListener(f.app, join(f.stores.dataDir, "ops.sock"));
+    await cli(["scope", "create", "acme"]);
+    await cli(["grants", "add", "--kind", "agent", "--access-common-name", "runner.access", "--scope", "acme", "--expires-in", "1"]);
+    const list = await cli(["grants", "list"]);
+    expect(list.stderr).toBe("active   agent:1 access-agent runner.access scopes=acme rights=read since 2026-11-05T12:00:00.000Z expired 2026-11-06T12:00:00.000Z\n");
+    expect(JSON.parse((await cli(["grants", "list", "--json"])).stdout)).toMatchObject({ grants: [{ id: "agent:1", active: true, expired: true }] });
+  });
+
+  it("exits 1 with agent-bearer-needs-dev-token in cloudflare-access mode and prints no token; an access agent still works", async () => {
+    await listener.close();
+    closeStores(f.stores);
+    f = opsFixture({ authMode: "cloudflare-access" });
+    listener = await startOpsListener(f.app, join(f.stores.dataDir, "ops.sock"));
+    await cli(["scope", "create", "acme"]);
+    const run = await cli(["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7"]);
+    expect(run).toMatchObject({ code: 1, stdout: "" });
+    expect(run.stderr).toMatch(/^agent-bearer-needs-dev-token: /);
+    const json = await cli(["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7", "--json"]);
+    expect(json).toMatchObject({ code: 1, stdout: '{"error":"agent-bearer-needs-dev-token"}\n' });
+    expect(f.stores.ops.listGrants({ all: true })).toEqual([]);
+    const access = await cli(["grants", "add", "--kind", "agent", "--access-common-name", "runner.access", "--scope", "acme", "--expires-in", "7"]);
+    expect(access).toMatchObject({ code: 0, stdout: "", stderr: "created grant agent:1, expires 2026-11-12T12:00:00.000Z\n" });
   });
 
   it.each([[["grant", "add", "--kind", "person"]], [["grant", "disable", "person:1"]], [["grant"]]])("exits 2 for the renamed %j", async (argv) => {

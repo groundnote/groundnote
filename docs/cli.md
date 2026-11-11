@@ -15,12 +15,12 @@ that confirms, rejects, revokes, reviews, archives, reverts or redacts**, and th
 
 | Topic | Rule |
 |---|---|
-| stdout | Only (a) the `--json` answer, exactly one line; (b) a new service token, once (`grants add --kind service` without `--json`); (c) the bare value of `version`, `config path` and `approvals open`. Nothing else, ever. |
+| stdout | Only (a) the `--json` answer, exactly one line; (b) a new service or agent token, once (`grants add --kind service` or `--kind agent` without `--access-common-name` and without `--json`); (c) the bare value of `version`, `config path` and `approvals open`. Nothing else, ever. |
 | stderr | Human output, warnings, and every error as `<code>: <message>`. |
 | Foreign text | Human output of an answer that holds foreign text (quotes, excerpts, statements, titles, senders, entity names and aliases, link reasons) is rendered by `renderResultForModel` (`src/security/model-output.ts`): foreign values stay inside untrusted blocks with a random boundary, as on MCP (invariant 11). Agents that call the CLI should read this output, not `--json`. |
 | `--json` | Every command accepts it. Success: the server's JSON answer verbatim (re-serialized on one line), or the CLI's own documented shape for local commands. Failure: the error body on stdout (`ErrorBody`, or `{error, message}` for a CLI-side error) and `<code>: <message>` on stderr. `--json` output is not framed: it is for programs. |
 | Request bodies | `--body <file>` or `--body -` (stdin) reads a JSON object. Flags fill fields; a flag that sets a field already present in the body is a usage error (`flag-conflicts-with-body`, exit 2), never a silent override. The final body is checked client-side with the server's own Zod schema (section 7); a failure is exit 2 with the `issues` on stderr. |
-| Tokens | Never in argv, never on stdout except a new service token once, never in logs or error messages. Credentials come only from the environment or `cli.json` (section 3). |
+| Tokens | Never in argv, never on stdout except a new service or agent token once, never in logs or error messages. Credentials come only from the environment or `cli.json` (section 3). |
 | Redirects | Every HTTP call uses `redirect: "error"`, so a redirect cannot carry a credential to another origin. |
 | Help | `groundnote help`, `--help` or `-h` lists every command with one line and a few examples (stderr, exit 0; no argument at all is the same list with exit 2). `groundnote help <command>` and `<command> --help` show usage, description and examples. `--version` and `-V` are `version`. |
 
@@ -367,6 +367,7 @@ refusal as at service start) are exit 1 with that code; the token is not sent.
 groundnote grants list [--scope <s>] [--all] [--json]
 groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide,redact [--label <l>] [--json]
 groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose,extract,handoff [--label <l>] [--json]
+groundnote grants add --kind agent --scope <s>... --expires-in <days> [--access-common-name <cn>] [--label <l>] [--json]
 groundnote grants disable <grant-id> [--json]
 ```
 
@@ -376,10 +377,26 @@ disabled ones) with id, kind, auth, identity (e-mail or Access common name; a be
 fingerprint, never a token), scopes, rights, label and dates. Pass only the rights the grant needs: a person may hold `read`, `propose`, `decide` and `redact`; a service `read`, `propose`, `extract` (an external extraction runner) and `handoff`. `add --kind service` without
 `--access-common-name` prints the new bearer token on stdout once (`--json`: inside `{id, token}`).
 
+`add --kind agent` (architecture.md §5.4, D433) creates a grant that reads on `mcp` in its own name: it always
+holds exactly `read`, so `--rights` is a usage error (exit 2), and it always expires after `--expires-in` days, a
+whole number from 1 to 90 (anything else, or no `--expires-in`, is exit 2 before the request; `expires_at` is the
+creation instant plus n × 24 h, UTC). With `--access-common-name` it is the grant of a Cloudflare service token
+(auth `access-agent`); without, the new `gna_` bearer token goes to stdout once (`--json`: `{id, token,
+expires_at}`), which only `dev-token` mode accepts: in `cloudflare-access` mode the service answers
+`400 agent-bearer-needs-dev-token`. stderr names the new id and its `expires_at`. A second active agent grant for
+the same common name is `409 grant-exists`. Renewal is a new grant: with a new service token (new common name) or a
+new bearer, `grants add`, switch the client, then `grants disable` the old one; to keep the same common name, `grants
+disable` the old grant first, then `grants add` (the client is refused in between). `list`
+shows an agent grant with `expires <instant>`, or `expired <instant>` from that instant on by the service's clock
+(`--json`: `expires_at` and `expired` on every grant, `null` and `false` for persons and services); an
+`agent-bearer` grant shows its fingerprint as a service bearer does.
+
 ```sh
 groundnote grants add --kind service --scope acme --rights propose --label "mail feeder" > feeder.token
+groundnote grants add --kind agent --scope acme --expires-in 30 --access-common-name abc123.access
 groundnote grants list --scope acme
 groundnote grants disable service:3
+groundnote grants disable agent:4
 ```
 
 ### `key create`, `key rotate`, `key list`, `key discard`

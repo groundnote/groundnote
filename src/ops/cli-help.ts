@@ -113,16 +113,21 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "scope create": { usage: ["groundnote scope create <name> [--json]"], about: "Creates a configured scope (ops socket).", examples: ["groundnote scope create acme"] },
   "grants list": {
     usage: ["groundnote grants list [--scope <s>] [--all] [--json]"],
-    about: "Lists active grants (--all includes disabled ones); a bearer grant shows a fingerprint, never a token.",
+    about: "Lists active grants (--all includes disabled ones); a bearer grant shows a fingerprint, never a token; an agent grant shows when it expires or that it has expired.",
     examples: ["groundnote grants list --scope acme"],
   },
   "grants add": {
     usage: [
       "groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide,redact [--label <l>] [--json]",
       "groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose,extract,handoff [--label <l>] [--json]",
+      "groundnote grants add --kind agent --scope <s>... --expires-in <days> [--access-common-name <cn>] [--label <l>] [--json]",
     ],
-    about: "Adds a grant. A bearer service grant prints its new token on stdout once (--json: inside {id, token}).",
-    examples: ['groundnote grants add --kind service --scope acme --rights propose --label "mail feeder" > feeder.token'],
+    about:
+      "Adds a grant. A bearer service or agent grant prints its new token on stdout once (--json: inside {id, token}, for an agent {id, token, expires_at}). An agent always holds read only (no --rights) and expires after 1 to 90 days; without --access-common-name it needs dev-token mode.",
+    examples: [
+      'groundnote grants add --kind service --scope acme --rights propose --label "mail feeder" > feeder.token',
+      "groundnote grants add --kind agent --scope acme --expires-in 30 --access-common-name abc123.access",
+    ],
   },
   "grants disable": { usage: ["groundnote grants disable <grant-id> [--json]"], about: "Disables a grant for good.", examples: ["groundnote grants disable service:3"] },
   "backup run": {
