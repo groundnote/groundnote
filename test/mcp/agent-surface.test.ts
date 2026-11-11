@@ -124,6 +124,16 @@ describe("the MCP surface of an agent grant (§5.4, slice G4)", () => {
     await expect(agent.getPrompt({ name: "create_level", arguments: PROMPT_ARGS.create_level })).rejects.toThrow(/Prompt create_level not found/);
   });
 
+  it("answers prompts/get of every prompt it does not offer an agent as unknown, while a person gets each", async () => {
+    const { agent, person } = await both();
+    const withheld = Object.keys(PROMPT_TOOLS).filter((name) => name !== "prepare_reply") as (keyof typeof PROMPT_TOOLS)[];
+    expect(withheld).toHaveLength(6);
+    for (const name of withheld) {
+      await expect(agent.getPrompt({ name, arguments: PROMPT_ARGS[name] }), name).rejects.toThrow(`Prompt ${name} not found`);
+      expect((await person.getPrompt({ name, arguments: PROMPT_ARGS[name] })).messages.length, name).toBeGreaterThan(0);
+    }
+  });
+
   it("reads entity_knowledge for an agent without touching the page cache, and the page is the person's", async () => {
     const { f, grant, agent, person } = await both();
     const db = f.stores.scopes.open("acme");
