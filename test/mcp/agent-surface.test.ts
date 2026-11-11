@@ -2,9 +2,10 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { CallToolResultSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_OPERATIONS } from "../../src/auth/scope-check.js";
-import type { Grant } from "../../src/db/ops-store.js";
+import type { Grant, GrantKind } from "../../src/db/ops-store.js";
 import { PROMPT_TOOLS } from "../../src/mcp/prompts.js";
 import { TOOL_OPERATION } from "../../src/mcp/server.js";
+import { knowledgeCacheOf } from "../../src/mcp/tools/entity-knowledge.js";
 import { mcpClient } from "../e2e/stack.js";
 import { seedEntity } from "../graph/support.js";
 import { accessApp, AUD, type AppFixture, type FixtureOptions } from "../http/fixture.js";
@@ -138,6 +139,13 @@ describe("the MCP surface of an agent grant (§5.4, slice G4)", () => {
     expect((await call(person, "entity_knowledge", { id: org })).structuredContent).toEqual(read.structuredContent);
     expect(db.prepare("SELECT input_hash FROM knowledge_page").pluck().all()).not.toContain(STALE);
     expect(db.prepare("SELECT grant_id FROM search_log WHERE operation = 'read_knowledge'").pluck().all()).toEqual([grant.id, grant.id, expect.not.stringMatching(/^agent:/)]);
+  });
+
+  it("lets only a person write the page cache: an agent, a service and a kind it does not know read it (fail closed)", () => {
+    expect(knowledgeCacheOf("person")).toBe("write");
+    // "robot" stands for a kind added later or a value the type does not know
+    const kinds: readonly string[] = ["agent", "service", "robot"];
+    for (const kind of kinds as readonly GrantKind[]) expect(knowledgeCacheOf(kind), kind).toBe("read");
   });
 
   it("counts an agent's requests apart from a person's", async () => {
