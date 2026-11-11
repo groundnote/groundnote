@@ -10,7 +10,7 @@ import type { Migration } from "../../migrate.js";
  * in plaintext never lands in the table.
  */
 export const migration: Migration = {
-  version: 45,
+  version: 48,
   sql: `
 CREATE TABLE grant_new (
   seq INTEGER PRIMARY KEY,

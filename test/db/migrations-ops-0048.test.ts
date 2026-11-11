@@ -36,7 +36,7 @@ const agent = {
   label: null, active: 1, created_at: AT, disabled_at: null, expires_at: LATER,
 };
 
-describe("ops migration 0045: agent grants", () => {
+describe("ops migration 0048: agent grants", () => {
   it("keeps every person and service row, active and disabled, with every column unchanged", () => {
     const db = upgraded();
     expect(db.prepare("SELECT * FROM grant ORDER BY seq").all()).toEqual(BEFORE.map((row) => ({ ...row, expires_at: null })));
