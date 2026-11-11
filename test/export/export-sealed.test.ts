@@ -31,7 +31,7 @@ describe("export of sealed entries", () => {
   });
 
   it("a blob row carries its frame and hash, never `blob` or its Base64", () => {
-    expect(OMITTED_COLUMNS).toEqual({ sealed_blob: ["blob"] });
+    expect(OMITTED_COLUMNS).toEqual({ sealed_blob: ["blob"], sealed_operation: ["statement"] });
     const blobs = lines.filter((l) => l.table === "sealed_blob");
     expect(blobs).toHaveLength(2);
     for (const { row } of blobs) expect(Object.keys(row)).toEqual(["entry_id", "n", "gen", "tier", "epoch", "blob_sha256"]);

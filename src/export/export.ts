@@ -22,9 +22,12 @@ export const EXPORTED_TABLES: readonly string[] = [
 
 /**
  * Columns of an exported table that never leave in history.jsonl. The age file of a sealed entry leaves only through
- * `groundnote sealed recovery-export` (architecture.md §16.4, O6); the export carries its hash and frame.
+ * `groundnote sealed recovery-export` (architecture.md §16.4, O6); the export carries its hash and frame. The signed text of
+ * an operation holds subject labels and the purpose note, which no tombstone reaches until PR 8 (Q16): an erased name would
+ * stay in the archive, so `statement` stays out until PR 8 decides the export anew (§16.14 4b, D434). A `revoke-op` names
+ * only its operation and keeps its statement.
  */
-export const OMITTED_COLUMNS: Readonly<Record<string, readonly string[]>> = { sealed_blob: ["blob"] };
+export const OMITTED_COLUMNS: Readonly<Record<string, readonly string[]>> = { sealed_blob: ["blob"], sealed_operation: ["statement"] };
 
 /**
  * Tables deliberately left out: access logs, derived tables (`lex_*`, closure, vectors, knowledge pages, proposal and

@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Right } from "../../src/db/ops-store.js";
 import { SealedConfig } from "../../src/config/sealed.js";
+import { buildExport } from "../../src/export/export.js";
 import { jsonLogger } from "../../src/log.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { submitEpoch, submitPinConfirm } from "../../src/sealed/chain-store.js";
@@ -225,6 +226,21 @@ describe("POST /v1/sealed/operations (draft)", () => {
   it("refuses 8 days by the default of 7", async () => {
     const f = await app();
     expect(await error(await request(f, "POST", "/v1/sealed/operations", draft(f, { not_after: new Date(NOW.getTime() + 8 * DAY).toISOString() })))).toEqual([422, "sealed-operation-lifetime"]);
+  });
+});
+
+describe("export of an operation (§16.14 4b, Q16)", () => {
+  it("carries neither a label nor the note of a drafted operation", async () => {
+    const f = await app();
+    insert(f.stores.scopes.open("acme"), "sealed_version_subject", { entry_id: "acme-s0001", n: 1, seq: 2, subject_type: "entity", subject_ref: `entity/${f.entity}`, subject_label: "Erika Muster", by: "person:1", at: "2026-11-01T11:00:00Z" });
+    const { op } = await drafted(f);
+    const out = buildExport(f.stores.scopes.open("acme"), { zone: "Europe/Berlin", now: NOW });
+    const history = out.files.find((file) => file.name === "history.jsonl")?.content.toString("utf8") ?? "";
+    const rows = history.trim().split("\n").filter((line) => line.includes('"table":"sealed_operation'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain(op);
+    for (const secret of ["Erika Muster", "Erika Beispiel", "subject_label", "statement"]) expect(rows[0], secret).not.toContain(secret);
+    expect(history).not.toContain(NOTE);
   });
 });
 
