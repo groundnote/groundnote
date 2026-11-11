@@ -11,7 +11,6 @@ import { callerOf, SOURCES_BODY_LIMIT, type App, type AppEnv, type RouteDeps } f
 import { BodyReads } from "../body-reads.js";
 import { ApiError, parseJson, validationFailed } from "../errors.js";
 import { declaredLength, readWithin } from "../event-reads.js";
-import { OPEN_ANSWERS_RETRY_S } from "../open-answers.js";
 
 /** One answer for every conflict (docs/feeders.md §6.1, cases 2, 6, 9): the reason goes to the process log only. */
 export const SOURCE_CONFLICT_MESSAGE = "this source id cannot be stored again with this request";
@@ -44,16 +43,6 @@ function sourceBusy(reading = false): ApiError {
     "source-busy",
     { message: `Other sources are being stored. Try again in ${String(seconds)} s.`, retry_after_s: seconds },
     { "retry-after": String(seconds), ...(reading ? { connection: "close" } : {}) },
-  );
-}
-
-/** The grant has `OPEN_ANSWERS_PER_GRANT` large answers it has not read yet (D432); no other grant's reads count. */
-function answersOpen(): ApiError {
-  return new ApiError(
-    429,
-    "answers-open",
-    { message: `This grant has too many large answers it has not read yet. Try again in ${String(OPEN_ANSWERS_RETRY_S)} s.`, retry_after_s: OPEN_ANSWERS_RETRY_S },
-    { "retry-after": String(OPEN_ANSWERS_RETRY_S) },
   );
 }
 
@@ -154,14 +143,10 @@ export function registerSources(app: App, deps: RouteDeps, memory: SourcesMemory
     const db = access.dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const result = readOwnSource(db, { id: c.req.param("id"), scope, feeder: caller.grant.id, include, version });
-    if (result.kind === "not-found") {
-      logAccess([db], { caller, operation: "read_source", outcome: 404, crossScope: false, refs: [], at: deps.now() });
-      throw new ApiError(404, "not-found");
-    }
-    const text = JSON.stringify(result.kind === "redacted" ? result.redacted : result.source);
-    // A source of up to 10 MiB with its text: the grant's large answers that are not yet read are bounded (D432).
-    if (!deps.openAnswers.hold(caller.grant.id, Buffer.byteLength(text), c.env)) throw answersOpen();
-    logAccess([db], { caller, operation: "read_source", outcome: 200, crossScope: false, refs: [`source/${c.req.param("id")}`], at: deps.now() });
-    return c.body(text, 200, { "content-type": "application/json" });
+    const outcome = result.kind === "not-found" ? 404 : 200;
+    const refs = result.kind === "not-found" ? [] : [`source/${c.req.param("id")}`];
+    logAccess([db], { caller, operation: "read_source", outcome, crossScope: false, refs, at: deps.now() });
+    if (result.kind === "not-found") throw new ApiError(404, "not-found");
+    return c.json(result.kind === "redacted" ? result.redacted : result.source, 200);
   });
 }

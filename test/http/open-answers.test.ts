@@ -25,7 +25,8 @@ async function answering(answers: OpenAnswers, idleTimeoutMs?: number): Promise<
     (request: Request, env: unknown) => {
       const grant = request.headers.get("x-grant") ?? "none";
       const answer = new URL(request.url).pathname === "/small" ? SMALL : LARGE;
-      if (!answers.hold(grant, answer.byteLength, env)) return new Response("open", { status: 429 });
+      const refusal = answers.hold(grant, answer.byteLength, env);
+      if (refusal !== undefined) return new Response(refusal, { status: refusal === "grant" ? 429 : 503 });
       return new Response(answer);
     },
     "127.0.0.1",
@@ -104,13 +105,13 @@ describe("OpenAnswers on a listener (D432)", () => {
     const listener = await answering(new OpenAnswers(1, 1, 1024));
     await nonReading(listener, "a");
 
-    expect(await status(listener, "b")).toBe(429);
+    expect(await status(listener, "b")).toBe(503);
   });
 
   it("gives a place back at once without a socket, as through app.request", () => {
     const answers = new OpenAnswers(1);
 
-    expect([answers.hold("a", 1, undefined), answers.hold("a", 1, {})]).toEqual([true, true]);
+    expect([answers.hold("a", 1, undefined), answers.hold("a", 1, {})]).toEqual([undefined, undefined]);
   });
 });
 
@@ -167,40 +168,91 @@ describe("GET /v1/sources/:id holds a place for a large answer (D432)", () => {
     expect((await read(anna, "&include=text", { outgoing: outgoing() })).status).toBe(200);
   });
 
-  it("writes no access row for a refused read", async () => {
-    const { f, read } = await setup();
-    const anna = bearer(f);
-    await store(f, anna);
-    await read(anna, "&include=text", { outgoing: outgoing() });
-    await read(anna, "&include=text", { outgoing: outgoing() });
+});
 
-    const rows = f.stores.scopes.open("acme").prepare("SELECT outcome FROM search_log WHERE operation = 'read_source'").all();
-    expect(rows).toEqual([{ outcome: 200 }]);
+describe("every route's large answer holds a place of its caller (D432)", () => {
+  async function setup(answers: OpenAnswers): Promise<{ f: AppFixture; list: (token: string, env: object) => Promise<Response> }> {
+    const f = await accessApp(["acme"], { openAnswers: answers });
+    closers.push(() => {
+      f.close();
+    });
+    const list = async (token: string, env: object): Promise<Response> =>
+      f.app.request("/v1/proposals?scope=acme", { headers: { authorization: `Bearer ${token}` } }, env);
+    return { f, list };
+  }
+
+  it("counts GET /v1/proposals per grant", async () => {
+    const { f, list } = await setup(new OpenAnswers(1, Number.POSITIVE_INFINITY, 10));
+    const anna = bearer(f, ["read"]);
+    const bob = bearer(f, ["read"]);
+    const first = outgoing();
+
+    expect((await list(anna, { outgoing: first })).status).toBe(200);
+    const refused = await list(anna, { outgoing: outgoing() });
+    expect(refused.status).toBe(429);
+    expect(await body(refused)).toMatchObject({ error: "answers-open", retry_after_s: 10 });
+    expect((await list(bob, { outgoing: outgoing() })).status).toBe(200);
+
+    first.emit("finish");
+
+    const again = await list(anna, { outgoing: outgoing() });
+    expect([again.status, await body(again)]).toEqual([200, { scope: "acme", proposals: [] }]);
+  });
+
+  it("answers 503 answers-busy once the instance's places are taken", async () => {
+    const { f, list } = await setup(new OpenAnswers(4, 1, 10));
+    const anna = bearer(f, ["read"]);
+    const bob = bearer(f, ["read"]);
+    expect((await list(anna, { outgoing: outgoing() })).status).toBe(200);
+
+    const refused = await list(bob, { outgoing: outgoing() });
+
+    expect([refused.status, refused.headers.get("retry-after")]).toEqual([503, "10"]);
+    expect(await body(refused)).toMatchObject({ error: "answers-busy" });
   });
 });
 
-describe("GET /v1/export/:scope runs one export at a time (D432)", () => {
-  it("answers 503 export-running while another export is unsent, and 200 once its connection is closed", async () => {
-    const f = await keyedAccessApp(["acme"]);
+describe("GET /v1/export/:scope: one build per instance, one export per person (D432)", () => {
+  async function setup(builds: OpenAnswers): Promise<(email: string, env: object) => Promise<Response>> {
+    const f = await keyedAccessApp(["acme"], { exportBuilds: builds });
     closers.push(() => {
       f.close();
     });
     insert(f.stores.scopes.open("acme"), "source", jamieSource());
     f.person("anna@example.org", ["acme"], ["read", "decide"]);
     f.person("bert@example.org", ["acme"], ["read", "decide"]);
-    const exporting = async (email: string, env: object): Promise<Response> =>
+    return async (email, env) =>
       f.app.request("/v1/export/acme", { headers: { "cf-access-jwt-assertion": await f.sign({ email }, { aud: AUD.approval }) } }, env);
+  }
+
+  it("answers 503 export-running while another build runs, and frees the build's place once it is built, not sent", async () => {
+    const builds = new OpenAnswers(1, 1);
+    const exporting = await setup(builds);
+    const running = builds.take("another-person");
+    if (typeof running === "string") throw new Error("the build place is free");
+
+    const refused = await exporting("bert@example.org", { outgoing: outgoing() });
+    expect([refused.status, refused.headers.get("retry-after")]).toEqual([503, "60"]);
+    expect(await body(refused)).toMatchObject({ error: "export-running", retry_after_s: 60 });
+    running();
+
+    expect((await exporting("anna@example.org", { outgoing: outgoing() })).status).toBe(200);
+    expect(typeof builds.take("another-person")).toBe("function");
+  });
+
+  it("allows one export per person until it is sent, while another person exports", async () => {
+    const exporting = await setup(new OpenAnswers(1, 1));
     const first = outgoing();
 
     expect((await exporting("anna@example.org", { outgoing: first })).status).toBe(200);
-    const refused = await exporting("bert@example.org", { outgoing: outgoing() });
-    expect(refused.status).toBe(503);
-    expect(refused.headers.get("retry-after")).toBe("60");
-    expect(await body(refused)).toMatchObject({ error: "export-running", retry_after_s: 60 });
+    const refused = await exporting("anna@example.org", { outgoing: outgoing() });
+    expect(refused.status).toBe(429);
+    expect(await body(refused)).toMatchObject({ error: "answers-open" });
+    expect((await exporting("bert@example.org", { outgoing: outgoing() })).status).toBe(200);
 
     first.emit("close");
 
-    expect((await exporting("bert@example.org", { outgoing: outgoing() })).status).toBe(200);
+    expect((await exporting("anna@example.org", { outgoing: outgoing() })).status).toBe(200);
   });
 
   it("gives the place back when the build fails", async () => {

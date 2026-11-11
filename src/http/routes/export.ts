@@ -5,12 +5,12 @@ import { encryptBuffer } from "../../keys/age.js";
 import { callerOf, type App, type RouteDeps } from "../app.js";
 import { ApiError, validationFailed } from "../errors.js";
 import { liftIdleTimeout } from "../idle-timeout.js";
-import { untilSent } from "../open-answers.js";
+import { answersRefused, untilSent } from "../open-answers.js";
 
-/** A build of up to `max_plain_bytes` and its send at a reading rate; a minute is what a small scope needs for both. */
+/** A build of up to `max_plain_bytes`; a minute is what a small scope needs. */
 export const EXPORT_RETRY_S = 60;
 
-/** Another export of this instance is being built or sent (D432). */
+/** Another export of this instance is being built (D432). */
 function exportRunning(): ApiError {
   return new ApiError(
     503,
@@ -36,10 +36,16 @@ export function registerExport(app: App, deps: RouteDeps): void {
     // To the scope's current key only (decision 2): an export to a reader's own key could never be shredded.
     const key = deps.ops.currentKey(scope.data);
     if (deps.env.keyDir === undefined || key === undefined) throw new ApiError(409, "key-missing");
-    // One export at a time on the instance, from before the build until the archive is sent or its connection is
-    // closed: the build holds up to `max_plain_bytes` and the archive, the send the archive (D432).
-    const release = deps.openExports.take(caller.grant.id);
-    if (release === undefined) throw exportRunning();
+    // One export per caller from before its build until its archive is sent or its connection is closed, and one build
+    // per instance: a build holds up to `max_plain_bytes` and the archive. The send is a large answer like any other and
+    // counts in `openAnswers` (D432).
+    const own = deps.openExports.take(caller.grant.id);
+    if (typeof own === "string") throw answersRefused(own);
+    const build = deps.exportBuilds.take(caller.grant.id);
+    if (typeof build === "string") {
+      own();
+      throw exportRunning();
+    }
     const at = deps.now();
     // Building, gzipping and encrypting up to `max_plain_bytes` runs without traffic before the first byte (D430).
     const armIdleTimeout = liftIdleTimeout(c.env);
@@ -51,12 +57,13 @@ export function registerExport(app: App, deps: RouteDeps): void {
       if (plain.length > deps.config.backup.max_plain_bytes) throw new ApiError(409, "backup-too-large");
       archive = await encryptBuffer(plain, key.recipient);
     } catch (error) {
-      release();
+      own();
       throw error;
     } finally {
+      build();
       armIdleTimeout();
     }
-    untilSent(c.env, release);
+    untilSent(c.env, own);
     logAccess([db], { caller, operation: "export", outcome: 200, crossScope: false, refs: [], at });
     deps.log.info("export", {
       grant: caller.grant.id,

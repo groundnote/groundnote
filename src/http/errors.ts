@@ -39,6 +39,7 @@ export type ErrorCode =
   | "source-too-large"
   | "source-busy"
   | "answers-open"
+  | "answers-busy"
   | "export-running"
   | "mail-no-text"
   | "source-rule-limit"

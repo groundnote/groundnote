@@ -73,6 +73,7 @@ export interface FixtureOptions {
   /** The bounds on open answers (D432), smaller in a test. */
   openAnswers?: AppDeps["openAnswers"];
   openExports?: AppDeps["openExports"];
+  exportBuilds?: AppDeps["exportBuilds"];
 }
 
 /** The real memory runtime of a test app: no reranker, no network, secrets from `env`. */
@@ -150,6 +151,7 @@ function build(
     sealEncrypt: options.sealEncrypt ?? encryptToRecipients,
     ...(options.openAnswers === undefined ? {} : { openAnswers: options.openAnswers }),
     ...(options.openExports === undefined ? {} : { openExports: options.openExports }),
+    ...(options.exportBuilds === undefined ? {} : { exportBuilds: options.exportBuilds }),
     env: parseEnv(env),
     config,
     feederSecrets: secrets,
