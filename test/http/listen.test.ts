@@ -78,10 +78,10 @@ describe("idle timeout of the public listener", () => {
   });
 
   it("gives a slow but steady reader the whole answer, past several idle times", { timeout: 15_000 }, async () => {
-    // The kernel frees the window in steps (about 290 KiB on macOS loopback), so the idle time here is several
-    // steps of this reader long; 64 KiB per 20 ms makes the server's one large write last about four of them.
-    const idleMs = 500;
-    const size = 8 * 1024 * 1024;
+    // The kernel frees the window in steps (about 290 KiB on macOS loopback), so the idle time here is many steps of
+    // this reader long, also under load; 64 KiB per 20 ms reads 16 MiB in about five idle times.
+    const idleMs = 1_000;
+    const size = 16 * 1024 * 1024;
     const answer = new Uint8Array(size).fill(7);
     const listener = await serve(() => new Response(answer), idleMs);
     const started = Date.now();
@@ -112,6 +112,83 @@ describe("idle timeout of the public listener", () => {
 
     expect(received).toBe(size);
     expect(Date.now() - started).toBeGreaterThan(3 * idleMs);
+  });
+
+  it("ends the connection of an upload that stalls for longer than the idle time, without an answer", async () => {
+    const handler = await listen(
+      async (request) => {
+        await request.arrayBuffer();
+        return new Response("read", { status: 200 });
+      },
+      "127.0.0.1",
+      0,
+      IDLE_MS,
+    );
+    listeners.push(handler);
+    const closed = serverSocketClosed(handler);
+    const client = connect(handler.port, "127.0.0.1");
+    sockets.push(client);
+    let answer = "";
+    client.on("data", (data: Buffer) => {
+      answer += data.toString();
+    });
+    client.on("error", () => undefined);
+    client.on("connect", () => {
+      client.write("POST /upload HTTP/1.1\r\nhost: groundnote.example\r\ncontent-type: text/plain\r\ncontent-length: 100\r\n\r\nten bytes!");
+    });
+
+    const at = await within(closed, 3_000);
+
+    expect(at).not.toBe("open");
+    // No `408`: the socket timer ends the connection before any read time of a route could answer.
+    expect(answer).toBe("");
+  });
+
+  it("gives the second request of a kept-alive connection the idle timeout again", async () => {
+    const seen: (number | undefined)[] = [];
+    const listener = await listen(
+      (_request, env) => {
+        seen.push(env.outgoing.socket?.timeout);
+        return new Response("ok");
+      },
+      "127.0.0.1",
+      0,
+      IDLE_MS,
+    );
+    listeners.push(listener);
+    let connections = 0;
+    listener.server.on("connection", () => {
+      connections += 1;
+    });
+    const client = connect(listener.port, "127.0.0.1");
+    sockets.push(client);
+    let answers = "";
+    client.on("data", (data: Buffer) => {
+      answers += data.toString();
+    });
+    const answered = (count: number): Promise<void> =>
+      new Promise((done) => {
+        const check = (): void => {
+          if (answers.split("HTTP/1.1 200").length - 1 < count || !answers.endsWith("ok")) return;
+          client.off("data", check);
+          done();
+        };
+        client.on("data", check);
+      });
+    const request = "GET /again HTTP/1.1\r\nhost: groundnote.example\r\n\r\n";
+    await new Promise<void>((done) => {
+      client.once("connect", () => {
+        done();
+      });
+    });
+
+    client.write(request);
+    await answered(1);
+    client.write(request);
+    await answered(2);
+
+    expect(connections).toBe(1);
+    expect(seen).toEqual([IDLE_MS, IDLE_MS]);
   });
 
   it("keeps a stream open while it sends within the idle time", async () => {

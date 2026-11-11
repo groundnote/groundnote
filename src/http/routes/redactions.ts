@@ -23,6 +23,7 @@ import {
 import { RedactionRequest, RedactionTarget, type RedactionResult } from "../../redaction/schemas.js";
 import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { ApiError, readForm, readJson, validationFailed } from "../errors.js";
+import { liftIdleTimeout } from "../idle-timeout.js";
 
 export const PreviewQuery = z.object({ scope: ScopeName, target: RedactionTarget }).strict();
 
@@ -122,22 +123,6 @@ function answerLeft(env: unknown): Promise<void> {
   });
 }
 
-/**
- * Lifts the listener's idle timeout from this request's socket (D430) and returns what arms it again with the value it
- * had. The redaction works synchronously (its transaction, then `VACUUM` of the scope file) and waits between
- * compaction attempts; on a large file the socket timer would fire in such a wait and drop the answer of a redaction
- * that went through. The body is read by then, so nothing in between waits for the client. Through `app.request`,
- * which has no socket, both do nothing.
- */
-function liftIdleTimeout(env: unknown): () => void {
-  const socket = (env as { outgoing?: ServerResponse } | undefined)?.outgoing?.socket;
-  if (socket === null || socket === undefined) return () => undefined;
-  const idle = socket.timeout ?? 0;
-  socket.setTimeout(0);
-  return () => {
-    if (!socket.destroyed) socket.setTimeout(idle);
-  };
-}
 
 /**
  * `POST /v1/redactions`, the check order of docs/redaction.md 5.5. The lock of run, probe and verify is
@@ -187,6 +172,7 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
     const release = deps.backup.lock.tryAcquire("redact");
     if (release === null) throw new ApiError(409, "backup-running");
     let outcome;
+    // The transaction and the purge's `VACUUM` run without traffic and wait between compaction attempts (D430).
     const armIdleTimeout = liftIdleTimeout(c.env);
     try {
       if (!stampUnchanged(db, payload)) throw new ApiError(409, "preview-outdated");
