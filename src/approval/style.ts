@@ -96,7 +96,7 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .excerpt .at { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 0.5rem; }
 .excerpt .mail { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.375rem 1rem; margin: 0; font-size: 0.9375rem; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.375rem 1rem; margin: 0; font-size: 0.9375rem; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 
@@ -182,7 +182,13 @@ form.bulk { margin-top: 0.75rem; }
 .change:target { border-top: 3px solid var(--accent); }
 .change > * { min-width: 0; }
 .change h2 { margin: 0.5rem 0 0.25rem; font-size: 1.25rem; overflow-wrap: anywhere; }
-.change h2 .meta { font-size: 0.9375rem; font-weight: 400; }
+.change h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
+.change h2 .meta, .change h3 .meta { font-size: 0.9375rem; font-weight: 400; }
+.change code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1em; }
+.check-name { margin-top: 0.75rem; font-size: 0.9375rem; }
+.check-name p + p { margin-top: 0.5rem; }
+.check-name + p { margin-top: 0.75rem; }
+.refs > li { overflow-x: auto; overflow-wrap: normal; white-space: nowrap; }
 .change .facts { margin-top: 0.75rem; }
 @media (min-width: 60rem) {
   .change { grid-template-columns: minmax(0, 1fr) 20rem; align-items: start; }

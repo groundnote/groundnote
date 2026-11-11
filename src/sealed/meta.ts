@@ -1,4 +1,5 @@
 import type { Db } from "../db/connection.js";
+import { sealedRef } from "./ref.js";
 import type { Subject } from "./statements.js";
 import { currentSubject } from "./subjects.js";
 
@@ -86,7 +87,7 @@ export function sealedMeta(db: Db, scope: string, entryId: string, n: number): S
   const sid = entryId.slice(scope.length + 1);
   return {
     contract: "groundnote-sealed/1",
-    ref: `groundnote:sealed/${scope}/${sid}@${String(n)}`,
+    ref: sealedRef(scope, sid, n),
     kind: row.kind,
     form: row.form,
     subject: subjectOf(subject.type, subject.ref),

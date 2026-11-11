@@ -368,13 +368,15 @@ function tickedEntity(ticked: ReadonlySet<string>, ref: string): boolean {
 /**
  * Ids a bulk form ticks: not flagged, an entity only if its parent is settled or ticked in this or an
  * earlier form, so that the forms as shown are never refused with `parent-unconfirmed`, and a link only if
- * each end that waits is an entity ticked before it: a person confirms the end first, as for a child.
+ * each end that waits is an entity ticked before it: a person confirms the end first, as for a child. An entity `held`
+ * names is never ticked: bulk would refuse it with `name-unconfirmed` (architecture.md §16.4, §16.13 3c).
  */
-export function preselected(groups: readonly SourceGroup[]): ReadonlySet<string> {
+export function preselected(groups: readonly SourceGroup[], held: (id: string) => boolean = () => false): ReadonlySet<string> {
   const ticked = new Set<string>();
   for (const group of groups) {
     for (const item of group.items) {
       if (isFlagged(item)) continue;
+      if (item.kind === "entity" && held(item.id)) continue;
       if (item.kind === "entity" && !item.parentSettled && (item.parentId === null || !ticked.has(item.parentId))) continue;
       if (item.kind === "link" && !item.unsettledEnds.every((end) => tickedEntity(ticked, end))) continue;
       ticked.add(item.id);

@@ -14,6 +14,7 @@ import { searchSettings } from "../domain/rules.js";
 import { BULK_DECISION_PATH, rejectableException } from "../decision/bulk.js";
 import { todayIn } from "../domain/time.js";
 import { Day, RuleId, ScopeName } from "../domain/schemas.js";
+import { isSealedScope } from "../config/sealed.js";
 import { scopeOfEntityId } from "../graph/ids.js";
 import { groupBySource, openMoveRequests, pendingConcerns, pendingStructure, structureSummary } from "../structure/pending.js";
 import type { StructureError } from "../structure/request.js";
@@ -27,6 +28,7 @@ import { decidedKind, openProposals, pageRefs, rejectedProposals, rulePage } fro
 import { REDACTION_ERROR_TEXT, redactEntryLink, redactedRulePage, redactLink } from "./redaction-views.js";
 import { STYLESHEET } from "./style.js";
 import { concernsSection, structureHref, structurePage, structureSection } from "./structure-views.js";
+import { NOTHING_SEALED, readSealedListing } from "./sealed-listing.js";
 import { errorPage, loginPage, proposalsPage, rejectedPage, rulePageView, type Done, type Html, type RuleGroup, type Viewer } from "./views.js";
 
 /** Section 5.3: no script, no foreign origin, no framing. */
@@ -276,7 +278,7 @@ function registerPages(app: App, deps: RouteDeps): void {
         scope,
         proposals: openProposals(db),
         locked: false,
-        structure: structureSection(scope, structureSummary(db)),
+        structure: structureSection(scope, structureSummary(db), isSealedScope(deps.config.sealed, scope) ? readSealedListing(db, scope, [], deps.log) : NOTHING_SEALED),
         policy: html`${scopePolicy(scope, scopeCounts(db, scope, deps.config, deps.config.zone, deps.now()))}${redactEntryLink(viewer(caller, deps), scope)}`,
       };
     });
@@ -343,7 +345,9 @@ function registerPages(app: App, deps: RouteDeps): void {
     const db = access.dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const items = pendingStructure(db);
-    const page = { items, groups: groupBySource(db, items), requests: openMoveRequests(db) };
+    const pendingEntities = items.flatMap((item) => (item.kind === "entity" ? [item.id] : []));
+    const sealed = isSealedScope(deps.config.sealed, scope) ? readSealedListing(db, scope, pendingEntities, deps.log) : NOTHING_SEALED;
+    const page = { items, groups: groupBySource(db, items), requests: openMoveRequests(db), sealed };
     logAccess([db], { caller, operation: "list_structure", outcome: 200, crossScope: false, refs: [], at: deps.now() });
     return send(c, structurePage(viewer(caller, deps), scope, page, done ?? null, n ?? null));
   });

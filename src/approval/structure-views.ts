@@ -2,6 +2,8 @@ import { html } from "hono/html";
 import { preselected, type LinkEnd, type OpenMoveRequest, type PendingChange, type PendingEntity, type PendingItem, type PendingLink, type SourceGroup, type StructureSummary } from "../structure/pending.js";
 import { entityRef, linkRef, scopeOfEntityId, scopeOfLinkId } from "../graph/ids.js";
 import { redactLink } from "./redaction-views.js";
+import type { SealedListing } from "./sealed-listing.js";
+import { sealedSection } from "./sealed-views.js";
 import { crumbs, injectionNotice, layout, when, type Html, type Viewer } from "./views.js";
 
 /*
@@ -41,7 +43,28 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   review: "Needs your review",
   mode: "This scope is set to confirm everything",
   "daily-limit": "The daily limit of automatic adoptions was reached",
+  "sealed-unreadable": "Not preselected: sealed subjects could not be read",
 };
+
+/**
+ * Why bulk would refuse an entity or the page holds it back (§9): its name is listed above under sealed subjects, its
+ * name differs from the confirmed one, or the subjects could not be read (fail-closed, architecture.md §16.13 3c).
+ */
+type Hold = "listed" | "differs" | "unreadable" | null;
+
+function holdOf(listing: SealedListing): (id: string) => Hold {
+  if (!listing.readable) return () => "unreadable";
+  const listed = new Set(listing.subjects.map((s) => s.id));
+  return (id) => (listed.has(id) ? "listed" : listing.held.has(id) ? "differs" : null);
+}
+
+function namesWaiting(listing: SealedListing): number {
+  return listing.readable ? listing.subjects.length : 0;
+}
+
+function namesLine(names: number): string {
+  return names === 1 ? "1 name of a sealed subject waits for your confirmation." : `${String(names)} names of sealed subjects wait for your confirmation.`;
+}
 
 function waits(reasons: readonly string[]): Html {
   const shown = reasons.filter((r) => r !== "mode");
@@ -138,13 +161,14 @@ function reasonsOf(item: PendingItem): readonly string[] {
   return item.kind === "entity" && item.unusualCharacters ? item.waits.reasons.filter((r) => r !== "uncertain") : item.waits.reasons;
 }
 
-function entityItem(e: PendingEntity, viewer: Viewer): Html {
+function entityItem(e: PendingEntity, viewer: Viewer, hold: Hold): Html {
   const texts = [e.name, ...e.aliases, ...e.changes.flatMap((c) => [c.reason, c.evidence ?? "", c.nameBefore ?? ""])];
   return html`<article class="change" id="${e.id}" aria-labelledby="h-${e.id}">
 <div class="read"><span class="status status-${e.status === "unconfirmed" ? "proposed" : "confirmed"}">${STATUS_TEXT[e.status]}</span>
 <h2 id="h-${e.id}">${e.name} <span class="meta">${e.type}</span></h2>
 ${waits(reasonsOf(e))}
 ${lettersWarning(e)}
+${hold === "listed" ? html`<p class="meta"><a href="#sealed-${e.id}">Its name waits above, under Names of sealed subjects</a></p>` : ""}
 ${takenOver(e.adoptionsTaken)}
 <p class="meta">Now at ${path(e.path)}${e.aliases.length === 0 ? "" : html`. Also called: ${e.aliases.join(", ")}`}</p>
 ${injectionNotice("text the assistant wrote", texts)}
@@ -283,22 +307,28 @@ function bulkLabel(item: PendingItem): Html {
   return summaryLine(item);
 }
 
-function bulkRow(item: PendingItem, group: number, ticked: boolean): Html {
+function bulkRow(item: PendingItem, group: number, ticked: boolean, hold: Hold): Html {
   const target = item.kind === "entity" ? `entity/${item.id}@${String(item.version)}` : `link/${item.id}`;
   const id = `b${String(group)}-${item.id}`;
   const box = ticked
     ? html`<input type="checkbox" id="${id}" name="target" value="${target}" checked>`
-    : html`<input type="checkbox" id="${id}" name="target" value="${target}">`;
-  const reasons = item.waits.reasons.length > 0 || ticked ? reasonsOf(item) : ["review"];
-  return html`<li>${box} <label class="check" for="${id}">${bulkLabel(item)}</label>${waits(reasons)}${lettersWarning(item)}</li>`;
+    : hold === "listed" || hold === "differs"
+      ? html`<input type="checkbox" id="${id}" name="target" value="${target}" disabled>`
+      : html`<input type="checkbox" id="${id}" name="target" value="${target}">`;
+  const shown = item.waits.reasons.length > 0 || ticked ? reasonsOf(item) : ["review"];
+  const reasons = hold === null ? shown : [...shown.filter((r) => r !== "review"), ...(hold === "unreadable" ? ["sealed-unreadable"] : [])];
+  const link = (href: string, text: string): Html => html`<p class="meta"><a class="pill-caution" href="${href}">${text}</a></p>`;
+  const above =
+    hold === "listed" ? link(`#sealed-${item.id}`, "Confirm its name above first") : hold === "differs" ? link(`#${item.id}`, "Confirm its name on its own first") : "";
+  return html`<li>${box} <label class="check" for="${id}">${bulkLabel(item)}</label>${waits(reasons)}${above}${lettersWarning(item)}</li>`;
 }
 
-function sourceSection(g: SourceGroup, index: number, viewer: Viewer, ticked: ReadonlySet<string>): Html {
+function sourceSection(g: SourceGroup, index: number, viewer: Viewer, ticked: ReadonlySet<string>, hold: (id: string) => Hold): Html {
   const flagged = g.items.filter((item) => !ticked.has(item.id)).length;
   const title = g.sourceId === null ? "No source named" : (g.title ?? g.sourceId);
   return html`<details class="bulk" open><summary><span lang="">${title}</span> <span class="meta">${String(g.items.length)} waiting${flagged === 0 ? "" : html`, ${String(flagged)} not preselected`}</span></summary>
 <form method="post" action="/v1/reviews/bulk"><input type="hidden" name="csrf" value="${viewer.csrf}">
-<ul class="list">${g.items.map((item) => bulkRow(item, index, ticked.has(item.id)))}</ul>
+<ul class="list">${g.items.map((item) => bulkRow(item, index, ticked.has(item.id), item.kind === "entity" ? hold(item.id) : null))}</ul>
 <button type="submit">Confirm selected</button></form></details>`;
 }
 
@@ -306,22 +336,29 @@ export interface StructureData {
   items: readonly PendingItem[];
   groups: readonly SourceGroup[];
   requests: readonly OpenMoveRequest[];
+  sealed: SealedListing;
 }
 
 export function structurePage(viewer: Viewer, scope: string, data: StructureData, done: StructureDone | null, bulkCount: number | null): Html {
   const { items, requests, groups } = data;
-  const ticked = preselected(groups);
+  const hold = holdOf(data.sealed);
+  const ticked = preselected(groups, (id) => hold(id) !== null);
   const entities = items.filter((i) => i.kind === "entity").length;
+  const names = namesWaiting(data.sealed);
+  const nameLine = names === 0 ? "" : ` ${namesLine(names)}`;
   const intro =
     items.length === 0
-      ? "Nothing is waiting for you."
-      : `${count(entities, items.length - entities)} waiting, newest first. Assistants already work with these changes; confirm keeps one, revert undoes it.`;
+      ? names === 0
+        ? "Nothing is waiting for you."
+        : `${namesLine(names)} Nothing else is waiting.`
+      : `${count(entities, items.length - entities)} waiting, newest first. Assistants already work with these changes; confirm keeps one, revert undoes it.${nameLine}`;
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Structure changes in ${scope}` }])}
 ${done === null ? "" : html`<div class="done" role="status"><p><strong>${done === "bulk" && bulkCount !== null ? `Confirmed ${String(bulkCount)} selected changes.` : DONE_TEXT[done]}</strong></p></div>`}
 <div class="claim intro"><h1>Structure changes in ${scope}</h1><p class="meta">${intro}</p></div>
+${sealedSection(viewer, data.sealed)}
 ${requests.length === 0 ? "" : html`<section aria-labelledby="requests-h"><h2 id="requests-h">Move requests</h2><div class="changes">${requests.map((r) => requestItem(r, viewer))}</div></section>`}
-${groups.length === 0 ? "" : html`<section aria-labelledby="sources-h"><h2 id="sources-h">By source</h2><p class="meta">Everything from one source in one step, oldest first: a child needs its parent confirmed before it. Untick what you want to look at on its own; unticked items stay below.</p>${groups.map((g, i) => sourceSection(g, i, viewer, ticked))}</section><h2 id="single-h">One by one</h2>`}
-${items.length === 0 ? html`<p class="empty">No structure changes in ${scope}.</p>` : html`<div class="changes">${items.map((item) => (item.kind === "entity" ? entityItem(item, viewer) : linkItem(item, viewer)))}</div>`}`;
+${groups.length === 0 ? "" : html`<section aria-labelledby="sources-h"><h2 id="sources-h">By source</h2><p class="meta">Everything from one source in one step, oldest first: a child needs its parent confirmed before it. Untick what you want to look at on its own; unticked items stay below.</p>${groups.map((g, i) => sourceSection(g, i, viewer, ticked, hold))}</section><h2 id="single-h">One by one</h2>`}
+${items.length === 0 ? html`<p class="empty">${names === 0 ? "No" : "No other"} structure changes in ${scope}.</p>` : html`<div class="changes">${items.map((item) => (item.kind === "entity" ? entityItem(item, viewer, hold(item.id)) : linkItem(item, viewer)))}</div>`}`;
   return layout(`Structure changes in ${scope}`, viewer, body);
 }
 
@@ -332,14 +369,26 @@ function summaryLine(item: PendingItem): Html {
   return html`${verb}: ${path(item.path)}`;
 }
 
-/** The section on `GET /approval` for one scope: counts, newest five, link to the full page. */
-export function structureSection(scope: string, summary: StructureSummary): Html {
+/** The overview's line on sealed subjects: how many names wait, or that they could not be read. */
+function sealedOverview(scope: string, sealed: SealedListing): Html | string {
+  const href = structureHref(scope, "sealed-h");
+  if (!sealed.readable) return html`<p class="alert" role="alert">The subjects of sealed entries could not be read. <a href="${href}">Look at the structure changes in ${scope}</a></p>`;
+  const names = namesWaiting(sealed);
+  return names === 0 ? "" : html`<p class="meta"><a href="${href}">${namesLine(names)}</a></p>`;
+}
+
+/** The section on `GET /approval` for one scope: counts, the names of sealed subjects, newest five, link to the full page. */
+export function structureSection(scope: string, summary: StructureSummary, sealed: SealedListing): Html {
   const total = summary.entities + summary.links;
+  const names = sealedOverview(scope, sealed);
   return html`<section class="structure" aria-labelledby="structure-${scope}">
 <div class="scope-head"><h3 id="structure-${scope}">Structure changes</h3><a href="${structureHref(scope)}">All structure changes in ${scope}</a></div>
+${names}
 ${
   total === 0
-    ? html`<p class="empty">No structure changes in ${scope}.</p>`
+    ? names === ""
+      ? html`<p class="empty">No structure changes in ${scope}.</p>`
+      : ""
     : html`<p class="meta">${count(summary.entities, summary.links)} waiting.</p><ul class="list">${summary.newest.map(
         (item) => html`<li><a href="${structureHref(scope, item.id)}">${summaryLine(item)}</a></li>`,
       )}</ul>`
