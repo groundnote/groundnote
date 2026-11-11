@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import type { SealedConfig } from "../config/sealed.js";
 import type { Db } from "../db/connection.js";
 import { confirmedName } from "../graph/confirmed-name.js";
-import { checkBlobStructure } from "./blob-structure.js";
-import { blobTierAllowed, chainFor, encryptionRecipients, type Failure, type PinnedChains, type Tier } from "./chain.js";
+import { agePlaintextLength, checkBlobStructure, type BlobStructureCode } from "./blob-structure.js";
+import { blobTierAllowed, chainFor, encryptionRecipients, type Failure, type PinnedChains, type PinnedEpoch, type Tier } from "./chain.js";
 import { sealingHead } from "./chain-store.js";
-import { sealEnvelope, type EnvelopeContent } from "./envelope.js";
+import { DOCUMENT_BUCKET, sealEnvelope, VALUE_BUCKET, type EnvelopeContent } from "./envelope.js";
 import { sealedRef } from "./ref.js";
 import type { Subject } from "./statements.js";
 import { versionsOfEntity } from "./subjects.js";
@@ -31,7 +31,10 @@ export type SealCode =
   | "sealed-no-sealing-head"
   | "sealed-kind-floor"
   | "sealed-head-moved"
-  | "sealed-entry-moved";
+  | "sealed-entry-moved"
+  | "sealed-epoch-not-head"
+  | "sealed-blob-padding"
+  | BlobStructureCode;
 
 export type Origin = "person" | "agent" | "service" | "client";
 
@@ -125,19 +128,89 @@ function envelopeOf(input: SealInput, scope: string, sid: string): EnvelopeConte
   return { ...common, form: "document", media_type: input.content.mediaType, content_b64: Buffer.from(input.content.bytes).toString("base64") };
 }
 
-/** Outside a transaction: checks kind, form and subject, picks the chain's sealing head and seals the envelope to it. */
-export async function prepareSeal(db: Db, ctx: SealContext, input: SealInput, deps: SealDeps): Promise<Result<{ prepared: Prepared }>> {
-  const kind = Object.hasOwn(ctx.config.kinds, input.kind) ? ctx.config.kinds[input.kind] : undefined;
-  if (kind === undefined) return failure("sealed-kind-unknown");
-  if (kind.form !== input.content.form) return failure("sealed-form-mismatch");
-  if (input.validUntil !== undefined && kind.valid_until !== true) return failure("sealed-valid-until-not-allowed");
-  const subject = checkSubject(db, ctx, input.subject);
-  if (!subject.ok) return subject;
+type KindConfig = SealContext["config"]["kinds"][string];
+
+function kindOf(ctx: SealContext, key: string): KindConfig | undefined {
+  return Object.hasOwn(ctx.config.kinds, key) ? ctx.config.kinds[key] : undefined;
+}
+
+/** The chain of `kind` and its sealing head; refused without one and when the pinned strict head floors the kind. */
+function headFor(db: Db, ctx: SealContext, key: string, kind: KindConfig): Result<{ tier: Tier; head: PinnedEpoch }> {
   const tier = chainFor(ctx.scopeTier, kind.min_tier);
   const heads = sealingHead(db);
   const head = heads[tier];
   if (head === undefined) return failure("sealed-no-sealing-head");
-  if (floored(heads, tier, input.kind)) return failure("sealed-kind-floor");
+  if (floored(heads, tier, key)) return failure("sealed-kind-floor");
+  return { ok: true, tier, head };
+}
+
+/** Kind, form, `valid_until` and subject as of now, then the chain's sealing head. */
+function checkRequest(db: Db, ctx: SealContext, input: { kind: string; form: "value" | "document"; validUntil?: string; subject: Subject }): Result<{ tier: Tier; head: PinnedEpoch }> {
+  const kind = kindOf(ctx, input.kind);
+  if (kind === undefined) return failure("sealed-kind-unknown");
+  if (kind.form !== input.form) return failure("sealed-form-mismatch");
+  if (input.validUntil !== undefined && kind.valid_until !== true) return failure("sealed-valid-until-not-allowed");
+  const subject = checkSubject(db, ctx, input.subject);
+  if (!subject.ok) return subject;
+  return headFor(db, ctx, input.kind, kind);
+}
+
+/** What a client seals to (16.13 3e, `GET /v1/sealed/:scope/next`): the next sid and the sealing head of the kind's chain. */
+export function nextSealed(db: Db, ctx: SealContext, key: string): Result<{ sid: string; tier: Tier; epoch: number; sha256: string }> {
+  const kind = kindOf(ctx, key);
+  if (kind === undefined) return failure("sealed-kind-unknown");
+  const target = headFor(db, ctx, key, kind);
+  if (!target.ok) return target;
+  return { ok: true, sid: sidOf(nextSeq(db)), tier: target.tier, epoch: target.head.set.epoch, sha256: target.head.sha256 };
+}
+
+/** A blob the client sealed itself (16.13 3e): the host sees its header and its length, never the envelope. */
+export interface ClientSealInput {
+  kind: string;
+  subject: Subject;
+  form: "value" | "document";
+  mediaType: string | null;
+  sid: string;
+  epoch: number;
+  blob: Buffer;
+  validUntil?: string;
+  documentDate?: string;
+  createdBy: string;
+}
+
+/**
+ * Outside a transaction, like `prepareSeal`, for a blob sealed by the client: the request against the config and the
+ * subject, `sid` the next one, `epoch` the sealing head, the age header against the head's set and the plaintext length
+ * from the payload a multiple of the form's bucket. Whether the envelope inside names this scope, sid, kind and subject
+ * only a holder can check (`envelope-mismatch`, PR 4).
+ */
+export function prepareClientSeal(db: Db, ctx: SealContext, input: ClientSealInput): Result<{ prepared: Prepared }> {
+  const target = checkRequest(db, ctx, input);
+  if (!target.ok) return target;
+  const { tier, head } = target;
+  const seq = nextSeq(db);
+  if (input.sid !== sidOf(seq)) return failure("sealed-entry-moved");
+  if (input.epoch !== head.set.epoch) return failure("sealed-epoch-not-head");
+  const structure = checkBlobStructure(input.blob, head.set);
+  if (!structure.ok) return failure(structure.code);
+  const bucket = input.form === "value" ? VALUE_BUCKET : DOCUMENT_BUCKET;
+  const plain = agePlaintextLength(structure.structure.payload);
+  if (plain === undefined || plain % bucket !== 0) return failure("sealed-blob-padding");
+  return {
+    ok: true,
+    prepared: {
+      scope: ctx.scope, seq, sid: input.sid, tier, epoch: head.set.epoch, headSha256: head.sha256, kind: input.kind, form: input.form,
+      subject: input.subject, mediaType: input.mediaType, validUntil: input.validUntil ?? null, documentDate: input.documentDate ?? null,
+      sizeBucket: plain, blob: input.blob, blobSha256: createHash("sha256").update(input.blob).digest("hex"), origin: "client", createdBy: input.createdBy,
+    },
+  };
+}
+
+/** Outside a transaction: checks kind, form and subject, picks the chain's sealing head and seals the envelope to it. */
+export async function prepareSeal(db: Db, ctx: SealContext, input: SealInput, deps: SealDeps): Promise<Result<{ prepared: Prepared }>> {
+  const target = checkRequest(db, ctx, { kind: input.kind, form: input.content.form, subject: input.subject, ...(input.validUntil === undefined ? {} : { validUntil: input.validUntil }) });
+  if (!target.ok) return target;
+  const { tier, head } = target;
 
   const seq = nextSeq(db);
   const sid = sidOf(seq);

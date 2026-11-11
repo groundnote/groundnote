@@ -7,7 +7,7 @@ import { vacuumInto } from "../../src/backup/snapshot.js";
 import { SealedConfig } from "../../src/config/sealed.js";
 import { buildExport } from "../../src/export/export.js";
 import { BODY_LIMIT } from "../../src/http/app.js";
-import { MULTIPART_OVERHEAD } from "../../src/http/routes/sealed.js";
+import { clientBlobLimit, MULTIPART_OVERHEAD } from "../../src/http/routes/sealed.js";
 import { decryptBuffer, encryptToRecipients } from "../../src/keys/age.js";
 import { parseEnvelope } from "../../src/sealed/envelope.js";
 import { seedEntity } from "../graph/support.js";
@@ -233,7 +233,8 @@ describe("POST /v1/sealed with a document", () => {
     // A body without end: only a count while it streams can stop it, a parser would wait for its last byte.
     const endless = streamOf(Buffer.alloc(0), true);
     expect((await send(f, endless.stream)).status).toBe(413);
-    expect(endless.pulled()).toBeLessThanOrEqual(LIMIT + MULTIPART_OVERHEAD + 2 * 16 * 1024);
+    // Every multipart gets the larger limit of a client's blob of such a document (16.13 3e).
+    expect(endless.pulled()).toBeLessThanOrEqual(clientBlobLimit(LIMIT) + MULTIPART_OVERHEAD + 2 * 16 * 1024);
     expect(f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_entry").get()).toEqual({ n: 1 });
   });
 

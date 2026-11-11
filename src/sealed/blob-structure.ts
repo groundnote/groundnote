@@ -28,6 +28,29 @@ export interface BlobStructure {
   p256tag: number;
   /** The holders a `p256tag` tag addresses, in stanza order; addressed, not able to decrypt: the tag can be forged. */
   tagsAddressed: HolderId[];
+  /** The bytes after the header: nonce and STREAM chunks. */
+  payload: number;
+}
+
+/** age's STREAM: a 16-byte nonce, then chunks of up to 64 KiB plaintext, each with a 16-byte tag. */
+const AGE_NONCE = 16;
+const AGE_CHUNK = 65_536;
+const AGE_TAG = 16;
+
+/**
+ * The plaintext length an age payload of `payload` bytes carries, or undefined when no non-empty plaintext gives that
+ * length (16.13 3e): the host checks a client blob's padding from it without a key.
+ */
+export function agePlaintextLength(payload: number): number | undefined {
+  const sealed = payload - AGE_NONCE;
+  const chunks = Math.ceil(sealed / (AGE_CHUNK + AGE_TAG));
+  const plain = sealed - chunks * AGE_TAG;
+  return plain >= 1 && Math.ceil(plain / AGE_CHUNK) === chunks ? plain : undefined;
+}
+
+/** The size of the age file of a plaintext of `plain` bytes without its header. */
+export function agePayloadLength(plain: number): number {
+  return AGE_NONCE + plain + Math.ceil(plain / AGE_CHUNK) * AGE_TAG;
 }
 
 /** `-> X25519 <share>` and `-> p256tag <tag> <enc>`: the argument lengths in bytes; every body is the wrapped 16-byte file key. */
@@ -88,5 +111,5 @@ export function checkBlobStructure(blob: Uint8Array, set: RecipientSet): { ok: t
     if (tagsAddressed.includes(owner.holder)) return { ok: false, code: "sealed-blob-tag-twice" };
     tagsAddressed.push(owner.holder);
   }
-  return { ok: true, structure: { x25519: stanzas.length - tagArgs.length, p256tag: tagArgs.length, tagsAddressed } };
+  return { ok: true, structure: { x25519: stanzas.length - tagArgs.length, p256tag: tagArgs.length, tagsAddressed, payload: blob.length - parsed.header.length } };
 }
