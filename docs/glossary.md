@@ -63,7 +63,7 @@ Pure renames are listed only here. Changes in substance are in
 | Gruppenart `quelle` · `faden` · `anhang` · `vorgaenger` · `nachfolger` · `gleicher-bezug` | `source` · `thread` · `attachment` · `predecessor` · `successor` · `same-relation` |
 | Stufenzustand `lief` · `aus` · `ausgefallen` · `deckel` · `nicht-erlaubt` · `übersprungen` | `ran` · `off` · `failed` · `budget` · `not-allowed` · `skipped` |
 | Urteil `passend` · `unpassend` · `fehlte` | `relevant` · `irrelevant` · `missing` |
-| Zugangsart `person` · `dienst` | `person` · `service` |
+| Zugangsart `person` · `dienst` · `agent` | `person` · `service` · `agent` (`agent` is new, D433: read-only, on `mcp` only, with `expires_at`; auth `access-agent` or `agent-bearer`) |
 | Rechte `lesen` · `vorschlagen` · `entscheiden` | `read` · `propose` · `decide` |
 | Kanal MCP · Freigabe · Dienst-API · Webhooks | `mcp` · `approval` · `api` · `webhook` |
 | Abruf-Kanal `mcp` · `api` · `proaktiv` · `aufgabe` | `mcp` · `api` · `proactive` · `task` (plus `approval`) |
