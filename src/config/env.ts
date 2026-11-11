@@ -1,5 +1,5 @@
 import { isAbsolute, join } from "node:path";
-import { hasBearerFormat } from "../auth/service-bearer.js";
+import { hasBearerFormat } from "./bearer-format.js";
 import { StartupError } from "./errors.js";
 
 export type AuthMode = "cloudflare-access" | "dev-token";

@@ -162,13 +162,15 @@ describe("cloudflare-access mode", () => {
     const api = await f.sign({ common_name: "svc.access", email: "" }, { aud: AUD.api });
     await expectAuthenticated(await get(f, "/v1/anything", { "cf-access-jwt-assertion": api }));
 
-    for (const [path, aud] of [["/approval", AUD.approval], ["/v1/rules/acme-0001/decision", AUD.approval], ["/mcp", AUD.mcp]] as const) {
+    for (const [path, aud] of [["/approval", AUD.approval], ["/v1/rules/acme-0001/decision", AUD.approval]] as const) {
       const jwt = await f.sign({ common_name: "svc.access" }, { aud });
       const response = await get(f, path, { "cf-access-jwt-assertion": jwt });
       expect(response.status).toBe(403);
       // The approval pages answer with HTML (test/approval); the JSON channels with an ErrorBody.
       if (path !== "/approval") expect(await body(response)).toEqual({ error: "channel-not-allowed" });
     }
+    // On mcp a common name is an agent (D433): without an agent grant it finds none.
+    await expectUnauthorized(await get(f, "/mcp", { "cf-access-jwt-assertion": await f.sign({ common_name: "svc.access" }, { aud: AUD.mcp }) }));
   });
 
   it("accepts a service bearer on the API channel, not on MCP", async () => {
