@@ -1952,7 +1952,7 @@ restore, onto `sealed_revocation`, a content-free event to the DMS side).
 
 | Holder kind | Key (spike results: `spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`; not on `main`, not a fixed choice) | Recipient |
 |---|---|---|
-| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked Mini (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Reboot probe open. Operator decision 2026-11-11 (D427): the Mini keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed), and a reboot raises an alarm to the operator by Signal; technically (fixed by the maintainers 2026-11-11) the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises the alarm. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
+| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked always-on holder's machine (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Reboot probe open. Operator decision 2026-11-11 (D427): the always-on holder's machine keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed), and a reboot raises an alarm to the operator by Signal; technically (fixed by the maintainers 2026-11-11) the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises the alarm. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
 | `interactive` | operator decision 2026-11-10: the stock `age-plugin-se` with a `current-biometry` key under a dedicated holder user, no own app (PR 6). Measured (S2b 12:26 UTC, S5 12:37 UTC): the prompt is the plugin's generic text; one prompt per file, no reuse window (0.04–0.08 s without Touch ID, ≥ 0.58 s with); two immediate failures without prompt, fail-closed, cause open. S2b from another macOS user open; if it fails, plan B is the companion of proposal §4.2 | `age1tag1…` |
 | `recovery` | X25519 identity generated offline, printed | `age1…` |
 
@@ -2609,15 +2609,15 @@ organisation) are sealed, the operator's list being tax ID, social insurance num
 licence, …, and public identifiers (VAT ID, commercial register number and the like) are never a sealed kind
 and stay profile fields (16.3) · O15 sink `caller` only where the signed operation names it (16.8) · a value
 sealed autonomously is seen and confirmed once by a person in `display` before its first release outside it
-(16.6, 16.11) · the always-on Mini keeps FileVault on without automatic login, offline after a reboot until
+(16.6, 16.11) · the always-on holder's machine keeps FileVault on without automatic login, offline after a reboot until
 a person logs in, and a reboot raises an alarm to the operator by Signal (16.5) · no revocation freshness
 and no daily Touch ID: a holder answers every revocation with a receipt signed with its `signing_key`, and
 the signer tool warns until every receipt is there (16.8, 16.9). Note, not part of the decision: the legal
 assessment of copies of ID documents stays with the operator.
 
 **Fixed by the maintainers (2026-11-11, D427)**; technical, not the operator's: the reboot alarm comes from
-a heartbeat of the Mini's holder to a service outside the machine, a gap of more than 15 minutes raising it,
-since the Mini runs nothing at the FileVault login and a watcher on a laptop is often closed (16.5) · from
+a heartbeat of the always-on holder to a service outside its machine, a gap of more than 15 minutes raising
+it, since that machine runs nothing at the FileVault login and a watcher on a laptop is often closed (16.5) · from
 PR 6 the configuration check refuses known public identifiers as a sealed kind (16.3) ·
 `release.operation_max_days` defaults to 7 days (proposal 30; confirmed by the operator), and an operation
 for a test release into `display` lasts at most 1 day; PR 11 fixes how host and holder recognise such an
@@ -2628,9 +2628,8 @@ signer tool refuses an operation naming a sid it locked or deleted and sends eac
 pinned epoch adds the whole list; the residuals of `lock` and `delete` are named; the holder refuses an
 operation whose `created_at` lies beyond its clock plus 5 minutes (16.8) · host and always-on holder must run
 on separate machines, since on a shared machine root reads every `standard` blob and S1, S3 and the caps do
-not hold for `standard` there; doctor warns where it can tell they share one (PR 4); in the operator's setup
-they are separate (the host runs on a separate server), and the residual is root on the always-on holder's
-machine reading `standard`, while `strict` stays with the interactive holder, so the list of kinds sealed in
+not hold for `standard` there; doctor warns where it can tell they share one (PR 4); separated, the residual
+is root on the always-on holder's machine reading `standard`, while `strict` stays with the interactive holder, so the list of kinds sealed in
 `standard` stays narrow (16.1, 16.8).
 
 **Assumed until the operator decides** (built with the recommendation, marked where code rests on it):
