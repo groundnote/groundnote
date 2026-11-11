@@ -10,7 +10,7 @@ export type Right = (typeof RIGHTS)[number];
 export type GrantKind = "person" | "service" | "agent";
 export type GrantAuth = "email" | "access-service" | "bearer" | "access-agent" | "agent-bearer";
 
-/** Longest lifetime of an agent grant (D433): `expires_at` lies at most this many days of 24 h after `created_at`. */
+/** Longest lifetime of an agent grant in days of 24 h (D433); the shortest is one day. */
 export const AGENT_MAX_DAYS = 90;
 
 export interface Grant {
@@ -45,8 +45,8 @@ export type NewGrant =
       scopes: string[];
       rights: ["read"];
       label: string | null;
-      /** UTC instant (`toISOString` form), after `created_at` and at most {@link AGENT_MAX_DAYS} days later. */
-      expiresAt: string;
+      /** Integer from 1 to {@link AGENT_MAX_DAYS}; the store sets `expires_at = created_at + n × 24 h`. */
+      expiresInDays: number;
     };
 
 export interface BackupState {
@@ -246,20 +246,16 @@ function toGrant(row: GrantRow): Grant {
 }
 
 /**
- * The `expires_at` of a new grant, or a RangeError: an agent's must be a UTC instant in `toISOString` form after
- * `createdAt` and at most {@link AGENT_MAX_DAYS} days later. The caller (`POST /ops/grants`) bounds whole days.
+ * The `expires_at` of a new grant from the same instant as its `created_at`, so the two cannot drift apart (R7):
+ * `createdAt` plus n × 24 h for an agent, or a RangeError when n is not an integer from 1 to {@link AGENT_MAX_DAYS}.
  */
 function grantExpiry(input: NewGrant, createdAt: Date): string | null {
   if (input.kind !== "agent") return null;
-  const expires = new Date(input.expiresAt);
-  if (Number.isNaN(expires.getTime()) || expires.toISOString() !== input.expiresAt) {
-    throw new RangeError("agent grant expires_at is not a UTC instant");
+  const days = input.expiresInDays;
+  if (!Number.isInteger(days) || days < 1 || days > AGENT_MAX_DAYS) {
+    throw new RangeError(`agent grant expiresInDays is not an integer from 1 to ${String(AGENT_MAX_DAYS)}`);
   }
-  const lifetime = expires.getTime() - createdAt.getTime();
-  if (lifetime <= 0 || lifetime > AGENT_MAX_DAYS * 86_400_000) {
-    throw new RangeError(`agent grant expires_at is not within ${String(AGENT_MAX_DAYS)} days after creation`);
-  }
-  return input.expiresAt;
+  return new Date(createdAt.getTime() + days * 86_400_000).toISOString();
 }
 
 const OPS_FILE = "ops.sqlite";

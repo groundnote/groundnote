@@ -106,7 +106,7 @@ const agent = {
   scopes: ["beta", "acme"],
   rights: ["read"] as ["read"],
   label: "nightly",
-  expiresAt: after(30 * DAY),
+  expiresInDays: 30,
 };
 
 describe("OpsStore agent grants (D433)", () => {
@@ -144,22 +144,24 @@ describe("OpsStore agent grants (D433)", () => {
     expect(ops.listGrants().map((g) => g.id)).toEqual(["service:1", "agent:3"]);
   });
 
-  it("takes an expiry after creation and up to 90 days of 24 h later", () => {
+  it("sets expires_at to exactly n × 24 h after created_at, for n = 1 and n = 90", () => {
     const ops = open();
-    expect(ops.createGrant({ ...agent, identity: "a.example", expiresAt: after(90 * DAY) }).expiresAt).toBe(after(90 * DAY));
-    expect(ops.createGrant({ ...agent, identity: "b.example", expiresAt: after(1) }).expiresAt).toBe(after(1));
+    expect(ops.createGrant({ ...agent, identity: "a.example", expiresInDays: 1 })).toMatchObject({ createdAt: NOW.toISOString(), expiresAt: after(DAY) });
+    expect(ops.createGrant({ ...agent, identity: "b.example", expiresInDays: 90 })).toMatchObject({ createdAt: NOW.toISOString(), expiresAt: after(90 * DAY) });
   });
 
-  it.each([
-    ["90 days and a millisecond", after(90 * DAY + 1)],
-    ["the instant of creation", NOW.toISOString()],
-    ["before creation", after(-DAY)],
-    ["without milliseconds", "2026-11-06T12:00:00Z"],
-    ["with an offset", "2026-11-06T13:00:00.000+01:00"],
-    ["not a date", "tomorrow"],
-  ])("refuses an expiry %s and stores nothing", (_name, expiresAt) => {
+  it("reads its clock once, so created_at and expires_at cannot drift apart", () => {
+    let ticks = 0;
+    const ops = OpsStore.open(tempDir(), () => new Date(NOW.getTime() + 7 * ticks++));
+    opened.push(ops);
+    ops.createGrant(person);
+    const created = ops.createGrant({ ...agent, expiresInDays: 2 });
+    expect(Date.parse(created.expiresAt ?? "") - Date.parse(created.createdAt)).toBe(2 * DAY);
+  });
+
+  it.each([0, 91, 1.5, -1, Number.NaN])("refuses expiresInDays %s and stores nothing", (expiresInDays) => {
     const ops = open();
-    expect(() => ops.createGrant({ ...agent, expiresAt })).toThrow(RangeError);
+    expect(() => ops.createGrant({ ...agent, expiresInDays })).toThrow(RangeError);
     expect(ops.listGrants({ all: true })).toEqual([]);
   });
 
@@ -167,7 +169,7 @@ describe("OpsStore agent grants (D433)", () => {
     let at = NOW;
     const ops = OpsStore.open(tempDir(), () => at);
     opened.push(ops);
-    ops.createGrant({ ...agent, expiresAt: after(DAY) });
+    ops.createGrant({ ...agent, expiresInDays: 1 });
     at = new Date(NOW.getTime() + 2 * DAY);
     const found = ops.findActiveGrant("access-agent", "runner.example");
     expect(found).toMatchObject({ id: "agent:1", active: true, expiresAt: after(DAY) });
