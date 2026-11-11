@@ -335,12 +335,15 @@ function registerNext(app: App, deps: RouteDeps): void {
     const query = NextQuery.safeParse(c.req.query());
     if (!scope.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(scope.error) });
     if (!query.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(query.error) });
-    const access = checkAccess(callerOf(c), { operation: "seal", scopes: [scope.data], crossScope: false }, deps);
+    const caller = callerOf(c);
+    const access = checkAccess(caller, { operation: "seal", scopes: [scope.data], crossScope: false }, deps);
     const db = access.dbs.get(scope.data);
     if (db === undefined) throw new Error("checked scope has no handle");
     const scopeTier = Object.hasOwn(sealed.scopes, scope.data) ? sealed.scopes[scope.data]?.tier : undefined;
     if (scopeTier === undefined) throw new ApiError(409, "sealed-scope-off");
     const next = nextSealed(db, { scope: scope.data, scopeTier, config: sealed }, query.data.kind);
+    // As the POST logs: the outcome without a ref, since the answer names none and holds no value.
+    logAccess([db], { caller, operation: "seal", outcome: next.ok ? 200 : STATUS[next.code], crossScope: false, refs: [], at: deps.now() });
     if (!next.ok) throw new ApiError(STATUS[next.code], next.code);
     return c.json({ sid: next.sid, tier: next.tier, epoch: next.epoch, set_sha256: next.sha256 });
   });

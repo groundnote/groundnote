@@ -3164,6 +3164,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - Route `GET /v1/sealed/:scope/next?kind=` (`nextSealed` in `src/sealed/store.ts`): `409 sealed-off`, `400
     validation-failed` for a scope or kind that is no name, the grant's scope (`403`), `409 sealed-scope-off`, then
     `sealed-kind-unknown`, `sealed-no-sealing-head` and `sealed-kind-floor`; answer `{sid, tier, epoch, set_sha256}`.
+    Like the POST it writes one access line (operation `seal`, the outcome, no ref; decided by the orchestrator,
+    2026-11-11).
   - `POST /v1/sealed` takes a client blob as JSON (a body with `blob`, base64, within 256 KiB) or as multipart with the
     age file in one part named `blob` (the other fields as on the document path, `epoch` as a decimal).
     `prepareClientSeal` checks kind, form, `valid_until` and subject as `prepareSeal` does, then `sid` (`409
@@ -3197,7 +3199,10 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - Proof: `test/ops/sealed-create.test.ts` (CLI round trip against the in-process host with origin `client` and
     `size_bucket` 256, the value in no argument, answer, log, request body or pin file; pin behind; fork and host behind
     with exit 3; a value as argument; `next`; off and scope off; a stanza too many, a wrong epoch, a moved sid and a
-    wrong padding without a write), `test/sealed/blob-structure.test.ts` (payload length),
+    wrong padding without a write), `test/ops/sealed-create-document.test.ts` (a document of `max_document_bytes` and a
+    value sealed by the CLI, decrypted with the recovery holder's test identity and checked by `parseEnvelope`: content,
+    padding, `size_bucket`, origin `client`; a client blob of `clientBlobLimit` and one byte more (`413`); `403` before
+    a byte for a grant without `sealed-write`; the access line of `next`), `test/sealed/blob-structure.test.ts` (payload length),
     `test/http/sealed-document.test.ts` (an endless stream against the new limit).
 
 **What PR 3 prepares for PR 4–12:**
