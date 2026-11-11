@@ -2098,7 +2098,8 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   signers taken over unless given), stores it after the check, shows every epoch with old and new signers (role,
   `SshFingerprint`) and recipients (holder, kind, fingerprint), and exports the chain as signed
   (`groundnote-sealed-chain/1`: per epoch `tier`, `epoch`, `statement`, `signature`). Without the block every route
-  answers `409 sealed-off`, a scope outside `sealed.scopes` `409 sealed-scope-off`.
+  answers `409 sealed-off`, a scope outside `sealed.scopes` `409 sealed-scope-off`. `POST /v1/sealed` answers
+  `503 sealed-busy` with `Retry-After` while its read budget has no place for the body (16.13 3d).
 - **Rebase** (PR 2c-0, D423). An epoch with `supersedes` builds on `base` and voids the epochs `base+1 … epoch−1` of its
   chain, whose set hashes `voided` lists in this order. The voided rows stay stored (append-only, no gap); they are never
   pinned, confirmed or used for sealing. A rebase is checked exactly as the next epoch after `base`: strict against the
@@ -2989,7 +2990,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   becomes the signed `kind_floors` and the holders enforce it.
 - Route: multipart on `POST /v1/sealed` (`scope`, `kind`, `subject` as JSON, `valid_until?`, `document_date?`,
   one file part):
-  - the body limit is counted while the body streams, before parsing (`413 payload-too-large`);
+  - the body limit holds before parsing (`413 payload-too-large`): a declared `content-length` above it is refused
+    before a byte is read, and Node enforces the declared length; only a chunked body is counted while it streams;
   - the parser works in memory only, never on a temp file;
   - the file name is dropped;
   - `media_type` is checked against the CHECK of 0040 (`400 sealed-media-type`);
@@ -2999,36 +3001,58 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   during parsing.
 - Security review:
   - No disk spool.
-  - Memory per request is bounded (20 MiB × 4/3 for base64), with one seal per scope through the queue of 3b.
+  - Memory is bounded per request and per instance (S2 of the 3d review, below): a document of N body bytes is held
+    as the raw body (N), the parser's buffer and the `File` (up to 2 N), the file's bytes (N), base64 (4/3 N), the
+    canonical JSON (4/3 N), the padded plaintext (4/3 N) and the ciphertext (≈ 4/3 N), together at most about
+    9.3 N, counted as 10 N. Seals run one per scope through the queue of 3b.
   - Neither the file name nor a sniffed type is stored.
 - **Built** (branch `feat/sealed-documents`, 2026-11-11). Built: `max_document_bytes` (`src/config/sealed.ts`) with a
   ceiling of 20 MiB, so the bound of the security review holds for every config; the refusal of a `document` kind
-  without `min_tier: "strict"` (Zod issue at `kinds.<key>.min_tier`); the body limit of `/v1/sealed` in `limitBodies`
-  (`src/http/app.ts`); the multipart path of the route; `MediaType` in `envelope.ts`. Decisions of the build,
-  confirmed by the orchestrator (2026-11-11, technical): the ceiling of 20 MiB, the part name `file` with its 400s, the
-  check against `MediaType`, and the small limit without the `sealed` block. Changed on the orchestrator's request: the
-  document limit applies only to `multipart/form-data`.
-  - The body limit is Hono's `bodyLimit`: a declared `content-length` above it is refused before a byte is read, a
-    body without one is counted chunk by chunk in memory and refused at the first chunk over the limit, before the
-    route parses anything (`413 payload-too-large`).
-  - The `content-type` picks the limit before a byte is read. Only `multipart/form-data` gets the document limit,
-    `max_document_bytes` plus 16 KiB (`MULTIPART_OVERHEAD`) for boundaries, part headers and the other fields; the
-    route then holds the file itself to `max_document_bytes` (413). A JSON value, another content type and none keep
-    the 256 KiB of every other route, also with a document limit set. Without the `sealed` block a multipart keeps
-    256 KiB too, and the route answers `409 sealed-off` before it reads a body.
-  - The multipart is parsed by the runtime's `formData()` on that counted body in memory; no file is written. The
-    file part is named `file` and occurs exactly once; every field at most once; an unknown field, a second file, an
-    empty file or a `subject` that is no JSON is `400 validation-failed` with path and code only.
+  without `min_tier: "strict"` (Zod issue at `kinds.<key>.min_tier`); the route reads its own body (`limitBodies` in
+  `src/http/app.ts` passes `/v1/sealed` through, as it does the event routes); the read budget `DocumentReads`
+  (`src/http/document-reads.ts`); the multipart path of the route; `MediaType` in `envelope.ts`. Decisions of the
+  build, confirmed by the orchestrator (2026-11-11, technical): the ceiling of 20 MiB, the part name `file` with its
+  400s, the check against `MediaType`, and the small limit without the `sealed` block. Changed on the orchestrator's
+  request: the document limit applies only to `multipart/form-data`. Fixed after the 3d security review (B1, S2–S4):
+  - **Order before a byte is read** (B1): `401` and `429` of the middleware; `409 sealed-off`; `403
+    channel-not-allowed` when the grant or the channel lacks `sealed-write`, checked for the grant as a whole
+    (`authorizeScopes` with the grant's scopes), so it depends on rights and channel alone and tells nothing about a
+    scope or an entity; the limit; `413 payload-too-large` for a declared length above it; `503 sealed-busy`. Then the
+    read (`413`, `408 read-timeout`, `400 request-aborted`), the parse (`400 validation-failed`, `413` for a file above
+    `max_document_bytes`, `400 sealed-media-type`), the scope (`403 scope-not-allowed`, `409 sealed-scope-off`) and the
+    codes of the store with the uniform `404` of 3b, unchanged.
+  - **Limit**: the document limit, `max_document_bytes` plus 16 KiB (`MULTIPART_OVERHEAD`) for boundaries, part
+    headers and the other fields, only for `multipart/form-data` from a grant with `sealed-write` within the channel's
+    maximum and at least one scope under `sealed.scopes`; everything else 256 KiB: a JSON value, another or no
+    content type, a grant without a vault scope. The route holds the file itself to `max_document_bytes` (413).
+  - **Read** (S3): a declared `content-length` above the limit is refused before a byte is read, and Node enforces the
+    declared length; only a chunked body is counted while it streams and refused at the first chunk over the limit.
+    The read has `BODY_READ_TIMEOUT_MS` = 90 s (`408 read-timeout`, the stream cancelled): 20 MiB need about
+    1.9 Mbit/s, under the 120 s asked for.
+  - **Budget** (S2), after `EventReads`: before the first byte a request reserves its declared length, or its whole
+    limit when it declares none, per grant and over the instance, and gives it back in a `finally` after the seal,
+    also after a refusal. Per grant one body at the full limit (`max(256 KiB, max_document_bytes + 16 KiB)`), per
+    instance `DOCUMENTS_PER_INSTANCE` = 2 of them. With the factor 10 above, the documents in flight hold at most
+    about 2 × 20 MiB × 10 ≈ 400 MiB at the ceiling. No place: `503 sealed-busy` with `Retry-After: 90` and
+    `retry_after_s` (a place is free at the latest after one read's time).
+  - The multipart is parsed in memory by Hono's `parseBody` (`hono/utils/body`, the runtime's `formData()`) on a
+    fresh `Request` over the route's own buffer, so the route's request keeps no `bodyCache`; no file is written. The file part is named `file` and occurs exactly
+    once; every field at most once; an unknown field, a second file, an empty file or a `subject` that is no JSON is
+    `400 validation-failed` with path and code only.
   - `media_type` is the part's own `content-type`, never sniffed, checked against `MediaType` of the envelope
     (`type/subtype`, lower case, at most 100 characters), which is stricter than the CHECK of 0040 (that admits a
     second `/`) and lies inside it; anything else is `400 sealed-media-type`. The file name is never read.
-  - The route zeroes the document's bytes after the seal; base64 and JSON strings stay subject to spike S6.
+  - **Plaintext copies** (S4, spike S6): the route zeroes its raw body and the file's bytes after the seal, and
+    `prepareSeal` the padded plaintext. Not zeroable and left to the garbage collector: the stream's chunks inside
+    the read, the parser's buffer and the `File` of `formData()`, the base64 and JSON strings.
   - No migration, no new right. Proof: `test/http/sealed-document.test.ts` (round trip with the holder's
     identity, byte test over the data dir with `-wal`, a `VACUUM INTO` copy and an export, a document of the limit and
     of the limit + 1, a body over limit and overhead as a stream and by `content-length`, an endless stream stopped
     near the limit, JSON at 256 KiB and 256 KiB + 1 with JSON, another and no content type under a larger document
-    limit, an empty temp directory while the
-    parsed document is held and sealed and after the answer, off state, media type, the config refusal).
+    limit, `403` without `sealed-write` before a byte is read, 256 KiB for a grant without a vault scope, `503
+    sealed-busy` for the grant's and the instance's budget and its release after success and refusal, an empty temp
+    directory while the parsed document is held and sealed and after the answer, off state, media type, the config
+    refusal).
 
 **3e Client-side sealing by the CLI** (proposal §4.4).
 
