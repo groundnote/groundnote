@@ -8,6 +8,8 @@ import { BackupRefused } from "../../src/backup/directory.js";
 import { RestoreRefused } from "../../src/backup/restore.js";
 import { ProbeAnswer, RunAnswer } from "../../src/backup/schemas.js";
 import { GrantList, OpsStatus } from "../../src/ops/schemas.js";
+import { MAX_ISSUES } from "../../src/domain/schemas.js";
+import { failure } from "../../src/ops/cli-http.js";
 import { keyedDirectory } from "../support/keys.js";
 import { richScope } from "../backup/seed.js";
 import { closeStores, tempDir } from "../support/db.js";
@@ -132,6 +134,18 @@ describe("POST /ops/scopes", () => {
     const response = await f.post("/ops/scopes", body);
     expect(response.status).toBe(400);
     expect((await json(response)).error).toBe("validation-failed");
+  });
+
+  it("lists at most 20 issues, with their count, and the CLI reads the answer as validation-failed (D429)", async () => {
+    const f = fixture();
+    const scopes = Array.from({ length: 30 }, (_, i) => `Bad Scope ${String(i)}`);
+    const response = await f.post("/ops/grants", { kind: "service", auth: "bearer", scopes, rights: ["read"] });
+    expect(response.status).toBe(400);
+    const body = (await json(response)) as { error: string; issues: unknown[]; issues_total: number; truncated: boolean };
+    expect(body.issues).toHaveLength(MAX_ISSUES);
+    expect(body.issues_total).toBeGreaterThan(MAX_ISSUES);
+    expect(body.truncated).toBe(true);
+    expect(failure(400, body).code).toBe("validation-failed");
   });
 
   it("answers 413 above the body limit", async () => {

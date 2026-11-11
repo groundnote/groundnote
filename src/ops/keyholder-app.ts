@@ -3,6 +3,7 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import type { OpsStore } from "../db/ops-store.js";
+import { capIssues } from "../domain/schemas.js";
 import { encryptToRecipients } from "../keys/age.js";
 import type { Logger } from "../log.js";
 import { canonicalJson, recipientFingerprint } from "../sealed/chain.js";
@@ -66,7 +67,7 @@ interface ChallengeRow {
 }
 
 function fail(status: number, error: string, extra: object = {}): Response {
-  return Response.json({ error, ...extra }, { status });
+  return Response.json({ error, ...capIssues(extra) }, { status });
 }
 
 async function body(c: Context): Promise<unknown> {

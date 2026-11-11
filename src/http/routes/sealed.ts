@@ -10,7 +10,7 @@ import { sealedMeta } from "../../sealed/meta.js";
 import { SealedKind, Subject } from "../../sealed/statements.js";
 import { commitSeal, prepareSeal, sealSerialized, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
 import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
-import { DocumentReads } from "../document-reads.js";
+import { BodyReads } from "../body-reads.js";
 import { ApiError } from "../errors.js";
 import { bytesToReserve, readWithin } from "../event-reads.js";
 
@@ -208,7 +208,7 @@ function documentLimitApplies(caller: Caller, sealed: SealedConfig, multipart: b
 export function registerSealedRoutes(app: App, deps: RouteDeps): void {
   const sealed = deps.config.sealed;
   const documentLimit = (sealed?.max_document_bytes ?? 0) + MULTIPART_OVERHEAD;
-  const reads = new DocumentReads(documentLimit, DOCUMENTS_PER_INSTANCE * documentLimit);
+  const reads = new BodyReads(documentLimit, DOCUMENTS_PER_INSTANCE * documentLimit);
   app.post(SEALED_PATH, async (c) => {
     if (sealed === undefined) throw new ApiError(409, "sealed-off");
     const caller = callerOf(c);
@@ -220,8 +220,8 @@ export function registerSealedRoutes(app: App, deps: RouteDeps): void {
     const limit = document ? documentLimit : BODY_LIMIT;
     const reserve = bytesToReserve(c.req.raw, limit);
     // Only a document reserves from the budget; a body of up to 256 KiB runs without it, as on every other route (S5).
-    const release = document ? reads.admit(caller.grant.id, reserve) : (): void => undefined;
-    if (release === undefined) throw sealedBusy();
+    const reservation = document ? reads.admit(caller.grant.id, reserve) : null;
+    if (reservation === undefined) throw sealedBusy();
     let raw: Buffer | undefined;
     let request: CreateRequest | undefined;
     try {
@@ -231,7 +231,7 @@ export function registerSealedRoutes(app: App, deps: RouteDeps): void {
     } finally {
       raw?.fill(0);
       if (request?.content.form === "document") request.content.bytes.fill(0);
-      release();
+      reservation?.release();
     }
   });
 }

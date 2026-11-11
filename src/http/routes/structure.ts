@@ -5,6 +5,7 @@ import { csrfPasses } from "../../auth/csrf.js";
 import { checkAccess, logAccess, type Caller, type Operation } from "../../auth/scope-check.js";
 import { isSealedScope } from "../../config/sealed.js";
 import { RULE_ID } from "../../domain/ids.js";
+import { capIssues } from "../../domain/schemas.js";
 import type { Db } from "../../db/connection.js";
 import { entityRef, scopeOfEntityId } from "../../graph/ids.js";
 import { bulkConfirm, parseBulk } from "../../structure/bulk.js";
@@ -91,7 +92,7 @@ function errorBody(error: StructureError): Record<string, unknown> {
     remedy: error.remedy,
     ...(error.current === undefined ? {} : { current: error.current }),
     ...(error.message === undefined ? {} : { message: error.message }),
-    ...(error.issues === undefined ? {} : { issues: error.issues }),
+    ...capIssues(error.issues === undefined ? {} : { issues: error.issues }),
   };
 }
 

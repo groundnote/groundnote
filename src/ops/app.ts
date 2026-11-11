@@ -10,6 +10,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { StartupError } from "../config/errors.js";
 import { ScopeName, type Config } from "../config/file.js";
+import { capIssues } from "../domain/schemas.js";
 import { storagePragmasOf, tryCompact } from "../db/connection.js";
 import { bearerIdentity, type BackupRun, type Grant, type NewGrant, type OpsStore } from "../db/ops-store.js";
 import { ScopeLockedError, ScopeNotCreatedError, type ScopeStore } from "../db/scope-store.js";
@@ -153,7 +154,7 @@ function digest(value: string): Buffer {
 }
 
 function fail(status: number, error: string, extra: object = {}): Response {
-  return Response.json({ error, ...extra }, { status });
+  return Response.json({ error, ...capIssues(extra) }, { status });
 }
 
 async function readJson(c: Context): Promise<{ ok: true; value: unknown } | { ok: false }> {

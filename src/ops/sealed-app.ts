@@ -2,6 +2,7 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { SealedConfig } from "../config/sealed.js";
 import type { ScopeStore } from "../db/scope-store.js";
+import { capIssues } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
 import type { SealedContext } from "../sealed/chain.js";
 import { draftEpoch, DraftRequest, listEpochs, sealingHead, submitEpoch, submitPinConfirm, type EpochOut } from "../sealed/chain-store.js";
@@ -35,7 +36,7 @@ const Submit = z.object({ statement: z.string().min(1), signature: z.string().mi
 const ConfirmTarget = z.object({ tier: z.enum(["standard", "strict"]), epoch: z.string().regex(/^[1-9]\d{0,8}$/).transform(Number) }).strict();
 
 function fail(status: number, error: string, extra: object = {}): Response {
-  return Response.json({ error, ...extra }, { status });
+  return Response.json({ error, ...capIssues(extra) }, { status });
 }
 
 async function body(c: Context): Promise<unknown> {

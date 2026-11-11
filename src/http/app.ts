@@ -46,7 +46,7 @@ import { registerFeedback } from "./routes/feedback.js";
 import { registerProvenance } from "./routes/provenance.js";
 import { registerRules } from "./routes/rules.js";
 import { registerSearch } from "./routes/search.js";
-import { registerSources } from "./routes/sources.js";
+import { registerSources, SOURCES_PATH } from "./routes/sources.js";
 import { registerStatus } from "./routes/status.js";
 import { registerStructure } from "./routes/structure.js";
 import { registerWellKnown } from "./routes/well-known.js";
@@ -177,13 +177,13 @@ function limitBodies(): MiddlewareHandler<AppEnv> {
   const tooLarge = (): never => {
     throw new ApiError(413, "payload-too-large");
   };
-  const sources = bodyLimit({ maxSize: SOURCES_BODY_LIMIT, onError: tooLarge });
   const other = bodyLimit({ maxSize: BODY_LIMIT, onError: tooLarge });
   return (c, next) => {
-    // The event routes and `POST /v1/sealed` read their own limit, after the checks that come first (docs/feeders.md
-    // §8.1, §8.2; architecture.md §16.13 3d: right and sealed scope decide the limit before a byte is read).
-    if (EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path) || c.req.path === SEALED_PATH) return next();
-    return c.req.path === "/v1/sources" ? sources(c, next) : other(c, next);
+    // The event routes, `POST /v1/sealed` and `POST /v1/sources` read their own limit, after the checks that come first
+    // (docs/feeders.md §8.1, §8.2; architecture.md §16.13 3d: right and sealed scope decide the limit before a byte is
+    // read; 6.2, D429: the right and a place in the budget before a byte is read).
+    const own = EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path) || c.req.path === SEALED_PATH || c.req.path === SOURCES_PATH;
+    return own ? next() : other(c, next);
   };
 }
 

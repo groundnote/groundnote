@@ -7,6 +7,7 @@ import { AccessError } from "../auth/scope-check.js";
 import { bearerChallenge } from "../auth/challenge.js";
 import { ScopeLockedError, ScopeNotCreatedError } from "../db/scope-store.js";
 import type { QuoteDiagnosis } from "../domain/quote-check.js";
+import { capIssues } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
 import type { ExtractionError } from "../contracts/extraction.js";
 import type { SealCode } from "../sealed/store.js";
@@ -36,6 +37,7 @@ export type ErrorCode =
   | "source-conflict"
   | "source-control-char"
   | "source-too-large"
+  | "source-busy"
   | "mail-no-text"
   | "source-rule-limit"
   | "payload-too-large"
@@ -77,7 +79,11 @@ export interface ErrorExtra {
   current?: string;
   /** Server text: what the caller can do instead (`409 not-auto-adopted`; on a 401 always `UNAUTHORIZED_REMEDY`). */
   remedy?: string;
+  /** At most `MAX_ISSUES` of them (architecture.md 6.6, D429). */
   issues?: readonly unknown[];
+  /** How many issues there were, only when `issues` holds the first `MAX_ISSUES` of more. */
+  issues_total?: number;
+  truncated?: true;
   /** Whole seconds until the next try; the `Retry-After` header of the same 429. */
   retry_after_s?: number;
   /** Why a quote was not found (D133): enums and numbers. */
@@ -86,15 +92,18 @@ export interface ErrorExtra {
 
 /** An expected failure with a stable code; never logged as an internal error. */
 export class ApiError extends Error {
+  readonly extra: ErrorExtra;
+
   constructor(
     readonly status: ContentfulStatusCode,
     readonly code: ErrorCode,
-    readonly extra: ErrorExtra = {},
+    extra: ErrorExtra = {},
     /** Response headers besides the body, such as `Retry-After` on a 429. */
     readonly headers: Readonly<Record<string, string>> = {},
   ) {
     super(code);
     this.name = "ApiError";
+    this.extra = capIssues(extra);
   }
 }
 
@@ -170,7 +179,11 @@ export function toErrorResponse(error: unknown, context: ErrorContext): Response
 
 /** Reads a JSON body; malformed JSON is `400 validation-failed`. */
 export async function readJson(c: Context): Promise<unknown> {
-  const text = await c.req.text();
+  return parseJson(await c.req.text());
+}
+
+/** Parses a JSON text a route has read itself; malformed JSON is `400 validation-failed`. */
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch (error) {
