@@ -3301,8 +3301,8 @@ R1–R11 and S3–S8 of the first round; T1–T5 of the second round's security 
 lock, T2 the fresh state, T3 revocations and stop read again before the journal line, T4 a `caller` value beside the
 outcome, T5 the rights of `state_dir`); U1–U7 of the third (U1 the state id, U2 operations older than a fresh state,
 U3 `resume` as compare-and-swap, U4–U7 the check points: a restored `state_dir`, what counts as fresh, the direct
-listener's spawn budget, a stop written as root); R12–R21 continue the review's numbering. Decisions F1, F2, F3, F6
-below.
+listener's spawn budget, a stop written as root); R12–R21 continue the review's numbering. Decisions F1–F6
+below (F4 and F5 by the operator).
 
 **Rules for every sub-PR** (those of 16.13, and):
 
@@ -3410,10 +3410,10 @@ never touch the same files at the same time.
 | 4b host operations | 4a | scope 0045 | `purposes`, `release.operation_max_days` | – |
 | 4c signer tool | 4a, 4b | – | – | MacBook, Secretive, Touch ID |
 | 4d-1 channel on the host | 4a | – | `sealed.channel.listen` | – |
-| 4d-2 holder process | 4d-1 | – | holder file: base keys, `state_dir`, `heartbeat_url`, `notifier_url` | always-on holder's machine, reboot |
+| 4d-2 holder process | 4d-1 | – | holder file: base keys, `state_dir`, `heartbeat.deadman_url`, `notifier_url` | always-on holder's machine, reboot |
 | 4e full verification | 4d-2 | – | holder file: `identity`, `age` | always-on holder's machine |
 | 4f-1 integrity manifest | 4c, 4d-2 | ops 0043 | – | MacBook, Touch ID |
-| 4f-2 root-session push | 4c | – | – | disposable test machine |
+| 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
 | 4g release on the host | 4b, 4d-1 | scope 0046 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
 | 4i release on the holder | 4e, 4f-1, 4g, 4h | – | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
@@ -3570,7 +3570,7 @@ never touch the same files at the same time.
   `src/http/**` and no `src/sealed/store.ts`, and nothing outside it and the CLI imports it.
   - `config.ts`, the holder's file `groundnote-holder.json` with the keys read here (R11): instance, holder id, kind
     `always-on`, host URL and channel key fingerprint, paths of `auth_key`, `signing_key` and `ssh-keygen`, `state_dir`,
-    `heartbeat_url`, `notifier_url`.
+    `heartbeat.deadman_url` (proposed, in the style of `backup.deadman_url`; F4), `notifier_url`.
   - `state.ts`, the **durable state of the holder** (B2) in `state_dir`, named in the config's description. Core files:
     `state.json` (`state_id`, 128 random bits as hex, `created_at` in UTC and the flag `fresh`; U1), the pins per scope
     and tier (D424 form), `revocations.jsonl` (every `SealedRevoke` as signed, kept forever, 16.8), `lists/` (the
@@ -3610,7 +3610,8 @@ never touch the same files at the same time.
     holder file run as two holders with their own counts and caps. Doctor `sealed-holder-duplicate` (4d-1) warns
     where the host sees both.
   - `client.ts`; `pins.ts` (P4); `first-use.ts` (a bootstrap only after the comparison with `--expect`, as 2c-1);
-    `heartbeat.ts` (a GET to `heartbeat_url` every 5 minutes while the process runs).
+    `heartbeat.ts` (a plain GET to `heartbeat.deadman_url` every 5 minutes while the process runs; a sign of life
+    only, never content, a code, a subject or a scope, F4).
   - `stop.ts` (P15, T1): the holder stop lives in `stop.d/`, **outside the lock**, one file per stop. `groundnote
     keyholder stop --config <file> --reason <text>` on the holder's machine adds a file with a unique name (temporary
     file created with `O_EXCL`, sync, rename, directory sync) whether or not `run` holds the lock, and never answers
@@ -3649,12 +3650,13 @@ never touch the same files at the same time.
   stop file deleted while `run` runs lifts nothing; `keyholder resume` while `run` holds the lock answers
   `sealed-holder-state-busy`; a stop added between `resume`'s read and its removal survives (U3); stop and resume
   survive a restart. `resume` out of a fresh state is tested in 4h with the list. An event holds no value or label and
-  is spooled while the notifier is down; heartbeat sent and stopped with the process; the self-check.
+  is spooled while the notifier is down; the heartbeat is a plain GET of `heartbeat.deadman_url` with nothing added to the URL, no body and no header of its
+  own, so it carries no content, code, subject or scope (F4), and it stops with the process; the self-check.
 - Proof: the tests; manual on the always-on holder's machine: `keyholder run` as the holder user under launchd
   connects to a test host and pins after first use; `keyholder stop` as a second process while that service runs
   ends with exit 0 and reaches the notifier (a release then refused with `stopped` is the manual proof of 4i); after a
-  reboot with FileVault and no automatic login it stays offline until a person logs in, and the heartbeat service
-  raises its alarm after 15 minutes (spike S3 reboot, open in 16.12).
+  reboot with FileVault and no automatic login it stays offline until a person logs in, and the dead-man check
+  raises its alarm after its grace of 15 minutes (F4; spike S3 reboot, open in 16.12).
 - Security review: durable state, atomic writes with unique temporary names, one serial writer, one `run` per state; a
   stop that anyone with the holder user's rights (or root) sets at once (R21), read fresh, never lost to `resume`, that
   the host cannot lift; a fresh or reset state releases nothing until the holder itself holds the signed list for its
@@ -3734,7 +3736,7 @@ never touch the same files at the same time.
 - Migrations: none. Codes (proposed): `sealed-forward-agent`, `sealed-signer-in-authorized-keys`.
 - Tests: the setup check refuses both cases; the hook's payload holds no command; a hook that cannot reach the
   notifier ends within its timeout with a spooled finding.
-- Proof: manual on a disposable test machine, never the production host: a test root session over SSH, `sudo` and the
+- Proof: manual in a disposable VM on the operator's machine (F5), never the production host: a test root session over SSH, `sudo` and the
   console reaches the notifier's "fail" endpoint before the shell prompt; with the notifier unreachable the login works
   and a spooled finding remains.
 - Security review: the hook can never lock the operator out; the limit "PAM logins only" stated (§3.1 item 1).
@@ -3952,10 +3954,11 @@ release-unknown` (4g); holder addresses from the operator's file (4h); the endpo
 - F6: the integrity report comes from a root-owned reporter (4f-1, residual named there); the provider API check is a
   PR of its own after PR 4.
 
-**Open for the operator** (with recommendation; not decided here):
+**Decided by the operator** (2026-11-11):
 
-- F4: which service outside the always-on holder's machine takes the heartbeat and the notifier events and forwards
-  the alarm to Signal. Recommendation: a dead-man check of the kind `backup.deadman_url` uses, with a grace of 15
-  minutes.
-- F5: a machine for the always-on holder that is not the host's (D427), and a disposable test machine for the
-  root-session proof of 4f-2, before those manual proofs.
+- F4: the always-on holder sends its heartbeat to a dead-man check of the kind `backup.deadman_url` uses (holder file
+  `heartbeat.deadman_url`, 4d-2); a gap beyond its grace of 15 minutes raises the alarm to the operator's messenger
+  (16.5). The ping is a sign of life only: never content, a code, a subject or a scope. The target of the notifier
+  events (`notifier_url`) is not part of this decision.
+- F5: the manual root-session proof of 4f-2 runs in a disposable VM on the operator's machine; the always-on holder
+  runs on a machine other than the host's, as D427 requires.
