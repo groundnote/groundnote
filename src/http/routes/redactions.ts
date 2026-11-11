@@ -123,22 +123,20 @@ function answerLeft(env: unknown): Promise<void> {
 }
 
 /**
- * Runs `work` with the listener's idle timeout lifted from this request's socket (D430), then arms it again with the
- * value it had. The redaction works synchronously (its transaction, then `VACUUM` of the scope file) and waits between
+ * Lifts the listener's idle timeout from this request's socket (D430) and returns what arms it again with the value it
+ * had. The redaction works synchronously (its transaction, then `VACUUM` of the scope file) and waits between
  * compaction attempts; on a large file the socket timer would fire in such a wait and drop the answer of a redaction
- * that went through. The body is read by then, so nothing here waits for the client. Through `app.request`, which has
- * no socket, `work` just runs.
+ * that went through. The body is read by then, so nothing in between waits for the client. Through `app.request`,
+ * which has no socket, both do nothing.
  */
-async function withoutIdleTimeout<T>(env: unknown, work: () => Promise<T>): Promise<T> {
+function liftIdleTimeout(env: unknown): () => void {
   const socket = (env as { outgoing?: ServerResponse } | undefined)?.outgoing?.socket;
-  if (socket === null || socket === undefined) return work();
+  if (socket === null || socket === undefined) return () => undefined;
   const idle = socket.timeout ?? 0;
   socket.setTimeout(0);
-  try {
-    return await work();
-  } finally {
+  return () => {
     if (!socket.destroyed) socket.setTimeout(idle);
-  }
+  };
 }
 
 /**
@@ -189,12 +187,13 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
     const release = deps.backup.lock.tryAcquire("redact");
     if (release === null) throw new ApiError(409, "backup-running");
     let outcome;
+    const armIdleTimeout = liftIdleTimeout(c.env);
     try {
       if (!stampUnchanged(db, payload)) throw new ApiError(409, "preview-outdated");
       if (requiredMissing(db, payload.primary, request.targets).length > 0) {
         throw new ApiError(400, "validation-failed", { message: "targets must hold every link that copies the quote of the rule" });
       }
-      outcome = await withoutIdleTimeout(c.env, () => redact(
+      outcome = await redact(
         { ops: deps.ops, scopes: deps.scopes, lexical: searchSettings(deps.config).lexical, backup: deps.config.backup, log: deps.log, now: deps.now, ...(deps.backup.mountGuard === undefined ? {} : { mountGuard: deps.backup.mountGuard }) },
         {
           scope: payload.scope,
@@ -209,12 +208,14 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
             logAccess([scopeDb], { caller, operation: "redact", outcome: 200, crossScope: false, refs, at: deps.now() });
           },
         },
-      ));
+      );
     } catch (error) {
       release();
       // The scope transaction failed: the journal is ahead of the file, and the answer is the one every later request gets.
       if (deps.scopes.lockReason(payload.scope) === "redaction-replay-failed") throw new ScopeLockedError(payload.scope, "redaction-replay-failed");
       throw refused(error);
+    } finally {
+      armIdleTimeout();
     }
 
     const settled = outcome;
