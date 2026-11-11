@@ -33,6 +33,7 @@
     "eval:structure": "tsx eval/structure/run.ts",
     "eval:semantic": "NODE_OPTIONS=--expose-gc tsx eval/semantic/run.ts",
     "eval:passages": "tsx eval/passages/run.ts",
+    "eval:prefilter": "tsx eval/prefilter/jev.ts",
     "eval:one-off-label": "tsx eval/one-off/label.ts",
     "eval:one-off-suggest": "tsx eval/one-off/suggest.ts"
   },

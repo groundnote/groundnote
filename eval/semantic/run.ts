@@ -5,6 +5,10 @@
  *   pnpm eval:semantic -- --variants a,ab            # without stage c
  *   pnpm eval:semantic -- --scale 20000,50000        # plus nearest() latency over random vectors
  *   pnpm eval:semantic -- --model-dir <dir>          # default ~/.groundnote-eval/models
+ *   pnpm eval:semantic -- --model <id>               # an id of src/search/semantic/models.ts, default bge-m3
+ *   pnpm eval:semantic -- --out <name>               # results/<name>.md and .json, default latest
+ *   pnpm eval:semantic -- --no-answer-extra          # plus the no-answer queries of no-answer-extra.json
+ *   pnpm eval:semantic -- --sweep 0.3,0.4,0.5        # abc once at threshold 0 and limit 50, then each threshold
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -14,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { searchSettings } from "../../src/domain/rules.js";
 import { textSha256 } from "../../src/search/semantic/text.js";
 import { missingVectors, nearest, writeVectors } from "../../src/search/semantic/vector-store.js";
+import type { ModelSpec } from "../../src/search/semantic/models.js";
 import { insert, jamieSource, openStores, ruleRow, version } from "../../test/support/db.js";
 import {
   buildScopes,
@@ -29,9 +34,10 @@ import {
   rssMb,
   runVariant,
   sink,
-  SPEC,
+  specOf,
   stageB,
   stageC,
+  atThreshold,
   stagesFor,
   typesafeKey,
   usage,
@@ -71,9 +77,10 @@ function json(path: string): unknown {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-function loadSynthetic(): { rules: EvalRule[]; queries: EvalQuery[] } {
+function loadSynthetic(extraNoAnswer: boolean): { rules: EvalRule[]; queries: EvalQuery[] } {
   const docs = json(join(here, "../lexical/data/corpus.json")) as CorpusDoc[];
-  const queries = json(join(here, "../lexical/data/queries.json")) as CorpusQuery[];
+  const base = json(join(here, "../lexical/data/queries.json")) as CorpusQuery[];
+  const queries = extraNoAnswer ? [...base, ...(json(join(here, "no-answer-extra.json")) as CorpusQuery[])] : base;
   const successors = new Map(docs.flatMap((d) => (d.superseded_by === undefined || d.superseded_by === null ? [] : [[d.superseded_by, d.id] as const])));
   return {
     rules: docs.map((d) => ({ ...d, scope: SCOPE, supersedes: successors.get(d.id) ?? null, superseded_by: d.superseded_by ?? null })),
@@ -127,7 +134,7 @@ interface ScaleRow {
 }
 
 /** `nearest()` (top 50, brute-force cosine) over `n` random unit vectors in one scope file. */
-function scale(n: number, queries = 40): ScaleRow {
+function scale(spec: ModelSpec, n: number, queries = 40): ScaleRow {
   const dir = mkdtempSync(join(tmpdir(), "groundnote-semantic-scale-"));
   try {
     const stores = openStores(dir, ["scale"]);
@@ -144,25 +151,25 @@ function scale(n: number, queries = 40): ScaleRow {
         insert(db, "rule_version", version({ ...base, version: 2, status: "confirmed" }));
       }
     })();
-    const missing = missingVectors(db, SPEC);
+    const missing = missingVectors(db, spec);
     const now = new Date(AT);
     for (let i = 0; i < missing.length; i += 2000) {
-      const rows = missing.slice(i, i + 2000).map((m) => ({ seq: m.seq, version: m.version, model: SPEC.id, dims: SPEC.dims, textSha256: textSha256(m.text), vector: randomUnit(rnd, SPEC.dims) }));
+      const rows = missing.slice(i, i + 2000).map((m) => ({ seq: m.seq, version: m.version, model: spec.id, dims: spec.dims, textSha256: textSha256(m.text), vector: randomUnit(rnd, spec.dims) }));
       writeVectors(db, rows, now);
     }
     const gc = (globalThis as { gc?: () => void }).gc;
     gc?.();
     const before = process.memoryUsage();
     const t0 = performance.now();
-    nearest(db, SPEC, randomUnit(rnd, SPEC.dims), 50, false);
+    nearest(db, spec, randomUnit(rnd, spec.dims), 50, false);
     const coldMs = performance.now() - t0;
     gc?.();
     const after = process.memoryUsage();
     const times: number[] = [];
     for (let i = 0; i < queries; i += 1) {
-      const q = randomUnit(rnd, SPEC.dims);
+      const q = randomUnit(rnd, spec.dims);
       const t = performance.now();
-      nearest(db, SPEC, q, 50, false);
+      nearest(db, spec, q, 50, false);
       times.push(performance.now() - t);
     }
     const row: ScaleRow = {
@@ -172,7 +179,7 @@ function scale(n: number, queries = 40): ScaleRow {
       p95: percentile(times, 0.95),
       max: Math.max(...times),
       matrixMb: (after.arrayBuffers - before.arrayBuffers) / 1e6,
-      vectorsMb: (n * SPEC.dims * 4) / 1e6,
+      vectorsMb: (n * spec.dims * 4) / 1e6,
       heapMb: (after.heapUsed - before.heapUsed) / 1e6,
       rssMb: rssMb(),
     };
@@ -188,17 +195,22 @@ function scale(n: number, queries = 40): ScaleRow {
 
 async function main(): Promise<void> {
   const modelDir = arg("--model-dir") ?? join(homedir(), ".groundnote-eval", "models");
-  const variants = (arg("--variants") ?? "a,ab,abc").split(",") as Variant[];
+  const SPEC = specOf(arg("--model"));
+  const out = arg("--out") ?? "latest";
+  if (!/^[\w.-]+$/.test(out)) throw new Error("--out must be a plain file name");
+  const sweep = (arg("--sweep") ?? "").split(",").filter((s) => s !== "").map(Number);
+  if (sweep.some((t) => !(t >= 0 && t <= 1))) throw new Error("--sweep takes thresholds between 0 and 1");
+  const variants = sweep.length > 0 ? (["abc"] as Variant[]) : ((arg("--variants") ?? "a,ab,abc").split(",") as Variant[]);
   const scaleList = (arg("--scale") ?? "").split(",").filter((s) => s !== "").map(Number);
   const report: Record<string, unknown> = { at: AT, model: SPEC.id, limit: 10 };
   const lines: string[] = [];
 
   // scale first: it needs no model and no network, so a failure there costs no JEV call
-  const scaleRows = scaleList.map((n) => scale(n));
-  const { rules, queries } = loadSynthetic();
+  const scaleRows = scaleList.map((n) => scale(SPEC, n));
+  const { rules, queries } = loadSynthetic(process.argv.includes("--no-answer-extra"));
   let handle;
   try {
-    handle = await loadEmbedder(modelDir);
+    handle = await loadEmbedder(modelDir, SPEC);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
@@ -210,7 +222,7 @@ async function main(): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "groundnote-semantic-"));
   try {
     const key = variants.includes("abc") ? typesafeKey() : null;
-    const config = evalConfig([SCOPE], modelDir, key !== null);
+    const config = evalConfig([SCOPE], modelDir, key !== null, SPEC.id, sweep.length > 0 ? 0 : undefined);
     const settings = searchSettings(config);
     const built = buildScopes(dir, rules, config);
     const db = built.stores.scopes.open(SCOPE);
@@ -233,8 +245,15 @@ async function main(): Promise<void> {
         lines.push("Variant abc skipped: no TYPESAFE_API_KEY and no keychain item typesafe-api-key.\n");
         continue;
       }
-      const res = await runVariant(built, settings, stagesFor(variant, b, c), queries);
       const superseded = new Set(rules.filter((r) => r.status === "superseded").map((r) => r.id));
+      if (sweep.length > 0) {
+        const all = await runVariant(built, settings, stagesFor(variant, b, c), queries, 50);
+        for (const t of sweep) rows.push({ name: `abc t=${String(t)}`, m: metrics(atThreshold(all, t), superseded) });
+        jev = { ...usage(built.stores.ops), failed: all.filter((r) => r.c !== "ran").length };
+        report.sweep = Object.fromEntries(sweep.map((t) => [String(t), Object.fromEntries([...new Set(queries.map((q) => q.category))].sort().map((cat) => [cat, metrics(atThreshold(all.filter((r) => r.q.category === cat), t), superseded)]))]));
+        continue;
+      }
+      const res = await runVariant(built, settings, stagesFor(variant, b, c), queries);
       const m = metrics(res, superseded);
       rows.push({ name: variant, m });
       rss[variant] = rssMb();
@@ -266,6 +285,7 @@ async function main(): Promise<void> {
     const cosines = await cosineReport(built, embedder, queries);
     lines.push("\n## Cosine distribution (stage b, for a minimum cosine)\n");
     lines.push(cosineTables(cosines));
+    lines.push(`\nStage b alone (nearest() over current vectors, answerable queries): R@5 ${f2(cosines.bOnly.recall5)}, Hit@5 ${f2(cosines.bOnly.hit5)}, MRR ${f2(cosines.bOnly.mrr)}.`);
     report.synthetic = { rules: rules.length, queries: queries.length, embedded, embedSeconds, rssModelMb: rssModel, rss, rows, perCategory, jev, cosines };
     built.stores.scopes.close();
     built.stores.ops.close();
@@ -283,11 +303,11 @@ async function main(): Promise<void> {
     report.scale = { rows: scaleRows, rulesAt100ms: limit };
   }
 
-  const out = lines.join("\n");
-  console.log(out);
+  const text = lines.join("\n");
+  console.log(text);
   mkdirSync(join(here, "results"), { recursive: true });
-  writeFileSync(join(here, "results/latest.json"), JSON.stringify(report, null, 1) + "\n");
-  writeFileSync(join(here, "results/latest.md"), out + "\n");
+  writeFileSync(join(here, `results/${out}.json`), JSON.stringify(report, null, 1) + "\n");
+  writeFileSync(join(here, `results/${out}.md`), text + "\n");
 }
 
 await main();

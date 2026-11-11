@@ -1,0 +1,210 @@
+[
+  {
+    "id": "n001",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Dürfen Hunde mit ins Büro gebracht werden?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n002",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Welche Firma reinigt unsere Büroräume?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n003",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Bieten wir Klimaanlagen für Serverräume an?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n004",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wie lautet das WLAN-Passwort für Gäste im Büro?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n005",
+    "lang": "en",
+    "category": "no_answer",
+    "text": "Do we sponsor the local football club?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n006",
+    "lang": "en",
+    "category": "no_answer",
+    "text": "Which software do we use for payroll?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n007",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wie hoch ist der Zuschuss zum Jobticket?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n008",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Installieren wir Ladestationen für Elektroboote?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n009",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wer pflegt unseren Instagram-Kanal?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n010",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wann wird die Kaffeemaschine entkalkt?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n011",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Bekommen Vereinsmitglieder einen Rabatt auf Wartungsverträge?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n012",
+    "lang": "en",
+    "category": "no_answer",
+    "text": "Do we offer paid parental leave beyond the legal minimum?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n013",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wie werden Bewerbungen von Quereinsteigern bewertet?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n014",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Welche Farbe haben unsere Firmenfahrzeuge?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n015",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wer entscheidet über die Anschaffung neuer Bürostühle?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n016",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wie hoch ist die Kaution für Leihwerkzeug an Kunden?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n017",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Montieren wir Markisen auf Terrassen?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n018",
+    "lang": "en",
+    "category": "no_answer",
+    "text": "Which trade fair do we exhibit at next spring?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n019",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Gibt es ein Firmenfitness-Angebot für Mitarbeiter?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n020",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Reparieren wir Waschmaschinen von Kunden?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n021",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wie viele Urlaubstage bekommen Werkstudenten?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n022",
+    "lang": "en",
+    "category": "no_answer",
+    "text": "Is there a bonus for referring new employees?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n023",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wo parken Besucher, wenn der Hof voll ist?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n024",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Wer ist unser Datenschutzbeauftragter?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n025",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Bauen wir Brunnen für die Gartenbewässerung?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  },
+  {
+    "id": "n026",
+    "lang": "de",
+    "category": "no_answer",
+    "text": "Gibt es in der Kantine ein vegetarisches Mittagessen?",
+    "relevant": {},
+    "note": "Invented; checked against corpus.json by topic words, no rule covers it."
+  }
+]

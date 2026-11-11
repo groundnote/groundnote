@@ -137,7 +137,7 @@ const ScopeName = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
 const Provider  = z.enum(["local", "voyage", "openai", "jina", "typesafe"]);
 const Off       = z.object({ enabled: z.literal(false) }).strict();
 const Semantic  = z.discriminatedUnion("enabled", [Off, z.object({    // stage b (search/stages-b-c.md §8)
-  enabled: z.literal(true), model: z.enum(["bge-m3", "qwen3-embedding-0.6b"]).default("bge-m3"),
+  enabled: z.literal(true), model: z.enum(["bge-m3", "qwen3-embedding-0.6b", "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]).default("bge-m3"),
   model_dir: z.string().min(1).optional() }).strict()]);                // default <data dir>/models
 const Reranker  = z.discriminatedUnion("enabled", [Off, z.object({    // stage c; key TYPESAFE_API_KEY from the environment
   enabled: z.literal(true), provider: z.literal("typesafe").default("typesafe"),
