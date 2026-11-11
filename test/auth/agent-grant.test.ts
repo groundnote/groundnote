@@ -259,6 +259,115 @@ describe("what an agent may do on mcp (§5.2 step 4, §5.4)", () => {
   });
 });
 
+/** One JSON-RPC message as a raw `POST /mcp`, without the handshake (the transport is stateless). */
+const rpc = async (f: AppFixture, headers: Record<string, string>, method: string, params: Record<string, unknown> = {}): Promise<Response> =>
+  f.app.request("/mcp", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+
+describe("edge cases of the agent credential (D433 with D431)", () => {
+  const both = { email: "anna@example.org", common_name: "ci-reader" };
+
+  it("reads a JWT with email and common_name on mcp as the person, never as the agent, without the agent application", async () => {
+    const f = await accessApp(["acme", "beta"]);
+    fixtures.push(f);
+    accessAgent(f, "ci-reader");
+    await expectUnauthorized(f, await jwtHeader(f, both));
+    const person = f.person("anna@example.org", ["acme"], ["read"]);
+    expect((await rpc(f, await jwtHeader(f, both), "tools/call", { name: "scopes", arguments: {} })).status).toBe(200);
+    expect(logRows(f, "acme")).toEqual([{ grant_id: person.id, channel: "mcp", operation: "list_scopes" }]);
+  });
+
+  it("on the agent application admits a JWT with email and common_name only as a listed e-mail, never as the agent", async () => {
+    const f = await access();
+    accessAgent(f, "ci-reader");
+    f.person("anna@example.org", ["acme"], ["read"]);
+    for (const aud of [AGENT_AUD, [AUD.mcp, AGENT_AUD]]) await expectUnauthorized(f, await jwtHeader(f, both, aud));
+    const listed = f.person("memory-agent@example.org", ["beta"], ["read"]);
+    const headers = await jwtHeader(f, { email: "memory-agent@example.org", common_name: "ci-reader" }, AGENT_AUD);
+    expect((await rpc(f, headers, "tools/call", { name: "scopes", arguments: {} })).status).toBe(200);
+    expect(logRows(f, "beta")).toEqual([{ grant_id: listed.id, channel: "mcp", operation: "list_scopes" }]);
+    expect(logRows(f, "acme")).toEqual([]);
+  });
+
+  it("answers 401 for an agent credential on the sealed routes, in both modes", async () => {
+    const d = dev();
+    const { token } = bearerAgent(d, ["acme"]);
+    const a = await access();
+    accessAgent(a, "ci-reader");
+    const left = bearerAgent(a);
+    const cases: [AppFixture, Record<string, string>][] = [
+      [d, bearerHeader(token)],
+      [a, bearerHeader(left.token)],
+      [a, await jwtHeader(a, { common_name: "ci-reader" }, AUD.api)],
+    ];
+    for (const [f, headers] of cases) {
+      const posted = await f.app.request("/v1/sealed", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: "{}" });
+      expect(posted.status).toBe(401);
+      expect(posted.headers.get("www-authenticate")).toBe(CHALLENGE);
+      await expectUnauthorized(f, headers, "/v1/sealed/acme/next?kind=value");
+    }
+  });
+
+  it("refuses a disabled agent bearer on the next call of an open MCP session", async () => {
+    const f = dev();
+    const { grant, token } = bearerAgent(f);
+    const client = await connect(f, bearerHeader(token));
+    expect((await call(client, "scopes")).isError).not.toBe(true);
+    f.stores.ops.disableGrant(grant.id);
+    await expect(call(client, "scopes")).rejects.toThrow(/"error":"unauthorized"/);
+    expect(logRows(f, "acme")).toEqual([{ grant_id: grant.id, channel: "mcp", operation: "list_scopes" }]);
+  });
+
+  it("refuses an expired agent on the next call of an open MCP session, at the exact instant", async () => {
+    let at = new Date(NOW.getTime() + DAY_MS - 1);
+    const f = await access({ now: () => at });
+    accessAgent(f, "ci-reader", ["acme"], 1);
+    const client = await connect(f, await jwtHeader(f, { common_name: "ci-reader" }, AUD.mcp, DAY_S - 1));
+    expect((await call(client, "scopes")).isError).not.toBe(true);
+    at = new Date(NOW.getTime() + DAY_MS);
+    await expect(call(client, "scopes")).rejects.toThrow(/"error":"unauthorized"/);
+  });
+
+  it("counts the request rate per grant, not per identity string, and answers 429 with Retry-After", async () => {
+    const f = await access({ config: { limits: { grant_requests_per_minute: 1 } } });
+    f.person("anna@example.org", ["acme"], ["read"]);
+    const first = accessAgent(f, "anna@example.org");
+    const asPerson = await jwtHeader(f, { email: "anna@example.org" });
+    const asAgent = await jwtHeader(f, { common_name: "anna@example.org" });
+    const scopes = { name: "scopes", arguments: {} };
+    expect((await rpc(f, asPerson, "tools/call", scopes)).status).toBe(200);
+    const limited = await rpc(f, asPerson, "tools/call", scopes);
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await rpc(f, asAgent, "tools/call", scopes)).status).toBe(200);
+    expect((await rpc(f, asAgent, "tools/call", scopes)).status).toBe(429);
+    f.stores.ops.disableGrant(first.id);
+    accessAgent(f, "anna@example.org");
+    expect((await rpc(f, asAgent, "tools/call", scopes)).status).toBe(200);
+  });
+
+  it("runs no operation for an agent through prompts and serves no resources", async () => {
+    const f = await access();
+    accessAgent(f, "ci-reader");
+    const headers = await jwtHeader(f, { common_name: "ci-reader" });
+    const client = await connect(f, headers);
+    const prompts = (await client.listPrompts()).prompts.map((p) => p.name);
+    for (const name of prompts) {
+      const args = { scope: "beta", name: "Sales North", type: "department", entity: "Sales North", new_parent: "top", message: "Wann kommt die Lieferung?", source: "mail:<invented@example.org>", ref: "source/mail:<invented@example.org>", description: "Angebot", request: "Mails zum Angebot" };
+      expect((await client.getPrompt({ name, arguments: args })).messages.length, name).toBeGreaterThan(0);
+    }
+    expect(prompts.length).toBe(7);
+    for (const scope of ["acme", "beta"]) expect(logRows(f, scope)).toEqual([]);
+    const resources = (await (await rpc(f, headers, "resources/list")).json()) as { error?: { code: number } };
+    expect(resources.error?.code).toBe(-32601);
+    const denied = f.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((l) => l.event === "access-denied");
+    expect(denied).toEqual([]);
+  });
+});
+
 describe("scope check for agent grants (unit)", () => {
   const log = jsonLogger(() => undefined, () => NOW);
   const grant = (overrides: Partial<Grant> = {}): Grant => ({
