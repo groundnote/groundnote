@@ -32,7 +32,7 @@ import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContex
 import { RateLimiter } from "./rate-limit.js";
 import { registerDecision } from "./routes/decision.js";
 import { registerRetract } from "./routes/retract.js";
-import { registerSealedRoutes } from "./routes/sealed.js";
+import { registerSealedRoutes, SEALED_PATH } from "./routes/sealed.js";
 import type { SealDeps } from "../sealed/store.js";
 import { registerEntities } from "./routes/entities.js";
 import { EVENT_PATH, registerEvents } from "./routes/events.js";
@@ -169,6 +169,10 @@ function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   };
 }
 
+/**
+ * The body limit of each path, before any route parses it: a declared `content-length` above it is refused at once, a
+ * body without one is counted chunk by chunk and held in memory only.
+ */
 function limitBodies(): MiddlewareHandler<AppEnv> {
   const tooLarge = (): never => {
     throw new ApiError(413, "payload-too-large");
@@ -176,8 +180,9 @@ function limitBodies(): MiddlewareHandler<AppEnv> {
   const sources = bodyLimit({ maxSize: SOURCES_BODY_LIMIT, onError: tooLarge });
   const other = bodyLimit({ maxSize: BODY_LIMIT, onError: tooLarge });
   return (c, next) => {
-    // The event routes read their own limit, after the checks that come first (docs/feeders.md §8.1, §8.2).
-    if (EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path)) return next();
+    // The event routes and `POST /v1/sealed` read their own limit, after the checks that come first (docs/feeders.md
+    // §8.1, §8.2; architecture.md §16.13 3d: right and sealed scope decide the limit before a byte is read).
+    if (EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path) || c.req.path === SEALED_PATH) return next();
     return c.req.path === "/v1/sources" ? sources(c, next) : other(c, next);
   };
 }
