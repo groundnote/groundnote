@@ -168,9 +168,27 @@ const SCOPE = ScopeName.describe("the scope to work in");
 /** Refs are checked against the graph's endpoint pattern, so only well-formed ids reach the text. */
 const optionalRef = (description: string) => z.union([z.literal(""), Endpoint]).optional().describe(description);
 
-/** The six guided flows of docs/graph.md §9.4 and the connector import of docs/m365.md; names pass AT4 like the tool names. */
-export function registerPrompts(server: McpServer): void {
-  server.registerPrompt(
+/**
+ * The tools each prompt's text names (a test reads the texts). A caller is offered a prompt only when it has every one
+ * of them, so an agent grant (§5.4) is never led to a tool it cannot call.
+ */
+export const PROMPT_TOOLS = {
+  prepare_reply: ["search_rules", "entity_resolve", "entity_knowledge"],
+  create_level: ["entity_resolve", "entity_tree", "entity_create"],
+  file_incoming_mail: ["search_rules", "entity_resolve", "link_propose"],
+  assign_document: ["provenance", "entity_resolve", "entity_path", "link_propose"],
+  restructure: ["entity_resolve", "entity_path", "entity_tree", "entity_move"],
+  import_from_connector: ["propose_rule"],
+  where_does_this_belong: ["entity_resolve", "entity_tree", "link_propose"],
+} as const satisfies Record<string, readonly string[]>;
+
+/**
+ * The six guided flows of docs/graph.md §9.4 and the connector import of docs/m365.md, each only with every tool it
+ * names among `tools`; names pass AT4 like the tool names.
+ */
+export function registerPrompts(server: McpServer, tools: ReadonlySet<string>): void {
+  const offered = (name: keyof typeof PROMPT_TOOLS): boolean => PROMPT_TOOLS[name].every((tool) => tools.has(tool));
+  if (offered("prepare_reply")) server.registerPrompt(
     "prepare_reply",
     {
       title: "Prepare a reply",
@@ -183,7 +201,7 @@ export function registerPrompts(server: McpServer): void {
     },
     (a) => message(prepareReplyText(a)),
   );
-  server.registerPrompt(
+  if (offered("create_level")) server.registerPrompt(
     "create_level",
     {
       title: "Create a level",
@@ -198,7 +216,7 @@ export function registerPrompts(server: McpServer): void {
     },
     (a) => message(createLevelText(a)),
   );
-  server.registerPrompt(
+  if (offered("file_incoming_mail")) server.registerPrompt(
     "file_incoming_mail",
     {
       title: "File an incoming mail",
@@ -212,7 +230,7 @@ export function registerPrompts(server: McpServer): void {
     },
     (a) => message(fileIncomingMailText(a)),
   );
-  server.registerPrompt(
+  if (offered("assign_document")) server.registerPrompt(
     "assign_document",
     {
       title: "Assign a document",
@@ -225,7 +243,7 @@ export function registerPrompts(server: McpServer): void {
     },
     (a) => message(assignDocumentText(a)),
   );
-  server.registerPrompt(
+  if (offered("restructure")) server.registerPrompt(
     "restructure",
     {
       title: "Restructure",
@@ -239,7 +257,7 @@ export function registerPrompts(server: McpServer): void {
     },
     (a) => message(restructureText(a)),
   );
-  server.registerPrompt(
+  if (offered("import_from_connector")) server.registerPrompt(
     "import_from_connector",
     {
       title: "Import from the Microsoft 365 connector",
@@ -252,7 +270,7 @@ export function registerPrompts(server: McpServer): void {
     },
     (a) => message(importFromConnectorText(a)),
   );
-  server.registerPrompt(
+  if (offered("where_does_this_belong")) server.registerPrompt(
     "where_does_this_belong",
     {
       title: "Where does this belong",

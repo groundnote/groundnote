@@ -1,7 +1,7 @@
 import { checkAccess, logAccess, type Caller } from "../auth/scope-check.js";
 import type { EntityRef } from "../contracts/kinds.js";
 import type { KnowledgePage, OpenItems, OpenQuery, Timeline, TimelineQuery } from "../contracts/output.js";
-import type { KnowledgeReadPort } from "../contracts/ports.js";
+import type { KnowledgeCache, KnowledgeReadPort } from "../contracts/ports.js";
 import type { ScopeStore } from "../db/scope-store.js";
 import { entityRef, scopeOfEntityId } from "../graph/ids.js";
 import type { Logger } from "../log.js";
@@ -42,11 +42,11 @@ function scopeOf(id: string): string {
  * same for HTTP and MCP. The check runs before the port is asked, so a refused caller learns nothing
  * of whether the entity exists. Null: no page.
  */
-export async function readPage(deps: ReadDeps, caller: Caller, id: string): Promise<Scoped<KnowledgePage | null>> {
+export async function readPage(deps: ReadDeps, caller: Caller, id: string, cache: KnowledgeCache): Promise<Scoped<KnowledgePage | null>> {
   const scope = scopeOf(id);
   const log = admit(deps, caller, "read_knowledge", [scope], scope);
   const ref: EntityRef = entityRef(id);
-  const page = await deps.knowledge.page(scope, ref);
+  const page = await deps.knowledge.page(scope, ref, cache);
   log(page === null ? [ref] : [ref, ...Object.values(page.sections).flatMap((s) => s.items.map((l) => l.ref))], page === null ? 404 : 200);
   return { scope, value: page };
 }

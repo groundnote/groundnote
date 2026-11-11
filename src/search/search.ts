@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { Config } from "../config/file.js";
 import type { Db } from "../db/connection.js";
+import type { GrantKind } from "../db/ops-store.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
 import { detailEntities } from "../domain/kinds/details.js";
 import { entityRef } from "../graph/ids.js";
@@ -129,6 +130,8 @@ export type Channel = "mcp" | "api" | "approval" | "proactive" | "task";
 /** Who searches; the scope-check pipeline (section 5.2) has already admitted every scope. */
 export interface SearchCaller {
   grantId: string;
+  /** Only a person or a service starts the check before quoting; any other kind leaves the foreign system alone (§5.4). */
+  kind: GrantKind;
   channel: Channel;
 }
 
@@ -586,10 +589,10 @@ function checkState(results: readonly PassageCheckResult[], durationMs: number):
 
 /**
  * The check before quoting (D408) over the first `limit` passage heads of the answer, in answer order over
- * every scope, within the port's time limit; the other heads stay `unchecked: beyond-limit`. No port or
- * `limit` 0: `off`; a search for a message is never checked.
+ * every scope, within the port's time limit; the other heads stay `unchecked: beyond-limit`. No port,
+ * `limit` 0 or a caller that is neither a person nor a service: `off`; a search for a message is never checked.
  */
-async function runCheck(output: SearchOutput, monotonic: () => number, scopes: readonly string[], chosen: readonly ScopedHit[], proactive: boolean): Promise<CheckRun> {
+async function runCheck(output: SearchOutput, monotonic: () => number, scopes: readonly string[], chosen: readonly ScopedHit[], caller: SearchCaller, proactive: boolean): Promise<CheckRun> {
   const passages = chosen.flatMap((h) => ("hit" in h ? [] : [h]));
   const all = (reason: "off" | "proactive", state: StageState): CheckRun => ({
     states: new Map(passages.map((h) => [passageKey(h.scope, h.passage.hit.sourceId), { state: "unchecked", reason }])),
@@ -598,6 +601,8 @@ async function runCheck(output: SearchOutput, monotonic: () => number, scopes: r
   const port = output.check;
   if (port === undefined) return all("off", NO_CHECK);
   if (port.limit === 0) return all("off", { ...STAGE_OFF });
+  // The check spends the connector's shared token and budget and queues pages in the ops DB: an agent does neither.
+  if (caller.kind !== "person" && caller.kind !== "service") return all("off", { state: "off", duration_ms: null, reason: "only for a person or a service" });
   if (proactive) return all("proactive", { state: "skipped", duration_ms: null, reason: "a search for a message is not checked" });
   const asked = passages.slice(0, port.limit);
   const heads = asked.map((h) => ({ scope: h.scope, sourceId: h.passage.hit.sourceId, feeder: (h.db.prepare("SELECT feeder FROM source WHERE id = ?").pluck().get(h.passage.hit.sourceId) as string | undefined) ?? "" }));
@@ -729,7 +734,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
     return candidates.length === 0 ? [] : [{ scope, db, candidates }];
   });
   const waited = performance.now();
-  const [verdict, checked] = await Promise.all([coverageVerdict(deps, monotonic, request, caller, kept), runCheck(output, monotonic, scopes, picked, proactive)]);
+  const [verdict, checked] = await Promise.all([coverageVerdict(deps, monotonic, request, caller, kept), runCheck(output, monotonic, scopes, picked, caller, proactive)]);
   const waiting = performance.now() - waited;
   // A redaction may also have committed while the check waited.
   const chosen = picked.filter(stands);

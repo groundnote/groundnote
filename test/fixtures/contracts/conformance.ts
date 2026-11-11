@@ -1057,14 +1057,14 @@ export function knowledgeReadPortContract(make: (items: OpenItems, history: Time
 
   describe("KnowledgeReadPort contract", () => {
     it("answers null for an entity without a page", async () => {
-      expect(await (await make(items, history)).page(SCOPE, page.entity)).toBeNull();
+      expect(await (await make(items, history)).page(SCOPE, page.entity, "write")).toBeNull();
     });
 
     it("answers a valid page, and only in its scope", async () => {
       const port = await make(items, history);
       port.putPage(SCOPE, page);
-      expect(KnowledgePage.safeParse(await port.page(SCOPE, page.entity)).error?.issues).toBeUndefined();
-      expect(await port.page("beta", page.entity)).toBeNull();
+      expect(KnowledgePage.safeParse(await port.page(SCOPE, page.entity, "write")).error?.issues).toBeUndefined();
+      expect(await port.page("beta", page.entity, "write")).toBeNull();
     });
 
     it("answers valid open items", async () => {

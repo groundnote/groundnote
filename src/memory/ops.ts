@@ -76,7 +76,7 @@ function searchProbe(deps: MemoryOpsDeps, copy: Db): SearchProbe {
     async search(scope, text, mode) {
       const answer = await search(
         { scopes: { open: () => copy }, settings: searchSettings(deps.config), stages: deps.stages, now: deps.now, log: deps.log, output: searchOutputOf(deps.config) },
-        { grantId: QUALITY_GRANT, channel: mode === "proactive" ? "proactive" : "mcp" },
+        { grantId: QUALITY_GRANT, kind: "service", channel: mode === "proactive" ? "proactive" : "mcp" },
         // entries only: the gate measures what extraction and review keep, not the passages of pages (D404)
         { scopes: [scope], text, limit: TOP, cross_scope: false, as_of: null, include_proposals: false, kinds: [...ENTRY_KINDS] },
       );

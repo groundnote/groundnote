@@ -258,7 +258,7 @@ export async function runVariant(built: Built, settings: SearchRunSettings, stag
   for (const q of queries) {
     const request = SearchRequest.parse({ scopes: q.scopes, cross_scope: q.scopes.length > 1, text: q.text.slice(0, 20000), limit });
     const t0 = performance.now();
-    const res = await search({ scopes: built.stores.scopes, settings, stages, now: () => new Date(q.at), log: STAGE_ERRORS }, { grantId: "eval", channel: "api" }, request);
+    const res = await search({ scopes: built.stores.scopes, settings, stages, now: () => new Date(q.at), log: STAGE_ERRORS }, { grantId: "eval", kind: "service", channel: "api" }, request);
     const ms = performance.now() - t0;
     out.push({
       q,
