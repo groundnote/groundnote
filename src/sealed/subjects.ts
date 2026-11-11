@@ -100,16 +100,19 @@ export function sealedSubject(db: Db, entryId: string, n: number): SubjectRow | 
 
 /**
  * The version that gave the entity `name`, with its channel: the earliest of the newest run of versions carrying it. Without
- * `name` the current name; a name no version carries has no giver.
+ * `name` the current name; a name no version carries has no giver. A `revert` is never a giver (D418: it brings no name of
+ * its own): the giver is that of the version whose value it brings back, so the run is read over the other versions.
  */
 function nameGiver(db: Db, entityId: string, name?: string): { changed_by: string; changed_at: string; channel: string } | undefined {
-  const versions = db.prepare("SELECT name, changed_by, changed_at, channel FROM entity_version WHERE id = ? ORDER BY version DESC").all(entityId) as {
+  const all = db.prepare("SELECT name, change, changed_by, changed_at, channel FROM entity_version WHERE id = ? ORDER BY version DESC").all(entityId) as {
     name: string;
+    change: string;
     changed_by: string;
     changed_at: string;
     channel: string;
   }[];
-  const target = name ?? versions[0]?.name;
+  const target = name ?? all[0]?.name;
+  const versions = all.filter((version) => version.change !== "revert");
   const start = versions.findIndex((version) => version.name === target);
   if (start === -1) return undefined;
   const end = versions.findIndex((version, index) => index > start && version.name !== target);
@@ -125,7 +128,8 @@ export function nameGivenBy(db: Db, entityId: string): { changedBy: string; chan
 /**
  * `named` of an operation's ref (16.8, D418): who gave the signed label and when, from the version that gave exactly that
  * label, not the entity's current name. Set for every channel but `approval`, so a giver that is not a person's act on
- * the approval page is always shown; a label a person set there has none.
+ * the approval page is always shown; a label a person set there has none. A name a person brought back by `revert` stays
+ * with the agent that first gave it (`nameGiver`).
  */
 export function labelNamed(db: Db, entityId: string, label: string): { by: string; at: string } | undefined {
   const giver = nameGiver(db, entityId, label);
