@@ -2968,12 +2968,18 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 - **Built** (branch `feat/sealed-documents`, 2026-11-11). Built: `max_document_bytes` (`src/config/sealed.ts`) with a
   ceiling of 20 MiB, so the bound of the security review holds for every config; the refusal of a `document` kind
   without `min_tier: "strict"` (Zod issue at `kinds.<key>.min_tier`); the body limit of `/v1/sealed` in `limitBodies`
-  (`src/http/app.ts`); the multipart path of the route; `MediaType` in `envelope.ts`. Decisions of the build:
+  (`src/http/app.ts`); the multipart path of the route; `MediaType` in `envelope.ts`. Decisions of the build,
+  confirmed by the orchestrator (2026-11-11, technical): the ceiling of 20 MiB, the part name `file` with its 400s, the
+  check against `MediaType`, and the small limit without the `sealed` block. Changed on the orchestrator's request: the
+  document limit applies only to `multipart/form-data`.
   - The body limit is Hono's `bodyLimit`: a declared `content-length` above it is refused before a byte is read, a
     body without one is counted chunk by chunk in memory and refused at the first chunk over the limit, before the
-    route parses anything. It counts the whole body, boundaries and fields included, and applies to a JSON value on
-    the same route too. Without the `sealed` block the route keeps the limit of every other route (256 KiB) and
-    answers `409 sealed-off` before it reads a body.
+    route parses anything (`413 payload-too-large`).
+  - The `content-type` picks the limit before a byte is read. Only `multipart/form-data` gets the document limit,
+    `max_document_bytes` plus 16 KiB (`MULTIPART_OVERHEAD`) for boundaries, part headers and the other fields; the
+    route then holds the file itself to `max_document_bytes` (413). A JSON value, another content type and none keep
+    the 256 KiB of every other route, also with a document limit set. Without the `sealed` block a multipart keeps
+    256 KiB too, and the route answers `409 sealed-off` before it reads a body.
   - The multipart is parsed by the runtime's `formData()` on that counted body in memory; no file is written. The
     file part is named `file` and occurs exactly once; every field at most once; an unknown field, a second file, an
     empty file or a `subject` that is no JSON is `400 validation-failed` with path and code only.
@@ -2982,8 +2988,10 @@ before the code review. Decisions: the end of this section. The cut builds on D4
     second `/`) and lies inside it; anything else is `400 sealed-media-type`. The file name is never read.
   - The route zeroes the document's bytes after the seal; base64 and JSON strings stay subject to spike S6.
   - No migration, no new right. Proof: `test/http/sealed-document.test.ts` (round trip with the holder's
-    identity, byte test over the data dir with `-wal`, a `VACUUM INTO` copy and an export, limit and limit + 1 as a
-    stream and by `content-length`, an endless stream stopped near the limit, an empty temp directory while the
+    identity, byte test over the data dir with `-wal`, a `VACUUM INTO` copy and an export, a document of the limit and
+    of the limit + 1, a body over limit and overhead as a stream and by `content-length`, an endless stream stopped
+    near the limit, JSON at 256 KiB and 256 KiB + 1 with JSON, another and no content type under a larger document
+    limit, an empty temp directory while the
     parsed document is held and sealed and after the answer, off state, media type, the config refusal).
 
 **3e Client-side sealing by the CLI** (proposal §4.4).

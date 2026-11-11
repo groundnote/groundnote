@@ -8,7 +8,7 @@ import { MediaType } from "../../sealed/envelope.js";
 import { sealedMeta } from "../../sealed/meta.js";
 import { SealedKind, Subject } from "../../sealed/statements.js";
 import { commitSeal, prepareSeal, sealSerialized, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
-import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { callerOf, isMultipart, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { ApiError, readForm, readJson } from "../errors.js";
 
 const CreateValue = z
@@ -79,18 +79,20 @@ async function valueRequest(c: Context<AppEnv>): Promise<CreateRequest> {
   return { scope, kind, subject, content: { form: "value", value }, validUntil: valid_until, documentDate: undefined };
 }
 
-/** The multipart of a document, parsed in memory from the body the body limit has already counted. */
-async function documentRequest(c: Context<AppEnv>): Promise<CreateRequest> {
+/**
+ * The multipart of a document, parsed in memory from the body the body limit has already counted. That limit leaves room
+ * for the other fields, so the file itself is held to `max_document_bytes` here.
+ */
+async function documentRequest(c: Context<AppEnv>, sealed: SealedConfig): Promise<CreateRequest> {
   const parsed = CreateDocument.safeParse(await readForm(c, { all: true }));
   if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(parsed.error) });
   const { scope, kind, subject, valid_until, document_date, file } = parsed.data;
+  if (file.size > sealed.max_document_bytes) throw new ApiError(413, "payload-too-large");
   const mediaType = MediaType.safeParse(file.type);
   if (!mediaType.success) throw new ApiError(400, "sealed-media-type");
   const bytes = new Uint8Array(await file.arrayBuffer());
   return { scope, kind, subject, content: { form: "document", mediaType: mediaType.data, bytes }, validUntil: valid_until, documentDate: document_date };
 }
-
-const isMultipart = (c: Context<AppEnv>): boolean => c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase() === "multipart/form-data";
 
 /**
  * Checks the grant and the scope's sealed state, then prepares and commits the seal through the scope's queue. Every
@@ -149,7 +151,7 @@ export function registerSealedRoutes(app: App, deps: RouteDeps): void {
   app.post("/v1/sealed", async (c) => {
     const sealed = deps.config.sealed;
     if (sealed === undefined) throw new ApiError(409, "sealed-off");
-    const request = isMultipart(c) ? await documentRequest(c) : await valueRequest(c);
+    const request = isMultipart(c.req.header("content-type")) ? await documentRequest(c, sealed) : await valueRequest(c);
     try {
       return await seal(c, deps, sealed, request);
     } finally {
