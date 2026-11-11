@@ -140,7 +140,7 @@ function supportAsk(rerank: RerankStage | null, log: Logger): SupportAsk {
   return {
     async ask(input) {
       if (rerank === null) return { ok: false, reason: "failed" };
-      const metered = await rerank.ask(input.scope, SUPPORT_GRANT, {
+      const metered = await rerank.ask(input.scope, SUPPORT_GRANT, "service", {
         question: input.question,
         criteria: input.criteria,
         state: { source: input.state },
@@ -164,7 +164,7 @@ function relationAsk(rerank: RerankStage | null, scope: string): RelationAsk {
   return {
     async ask(input) {
       if (rerank === null) return { ok: false, reason: "invalid" };
-      const metered = await rerank.ask(scope, RELATION_GRANT, {
+      const metered = await rerank.ask(scope, RELATION_GRANT, "service", {
         question: input.question,
         criteria: { true: input.criteria, false: "The relation does not hold." },
         state: input.state,

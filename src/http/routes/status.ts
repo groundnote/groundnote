@@ -2,6 +2,7 @@ import { lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { authorizeScopes, logAccess } from "../../auth/scope-check.js";
 import { scopeStatuses } from "../../domain/rules.js";
+import type { GrantKind } from "../../db/ops-store.js";
 import { checkBackupAge, checkRestoreProbe, type BackupItem } from "../../ops/doctor/service-checks.js";
 import type { CheckId, FindingStatus } from "../../ops/schemas.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
@@ -11,10 +12,10 @@ import { callerOf, type App, type RouteDeps } from "../app.js";
 
 /**
  * The stages as a search of this grant would meet them now (section 7.8): b `loading` until its
- * model is loaded, c `budget` once the monthly cap or the grant's is reached. States only, no amount or path.
+ * model is loaded, c `budget` once the monthly cap, the agents' (for an agent) or the grant's is reached. States only, no amount or path.
  */
-function stages(deps: RouteDeps, scopes: readonly string[], grantId: string): { a: "on"; b: StageReadiness; c: StageReadiness } {
-  return { a: "on", b: deps.stages.b?.readiness(scopes, grantId) ?? "off", c: deps.stages.c?.readiness(scopes, grantId) ?? "off" };
+function stages(deps: RouteDeps, scopes: readonly string[], grant: { id: string; kind: GrantKind }): { a: "on"; b: StageReadiness; c: StageReadiness } {
+  return { a: "on", b: deps.stages.b?.readiness(scopes, grant.id, grant.kind) ?? "off", c: deps.stages.c?.readiness(scopes, grant.id, grant.kind) ?? "off" };
 }
 
 function mtimeMs(path: string): number | null {
@@ -72,7 +73,7 @@ export function registerStatus(app: App, deps: RouteDeps, quality?: QualityGateP
       at: deps.now(),
     });
     const checks = statusChecks(deps, scopes);
-    const body = { instance: deps.config.instance, version: deps.version, scopes: result.scopes, stages: stages(deps, scopes, caller.grant.id), checks };
+    const body = { instance: deps.config.instance, version: deps.version, scopes: result.scopes, stages: stages(deps, scopes, caller.grant), checks };
     return c.json(quality === undefined ? body : { ...body, quality: qualityOf(quality, scopes) }, 200);
   });
 }

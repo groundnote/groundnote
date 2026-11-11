@@ -32,6 +32,11 @@ All notable changes to this project are documented here. The format follows
   warning of its own (`grant-answer-unknown`: the CLI of the service's version), not a service that did not answer. The guides (`mcp-clients.md`, `security.md`, `agents.md`) give each mode its steps for an agent grant:
   a Cloudflare service token with a Service Auth policy behind Access, a `gna_` bearer without. Corrected: a service
   token works on `/mcp` only together with an agent grant, never with a service grant.
+- Stage c cap for all agent grants together (D435): `search.reranker.monthly_cap_usd_agents`, 0 to 1000 USD, default
+  1. Once the agent grants have spent it in the month, an agent's search answers `stages.c: budget` with the reason
+  "monthly cap of N USD for agent grants reached", while persons and services still rerank. Agents' spending still
+  counts for `monthly_cap_usd` and `monthly_cap_usd_per_grant`. `GET /ops/status` reports the sum as
+  `usage.reranker_month_usd_agents`, and doctor's `stage-c-budget` warns once the cap is reached, with sum and cap only.
 - Optional agent application on the MCP channel (architecture.md §5.1, D431): `access.aud_mcp_agent` with
   `access.agent_emails` (both or neither). A JWT valid for that audience is accepted on `/mcp` only and only for a
   listed e-mail, else 401, also when a person grant exists for the e-mail or the token names `aud_mcp` as well;

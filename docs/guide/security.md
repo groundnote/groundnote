@@ -86,7 +86,8 @@ service token works only together with an agent grant for its Client ID. An agen
 - may call only an allow-list of twelve read tools and is offered only the prompt `prepare_reply`; a read tool added
   later stays closed to it until it is listed;
 - writes nothing but its `search_log` rows (the audit of every call) and stage c spend booked to its own grant,
-  capped by `monthly_cap_usd_per_grant`. It runs no check before quoting and fills no shared cache.
+  capped by `monthly_cap_usd_per_grant` and, with all other agents together, by `monthly_cap_usd_agents`. It runs no
+  check before quoting and fills no shared cache.
 
 Behind Access it logs in with a Cloudflare service token, admitted by a Service Auth policy on the `/mcp`
 application; without Access with a `gna_` bearer token, which `cloudflare-access` mode never reads. Steps, check

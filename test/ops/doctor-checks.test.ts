@@ -368,19 +368,34 @@ describe("doctor checks: stages b and c", () => {
   });
 
   it("stage-c-budget", () => {
-    const reranker = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1 } as const;
+    const reranker = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1 } as const;
     const scopes = [{ name: "acme", providers_allowed: ["typesafe"], reranker: true }, { name: "beta", providers_allowed: [], reranker: false }];
-    expect(status(checkStageCBudget({ reranker, scopes, spentUsd: 1, grantsUsd: [] }))).toBe("ok");
-    expect(status(checkStageCBudget({ reranker: { ...reranker, enabled: false }, scopes, spentUsd: 1, grantsUsd: [] }))).toBe("skip");
-    expect(status(checkStageCBudget({ reranker, scopes: [{ name: "acme", providers_allowed: [], reranker: true }], spentUsd: 1, grantsUsd: [] }))).toBe("fail");
-    expect(status(checkStageCBudget({ reranker, scopes: [{ ...scopes[0], reranker: false }], spentUsd: 1, grantsUsd: [] } as Parameters<typeof checkStageCBudget>[0]))).toBe("warn");
-    expect(status(checkStageCBudget({ reranker, scopes, spentUsd: 4, grantsUsd: [] }))).toBe("warn");
-    expect(status(checkStageCBudget({ reranker, scopes, spentUsd: null, grantsUsd: [] }))).toBe("skip");
-    expect(status(checkStageCBudget({ reranker, scopes, spentUsd: 0.79, grantsUsd: [{ grant_id: "service:1", usd: 0.79 }] }))).toBe("ok");
-    const near = checkStageCBudget({ reranker, scopes, spentUsd: 1.2, grantsUsd: [{ grant_id: "service:1", usd: 1 }, { grant_id: "service:2", usd: 0.2 }] });
+    expect(status(checkStageCBudget({ reranker, scopes, spentUsd: 1, grantsUsd: [], agentsUsd: 0 }))).toBe("ok");
+    expect(status(checkStageCBudget({ reranker: { ...reranker, enabled: false }, scopes, spentUsd: 1, grantsUsd: [], agentsUsd: 0 }))).toBe("skip");
+    expect(status(checkStageCBudget({ reranker, scopes: [{ name: "acme", providers_allowed: [], reranker: true }], spentUsd: 1, grantsUsd: [], agentsUsd: 0 }))).toBe("fail");
+    expect(status(checkStageCBudget({ reranker, scopes: [{ ...scopes[0], reranker: false }], spentUsd: 1, grantsUsd: [], agentsUsd: 0 } as Parameters<typeof checkStageCBudget>[0]))).toBe("warn");
+    expect(status(checkStageCBudget({ reranker, scopes, spentUsd: 4, grantsUsd: [], agentsUsd: 0 }))).toBe("warn");
+    expect(status(checkStageCBudget({ reranker, scopes, spentUsd: null, grantsUsd: [], agentsUsd: 0 }))).toBe("skip");
+    expect(status(checkStageCBudget({ reranker, scopes, spentUsd: 0.79, grantsUsd: [{ grant_id: "service:1", usd: 0.79 }], agentsUsd: 0 }))).toBe("ok");
+    const near = checkStageCBudget({ reranker, scopes, spentUsd: 1.2, grantsUsd: [{ grant_id: "service:1", usd: 1 }, { grant_id: "service:2", usd: 0.2 }], agentsUsd: 0 });
     expect(near).toMatchObject({ status: "warn" });
     expect(near.message).toContain("service:1: 1.00 of 1.00 USD");
     expect(near.message).not.toContain("service:2");
     expect(near.remedy).toContain("monthly_cap_usd_per_grant");
+  });
+
+  it("stage-c-budget warns once the agent grants together reach their cap, with sum and cap only (D435)", () => {
+    const reranker = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1 } as const;
+    const scopes = [{ name: "acme", providers_allowed: ["typesafe"], reranker: true }];
+    const grantsUsd = [{ grant_id: "agent:3", usd: 0.5 }, { grant_id: "agent:4", usd: 0.5 }];
+    const reached = checkStageCBudget({ reranker, scopes, spentUsd: 1.2, grantsUsd, agentsUsd: 1 });
+    expect(reached).toMatchObject({ status: "warn" });
+    expect(reached.message).toContain("agent grants spent 1.00 of 1.00 USD together");
+    expect(reached.message).not.toContain("agent:");
+    expect(reached.remedy).toContain("monthly_cap_usd_agents");
+    expect(reached.remedy).toContain("reduce the searches of agent grants");
+    expect(checkStageCBudget({ reranker, scopes, spentUsd: 1.2, grantsUsd, agentsUsd: 0.99 })).toMatchObject({ status: "ok" });
+    // a service from before D435 reports no agents' sum: nothing to say about it
+    expect(checkStageCBudget({ reranker, scopes, spentUsd: 1.2, grantsUsd, agentsUsd: null })).toMatchObject({ status: "ok" });
   });
 });

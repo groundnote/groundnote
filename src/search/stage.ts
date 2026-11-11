@@ -1,4 +1,5 @@
 import type { Db } from "../db/connection.js";
+import type { GrantKind } from "../db/ops-store.js";
 import type { StageState } from "./schemas.js";
 
 /** A rule found by a stage, before filtering and bundling. */
@@ -65,9 +66,9 @@ export interface SearchStage {
   name: "b" | "c";
   /** Non-null: the stage does not run for this scope (off, not-allowed, failed before start). */
   availability(scope: string): StageState | null;
-  /** `grantId`: stage c answers `budget` for a grant over its own cap. */
-  readiness(scopes: readonly string[], grantId: string): StageReadiness;
-  start(input: { query: StageQuery; grantId: string; deadline: number; signal: AbortSignal }): StageRequest;
+  /** `grantId`: stage c answers `budget` for a grant over its own cap; `kind`: and for an agent over the agents' cap (D435). */
+  readiness(scopes: readonly string[], grantId: string, kind: GrantKind): StageReadiness;
+  start(input: { query: StageQuery; grantId: string; kind: GrantKind; deadline: number; signal: AbortSignal }): StageRequest;
 }
 
 /**

@@ -31,7 +31,7 @@ export function registerScopes(server: McpServer, ctx: ToolContext): void {
             locked: s.locked,
             confirmed: s.counts?.confirmed ?? null,
             proposed: s.counts?.proposed ?? null,
-            stages: { a: "on", b: ctx.stages.b?.readiness([s.scope], ctx.caller.grant.id) ?? "off", c: ctx.stages.c?.readiness([s.scope], ctx.caller.grant.id) ?? "off" },
+            stages: { a: "on", b: ctx.stages.b?.readiness([s.scope], ctx.caller.grant.id, ctx.caller.grant.kind) ?? "off", c: ctx.stages.c?.readiness([s.scope], ctx.caller.grant.id, ctx.caller.grant.kind) ?? "off" },
           })),
         };
       }),
