@@ -40,8 +40,8 @@ const Access = z
   .object({
     team_domain: HttpUrl.meta({ description: "Your Cloudflare Access team URL; its JWKS and issuer verify the `Cf-Access-Jwt-Assertion` header." }),
     aud_mcp: z.string().min(1).meta({ description: "Audience tag of the Access application in front of `/mcp`." }),
-    aud_approval: z.string().min(1).meta({ description: "Audience tag of the Access application in front of `/approval`; must differ from the other two." }),
-    aud_api: z.string().min(1).meta({ description: "Audience tag of the Access application in front of the rest of `/v1`; must differ from the other two." }),
+    aud_approval: z.string().min(1).meta({ description: "Audience tag of the Access application in front of `/approval`; must differ from every other `aud_*`." }),
+    aud_api: z.string().min(1).meta({ description: "Audience tag of the Access application in front of the rest of `/v1`; must differ from every other `aud_*`." }),
     aud_mcp_agent: z.string().min(1).optional().meta({
       description: "Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails`, never for anyone else's grant. Needs `agent_emails`; must differ from the other three.",
     }),

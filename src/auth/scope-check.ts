@@ -136,7 +136,7 @@ function findGrant(ops: OpsStore, credential: Credential): Grant | undefined {
 export function identifyCaller(
   credential: Credential | undefined,
   channel: Channel,
-  deps: { ops: OpsStore; log: Logger; agents?: ReadonlySet<string> },
+  deps: { ops: OpsStore; log: Logger; agents: ReadonlySet<string> },
 ): Caller {
   const grant = credential === undefined ? undefined : findGrant(deps.ops, credential);
   if (credential === undefined || grant === undefined) {
@@ -145,7 +145,7 @@ export function identifyCaller(
   if (PERSON_ONLY.has(channel) && credentialKind(credential) !== "person") {
     return deny(deps.log, channel, grant, new AccessError(403, "channel-not-allowed"));
   }
-  if (channel === "approval" && credential.auth === "email" && deps.agents?.has(credential.identity) === true) {
+  if (channel === "approval" && credential.auth === "email" && deps.agents.has(credential.identity)) {
     return deny(deps.log, channel, grant, new AccessError(403, "channel-not-allowed"));
   }
   return { channel, grant, credential };

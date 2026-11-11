@@ -156,7 +156,7 @@ const Config = z.object({
     aud_mcp: z.string().min(1), aud_approval: z.string().min(1), aud_api: z.string().min(1),
     aud_mcp_agent: z.string().min(1).optional(),        // agents' own Access app in front of /mcp (§5.1)
     agent_emails: z.array(LowercaseAsciiEmail).min(1).max(20).optional(),  // unique; only together with aud_mcp_agent
-  }).strict().refine(distinctAuds).refine(agentPair).optional(),
+  }).strict().refine(distinctAuds).refine(agentPair).optional(),  // distinctAuds: all set aud_* pairwise different, aud_mcp_agent included
   search: z.object({
     synonyms: z.array(z.array(z.string().min(1)).min(2)).default([]),  // groups, case-insensitive
     languages: z.array(z.enum(["de", "en"])).min(1).default(["de", "en"]),

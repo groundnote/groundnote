@@ -54,9 +54,9 @@ const search = (scopes: string[], crossScope = false): ScopedRequest => ({ opera
 describe("step 1: identity → grant", () => {
   it("answers 401 without credential or without an active grant", () => {
     const { stores, log, logs } = setup();
-    expect(denial(() => identifyCaller(undefined, "api", { ops: stores.ops, log }))).toEqual({ status: 401, code: "unauthorized" });
+    expect(denial(() => identifyCaller(undefined, "api", { ops: stores.ops, log, agents: new Set() }))).toEqual({ status: 401, code: "unauthorized" });
     expect(
-      denial(() => identifyCaller({ auth: "email", identity: "nobody@example.org" }, "api", { ops: stores.ops, log })),
+      denial(() => identifyCaller({ auth: "email", identity: "nobody@example.org" }, "api", { ops: stores.ops, log, agents: new Set() })),
     ).toEqual({ status: 401, code: "unauthorized" });
     expect(logs.at(-1)).toContain('"code":"unauthorized"');
     expect(logs.join("")).not.toContain("nobody@example.org");
@@ -67,12 +67,12 @@ describe("step 1: identity → grant", () => {
     stores.ops.createGrant({ kind: "service", auth: "access-service", identity: "svc", scopes: ["acme"], rights: ["read"], label: null });
     const credential = { auth: "access-service", identity: "svc" } as const;
     for (const channel of ["mcp", "approval"] as const) {
-      expect(denial(() => identifyCaller(credential, channel, { ops: stores.ops, log }))).toEqual({
+      expect(denial(() => identifyCaller(credential, channel, { ops: stores.ops, log, agents: new Set() }))).toEqual({
         status: 403,
         code: "channel-not-allowed",
       });
     }
-    expect(identifyCaller(credential, "api", { ops: stores.ops, log }).grant.kind).toBe("service");
+    expect(identifyCaller(credential, "api", { ops: stores.ops, log, agents: new Set() }).grant.kind).toBe("service");
   });
 });
 

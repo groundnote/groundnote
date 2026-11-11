@@ -36,7 +36,10 @@ An agent that signs in on its own (for example with a one-time PIN) can get a fo
 hostname in front of `/mcp`, with a policy that admits only the agent's address. Put its audience in
 `access.aud_mcp_agent` and the same addresses in `access.agent_emails`: Groundnote then accepts that audience only
 for those addresses, on `/mcp` only, so a person who signs in there never reaches their own grant. Each agent
-address still needs its own person grant with the rights you give it.
+address still needs its own person grant with the rights you give it; on `/approval` it is refused whatever its
+grant says. Turn on Managed OAuth on this application as well, so MCP clients can sign in there, and route only
+`/mcp` of its hostname to Groundnote. Groundnote's `401` names the protected-resource metadata under `public_url`,
+which sits behind the first MCP application, not behind this one.
 
 > [!WARNING]
 > `dev-token` mode (a shared bearer token) is for local tests only. Never publish its port on a public interface.

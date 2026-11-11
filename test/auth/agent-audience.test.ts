@@ -1,3 +1,6 @@
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
 import { StartupError } from "../../src/config/errors.js";
 import { parseConfig } from "../../src/config/file.js";
@@ -123,6 +126,38 @@ describe("agent audience on the MCP channel", () => {
     f.person(AGENT);
     await expectUnauthorized(await get(f, "/mcp", await f.sign({ email: AGENT }, { aud: AGENT_AUD })));
     await expectMcpReached(await get(f, "/mcp", await f.sign({ email: AGENT }, { aud: AUD.mcp })));
+  });
+});
+
+/** `GET` with the path byte for byte: `app.request` builds a `Request`, whose URL parser removes dot segments itself. */
+function rawGet(port: number, path: string, jwt: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ host: "127.0.0.1", port, path, method: "GET", headers: { "cf-access-jwt-assertion": jwt } }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+describe("agent AUD behind dot segments over the node listener", () => {
+  it("never reaches approval or api through /mcp/..", async () => {
+    const f = await app();
+    f.person(AGENT, ["acme"], ["read", "propose", "decide"]);
+    const jwt = await f.sign({ email: AGENT }, { aud: AGENT_AUD });
+    const server = serve({ fetch: f.app.fetch, port: 0, hostname: "127.0.0.1" });
+    try {
+      await new Promise((listening) => server.once("listening", listening));
+      const port = (server.address() as AddressInfo).port;
+      for (const path of ["/mcp/%2e%2e/approval", "/mcp/../approval", "/mcp/%2E%2E/v1/rules/acme-0001/decision"]) {
+        expect(await rawGet(port, path, jwt), path).toBe(401);
+      }
+      expect([401, 404]).toContain(await rawGet(port, "/mcp/..%2fapproval", jwt));
+      expect(await rawGet(port, "/mcp", jwt)).toBe(405);
+    } finally {
+      await new Promise((closed) => server.close(closed));
+    }
   });
 });
 
