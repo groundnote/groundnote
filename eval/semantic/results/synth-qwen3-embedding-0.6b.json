@@ -1,0 +1,641 @@
+{
+ "at": "2026-11-05T12:00:00Z",
+ "model": "qwen3-embedding-0.6b",
+ "limit": 10,
+ "synthetic": {
+  "rules": 300,
+  "queries": 180,
+  "embedded": 300,
+  "embedSeconds": 12.673915584,
+  "rssModelMb": 2423,
+  "rss": {
+   "a": 2013,
+   "ab": 1857
+  },
+  "rows": [
+   {
+    "name": "a",
+    "m": {
+     "n": 180,
+     "positives": 164,
+     "negatives": 16,
+     "recall5": 0.7286585365853661,
+     "hit5": 0.8841463414634146,
+     "mrr": 0.8348480449090204,
+     "ndcg5": 0.7544161110163292,
+     "noAnswerWithHit": 16,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 4.74645799999962,
+     "p95": 6.608165999999983,
+     "stageB": {
+      "off: disabled in config": 180
+     },
+     "stageC": {
+      "off: disabled in config": 180
+     }
+    }
+   },
+   {
+    "name": "ab",
+    "m": {
+     "n": 180,
+     "positives": 164,
+     "negatives": 16,
+     "recall5": 0.7794715447154473,
+     "hit5": 0.926829268292683,
+     "mrr": 0.8614498644986449,
+     "ndcg5": 0.7997511985823554,
+     "noAnswerWithHit": 16,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 36.580291999998735,
+     "p95": 136.57500000000073,
+     "stageB": {
+      "ran": 180
+     },
+     "stageC": {
+      "off: disabled in config": 180
+     }
+    }
+   }
+  ],
+  "perCategory": {
+   "a": {
+    "code": {
+     "n": 17,
+     "positives": 17,
+     "negatives": 0,
+     "recall5": 0.7794117647058824,
+     "hit5": 0.9411764705882353,
+     "mrr": 0.9117647058823529,
+     "ndcg5": 0.8434920563339775,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 2.3786660000005213,
+     "p95": 5.025624999998399,
+     "stageB": {
+      "off: disabled in config": 17
+     },
+     "stageC": {
+      "off: disabled in config": 17
+     }
+    },
+    "compound": {
+     "n": 17,
+     "positives": 17,
+     "negatives": 0,
+     "recall5": 0.7303921568627451,
+     "hit5": 0.8823529411764706,
+     "mrr": 0.8823529411764706,
+     "ndcg5": 0.8135907460976229,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 5.482833000000028,
+     "p95": 6.837041999999201,
+     "stageB": {
+      "off: disabled in config": 17
+     },
+     "stageC": {
+      "off: disabled in config": 17
+     }
+    },
+    "cross_lingual": {
+     "n": 12,
+     "positives": 12,
+     "negatives": 0,
+     "recall5": 0.4791666666666667,
+     "hit5": 0.6666666666666666,
+     "mrr": 0.5787037037037037,
+     "ndcg5": 0.3897885725943116,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 5.001000000000204,
+     "p95": 5.913833999999042,
+     "stageB": {
+      "off: disabled in config": 12
+     },
+     "stageC": {
+      "off: disabled in config": 12
+     }
+    },
+    "direct": {
+     "n": 17,
+     "positives": 17,
+     "negatives": 0,
+     "recall5": 0.9313725490196079,
+     "hit5": 1,
+     "mrr": 1,
+     "ndcg5": 0.9661877789480504,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 4.404334000000745,
+     "p95": 21.977375000000393,
+     "stageB": {
+      "off: disabled in config": 17
+     },
+     "stageC": {
+      "off: disabled in config": 17
+     }
+    },
+    "en": {
+     "n": 16,
+     "positives": 16,
+     "negatives": 0,
+     "recall5": 0.9166666666666667,
+     "hit5": 1,
+     "mrr": 1,
+     "ndcg5": 0.9707144492057012,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 4.655124999999316,
+     "p95": 6.316499999998996,
+     "stageB": {
+      "off: disabled in config": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    },
+    "inflection": {
+     "n": 17,
+     "positives": 17,
+     "negatives": 0,
+     "recall5": 0.784313725490196,
+     "hit5": 1,
+     "mrr": 1,
+     "ndcg5": 0.8976127811418994,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 5.037624999999025,
+     "p95": 7.457625000000917,
+     "stageB": {
+      "off: disabled in config": 17
+     },
+     "stageC": {
+      "off: disabled in config": 17
+     }
+    },
+    "long_mail": {
+     "n": 20,
+     "positives": 20,
+     "negatives": 0,
+     "recall5": 0.5208333333333333,
+     "hit5": 0.9,
+     "mrr": 0.7583333333333333,
+     "ndcg5": 0.5464530228567329,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 5.538291999999274,
+     "p95": 6.608165999999983,
+     "stageB": {
+      "off: disabled in config": 20
+     },
+     "stageC": {
+      "off: disabled in config": 20
+     }
+    },
+    "no_answer": {
+     "n": 16,
+     "positives": 0,
+     "negatives": 16,
+     "recall5": null,
+     "hit5": null,
+     "mrr": null,
+     "ndcg5": null,
+     "noAnswerWithHit": 16,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 4.65599999999904,
+     "p95": 5.876540999999634,
+     "stageB": {
+      "off: disabled in config": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    },
+    "paraphrase": {
+     "n": 16,
+     "positives": 16,
+     "negatives": 0,
+     "recall5": 0.3020833333333333,
+     "hit5": 0.375,
+     "mrr": 0.23566468253968254,
+     "ndcg5": 0.20822199719001955,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 4.780499999998938,
+     "p95": 6.339540999999372,
+     "stageB": {
+      "off: disabled in config": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    },
+    "typo": {
+     "n": 16,
+     "positives": 16,
+     "negatives": 0,
+     "recall5": 0.90625,
+     "hit5": 1,
+     "mrr": 0.95,
+     "ndcg5": 0.9096378692833131,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 4.250040999999328,
+     "p95": 6.564125000000786,
+     "stageB": {
+      "off: disabled in config": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    },
+    "validity": {
+     "n": 16,
+     "positives": 16,
+     "negatives": 0,
+     "recall5": 0.90625,
+     "hit5": 1,
+     "mrr": 0.9583333333333333,
+     "ndcg5": 0.9278445415425409,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 5.848541999999725,
+     "p95": 7.668791999998575,
+     "stageB": {
+      "off: disabled in config": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    }
+   },
+   "ab": {
+    "code": {
+     "n": 17,
+     "positives": 17,
+     "negatives": 0,
+     "recall5": 0.8382352941176471,
+     "hit5": 0.9411764705882353,
+     "mrr": 0.9411764705882353,
+     "ndcg5": 0.8785362471423904,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 32.61929200000304,
+     "p95": 42.77637500000128,
+     "stageB": {
+      "ran": 17
+     },
+     "stageC": {
+      "off: disabled in config": 17
+     }
+    },
+    "compound": {
+     "n": 17,
+     "positives": 17,
+     "negatives": 0,
+     "recall5": 0.7009803921568627,
+     "hit5": 0.9411764705882353,
+     "mrr": 0.8725490196078431,
+     "ndcg5": 0.7840674466121027,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 37.82829100000163,
+     "p95": 67.33099999999831,
+     "stageB": {
+      "ran": 17
+     },
+     "stageC": {
+      "off: disabled in config": 17
+     }
+    },
+    "cross_lingual": {
+     "n": 12,
+     "positives": 12,
+     "negatives": 0,
+     "recall5": 0.625,
+     "hit5": 0.75,
+     "mrr": 0.6898148148148149,
+     "ndcg5": 0.5529856063540218,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 35.54804199999853,
+     "p95": 48.25133300000016,
+     "stageB": {
+      "ran": 12
+     },
+     "stageC": {
+      "off: disabled in config": 12
+     }
+    },
+    "direct": {
+     "n": 17,
+     "positives": 17,
+     "negatives": 0,
+     "recall5": 0.9313725490196079,
+     "hit5": 1,
+     "mrr": 1,
+     "ndcg5": 0.9664758685172743,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 35.016082999998616,
+     "p95": 98.05895799999962,
+     "stageB": {
+      "ran": 17
+     },
+     "stageC": {
+      "off: disabled in config": 17
+     }
+    },
+    "en": {
+     "n": 16,
+     "positives": 16,
+     "negatives": 0,
+     "recall5": 0.9166666666666667,
+     "hit5": 1,
+     "mrr": 1,
+     "ndcg5": 0.9676846652429485,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 32.975915999999415,
+     "p95": 37.48587499999849,
+     "stageB": {
+      "ran": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    },
+    "inflection": {
+     "n": 17,
+     "positives": 17,
+     "negatives": 0,
+     "recall5": 0.8480392156862745,
+     "hit5": 1,
+     "mrr": 1,
+     "ndcg5": 0.9136283584767438,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 33.71466700000019,
+     "p95": 42.246500000001106,
+     "stageB": {
+      "ran": 17
+     },
+     "stageC": {
+      "off: disabled in config": 17
+     }
+    },
+    "long_mail": {
+     "n": 20,
+     "positives": 20,
+     "negatives": 0,
+     "recall5": 0.6624999999999999,
+     "hit5": 1,
+     "mrr": 0.7833333333333333,
+     "ndcg5": 0.6652207832905165,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 131.6768329999977,
+     "p95": 176.1345829999991,
+     "stageB": {
+      "ran": 20
+     },
+     "stageC": {
+      "off: disabled in config": 20
+     }
+    },
+    "no_answer": {
+     "n": 16,
+     "positives": 0,
+     "negatives": 16,
+     "recall5": null,
+     "hit5": null,
+     "mrr": null,
+     "ndcg5": null,
+     "noAnswerWithHit": 16,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 36.270166999998764,
+     "p95": 46.25683299999946,
+     "stageB": {
+      "ran": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    },
+    "paraphrase": {
+     "n": 16,
+     "positives": 16,
+     "negatives": 0,
+     "recall5": 0.4270833333333333,
+     "hit5": 0.5625,
+     "mrr": 0.34375,
+     "ndcg5": 0.34865788655071434,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 44.765167000001384,
+     "p95": 65.3314169999976,
+     "stageB": {
+      "ran": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    },
+    "typo": {
+     "n": 16,
+     "positives": 16,
+     "negatives": 0,
+     "recall5": 0.9375,
+     "hit5": 1,
+     "mrr": 0.96875,
+     "ndcg5": 0.9463180362480457,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 34.73174999999901,
+     "p95": 39.173500000000786,
+     "stageB": {
+      "ran": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    },
+    "validity": {
+     "n": 16,
+     "positives": 16,
+     "negatives": 0,
+     "recall5": 0.8854166666666667,
+     "hit5": 1,
+     "mrr": 0.96875,
+     "ndcg5": 0.9243968477534807,
+     "noAnswerWithHit": 0,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 36.97529099999883,
+     "p95": 41.78516700000182,
+     "stageB": {
+      "ran": 16
+     },
+     "stageC": {
+      "off: disabled in config": 16
+     }
+    }
+   }
+  },
+  "jev": null,
+  "cosines": {
+   "noAnswerBest": {
+    "min": 0.368,
+    "p5": 0.368,
+    "p10": 0.419,
+    "p25": 0.469,
+    "p50": 0.497,
+    "p75": 0.539,
+    "p90": 0.589,
+    "p95": 0.593,
+    "max": 0.593
+   },
+   "relevantBest": {
+    "min": 0.276,
+    "p5": 0.433,
+    "p10": 0.459,
+    "p25": 0.52,
+    "p50": 0.602,
+    "p75": 0.681,
+    "p90": 0.739,
+    "p95": 0.762,
+    "max": 0.834
+   },
+   "relevantWithoutVector": 1,
+   "answerableBest": {
+    "min": 0.414,
+    "p5": 0.469,
+    "p10": 0.493,
+    "p25": 0.542,
+    "p50": 0.608,
+    "p75": 0.682,
+    "p90": 0.74,
+    "p95": 0.764,
+    "max": 0.834
+   },
+   "thresholds": [
+    {
+     "t": 0.3,
+     "noAnswerKept": 1,
+     "relevantKept": 0.9878048780487805,
+     "meanNeighboursNoAnswer": 45.625,
+     "meanNeighboursAnswerable": 49.01829268292683
+    },
+    {
+     "t": 0.35,
+     "noAnswerKept": 1,
+     "relevantKept": 0.9817073170731707,
+     "meanNeighboursNoAnswer": 36.3125,
+     "meanNeighboursAnswerable": 42.73170731707317
+    },
+    {
+     "t": 0.4,
+     "noAnswerKept": 0.9375,
+     "relevantKept": 0.9695121951219512,
+     "meanNeighboursNoAnswer": 18.5625,
+     "meanNeighboursAnswerable": 26.932926829268293
+    },
+    {
+     "t": 0.45,
+     "noAnswerKept": 0.8125,
+     "relevantKept": 0.9085365853658537,
+     "meanNeighboursNoAnswer": 5.125,
+     "meanNeighboursAnswerable": 10.213414634146341
+    },
+    {
+     "t": 0.5,
+     "noAnswerKept": 0.375,
+     "relevantKept": 0.823170731707317,
+     "meanNeighboursNoAnswer": 1,
+     "meanNeighboursAnswerable": 3.1219512195121952
+    },
+    {
+     "t": 0.55,
+     "noAnswerKept": 0.125,
+     "relevantKept": 0.6829268292682927,
+     "meanNeighboursNoAnswer": 0.25,
+     "meanNeighboursAnswerable": 1.3048780487804879
+    },
+    {
+     "t": 0.6,
+     "noAnswerKept": 0,
+     "relevantKept": 0.5121951219512195,
+     "meanNeighboursNoAnswer": 0,
+     "meanNeighboursAnswerable": 0.7012195121951219
+    },
+    {
+     "t": 0.65,
+     "noAnswerKept": 0,
+     "relevantKept": 0.32926829268292684,
+     "meanNeighboursNoAnswer": 0,
+     "meanNeighboursAnswerable": 0.4451219512195122
+    },
+    {
+     "t": 0.7,
+     "noAnswerKept": 0,
+     "relevantKept": 0.17682926829268292,
+     "meanNeighboursNoAnswer": 0,
+     "meanNeighboursAnswerable": 0.21951219512195122
+    }
+   ],
+   "bOnly": {
+    "recall5": 0.7174796747967479,
+    "hit5": 0.9024390243902439,
+    "mrr": 0.7807593025449867
+   }
+  }
+ }
+}
