@@ -1090,6 +1090,8 @@ Body `ErrorBody`. Codes are stable API.
 | 404 | `sealed-subject-unknown` | `POST /v1/sealed`: no such entity in the scope; for a grant without `read` also its type, archive or tombstone (16.13 3b) |
 | 409 | `sealed-off` · `sealed-scope-off` | no `sealed` block; a scope outside `sealed.scopes` (16.5, 16.13) |
 | 409 | `sealed-no-sealing-head` · `sealed-kind-floor` · `sealed-head-moved` · `sealed-entry-moved` · `sealed-subject-archived` · `redacted` | `POST /v1/sealed`: no sealing head of the chain, a kind the pinned strict head floors, head or seq moved between prepare and commit, subject archived or redacted (16.13 3b; the last two as `404 sealed-subject-unknown` for a grant without `read`) |
+| 400 | `sealed-blob-padding` · `sealed-blob-header` · `sealed-blob-stanza-type` · `sealed-blob-stanza-shape` · `sealed-blob-stanza-count` · `sealed-blob-recipient-types` · `sealed-blob-unknown-tag` · `sealed-blob-tag-twice` | `POST /v1/sealed` with a blob the client sealed: the plaintext length from the age payload is no multiple of the form's bucket, or the header does not match the sealing head's set (16.5, 16.13 3e) |
+| 409 | `sealed-epoch-not-head` | `POST /v1/sealed` with a client blob sealed to another epoch than the chain's sealing head (16.13 3e); `GET /v1/sealed/:scope/next` names the head |
 | 409 | `name-unconfirmed` | bulk confirm or move request of an entity in a scope under `sealed.scopes` whose name or aliases differ from its confirmed ones; with `current` (16.4, 16.13 3a) |
 | 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place; header `Retry-After` and `retry_after_s` (16.13 3d) |
 | 503 | `source-busy` | `POST /v1/sources`: the grant's or the instance's read budget has no place for the body (6.2, D429); header `Retry-After` and `retry_after_s` in seconds |
@@ -1104,7 +1106,7 @@ review included), lists at most the first 20; with more, `issues_total` counts a
 
 A `401` on `/v1/events/*` has no `remedy` and no `WWW-Authenticate`: a grant would not help the sender (feeders.md §8, D128).
 
-The codes of the sealed store are in section 16.10; they join this table with the PR that builds them (built: 2c to 3d).
+The codes of the sealed store are in section 16.10; they join this table with the PR that builds them (built: 2c to 3e).
 
 In MCP, scope errors are tool results with `isError: true` and the same `error` code; input
 rejected by the SDK's schema check is an `isError` result with the text "Input validation error"
@@ -2121,6 +2123,9 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   parser stops reading as soon as one is longer (`sealed-age-header-length`), so a huge stanza costs no memory, and a
   post-quantum stanza ends there too.
   The parser stops at the first stanza beyond the set's recipient count, before reading it (`sealed-blob-stanza-count`), so a huge header costs no memory.
+  The host runs the same check on a blob a client sealed (`POST /v1/sealed`, 16.13 3e) and answers each code with `400`; it adds
+  `400 sealed-blob-padding` (the plaintext length computed from the age payload is no multiple of the form's bucket) and
+  `409 sealed-epoch-not-head`.
   Only `X25519` (one 32-byte argument) and `p256tag` (a 4-byte tag and a 65-byte share) stanzas with a 32-byte body;
   one stanza per recipient; as many `p256tag` stanzas as the set has `age1tag1…` recipients; every tag equal to
   `HMAC-SHA256(key "age-encryption.org/p256tag", share ‖ SHA-256(point)[0:4])[0:4]` of a distinct recipient. Alarm
@@ -2758,7 +2763,7 @@ the plausibility check (A18).
 
 ### 16.13 Cut of PR 3 (D428)
 
-**Status: 3a, 3b, 3c and 3d built; 3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
+**Status: 3a–3e built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
 migration of 16.4 (`review.via`, #87) are built as five sub-PRs in the order below. Each ends with `pnpm lint`,
 `pnpm typecheck`, `pnpm test`, its docs (this section, cli.md, glossary where named) and a security review
 before the code review. Decisions: the end of this section. The cut builds on D427 (#103, B4).
@@ -3154,6 +3159,46 @@ before the code review. Decisions: the end of this section. The cut builds on D4
     by the holder (`envelope-mismatch`). **Binding for PR 4:** full verification compares the envelope with
     `sealed_entry`, `sealed_version` and row `seq` 1.
   - `next` shows a `sealed-write` grant the number of entries of the scope.
+
+- **Built** (branch `feat/sealed-cli-create`, 2026-11-11).
+  - Route `GET /v1/sealed/:scope/next?kind=` (`nextSealed` in `src/sealed/store.ts`): `409 sealed-off`, `400
+    validation-failed` for a scope or kind that is no name, the grant's scope (`403`), `409 sealed-scope-off`, then
+    `sealed-kind-unknown`, `sealed-no-sealing-head` and `sealed-kind-floor`; answer `{sid, tier, epoch, set_sha256}`.
+  - `POST /v1/sealed` takes a client blob as JSON (a body with `blob`, base64, within 256 KiB) or as multipart with the
+    age file in one part named `blob` (the other fields as on the document path, `epoch` as a decimal).
+    `prepareClientSeal` checks kind, form, `valid_until` and subject as `prepareSeal` does, then `sid` (`409
+    sealed-entry-moved`), `epoch` (`409 sealed-epoch-not-head`), `checkBlobStructure` against the head's set (`400`
+    with its code) and the plaintext length from the age payload (16-byte nonce, one 16-byte tag per 64 KiB chunk) as a
+    multiple of 256 bytes or 64 KiB (`400 sealed-blob-padding`). `size_bucket` is that length, origin `client` whatever
+    the grant's kind; `commitSeal` reads head and seq again, unchanged. `media_type` only with `form: document`,
+    `document_date` never with a value (`400 validation-failed`); the media type is checked as in 3d (`400
+    sealed-media-type`). A grant without `read` keeps the uniform `404` of 3b.
+  - **Limit before the read** (B1 unchanged): the order stays, and a client's document is multipart, so the content
+    type alone still picks the limit. The multipart limit becomes `clientBlobLimit(max_document_bytes)` plus 16 KiB: the
+    base64 of the largest document plus one bucket for the other envelope fields, padded to 64 KiB, as age payload,
+    plus 16 KiB for the header (`AGE_HEADER_ALLOWANCE`, about a hundred stanzas); about 4/3 × `max_document_bytes` +
+    100 KiB, 26.8 MiB at the ceiling. The route holds a host document to `max_document_bytes` and a client blob to
+    `clientBlobLimit` (`413`). `BodyReads` reserves with the new limit.
+  - **Memory, to be confirmed by the security review of 3e:** the parse stage holds about six copies of the body (now up
+    to about 4/3 N), so a host document at the ceiling counts about 8 N + 6.3 N, counted as 15 N (about 600 MiB for the
+    two documents of an instance, was 13 N and 520 MiB); a client blob holds no envelope, base64 or ciphertext on the
+    host (about 9.3 N).
+  - CLI `src/ops/cli-sealed-create.ts`: the value from stdin (at a terminal without echo), any positional argument is a
+    usage error. `--file` needs `--media-type <type/subtype>` (not named in the cut: the host takes the type as given
+    and never sniffs it); `--pin-dir` as on `sealed chain pin`. `comparePin`: another hash under a pinned epoch is the
+    alarm `sealed-chain-fork`, an epoch above the pin or an empty pin `sealed-pin-behind` (exit 1), an epoch below it
+    the alarm `sealed-host-behind-pin`; both alarms exit 3 with `{error, message}` on stdout under `--json`. The CLI
+    also applies the pinned strict epoch's floor (`sealed-kind-floor`) before it encrypts, and zeroes the padded
+    plaintext and the document's bytes after the encryption.
+  - **Binding for PR 4** (security review of the cut): the host cannot see the envelope of a client blob, so a client
+    may seal another scope, sid, kind or subject into it; only the holder catches that (`envelope-mismatch`). The full
+    verification of PR 4 compares the envelope with `sealed_entry`, `sealed_version` and row `seq` 1.
+  - `next` shows a grant with `sealed-write` the number of entries of the scope (the sid); accepted in the cut.
+  - Proof: `test/ops/sealed-create.test.ts` (CLI round trip against the in-process host with origin `client` and
+    `size_bucket` 256, the value in no argument, answer, log, request body or pin file; pin behind; fork and host behind
+    with exit 3; a value as argument; `next`; off and scope off; a stanza too many, a wrong epoch, a moved sid and a
+    wrong padding without a write), `test/sealed/blob-structure.test.ts` (payload length),
+    `test/http/sealed-document.test.ts` (an endless stream against the new limit).
 
 **What PR 3 prepares for PR 4–12:**
 

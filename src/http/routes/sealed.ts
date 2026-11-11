@@ -5,10 +5,11 @@ import { authorizeScopes, checkAccess, logAccess, type Caller } from "../../auth
 import { isSealedScope, type SealedConfig } from "../../config/sealed.js";
 import { ScopeName } from "../../config/scope-name.js";
 import { Day } from "../../domain/schemas.js";
-import { MediaType } from "../../sealed/envelope.js";
+import { agePayloadLength } from "../../sealed/blob-structure.js";
+import { DOCUMENT_BUCKET, MediaType } from "../../sealed/envelope.js";
 import { sealedMeta } from "../../sealed/meta.js";
-import { SealedKind, Subject } from "../../sealed/statements.js";
-import { commitSeal, prepareSeal, sealSerialized, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
+import { N, SealedKind, Sid, Subject } from "../../sealed/statements.js";
+import { commitSeal, nextSealed, prepareClientSeal, prepareSeal, sealSerialized, type ClientSealInput, type Prepared, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
 import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { BodyReads } from "../body-reads.js";
 import { ApiError } from "../errors.js";
@@ -21,6 +22,17 @@ export const MULTIPART_OVERHEAD = 16 * 1024;
 export const BODY_READ_TIMEOUT_MS = 90_000;
 /** Bodies at the full per-grant budget the instance reads and seals at once; each grant one (16.13 3d, S2). */
 export const DOCUMENTS_PER_INSTANCE = 2;
+/** Room for the age header of a client blob: about a hundred stanzas (16.13 3e). */
+export const AGE_HEADER_ALLOWANCE = 16 * 1024;
+
+/**
+ * The largest age file a client sends for a document of `maxDocument` bytes (16.13 3e): its base64 in the envelope, the
+ * other fields of the envelope (well under one bucket), padded to the bucket, as age payload, and the header allowance.
+ */
+export function clientBlobLimit(maxDocument: number): number {
+  const plain = Math.ceil((4 * Math.ceil(maxDocument / 3) + DOCUMENT_BUCKET) / DOCUMENT_BUCKET) * DOCUMENT_BUCKET;
+  return AGE_HEADER_ALLOWANCE + agePayloadLength(plain);
+}
 
 /** The body is `multipart/form-data`, by the media type of its `content-type` alone. */
 function isMultipart(contentType: string): boolean {
@@ -52,8 +64,25 @@ const CreateDocument = z
   .object({ scope: ScopeName, kind: SealedKind, subject: SubjectField, valid_until: Day.optional(), document_date: Day.optional(), file: z.file().min(1) })
   .strict();
 
-/** What both forms of the request hand to the store. */
-interface CreateRequest {
+/** A blob the client sealed (16.13 3e) as JSON; the media type is checked on its own, as on the multipart path. */
+const ClientJson = z
+  .object({
+    scope: ScopeName, kind: SealedKind, subject: Subject, sid: Sid, epoch: N, form: z.enum(["value", "document"]), media_type: z.string().optional(),
+    blob: z.base64().min(1), valid_until: Day.optional(), document_date: Day.optional(),
+  })
+  .strict();
+
+/** A client's document blob as multipart: the age file in exactly one part named `blob`, the epoch as a decimal. */
+const ClientDocument = z
+  .object({
+    scope: ScopeName, kind: SealedKind, subject: SubjectField, sid: Sid, epoch: z.string().regex(/^[1-9]\d{0,8}$/).transform(Number), form: z.literal("document"),
+    media_type: z.string(), valid_until: Day.optional(), document_date: Day.optional(), blob: z.file().min(1),
+  })
+  .strict();
+
+/** What both forms of a host-sealed request hand to the store. */
+interface HostRequest {
+  origin: "host";
   scope: string;
   kind: string;
   subject: Subject;
@@ -61,6 +90,15 @@ interface CreateRequest {
   validUntil: string | undefined;
   documentDate: string | undefined;
 }
+
+/** A blob the client sealed: the host checks it against the head and the next sid, never sees its envelope. */
+interface ClientRequest {
+  origin: "client";
+  scope: string;
+  input: Omit<ClientSealInput, "createdBy">;
+}
+
+type CreateRequest = HostRequest | ClientRequest;
 
 const STATUS: Readonly<Record<SealCode, 400 | 404 | 409>> = {
   "sealed-kind-unknown": 400,
@@ -75,6 +113,15 @@ const STATUS: Readonly<Record<SealCode, 400 | 404 | 409>> = {
   "sealed-kind-floor": 409,
   "sealed-head-moved": 409,
   "sealed-entry-moved": 409,
+  "sealed-epoch-not-head": 409,
+  "sealed-blob-padding": 400,
+  "sealed-blob-header": 400,
+  "sealed-blob-stanza-type": 400,
+  "sealed-blob-stanza-shape": 400,
+  "sealed-blob-stanza-count": 400,
+  "sealed-blob-recipient-types": 400,
+  "sealed-blob-unknown-tag": 400,
+  "sealed-blob-tag-twice": 400,
 };
 
 /**
@@ -88,6 +135,22 @@ function issuesOf(error: z.ZodError): { path: (string | number)[]; code: string 
   return error.issues.map((issue) => ({ path: issue.path.filter((key) => typeof key !== "symbol"), code: issue.code }));
 }
 
+/** The client's fields as `ClientSealInput`: a media type with a document only, a document date only with a document. */
+function clientRequest(fields: Omit<z.infer<typeof ClientJson>, "blob">, blob: Buffer): ClientRequest {
+  const { scope, kind, subject, sid, epoch, form, media_type, valid_until, document_date } = fields;
+  if ((form === "document") !== (media_type !== undefined) || (form === "value" && document_date !== undefined)) {
+    throw new ApiError(400, "validation-failed", { issues: [{ path: [media_type === undefined ? "media_type" : "form"], code: "custom" }] });
+  }
+  let mediaType: string | null = null;
+  if (media_type !== undefined) {
+    const checked = MediaType.safeParse(media_type);
+    if (!checked.success) throw new ApiError(400, "sealed-media-type");
+    mediaType = checked.data;
+  }
+  const dates = { ...(valid_until === undefined ? {} : { validUntil: valid_until }), ...(document_date === undefined ? {} : { documentDate: document_date }) };
+  return { origin: "client", scope, input: { kind, subject, form, mediaType, sid, epoch, blob, ...dates } };
+}
+
 function valueRequest(raw: Buffer): CreateRequest {
   let body: unknown;
   try {
@@ -96,10 +159,16 @@ function valueRequest(raw: Buffer): CreateRequest {
     if (error instanceof SyntaxError) throw new ApiError(400, "validation-failed", { message: "body is not valid JSON" });
     throw error;
   }
+  if (body !== null && typeof body === "object" && Object.hasOwn(body, "blob")) {
+    const client = ClientJson.safeParse(body);
+    if (!client.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(client.error) });
+    const { blob, ...fields } = client.data;
+    return clientRequest(fields, Buffer.from(blob, "base64"));
+  }
   const parsed = CreateValue.safeParse(body);
   if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(parsed.error) });
   const { scope, kind, subject, value, valid_until } = parsed.data;
-  return { scope, kind, subject, content: { form: "value", value }, validUntil: valid_until, documentDate: undefined };
+  return { origin: "host", scope, kind, subject, content: { form: "value", value }, validUntil: valid_until, documentDate: undefined };
 }
 
 /**
@@ -121,14 +190,22 @@ async function formOf(raw: Buffer, contentType: string): Promise<BodyData<{ all:
  * room for the other fields, so the file itself is held to `max_document_bytes` here.
  */
 async function documentRequest(raw: Buffer, contentType: string, sealed: SealedConfig): Promise<CreateRequest> {
-  const parsed = CreateDocument.safeParse(await formOf(raw, contentType));
+  const form = await formOf(raw, contentType);
+  if (Object.hasOwn(form, "blob")) {
+    const client = ClientDocument.safeParse(form);
+    if (!client.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(client.error) });
+    const { blob, ...fields } = client.data;
+    if (blob.size > clientBlobLimit(sealed.max_document_bytes)) throw new ApiError(413, "payload-too-large");
+    return clientRequest(fields, Buffer.from(await blob.arrayBuffer()));
+  }
+  const parsed = CreateDocument.safeParse(form);
   if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(parsed.error) });
   const { scope, kind, subject, valid_until, document_date, file } = parsed.data;
   if (file.size > sealed.max_document_bytes) throw new ApiError(413, "payload-too-large");
   const mediaType = MediaType.safeParse(file.type);
   if (!mediaType.success) throw new ApiError(400, "sealed-media-type");
   const bytes = new Uint8Array(await file.arrayBuffer());
-  return { scope, kind, subject, content: { form: "document", mediaType: mediaType.data, bytes }, validUntil: valid_until, documentDate: document_date };
+  return { origin: "host", scope, kind, subject, content: { form: "document", mediaType: mediaType.data, bytes }, validUntil: valid_until, documentDate: document_date };
 }
 
 /**
@@ -144,14 +221,18 @@ async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, r
   if (scopeTier === undefined) throw new ApiError(409, "sealed-scope-off");
 
   const ctx: SealContext = { scope: request.scope, scopeTier, config: sealed };
-  const input: SealInput = {
-    kind: request.kind,
-    subject: request.subject,
-    content: request.content,
-    ...(request.validUntil === undefined ? {} : { validUntil: request.validUntil }),
-    ...(request.documentDate === undefined ? {} : { documentDate: request.documentDate }),
-    origin: caller.grant.kind === "person" ? "person" : "service",
-    createdBy: caller.grant.id,
+  const prepare = (): Promise<{ ok: true; prepared: Prepared } | { ok: false; code: SealCode }> => {
+    if (request.origin === "client") return Promise.resolve(prepareClientSeal(db, ctx, { ...request.input, createdBy: caller.grant.id }));
+    const input: SealInput = {
+      kind: request.kind,
+      subject: request.subject,
+      content: request.content,
+      ...(request.validUntil === undefined ? {} : { validUntil: request.validUntil }),
+      ...(request.documentDate === undefined ? {} : { documentDate: request.documentDate }),
+      origin: caller.grant.kind === "person" ? "person" : "service",
+      createdBy: caller.grant.id,
+    };
+    return prepareSeal(db, ctx, input, { encrypt: deps.sealEncrypt });
   };
   const canRead = caller.grant.rights.includes("read");
   // A refusal is logged without a ref: the request holds no ref yet, and neither the value nor a name belongs there.
@@ -161,7 +242,7 @@ async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, r
     return { ok: false, code: answered };
   };
   const outcome = await sealSerialized(request.scope, async () => {
-    const prepared = await prepareSeal(db, ctx, input, { encrypt: deps.sealEncrypt });
+    const prepared = await prepare();
     if (!prepared.ok) return db.transaction(() => refused(prepared.code, deps.now()))();
     const at = deps.now();
     return db.transaction(() => {
@@ -207,8 +288,10 @@ function documentLimitApplies(caller: Caller, sealed: SealedConfig, multipart: b
  */
 export function registerSealedRoutes(app: App, deps: RouteDeps): void {
   const sealed = deps.config.sealed;
-  const documentLimit = (sealed?.max_document_bytes ?? 0) + MULTIPART_OVERHEAD;
+  // One limit for every multipart, decided before a byte is read: the larger of a document and a client's blob of one.
+  const documentLimit = sealed === undefined ? MULTIPART_OVERHEAD : clientBlobLimit(sealed.max_document_bytes) + MULTIPART_OVERHEAD;
   const reads = new BodyReads(documentLimit, DOCUMENTS_PER_INSTANCE * documentLimit);
+  registerNext(app, deps);
   app.post(SEALED_PATH, async (c) => {
     if (sealed === undefined) throw new ApiError(409, "sealed-off");
     const caller = callerOf(c);
@@ -230,8 +313,35 @@ export function registerSealedRoutes(app: App, deps: RouteDeps): void {
       return await seal(c, deps, sealed, request);
     } finally {
       raw?.fill(0);
-      if (request?.content.form === "document") request.content.bytes.fill(0);
+      if (request?.origin === "host" && request.content.form === "document") request.content.bytes.fill(0);
       reservation?.release();
     }
+  });
+}
+
+const NextQuery = z.object({ kind: SealedKind }).strict();
+
+/**
+ * `GET /v1/sealed/:scope/next?kind=` (16.13 3e; api, right `sealed-write`): the next sid and the sealing head of the
+ * kind's chain, `{sid, tier, epoch, set_sha256}`, for a client that seals itself. The sid tells a grant with
+ * `sealed-write` how many entries the scope holds. Off without the `sealed` block, `sealed-scope-off` outside
+ * `sealed.scopes`, after the grant's scope.
+ */
+function registerNext(app: App, deps: RouteDeps): void {
+  app.get(`${SEALED_PATH}/:scope/next`, (c) => {
+    const sealed = deps.config.sealed;
+    if (sealed === undefined) throw new ApiError(409, "sealed-off");
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    const query = NextQuery.safeParse(c.req.query());
+    if (!scope.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(scope.error) });
+    if (!query.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(query.error) });
+    const access = checkAccess(callerOf(c), { operation: "seal", scopes: [scope.data], crossScope: false }, deps);
+    const db = access.dbs.get(scope.data);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const scopeTier = Object.hasOwn(sealed.scopes, scope.data) ? sealed.scopes[scope.data]?.tier : undefined;
+    if (scopeTier === undefined) throw new ApiError(409, "sealed-scope-off");
+    const next = nextSealed(db, { scope: scope.data, scopeTier, config: sealed }, query.data.kind);
+    if (!next.ok) throw new ApiError(STATUS[next.code], next.code);
+    return c.json({ sid: next.sid, tier: next.tier, epoch: next.epoch, set_sha256: next.sha256 });
   });
 }

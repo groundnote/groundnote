@@ -11,6 +11,8 @@ import { CLI_ROUTES, routeTarget, type RouteName, type RouteRequest } from "./cl
 
 export interface ApiRequest extends RouteRequest {
   body?: unknown;
+  /** A multipart body instead of JSON; fetch sets its content type with the boundary. */
+  form?: FormData;
 }
 
 export interface ApiReply {
@@ -45,7 +47,7 @@ export async function send(io: CommandIo, credential: Credential, route: RouteNa
     return await io.fetch(url, {
       method: def.method,
       headers: headersOf(credential, json, def.channel !== "public"),
-      ...(json ? { body: JSON.stringify(request.body) } : {}),
+      ...(json ? { body: JSON.stringify(request.body) } : request.form === undefined ? {} : { body: request.form }),
       redirect: "error",
     });
   } catch (error) {

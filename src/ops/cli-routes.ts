@@ -27,6 +27,8 @@ export const CLI_ROUTES = {
   sourceAdd: { method: "POST", path: "/v1/sources", channel: "api" },
   sourceGet: { method: "GET", path: "/v1/sources/:id", channel: "api" },
   status: { method: "GET", path: "/v1/status", channel: "api" },
+  sealedNext: { method: "GET", path: "/v1/sealed/:scope/next", channel: "api" },
+  sealedCreate: { method: "POST", path: "/v1/sealed", channel: "api" },
   health: { method: "GET", path: "/health", channel: "public" },
   export: { method: "GET", path: "/v1/export/:scope", channel: "approval" },
   scopeCreate: { method: "POST", path: "/ops/scopes", channel: "ops" },

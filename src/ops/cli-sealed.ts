@@ -9,6 +9,7 @@ import { sshFingerprint } from "../sealed/ssh-signature.js";
 import type { RecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
+import { sealedCreate } from "./cli-sealed-create.js";
 import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "./cli-sealed-pin.js";
 import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
 
@@ -220,4 +221,5 @@ export const SEALED_COMMANDS: Readonly<Record<string, OpsHandler>> = {
     if (run === undefined) throw new CommandUsageError("sealed chain needs draft, submit, show, export, pin or verify");
     return run(rest, io, ops);
   },
+  "sealed create": (args, io) => sealedCreate(args, io),
 };
