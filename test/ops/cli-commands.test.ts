@@ -122,6 +122,51 @@ describe("groundnote export", () => {
     expect(await runCommand(["export", "acme"], c.io, () => noOps)).toBe(0);
     f.close();
   });
+
+  /** The first `busy` calls answer `503 <code>` with `Retry-After: 60`, every later one goes to the app. */
+  function busyThen(c: Captured, busy: number, code: string): { calls: () => number; slept: number[] } {
+    let calls = 0;
+    const slept: number[] = [];
+    const app = c.io.fetch;
+    c.io.fetch = (input, init) => {
+      calls += 1;
+      if (calls > busy) return app(input, init);
+      return Promise.resolve(Response.json({ error: code, retry_after_s: 60 }, { status: 503, headers: { "retry-after": "60" } }));
+    };
+    c.io.sleep = (ms) => {
+      slept.push(ms);
+      return Promise.resolve();
+    };
+    return { calls: () => calls, slept };
+  }
+
+  it("waits Retry-After on 503 export-running and then writes the archive (D432)", async () => {
+    const f = await keyedAccessApp();
+    const c = capture({ GROUNDNOTE_URL: "http://127.0.0.1:8794", GROUNDNOTE_ACCESS_JWT: await person(f) }, f);
+    const busy = busyThen(c, 2, "export-running");
+
+    expect(await runCommand(["export", "acme", "--out", "a.tar.gz.age"], c.io, () => noOps)).toBe(0);
+
+    expect(busy.slept).toEqual([60_000, 60_000]);
+    expect(hasAgeHeader(readFileSync(join(c.io.cwd, "a.tar.gz.age")))).toBe(true);
+    f.close();
+  });
+
+  it("gives up after five waits on 503 export-running, and never waits on another 503", async () => {
+    const f = await keyedAccessApp();
+    const jwt = await person(f);
+    const c = capture({ GROUNDNOTE_URL: "http://127.0.0.1:8794", GROUNDNOTE_ACCESS_JWT: jwt }, f);
+    const busy = busyThen(c, 100, "export-running");
+    expect(await runCommand(["export", "acme"], c.io, () => noOps)).toBe(1);
+    expect([busy.calls(), busy.slept.length]).toEqual([6, 5]);
+    expect(c.err.join("")).toContain("export-running");
+
+    const other = capture({ GROUNDNOTE_URL: "http://127.0.0.1:8794", GROUNDNOTE_ACCESS_JWT: jwt }, f);
+    const locked = busyThen(other, 100, "scope-locked");
+    expect(await runCommand(["export", "acme"], other.io, () => noOps)).toBe(1);
+    expect([locked.calls(), locked.slept.length]).toEqual([1, 0]);
+    f.close();
+  });
 });
 
 describe("groundnote backup verify", () => {

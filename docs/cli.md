@@ -334,7 +334,10 @@ path-free check summary (`checks`, architecture section 6).
 `groundnote export <scope> [--out <file>] [--json]` (architecture 4.4, D71, D118): the complete scope
 for a **person with `decide`**, as `.tar.gz.age` encrypted to the **scope's current key only**, written
 `wx`, mode `0600`. A person who holds no identity cannot read it; the key holder decrypts: `age -d -i
-<key> f.tar.gz.age | tar xz`. No key → `409 key-missing`, too large → `409 backup-too-large`. `--json`:
+<key> f.tar.gz.age | tar xz`. No key → `409 key-missing`, too large → `409 backup-too-large`. While
+another export of the instance is built or sent, the service answers `503 export-running` (D432); the
+command waits the time of `Retry-After` (at most 300 s) and tries again, at most five times, then fails
+with that code. It waits on no other 503. `--json`:
 `{scope, file, bytes, sha256}`, the hash of the ciphertext.
 
 ### `approvals open`
