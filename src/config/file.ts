@@ -114,7 +114,7 @@ const Keys = z
   .strict();
 
 /** Stage b (docs/search/stages-b-c.md §8); the model id is stored with every rule vector. */
-const SemanticModel = z.enum(["bge-m3", "qwen3-embedding-0.6b"]);
+const SemanticModel = z.enum(["bge-m3", "qwen3-embedding-0.6b", "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]);
 const Semantic = z.discriminatedUnion("enabled", [
   Off,
   z

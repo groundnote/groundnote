@@ -169,9 +169,10 @@ Both candidates are covered; the measurement decides which one the docs recommen
 export type Pooling = "cls" | "last_token";
 export interface ModelFile { path: string; sha256: string; bytes: number }
 export interface ModelSpec {
-  id: "bge-m3" | "qwen3-embedding-0.6b";     // config value and vec_rule.model
+  id: "bge-m3" | "qwen3-embedding-0.6b" | "granite-embedding-311m-multilingual-r2" | "granite-embedding-97m-multilingual-r2"; // config value and vec_rule.model
   repo: string; revision: string;            // Hugging Face repo and pinned commit (40 hex)
   dtype: "q8" | "fp32" | "fp16";
+  modelFileName?: string;                    // transformers.js model_file_name where the ONNX file is not model<dtype suffix>.onnx
   files: readonly ModelFile[];               // every file transformers.js reads, relative to <repo>/
   pooling: Pooling; dims: number; maxTokens: number;
   queryPrefix: string; documentPrefix: string;
@@ -182,6 +183,12 @@ export interface ModelSpec {
 |---|---|---|---|---|---|---|
 | `bge-m3` | `Xenova/bge-m3` | q8 | `cls` | 1024 | `""` | `""` |
 | `qwen3-embedding-0.6b` | `onnx-community/Qwen3-Embedding-0.6B-ONNX` | per measurement | `last_token` | 1024 | `"Instruct: Given a question or message, retrieve stored business rules that are relevant to it\nQuery: "` (with the trailing space) | `""` |
+| `granite-embedding-311m-multilingual-r2` | `ibm-granite/granite-embedding-311m-multilingual-r2` | IBM's quint8 file `onnx/model_quint8_avx2.onnx` (`modelFileName`, dtype `fp32` = no suffix) | `cls` | 768 | `""` | `""` |
+| `granite-embedding-97m-multilingual-r2` | `ibm-granite/granite-embedding-97m-multilingual-r2` | as above | `cls` | 384 | `""` | `""` |
+
+The granite models are ModernBERT; transformers.js 3.8.1 loads them with `AutoModel` (checked
+2026-11-11). IBM ships no `model_quantized.onnx`; its `model_quint8_avx2.onnx` runs on x86 and on
+Apple silicon. Measurement: section 14, item 9.
 
 `revision`, `files[].sha256` and `files[].bytes` are taken once from the pinned commit when the
 model is added (download, hash, record); a unit test checks that every entry has a 40-hex revision
@@ -363,7 +370,7 @@ test using it → `await`. `SearchDeps` gains `stages: { b: SearchStage | null; 
 ## 8. Configuration
 
 ```ts
-const SemanticModel = z.enum(["bge-m3", "qwen3-embedding-0.6b"]);
+const SemanticModel = z.enum(["bge-m3", "qwen3-embedding-0.6b", "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]);
 const Semantic = z.discriminatedUnion("enabled", [
   z.object({ enabled: z.literal(false) }).strict(),
   z.object({
@@ -498,6 +505,16 @@ supply chain); redaction.md §4.
    set (300 rules, 180 queries, stage b alone, q8): bge-m3 Recall@5 0.97, MRR 0.89, query p50 12 ms,
    +1.3 GB RSS, 587 MB on disk, MIT; qwen3-embedding-0.6b (with query instruction) Recall@5 0.92,
    MRR 0.79, p50 39 ms, +1.5 GB RSS, 625 MB, Apache-2.0.
+9. **Models of non-Chinese origin (2026-11-11).** bge-m3 (BAAI) and qwen3-embedding (Alibaba) were
+   compared with IBM's granite-embedding r2 (Apache-2.0) and Google's EmbeddingGemma-300m through
+   `search()` (`pnpm eval:semantic -- --variants a,ab --model <id>`, results in
+   `eval/semantic/results/synth-<id>.md`, summary in `eval/semantic/results/model-comparison.md`).
+   granite-311m equals or beats bge-m3 on the synthetic set and on the real data at about 60 % of
+   its memory and half its latency; granite-97m comes close at a third of the memory. Both are
+   options of `search.semantic.model`; the default stays `bge-m3` until the maintainers decide on
+   a switch (a switch re-embeds every scope, `vec_rule.model` changes). EmbeddingGemma is not in
+   the table: weights in an external-data file that onnxruntime-node 1.21 loads only by path, the
+   Gemma terms of use instead of an OSI licence, and no gain on the real data.
 
 ## 15. Deviations of the build from the cut
 

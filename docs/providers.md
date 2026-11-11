@@ -50,9 +50,15 @@ file. Groundnote does not ship a shared key.
 Stage b embeds the query with a local model and compares it with the stored rule vectors of each
 scope; its hits are fused with stage a (RRF). Every stage-a hit stays in the result.
 
-- **Model:** `bge-m3` is the default (measured on a synthetic set of 300 rules and 180 queries:
-  Recall@5 0.97, about 12 ms per query, about 1.3 GB more memory, 587 MB on disk). The
-  alternative `qwen3-embedding-0.6b` measured lower (Recall@5 0.92).
+- **Model:** `bge-m3` (BAAI, MIT) is the default (measured on a synthetic set of 300 rules and
+  180 queries: Recall@5 0.97, about 12 ms per query, about 1.3 GB more memory, 587 MB on disk). The
+  alternative `qwen3-embedding-0.6b` (Alibaba) measured lower (Recall@5 0.92).
+- **Models from IBM (Apache-2.0):** `granite-embedding-311m-multilingual-r2` matched or beat bge-m3
+  in the measurement of 2026-11-11 (stage a+b, synthetic set Recall@5 0.84 against 0.83; 52 real
+  queries Hit@5 0.88 against 0.85) with about 1.6 GB instead of 2.5 GB of memory and 348 MB on disk.
+  `granite-embedding-97m-multilingual-r2` is the small one: about 0.85 GB of memory, 124 MB on disk,
+  slightly lower on the synthetic set (Recall@5 0.82). Details: `eval/semantic/results/model-comparison.md`.
+  Switching the model re-embeds every scope in the background.
 - **Install:** the optional package `@huggingface/transformers` and the model files. The service
   never downloads; fetch the files once with `groundnote model fetch` (checked by SHA-256,
   `groundnote model verify` checks again). The Docker image stays lexical-only.
@@ -140,7 +146,7 @@ Both stages are off unless you switch them on in `groundnote.json`. Shown with e
   "search": {
     "semantic": {
       "enabled": true,
-      "model": "bge-m3",            // or "qwen3-embedding-0.6b"
+      "model": "bge-m3",            // or "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2", "qwen3-embedding-0.6b"
       "model_dir": "models"         // optional; absolute or relative to GROUNDNOTE_DATA_DIR
     },
     "reranker": {
