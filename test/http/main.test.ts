@@ -13,6 +13,7 @@ import { canaryWord, RULE, seedCanary } from "../support/canary.js";
 import { closeStores, NOW, openStores, tempDir } from "../support/db.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
 import { chainKeys, pinEpoch, strictSet } from "../support/sealed-chain.js";
+import { randomSecret } from "../support/secrets.js";
 import { CHALLENGE, devEnv } from "./fixture.js";
 
 const running: Running[] = [];
@@ -47,7 +48,45 @@ function opsStatus(socketPath: string, token: string): Promise<number> {
   });
 }
 
+function opsPost(socketPath: string, token: string, path: string, body: unknown): Promise<{ status: number; body: unknown }> {
+  const payload = JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) };
+    const request = httpRequest({ socketPath, path, method: "POST", headers }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk: string) => {
+        text += chunk;
+      });
+      response.once("end", () => {
+        resolve({ status: response.statusCode ?? 0, body: JSON.parse(text) as unknown });
+      });
+    });
+    request.once("error", reject);
+    request.end(payload);
+  });
+}
+
 describe("groundnote serve", () => {
+  it.each([
+    ["dev-token", devEnv(), 201],
+    ["cloudflare-access", { GROUNDNOTE_AUTH_MODE: "cloudflare-access", GROUNDNOTE_OPS_TOKEN: randomSecret(), GROUNDNOTE_SESSION_SECRET: randomSecret() }, 400],
+  ])("hands the auth mode of the environment to the ops listener: an agent-bearer grant in %s mode (architecture.md §5.4, G2)", async (_mode, env, status) => {
+    const dir = tempDir("groundnote-main-");
+    const configPath = join(dir, "groundnote.json");
+    writeFileSync(configPath, JSON.stringify(validConfig()));
+    const service = await startService({ ...env, GROUNDNOTE_CONFIG: configPath, GROUNDNOTE_DATA_DIR: join(dir, "data"), GROUNDNOTE_PORT: String(await freePort()) });
+    running.push(service);
+    const token = env.GROUNDNOTE_OPS_TOKEN ?? "";
+    expect((await opsPost(service.opsSocket, token, "/ops/scopes", { name: "acme" })).status).toBe(201);
+    const answer = await opsPost(service.opsSocket, token, "/ops/grants", { kind: "agent", auth: "agent-bearer", scopes: ["acme"], expires_in_days: 7 });
+    expect(answer.status).toBe(status);
+    if (status === 400) expect(answer.body).toEqual({ error: "agent-bearer-needs-dev-token" });
+    else expect(answer.body).toMatchObject({ id: "agent:1", token: expect.stringMatching(/^gna_/) as unknown });
+    const access = await opsPost(service.opsSocket, token, "/ops/grants", { kind: "agent", auth: "access-agent", common_name: "runner.access", scopes: ["acme"], expires_in_days: 7 });
+    expect(access.status).toBe(201);
+  });
+
   it("replays the journal when a scope opens: the wiring of afterOpen", async () => {
     const dir = tempDir("groundnote-main-");
     const configPath = join(dir, "groundnote.json");

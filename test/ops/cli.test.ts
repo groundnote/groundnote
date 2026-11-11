@@ -253,6 +253,7 @@ describe("groundnote CLI", () => {
     [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "0"]],
     [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "91"]],
     [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "1.5"]],
+    [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7d"]],
     [["grants", "add", "--kind", "agent", "--scope", "acme"]],
     [["grants", "add", "--kind", "agent", "--email", "p@example.org", "--scope", "acme", "--expires-in", "7"]],
     [["grants", "add", "--kind", "service", "--scope", "acme", "--rights", "read", "--expires-in", "7"]],
@@ -293,6 +294,22 @@ describe("groundnote CLI", () => {
     const list = await cli(["grants", "list"]);
     expect(list.stderr).toBe("active   agent:1 access-agent runner.access scopes=acme rights=read since 2026-11-05T12:00:00.000Z expired 2026-11-06T12:00:00.000Z\n");
     expect(JSON.parse((await cli(["grants", "list", "--json"])).stdout)).toMatchObject({ grants: [{ id: "agent:1", active: true, expired: true }] });
+  });
+
+  it("exits 1 with agent-bearer-needs-dev-token in cloudflare-access mode and prints no token; an access agent still works", async () => {
+    await listener.close();
+    closeStores(f.stores);
+    f = opsFixture({ authMode: "cloudflare-access" });
+    listener = await startOpsListener(f.app, join(f.stores.dataDir, "ops.sock"));
+    await cli(["scope", "create", "acme"]);
+    const run = await cli(["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7"]);
+    expect(run).toMatchObject({ code: 1, stdout: "" });
+    expect(run.stderr).toMatch(/^agent-bearer-needs-dev-token: /);
+    const json = await cli(["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7", "--json"]);
+    expect(json).toMatchObject({ code: 1, stdout: '{"error":"agent-bearer-needs-dev-token"}\n' });
+    expect(f.stores.ops.listGrants({ all: true })).toEqual([]);
+    const access = await cli(["grants", "add", "--kind", "agent", "--access-common-name", "runner.access", "--scope", "acme", "--expires-in", "7"]);
+    expect(access).toMatchObject({ code: 0, stdout: "", stderr: "created grant agent:1, expires 2026-11-12T12:00:00.000Z\n" });
   });
 
   it.each([[["grant", "add", "--kind", "person"]], [["grant", "disable", "person:1"]], [["grant"]]])("exits 2 for the renamed %j", async (argv) => {
