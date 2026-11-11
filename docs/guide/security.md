@@ -65,12 +65,15 @@ A **grant** gives a person or a service access to named scopes with named rights
 | Extraction runner | `extract` | Nothing else ([Extraction](extraction.md)). |
 
 ```sh
-docker exec groundnote groundnote grants add --kind service --scope sales --rights read --label "support agent" > support-agent.token
+umask 077
+mkdir -p ~/.config/groundnote-service
+docker exec groundnote groundnote grants add --kind service --scope sales --rights read --label "support agent" > ~/.config/groundnote-service/support-agent.token
 docker exec groundnote groundnote grants list
 docker exec groundnote groundnote grants disable service:3
 ```
 
-`service:3` stands for the id printed by `grants list`. Service tokens are shown once and stored only as SHA-256
+The token file is readable only by you (`umask 077`) and lies outside any project folder, so that no commit or sync
+picks it up. `service:3` stands for the id printed by `grants list`. Service tokens are shown once and stored only as SHA-256
 hashes. A leaked token is disabled with `grants disable`.
 
 **Agent grants** (`--kind agent`) are how a program reads on `/mcp` without a person who signs in. A service

@@ -92,7 +92,13 @@ logs in depends on the mode: behind Cloudflare Access with a Cloudflare service 
 
 1. **Create a service token in Cloudflare.** In Zero Trust open Access, Service credentials, Service Tokens, and
    create one, for example `groundnote-report`. Cloudflare shows the **Client ID** (ending in `.access`) and the
-   **Client Secret** once. Keep both in your password manager.
+   **Client Secret** once. Keep both in your password manager. To use them in a shell, read them in without echo
+   and without an entry in the shell history (paste, then Enter; the shell shows nothing):
+
+   ```sh
+   read -r CF_ACCESS_CLIENT_ID
+   read -rs CF_ACCESS_CLIENT_SECRET
+   ```
 
 2. **Admit exactly this token on `/mcp`.** Open the Access application in front of `/mcp` (or the agent
    application whose audience is `access.aud_mcp_agent`) and add a policy with the action **Service Auth** that
@@ -124,15 +130,35 @@ logs in depends on the mode: behind Cloudflare Access with a Cloudflare service 
      --header "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET"
    ```
 
-   In Cursor or VS Code put the same two entries under `headers` instead of `Authorization`.
+   In Cursor or VS Code put the same two entries under `headers` instead of `Authorization`, never as literal
+   values. Cursor reads them from the environment it starts in:
 
-**Check.** Call `scopes` over MCP with the two headers:
+   ```json
+   "headers": {
+     "CF-Access-Client-Id": "${env:CF_ACCESS_CLIENT_ID}",
+     "CF-Access-Client-Secret": "${env:CF_ACCESS_CLIENT_SECRET}"
+   }
+   ```
+
+   VS Code asks for both once and stores them; the secret is a password input:
+
+   ```json
+   "inputs": [
+     { "type": "promptString", "id": "cf-client-id", "description": "Cloudflare service token Client ID" },
+     { "type": "promptString", "id": "cf-client-secret", "description": "Cloudflare service token Client Secret", "password": true }
+   ],
+   ```
+
+   and under the server `"headers": { "CF-Access-Client-Id": "${input:cf-client-id}", "CF-Access-Client-Secret": "${input:cf-client-secret}" }`.
+
+**Check.** Call `scopes` over MCP with the two headers. They go to curl on standard input (`-H @-`), so the secret
+never stands in a command line that `ps` shows (`printf` is built into the shell):
 
 ```sh
-curl -s https://groundnote.example.org/mcp \
-  -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
-  -H "content-type: application/json" -H "accept: application/json, text/event-stream" \
-  --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scopes","arguments":{}}}'
+printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" |
+  curl -s https://groundnote.example.org/mcp -H @- \
+    -H "content-type: application/json" -H "accept: application/json, text/event-stream" \
+    --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scopes","arguments":{}}}'
 ```
 
 The answer is a JSON-RPC `result` that names `"scope":"sales"`. `docker exec groundnote groundnote grants list`
@@ -147,8 +173,10 @@ service grant is refused on `/mcp`. A `403` page from Cloudflare means the polic
 token.
 
 **Renew** before `expires`, which `groundnote doctor` names 7 days ahead (`agent-grants`): create a new service
-token, `grants add` a new agent grant for its Client ID, switch the client to it, then
-`groundnote grants disable agent:2` and delete the old token in Cloudflare.
+token, add exactly this new token to the Service Auth policy of step 2 (next to the old one), `grants add` a new
+agent grant for its Client ID and switch the client to it. Then `groundnote grants disable agent:2`, remove the old
+token from the policy and delete it in Cloudflare. Never widen the policy to **Any Access Service Token** for the
+switch: that admits every service token of the account, not only this program's.
 
 **Roll back:** `docker exec groundnote groundnote grants disable agent:2` (the next request answers `401`), then
 delete the service token in Cloudflare and remove the server from the client.
@@ -158,10 +186,13 @@ delete the service token in Cloudflare and remove the server from the client.
 Only for a local instance. Never publish the port of a `dev-token` instance on a public interface.
 
 1. **Create the agent grant.** Without `--access-common-name` the new `gna_` token goes to standard output once.
+   Save it to a file only you can read, outside any project folder, so that no commit or sync picks it up:
 
    ```sh
+   umask 077
+   mkdir -p ~/.config/groundnote-agent
    docker exec groundnote groundnote grants add --kind agent --scope sales --expires-in 30 \
-     --label "support bot" > agent.token
+     --label "support bot" > ~/.config/groundnote-agent/agent.token
    ```
 
    Expected output, on the error stream:
@@ -170,21 +201,24 @@ Only for a local instance. Never publish the port of a `dev-token` instance on a
    created grant agent:1, expires 2026-12-11T09:00:00.000Z
    ```
 
-   `agent.token` holds one line, `gna_` followed by 43 characters. Groundnote stores only its SHA-256 hash.
+   `agent.token` holds one line, `gna_` followed by 43 characters, and has mode `0600`. Groundnote stores only its
+   SHA-256 hash.
 
 2. **Configure the client** with the token as bearer:
 
    ```sh
    claude mcp add --transport http groundnote http://127.0.0.1:8794/mcp \
-     --header "Authorization: Bearer $(cat agent.token)"
+     --header "Authorization: Bearer $(cat ~/.config/groundnote-agent/agent.token)"
    ```
 
-**Check.** Call `scopes` over MCP:
+**Check.** Call `scopes` over MCP. The header goes to curl on standard input (`-H @-`), so the token never stands
+in a command line that `ps` shows:
 
 ```sh
-curl -s http://127.0.0.1:8794/mcp -H "Authorization: Bearer $(cat agent.token)" \
-  -H "content-type: application/json" -H "accept: application/json, text/event-stream" \
-  --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scopes","arguments":{}}}'
+printf 'Authorization: Bearer %s\n' "$(cat ~/.config/groundnote-agent/agent.token)" |
+  curl -s http://127.0.0.1:8794/mcp -H @- \
+    -H "content-type: application/json" -H "accept: application/json, text/event-stream" \
+    --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scopes","arguments":{}}}'
 ```
 
 The answer names `"scope":"sales"`. `grants list` shows the grant by fingerprint, never by token:
@@ -197,8 +231,8 @@ A `gna_` token works only in `dev-token` mode and only on `/mcp`. If you later s
 `/mcp` reads no bearer at all and `grants add` without `--access-common-name` answers
 `agent-bearer-needs-dev-token`; `groundnote doctor` names every `agent-bearer` grant left over (`agent-grants`).
 
-**Roll back:** `docker exec groundnote groundnote grants disable agent:1`, delete `agent.token`, and remove the
-server from the client.
+**Roll back:** `docker exec groundnote groundnote grants disable agent:1`, delete
+`~/.config/groundnote-agent/agent.token`, and remove the server from the client.
 
 ## Expected output
 
