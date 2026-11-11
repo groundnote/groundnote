@@ -3,9 +3,9 @@ import type { Db } from "../db/connection.js";
 import { REDACTED_TEXT } from "../db/redaction-columns.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { moveInClosure } from "../graph/closure.js";
-import { differsFromConfirmed } from "../graph/confirmed-name.js";
 import { entityRef } from "../graph/ids.js";
 import { isSettled, loadEntity, pendingVersions } from "../graph/read.js";
+import { nameUnconfirmed } from "../sealed/subjects.js";
 import { releaseChildren } from "./policy/adopt.js";
 import { structureError, type Parsed } from "./request.js";
 import { checkNewPlace, insertApprovalVersion, stateOf, insertReview, policyContext, type StructureContext, type StructureResult } from "./review.js";
@@ -82,8 +82,8 @@ function apply(db: Db, row: RequestRow, context: StructureContext, reason: strin
   const { size } = db.prepare("SELECT count(*) AS size FROM entity_closure WHERE ancestor_id = ?").get(entity.id) as { size: number };
   if (shownSize !== undefined && shownSize !== size) return { ok: false, error: structureError("version-outdated", { current, message: `the subtree now has ${String(size)} entities` }) };
   if (pendingVersions(db, entity.id).length > 0) return { ok: false, error: structureError("entity-pending", { current }) };
-  // The apply's review never sets a confirmed name, so it may not pass over one that differs (architecture.md §16.4, C1).
-  if (context.sealedScope && differsFromConfirmed(db, entity)) return { ok: false, error: structureError("name-unconfirmed", { current }) };
+  // The apply's review never sets a confirmed name, so it may not pass over one that differs, nor over a name listed under `sealed-subject` (architecture.md §16.4, C1).
+  if (context.sealedScope && nameUnconfirmed(db, entity)) return { ok: false, error: structureError("name-unconfirmed", { current }) };
   const place = checkNewPlace(db, context, entity, row.to_parent);
   if (place !== null) return { ok: false, error: place };
   const version = entity.version + 1;
