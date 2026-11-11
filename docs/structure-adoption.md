@@ -256,8 +256,9 @@ rule it names. An entity belongs to the source its `evidence` names, else to the
 link. Everything else is grouped under "No source named". An item is **not** preselected when it has an
 exception other than `parent-unconfirmed` (it shows its reason, the form is the look), unusual characters in a name,
 an injection signal or a similar entity, or when its parent is neither settled nor preselected
-in this or an earlier form, or, from PR 3, when it would be refused with `name-unconfirmed` (below); so the
-forms as shown, sent from the top, are never refused. `scope-question` is never
+in this or an earlier form, or, from PR 3c, when it would be refused with `name-unconfirmed` (below); so the
+forms as shown, sent from the top, are never refused. Until 3c (architecture.md §16.13), a form in a scope under
+`sealed.scopes` can still preselect such an item, and the whole form is then refused with `name-unconfirmed`. `scope-question` is never
 preselected (D253): what a scope is about is answered one by one, and what is below a new top-level entity follows
 once it is confirmed. The single forms below stay.
 

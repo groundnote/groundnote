@@ -15,7 +15,9 @@ All notable changes to this project are documented here. The format follows
   that of its newest version with a `single` `confirm`, counted from its newest revival by a split. Only in a scope
   under `sealed.scopes`: bulk confirm and the apply of a move request answer `409 name-unconfirmed` for an entity whose
   confirmed name or aliases differ from its current ones, and a person can confirm the current name singly with
-  nothing pending. Other scopes behave as before.
+  nothing pending. Other scopes behave as before. Until 3c, the bulk form of `/approval/structure` can still
+  preselect an item it then refuses with `name-unconfirmed`. `/approval/auto` shows an adoption once, also when its
+  target has two reviews.
 - `groundnote keyholder enroll start|answer|finish`, `disable` and `list` (architecture.md §16.9, D425): the host
   registers a key holder only after it signed a challenge with its `auth_key` (`ssh-keygen -Y sign -n
   groundnote-sealed-enroll`) and returned the nonce it decrypted from a blob to its recipient, once and within fifteen
