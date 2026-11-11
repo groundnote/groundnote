@@ -122,12 +122,17 @@ logs in depends on the mode: behind Cloudflare Access with a Cloudflare service 
    ```
 
 4. **Configure the client.** It sends both headers on every request; Access turns them into the
-   `Cf-Access-Jwt-Assertion` that Groundnote checks. In Claude Code:
+   `Cf-Access-Jwt-Assertion` that Groundnote checks. In Claude Code the headers come from a `headersHelper`, a
+   command Claude Code runs when it connects, so neither the command line nor Claude Code's configuration holds
+   the secret. Write both values once to a file only you can read, outside any project folder (`printf` is built
+   into the shell, so the values stand in no command line), and point the helper at it:
 
    ```sh
-   claude mcp add --transport http groundnote https://groundnote.example.org/mcp \
-     --header "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
-     --header "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET"
+   umask 077
+   mkdir -p ~/.config/groundnote-agent
+   printf '{"CF-Access-Client-Id":"%s","CF-Access-Client-Secret":"%s"}\n' \
+     "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" > ~/.config/groundnote-agent/access-headers.json
+   claude mcp add-json groundnote "{\"type\":\"http\",\"url\":\"https://groundnote.example.org/mcp\",\"headersHelper\":\"cat $HOME/.config/groundnote-agent/access-headers.json\"}"
    ```
 
    In Cursor or VS Code put the same two entries under `headers` instead of `Authorization`, never as literal
@@ -174,12 +179,13 @@ token.
 
 **Renew** before `expires`, which `groundnote doctor` names 7 days ahead (`agent-grants`): create a new service
 token, add exactly this new token to the Service Auth policy of step 2 (next to the old one), `grants add` a new
-agent grant for its Client ID and switch the client to it. Then `groundnote grants disable agent:2`, remove the old
+agent grant for its Client ID and write its values to `access-headers.json` as in step 4. Then `groundnote grants disable agent:2`, remove the old
 token from the policy and delete it in Cloudflare. Never widen the policy to **Any Access Service Token** for the
 switch: that admits every service token of the account, not only this program's.
 
 **Roll back:** `docker exec groundnote groundnote grants disable agent:2` (the next request answers `401`), then
-delete the service token in Cloudflare and remove the server from the client.
+delete the service token in Cloudflare, delete `~/.config/groundnote-agent/access-headers.json` and remove the server
+from the client (`claude mcp remove groundnote`).
 
 #### Without Access (`dev-token`)
 
@@ -204,11 +210,14 @@ Only for a local instance. Never publish the port of a `dev-token` instance on a
    `agent.token` holds one line, `gna_` followed by 43 characters, and has mode `0600`. Groundnote stores only its
    SHA-256 hash.
 
-2. **Configure the client** with the token as bearer:
+2. **Configure the client** with the token as bearer. In Claude Code a `headersHelper` reads it when it connects,
+   so neither the command line nor Claude Code's configuration holds the token:
 
    ```sh
-   claude mcp add --transport http groundnote http://127.0.0.1:8794/mcp \
-     --header "Authorization: Bearer $(cat ~/.config/groundnote-agent/agent.token)"
+   umask 077
+   printf '{"Authorization":"Bearer %s"}\n' "$(cat ~/.config/groundnote-agent/agent.token)" \
+     > ~/.config/groundnote-agent/bearer-headers.json
+   claude mcp add-json groundnote "{\"type\":\"http\",\"url\":\"http://127.0.0.1:8794/mcp\",\"headersHelper\":\"cat $HOME/.config/groundnote-agent/bearer-headers.json\"}"
    ```
 
 **Check.** Call `scopes` over MCP. The header goes to curl on standard input (`-H @-`), so the token never stands
@@ -232,7 +241,8 @@ A `gna_` token works only in `dev-token` mode and only on `/mcp`. If you later s
 `agent-bearer-needs-dev-token`; `groundnote doctor` names every `agent-bearer` grant left over (`agent-grants`).
 
 **Roll back:** `docker exec groundnote groundnote grants disable agent:1`, delete
-`~/.config/groundnote-agent/agent.token`, and remove the server from the client.
+`~/.config/groundnote-agent/agent.token` and `~/.config/groundnote-agent/bearer-headers.json`, and remove the server
+from the client (`claude mcp remove groundnote`).
 
 ## Expected output
 
