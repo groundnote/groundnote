@@ -71,12 +71,18 @@ function parsed<T>(schema: z.ZodType<T>, value: string | undefined, usage: strin
   return result.data;
 }
 
-/** `entity/<id>` or `<system>:<key>`. */
+/**
+ * `entity/<id>` or `<system>:<key>`. A text with neither form is a usage error, never an external subject guessed from
+ * it: an entity id without `entity/` would otherwise be sealed under a subject nobody meant.
+ */
 function subjectOf(text: string | undefined): Subject {
-  const at = text?.indexOf(":") ?? -1;
-  const candidate = text?.startsWith("entity/") === true ? { type: "entity", ref: text } : { type: "external", system: text?.slice(0, at), key: text?.slice(at + 1) };
+  const usage = new CommandUsageError("--subject entity/<id> or <system>:<key> is required");
+  if (text === undefined) throw usage;
+  const at = text.indexOf(":");
+  if (!text.startsWith("entity/") && at <= 0) throw usage;
+  const candidate = text.startsWith("entity/") ? { type: "entity", ref: text } : { type: "external", system: text.slice(0, at), key: text.slice(at + 1) };
   const result = Subject.safeParse(candidate);
-  if (!result.success) throw new CommandUsageError("--subject entity/<id> or <system>:<key> is required");
+  if (!result.success) throw usage;
   return result.data;
 }
 

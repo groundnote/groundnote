@@ -138,9 +138,8 @@ function issuesOf(error: z.ZodError): { path: (string | number)[]; code: string 
 /** The client's fields as `ClientSealInput`: a media type with a document only, a document date only with a document. */
 function clientRequest(fields: Omit<z.infer<typeof ClientJson>, "blob">, blob: Buffer): ClientRequest {
   const { scope, kind, subject, sid, epoch, form, media_type, valid_until, document_date } = fields;
-  if ((form === "document") !== (media_type !== undefined) || (form === "value" && document_date !== undefined)) {
-    throw new ApiError(400, "validation-failed", { issues: [{ path: [media_type === undefined ? "media_type" : "form"], code: "custom" }] });
-  }
+  const wrong = (form === "document") !== (media_type !== undefined) ? "media_type" : form === "value" && document_date !== undefined ? "document_date" : undefined;
+  if (wrong !== undefined) throw new ApiError(400, "validation-failed", { issues: [{ path: [wrong], code: "custom" }] });
   let mediaType: string | null = null;
   if (media_type !== undefined) {
     const checked = MediaType.safeParse(media_type);

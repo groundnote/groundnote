@@ -3099,7 +3099,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
     `finally` after the seal, also after a refusal. Per grant one body at the full limit (`max_document_bytes +
     16 KiB`), per instance `DOCUMENTS_PER_INSTANCE` = 2 of them. A JSON value and any other body of up to 256 KiB
     reserves nothing (S5 of the review): slow documents never hold a value off; read time and 413 stay. With the
-    factor 13 above, the documents in flight hold at most about 2 × 20 MiB × 13 ≈ 520 MiB at the ceiling. No place: `503 sealed-busy` with `Retry-After: 90` and
+    factor 13 above, the documents in flight hold at most about 2 × 20 MiB × 13 ≈ 520 MiB at the ceiling (3e replaces
+    this bound by about 33 N ≈ 660 MiB, since its larger multipart limit lets more bytes into the budget; see 3e). No place: `503 sealed-busy` with `Retry-After: 90` and
     `retry_after_s` (a place is free at the latest after one read's time).
   - The multipart is parsed in memory by Hono's `parseBody` (`hono/utils/body`, the runtime's `formData()`) on a
     fresh `Request` over the route's own buffer, so the route's request keeps no `bodyCache`; no file is written. The
@@ -3178,12 +3179,13 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - **Limit before the read** (B1 unchanged): the order stays, and a client's document is multipart, so the content
     type alone still picks the limit. The multipart limit becomes `clientBlobLimit(max_document_bytes)` plus 16 KiB: the
     base64 of the largest document plus one bucket for the other envelope fields, padded to 64 KiB, as age payload,
-    plus 16 KiB for the header (`AGE_HEADER_ALLOWANCE`, about a hundred stanzas); about 4/3 × `max_document_bytes` +
-    100 KiB, 26.8 MiB at the ceiling. The route holds a host document to `max_document_bytes` and a client blob to
+    plus 16 KiB for the header (`AGE_HEADER_ALLOWANCE`, about a hundred stanzas); 4/3 × `max_document_bytes` plus
+    about 102 to 166 KiB, depending on where the padding to 64 KiB falls; at the ceiling of 20 MiB 124 KiB, together
+    28 089 040 bytes (26.8 MiB). The route holds a host document to `max_document_bytes` and a client blob to
     `clientBlobLimit` (`413`). `BodyReads` reserves with the new limit.
   - **Memory** (S1 of the 3e security review, decided by the orchestrator: the bound stated as it is): `BodyReads`
-    counts bytes, not documents. Per grant it holds one body of the limit L, per instance 2 L, with L ≈ 4/3 N plus about
-    100 KiB (N = `max_document_bytes`). A host document holds every byte of its body at most about 12.3 times (the
+    counts bytes, not documents. Per grant it holds one body of the limit L, per instance 2 L, with L = 4/3 N plus 102 to
+    166 KiB (124 KiB and 28 089 040 bytes at the ceiling; N = `max_document_bytes`). A host document holds every byte of its body at most about 12.3 times (the
     copies of 3d: the parse path over the body, then the file's bytes, base64, JSON, padded plaintext and ciphertext); a
     client blob fewer (about 7, no envelope, base64 or ciphertext on the host). The instance bound is therefore about
     12.3 × 2 L ≈ 12.3 × 8/3 N ≈ 33 N, about 660 MiB at the ceiling of 20 MiB: three host documents of about 0.89 N from
@@ -3205,13 +3207,22 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - **To check in PR 4** (S6 of the 3e security review): a client can wrap single stanzas with a wrong file key, which
     `checkBlobStructure` cannot see. PR 4 reports an entry that only some holders can open.
   - `next` shows a grant with `sealed-write` the number of entries of the scope (the sid); accepted in the cut.
+  - **No false alarm** (V of the 3e review): the CLI pins an epoch (`pinDecision` with holder null) under the same rule
+    under which `sealingHead()` counts it as pinned, a holder's `SealedPinConfirm` for an online signer's epoch (the
+    export carries exactly the confirmations the host stored) and at once for a recovery signer's epoch, each only on a
+    pinned basis. The one difference is strict epoch 1: the CLI pins it after the person compared it, the host counts
+    it only with a holder's confirmation. A pin ahead of the host there leaves the chain without a sealing head, so
+    `next` answers `409 sealed-no-sealing-head` and the CLI ends with exit 1, never with `sealed-host-behind-pin` or
+    `sealed-host-below-floor` (tested).
   - A grant with `sealed-write` but without `read` learns from a deliberately wrong sid whether a subject can be sealed:
     `409 sealed-entry-moved` comes after the subject check, where an unknown, foreign or hidden subject answers the
     uniform `404`. That tells it what a `201` on the host path tells it as well; accepted (S5 of the 3e security
     review).
   - Proof: `test/ops/sealed-create.test.ts` (CLI round trip against the in-process host with origin `client` and
     `size_bucket` 256, the value in no argument, answer, log, request body or pin file; pin behind; fork and host behind
-    with exit 3; a host below the pinned floor with exit 3 and nothing sent; a value as argument; `next`; off and scope off; a stanza too many, a wrong epoch, a moved sid and a
+    with exit 3; a host below the pinned floor with exit 3 and nothing sent; a strict epoch 1 pinned on the CLI but unconfirmed on
+    the host, and an empty chain, both exit 1 without a POST; a subject without `entity/` or a system, with an empty
+    system or key; a missing pin directory; `next` without `sealed-write`; `sealed-scope-off` on the client POST; a value as argument; `next`; off and scope off; a stanza too many, a wrong epoch, a moved sid and a
     wrong padding without a write), `test/ops/sealed-create-document.test.ts` (a document of `max_document_bytes` and a
     value sealed by the CLI, decrypted with the recovery holder's test identity and checked by `parseEnvelope`: content,
     padding, `size_bucket`, origin `client`; a client blob of `clientBlobLimit` and one byte more (`413`); `403` before

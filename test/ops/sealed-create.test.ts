@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { encryptToRecipients, generateKey } from "../../src/keys/age.js";
 import { canonicalJson, encryptionRecipients, epochSha256 } from "../../src/sealed/chain.js";
-import { sealingHead } from "../../src/sealed/chain-store.js";
+import { sealingHead, submitEpoch } from "../../src/sealed/chain-store.js";
 import { sealEnvelope } from "../../src/sealed/envelope.js";
 import type { RecipientSet } from "../../src/sealed/statements.js";
 import { seedEntity } from "../graph/support.js";
 import { tempDir } from "../support/db.js";
-import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { signStatement } from "../helpers/sealed-keys.js";
+import { CHAIN_CTX, chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { run, stdinOf, URL_BASE } from "./support/cli-harness.js";
 
@@ -201,5 +202,75 @@ describe("the client path of POST /v1/sealed and GET /v1/sealed/:scope/next", ()
     expect(count(h)).toEqual({ n: 0 });
     const sealed = await postBlob(h, await encryptToRecipients(envelope(h), encryptionRecipients(head)));
     expect(sealed.status).toBe(201);
+  });
+});
+
+describe("sealed create at its edges (review of 3e)", () => {
+  function argvWith(root: string, subject: string): string[] {
+    return ["sealed", "create", "--scope", "acme", "--kind", "tax-id", "--subject", subject, "--instance", "inst-a", "--pin-dir", root, "--json"];
+  }
+
+  function cli(h: Host, argv: string[]) {
+    return run(argv, { env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt }, fetch: h.fetchApp, stdin: stdinOf(VALUE) });
+  }
+
+  it("refuses a subject without entity/ or a system, with an empty system or key, before any request", async () => {
+    const h = await host();
+    const root = pinStore([{ set: strictSet(keys, 1, { "tax-id": "strict" }) }]);
+    for (const subject of [h.entity, "acme-e0042", ":crm-4711", "crm:", "entity/", "entity/:x"]) {
+      const r = await cli(h, argvWith(root, subject));
+      expect([r.code, r.err.split("\n")[0]], subject).toEqual([2, "usage: --subject entity/<id> or <system>:<key> is required"]);
+    }
+    expect(h.bodies).toEqual([]);
+    expect(count(h)).toEqual({ n: 0 });
+  });
+
+  it("ends with exit 1 and sends no POST on an empty chain: next answers 409 sealed-no-sealing-head", async () => {
+    const h = await host(SEALED, false);
+    const next = await h.f.app.request("/v1/sealed/acme/next?kind=tax-id", { headers: { "cf-access-jwt-assertion": h.jwt } });
+    expect([next.status, (await body(next)).error]).toEqual([409, "sealed-no-sealing-head"]);
+    const r = await create(h, pinStore([{ set: strictSet(keys, 1, { "tax-id": "strict" }) }])).result;
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^sealed-no-sealing-head: /);
+    expect(h.bodies).toEqual([]);
+  });
+
+  it("raises no alarm for a strict epoch 1 the CLI pinned and the host holds without a holder's confirmation", async () => {
+    const h = await host(SEALED, false);
+    const db = h.f.stores.scopes.open("acme");
+    const set = strictSet(keys, 1, { "tax-id": "strict" });
+    const stored = await submitEpoch({ db, ctx: CHAIN_CTX, scopeTier: "standard", signed: signStatement(keys.online, "groundnote-sealed-set", set), now: new Date("2026-11-10T10:01:00Z") });
+    expect(stored.ok).toBe(true);
+    const r = await create(h, pinStore([{ set }])).result;
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^sealed-no-sealing-head: /);
+    expect(r.err).not.toContain("ALARM");
+    expect(h.bodies).toEqual([]);
+  });
+
+  it("stops with sealed-pin-behind when the pin directory does not exist at all", async () => {
+    const h = await host();
+    const r = await create(h, join(tempDir("groundnote-pins-"), "nie-angelegt")).result;
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^sealed-pin-behind: .*the pin is empty/);
+    expect(h.bodies).toEqual([]);
+  });
+
+  it("answers 403 on next for a grant without sealed-write", async () => {
+    const h = await host();
+    h.f.person("berta@example.org", ["acme"], ["read"]);
+    const jwt = await h.f.sign({ email: "berta@example.org" }, { aud: AUD.api });
+    const response = await h.f.app.request("/v1/sealed/acme/next?kind=tax-id", { headers: { "cf-access-jwt-assertion": jwt } });
+    expect(response.status).toBe(403);
+  });
+
+  it("answers sealed-scope-off on the client POST and points a document_date of a value at document_date", async () => {
+    const h = await host();
+    const blob = await encryptToRecipients(envelope(h), encryptionRecipients(headOf(h)));
+    const beta = await postBlob(h, blob, { scope: "beta" });
+    expect([beta.status, (await body(beta)).error]).toEqual([409, "sealed-scope-off"]);
+    const dated = await postBlob(h, blob, { document_date: "2026-11-01" });
+    expect([dated.status, await body(dated)]).toEqual([400, { error: "validation-failed", issues: [{ path: ["document_date"], code: "custom" }] }]);
+    expect(count(h)).toEqual({ n: 0 });
   });
 });
