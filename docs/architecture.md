@@ -728,15 +728,17 @@ its request gets no answer. A client that reads slowly keeps its answer for answ
 kernel's step has to drain. What such answers hold is bounded (D432, `src/http/open-answers.ts`): after every route,
 the middleware `holdAnswers` sizes the finished answer (`content-length`, else its body) and, for a caller with a
 grant, an answer of 1 MiB or more (`LARGE_ANSWER_BYTES`) takes one of 4 places of that grant
-(`OPEN_ANSWERS_PER_GRANT`; a person on the approval channel is her grant) and one of 16 places of the instance
-(`OPEN_ANSWERS_PER_INSTANCE`) before it is written. It gives them back once the answer is handed to the kernel whole
-(`finish`) or its connection closes (`close`, also by the idle timeout). Without a place the answer is dropped: `429
-answers-open` for the grant's bound, `503 answers-busy` for the instance's, both with `Retry-After: 10`; the route has
-done its work, so an access row it wrote stays. Smaller answers need no place. Routes without a caller (health, events)
-are not counted. `GET /v1/proposals` lists every proposal of a scope and is counted like every other route; its pages
-are a later cut (D432). `GET /v1/export/:scope` builds one archive per instance at a time (`503 export-running`,
-`Retry-After: 60`, the place is free once the archive is built) and one export per person until it is sent (`429
-answers-open`); the archive's send counts as a large answer like any other. The timer also runs while a handler works without traffic. Two routes, both reserved
+(`OPEN_ANSWERS_PER_GRANT`; a person on the approval channel is her grant) and its size in bytes from the instance's
+budget of 256 MiB (`OPEN_ANSWER_BYTES`) before it is written; an answer that finds nothing else open passes the budget
+whatever its size. It gives both back once the answer is handed to the kernel whole (`finish`) or its connection
+closes (`close`, also by the idle timeout). Without a place the answer is dropped: `429 answers-open` for the grant's
+bound, `503 answers-busy` for the instance's, both with `Retry-After: 10`; the route has done its work, so an access
+row it wrote stays. Smaller answers need no place. Routes without a caller (health, events) are not counted. The
+unsent answers of the instance hold at most 256 MiB or, alone, one answer of any size (D432). `GET /v1/proposals`
+lists every proposal of a scope and is counted like every other route; its pages are a later cut (D432). `GET
+/v1/export/:scope` builds one archive per instance at a time (`503 export-running`, `Retry-After: 60`, the place is
+free once the archive is built) and one export per person until it is sent (`429 answers-open`); it holds the
+archive's bytes in the same budget itself once the archive is built, before its access row. The timer also runs while a handler works without traffic. Two routes, both reserved
 for a person with `decide` on the approval channel, lift it from their own socket for the work before their first byte
 and arm it again before they answer (`liftIdleTimeout`, D430): `POST /v1/redactions` (transaction and `VACUUM`, which
 grow with the scope file) and `GET /v1/export/:scope` (build, gzip and encryption up to `backup.max_plain_bytes`). A
@@ -1109,7 +1111,7 @@ Body `ErrorBody`. Codes are stable API.
 | 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place; header `Retry-After` and `retry_after_s` (16.13 3d) |
 | 503 | `source-busy` | `POST /v1/sources`: the grant's or the instance's read budget has no place for the body (6.2, D429); header `Retry-After` and `retry_after_s` in seconds |
 | 429 | `answers-open` | any route with a caller: the grant has 4 answers of 1 MiB or more that are not yet sent; `GET /v1/export/:scope`: the person's own export is not yet sent (section 6, D432); header `Retry-After` and `retry_after_s` in seconds |
-| 503 | `answers-busy` | any route with a caller: the instance has 16 answers of 1 MiB or more that are not yet sent (section 6, D432); header `Retry-After` and `retry_after_s` in seconds |
+| 503 | `answers-busy` | any route with a caller: the unsent answers of 1 MiB or more of the instance hold its budget of 256 MiB (section 6, D432); header `Retry-After` and `retry_after_s` in seconds |
 | 503 | `export-running` | `GET /v1/export/:scope`: another export of the instance is being built (D432); header `Retry-After` and `retry_after_s` in seconds |
 | 500 | `internal` | logged with a request id, no details in the body |
 | ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |

@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Right } from "../../src/db/ops-store.js";
 import { bearerIdentity } from "../../src/db/ops-store.js";
 import { listen, type Listener } from "../../src/http/listen.js";
-import { OpenAnswers } from "../../src/http/open-answers.js";
+import { Hono } from "hono";
+import { ApiError } from "../../src/http/errors.js";
+import { holdAnswers, OpenAnswers, type HeldVariables } from "../../src/http/open-answers.js";
 import { newServiceToken } from "../../src/ops/app.js";
 import { jamieRequest } from "../domain/sources-fixtures.js";
 import { insert, jamieSource } from "../support/db.js";
@@ -167,7 +169,6 @@ describe("GET /v1/sources/:id holds a place for a large answer (D432)", () => {
 
     expect((await read(anna, "&include=text", { outgoing: outgoing() })).status).toBe(200);
   });
-
 });
 
 describe("every route's large answer holds a place of its caller (D432)", () => {
@@ -265,5 +266,87 @@ describe("GET /v1/export/:scope: one build per instance, one export per person (
     const exporting = async (): Promise<number> => (await f.app.request("/v1/export/acme", { headers: { "cf-access-jwt-assertion": jwt } }, { outgoing: outgoing() })).status;
 
     expect([await exporting(), await exporting()]).toEqual([409, 409]);
+  });
+});
+
+describe("the instance's budget in bytes (D432)", () => {
+  it("lets one answer alone exceed the budget, refuses a second, and gives the refused grant its own place back", () => {
+    const answers = new OpenAnswers(1, 10);
+    const first = answers.take("a", 20);
+    expect(typeof first).toBe("function");
+
+    expect([answers.take("b", 20), answers.take("b", 20)]).toEqual(["instance", "instance"]);
+    if (typeof first === "function") first();
+    expect(typeof answers.take("b", 20)).toBe("function");
+  });
+
+  it("refuses a second export with 503 answers-busy while the first archive is unsent, and writes one access row", async () => {
+    const f = await keyedAccessApp(["acme"], { openAnswers: new OpenAnswers(4, 100, 10) });
+    closers.push(() => {
+      f.close();
+    });
+    insert(f.stores.scopes.open("acme"), "source", jamieSource());
+    f.person("anna@example.org", ["acme"], ["read", "decide"]);
+    f.person("bert@example.org", ["acme"], ["read", "decide"]);
+    const exporting = async (email: string): Promise<Response> =>
+      f.app.request("/v1/export/acme", { headers: { "cf-access-jwt-assertion": await f.sign({ email }, { aud: AUD.approval }) } }, { outgoing: outgoing() });
+
+    const first = await exporting("anna@example.org");
+    expect([first.status, (await first.arrayBuffer()).byteLength > 100]).toEqual([200, true]);
+    const refused = await exporting("bert@example.org");
+
+    expect([refused.status, refused.headers.get("retry-after")]).toEqual([503, "10"]);
+    expect(await body(refused)).toMatchObject({ error: "answers-busy" });
+    const rows = f.stores.scopes.open("acme").prepare("SELECT outcome FROM search_log WHERE operation = 'export'").all();
+    expect(rows).toEqual([{ outcome: 200 }]);
+  });
+});
+
+describe("a refused approval page (D432)", () => {
+  it("answers 429 answers-open as a page with Retry-After, not 500", async () => {
+    const f = await accessApp(["acme"], { openAnswers: new OpenAnswers(1, Number.POSITIVE_INFINITY, 10) });
+    closers.push(() => {
+      f.close();
+    });
+    f.person("anna@example.org", ["acme"], ["read", "decide"]);
+    const jwt = await f.sign({ email: "anna@example.org" }, { aud: AUD.approval });
+    const page = async (): Promise<Response> => f.app.request("/approval", { headers: { "cf-access-jwt-assertion": jwt } }, { outgoing: outgoing() });
+    expect((await page()).status).toBe(200);
+
+    const refused = await page();
+
+    expect([refused.status, refused.headers.get("retry-after")]).toEqual([429, "10"]);
+    expect(refused.headers.get("content-type")).toContain("text/html");
+    expect(await refused.text()).toContain("answers-open");
+  });
+});
+
+describe("holdAnswers sizes an answer (D432)", () => {
+  function app(answers: OpenAnswers, answer: () => Response): Hono<{ Variables: HeldVariables }> {
+    const hono = new Hono<{ Variables: HeldVariables }>();
+    hono.use("*", async (c, next) => {
+      c.set("caller", { grant: { id: "a" } });
+      await next();
+    });
+    hono.use("*", holdAnswers(answers));
+    hono.get("/", () => answer());
+    hono.onError((error) => new Response(null, { status: error instanceof ApiError ? error.status : 500 }));
+    return hono;
+  }
+
+  it("by its content-length without reading the body", async () => {
+    const answers = new OpenAnswers(1, Number.POSITIVE_INFINITY, 1000);
+    const hono = app(answers, () => new Response("short", { headers: { "content-length": "2000" } }));
+
+    expect((await hono.request("/", {}, { outgoing: outgoing() })).status).toBe(200);
+    expect((await hono.request("/", {}, { outgoing: outgoing() })).status).toBe(429);
+  });
+
+  it("not at all for an event stream", async () => {
+    const answers = new OpenAnswers(1, Number.POSITIVE_INFINITY, 10);
+    const hono = app(answers, () => new Response("data: ".repeat(100), { headers: { "content-type": "text/event-stream" } }));
+    const statuses = [(await hono.request("/", {}, { outgoing: outgoing() })).status, (await hono.request("/", {}, { outgoing: outgoing() })).status];
+
+    expect(statuses).toEqual([200, 200]);
   });
 });

@@ -37,8 +37,8 @@ export function registerExport(app: App, deps: RouteDeps): void {
     const key = deps.ops.currentKey(scope.data);
     if (deps.env.keyDir === undefined || key === undefined) throw new ApiError(409, "key-missing");
     // One export per caller from before its build until its archive is sent or its connection is closed, and one build
-    // per instance: a build holds up to `max_plain_bytes` and the archive. The send is a large answer like any other and
-    // counts in `openAnswers` (D432).
+    // per instance: a build holds up to `max_plain_bytes` and the archive. The send counts in `openAnswers` with the
+    // archive's bytes, held here before the access row, since its size is known only once it is built (D432).
     const own = deps.openExports.take(caller.grant.id);
     if (typeof own === "string") throw answersRefused(own);
     const build = deps.exportBuilds.take(caller.grant.id);
@@ -64,6 +64,9 @@ export function registerExport(app: App, deps: RouteDeps): void {
       armIdleTimeout();
     }
     untilSent(c.env, own);
+    const refusal = deps.openAnswers.hold(caller.grant.id, archive.length, c.env);
+    if (refusal !== undefined) throw answersRefused(refusal);
+    c.set("answerHeld", true);
     logAccess([db], { caller, operation: "export", outcome: 200, crossScope: false, refs: [], at });
     deps.log.info("export", {
       grant: caller.grant.id,

@@ -50,7 +50,7 @@ import { registerSources, SOURCES_PATH } from "./routes/sources.js";
 import { registerStatus } from "./routes/status.js";
 import { registerStructure } from "./routes/structure.js";
 import { registerWellKnown } from "./routes/well-known.js";
-import { holdAnswers, LARGE_ANSWER_BYTES, OPEN_ANSWERS_PER_GRANT, OPEN_ANSWERS_PER_INSTANCE, OpenAnswers } from "./open-answers.js";
+import { holdAnswers, LARGE_ANSWER_BYTES, OPEN_ANSWER_BYTES, OPEN_ANSWERS_PER_GRANT, OpenAnswers } from "./open-answers.js";
 
 export interface AppDeps {
   env: Env;
@@ -85,7 +85,8 @@ export interface AppDeps {
 }
 
 export interface AppEnv {
-  Variables: { caller: Caller | undefined };
+  /** `answerHeld`: the route has held its large answer itself (D432). */
+  Variables: { caller: Caller | undefined; answerHeld: true | undefined };
 }
 
 export type App = Hono<AppEnv>;
@@ -206,7 +207,7 @@ export function createApp(deps: AppDeps): App {
     errors: { publicUrl: deps.config.public_url, log: deps.log },
     proposalProbes: new RateLimiter(deps.config.limits.grant_requests_per_minute, deps.now),
     quoteRefusals: new RateLimiter(deps.config.limits.requests_per_minute, deps.now),
-    openAnswers: deps.openAnswers ?? new OpenAnswers(OPEN_ANSWERS_PER_GRANT, OPEN_ANSWERS_PER_INSTANCE, LARGE_ANSWER_BYTES),
+    openAnswers: deps.openAnswers ?? new OpenAnswers(OPEN_ANSWERS_PER_GRANT, OPEN_ANSWER_BYTES, LARGE_ANSWER_BYTES),
     openExports: deps.openExports ?? new OpenAnswers(1),
     exportBuilds: deps.exportBuilds ?? new OpenAnswers(1, 1),
   };
