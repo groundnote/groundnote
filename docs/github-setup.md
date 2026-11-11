@@ -117,17 +117,21 @@ read on 2026-11-07. Files kept in an organisation's `.github` repository count f
 Going public (maintainer decision):
 
 1. Merge `integrate/phase1` into `main`.
-2. Make the repository public.
-3. Run `.github/scripts/apply-public-settings.sh` and check the result with
+2. Move `ci.yml` back to `ubuntu-latest` and remove the self-hosted runners from the repository.
+   On a public repository a pull request from a fork would run its code on the maintainer's
+   machine; GitHub-hosted runners are free for public repositories.
+3. Make the repository public.
+4. Run `.github/scripts/apply-public-settings.sh` and check the result with
    `gh api repos/groundnote/groundnote/rulesets` and
    `gh api repos/groundnote/groundnote --jq .security_and_analysis`.
-4. Upload `assets/brand/social-preview.png` as social preview.
+5. Upload `assets/brand/social-preview.png` as social preview.
 
 Before the first release:
 
-1. Enable GitHub Actions:
-   `gh api -X PUT repos/groundnote/groundnote/actions/permissions -F enabled=true -f allowed_actions=all`.
-   Every action in the workflows is pinned to a commit SHA, so `all` does not run moving tags.
+1. Enable the workflows that stayed off while the repository was private:
+   `gh workflow enable` for `codeql.yml`, `scorecard.yml`, `mutation.yml` and `release.yml`.
+   GitHub Actions itself is on since 2026-11-11 (`allowed_actions=all`): every action in the
+   workflows is pinned to a commit SHA, so `all` does not run moving tags.
 2. Wait for the first green run of `ci`, `dco` and `analyze` on a pull request, then add them as
    required checks to `.github/rulesets/main.json` and run `apply-public-settings.sh` again.
 3. Follow [releasing.md](releasing.md).
@@ -137,7 +141,7 @@ Before the first release:
 | #   | Severity | Point                                                                                                                   | Proposal                                                                                                                                        |
 | --- | -------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | high     | `main` has only the initial README; everything above lives on `integrate/phase1`                                        | merge `integrate/phase1` into `main` before going public                                                                                        |
-| 2   | high     | The workflows already exist on `integrate/phase1`. CodeQL and the Scorecard upload fail while the repository is private | decided: GitHub Actions is disabled on the repository (2026-11-07) and is enabled again right before the first release, see the checklist below |
+| 2   | high     | The workflows already exist on `integrate/phase1`. CodeQL and the Scorecard upload fail while the repository is private | decided: GitHub Actions was off from 2026-11-07 to 2026-11-11. Since then `ci.yml` runs on the maintainer's self-hosted runners (label `notebook-privat`, while the repository is private); CodeQL, Scorecard, mutation and release stay disabled as workflows until the first release, see the checklist below |
 | 3   | high     | No ruleset, private vulnerability reporting or secret scanning while private                                            | run `apply-public-settings.sh` right after going public; or upgrade to GitHub Team                                                              |
 | 4   | medium   | Org 2FA requirement off                                                                                                 | enable in the org settings after checking that every member uses 2FA (members without it are removed); not readable via the API                 |
 | 5   | medium   | Required status checks                                                                                                  | add `ci`, `dco`, `analyze` to the `main` ruleset after the first green run                                                                      |
