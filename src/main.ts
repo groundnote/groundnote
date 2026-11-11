@@ -6,7 +6,7 @@ import { lexicalOptions } from "./config/lexical.js";
 import { loadStartup, modelDirPermissionProblem, onRootDevice } from "./config/startup.js";
 import type { RawEnv } from "./config/env.js";
 import { OpsStore, readDiscardedKeyIds } from "./db/ops-store.js";
-import { ScopeLockedError, ScopeNotCreatedError, ScopeStore } from "./db/scope-store.js";
+import { ScopeLockedError, ScopeNotCreatedError, ScopeStore, scopeFile } from "./db/scope-store.js";
 import type { Db } from "./db/connection.js";
 import type { ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
@@ -218,6 +218,11 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   for (const code of removeWorkLeftovers(env.dataDir)) log.error("work-leftover-remove-failed", { code });
   // Before the ops store: a start that fails on ssh-keygen leaves no ops.sqlite behind (review R7 of 2b).
   const sealed = sealedOps(config, sshKeygen);
+  // Before the ops store and any scope handle as well: the refusal leaves nothing open and migrates no file.
+  const removed = removedSealedScopes(config.scopes.map((s) => s.name), config.sealed, (scope) => scopeFile(env.dataDir, scope));
+  if (removed.length > 0) {
+    throw new StartupError("sealed-scope-removed", `sealed: ${removed.join(", ")} hold sealed entries or chains but are not under sealed.scopes; add them back with their tier`);
+  }
   const ops = OpsStore.open(env.dataDir, now);
   let indexer: VectorIndexer | null = null;
   const lexical = lexicalOptions(config.search.lexical, config.search.synonyms, config.search.languages);
@@ -238,10 +243,6 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     afterMigrate: rehashOnOpen(extractionSettingsOf(config), log),
   });
   scopes.warnUnknownFiles();
-  const removed = removedSealedScopes(config.scopes.map((s) => s.name), config.sealed, (scope) => scopes.exists(scope), (scope) => scopes.open(scope));
-  if (removed.length > 0) {
-    throw new StartupError("sealed-scope-removed", `sealed: ${removed.join(", ")} hold sealed entries or chains but are not under sealed.scopes; add them back with their tier`);
-  }
   const semantic = semanticStage(config, env.dataDir, scopes, log, now);
   indexer = semantic.indexer;
   const reranker = rerankStage(config, typesafeApiKey, ops, log, now);

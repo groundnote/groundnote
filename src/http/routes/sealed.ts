@@ -1,13 +1,12 @@
 import { z } from "zod";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { ScopeName } from "../../config/scope-name.js";
+import { Day } from "../../domain/schemas.js";
 import { sealedMeta } from "../../sealed/meta.js";
 import { SealedKind, Subject } from "../../sealed/statements.js";
 import { commitSeal, prepareSeal, sealSerialized, type SealCode, type SealContext } from "../../sealed/store.js";
 import { callerOf, type App, type RouteDeps } from "../app.js";
 import { ApiError, readJson } from "../errors.js";
-
-const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((day) => new Date(`${day}T00:00:00Z`).toISOString().startsWith(day), { message: "not a calendar day" });
 
 const CreateValue = z
   .object({ scope: ScopeName, kind: SealedKind, subject: Subject, value: z.string().min(1).max(512), valid_until: Day.optional() })
@@ -27,6 +26,12 @@ const STATUS: Readonly<Record<SealCode, 400 | 404 | 409>> = {
   "sealed-head-moved": 409,
   "sealed-entry-moved": 409,
 };
+
+/**
+ * What tells a grant without `read` that an entity exists, which type it has, or that it is archived or redacted
+ * (security review of 3b, S2): such a grant gets `404 sealed-subject-unknown` for each of them.
+ */
+const HIDDEN_WITHOUT_READ: ReadonlySet<SealCode> = new Set<SealCode>(["sealed-subject-type", "sealed-subject-archived", "redacted"]);
 
 /** Path and code of each issue, never its `input` or a message that could quote the value. */
 function issuesOf(error: z.ZodError): { path: (string | number)[]; code: string }[] {
@@ -61,15 +66,21 @@ export function registerSealedRoutes(app: App, deps: RouteDeps): void {
       origin: caller.grant.kind === "person" ? ("person" as const) : ("service" as const),
       createdBy: caller.grant.id,
     };
+    const canRead = caller.grant.rights.includes("read");
+    // A refusal is logged without a ref: the request holds no ref yet, and neither the value nor a name belongs there.
+    const refused = (code: SealCode, at: Date): { ok: false; code: SealCode } => {
+      const answered = canRead || !HIDDEN_WITHOUT_READ.has(code) ? code : "sealed-subject-unknown";
+      logAccess([db], { caller, operation: "seal", outcome: STATUS[answered], crossScope: false, refs: [], at });
+      return { ok: false, code: answered };
+    };
     const outcome = await sealSerialized(request.scope, async () => {
       const prepared = await prepareSeal(db, ctx, input, { encrypt: deps.sealEncrypt });
-      if (!prepared.ok) return prepared;
+      if (!prepared.ok) return db.transaction(() => refused(prepared.code, deps.now()))();
       const at = deps.now();
       return db.transaction(() => {
         const committed = commitSeal(db, ctx, prepared.prepared, at);
-        const refs = committed.ok ? [committed.sealed.ref.slice("groundnote:".length)] : [];
-        logAccess([db], { caller, operation: "seal", outcome: committed.ok ? 201 : STATUS[committed.code], crossScope: false, refs, at });
-        if (!committed.ok) return committed;
+        if (!committed.ok) return refused(committed.code, at);
+        logAccess([db], { caller, operation: "seal", outcome: 201, crossScope: false, refs: [committed.sealed.ref.slice("groundnote:".length)], at });
         const meta = sealedMeta(db, request.scope, committed.sealed.entryId, 1);
         if (meta === undefined) throw new Error("sealed version without meta after its commit");
         return { ok: true as const, meta };

@@ -3,7 +3,7 @@ import type { SealedConfig } from "../config/sealed.js";
 import type { Db } from "../db/connection.js";
 import { confirmedName } from "../graph/confirmed-name.js";
 import { checkBlobStructure } from "./blob-structure.js";
-import { chainFor, encryptionRecipients, type Failure, type PinnedEpoch, type Tier } from "./chain.js";
+import { blobTierAllowed, chainFor, encryptionRecipients, type Failure, type PinnedChains, type Tier } from "./chain.js";
 import { sealingHead } from "./chain-store.js";
 import { sealEnvelope, type EnvelopeContent } from "./envelope.js";
 import type { Subject } from "./statements.js";
@@ -113,8 +113,9 @@ function checkSubject(db: Db, ctx: SealContext, subject: Subject): Result<object
   return checkEntity(db, ctx, subject.ref);
 }
 
-function headOf(db: Db, tier: Tier): PinnedEpoch | undefined {
-  return sealingHead(db)[tier];
+/** The holder's own floor check, done by the writer too: a kind the pinned strict head floors never goes to standard. */
+function floored(heads: PinnedChains, tier: Tier, kind: string): boolean {
+  return heads.strict !== undefined && !blobTierAllowed(heads.strict.set, kind, tier).ok;
 }
 
 function envelopeOf(input: SealInput, scope: string, sid: string): EnvelopeContent {
@@ -135,8 +136,7 @@ export async function prepareSeal(db: Db, ctx: SealContext, input: SealInput, de
   const heads = sealingHead(db);
   const head = heads[tier];
   if (head === undefined) return failure("sealed-no-sealing-head");
-  // The holder's own floor check, done here first: a kind the pinned strict head floors never goes to standard.
-  if (tier === "standard" && heads.strict !== undefined && Object.hasOwn(heads.strict.set.kind_floors, input.kind)) return failure("sealed-kind-floor");
+  if (floored(heads, tier, input.kind)) return failure("sealed-kind-floor");
 
   const seq = nextSeq(db);
   const sid = sidOf(seq);
@@ -172,13 +172,16 @@ function subjectRow(db: Db, ctx: SealContext, subject: Subject): Result<{ ref: s
 }
 
 /**
- * Synchronous, inside the caller's transaction: reads the sealing head, the next seq and the subject again and writes
- * entry, version 1, subject row 1 and blob generation 1. A moved head or seq refuses without a write, as does a subject
- * archived or redacted meanwhile.
+ * Synchronous, inside the caller's transaction: reads the sealing heads, the kind floor, the next seq and the subject again
+ * and writes entry, version 1, subject row 1 and blob generation 1. A moved head or seq refuses without a write, as do a
+ * floor pinned and a subject archived or redacted meanwhile.
  */
 export function commitSeal(db: Db, ctx: SealContext, prepared: Prepared, now: Date): Result<{ sealed: Sealed }> {
-  const head = headOf(db, prepared.tier);
+  const heads = sealingHead(db);
+  const head = heads[prepared.tier];
   if (head?.set.epoch !== prepared.epoch || head.sha256 !== prepared.headSha256) return failure("sealed-head-moved");
+  // A strict epoch pinned since the prepare may floor the kind; its standard head need not have moved for that.
+  if (floored(heads, prepared.tier, prepared.kind)) return failure("sealed-kind-floor");
   if (nextSeq(db) !== prepared.seq) return failure("sealed-entry-moved");
   const subject = subjectRow(db, ctx, prepared.subject);
   if (!subject.ok) return subject;

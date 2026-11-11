@@ -14,10 +14,11 @@ import { sealedMeta } from "../../src/sealed/meta.js";
 import { holdsSealedRows, removedSealedScopes } from "../../src/sealed/scope-guard.js";
 import type { Recipient, RecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
 import { appendConfirmedLabel, commitSeal, prepareSeal, type SealContext, type SealInput } from "../../src/sealed/store.js";
-import { confirmedSameAs, currentSubject } from "../../src/sealed/subjects.js";
+import { confirmedSameAs, currentSubject, labelConfirmed, nameGivenBy, type SubjectRow } from "../../src/sealed/subjects.js";
 import { classifyLink } from "../../src/structure/policy/classify.js";
 import { targetOf } from "../../src/structure/request.js";
-import { reviewStructure, type StructureContext } from "../../src/structure/review.js";
+import { archiveEntity, reviewStructure, type StructureContext } from "../../src/structure/review.js";
+import { chainKeys, pinEpoch, standardSet, strictSet as supportStrictSet } from "../support/sealed-chain.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { closeStores, insert } from "../support/db.js";
 import { graphFixture, seedEntity, type GraphFixture } from "../graph/support.js";
@@ -195,6 +196,44 @@ describe("sealed-subject and appendConfirmedLabel", () => {
     expect(currentSubject(f.db, "acme-s0001", 1)).toMatchObject({ seq: 2, label: "Erika Muster" });
   });
 
+  it("of two versions appends a row only to the one whose label differs", async () => {
+    const f = scope();
+    await pinned(f.db, strictSet(1));
+    await seal(f.db, input(f.person));
+    updateEntity(f.deps, { id: f.person, name: "Erika Muster", reason: "neuer Name" });
+    await seal(f.db, input(f.person));
+    expect(currentSubject(f.db, "acme-s0002", 1)).toMatchObject({ seq: 1, label: "Erika Muster" });
+    confirmSingle(f, f.person);
+    expect(currentSubject(f.db, "acme-s0001", 1)).toMatchObject({ seq: 2, label: "Erika Muster" });
+    expect(currentSubject(f.db, "acme-s0002", 1)).toMatchObject({ seq: 1, label: "Erika Muster" });
+    expect(f.db.prepare("SELECT count(*) AS n FROM sealed_version_subject").get()).toEqual({ n: 3 });
+  });
+
+  it("a revert appends no row, nor does a single confirm of the reverted name", async () => {
+    const f = scope();
+    await pinned(f.db, strictSet(1));
+    await seal(f.db, input(f.person));
+    confirmSingle(f, f.person);
+    updateEntity(f.deps, { id: f.person, name: "Erika Muster", reason: "neuer Name" });
+    const pending = loadEntity(f.db, f.person);
+    const ref = `entity/${f.person}@${String(pending?.version)}`;
+    const target = targetOf(ref);
+    if (target === null) throw new Error(ref);
+    expect(reviewStructure(f.db, target, { target: ref, verdict: "revert", reason: "falscher Name" }, context(f), "single").ok).toBe(true);
+    expect(loadEntity(f.db, f.person)).toMatchObject({ name: "Erika Beispiel", change: "revert" });
+    expect(currentSubject(f.db, "acme-s0001", 1)).toMatchObject({ seq: 1, label: "Erika Beispiel" });
+    confirmSingle(f, f.person);
+    expect(f.db.prepare("SELECT count(*) AS n FROM sealed_version_subject").get()).toEqual({ n: 1 });
+  });
+
+  it("follows a merge through no ended same_as link", () => {
+    const f = scope();
+    const other = seedEntity(f.db, { name: "E. Beispiel", type: "person", status: "active" });
+    insert(f.db, "link", { seq: 1, id: "acme-l0001", from_ref: `entity/${other}`, to_ref: `entity/${f.person}`, type: "same_as", origin: "proposed", confidence: 0.9, reason: "gleich", valid_from: AT, valid_to: AT, created_at: AT, created_by: "service:1", follows_proposal: 0 });
+    insert(f.db, "review", { seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: null, new_version: null, via: "single" });
+    expect(confirmedSameAs(f.db, f.person)).toEqual([]);
+  });
+
   it("raises sealed-subject for a same_as link with a sealed subject as an end", async () => {
     const f = scope();
     await pinned(f.db, strictSet(1));
@@ -221,14 +260,77 @@ describe("sealed-subject and appendConfirmedLabel", () => {
   });
 });
 
-describe("a scope removed from sealed.scopes", () => {
-  it("is found when its file holds sealed rows", async () => {
+describe("the subject rows on the seal path and their reads", () => {
+  it("refuses an archived subject at prepare and one redacted between prepare and commit", async () => {
     const f = scope();
-    expect(holdsSealedRows(f.db)).toBe(false);
     await pinned(f.db, strictSet(1));
-    expect(removedSealedScopes(["acme"], CONFIG, () => true, () => f.db)).toEqual([]);
-    expect(removedSealedScopes(["acme"], undefined, () => true, () => f.db)).toEqual(["acme"]);
-    expect(removedSealedScopes(["acme"], { ...CONFIG, scopes: {} }, () => true, () => f.db)).toEqual(["acme"]);
+    const gone = seedEntity(f.db, { name: "Max Archiv", type: "person", status: "active" });
+    const archived = archiveEntity(f.db, gone, { version: loadEntity(f.db, gone)?.version ?? 0, reason: "erledigt", cascade: false }, context(f));
+    expect(archived).toMatchObject({ ok: true });
+    expect(await seal(f.db, input(f.person, { subject: { type: "entity", ref: `entity/${gone}` } }))).toBe("sealed-subject-archived");
+    const prepared = await prepareSeal(f.db, SEAL, input(f.person), deps);
+    if (!prepared.ok) throw new Error(prepared.code);
+    insert(f.db, "redaction", { seq: 1, id: "acme-t0001", target: `entity/${f.person}`, category: "other", decided_by: "person:1", decided_by_identity: "anna@example.org", redacted_at: AT });
+    expect(f.db.transaction(() => commitSeal(f.db, SEAL, prepared.prepared, NOW))()).toEqual({ ok: false, code: "redacted" });
+    expect(f.db.prepare("SELECT count(*) AS n FROM sealed_entry").get()).toEqual({ n: 0 });
+  });
+
+  it("labelConfirmed holds exactly while the row's label is the entity's confirmed name", async () => {
+    const f = scope();
+    await pinned(f.db, strictSet(1));
+    await seal(f.db, input(f.person));
+    const row = (): SubjectRow => {
+      const current = currentSubject(f.db, "acme-s0001", 1);
+      if (current === undefined) throw new Error("no row");
+      return current;
+    };
+    expect(labelConfirmed(f.db, row())).toBe(false);
+    confirmSingle(f, f.person);
+    expect(labelConfirmed(f.db, row())).toBe(true);
+    updateEntity(f.deps, { id: f.person, name: "Erika Muster", reason: "neuer Name" });
+    confirmSingle(f, f.person);
+    expect(labelConfirmed(f.db, { ...row(), seq: 1, label: "Erika Beispiel" })).toBe(false);
+    expect(labelConfirmed(f.db, row())).toBe(true);
+    expect(labelConfirmed(f.db, { entryId: "acme-s0002", n: 1, seq: 1, type: "external", ref: "crm:k-1", label: null })).toBe(false);
+  });
+
+  it("nameGivenBy names the earliest version since the entity has its current name", () => {
+    const f = scope();
+    const version = (n: number): unknown =>
+      f.db.prepare("SELECT changed_by AS changedBy, changed_at AS changedAt FROM entity_version WHERE id = ? AND version = ?").get(f.person, n);
+    expect(nameGivenBy(f.db, f.person)).toEqual(version(1));
+    updateEntity(f.deps, { id: f.person, name: "Erika Muster", reason: "neuer Name" });
+    const renamed = loadEntity(f.db, f.person)?.version ?? 0;
+    updateEntity(f.deps, { id: f.person, aliases_add: ["E. Muster"], reason: "Kurzform" });
+    expect(loadEntity(f.db, f.person)?.version).toBe(renamed + 1);
+    expect(nameGivenBy(f.db, f.person)).toEqual(version(renamed));
+    expect(nameGivenBy(f.db, "acme-e9999")).toBeUndefined();
+  });
+
+  it("refuses when a strict epoch pinned between prepare and commit floors the kind", async () => {
+    const f = scope();
+    const chain = await chainKeys();
+    await pinEpoch(f.db, chain, supportStrictSet(chain, 1));
+    await pinEpoch(f.db, chain, standardSet(chain, 1, 1));
+    const prepared = await prepareSeal(f.db, SEAL, input(f.person, { kind: "id-card-no" }), deps);
+    if (!prepared.ok) throw new Error(prepared.code);
+    expect(prepared.prepared.tier).toBe("standard");
+    await pinEpoch(f.db, chain, supportStrictSet(chain, 2, { "id-card-no": "strict" }));
+    expect(f.db.transaction(() => commitSeal(f.db, SEAL, prepared.prepared, NOW))()).toEqual({ ok: false, code: "sealed-kind-floor" });
+    expect(f.db.prepare("SELECT count(*) AS n FROM sealed_entry").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("a scope removed from sealed.scopes", () => {
+  it("is found read only when its file holds sealed rows", async () => {
+    const f = scope();
+    const file = (): string => f.stores.scopes.path("acme");
+    expect(holdsSealedRows(f.db)).toBe(false);
+    expect(removedSealedScopes(["acme"], undefined, file)).toEqual([]);
+    await pinned(f.db, strictSet(1));
+    expect(removedSealedScopes(["acme"], CONFIG, file)).toEqual([]);
+    expect(removedSealedScopes(["acme"], undefined, file)).toEqual(["acme"]);
+    expect(removedSealedScopes(["acme", "gamma"], { ...CONFIG, scopes: {} }, (name) => f.stores.scopes.path(name))).toEqual(["acme"]);
   });
 });
 

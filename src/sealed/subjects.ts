@@ -70,13 +70,14 @@ export function nameGivenBy(db: Db, entityId: string): { changedBy: string; chan
  * The other ends of `same_as` links of the entity that a person confirmed (16.4, condition of the 3a security review): a
  * match that follows a merge goes only through these. A review with `via = 'copy'` was copied by a merge or a split and
  * confirms nothing; one with `via` null comes from before PR 3, its path is unknown, and it counts neither (fail-closed).
+ * An ended link counts neither. No production caller yet: groundwork for the resolution of PR 9 and 10.
  */
 export function confirmedSameAs(db: Db, entityId: string): string[] {
   const rows = db
     .prepare(
       `SELECT CASE WHEN l.from_ref = @ref THEN l.to_ref ELSE l.from_ref END AS other FROM link l
          JOIN review r ON r.target = 'link/' || l.id
-        WHERE l.type = 'same_as' AND (l.from_ref = @ref OR l.to_ref = @ref)
+        WHERE l.type = 'same_as' AND l.valid_to IS NULL AND (l.from_ref = @ref OR l.to_ref = @ref)
           AND r.verdict = 'confirm' AND r.via IS NOT NULL AND r.via <> 'copy'
         ORDER BY l.seq`,
     )

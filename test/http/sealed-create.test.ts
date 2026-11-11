@@ -5,7 +5,7 @@ import type { Right } from "../../src/db/ops-store.js";
 import { buildExport } from "../../src/export/export.js";
 import { vacuumInto } from "../../src/backup/snapshot.js";
 import { seedEntity } from "../graph/support.js";
-import { tempDir } from "../support/db.js";
+import { insert, tempDir } from "../support/db.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 
@@ -86,6 +86,22 @@ describe("POST /v1/sealed", () => {
     }
   });
 
+  it("answers 400 validation-failed for a valid_until that names no calendar day, never 500", async () => {
+    const f = await app();
+    for (const day of ["2026-13-01", "2026-02-32", "2026-02-30"]) {
+      const response = await post(f, { valid_until: day });
+      expect(response.status, day).toBe(400);
+      expect(await body(response)).toMatchObject({ error: "validation-failed" });
+    }
+  });
+
+  it("answers 400 sealed-valid-until-not-allowed for a kind without valid_until", async () => {
+    const f = await app();
+    const response = await post(f, { valid_until: "2030-01-31" });
+    expect(response.status).toBe(400);
+    expect(await body(response)).toMatchObject({ error: "sealed-valid-until-not-allowed" });
+  });
+
   it("answers 201 with SealedMeta and puts a kind on the strict chain", async () => {
     const f = await app();
     await pinEpoch(f.stores.scopes.open("acme"), keys, strictSet(keys, 1, { "tax-id": "strict" }));
@@ -100,6 +116,40 @@ describe("POST /v1/sealed", () => {
       created_at: expect.any(String) as string, changed_at: expect.any(String) as string,
     });
     expect(f.logs.join("\n")).not.toContain(VALUE);
+  });
+
+  it("logs a seal refused in prepare like one refused in commit, without a ref, the value or a name", async () => {
+    const f = await app();
+    const response = await post(f, { subject: { type: "entity", ref: "entity/acme-e9999" } });
+    expect(response.status).toBe(404);
+    const rows = f.stores.scopes.open("acme").prepare("SELECT operation, outcome, refs FROM search_log WHERE operation = 'seal'").all();
+    expect(rows).toEqual([{ operation: "seal", outcome: 404, refs: "[]" }]);
+    expect(JSON.stringify(rows)).not.toContain(VALUE);
+  });
+
+  it("tells a grant without read neither the type of an entity nor its tombstone; with read the exact codes stay", async () => {
+    const answers = async (f: AppFixture & { entity: string }): Promise<unknown[]> => {
+      const db = f.stores.scopes.open("acme");
+      const department = seedEntity(db, { name: "Vertrieb", type: "department", status: "active" });
+      insert(db, "redaction", { seq: 1, id: "acme-t0001", target: `entity/${f.entity}`, category: "other", decided_by: "person:1", decided_by_identity: ANNA, redacted_at: "2026-11-01T10:00:00Z" });
+      const answered = [];
+      for (const ref of ["entity/acme-e9999", `entity/${department}`, `entity/${f.entity}`]) {
+        const response = await post(f, { subject: { type: "entity", ref } });
+        answered.push([response.status, ((await body(response)) as { error: string }).error]);
+      }
+      return answered;
+    };
+    expect(await answers(await app(SEALED, ["sealed-write"]))).toEqual([[404, "sealed-subject-unknown"], [404, "sealed-subject-unknown"], [404, "sealed-subject-unknown"]]);
+    expect(await answers(await app())).toEqual([[404, "sealed-subject-unknown"], [400, "sealed-subject-type"], [409, "redacted"]]);
+  });
+
+  it("runs two POSTs at the same time one after another through the queue", async () => {
+    const f = await app();
+    await pinEpoch(f.stores.scopes.open("acme"), keys, strictSet(keys, 1, { "tax-id": "strict" }));
+    const responses = await Promise.all([post(f), post(f)]);
+    expect(responses.map((response) => response.status)).toEqual([201, 201]);
+    const refs = await Promise.all(responses.map(async (response) => ((await body(response)) as { ref: string }).ref));
+    expect(refs.sort()).toEqual(["groundnote:sealed/acme/s0001@1", "groundnote:sealed/acme/s0002@1"]);
   });
 
   it("answers 409 sealed-kind-floor when the pinned strict head floors a kind the config sends to standard", async () => {

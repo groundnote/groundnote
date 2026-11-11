@@ -57,6 +57,11 @@ export interface ScopeStoreOptions {
 
 const SUFFIX = ".sqlite";
 
+/** The file of a scope under the data dir, also for a check that runs before the store exists. */
+export function scopeFile(dataDir: string, scope: string): string {
+  return join(dataDir, "scopes", `${scope}${SUFFIX}`);
+}
+
 /**
  * Rows the empty-file lock counts (invariant 7, D63): rule and entity versions, stored links and
  * reviews. All four only ever grow, so a smaller sum means the file lost data.
@@ -87,7 +92,7 @@ export class ScopeStore {
   }
 
   path(scope: string): string {
-    return join(this.dir, `${scope}${SUFFIX}`);
+    return scopeFile(this.options.dataDir, scope);
   }
 
   isConfigured(scope: string): boolean {
