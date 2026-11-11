@@ -20,7 +20,7 @@ const ctx: SealedContext = { keygen: KEYGEN, instance: "inst-a", scope: "acme" }
 const AT = "2026-11-10T10:00:00Z";
 const CONFIRMED_AT = "2026-11-10T10:00:30Z";
 const NOW = new Date("2026-11-10T10:01:00Z");
-const CONFIG: SealedConfig = { scopes: { acme: { tier: "strict", detection: "off" } }, kinds: {}, subject_types: ["person", "organisation"] };
+const CONFIG: SealedConfig = { scopes: { acme: { tier: "strict", detection: "off" } }, kinds: {}, subject_types: ["person", "organisation"], max_document_bytes: 20_971_520 };
 
 let online: SshTestKey;
 let online2: SshTestKey;

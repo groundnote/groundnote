@@ -1743,7 +1743,7 @@ const Sealed = z.object({
     dms: z.object({ types, pages, channels }).strict().optional(),       // plausibility, pages = [min, max] (PR 10)
   }).strict()),
   subject_types: z.array(EntityType),                                    // default person, organisation (PR 3)
-  max_document_bytes: z.number().int(),                                  // default 20 MiB, body limit of POST /v1/sealed and POST /v1/sealed/:scope/:sid/versions only (Q10 decided)
+  max_document_bytes: z.number().int().min(1).max(20 MiB),               // default 20 MiB, body limit of POST /v1/sealed and POST /v1/sealed/:scope/:sid/versions only (Q10 decided; ceiling 16.13 3d)
   purposes: z.record(PurposeCode, z.object({                             // PR 4; a configurable map: O7
     basis: z.enum(["art-6-1-b", "art-6-1-c", "art-6-1-f", "art-2-2-c"]),
     scopes: z.array(ScopeName).optional() }).strict()),                  // set: usable only where op.scope is listed
@@ -2699,7 +2699,7 @@ the plausibility check (A18).
 
 ### 16.13 Cut of PR 3 (D428)
 
-**Status: 3a, 3b and 3c built; 3d and 3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
+**Status: 3a, 3b, 3c and 3d built; 3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
 migration of 16.4 (`review.via`, #87) are built as five sub-PRs in the order below. Each ends with `pnpm lint`,
 `pnpm typecheck`, `pnpm test`, its docs (this section, cli.md, glossary where named) and a security review
 before the code review. Decisions: the end of this section. The cut builds on D427 (#103, B4).
@@ -3001,6 +3001,26 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - No disk spool.
   - Memory per request is bounded (20 MiB × 4/3 for base64), with one seal per scope through the queue of 3b.
   - Neither the file name nor a sniffed type is stored.
+- **Built** (branch `feat/sealed-documents`, 2026-11-11). Built: `max_document_bytes` (`src/config/sealed.ts`) with a
+  ceiling of 20 MiB, so the bound of the security review holds for every config; the refusal of a `document` kind
+  without `min_tier: "strict"` (Zod issue at `kinds.<key>.min_tier`); the body limit of `/v1/sealed` in `limitBodies`
+  (`src/http/app.ts`); the multipart path of the route; `MediaType` in `envelope.ts`. Decisions of the build:
+  - The body limit is Hono's `bodyLimit`: a declared `content-length` above it is refused before a byte is read, a
+    body without one is counted chunk by chunk in memory and refused at the first chunk over the limit, before the
+    route parses anything. It counts the whole body, boundaries and fields included, and applies to a JSON value on
+    the same route too. Without the `sealed` block the route keeps the limit of every other route (256 KiB) and
+    answers `409 sealed-off` before it reads a body.
+  - The multipart is parsed by the runtime's `formData()` on that counted body in memory; no file is written. The
+    file part is named `file` and occurs exactly once; every field at most once; an unknown field, a second file, an
+    empty file or a `subject` that is no JSON is `400 validation-failed` with path and code only.
+  - `media_type` is the part's own `content-type`, never sniffed, checked against `MediaType` of the envelope
+    (`type/subtype`, lower case, at most 100 characters), which is stricter than the CHECK of 0040 (that admits a
+    second `/`) and lies inside it; anything else is `400 sealed-media-type`. The file name is never read.
+  - The route zeroes the document's bytes after the seal; base64 and JSON strings stay subject to spike S6.
+  - No migration, no new right. Proof: `test/http/sealed-document.test.ts` (round trip with the holder's
+    identity, byte test over the data dir with `-wal`, a `VACUUM INTO` copy and an export, limit and limit + 1 as a
+    stream and by `content-length`, an endless stream stopped near the limit, an empty temp directory while the
+    parsed document is held and sealed and after the answer, off state, media type, the config refusal).
 
 **3e Client-side sealing by the CLI** (proposal §4.4).
 

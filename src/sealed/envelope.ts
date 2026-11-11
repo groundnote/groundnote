@@ -13,6 +13,9 @@ import { N, SealedKind, Sid, Subject } from "./statements.js";
 export const VALUE_BUCKET = 256;
 export const DOCUMENT_BUCKET = 65_536;
 
+/** The media type of a document: one `type/subtype` in lower case, inside the CHECK of `sealed_version.media_type` (0040). */
+export const MediaType = z.string().max(100).regex(/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/);
+
 const Pad = z.string().regex(/^ *$/);
 const Common = { v: z.literal(1), scope: ScopeName, sid: Sid, version: N, kind: SealedKind, subject: Subject, pad: Pad };
 
@@ -22,7 +25,7 @@ export const SealedEnvelope = z.discriminatedUnion("form", [
     .object({
       ...Common,
       form: z.literal("document"),
-      media_type: z.string().max(100).regex(/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/),
+      media_type: MediaType,
       content_b64: z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/),
     })
     .strict(),
