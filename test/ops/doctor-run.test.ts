@@ -268,8 +268,15 @@ describe("groundnote doctor", () => {
     expect(text).not.toMatch(/owned|evil|\.access|ok agent-grants|lbl-zq7/);
     for (const c of ["\u001b", "\u0007", "\r"]) expect(text).not.toContain(c);
     const badInstant = { ...hostile, id: "agent:4", expires_at: "2026-11-06T12:00:00.000Z\u001b[2J" };
-    const skipped = await doctor(["--json"], env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)), grants: () => Promise.resolve({ grants: [badInstant] }) });
-    expect(DoctorReport.parse(JSON.parse(skipped.out)).checks.find((f) => f.id === "agent-grants")).toMatchObject({ status: "skip", message: "the service did not answer (see ops-socket)" });
+    const unreadable = await doctor(["--json"], env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)), grants: () => Promise.resolve({ grants: [badInstant] }) });
+    const checks = DoctorReport.parse(JSON.parse(unreadable.out)).checks;
+    expect(checks.find((f) => f.id === "ops-socket")?.status).toBe("ok");
+    expect(checks.find((f) => f.id === "agent-grants")).toMatchObject({
+      status: "warn",
+      message: "the service answered GET /ops/grants in a form this CLI does not read (grant-answer-unknown)",
+      remedy: "run the CLI of the service's version (see version)",
+    });
+    expect(unreadable.out).not.toContain("\u001b");
   });
 
   it("a rejected ops token and a rejected api credential are fail findings, exit 3", async () => {

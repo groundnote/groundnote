@@ -8,8 +8,8 @@ import { modelDirPermissionProblem } from "../../config/startup.js";
 import { checkUrl, CliFile, cliConfigPath, loadSource, type Credential } from "../cli-credentials.js";
 import { CommandError, isRecord } from "../cli-io.js";
 import { checkOpsSocket } from "../cli-ops-client.js";
-import { FeedersStatus, GrantList, NotionVerification, OpsStatus, type Finding } from "../schemas.js";
-import { checkAgentGrants } from "./grant-checks.js";
+import { FeedersStatus, GrantList, NotionVerification, OpsStatus, type Finding, type GrantOut } from "../schemas.js";
+import { checkAgentGrants, GRANTS_UNKNOWN_SHAPE } from "./grant-checks.js";
 import type { z } from "zod";
 import { detectAtRest } from "./at-rest.js";
 import { checkInternalParticipants, checkProposalExpiry } from "./approval-checks.js";
@@ -512,8 +512,19 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
 
 /** `agent-grants`: the active grants, asked only after `opsStatus` answered; the mode is the service's own `auth_mode`. */
 async function agentGrantsFinding(io: GatherIo, host: boolean, status: OpsStatus | undefined): Promise<Finding> {
-  const list = host && status !== undefined ? await askParsed(() => io.remote.grants(), GrantList) : null;
-  return checkAgentGrants({ host, authMode: status?.auth_mode ?? null, now: io.now, grants: list?.grants ?? null });
+  const grants = host && status !== undefined ? await askGrants(io) : null;
+  return checkAgentGrants({ host, authMode: status?.auth_mode ?? null, now: io.now, grants });
+}
+
+/** The grant list; an answer of another shape is its own code, so it does not read as a service that did not answer. */
+async function askGrants(io: GatherIo): Promise<readonly GrantOut[] | typeof GRANTS_UNKNOWN_SHAPE | null> {
+  try {
+    const parsed = GrantList.safeParse(await io.remote.grants());
+    return parsed.success ? parsed.data.grants : GRANTS_UNKNOWN_SHAPE;
+  } catch (error) {
+    if (error instanceof CommandError) return null;
+    throw error;
+  }
 }
 
 async function sealedFinding(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding> {

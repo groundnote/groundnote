@@ -10,13 +10,16 @@ export const AGENT_EXPIRY_WARN_DAYS = 7;
 const ID_TEXT = /^agent:[1-9][0-9]{0,15}$/;
 const FINGERPRINT_TEXT = /^sha256:[0-9a-f]{12}$/;
 
+/** An answer of `GET /ops/grants` that doctor cannot read; its own code, like `chain-answer-unknown` for the chain. */
+export const GRANTS_UNKNOWN_SHAPE = "grant-answer-unknown";
+
 export interface AgentGrantFacts {
   host: boolean;
   /** `auth_mode` of `GET /ops/status`, the service's own mode; `null` when an older service does not report it. */
   authMode: "cloudflare-access" | "dev-token" | null;
   now: Date;
-  /** The active grants of `GET /ops/grants`; `null` when the service did not answer. */
-  grants: readonly GrantOut[] | null;
+  /** The active grants of `GET /ops/grants`; `GRANTS_UNKNOWN_SHAPE` for an unreadable answer; `null` when the service did not answer. */
+  grants: readonly GrantOut[] | typeof GRANTS_UNKNOWN_SHAPE | null;
 }
 
 /** Id and, for a bearer, the fingerprint as `grants list` shows them; never the identity hash or a common name. */
@@ -42,6 +45,9 @@ function expiresSoon(g: GrantOut, now: Date): boolean {
 export function checkAgentGrants(input: AgentGrantFacts): Finding {
   if (!input.host) return skip("agent-grants", NO_HOST);
   if (input.grants === null) return skip("agent-grants", "the service did not answer (see ops-socket)");
+  if (input.grants === GRANTS_UNKNOWN_SHAPE) {
+    return warn("agent-grants", `the service answered GET /ops/grants in a form this CLI does not read (${GRANTS_UNKNOWN_SHAPE})`, "run the CLI of the service's version (see version)");
+  }
   const agents = input.grants.filter((g) => g.kind === "agent" && g.active);
   if (agents.length === 0) return ok("agent-grants", "no active agent grant");
   const expired = agents.filter((g) => g.expired);

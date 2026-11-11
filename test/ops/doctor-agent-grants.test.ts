@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkAgentGrants, type AgentGrantFacts } from "../../src/ops/doctor/grant-checks.js";
+import { checkAgentGrants, GRANTS_UNKNOWN_SHAPE, type AgentGrantFacts } from "../../src/ops/doctor/grant-checks.js";
 import type { GrantOut } from "../../src/ops/schemas.js";
 
 const NOW = new Date("2026-11-05T12:00:00.000Z");
@@ -121,5 +121,14 @@ describe("doctor agent-grants (architecture.md §5.4, D433)", () => {
   it("skips without a host or without an answer from the service", () => {
     expect(checkAgentGrants({ ...facts([]), host: false })).toMatchObject({ status: "skip", message: "no Groundnote host here" });
     expect(checkAgentGrants(facts(null))).toMatchObject({ status: "skip", message: "the service did not answer (see ops-socket)" });
+  });
+
+  it("warns with its own code for a grant list it cannot read, not as a service that did not answer", () => {
+    expect(checkAgentGrants({ ...facts([]), grants: GRANTS_UNKNOWN_SHAPE })).toEqual({
+      id: "agent-grants",
+      status: "warn",
+      message: "the service answered GET /ops/grants in a form this CLI does not read (grant-answer-unknown)",
+      remedy: "run the CLI of the service's version (see version)",
+    });
   });
 });
