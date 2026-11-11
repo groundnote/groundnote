@@ -265,6 +265,12 @@ describe("groundnote CLI", () => {
     expect(f.stores.ops.listGrants({ all: true })).toEqual([]);
   });
 
+  it("names a mistyped --kind before an --expires-in that only agents take", async () => {
+    const run = await cli(["grants", "add", "--kind", "agnet", "--scope", "acme", "--expires-in", "7"]);
+    expect(run).toMatchObject({ code: 2, stdout: "" });
+    expect(run.stderr).toContain("--kind must be person, service or agent");
+  });
+
   it("lists agent grants with fingerprint and expiry, never the token or its hash, and disables agent:<n>", async () => {
     await cli(["scope", "create", "acme"]);
     const token = (await cli(["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "2"])).stdout.trim();

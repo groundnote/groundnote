@@ -65,6 +65,7 @@ function grantBody(values: GrantFlags): Record<string, unknown> {
     ...(values.label === undefined ? {} : { label: values.label }),
   };
   if (values.kind === "agent") return agentBody(values, base);
+  if (values.kind !== "person" && values.kind !== "service") throw new CommandUsageError("--kind must be person, service or agent");
   if (values["expires-in"] !== undefined) throw new CommandUsageError("--expires-in is for agents");
   const rights = required(values.rights, "--rights");
   const common = { ...base, rights: rights.split(",").map((r) => r.trim()) };
@@ -72,12 +73,9 @@ function grantBody(values: GrantFlags): Record<string, unknown> {
     if (values["access-common-name"] !== undefined) throw new CommandUsageError("--access-common-name is for services");
     return { kind: "person", email: required(values.email, "--email (for --kind person)"), ...common };
   }
-  if (values.kind === "service") {
-    if (values.email !== undefined) throw new CommandUsageError("--email is for persons");
-    const cn = values["access-common-name"];
-    return { kind: "service", ...(cn === undefined ? { auth: "bearer" } : { auth: "access-service", common_name: cn }), ...common };
-  }
-  throw new CommandUsageError("--kind must be person, service or agent");
+  if (values.email !== undefined) throw new CommandUsageError("--email is for persons");
+  const cn = values["access-common-name"];
+  return { kind: "service", ...(cn === undefined ? { auth: "bearer" } : { auth: "access-service", common_name: cn }), ...common };
 }
 
 const grantsAdd: OpsHandler = async (args, io, ops) => {
