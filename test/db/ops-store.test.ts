@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { UnknownSchemaVersionError } from "../../src/db/migrate.js";
-import { bearerIdentity, OpsStore } from "../../src/db/ops-store.js";
+import { bearerIdentity, OpsStore, type NewGrant } from "../../src/db/ops-store.js";
 import { generateKey } from "../../src/keys/age.js";
 import { NOW, tempDir } from "../support/db.js";
 
@@ -93,6 +93,98 @@ describe("OpsStore grants", () => {
       ops.db.prepare("UPDATE grant SET active = 1, disabled_at = NULL WHERE id = 'person:1'").run(),
     ).toThrow(/grant-disable-only/);
     expect(ops.disableGrant("person:9")).toBeUndefined();
+  });
+});
+
+const DAY = 86_400_000;
+const after = (ms: number): string => new Date(NOW.getTime() + ms).toISOString();
+
+const agent = {
+  kind: "agent" as const,
+  auth: "access-agent" as const,
+  identity: "runner.example",
+  scopes: ["beta", "acme"],
+  rights: ["read"] as ["read"],
+  label: "nightly",
+  expiresInDays: 30,
+};
+
+describe("OpsStore agent grants (D433)", () => {
+  it("creates, finds, lists and disables an agent grant, and keeps its expiry", () => {
+    const ops = open();
+    ops.createGrant(person);
+    const created = ops.createGrant(agent);
+    expect(created).toEqual({
+      id: "agent:2", kind: "agent", auth: "access-agent", identity: "runner.example", scopes: ["acme", "beta"], rights: ["read"],
+      label: "nightly", active: true, createdAt: NOW.toISOString(), disabledAt: null, expiresAt: after(30 * DAY),
+    });
+    expect(ops.getGrant("person:1")?.expiresAt).toBeNull();
+    expect(ops.findActiveGrant("access-agent", "runner.example")).toEqual(created);
+    expect(ops.findActiveGrant("access-service", "runner.example")).toBeUndefined();
+    expect(ops.listGrants({ scope: "beta" }).map((g) => g.id)).toEqual(["person:1", "agent:2"]);
+    expect(ops.disableGrant("agent:2")).toMatchObject({ active: false, disabledAt: NOW.toISOString(), expiresAt: after(30 * DAY) });
+    expect(ops.findActiveGrant("access-agent", "runner.example")).toBeUndefined();
+  });
+
+  it("stores an agent bearer by its hash, like a service bearer", () => {
+    const ops = open();
+    const identity = bearerIdentity("gna_example");
+    expect(ops.createGrant({ ...agent, auth: "agent-bearer", identity }).id).toBe("agent:1");
+    expect(ops.findActiveGrant("agent-bearer", identity)?.kind).toBe("agent");
+    expect(ops.findActiveGrant("bearer", identity)).toBeUndefined();
+  });
+
+  it("refuses a second active agent grant for one common name until the first is disabled; a service grant may share it", () => {
+    const ops = open();
+    ops.createGrant({ kind: "service", auth: "access-service", identity: "runner.example", scopes: ["acme"], rights: ["read"], label: null });
+    expect(ops.createGrant(agent).id).toBe("agent:2");
+    expect(() => ops.createGrant(agent)).toThrow(expect.objectContaining({ code: "SQLITE_CONSTRAINT_UNIQUE" }));
+    ops.disableGrant("agent:2");
+    expect(ops.createGrant(agent).id).toBe("agent:3");
+    expect(ops.listGrants().map((g) => g.id)).toEqual(["service:1", "agent:3"]);
+  });
+
+  it("sets expires_at to exactly n × 24 h after created_at, for n = 1 and n = 90", () => {
+    const ops = open();
+    expect(ops.createGrant({ ...agent, identity: "a.example", expiresInDays: 1 })).toMatchObject({ createdAt: NOW.toISOString(), expiresAt: after(DAY) });
+    expect(ops.createGrant({ ...agent, identity: "b.example", expiresInDays: 90 })).toMatchObject({ createdAt: NOW.toISOString(), expiresAt: after(90 * DAY) });
+  });
+
+  it("reads its clock once, so created_at and expires_at cannot drift apart", () => {
+    let ticks = 0;
+    const ops = OpsStore.open(tempDir(), () => new Date(NOW.getTime() + 7 * ticks++));
+    opened.push(ops);
+    ops.createGrant(person);
+    const created = ops.createGrant({ ...agent, expiresInDays: 2 });
+    expect(Date.parse(created.expiresAt ?? "") - Date.parse(created.createdAt)).toBe(2 * DAY);
+  });
+
+  it.each([0, 91, 1.5, -1, Number.NaN])("refuses expiresInDays %s and stores nothing", (expiresInDays) => {
+    const ops = open();
+    expect(() => ops.createGrant({ ...agent, expiresInDays })).toThrow(RangeError);
+    expect(ops.listGrants({ all: true })).toEqual([]);
+  });
+
+  it.each([
+    ["rights other than read", { rights: ["read", "propose"] }],
+    ["the service auth bearer", { auth: "bearer" }],
+    ["the service auth access-service", { auth: "access-service" }],
+  ])("refuses an agent grant with %s through the schema and stores nothing", (_name, change) => {
+    const ops = open();
+    const input = { ...agent, ...change } as unknown as NewGrant;
+    expect(() => ops.createGrant(input)).toThrow(expect.objectContaining({ code: "SQLITE_CONSTRAINT_CHECK" }));
+    expect(ops.listGrants({ all: true })).toEqual([]);
+  });
+
+  it("finds an expired agent grant as active, with the expiry that marks it expired", () => {
+    let at = NOW;
+    const ops = OpsStore.open(tempDir(), () => at);
+    opened.push(ops);
+    ops.createGrant({ ...agent, expiresInDays: 1 });
+    at = new Date(NOW.getTime() + 2 * DAY);
+    const found = ops.findActiveGrant("access-agent", "runner.example");
+    expect(found).toMatchObject({ id: "agent:1", active: true, expiresAt: after(DAY) });
+    expect(Date.parse(found?.expiresAt ?? "")).toBeLessThanOrEqual(at.getTime());
   });
 });
 
