@@ -2812,7 +2812,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   import closure of `src/sealed/**` stays free of `src/keys/**` (D422) and MCP may import the store in PR 5.
 - Store contract:
   ```ts
-  type SealInput = { scope: ScopeName; kind: SealedKind; subject: Subject;            // entity | external (API)
+  type SealContext = { scope: ScopeName; scopeTier: Tier; config: Pick<SealedConfig, "kinds" | "subject_types"> };
+  type SealInput = { kind: SealedKind; subject: Subject;                              // entity | external (API)
     content: { form: "value"; value: string } | { form: "document"; mediaType: string; bytes: Uint8Array };
     validUntil?: Day; documentDate?: Day; origin: "person" | "agent" | "service" | "client"; createdBy: GrantId };
   prepareSeal(db, ctx, input, deps: { encrypt }): Promise<{ ok: true; prepared: Prepared } | Failure>  // outside a transaction: chain, head, sid, envelope, age file
@@ -2916,6 +2917,14 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   is a trigger, and the sealed tables are classified since 0040. Proof:
   `test/sealed/store.test.ts`, `test/http/sealed-create.test.ts` (with the byte test over the data dir with `-wal` and
   `-shm`, a `VACUUM INTO` copy and an export), `test/structure/sealed-subject.test.ts` (modes A, B and C).
+- **Decided after the 3b review** (orchestrator, 2026-11-11, technical; D428):
+  - *Deferred:* `isSealedSubject` (via `classify.ts`) reads `sealed_version_subject` also in scopes outside
+    `sealed.scopes`. This has no effect, since a scope outside `sealed.scopes` that holds sealed rows does not start
+    (`sealed-scope-removed`). The switch through `IntakeDeps` and `PolicyContext` comes with 3c or a cut of its own.
+  - *External subject key:* the contract format of `key` (16.4) stays; numeric ids are allowed. **Binding for PR 6**
+    (detection): the detector also checks `subject.key` and refuses a key that matches a sealed kind (pattern plus
+    check digit, such as a tax id). Residual until then: a grant with `sealed-write` could store an identifier in
+    plain text as a key, in `subject_ref` and in the export. Only the operator grants `sealed-write`.
 
 **3c The sealing flow: listing and page.** The exception and the rename rows come with 3b (B5, R3).
 
