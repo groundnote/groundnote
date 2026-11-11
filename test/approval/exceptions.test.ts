@@ -280,6 +280,20 @@ describe("GET /approval/exceptions", () => {
     for (const part of [SECRET_VALUE, "Hund1234", "1234!", "WLAN lautet"]) expect(page).not.toContain(part);
   });
 
+  it("names the grant of a finding as an agent: by its label, by the common name of an access agent, never by a token hash", async () => {
+    const s = await setup();
+    const agent = (auth: "access-agent" | "agent-bearer", identity: string, label: string | null): string =>
+      s.f.stores.ops.createGrant({ kind: "agent", auth, identity, scopes: ["acme"], rights: ["read"], label, expiresInDays: 30 }).id;
+    const hash = "b".repeat(64);
+    const grants = [agent("agent-bearer", "a".repeat(64), "Nachtlauf"), agent("access-agent", "runner.example", null), agent("agent-bearer", hash, null)];
+    const insert = s.db.prepare("INSERT INTO secret_finding (source_id, ruleset, patterns, grant_id, channel, found_at) VALUES (NULL, 'r14', '[\"sec-groundnote\"]', ?, 'mcp', ?)");
+    for (const id of grants) insert.run(id, NOW.toISOString());
+    const page = await s.page("/approval/exceptions?scope=acme");
+    const secrets = page.slice(page.indexOf('id="secrets"'), page.indexOf('id="large-subtree"'));
+    for (const label of ["the agent “Nachtlauf” via mcp.", "the agent “runner.example” via mcp.", "an agent token via mcp."]) expect(secrets).toContain(label);
+    expect(page).not.toContain(hash);
+  });
+
   it("lists a pending agent move of a subtree larger than subtree_max_nodes, and not a small one", async () => {
     const s = await setup({ mode: "autonomous", subtree_max_nodes: 2 });
     const agent = s.f.person("agent@example.org", ["acme"], ["read", "propose"]);
@@ -331,7 +345,7 @@ describe("GET /approval/auto", () => {
     expect(order.every((p) => p >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(page).toContain('data-state="auto"');
-    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r13</code>");
+    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r14</code>");
     expect(page).toContain(`<form method="post" action="/v1/rules/${first.id}/decision"><input type="hidden" name="decision" value="revoke"><input type="hidden" name="version" value="2"><input type="hidden" name="csrf" value="${s.csrf}">`);
     expect(page).toContain(`name="valid_until" value="2026-11-05"`);
     expect(page).toContain("since <time datetime=\"2026-10-29\">");
@@ -443,10 +457,10 @@ describe("mode, counts and classification on the existing pages", () => {
     const adopted = await s.propose();
     const page = await s.page(`/approval/rules/${adopted.id}`);
     const classification = page.slice(page.indexOf('id="classification"'), page.indexOf('id="history"'));
-    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r13</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
+    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r14</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
       expect(classification).toContain(fact);
     }
-    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r13<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
+    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r14<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
   });
 
   it("shows a service token's retract in the rule's audit: a new superseded version and a decision by that grant (§16 decision 6)", async () => {

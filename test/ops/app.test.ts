@@ -603,6 +603,16 @@ describe("GET /ops/grants", () => {
     expect(GrantList.parse({ grants: [out] }).grants[0]).toMatchObject({ kind: "agent", auth: "access-agent", identity: "runner.example", fingerprint: null });
   });
 
+  it("marks an agent grant expired by the rule of the auth path, also when its expires_at cannot be read", () => {
+    for (const expiresAt of ["not-a-date", "", null]) {
+      const out = grantOut({
+        id: "agent:6", kind: "agent", auth: "agent-bearer", identity: "a".repeat(64), scopes: ["acme"], rights: ["read"], label: null,
+        active: true, createdAt: "2026-11-05T12:00:00.000Z", disabledAt: null, expiresAt,
+      }, FIXTURE_NOW);
+      expect(out.expired, String(expiresAt)).toBe(true);
+    }
+  });
+
   it("lists an agent grant with expires_at and marks it expired from that instant on, by the clock of the ops listener", async () => {
     let now = FIXTURE_NOW;
     const f = fixture({ now: () => now });

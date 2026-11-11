@@ -8,6 +8,7 @@ import Database from "better-sqlite3";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { grantExpired } from "../auth/scope-check.js";
 import type { AuthMode } from "../config/env.js";
 import { StartupError } from "../config/errors.js";
 import { ScopeName, type Config } from "../config/file.js";
@@ -189,8 +190,8 @@ function runOut(run: BackupRun | undefined): BackupRunOut | null {
 }
 
 /**
- * A bearer grant shows a fingerprint of its stored hash, never the hash or a token (cli.md §5); `expired` is
- * `expires_at ≤ now` of the ops listener (§5.4).
+ * A bearer grant shows a fingerprint of its stored hash, never the hash or a token (cli.md §5); `expired` is the
+ * rule of the auth path at the clock of the ops listener (§5.4), so the list never calls a grant usable that `/mcp` refuses.
  */
 export function grantOut(grant: Grant, now: Date): GrantOut {
   const bearer = grant.auth === "bearer" || grant.auth === "agent-bearer";
@@ -207,7 +208,7 @@ export function grantOut(grant: Grant, now: Date): GrantOut {
     created_at: grant.createdAt,
     disabled_at: grant.disabledAt,
     expires_at: grant.expiresAt,
-    expired: grant.expiresAt !== null && Date.parse(grant.expiresAt) <= now.getTime(),
+    expired: grantExpired(grant, now),
   };
 }
 

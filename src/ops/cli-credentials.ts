@@ -1,11 +1,12 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, type Stats } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { SERVICE_BEARER } from "../config/bearer-format.js";
 import { CommandError, type CommandIo } from "./cli-io.js";
 
 /** Credentials of the CLI (cli.md §3): the environment or `cli.json`, never merged, never in argv. */
 
-const ServiceToken = z.string().regex(/^gn_[A-Za-z0-9_-]{43}$/);
+const ServiceToken = z.string().regex(SERVICE_BEARER);
 const Jwt = z.string().regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
 
 export const CliFile = z
