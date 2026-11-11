@@ -1980,7 +1980,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423, D424, D425, D426, D427, D428, D433 (proposed, number provisional).
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423, D424, D425, D426, D427, D428, D434 (proposed).
 
 ### 16.1 Invariants of the sealed store
 
@@ -3508,7 +3508,7 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   confirmed name is sealed and stays closed) was fixed by the maintainers on 2026-11-10, not by the operator
   (16.4, 16.12).
 
-### 16.14 Cut of PR 4 (D433, number provisional)
+### 16.14 Cut of PR 4 (D434)
 
 **Status: proposed, not built.** PR 4 of proposal §17 (operations with draft, signer tool and revocation; the release
 protocol; the key-holder channel; the reference always-on holder with caps, journal and replay refusal; the sinks
@@ -3516,9 +3516,8 @@ protocol; the key-holder channel; the reference always-on holder with caps, jour
 host hardening of proposal §3.1: signed integrity manifest, root-session push and its setup guide), together with what
 16.5–16.9, D425, D427 and the build notes of 16.13 bind to PR 4, is cut into twelve sub-PRs: 4a–4c, 4d-1, 4d-2, 4e,
 4f-1, 4f-2, 4g–4j. Each ends like a sub-PR of 16.13: `pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs (this
-section, cli.md, glossary, the operator guide where named) and a security review before the code review. The deviation
-number D433 is provisional (D431 is taken by #121, D432 goes to a parallel PR); the coordinator fixes it when this cut
-lands. Revised three times after the security review and the coordinator's review of 2026-11-11. Finding ids: B1, B2,
+section, cli.md, glossary, the operator guide where named) and a security review before the code review. The deviation is
+D434. Revised three times after the security review and the coordinator's review of 2026-11-11. Finding ids: B1, B2,
 R1–R11 and S3–S8 of the first round; T1–T5 of the second round's security review (T1 the holder stop outside the
 lock, T2 the fresh state, T3 revocations and stop read again before the journal line, T4 a `caller` value beside the
 outcome, T5 the rights of `state_dir`); U1–U7 of the third (U1 the state id, U2 operations older than a fresh state,
