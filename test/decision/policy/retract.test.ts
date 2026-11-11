@@ -75,11 +75,11 @@ describe("retract (docs/approval-modes.md §8)", () => {
 
     expect(db.prepare("SELECT version, status, valid_until, superseded_by, reason, changed_by FROM rule_version ORDER BY version").all()).toEqual([
       { version: 1, status: "proposed", valid_until: null, superseded_by: null, reason: "proposed via api", changed_by: grant },
-      { version: 2, status: "confirmed", valid_until: null, superseded_by: null, reason: "auto-adopted by policy@r13 (autonomous)", changed_by: "policy@r13" },
+      { version: 2, status: "confirmed", valid_until: null, superseded_by: null, reason: "auto-adopted by policy@r14 (autonomous)", changed_by: "policy@r14" },
       { version: 3, status: "superseded", valid_until: "2026-11-05", superseded_by: null, reason: "The person says this was a joke.", changed_by: grant },
     ]);
     expect(db.prepare("SELECT kind, origin, decided_by, decided_by_identity, version, new_version, mode, reason FROM decision ORDER BY id").all()).toEqual([
-      { kind: "confirm", origin: "auto", decided_by: "policy@r13", decided_by_identity: null, version: 1, new_version: 2, mode: "autonomous", reason: null },
+      { kind: "confirm", origin: "auto", decided_by: "policy@r14", decided_by_identity: null, version: 1, new_version: 2, mode: "autonomous", reason: null },
       { kind: "retract", origin: "grant", decided_by: grant, decided_by_identity: null, version: 2, new_version: 3, mode: null, reason: "The person says this was a joke." },
     ]);
     expect(db.prepare("SELECT operation, outcome, refs FROM search_log WHERE operation = 'retract'").all()).toEqual([
