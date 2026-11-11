@@ -148,7 +148,7 @@ export function canonicalJson(value: unknown): string {
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
- * No statement nests deeper than three (a set, its `recipients`, one recipient); `canonicalJson` recurses, so a signed
+ * No statement nests deeper than four (an operation, its `refs`, one ref, its `subject`); `canonicalJson` recurses, so a signed
  * text from an untrusted host or remote with thousands of brackets would overflow the stack before any check.
  */
 const MAX_STATEMENT_DEPTH = 8;
@@ -267,19 +267,31 @@ export async function verifyNextEpoch(ctx: SealedContext, pinned: PinnedChains, 
   };
 }
 
-type ScopeNamespace = "groundnote-sealed-confirm" | "groundnote-sealed-seal" | "groundnote-sealed-dismiss" | "groundnote-sealed-revoke";
+type ScopeNamespace = "groundnote-sealed-confirm" | "groundnote-sealed-seal" | "groundnote-sealed-dismiss" | "groundnote-sealed-revoke" | "groundnote-sealed-op";
 
-/** A signer's statement of the scope; checked only against the pinned strict chain, never a standard one (S4). */
-export async function verifyScopeStatement<N extends ScopeNamespace>(
+/** How far a signed instant may lie beyond the checking clock (16.6, 16.8): one bound for confirmations, revocations and operations. */
+export const FUTURE_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * A signer's statement of the scope; checked only against the pinned strict chain, never a standard one (S4). `precheck`
+ * runs on the parsed, bound statement before `ssh-keygen` is spawned, so a statement that cannot pass costs no process.
+ * A `strict` chain of another instance or scope than `ctx` is a caller's bug, never an answer: it would check the
+ * signature against foreign signers, so it throws before anything is read.
+ */
+export async function verifyScopeStatement<N extends ScopeNamespace, C extends string = never>(
   ctx: SealedContext,
   strict: StrictRecipientSet,
   namespace: N,
   signed: SignedBytes,
-): Promise<{ ok: true; statement: SealedStatementOf<N>; signer: { fingerprint: SshFingerprint; role: SignerRole } } | Failure<StatementCode | SshSignatureCode>> {
+  precheck?: (statement: SealedStatementOf<N>) => C | null,
+): Promise<{ ok: true; statement: SealedStatementOf<N>; signer: { fingerprint: SshFingerprint; role: SignerRole } } | Failure<StatementCode | SshSignatureCode | C>> {
+  if (strict.instance !== ctx.instance || strict.scope !== ctx.scope) throw new Error("sealed: strict chain of another instance or scope passed to verifyScopeStatement");
   const parsed = parseSignedStatement(namespace, signed.bytes);
   if (!parsed.ok) return parsed;
   const binding = bindingCode(parsed.statement, ctx);
   if (binding !== null) return { ok: false, code: binding };
+  const refused = precheck?.(parsed.statement) ?? null;
+  if (refused !== null) return { ok: false, code: refused };
   const verified = await verifySshSignature({
     keygen: ctx.keygen,
     namespace,
