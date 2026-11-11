@@ -497,6 +497,14 @@ describe("GET /ops/grants", () => {
     expect(JSON.stringify(out)).not.toContain(hash);
   });
 
+  it("shows an access-agent grant by its common name, without a fingerprint, like an access service", () => {
+    const out = grantOut({
+      id: "agent:5", kind: "agent", auth: "access-agent", identity: "runner.example", scopes: ["acme"], rights: ["read"], label: null,
+      active: true, createdAt: "2026-11-05T12:00:00.000Z", disabledAt: null, expiresAt: "2026-11-06T12:00:00.000Z",
+    });
+    expect(GrantList.parse({ grants: [out] }).grants[0]).toMatchObject({ kind: "agent", auth: "access-agent", identity: "runner.example", fingerprint: null });
+  });
+
   it("includes disabled grants with all=true and filters by scope", async () => {
     const { f } = await withGrants();
     const ids = async (query: string): Promise<string[]> =>

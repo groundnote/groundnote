@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { UnknownSchemaVersionError } from "../../src/db/migrate.js";
-import { bearerIdentity, OpsStore } from "../../src/db/ops-store.js";
+import { bearerIdentity, OpsStore, type NewGrant } from "../../src/db/ops-store.js";
 import { generateKey } from "../../src/keys/age.js";
 import { NOW, tempDir } from "../support/db.js";
 
@@ -162,6 +162,17 @@ describe("OpsStore agent grants (D433)", () => {
   it.each([0, 91, 1.5, -1, Number.NaN])("refuses expiresInDays %s and stores nothing", (expiresInDays) => {
     const ops = open();
     expect(() => ops.createGrant({ ...agent, expiresInDays })).toThrow(RangeError);
+    expect(ops.listGrants({ all: true })).toEqual([]);
+  });
+
+  it.each([
+    ["rights other than read", { rights: ["read", "propose"] }],
+    ["the service auth bearer", { auth: "bearer" }],
+    ["the service auth access-service", { auth: "access-service" }],
+  ])("refuses an agent grant with %s through the schema and stores nothing", (_name, change) => {
+    const ops = open();
+    const input = { ...agent, ...change } as unknown as NewGrant;
+    expect(() => ops.createGrant(input)).toThrow(expect.objectContaining({ code: "SQLITE_CONSTRAINT_CHECK" }));
     expect(ops.listGrants({ all: true })).toEqual([]);
   });
 
