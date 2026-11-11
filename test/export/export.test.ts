@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { listen } from "../../src/http/listen.js";
 import { buildExport, EXPORTED_TABLES, exportArchive, exportedTables, NOT_EXPORTED_TABLES, ordinaryTables, sha256Hex } from "../../src/export/export.js";
 import { appendOnlyTables } from "../../src/backup/inspect.js";
 import { formatInZone, inlineCell, quoteBlock, yamlValue } from "../../src/export/format.js";
@@ -180,6 +181,38 @@ describe("GET /v1/export/:scope", () => {
     expect((await get(f, "/v1/export/NOPE", await as("anna@example.org"))).status).toBe(400);
     expect((await f.app.request("/v1/export/acme")).status).toBe(401);
     f.close();
+  });
+});
+
+describe("GET /v1/export/:scope through the listener's idle timeout (D430)", () => {
+  it("answers when building the archive takes longer than the idle timeout", { timeout: 15_000 }, async () => {
+    const IDLE_MS = 200;
+    const f = await keyedAccessApp();
+    onTestFinished(() => {
+      f.close();
+    });
+    const db = f.stores.scopes.open("acme");
+    f.person("anna@example.org", ["acme"], ["read", "decide"]);
+    const jwt = await f.sign({ email: "anna@example.org" }, { aud: AUD.approval });
+    const prepare = db.prepare.bind(db);
+    let blocked = false;
+    // Stands for a large scope: the first statement of the request blocks longer than the idle time, and the
+    // encryption that follows gives the event loop a turn before the first byte.
+    vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
+      if (!blocked) {
+        blocked = true;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, IDLE_MS + 100);
+      }
+      return prepare(sql);
+    });
+    const listener = await listen(f.app.fetch, "127.0.0.1", 0, IDLE_MS);
+    onTestFinished(() => listener.close());
+
+    const response = await fetch(`http://127.0.0.1:${String(listener.port)}/v1/export/acme`, { headers: { "cf-access-jwt-assertion": jwt } });
+
+    expect(blocked).toBe(true);
+    expect(response.status).toBe(200);
+    expect(hasAgeHeader(Buffer.from(await response.arrayBuffer()))).toBe(true);
   });
 });
 
