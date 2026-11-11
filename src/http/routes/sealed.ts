@@ -1,15 +1,31 @@
 import type { Context } from "hono";
+import { parseBody, type BodyData } from "hono/utils/body";
 import { z } from "zod";
-import { checkAccess, logAccess } from "../../auth/scope-check.js";
-import type { SealedConfig } from "../../config/sealed.js";
+import { authorizeScopes, checkAccess, logAccess, type Caller } from "../../auth/scope-check.js";
+import { isSealedScope, type SealedConfig } from "../../config/sealed.js";
 import { ScopeName } from "../../config/scope-name.js";
 import { Day } from "../../domain/schemas.js";
 import { MediaType } from "../../sealed/envelope.js";
 import { sealedMeta } from "../../sealed/meta.js";
 import { SealedKind, Subject } from "../../sealed/statements.js";
 import { commitSeal, prepareSeal, sealSerialized, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
-import { callerOf, isMultipart, type App, type AppEnv, type RouteDeps } from "../app.js";
-import { ApiError, readForm, readJson } from "../errors.js";
+import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { DocumentReads } from "../document-reads.js";
+import { ApiError } from "../errors.js";
+import { bytesToReserve, readWithin } from "../event-reads.js";
+
+export const SEALED_PATH = "/v1/sealed";
+/** What a multipart document may add to `max_document_bytes`: boundaries, part headers and the other fields (16.13 3d). */
+export const MULTIPART_OVERHEAD = 16 * 1024;
+/** The time a body has to arrive; 20 MiB in it needs about 1.9 Mbit/s (16.13 3d, S2). */
+export const BODY_READ_TIMEOUT_MS = 90_000;
+/** Bodies at the full per-grant budget the instance reads and seals at once; each grant one (16.13 3d, S2). */
+export const DOCUMENTS_PER_INSTANCE = 2;
+
+/** The body is `multipart/form-data`, by the media type of its `content-type` alone. */
+function isMultipart(contentType: string): boolean {
+  return contentType.split(";")[0]?.trim().toLowerCase() === "multipart/form-data";
+}
 
 const CreateValue = z
   .object({ scope: ScopeName, kind: SealedKind, subject: Subject, value: z.string().min(1).max(512), valid_until: Day.optional() })
@@ -72,19 +88,39 @@ function issuesOf(error: z.ZodError): { path: (string | number)[]; code: string 
   return error.issues.map((issue) => ({ path: issue.path.filter((key) => typeof key !== "symbol"), code: issue.code }));
 }
 
-async function valueRequest(c: Context<AppEnv>): Promise<CreateRequest> {
-  const parsed = CreateValue.safeParse(await readJson(c));
+function valueRequest(raw: Buffer): CreateRequest {
+  let body: unknown;
+  try {
+    body = JSON.parse(raw.toString("utf8"));
+  } catch {
+    throw new ApiError(400, "validation-failed", { message: "body is not valid JSON" });
+  }
+  const parsed = CreateValue.safeParse(body);
   if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(parsed.error) });
   const { scope, kind, subject, value, valid_until } = parsed.data;
   return { scope, kind, subject, content: { form: "value", value }, validUntil: valid_until, documentDate: undefined };
 }
 
 /**
- * The multipart of a document, parsed in memory from the body the body limit has already counted. That limit leaves room
- * for the other fields, so the file itself is held to `max_document_bytes` here.
+ * The parts of a form, a name given twice as a list, so the strict schema refuses it. Parsed by Hono's `parseBody` on a
+ * request over the route's own buffer, so no `bodyCache` of the route's request holds the plaintext.
  */
-async function documentRequest(c: Context<AppEnv>, sealed: SealedConfig): Promise<CreateRequest> {
-  const parsed = CreateDocument.safeParse(await readForm(c, { all: true }));
+async function formOf(raw: Buffer, contentType: string): Promise<BodyData<{ all: true }>> {
+  try {
+    return await parseBody(new Request("http://localhost/", { method: "POST", headers: { "content-type": contentType }, body: raw }), { all: true });
+  } catch (error) {
+    // The Fetch standard rejects `formData()` with a `TypeError` exactly for a body its content type cannot parse.
+    if (error instanceof TypeError) throw new ApiError(400, "validation-failed", { message: "body is not a valid form" });
+    throw error;
+  }
+}
+
+/**
+ * The multipart of a document, parsed in memory from the body the route has read within its limit. That limit leaves
+ * room for the other fields, so the file itself is held to `max_document_bytes` here.
+ */
+async function documentRequest(raw: Buffer, contentType: string, sealed: SealedConfig): Promise<CreateRequest> {
+  const parsed = CreateDocument.safeParse(await formOf(raw, contentType));
   if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(parsed.error) });
   const { scope, kind, subject, valid_until, document_date, file } = parsed.data;
   if (file.size > sealed.max_document_bytes) throw new ApiError(413, "payload-too-large");
@@ -141,21 +177,57 @@ async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, r
   return c.json(outcome.meta, 201);
 }
 
+function sealedBusy(): ApiError {
+  const seconds = Math.ceil(BODY_READ_TIMEOUT_MS / 1000);
+  return new ApiError(
+    503,
+    "sealed-busy",
+    { message: `Other documents are being sealed. Try again in ${String(seconds)} s.`, retry_after_s: seconds },
+    { "retry-after": String(seconds) },
+  );
+}
+
+/**
+ * The limit of this caller's body, decided before a byte is read: the document limit only for a multipart from a grant
+ * with `sealed-write` (checked before) and at least one scope under `sealed.scopes`; JSON, another type or none 256 KiB.
+ */
+function bodyLimitOf(caller: Caller, sealed: SealedConfig, multipart: boolean): number {
+  const vault = caller.grant.scopes.some((scope) => isSealedScope(sealed, scope));
+  return multipart && vault ? sealed.max_document_bytes + MULTIPART_OVERHEAD : BODY_LIMIT;
+}
+
 /**
  * `POST /v1/sealed` (architecture.md §16.10, §16.13 3b, 3d; api, right `sealed-write`): a value as JSON or a document as
- * multipart, sealed to the sealing head of its chain, answered 201 with `SealedMeta`. Off without the `sealed` block, before
- * any body is read; the grant's scope is checked before the scope's sealed state. No answer and no log line holds the
- * content, and the bytes of a document are zeroed once the seal is done.
+ * multipart, sealed to the sealing head of its chain, answered 201 with `SealedMeta`. Before a byte is read: off without
+ * the `sealed` block (409), the right for the grant (403), the limit, and a place in the budget (503). The route reads its
+ * body itself within the limit and `BODY_READ_TIMEOUT_MS`, zeroes it and the document's bytes once the seal is done, and
+ * gives the place back. The grant's scope is checked before the scope's sealed state; no answer and no log line holds the
+ * content.
  */
 export function registerSealedRoutes(app: App, deps: RouteDeps): void {
-  app.post("/v1/sealed", async (c) => {
-    const sealed = deps.config.sealed;
+  const sealed = deps.config.sealed;
+  const perGrant = Math.max(BODY_LIMIT, (sealed?.max_document_bytes ?? 0) + MULTIPART_OVERHEAD);
+  const reads = new DocumentReads(perGrant, DOCUMENTS_PER_INSTANCE * perGrant);
+  app.post(SEALED_PATH, async (c) => {
     if (sealed === undefined) throw new ApiError(409, "sealed-off");
-    const request = isMultipart(c.req.header("content-type")) ? await documentRequest(c, sealed) : await valueRequest(c);
+    const caller = callerOf(c);
+    // Scope-independent: the 403 depends on the grant's rights and the channel alone, never on a scope or an entity.
+    authorizeScopes(caller, { operation: "seal", scopes: "grant", crossScope: true }, deps.log);
+    const contentType = c.req.header("content-type") ?? "";
+    const multipart = isMultipart(contentType);
+    const limit = bodyLimitOf(caller, sealed, multipart);
+    const release = reads.admit(caller.grant.id, bytesToReserve(c.req.raw, limit));
+    if (release === undefined) throw sealedBusy();
+    let raw: Buffer | undefined;
+    let request: CreateRequest | undefined;
     try {
+      raw = await readWithin(c.req.raw, limit, BODY_READ_TIMEOUT_MS);
+      request = multipart ? await documentRequest(raw, contentType, sealed) : valueRequest(raw);
       return await seal(c, deps, sealed, request);
     } finally {
-      if (request.content.form === "document") request.content.bytes.fill(0);
+      raw?.fill(0);
+      if (request?.content.form === "document") request.content.bytes.fill(0);
+      release();
     }
   });
 }

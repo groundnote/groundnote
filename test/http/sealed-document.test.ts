@@ -6,8 +6,8 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { vacuumInto } from "../../src/backup/snapshot.js";
 import { SealedConfig } from "../../src/config/sealed.js";
 import { buildExport } from "../../src/export/export.js";
-import { BODY_LIMIT, MULTIPART_OVERHEAD } from "../../src/http/app.js";
-import { decryptBuffer, encryptToRecipients } from "../../src/keys/age.js";
+import { BODY_LIMIT } from "../../src/http/app.js";
+import { MULTIPART_OVERHEAD } from "../../src/http/routes/sealed.js";import { decryptBuffer, encryptToRecipients } from "../../src/keys/age.js";
 import { parseEnvelope } from "../../src/sealed/envelope.js";
 import { seedEntity } from "../graph/support.js";
 import { tempDir } from "../support/db.js";
@@ -17,6 +17,8 @@ import { accessApp, AUD, body, type AppFixture, type FixtureOptions } from "./fi
 // A document on `POST /v1/sealed` (architecture.md §16.13 3d). Bytes, file name and names are invented; nothing is a real document.
 
 const ANNA = "anna@example.org";
+const BERTA = "berta@example.org";
+const CARLA = "carla@example.org";
 const BOUNDARY = "erfundene-grenze-3d";
 const FILE_NAME = "ausweis-erfunden-0815.pdf";
 const MARKER = "ERFUNDENES-DOKUMENT-0815";
@@ -96,9 +98,42 @@ function streamOf(bytes: Buffer, endless = false): { stream: ReadableStream<Uint
   return { stream, pulled: () => offset };
 }
 
+/** A stream that sends 1 KiB, tells when the server reads on, and holds the rest until `open`. */
+function gated(bytes: Buffer): { stream: ReadableStream<Uint8Array>; reading: Promise<void>; open: () => void } {
+  let release = (): void => undefined;
+  let reached = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reading = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  let pulls = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      pulls += 1;
+      if (pulls === 1) {
+        controller.enqueue(bytes.subarray(0, 1024));
+        return;
+      }
+      reached();
+      await gate;
+      controller.enqueue(bytes.subarray(1024));
+      controller.close();
+    },
+  });
+  return { stream, reading, open: () => { release(); } };
+}
+
 /** `contentType` null sends none. */
-async function send(f: Fixture, payload: Buffer | ReadableStream<Uint8Array>, headers: Record<string, string> = {}, contentType: string | null = MULTIPART): Promise<Response> {
-  const jwt = await f.sign({ email: ANNA }, { aud: AUD.api });
+async function send(
+  f: Fixture,
+  payload: Buffer | ReadableStream<Uint8Array>,
+  headers: Record<string, string> = {},
+  contentType: string | null = MULTIPART,
+  email = ANNA,
+): Promise<Response> {
+  const jwt = await f.sign({ email }, { aud: AUD.api });
   const init: RequestInit = {
     method: "POST",
     headers: { "cf-access-jwt-assertion": jwt, ...(contentType === null ? {} : { "content-type": contentType }), ...headers },
@@ -265,6 +300,52 @@ describe("POST /v1/sealed with a document", () => {
       expect(response.status).toBe(400);
       expect(await body(response)).toMatchObject({ error: "validation-failed" });
     }
+  });
+
+  it("refuses a grant without sealed-write with 403 before it reads a byte, also for a multipart over 256 KiB", async () => {
+    const f = await app();
+    f.person(BERTA, ["acme"], ["read"]);
+    // The stream queues one chunk by itself when it is built; the server reads none of it.
+    const endless = streamOf(Buffer.alloc(0), true);
+    const response = await send(f, endless.stream, {}, MULTIPART, BERTA);
+    expect(response.status).toBe(403);
+    expect(endless.pulled()).toBeLessThanOrEqual(16 * 1024);
+    const declared = multipart(fields(f, documentOf(300 * 1024)));
+    expect((await send(f, declared, { "content-length": String(declared.length) }, MULTIPART, BERTA)).status).toBe(403);
+  });
+
+  it("gives a grant with sealed-write but no scope under sealed.scopes the limit of 256 KiB", async () => {
+    const f = await app();
+    f.person(BERTA, ["beta"], ["read", "sealed-write"]);
+    const document = multipart(fields(f, documentOf(300 * 1024), { scope: "beta" }));
+    const response = await send(f, streamOf(document).stream, {}, MULTIPART, BERTA);
+    expect(response.status).toBe(413);
+    expect(await body(response)).toMatchObject({ error: "payload-too-large" });
+    expect((await send(f, document, { "content-length": String(document.length) }, MULTIPART, BERTA)).status).toBe(413);
+  });
+
+  it("answers 503 sealed-busy while the grant's or the instance's budget is held, and frees it after success and failure", async () => {
+    const f = await app();
+    for (const email of [BERTA, CARLA]) f.person(email, ["acme"], ["read", "sealed-write"]);
+    const document = multipart(fields(f, documentOf(1000)));
+    const anna = gated(document);
+    const annaSeal = send(f, anna.stream);
+    await anna.reading;
+    const busy = await send(f, document);
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get("retry-after")).toBe("90");
+    expect(await body(busy)).toMatchObject({ error: "sealed-busy", retry_after_s: 90 });
+    const berta = gated(document);
+    const bertaSeal = send(f, berta.stream, {}, MULTIPART, BERTA);
+    await berta.reading;
+    expect((await send(f, document, {}, MULTIPART, CARLA)).status).toBe(503);
+    anna.open();
+    berta.open();
+    expect([(await annaSeal).status, (await bertaSeal).status]).toEqual([201, 201]);
+    expect((await send(f, document)).status).toBe(201);
+    expect((await send(f, multipart(fields(f, documentOf(1000), {}, "application")))).status).toBe(400);
+    expect((await send(f, streamOf(Buffer.alloc(0), true).stream)).status).toBe(413);
+    expect((await send(f, document)).status).toBe(201);
   });
 
   it("answers 400 sealed-form-mismatch for a document of a value kind", async () => {
