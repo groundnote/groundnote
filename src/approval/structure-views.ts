@@ -339,7 +339,6 @@ export interface StructureData {
   sealed: SealedListing;
 }
 
-
 export function structurePage(viewer: Viewer, scope: string, data: StructureData, done: StructureDone | null, bulkCount: number | null): Html {
   const { items, requests, groups } = data;
   const hold = holdOf(data.sealed);

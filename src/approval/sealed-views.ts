@@ -100,15 +100,20 @@ export function pairAliases(added: readonly string[], removed: readonly string[]
   return [...pairs, ...rest.flatMap((alias, i): [string, string][] => (left[i] === undefined ? [] : [[alias, left[i]]]))];
 }
 
+/** The aliases added and removed since the confirmed name, and which new alias replaced which confirmed one. */
+function aliasChanges(s: ListedSubject): { added: string[]; removed: string[]; pairs: [string, string][] } {
+  const confirmed = s.confirmed?.aliases ?? [];
+  const added = s.confirmed === null ? [] : s.aliases.filter((alias) => !confirmed.includes(alias));
+  const removed = confirmed.filter((alias) => !s.aliases.includes(alias));
+  return { added, removed, pairs: pairAliases(added, removed) };
+}
+
 function aliasWarnings(s: ListedSubject): Html[] {
   if (s.confirmed === null) return [];
-  const confirmed = s.confirmed.aliases;
-  const added = s.aliases.filter((alias) => !confirmed.includes(alias));
-  const removed = confirmed.filter((alias) => !s.aliases.includes(alias));
+  const { added, removed, pairs } = aliasChanges(s);
   if (added.length === 0 && removed.length === 0) {
-    return JSON.stringify(confirmed) === JSON.stringify(s.aliases) ? [] : [html`<p>The aliases are in another order than when the name was confirmed.</p>`];
+    return JSON.stringify(s.confirmed.aliases) === JSON.stringify(s.aliases) ? [] : [html`<p>The aliases are in another order than when the name was confirmed.</p>`];
   }
-  const pairs = pairAliases(added, removed);
   const paired = new Set(pairs.flatMap(([now, was]) => [now, was]));
   return [
     ...pairs.flatMap(([now, was]) => warning(html`Alias ${quoted(now)}: `, now, was, html`the confirmed alias ${quoted(was)}`)),
@@ -128,18 +133,28 @@ function checkThisName(s: ListedSubject): Html | string {
   return warnings.length === 0 ? "" : html`<div class="alert check-name" role="note"><p><strong>Check this name</strong></p>${warnings}</div>`;
 }
 
-/** The name now, its differing letters marked against the confirmed name, else against the first differing label. */
-function markedName(s: ListedSubject): Html {
-  const other = s.confirmed?.name ?? s.labels.find((label) => label !== s.name);
-  if (other === undefined || other === s.name) return html`<bdi>${s.name}</bdi>`;
-  const hit = new Set(nameChanges(s.name, other).flatMap((c) => c.now.map((_, i) => c.at + i)));
+/** A name or alias with the letters marked where it differs from `other`. */
+function marked(text: string, other: string | undefined): Html {
+  if (other === undefined || other === text) return html`<bdi>${text}</bdi>`;
+  const hit = new Set(nameChanges(text, other).flatMap((c) => c.now.map((_, i) => c.at + i)));
   const runs: { marked: boolean; text: string }[] = [];
-  Array.from(s.name).forEach((char, i) => {
+  Array.from(text).forEach((char, i) => {
     const last = runs.at(-1);
     if (last?.marked === hit.has(i)) last.text += char;
     else runs.push({ marked: hit.has(i), text: char });
   });
   return html`<bdi>${runs.map((run) => (run.marked ? html`<mark>${run.text}</mark>` : run.text))}</bdi>`;
+}
+
+/** The name now, marked against the confirmed name, else against the first differing label. */
+function markedName(s: ListedSubject): Html {
+  return marked(s.name, s.confirmed?.name ?? s.labels.find((label) => label !== s.name));
+}
+
+/** The aliases now, each marked against the confirmed alias it replaced (as the warnings pair them). */
+function markedAliases(s: ListedSubject): Html {
+  const was = new Map(aliasChanges(s).pairs);
+  return html`${s.aliases.map((alias, i) => html`${i === 0 ? "" : ", "}${marked(alias, was.get(alias))}`)}`;
 }
 
 function subjectForms(s: ListedSubject, viewer: Viewer): Html {
@@ -156,8 +171,6 @@ ${s.revertable ? html`<form method="post" action="/v1/reviews">${fields("revert"
 </div>`;
 }
 
-const aliasList = (aliases: readonly string[]): Html => html`${aliases.map((alias, i) => html`${i === 0 ? "" : ", "}<bdi>${alias}</bdi>`)}`;
-
 function subjectItem(s: ListedSubject, viewer: Viewer): Html {
   const given = s.givenBy === undefined ? html`unknown` : html`${viewer.grantLabel(s.givenBy.changedBy)}, ${when(s.givenBy.changedAt, viewer.zone)}`;
   return html`<article class="change" id="sealed-${s.id}" aria-labelledby="hs-${s.id}">
@@ -166,7 +179,7 @@ function subjectItem(s: ListedSubject, viewer: Viewer): Html {
 ${checkThisName(s)}
 ${s.unusualCharacters ? html`<p class="meta"><span class="pill-caution">Unusual characters: may imitate another name</span></p>` : ""}
 <dl class="facts"><dt>Name now</dt><dd lang="">${markedName(s)}</dd>
-${s.aliases.length === 0 ? "" : html`<dt>Also called</dt><dd lang="">${aliasList(s.aliases)}</dd>`}
+${s.aliases.length === 0 ? "" : html`<dt>Also called</dt><dd lang="">${markedAliases(s)}</dd>`}
 <dt>Confirmed name</dt><dd>${s.confirmed === null ? "none yet" : html`<bdi lang="">${s.confirmed.name}</bdi>`}</dd>
 <dt>Name given by</dt><dd>${given}</dd>
 <dt>Sealed entries</dt><dd><ul class="list refs">${s.entries.map((e) => html`<li>${e.kind} <code>${e.ref}</code></li>`)}</ul></dd></dl>

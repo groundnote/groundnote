@@ -1,5 +1,6 @@
 import type { Db } from "../db/connection.js";
 import { confirmedName, differsFromConfirmed } from "../graph/confirmed-name.js";
+import { sealedRef } from "./ref.js";
 
 /**
  * Subjects of sealed versions, read only (architecture.md §16.4, §16.13 3b): the current row of a version, whether its
@@ -88,7 +89,7 @@ export function sealedEntriesOf(db: Db, scope: string, entityId: string): { kind
     .prepare(`SELECT e.kind, s.entry_id, s.n FROM (${CURRENT}) s JOIN sealed_entry e ON e.id = s.entry_id
         WHERE s.subject_type = 'entity' AND s.subject_ref = ? ORDER BY e.seq, s.n`)
     .all(`entity/${entityId}`) as { kind: string; entry_id: string; n: number }[];
-  return rows.map((row) => ({ kind: row.kind, ref: `groundnote:sealed/${scope}/${row.entry_id.slice(scope.length + 1)}@${String(row.n)}` }));
+  return rows.map((row) => ({ kind: row.kind, ref: sealedRef(scope, row.entry_id.slice(scope.length + 1), row.n) }));
 }
 
 /** Who gave the entity its current name and when: `changed_by` and `changed_at` of the earliest version since it has it. */

@@ -20,6 +20,7 @@ import { intakeMove, intakeUpdate, type IntakeDeps } from "../../src/structure/p
 import { targetOf, type Target } from "../../src/structure/request.js";
 import { reviewStructure, type StructureContext } from "../../src/structure/review.js";
 import { closeStores } from "../support/db.js";
+import { sealedInsert, subject as subjectRow } from "../support/sealed.js";
 import { chainKeys, pinEpoch, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { graphFixture, seedEntity, type GraphFixture } from "../graph/support.js";
 
@@ -104,6 +105,7 @@ describe("the listing under sealed-subject", () => {
     const page = String(await sealedSection(VIEWER, read));
     expect(page).toContain("groundnote:sealed/acme/s0001@1");
     expect(page).toContain(`value="entity/${person}@1"`);
+    expect(page, "R1: a pending create is reverted by archiving").toContain("Revert: archive the new entity");
     expect(page).not.toContain(VALUE);
     expect(confirmSingly(s, person).ok).toBe(true);
     expect(listed(s, person)).toBe(false);
@@ -140,6 +142,8 @@ describe("the listing under sealed-subject", () => {
     );
     expect(page, "the label equals the confirmed name: no second warning").not.toContain("the name it was sealed under");
     expect(page).toContain("<dd lang=\"\"><bdi><mark>\u0410</mark>nna Beispiel</bdi></dd>");
+    expect(page, "R1: a pending rename is reverted to the state before").toContain("Revert to the state before");
+    expect(page).not.toContain("Revert: archive the new entity");
     expect(page).toContain("Unusual characters");
   });
 
@@ -153,6 +157,7 @@ describe("the listing under sealed-subject", () => {
       "Alias “<bdi>B\u0435a</bdi>”: Looks the same but is a different name: letter 2 is Cyrillic <bdi>\u0435</bdi> (<code>U+0435</code>), the confirmed alias “<bdi>Bea</bdi>” has Latin <bdi>e</bdi> (<code>U+0065</code>).",
     );
     expect(page).toContain("<bdi>\u202Etsum</bdi>");
+    expect(page, "the alias is marked like the name").toContain("<bdi>B<mark>\u0435</mark>a</bdi>");
     expect(page).toContain("<h3 id=\"hs-acme-e0007\"><bdi lang=\"\">Bea Muster</bdi>");
     expect(page, "D3: the revert names what it does").toContain("Revert: archive the new entity");
   });
@@ -164,6 +169,18 @@ describe("the listing under sealed-subject", () => {
     const page = String(await sealedSection(VIEWER, listing(s)));
     expect(page).not.toContain("<script>");
     expect(page).toContain("&lt;script&gt;");
+  });
+
+  it("lists an entity whose label differs while name and aliases equal the confirmed ones (R3)", async () => {
+    const s = await setup();
+    const person = createEntity(s.deps, { type: "person", name: "Anna Beispiel", parent_id: null }).entity.id;
+    expect(confirmSingly(s, person).ok).toBe(true);
+    await seal(s, person);
+    expect(listed(s, person)).toBe(false);
+    sealedInsert(s.db, "sealed_version_subject", subjectRow("acme-s0001", 1, 2, { subject_type: "entity", subject_ref: `entity/${person}`, subject_label: "Anna B.", by: "person:7" }));
+    expect(listed(s, person)).toBe(true);
+    const page = String(await sealedSection(VIEWER, listing(s)));
+    expect(page).toContain("the name it was sealed under “<bdi>Anna B.</bdi>”");
   });
 
   it("names each differing letter after the common start and end, and its script", () => {
@@ -182,6 +199,7 @@ describe("the listing under sealed-subject", () => {
     const page = String(await structurePage(VIEWER, "acme", { items: [], groups: [], requests: [], sealed: read }, null, null));
     expect(page).toContain("1 name of a sealed subject waits for your confirmation. Nothing else is waiting.");
     expect(page).toContain("No other structure changes in acme.");
+    expect(page, "R1: after the bulk confirm nothing waits to be taken back").not.toContain('name="verdict" value="revert"');
     const overview = String(await structureSection("acme", structureSummary(s.db), read));
     expect(overview).toContain('<a href="/approval/structure?scope=acme#sealed-h">1 name of a sealed subject waits for your confirmation.</a>');
     expect(overview).not.toContain("No structure changes in acme.");
