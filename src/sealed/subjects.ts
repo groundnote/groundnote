@@ -1,5 +1,6 @@
 import type { Db } from "../db/connection.js";
-import { confirmedName } from "../graph/confirmed-name.js";
+import { confirmedName, differsFromConfirmed } from "../graph/confirmed-name.js";
+import { sealedRef } from "./ref.js";
 
 /**
  * Subjects of sealed versions, read only (architecture.md §16.4, §16.13 3b): the current row of a version, whether its
@@ -50,6 +51,45 @@ export function isSealedSubject(db: Db, entityId: string): boolean {
 export function labelConfirmed(db: Db, row: SubjectRow): boolean {
   if (row.type !== "entity" || row.ref === null || row.label === null) return false;
   return confirmedName(db, row.ref.slice("entity/".length))?.name === row.label;
+}
+
+/**
+ * The entity is listed under `sealed-subject` (architecture.md §16.4, §16.13 3c), computed on read: it is the current
+ * subject of a sealed version, and it has no confirmed name, or its current name or aliases differ from the confirmed
+ * ones, or a current label differs from the confirmed name.
+ */
+export function listedUnderSealedSubject(db: Db, entity: { id: string; name: string; aliases: string }): boolean {
+  const rows = versionsOfEntity(db, entity.id);
+  if (rows.length === 0) return false;
+  const confirmed = confirmedName(db, entity.id);
+  if (confirmed === null || differsFromConfirmed(db, entity)) return true;
+  return rows.some((row) => row.label !== confirmed.name);
+}
+
+/**
+ * Bulk and move refuse the entity with `name-unconfirmed` (§16.4): it has a confirmed name its current name or aliases
+ * differ from, or it is listed under `sealed-subject`. Only in a scope under `sealed.scopes` (C1); the caller checks that.
+ */
+export function nameUnconfirmed(db: Db, entity: { id: string; name: string; aliases: string }): boolean {
+  return differsFromConfirmed(db, entity) || listedUnderSealedSubject(db, entity);
+}
+
+/** The entities that are the current subject of a sealed version, in the order of their first entry. */
+export function subjectEntities(db: Db): string[] {
+  const rows = db
+    .prepare(`SELECT s.subject_ref FROM (${CURRENT}) s JOIN sealed_entry e ON e.id = s.entry_id
+        WHERE s.subject_type = 'entity' GROUP BY s.subject_ref ORDER BY min(e.seq)`)
+    .all() as { subject_ref: string }[];
+  return rows.map((row) => row.subject_ref.slice("entity/".length));
+}
+
+/** The sealed versions whose current subject is the entity, by kind and ref (§16.10), never a value. */
+export function sealedEntriesOf(db: Db, scope: string, entityId: string): { kind: string; ref: string }[] {
+  const rows = db
+    .prepare(`SELECT e.kind, s.entry_id, s.n FROM (${CURRENT}) s JOIN sealed_entry e ON e.id = s.entry_id
+        WHERE s.subject_type = 'entity' AND s.subject_ref = ? ORDER BY e.seq, s.n`)
+    .all(`entity/${entityId}`) as { kind: string; entry_id: string; n: number }[];
+  return rows.map((row) => ({ kind: row.kind, ref: sealedRef(scope, row.entry_id.slice(scope.length + 1), row.n) }));
 }
 
 /** Who gave the entity its current name and when: `changed_by` and `changed_at` of the earliest version since it has it. */

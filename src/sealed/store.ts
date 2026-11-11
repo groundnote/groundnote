@@ -6,6 +6,7 @@ import { checkBlobStructure } from "./blob-structure.js";
 import { blobTierAllowed, chainFor, encryptionRecipients, type Failure, type PinnedChains, type Tier } from "./chain.js";
 import { sealingHead } from "./chain-store.js";
 import { sealEnvelope, type EnvelopeContent } from "./envelope.js";
+import { sealedRef } from "./ref.js";
 import type { Subject } from "./statements.js";
 import { versionsOfEntity } from "./subjects.js";
 
@@ -199,7 +200,7 @@ export function commitSeal(db: Db, ctx: SealContext, prepared: Prepared, now: Da
   db.prepare("INSERT INTO sealed_blob (entry_id, n, gen, tier, epoch, blob, blob_sha256) VALUES (?, 1, 1, ?, ?, ?, ?)").run(
     entryId, prepared.tier, prepared.epoch, prepared.blob, prepared.blobSha256,
   );
-  return { ok: true, sealed: { entryId, sid: prepared.sid, n: 1, ref: `groundnote:sealed/${prepared.scope}/${prepared.sid}@1` } };
+  return { ok: true, sealed: { entryId, sid: prepared.sid, n: 1, ref: sealedRef(prepared.scope, prepared.sid, 1) } };
 }
 
 /**

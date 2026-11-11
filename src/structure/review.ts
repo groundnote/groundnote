@@ -4,13 +4,13 @@ import { tombstoneOf } from "../domain/redacted.js";
 import { dayInZone } from "../domain/time.js";
 import { moveInClosure } from "../graph/closure.js";
 import { writeEntityFts } from "../graph/fts.js";
-import { differsFromConfirmed } from "../graph/confirmed-name.js";
 import { entityRef, linkRef, reviewId } from "../graph/ids.js";
 import { uniqueKey } from "../graph/normalize.js";
 import { rejectedEnds, unsettledEnds } from "./policy/classify.js";
 import { adoptedVersions, aliasesOf, blockingDescendantCount, isSettled, levelOf, loadEntity, pendingVersions, type EntityRow, type EntityStatus } from "../graph/read.js";
 import type { Logger } from "../log.js";
 import { appendConfirmedLabel } from "../sealed/store.js";
+import { nameUnconfirmed } from "../sealed/subjects.js";
 import { releaseChildren, type PolicyContext } from "./policy/adopt.js";
 import { structureError, type ArchiveRequest, type ReviewRequest, type StructureError, type Target } from "./request.js";
 
@@ -298,8 +298,8 @@ function reviewEntity(
     const adoption = olderAdopted ? adopted.filter((v) => v >= target.version) : adopted.slice(-1);
     return revertEntity(db, context, entity, pending.length > 0 ? pending : adoption, reason ?? "", via);
   }
-  // A bulk confirm never sets a confirmed name, so it may not pass over one that differs (§16.4).
-  if (via === "bulk" && context.sealedScope && differsFromConfirmed(db, entity)) return fail(structureError("name-unconfirmed", { current }));
+  // A bulk confirm never sets a confirmed name, so it may not pass over one that differs, nor over a name listed under `sealed-subject` (§16.4).
+  if (via === "bulk" && context.sealedScope && nameUnconfirmed(db, entity)) return fail(structureError("name-unconfirmed", { current }));
   return confirmEntity(db, context, entity, pending.length > 0 ? pending : adopted, reason, via);
 }
 
