@@ -5,7 +5,7 @@ import { connect, type AddressInfo, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { createAdaptorServer } from "@hono/node-server";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { csrfToken } from "../../src/auth/csrf.js";
 import { BackupLock } from "../../src/backup/lock.js";
 import { KeyDirectory } from "../../src/keys/directory.js";
@@ -19,6 +19,7 @@ import { OpsStore } from "../../src/db/ops-store.js";
 import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
 import { ScopeStore } from "../../src/db/scope-store.js";
 import { REMEDY } from "../../src/graph/errors.js";
+import { listen } from "../../src/http/listen.js";
 import { jsonLogger } from "../../src/log.js";
 import { signPreview } from "../../src/redaction/preview.js";
 import { oldBackups, startFollowUpBackup } from "../../src/redaction/redact.js";
@@ -1320,5 +1321,51 @@ describe("the search log scrub (docs/redaction.md 4.4)", () => {
     expect((await s.redact(`rule/${RULE}`)).status).toBe(200);
     expect(termsOf(s.db, "statement")).toBe("[]");
     expect(termsOf(s.db, "foreign")).toBe('["fremdwort"]');
+  });
+});
+
+describe("POST /v1/redactions through the listener's idle timeout (D430)", () => {
+  it("answers when the compaction takes longer than the idle timeout", { timeout: 15_000 }, async () => {
+    const IDLE_MS = 200;
+    // A copy backup retries a busy compaction with a wait in between; Litestream gets one attempt and never waits.
+    const copy = { kind: "copy", directory: "/nonexistent", deadman_url: "https://hc.example.org/x", retention_days: 30, max_plain_bytes: 2 ** 30 } as const;
+    const s = await flow(undefined, {
+      config: { backup: copy },
+      backupRun: () => Promise.resolve({ ok: true, kind: "litestream", ran: false, started_at: NOW.toISOString(), finished_at: NOW.toISOString(), ops: null, scopes: [] }),
+    });
+    const exec = s.db.exec.bind(s.db);
+    const pragma = s.db.pragma.bind(s.db);
+    let vacuums = 0;
+    // The first `VACUUM` blocks longer than the idle time and a reader then holds the checkpoint back, so the purge
+    // waits before its second attempt, which runs as usual.
+    vi.spyOn(s.db, "exec").mockImplementation((sql: string) => {
+      if (sql === "VACUUM") {
+        vacuums += 1;
+        if (vacuums === 1) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, IDLE_MS + 100);
+      }
+      return exec(sql);
+    });
+    let heldBack = false;
+    vi.spyOn(s.db, "pragma").mockImplementation((source: string, options?: Database.PragmaOptions) => {
+      const rows = pragma(source, options);
+      if (source !== "wal_checkpoint(TRUNCATE)" || vacuums !== 1 || heldBack) return rows;
+      heldBack = true;
+      return [{ busy: 1, log: 0, checkpointed: 0 }];
+    });
+    const listener = await listen(s.f.app.fetch, "127.0.0.1", 0, IDLE_MS);
+    onTestFinished(() => listener.close());
+    const target = `rule/${RULE}`;
+    const shown = await s.preview(target);
+
+    const response = await fetch(`http://127.0.0.1:${String(listener.port)}/v1/redactions`, {
+      method: "POST",
+      headers: { "cf-access-jwt-assertion": s.jwt, "content-type": "application/json", origin: PUBLIC_URL, csrf: s.csrf },
+      body: JSON.stringify({ preview: shown.preview, targets: [target], category: "confidential", confirm: target }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await body(response)).toMatchObject({ tombstones: [{ target }] });
+    expect(vacuums).toBe(2);
+    await s.f.lock.idle();
   });
 });

@@ -698,7 +698,8 @@ Also touched: `graph/ids.ts` (`SOURCE_ID`), `domain/rules.ts:96`, `search/bundle
   Past it `408 read-timeout`, the stream cancelled, the connection ended; a sender that went away is `400 request-aborted`,
   which nobody reads. Both count on the address's budget. A validation request reads no body and takes no place.
 - **The listener (`src/http/listen.ts`):** `headersTimeout` 20 s, `requestTimeout` 120 s, checked every 5 s, for every public
-  route; Node's defaults let a silent client keep a connection for 330 s.
+  route; Node's defaults let a silent client keep a connection for 330 s. A connection without progress for 60 s is
+  destroyed (D430, architecture.md §6); the read time of an event body stays below that, so its `408` still comes first.
 - **A `401` here has no `remedy` and no `WWW-Authenticate`:** a grant does not help the sender (D128; D100 stays
   for every other 401). `errors.ts` needs a branch for it.
 - **Operator:** these three paths need a Cloudflare Access **bypass**; the service does its own check. Behind a proxy set

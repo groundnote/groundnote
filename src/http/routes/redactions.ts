@@ -23,6 +23,7 @@ import {
 import { RedactionRequest, RedactionTarget, type RedactionResult } from "../../redaction/schemas.js";
 import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { ApiError, readForm, readJson, validationFailed } from "../errors.js";
+import { liftIdleTimeout } from "../idle-timeout.js";
 
 export const PreviewQuery = z.object({ scope: ScopeName, target: RedactionTarget }).strict();
 
@@ -122,6 +123,7 @@ function answerLeft(env: unknown): Promise<void> {
   });
 }
 
+
 /**
  * `POST /v1/redactions`, the check order of docs/redaction.md 5.5. The lock of run, probe and verify is
  * held from step 6 on and passes to the follow-up in step 12, so no copy overlaps a redaction.
@@ -170,6 +172,8 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
     const release = deps.backup.lock.tryAcquire("redact");
     if (release === null) throw new ApiError(409, "backup-running");
     let outcome;
+    // The transaction and the purge's `VACUUM` run without traffic and wait between compaction attempts (D430).
+    const armIdleTimeout = liftIdleTimeout(c.env);
     try {
       if (!stampUnchanged(db, payload)) throw new ApiError(409, "preview-outdated");
       if (requiredMissing(db, payload.primary, request.targets).length > 0) {
@@ -196,6 +200,8 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
       // The scope transaction failed: the journal is ahead of the file, and the answer is the one every later request gets.
       if (deps.scopes.lockReason(payload.scope) === "redaction-replay-failed") throw new ScopeLockedError(payload.scope, "redaction-replay-failed");
       throw refused(error);
+    } finally {
+      armIdleTimeout();
     }
 
     const settled = outcome;

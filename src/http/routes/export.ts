@@ -4,6 +4,7 @@ import { buildExport, exportArchive } from "../../export/export.js";
 import { encryptBuffer } from "../../keys/age.js";
 import { callerOf, type App, type RouteDeps } from "../app.js";
 import { ApiError, validationFailed } from "../errors.js";
+import { liftIdleTimeout } from "../idle-timeout.js";
 
 /** `<scope>-export-20261105T120000Z.tar.gz.age` */
 export function exportFileName(scope: string, at: Date): string {
@@ -22,10 +23,18 @@ export function registerExport(app: App, deps: RouteDeps): void {
     const key = deps.ops.currentKey(scope.data);
     if (deps.env.keyDir === undefined || key === undefined) throw new ApiError(409, "key-missing");
     const at = deps.now();
-    const result = buildExport(db, { zone: deps.config.zone, now: at });
-    const plain = exportArchive(result);
-    if (plain.length > deps.config.backup.max_plain_bytes) throw new ApiError(409, "backup-too-large");
-    const archive = await encryptBuffer(plain, key.recipient);
+    // Building, gzipping and encrypting up to `max_plain_bytes` runs without traffic before the first byte (D430).
+    const armIdleTimeout = liftIdleTimeout(c.env);
+    let result;
+    let archive;
+    try {
+      result = buildExport(db, { zone: deps.config.zone, now: at });
+      const plain = exportArchive(result);
+      if (plain.length > deps.config.backup.max_plain_bytes) throw new ApiError(409, "backup-too-large");
+      archive = await encryptBuffer(plain, key.recipient);
+    } finally {
+      armIdleTimeout();
+    }
     logAccess([db], { caller, operation: "export", outcome: 200, crossScope: false, refs: [], at });
     deps.log.info("export", {
       grant: caller.grant.id,
