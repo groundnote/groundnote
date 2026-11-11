@@ -409,6 +409,11 @@ export function pinDecision(
 
 export type Tier = RecipientSet["tier"];
 
+/** The age recipients of a pinned epoch in set order: the only recipients a blob of that chain goes to (16.5). */
+export function encryptionRecipients(pinned: PinnedEpoch): string[] {
+  return pinned.set.recipients.map((recipient) => recipient.recipient);
+}
+
 /** The chain a blob goes to: `max(scope tier, kind min_tier)` (16.5). */
 export function chainFor(scopeTier: Tier, minTier: "strict" | undefined): Tier {
   return minTier === "strict" ? "strict" : scopeTier;

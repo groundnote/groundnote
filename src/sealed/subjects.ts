@@ -1,0 +1,86 @@
+import type { Db } from "../db/connection.js";
+import { confirmedName } from "../graph/confirmed-name.js";
+
+/**
+ * Subjects of sealed versions, read only (architecture.md §16.4, §16.13 3b): the current row of a version, whether its
+ * label is confirmed, who gave the name, and whether an entity is a sealed subject. `store.ts` writes the rows. The import
+ * closure holds no file the structure policy may not import (AT1c), so `classify.ts` reads it.
+ */
+
+export interface SubjectRow {
+  entryId: string;
+  n: number;
+  seq: number;
+  type: "entity" | "external" | "unresolved";
+  ref: string | null;
+  label: string | null;
+}
+
+const CURRENT = `SELECT s.entry_id, s.n, s.seq, s.subject_type, s.subject_ref, s.subject_label FROM sealed_version_subject s
+  WHERE s.seq = (SELECT max(seq) FROM sealed_version_subject m WHERE m.entry_id = s.entry_id AND m.n = s.n)`;
+
+interface Raw {
+  entry_id: string;
+  n: number;
+  seq: number;
+  subject_type: SubjectRow["type"];
+  subject_ref: string | null;
+  subject_label: string | null;
+}
+
+const toRow = (raw: Raw): SubjectRow => ({ entryId: raw.entry_id, n: raw.n, seq: raw.seq, type: raw.subject_type, ref: raw.subject_ref, label: raw.subject_label });
+
+/** The current subject row of one version: the one with the highest `seq`. */
+export function currentSubject(db: Db, entryId: string, n: number): SubjectRow | undefined {
+  const raw = db.prepare(`${CURRENT} AND s.entry_id = ? AND s.n = ?`).get(entryId, n) as Raw | undefined;
+  return raw === undefined ? undefined : toRow(raw);
+}
+
+/** Every version whose current subject is the entity. */
+export function versionsOfEntity(db: Db, entityId: string): SubjectRow[] {
+  return (db.prepare(`${CURRENT} AND s.subject_type = 'entity' AND s.subject_ref = ?`).all(`entity/${entityId}`) as Raw[]).map(toRow);
+}
+
+/** The entity is the current subject of a sealed version: a rename of it waits under `sealed-subject`. */
+export function isSealedSubject(db: Db, entityId: string): boolean {
+  return versionsOfEntity(db, entityId).length > 0;
+}
+
+/** Derived at every check, never stored: an entity row's label equals the entity's confirmed name now (16.4). */
+export function labelConfirmed(db: Db, row: SubjectRow): boolean {
+  if (row.type !== "entity" || row.ref === null || row.label === null) return false;
+  return confirmedName(db, row.ref.slice("entity/".length))?.name === row.label;
+}
+
+/** Who gave the entity its current name and when: `changed_by` and `changed_at` of the earliest version since it has it. */
+export function nameGivenBy(db: Db, entityId: string): { changedBy: string; changedAt: string } | undefined {
+  const versions = db.prepare("SELECT name, changed_by, changed_at FROM entity_version WHERE id = ? ORDER BY version DESC").all(entityId) as {
+    name: string;
+    changed_by: string;
+    changed_at: string;
+  }[];
+  const current = versions[0];
+  if (current === undefined) return undefined;
+  const since = versions.findIndex((version) => version.name !== current.name);
+  const giver = versions[(since === -1 ? versions.length : since) - 1] ?? current;
+  return { changedBy: giver.changed_by, changedAt: giver.changed_at };
+}
+
+/**
+ * The other ends of `same_as` links of the entity that a person confirmed (16.4, condition of the 3a security review): a
+ * match that follows a merge goes only through these. A review with `via = 'copy'` was copied by a merge or a split and
+ * confirms nothing; one with `via` null comes from before PR 3, its path is unknown, and it counts neither (fail-closed).
+ * An ended link counts neither. No production caller yet: groundwork for the resolution of PR 9 and 10.
+ */
+export function confirmedSameAs(db: Db, entityId: string): string[] {
+  const rows = db
+    .prepare(
+      `SELECT CASE WHEN l.from_ref = @ref THEN l.to_ref ELSE l.from_ref END AS other FROM link l
+         JOIN review r ON r.target = 'link/' || l.id
+        WHERE l.type = 'same_as' AND l.valid_to IS NULL AND (l.from_ref = @ref OR l.to_ref = @ref)
+          AND r.verdict = 'confirm' AND r.via IS NOT NULL AND r.via <> 'copy'
+        ORDER BY l.seq`,
+    )
+    .all({ ref: `entity/${entityId}` }) as { other: string }[];
+  return rows.map((row) => row.other);
+}

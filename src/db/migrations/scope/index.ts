@@ -32,7 +32,8 @@ import { migration as m0040 } from "./0040-sealed.js";
 import { migration as m0041 } from "./0041-sealed-pin-confirm.js";
 import { migration as m0042 } from "./0042-sealed-rebase.js";
 import { migration as m0043 } from "./0043-review-via.js";
+import { migration as m0044 } from "./0044-sealed-blob-epoch.js";
 
 export const scopeMigrations: readonly Migration[] = [
-  m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0008, m0009, m0010, m0011, m0012, m0013, m0014, m0017, m0020, m0023, m0024, m0029, m0030, m0031, m0032, m0033, m0034, m0035, m0036, m0037, m0038, m0039, m0040, m0041, m0042, m0043,
+  m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0008, m0009, m0010, m0011, m0012, m0013, m0014, m0017, m0020, m0023, m0024, m0029, m0030, m0031, m0032, m0033, m0034, m0035, m0036, m0037, m0038, m0039, m0040, m0041, m0042, m0043, m0044,
 ];

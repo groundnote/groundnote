@@ -10,7 +10,7 @@ sources in three weeks produced about 550 single reviews of entities and links. 
 
 | # | Question | Decision | Rejected alternative |
 |---|---|---|---|
-| O1 | Who adopts? | Code only: `src/structure/policy/**`, after a deterministic classification (`s2`). No model, no tool input, no route sets it. | A model or an agent flag: it can be steered by the text it judges. |
+| O1 | Who adopts? | Code only: `src/structure/policy/**`, after a deterministic classification (`s3`). No model, no tool input, no route sets it. | A model or an agent flag: it can be steered by the text it judges. |
 | O2 | Where is an adoption stored? | Two new append-only tables, `structure_classification` and `structure_adoption`. The policy writes no `entity_version`, `review` or `link` row. | Rebuilding `review` and `entity_version` with a policy origin (the hint of D83): weakens the person-only CHECKs and drops other slices' triggers on those tables (D141). |
 | O3 | Do modes A and B differ? | No. Both adopt unless a mandatory exception applies; sensitive classes are about rule text (D142). Mode C (`manual`) never adopts. | Treating every `person` entity as `personal-data` in B: B would keep the whole P3 load. |
 | O4 | What does the status say? | `entity.status` stays what a person decided: `unconfirmed` until a person confirms. `pending: false` and `auto_adopted_at` carry the adoption (D143). | Mapping to `active`: "active" would no longer mean "a person confirmed". |
@@ -36,7 +36,7 @@ An idempotent answer (`moved: false`, `updated: false`, `created: false`) writes
 classification. The answer gains `adoption: "auto" | "review"`, `reasons: Reason[]` and
 `marking: string | null` (`auto-adopted on <YYYY-MM-DD>` in `config.zone`, iff `auto`).
 
-## 3. Mandatory exceptions (`STRUCTURE_EXCEPTIONS`, never configurable; ruleset `s2`)
+## 3. Mandatory exceptions (`STRUCTURE_EXCEPTIONS`, never configurable; ruleset `s3`)
 
 | Exception | Applies to | Raised when | Outward reason |
 |---|---|---|---|
@@ -52,6 +52,7 @@ classification. The answer gains `adoption: "auto" | "review"`, `reasons: Reason
 | `contradiction` | link | type `contradicts` | `contradiction` |
 | `injection` | all | `detectInjectionSignals` over name, aliases, reason, evidence | `review` |
 | `secret` | all | the §5.2 secret scan over the same fields. Not a refusal: structure stays effective as today (D144b), it only never adopts | `review` |
+| `sealed-subject` | update, link | an update that renames an entity that is the current subject of a sealed version, or a `same_as` link with such an end (architecture.md §16.4, PR 3b). Only the host raises it; no model output can name it | `review` |
 
 Outward, `injection` and `secret` read `review`, so nothing about a detector reaches an agent
 (approval-modes.md §5.5). Mode `manual` adds `mode`; the daily limit is `daily-limit`. `config.approval`

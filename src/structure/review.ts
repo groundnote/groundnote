@@ -10,6 +10,7 @@ import { uniqueKey } from "../graph/normalize.js";
 import { rejectedEnds, unsettledEnds } from "./policy/classify.js";
 import { adoptedVersions, aliasesOf, blockingDescendantCount, isSettled, levelOf, loadEntity, pendingVersions, type EntityRow, type EntityStatus } from "../graph/read.js";
 import type { Logger } from "../log.js";
+import { appendConfirmedLabel } from "../sealed/store.js";
 import { releaseChildren, type PolicyContext } from "./policy/adopt.js";
 import { structureError, type ArchiveRequest, type ReviewRequest, type StructureError, type Target } from "./request.js";
 
@@ -176,6 +177,8 @@ function confirmEntity(db: Db, context: StructureContext, entity: EntityRow, pen
   }
   const newVersion = entity.status === "unconfirmed" ? insertApprovalVersion(db, context, entity, { ...stateOf(entity), status: "active" }, "confirm", reason ?? "confirmed") : null;
   const review = reviewAll(db, context, entity, pending, "confirm", reason, newVersion, via);
+  // A person's single confirm sets the confirmed name, and the subject rows of sealed versions follow it (16.4, R3).
+  if (via === "single" && context.sealedScope) appendConfirmedLabel(db, entity.id, context.grantId, context.now);
   releaseChildren(db, policyContext(context), entity.id);
   const refs = pending.map((v) => entityRef(entity.id, v));
   if (newVersion !== null) refs.push(entityRef(entity.id, newVersion));
@@ -261,6 +264,7 @@ function revertEntity(db: Db, context: StructureContext, entity: EntityRow, pend
 function confirmName(db: Db, context: StructureContext, entity: EntityRow, reason: string | null): StructureResult<Reviewed> {
   const target = entityRef(entity.id, entity.version);
   const review = insertReview(db, context, { target, verdict: "confirm", reason, newVersion: null, via: "single" });
+  appendConfirmedLabel(db, entity.id, context.grantId, context.now);
   return { ok: true, value: { review, target, status: entity.status, refs: [target] } };
 }
 

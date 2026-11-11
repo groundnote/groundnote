@@ -32,6 +32,8 @@ import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContex
 import { RateLimiter } from "./rate-limit.js";
 import { registerDecision } from "./routes/decision.js";
 import { registerRetract } from "./routes/retract.js";
+import { registerSealedRoutes } from "./routes/sealed.js";
+import type { SealDeps } from "../sealed/store.js";
 import { registerEntities } from "./routes/entities.js";
 import { EVENT_PATH, registerEvents } from "./routes/events.js";
 import { registerExport } from "./routes/export.js";
@@ -71,6 +73,8 @@ export interface AppDeps {
   memory: MemoryRuntime;
   /** Google's signing keys for the Gmail push; {@link googleKeySet} unless a test brings its own. */
   gmailKeys?: JWTVerifyGetKey;
+  /** `encryptToRecipients` of `src/keys/age.ts`: the composition root hands it to the sealed store, which imports no key (D422). */
+  sealEncrypt: SealDeps["encrypt"];
 }
 
 export interface AppEnv {
@@ -215,6 +219,7 @@ export function createApp(deps: AppDeps): App {
   registerMcp(app, routeDeps);
   registerDecision(app, routeDeps);
   registerRetract(app, routeDeps);
+  registerSealedRoutes(app, routeDeps);
   registerStructure(app, routeDeps);
   registerRedactions(app, routeDeps);
   registerApproval(app, routeDeps);

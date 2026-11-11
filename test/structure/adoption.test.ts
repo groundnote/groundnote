@@ -1361,10 +1361,10 @@ describe("what a person took back, read literally (§3)", () => {
 });
 
 describe("ruleset", () => {
-  it("every judgement and adoption names s2", () => {
+  it("every judgement and adoption names s3", () => {
     const s = setup("autonomous");
     create(s, "Vertrieb");
-    expect(s.db.prepare("SELECT ruleset FROM structure_classification").all()).toEqual([{ ruleset: "s2" }]);
-    expect(s.db.prepare("SELECT decided_by FROM structure_adoption").all()).toEqual([{ decided_by: "policy@s2" }]);
+    expect(s.db.prepare("SELECT ruleset FROM structure_classification").all()).toEqual([{ ruleset: "s3" }]);
+    expect(s.db.prepare("SELECT decided_by FROM structure_adoption").all()).toEqual([{ decided_by: "policy@s3" }]);
   });
 });

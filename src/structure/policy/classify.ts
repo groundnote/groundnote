@@ -5,15 +5,16 @@ import { parseEndpoint } from "../../graph/ids.js";
 import { normalize, tokensOf, uniqueKey } from "../../graph/normalize.js";
 import { aliasesOf, isClear, loadEntity, pendingVersions, type EntityRow, type EntityStatus } from "../../graph/read.js";
 import { findCandidates, MIN_SCORE } from "../../graph/resolve.js";
+import { isSealedSubject } from "../../sealed/subjects.js";
 import { detectInjectionSignals } from "../../security/injection-signals.js";
 import { hasUnusualCharacter, hasMixedScript } from "../../text/skeleton.js";
 
 /*
- * Mandatory exceptions of structure adoption (docs/structure-adoption.md §3, ruleset `s2`).
+ * Mandatory exceptions of structure adoption (docs/structure-adoption.md §3, ruleset `s3`).
  * Deterministic and read-only: no model, no tool input decides, and nothing here writes.
  */
 
-export const STRUCTURE_RULESET = "s2";
+export const STRUCTURE_RULESET = "s3";
 
 /** Same type, a name or new alias at least this alike: a person looks (contract constant, §3). */
 export const REVIEW_SCORE = 0.7;
@@ -261,6 +262,7 @@ export function classifyUpdate(db: Db, facts: UpdateFacts): StructureClassificat
   if (facts.row.parent_id === null) found.add("scope-question");
   if (facts.overridden || looksDuplicate(db, facts.row.id, facts.row.type, names)) found.add("duplicate");
   if (facts.renamed && facts.subtreeSize > facts.subtreeMaxNodes) found.add("large-subtree");
+  if (facts.renamed && isSealedSubject(db, facts.row.id)) found.add("sealed-subject");
   if (pendingVersions(db, facts.row.id).some((v) => v < facts.version)) found.add("earlier-pending");
   if (nameWasTakenBack(db, facts.row.type, names) || removalWasReverted(db, facts.row.id, facts.removed)) found.add("reverted-before");
   checkScripts(found, detector, names);
@@ -316,10 +318,17 @@ export function unsettledEnds(db: Db, from: string, to: string): string[] {
   return [from, to].filter((end) => endUnconfirmed(db, end));
 }
 
+/** An entity end that is the current subject of a sealed version (architecture.md §16.4). */
+function sealedEnd(db: Db, ref: string): boolean {
+  const end = parseEndpoint(ref);
+  return end?.kind === "entity" && isSealedSubject(db, end.id);
+}
+
 export function classifyLink(db: Db, facts: LinkFacts): StructureClassification {
   const found = new Set<PolicyException>();
   const detector = new Set<string>();
   if (facts.type === "same_as") found.add("duplicate");
+  if (facts.type === "same_as" && [facts.from, facts.to].some((ref) => sealedEnd(db, ref))) found.add("sealed-subject");
   if (facts.type === "contradicts") found.add("contradiction");
   if (facts.confidence !== null && facts.confidence < MIN_ADOPT_CONFIDENCE) found.add("uncertain");
   if (linkWasRejected(db, facts.from, facts.to)) found.add("reverted-before");
