@@ -11,7 +11,7 @@
  * follows a `Location` to another host. The free tier may train on what it receives, which is why
  * nothing but the synthetic sets of `eval/` may be sent with it.
  */
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -64,17 +64,23 @@ export const SCORE_QUESTION = {
  * others, or not a plausible key. The messages name the file, never its content.
  */
 export function geminiKey(path = KEY_PATH): string {
-  let stat;
+  // one descriptor for check and read, so the file cannot be swapped in between; no symlink followed
+  let fd;
   try {
-    stat = lstatSync(path);
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
     throw new Error(`no gemini-test.key at ${path}`);
   }
-  if (!stat.isFile()) throw new Error(`no gemini-test.key at ${path}: not a regular file`);
-  if ((stat.mode & 0o077) !== 0) throw new Error(`no gemini-test.key at ${path}: readable by group or others, chmod 600`);
-  const key = readFileSync(path, "utf8").trim();
-  if (!/^[A-Za-z0-9._-]{20,200}$/.test(key)) throw new Error(`no gemini-test.key at ${path}: content is not a key`);
-  return key;
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`no gemini-test.key at ${path}: not a regular file`);
+    if ((stat.mode & 0o077) !== 0) throw new Error(`no gemini-test.key at ${path}: readable by group or others, chmod 600`);
+    const key = readFileSync(fd, "utf8").trim();
+    if (!/^[A-Za-z0-9._-]{20,200}$/.test(key)) throw new Error(`no gemini-test.key at ${path}: content is not a key`);
+    return key;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** At most {@link MAX_REQUEST_CHARS} code points, so a surrogate pair is never split. */

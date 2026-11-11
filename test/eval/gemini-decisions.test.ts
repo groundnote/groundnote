@@ -1,6 +1,6 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { afterEach, describe, expect, it } from "vitest";
 import { askBody, GEMINI_MODEL, GEMINI_URL, geminiClient, geminiKey, Pacer, parseReply, SCORE_QUESTION, scoreBody, type Judge } from "../../eval/gemini/decisions.js";
@@ -263,6 +263,13 @@ describe("geminiKey", () => {
     const path = join(fresh(), "gemini-test.key");
     mkdirSync(path);
     expect(messageOf(path)).toMatch(/not a regular file/);
+  });
+
+  it("refuses a symlink, even to a valid key file", () => {
+    const target = keyFile(KEY, 0o600);
+    const link = join(dirname(target), "link.key");
+    symlinkSync(target, link);
+    expect(messageOf(link)).toBe(`no gemini-test.key at ${link}`);
   });
 
   it("refuses mode 0644 and 0640 without naming the content", () => {
