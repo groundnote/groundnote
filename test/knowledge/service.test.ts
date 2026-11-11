@@ -12,6 +12,8 @@ import { seedEntity, graphFixture } from "../graph/support.js";
 import { insert, jamieSource, NOW } from "../support/db.js";
 
 const SCOPE = "acme";
+/** A page hash no read computes. */
+const STALE = "0".repeat(64);
 
 function line(n: number, kind: EntryKind, said: string, extra: Partial<EntryLine> = {}): EntryLine {
   return { ref: `rule/acme-${String(n).padStart(4, "0")}@1`, kind, statement: `Statement number ${String(n)}.`, said_at: said, source_kind: "mail", origin: "person-confirmed", recheck: false, corroborated_by: 0, via: null, ...extra };
@@ -66,7 +68,7 @@ describe("knowledge page (docs/memory.md §5)", () => {
     w.entries.add(SCOPE, entry(line(6, "question", "2026-04-05T09:00:00Z", { origin: "proposed" }), { asked_by: null, asked_of: null, state: "open", answered_by: null }), at(w.org));
     w.entries.add(SCOPE, entry(line(7, "rule", "2026-04-06T09:00:00Z")), at(w.anna));
     w.identity.add(`entity/${w.org}`, "Acme GmbH", [{ kind: "external", system: "clickup", value: "guess" }], "proposed");
-    const page = KnowledgePage.parse(await w.service.page(SCOPE, `entity/${w.org}`));
+    const page = KnowledgePage.parse(await w.service.page(SCOPE, `entity/${w.org}`, "write"));
     expect(page.path).toEqual([{ ref: `entity/${w.org}`, name: "Acme GmbH" }]);
     expect(page.aliases).toEqual(["Acme"]);
     expect(page.identifiers).toEqual([{ kind: "external", system: "hubspot", value: "fake-42" }]);
@@ -84,29 +86,29 @@ describe("knowledge page (docs/memory.md §5)", () => {
   it("caps a section, says so, and answers the same after the cache is dropped", async () => {
     const w = world({ sectionLimit: 2 });
     for (let n = 1; n <= 3; n += 1) w.entries.add(SCOPE, entry(line(n, "rule", `2026-04-0${String(n)}T09:00:00Z`)), { entities: [`entity/${w.org}`] });
-    const first = KnowledgePage.parse(await w.service.page(SCOPE, `entity/${w.org}`));
+    const first = KnowledgePage.parse(await w.service.page(SCOPE, `entity/${w.org}`, "write"));
     expect(first.sections.rules).toMatchObject({ total: 3, truncated: true });
     expect(first.coverage).toBe("partial");
     w.db.prepare("DELETE FROM knowledge_page").run();
-    expect(await w.service.page(SCOPE, `entity/${w.org}`)).toEqual(first);
+    expect(await w.service.page(SCOPE, `entity/${w.org}`, "write")).toEqual(first);
   });
 
   it("answers null for an unknown, foreign-scope or redacted entity", async () => {
     const w = world();
-    expect(await w.service.page(SCOPE, "entity/acme-e0099")).toBeNull();
-    expect(await w.service.page("beta", `entity/${w.org}`)).toBeNull();
+    expect(await w.service.page(SCOPE, "entity/acme-e0099", "write")).toBeNull();
+    expect(await w.service.page("beta", `entity/${w.org}`, "write")).toBeNull();
     insert(w.db, "redaction", { seq: 1, id: "acme-t0001", target: `entity/${w.anna}`, category: "other", decided_by: "person:1", decided_by_identity: "a@example.org", redacted_at: "2026-11-01T10:00:00Z" });
-    expect(await w.service.page(SCOPE, `entity/${w.anna}`)).toBeNull();
+    expect(await w.service.page(SCOPE, `entity/${w.anna}`, "write")).toBeNull();
   });
 
   it("follows a merge to the target and points at it", async () => {
     const w = world();
     w.identity.merge({ from: `entity/${w.anna}`, into: `entity/${w.bernd}`, by: "person:1", at: "2026-11-01T10:00:00Z", reason: "same person", moved: { identifiers: [], links: [] } });
-    const page = KnowledgePage.parse(await w.service.page(SCOPE, `entity/${w.anna}`));
+    const page = KnowledgePage.parse(await w.service.page(SCOPE, `entity/${w.anna}`, "write"));
     expect(page).toMatchObject({ entity: `entity/${w.anna}`, merged_into: `entity/${w.bernd}` });
     expect(page.path.at(-1)).toEqual({ ref: `entity/${w.bernd}`, name: "Bernd Braun" });
     expect(w.db.prepare("SELECT entity FROM knowledge_page").pluck().all()).toEqual([`entity/${w.bernd}`]);
-    const again = KnowledgePage.parse(await w.service.page(SCOPE, `entity/${w.anna}`));
+    const again = KnowledgePage.parse(await w.service.page(SCOPE, `entity/${w.anna}`, "write"));
     expect(again.built_at).toBe(page.built_at);
     expect(w.db.prepare("SELECT count(*) FROM knowledge_page").pluck().get()).toBe(1);
   });
@@ -114,12 +116,12 @@ describe("knowledge page (docs/memory.md §5)", () => {
   it("drops a redacted entry from page and cache", async () => {
     const w = world();
     w.entries.add(SCOPE, entry(line(1, "rule", "2026-04-01T09:00:00Z", { statement: "Secret plaintext statement." })), { entities: [`entity/${w.org}`] });
-    expect(JSON.stringify(await w.service.page(SCOPE, `entity/${w.org}`))).toContain("Secret plaintext");
+    expect(JSON.stringify(await w.service.page(SCOPE, `entity/${w.org}`, "write"))).toContain("Secret plaintext");
     expect(w.db.prepare("SELECT rule FROM knowledge_page_ref").pluck().all()).toEqual(["rule/acme-0001"]);
     w.db.prepare("DELETE FROM knowledge_page_ref WHERE rule = ?").run("rule/acme-0001");
     expect(w.db.prepare("SELECT count(*) FROM knowledge_page").pluck().get()).toBe(0);
     w.entries.redact(SCOPE, "rule/acme-0001", { ref: "rule/acme-0001", redacted: { at: "2026-11-01T10:00:00Z", category: "other" } });
-    const page = await w.service.page(SCOPE, `entity/${w.org}`);
+    const page = await w.service.page(SCOPE, `entity/${w.org}`, "write");
     expect(JSON.stringify(page)).not.toContain("Secret plaintext");
     expect(JSON.stringify(w.db.prepare("SELECT * FROM knowledge_page").all())).not.toContain("Secret plaintext");
   });
@@ -128,11 +130,11 @@ describe("knowledge page (docs/memory.md §5)", () => {
     const w = world();
     const purge = DERIVED_PURGES.find((entry) => entry.name === "knowledge-page");
     w.entries.add(SCOPE, entry(line(1, "rule", "2026-04-01T09:00:00Z")), { entities: [`entity/${w.org}`] });
-    await w.service.page(SCOPE, `entity/${w.org}`);
+    await w.service.page(SCOPE, `entity/${w.org}`, "write");
     const ctx = { lexical: undefined as never };
     expect(purge?.purgeRule?.(w.db, { id: "acme-0001", seq: 1 }, ctx)).toBe(1);
     expect(w.db.prepare("SELECT count(*) FROM knowledge_page").pluck().get()).toBe(0);
-    await w.service.page(SCOPE, `entity/${w.org}`);
+    await w.service.page(SCOPE, `entity/${w.org}`, "write");
     expect(purge?.purgeEntity?.(w.db, { id: w.org, seq: 1 }, ctx)).toBe(1);
     expect(w.db.prepare("SELECT count(*) FROM knowledge_page_ref").pluck().get()).toBe(0);
   });
@@ -141,16 +143,42 @@ describe("knowledge page (docs/memory.md §5)", () => {
     const good: SummaryWriter = { write: (lines) => Promise.resolve(lines.map((l) => ({ text: `About ${l.ref}.`, refs: [l.ref] }))) };
     const w = world({ summary: good, summaryOn: true });
     w.entries.add(SCOPE, entry(line(1, "rule", "2026-04-01T09:00:00Z")), { entities: [`entity/${w.org}`] });
-    expect((await w.service.page(SCOPE, `entity/${w.org}`))?.summary).toBeNull();
+    expect((await w.service.page(SCOPE, `entity/${w.org}`, "write"))?.summary).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect((await w.service.page(SCOPE, `entity/${w.org}`))?.summary).toEqual([{ text: "About rule/acme-0001@1.", refs: ["rule/acme-0001@1"] }]);
+    expect((await w.service.page(SCOPE, `entity/${w.org}`, "write"))?.summary).toEqual([{ text: "About rule/acme-0001@1.", refs: ["rule/acme-0001@1"] }]);
 
     const bad: SummaryWriter = { write: () => Promise.resolve([{ text: "Invented.", refs: ["rule/acme-0099@1"] }, { text: "Fine.", refs: ["rule/acme-0001@1"] }]) };
     const v = world({ summary: bad, summaryOn: true });
     v.entries.add(SCOPE, entry(line(1, "rule", "2026-04-01T09:00:00Z")), { entities: [`entity/${v.org}`] });
-    await v.service.page(SCOPE, `entity/${v.org}`);
+    await v.service.page(SCOPE, `entity/${v.org}`, "write");
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect((await v.service.page(SCOPE, `entity/${v.org}`))?.summary).toBeNull();
+    expect((await v.service.page(SCOPE, `entity/${v.org}`, "write"))?.summary).toBeNull();
+  });
+
+  it("with cache read builds the same page, leaves a stale row and writes, deletes and summarises nothing (§5.4, G4)", async () => {
+    const asked: unknown[] = [];
+    const writer: SummaryWriter = { write: (lines) => { asked.push(lines); return Promise.resolve(lines.map((l) => ({ text: `About ${l.ref}.`, refs: [l.ref] }))); } };
+    const w = world({ summary: writer, summaryOn: true });
+    w.entries.add(SCOPE, entry(line(1, "rule", "2026-04-01T09:00:00Z")), { entities: [`entity/${w.org}`] });
+    const rows = (): unknown => ({ pages: w.db.prepare("SELECT * FROM knowledge_page").all(), refs: w.db.prepare("SELECT * FROM knowledge_page_ref").all() });
+    const read = await w.service.page(SCOPE, `entity/${w.org}`, "read");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rows()).toEqual({ pages: [], refs: [] });
+    expect(asked).toEqual([]);
+    w.db.prepare("INSERT INTO knowledge_page (entity, input_hash, built_at, body) VALUES (?, ?, ?, ?)").run(`entity/${w.org}`, STALE, "2026-01-01T00:00:00.000Z", JSON.stringify({ summary: null }));
+    w.db.prepare("INSERT INTO knowledge_page_ref (entity, rule) VALUES (?, ?)").run(`entity/${w.org}`, "rule/acme-0099");
+    const stale = rows();
+    expect(await w.service.page(SCOPE, `entity/${w.org}`, "read")).toEqual(read);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rows()).toEqual(stale);
+    expect(asked).toEqual([]);
+    expect(await w.service.page(SCOPE, `entity/${w.org}`, "write")).toEqual(read);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(w.db.prepare("SELECT input_hash FROM knowledge_page").pluck().all()).toEqual([read?.input_hash]);
+    expect(asked).toHaveLength(1);
+    const summarised = await w.service.page(SCOPE, `entity/${w.org}`, "read");
+    expect(summarised?.summary).toEqual([{ text: "About rule/acme-0001@1.", refs: ["rule/acme-0001@1"] }]);
+    expect(asked).toHaveLength(1);
   });
 });
 

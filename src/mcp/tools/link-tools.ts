@@ -19,8 +19,8 @@ export const LINK_LIST_DESCRIPTION =
   "List the links of one item: stored and derived ones, proposed ones with their confidence. With grouped: true on " +
   "an entity it returns everything about the entity and its descendants, grouped by kind with dates. 50 per page.";
 
-/** `link_propose` (propose) and `link_list` (read), docs/graph.md §9.2. */
-export function registerLinkTools(server: McpServer, ctx: ToolContext): void {
+/** `link_propose` (propose), docs/graph.md §9.2. */
+export function registerLinkPropose(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "link_propose",
     {
@@ -39,7 +39,10 @@ export function registerLinkTools(server: McpServer, ctx: ToolContext): void {
         wrote: (r) => r.created,
       }),
   );
+}
 
+/** `link_list` (read), docs/graph.md §9.2; registered apart from `link_propose`, since an agent has only this one. */
+export function registerLinkList(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "link_list",
     {

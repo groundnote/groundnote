@@ -103,7 +103,8 @@ const CHANNEL_KINDS: Readonly<Record<Channel, readonly GrantKind[]>> = {
 
 /**
  * The operations an agent grant may run (§5.4), an allow-list rather than a rule over the right, so a read operation
- * added later stays closed to agents until it is listed. `read_knowledge` joins with the read-only page (slice G4).
+ * added later stays closed to agents until it is listed. `read_knowledge` is listed because `entity_knowledge` reads
+ * the page for an agent with `cache: "read"` (slice G4).
  */
 export const AGENT_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "list_scopes",
@@ -114,6 +115,7 @@ export const AGENT_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "resolve_entity",
   "read_entity",
   "list_links",
+  "read_knowledge",
   "read_timeline",
   "read_open",
 ]);

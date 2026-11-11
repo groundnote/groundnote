@@ -1,12 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import type { Caller } from "../auth/scope-check.js";
+import { AGENT_OPERATIONS, type Caller, type Operation } from "../auth/scope-check.js";
 import type { McpDeps, ToolContext } from "./context.js";
 import { INSTRUCTIONS } from "./instructions.js";
 import { registerPrompts } from "./prompts.js";
 import { registerEntityRead } from "./tools/entity-read.js";
 import { registerEntityWrite } from "./tools/entity-write.js";
-import { registerLinkTools } from "./tools/link-tools.js";
+import { registerLinkList, registerLinkPropose } from "./tools/link-tools.js";
 import { registerOpenProposals } from "./tools/open-proposals.js";
 import { registerProposeRule } from "./tools/propose-rule.js";
 import { registerProvenance } from "./tools/provenance.js";
@@ -20,23 +20,44 @@ import { timelineTool } from "./tools/timeline.js";
 
 export const SERVER_NAME = "groundnote";
 
+type Registrar = (server: McpServer, ctx: ToolContext) => void;
+
+/** Every MCP tool with the operation its scope check runs, grouped by the registrar that registers it. */
+const REGISTRARS: readonly { tools: Readonly<Record<string, Operation>>; register: Registrar }[] = [
+  { tools: { scopes: "list_scopes" }, register: registerScopes },
+  { tools: { search_rules: "search" }, register: registerSearchRules },
+  { tools: { read_rule: "read_rule" }, register: registerReadRule },
+  { tools: { provenance: "provenance" }, register: registerProvenance },
+  { tools: { propose_rule: "propose" }, register: registerProposeRule },
+  { tools: { open_proposals: "list_proposals" }, register: registerOpenProposals },
+  { tools: { rule_retract: "retract" }, register: registerRuleRetract },
+  { tools: { entity_resolve: "resolve_entity", entity_tree: "read_entity", entity_path: "read_entity" }, register: registerEntityRead },
+  { tools: { entity_create: "create_entity", entity_move: "move_entity", entity_update: "update_entity" }, register: registerEntityWrite },
+  { tools: { link_propose: "propose_link" }, register: registerLinkPropose },
+  { tools: { link_list: "list_links" }, register: registerLinkList },
+  { tools: { entity_knowledge: "read_knowledge" }, register: (server, ctx) => { entityKnowledgeTool(ctx.memory.knowledge)(server, ctx); } },
+  { tools: { timeline: "read_timeline" }, register: (server, ctx) => { timelineTool(ctx.memory.knowledge)(server, ctx); } },
+  { tools: { open_items: "read_open" }, register: (server, ctx) => { openItemsTool(ctx.memory.knowledge)(server, ctx); } },
+];
+
+/** The operation of every MCP tool (§5.4). */
+export const TOOL_OPERATION: Readonly<Record<string, Operation>> = Object.fromEntries(REGISTRARS.flatMap(({ tools }) => Object.entries(tools)));
+
+/**
+ * The registrars a caller is served: an agent grant only those whose tools all run an operation of `AGENT_OPERATIONS`
+ * (§5.4), so another tool is unknown to it; step 4 of the scope check stays the guard behind.
+ */
+function servedTo(caller: Caller): typeof REGISTRARS {
+  if (caller.grant.kind !== "agent") return REGISTRARS;
+  return REGISTRARS.filter(({ tools }) => Object.values(tools).every((operation) => AGENT_OPERATIONS.has(operation)));
+}
+
 /** A server for one request; every tool is bound to the caller authenticated before it. */
 export function createMcpServer(ctx: ToolContext): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: ctx.version }, { instructions: INSTRUCTIONS });
-  registerScopes(server, ctx);
-  registerSearchRules(server, ctx);
-  registerReadRule(server, ctx);
-  registerProvenance(server, ctx);
-  registerProposeRule(server, ctx);
-  registerOpenProposals(server, ctx);
-  registerRuleRetract(server, ctx);
-  registerEntityRead(server, ctx);
-  registerEntityWrite(server, ctx);
-  registerLinkTools(server, ctx);
-  entityKnowledgeTool(ctx.memory.knowledge)(server, ctx);
-  timelineTool(ctx.memory.knowledge)(server, ctx);
-  openItemsTool(ctx.memory.knowledge)(server, ctx);
-  registerPrompts(server);
+  const served = servedTo(ctx.caller);
+  for (const { register } of served) register(server, ctx);
+  registerPrompts(server, new Set(served.flatMap(({ tools }) => Object.keys(tools))));
   return server;
 }
 

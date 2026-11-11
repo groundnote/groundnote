@@ -27,7 +27,9 @@ export function entityKnowledgeTool(knowledge: KnowledgeReadPort): (server: McpS
       { title: "Knowledge about an entity", description: ENTITY_KNOWLEDGE_DESCRIPTION, inputSchema: KnowledgeQuery, annotations: { readOnlyHint: true, openWorldHint: false } },
       ({ id, limit }) =>
         runToolAsync(ctx.log, "entity_knowledge", async () => {
-          const { value } = await readPage({ ...ctx, knowledge }, ctx.caller, id);
+          // an agent leaves the shared page cache and its summary to the persons who read (§5.4)
+          const cache = ctx.caller.grant.kind === "agent" ? "read" : "write";
+          const { value } = await readPage({ ...ctx, knowledge }, ctx.caller, id, cache);
           if (value === null) throw new ToolError("not-found");
           const page = limit === undefined ? value : limitSections(value, limit);
           return fitAnswer(page, cutKnowledgePage, resultChars, MCP_ANSWER_MAX_CHARS) ?? tooLarge();

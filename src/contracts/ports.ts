@@ -216,9 +216,15 @@ export interface EntryReadPort {
   get(scope: string, ref: EntryRef): Promise<RenderableEntry | Redacted | null>;
 }
 
+/**
+ * Whether a page read may settle the shared page cache (`write`) or must leave it as it is (`read`): an agent grant
+ * reads with `read`, so it writes no shared state and starts no summary booked to no grant (architecture.md §5.4).
+ */
+export type KnowledgeCache = "write" | "read";
+
 /** Package 5 implements it; package 6 measures its suites through it, package `view` renders it. */
 export interface KnowledgeReadPort {
-  page(scope: string, entity: EntityRef): Promise<KnowledgePage | null>;
+  page(scope: string, entity: EntityRef, cache: KnowledgeCache): Promise<KnowledgePage | null>;
   timeline(scope: string, query: TimelineQuery): Promise<Timeline>;
   open(query: OpenQuery): Promise<OpenItems>;
 }

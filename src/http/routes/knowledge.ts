@@ -23,7 +23,7 @@ export function knowledgeRoutes(knowledge: KnowledgeReadPort): (app: App, deps: 
     const reads = { ...deps, knowledge };
     app.get("/v1/entities/:id/knowledge", async (c) => {
       const input = parse(KnowledgeQuery, { ...query(c), id: c.req.param("id") });
-      const { value } = await readPage(reads, callerOf(c), input.id);
+      const { value } = await readPage(reads, callerOf(c), input.id, "write");
       if (value === null) throw new ApiError(404, "not-found");
       return c.json(input.limit === undefined ? value : limitSections(value, input.limit), 200);
     });
