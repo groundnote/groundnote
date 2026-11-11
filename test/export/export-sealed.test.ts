@@ -1,17 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { buildExport, EXPORT_FORMAT, EXPORTED_TABLES, OMITTED_COLUMNS } from "../../src/export/export.js";
 import { addEntity, emptyScope } from "../support/redaction.js";
-import { ageBlob, seedSealed } from "../support/sealed.js";
+import { ageBlob, seedOperations, seedSealed } from "../support/sealed.js";
 
 // architecture.md §16.4 (O6), D419: the sealed tables leave in history.jsonl without the age file. Invented data only.
 
 const NOW = new Date("2026-11-10T09:30:00Z");
-const SEALED = ["sealed_recipient_set", "sealed_entry", "sealed_version", "sealed_version_subject", "sealed_blob", "sealed_blob_check", "sealed_pin_confirm"];
+const SEALED = [
+  "sealed_recipient_set", "sealed_entry", "sealed_version", "sealed_version_subject", "sealed_blob", "sealed_blob_check", "sealed_pin_confirm",
+  "sealed_operation", "sealed_operation_signature", "sealed_operation_revoke",
+];
 
 describe("export of sealed entries", () => {
   const db = emptyScope();
   addEntity(db, 1, null);
   seedSealed(db);
+  seedOperations(db);
   const out = buildExport(db, { zone: "Europe/Berlin", now: NOW });
   const history = out.files.find((f) => f.name === "history.jsonl")?.content.toString("utf8") ?? "";
   const lines = history.trim().split("\n").map((line) => JSON.parse(line) as { table: string; row: Record<string, unknown> });
@@ -22,6 +26,7 @@ describe("export of sealed entries", () => {
     for (const table of SEALED) expect(EXPORTED_TABLES, table).toContain(table);
     expect(Object.fromEntries(SEALED.map((t) => [t, out.manifest.counts[t]]))).toEqual({
       sealed_recipient_set: 2, sealed_entry: 2, sealed_version: 2, sealed_version_subject: 3, sealed_blob: 2, sealed_blob_check: 1, sealed_pin_confirm: 1,
+      sealed_operation: 1, sealed_operation_signature: 1, sealed_operation_revoke: 1,
     });
   });
 
