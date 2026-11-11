@@ -79,8 +79,13 @@ function tooLarge(): ApiError {
 
 /** What a read of this request has to reserve: the declared length, or the whole limit when none is declared. */
 export function bytesToReserve(request: Request, limit: number): number {
+  return declaredLength(request, limit) ?? limit;
+}
+
+/** The declared length of a request's body, `undefined` when it declares none; over `limit` is `413`. */
+export function declaredLength(request: Request, limit: number): number | undefined {
   const declared = request.headers.get("content-length") ?? "";
-  if (!DECLARED_LENGTH.test(declared)) return limit;
+  if (!DECLARED_LENGTH.test(declared)) return undefined;
   if (Number(declared) > limit) throw tooLarge();
   return Number(declared);
 }
@@ -88,8 +93,9 @@ export function bytesToReserve(request: Request, limit: number): number {
 /**
  * Reads at most `limit` bytes within `timeoutMs`. Over the limit is `413` and past the time `408`, both
  * cancel the stream, which ends the connection; a sender that went away is `400`, for nobody to read.
+ * `beforeHold` sees each chunk's size before the chunk is held; an `ApiError` it throws ends the read the same way.
  */
-export async function readWithin(request: Request, limit: number, timeoutMs: number): Promise<Buffer> {
+export async function readWithin(request: Request, limit: number, timeoutMs: number, beforeHold?: (bytes: number) => void): Promise<Buffer> {
   if (request.body === null) return Buffer.alloc(0);
   const reader = request.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   let timer: NodeJS.Timeout | undefined;
@@ -107,6 +113,7 @@ export async function readWithin(request: Request, limit: number, timeoutMs: num
       if (done) return Buffer.concat(chunks);
       total += value.byteLength;
       if (total > limit) throw tooLarge();
+      beforeHold?.(value.byteLength);
       chunks.push(value);
     }
   } catch (error) {

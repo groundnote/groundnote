@@ -206,6 +206,21 @@ describe("sources import (§16.3)", () => {
     expect(r.answer).toMatchObject({ created: 1, failed: [] });
   });
 
+  it("503 source-busy waits for Retry-After like 429 and sends the same message again (D429)", async () => {
+    const busy = (): Response => Response.json({ error: "source-busy", retry_after_s: 90 }, { status: 503, headers: { "retry-after": "90" } });
+    const r = await json("mail.eml", MAIL("eins"), (q, nth) => (nth === 1 ? busy() : created(q, nth)));
+    expect(r.slept).toEqual([90_000]);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[0]?.body).toEqual(r.sent[1]?.body);
+    expect(r.answer).toMatchObject({ created: 1, failed: [] });
+  });
+
+  it("another 503 is the message's code, without a wait", async () => {
+    const r = await json("mail.eml", MAIL("eins"), () => Response.json({ error: "scope-locked" }, { status: 503, headers: { "retry-after": "5" } }));
+    expect(r.slept).toEqual([]);
+    expect(r.answer).toMatchObject({ failed: [{ index: 0, code: "scope-locked" }] });
+  });
+
   it("a service that keeps answering 429 ends this message, not the run", async () => {
     const r = await json("mail.eml", MAIL("eins"), () => Response.json({ error: "rate-limited" }, { status: 429 }));
     expect(r.slept).toHaveLength(5);

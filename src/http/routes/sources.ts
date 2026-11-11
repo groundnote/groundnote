@@ -10,7 +10,7 @@ import { checkSourceContent, checkSourceShape, MAIL_NO_TEXT, SOURCE_CONTROL_CHAR
 import { callerOf, SOURCES_BODY_LIMIT, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { BodyReads } from "../body-reads.js";
 import { ApiError, parseJson, validationFailed } from "../errors.js";
-import { bytesToReserve, readWithin } from "../event-reads.js";
+import { declaredLength, readWithin } from "../event-reads.js";
 
 /** One answer for every conflict (docs/feeders.md §6.1, cases 2, 6, 9): the reason goes to the process log only. */
 export const SOURCE_CONFLICT_MESSAGE = "this source id cannot be stored again with this request";
@@ -19,10 +19,10 @@ export const SOURCES_PATH = "/v1/sources";
 /** The time a body has to arrive; 10 MiB in it needs about 0.9 Mbit/s (architecture.md 6.2, D429). */
 export const SOURCES_READ_TIMEOUT_MS = 90_000;
 /**
- * Bodies at the full limit a grant and the instance read and store at once (architecture.md 6.2, D429). A parsed body
- * costs up to 24 bytes of memory per body byte, so the instance's budget stays under about 720 MiB.
+ * Bodies at the full limit the instance reads and stores at once; a grant holds at most one of them, a third of the
+ * budget, so only three grants together can fill it (architecture.md 6.2, D429). A parsed body holds up to 24 bytes of
+ * heap per body byte, so the instance's budget stays under about 720 MiB of held heap.
  */
-export const SOURCES_PER_GRANT = 2;
 export const SOURCES_PER_INSTANCE = 3;
 
 /** docs/feeders.md §6.1a: fixed texts and field paths, never a value. */
@@ -108,23 +108,28 @@ async function storeSource(c: Context<AppEnv>, deps: RouteDeps, memory: SourcesM
 }
 
 export function registerSources(app: App, deps: RouteDeps, memory: SourcesMemory = {}): void {
-  const reads = new BodyReads(SOURCES_PER_GRANT * SOURCES_BODY_LIMIT, SOURCES_PER_INSTANCE * SOURCES_BODY_LIMIT);
+  const reads = new BodyReads(SOURCES_BODY_LIMIT, SOURCES_PER_INSTANCE * SOURCES_BODY_LIMIT);
   // Before a byte is read (architecture.md 6.2, D429): the right for the grant (403), a declared length over the limit
-  // (413) and a place in the budget (503). The route reads its own body within the limit and the time, and gives the
-  // place back once the request is done.
+  // (413) and a place in the budget for it (503). A body without a declared length reserves each chunk before it is held
+  // (503 while it is read). The route reads at most what it reserved within the time, and gives the place back once the
+  // request is done.
   app.post(SOURCES_PATH, async (c) => {
     const caller = callerOf(c);
     // Scope-independent: the 403 depends on the grant's rights and the channel alone, never on a scope the body names.
     authorizeScopes(caller, { operation: "store_source", scopes: "grant", crossScope: true }, deps.log);
     const query = SourceStoreQuery.safeParse(c.req.query());
     if (!query.success) throw validationFailed(query.error);
-    const release = reads.admit(caller.grant.id, bytesToReserve(c.req.raw, SOURCES_BODY_LIMIT));
-    if (release === undefined) throw sourceBusy();
+    const declared = declaredLength(c.req.raw, SOURCES_BODY_LIMIT);
+    const reservation = reads.admit(caller.grant.id, declared ?? 0);
+    if (reservation === undefined) throw sourceBusy();
+    const grow = (bytes: number): void => {
+      if (!reservation.grow(bytes)) throw sourceBusy();
+    };
     try {
-      const raw = await readWithin(c.req.raw, SOURCES_BODY_LIMIT, SOURCES_READ_TIMEOUT_MS);
+      const raw = await readWithin(c.req.raw, declared ?? SOURCES_BODY_LIMIT, SOURCES_READ_TIMEOUT_MS, declared === undefined ? grow : undefined);
       return await storeSource(c, deps, memory, query.data.new_version === "refuse", parseJson(raw.toString("utf8")));
     } finally {
-      release();
+      reservation.release();
     }
   });
 

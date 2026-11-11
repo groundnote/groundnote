@@ -719,8 +719,9 @@ const Relation = z.object({ kind: z.enum(["customer", "product", "supplier"]),
 const Keywords = z.array(z.string().min(2).max(100)).max(30);   // including synonyms
 const Status   = z.enum(["proposed", "confirmed", "superseded", "rejected"]);
 const ErrorBody = z.object({ error: z.string(), message: z.string().optional(),
-                             current: RuleRef.optional(), issues: z.array(z.unknown()).optional(),
-                             remedy: z.string().optional() });
+                             current: RuleRef.optional(), issues: z.array(z.unknown()).max(20).optional(),
+                             issues_total: z.number().int().positive().optional(), truncated: z.literal(true).optional(),
+                             remedy: z.string().optional() });   // issues: the first 20; with more, issues_total and truncated (6.6, D429)
 ```
 
 ### 6.2 Sources
@@ -769,15 +770,20 @@ its own lane and gets the answers an unknown id would get.
 **Reading the body** (D429). The route reads its own body. Before the first byte it checks, in this order: the right
 `propose` for the grant on its channel, grant-wide (`403 channel-not-allowed`; the answer depends on the grant and the
 channel alone, never on a scope the body names), the query (400), a declared `content-length` over 10 MiB (413), and a
-place in the read budget. The budget counts body bytes: a request reserves its declared length, or the whole 10 MiB
-when it declares none, per grant up to 20 MiB and per instance up to 30 MiB; it gives the place back in a `finally` once
-the request is answered, with success or an error. Without a place the answer is `503 source-busy` with `Retry-After:
-90` and `retry_after_s: 90`. The body has 90 s to arrive (`408 read-timeout`; 10 MiB in that time needs about 0.9
-Mbit/s), over 10 MiB while it streams is `413`. Memory per body byte while the body is parsed, measured with Node 22:
-the read buffer 1, the decoded string 1 (2 once a single character lies outside Latin-1), the parsed value from about 0
-for long strings up to about 21 for a body of empty objects (`[{},{},…]`), so 24 at most; the instance's budget thus
-holds at most about 720 MiB, a text body about 120 MiB. The scope check of the body's `scope` stays after the shape, as
-before.
+place in the read budget (`BodyReads`, `src/http/body-reads.ts`, shared with `POST /v1/sealed`, each route with its
+own bounds). The budget counts body bytes, per grant up to 10 MiB and per instance up to 30 MiB: a grant holds at most a
+third, so only three grants with `propose` together can fill it. A request that declares its length reserves it before
+the first byte and is read only up to it (more is `413`); one that declares none reserves each chunk before the route
+holds it, so it costs only what it sends and a feeder without `content-length` runs as before, and gets `503
+source-busy` while it is read once a budget is full. The place goes back in a `finally` once the request is answered,
+with success or an error. Without a place the answer is `503 source-busy` with `Retry-After: 90` and `retry_after_s:
+90`; `groundnote sources import` waits for it as for a 429. The body has 90 s to arrive (`408 read-timeout`; 10 MiB in
+that time needs about 0.9 Mbit/s). Held heap per body byte once the body is parsed, measured with Node 22: the read
+buffer 1, the decoded string 1 (2 once a single character lies outside Latin-1), the parsed value from about 0 for long
+strings up to about 21 for a body of empty objects (`[{},{},…]`), so 24 at most; the instance's budget thus holds at most
+about 720 MiB of heap, a text body about 120 MiB. Factor and bound are the heap held after parsing: while `JSON.parse`
+runs, the process's resident memory (RSS) peaks higher, by the parser's working memory and garbage not yet collected.
+The scope check of the body's `scope` stays after the shape, as before.
 
 #### 6.2a Reading a stored source back (`GET /v1/sources/:id`, D92)
 
@@ -1040,7 +1046,7 @@ Body `ErrorBody`. Codes are stable API.
 
 | HTTP | `error` | When |
 |---|---|---|
-| 400 | `validation-failed` | body/query/form invalid (`issues`), forbidden transition by request shape |
+| 400 | `validation-failed` | body/query/form invalid (`issues`, at most 20, see below), forbidden transition by request shape |
 | 400 | `source-immutable` · `reason-missing` · `multiple-scopes-without-flag` | see 6.4, 5.2 |
 | 405 | `method-not-allowed` | `GET`/`DELETE /mcp` |
 | 401 | `unauthorized` | no/invalid credential, no active grant (+ `WWW-Authenticate` on `/mcp`, `/v1/*`); `remedy` names the next step (ask the operator for a grant, `groundnote grants add …`) with **one text for every reason**, so the answer never tells a wrong token from a known identity without a grant |
@@ -1066,6 +1072,10 @@ Body `ErrorBody`. Codes are stable API.
 | 500 | `internal` | logged with a request id, no details in the body |
 | ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |
 | ops | `sealed-off` (409) · `sealed-scope-off` (409) · `sealed-epoch-unknown` (404) · every other refusal of an epoch or a pin confirmation (409, codes of 16.5) | `sealed chain …` (16.5) |
+
+`issues`, on every code of every route of the public listener (JSON and the approval pages), lists at most the first
+20; with more, `issues_total` counts all of them and `truncated` is `true` (D429), so an answer stays small whatever the
+body held. The ops listener is unchanged.
 
 A `401` on `/v1/events/*` has no `remedy` and no `WWW-Authenticate`: a grant would not help the sender (feeders.md §8, D128).
 
@@ -3034,8 +3044,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 - **Built** (branch `feat/sealed-documents`, 2026-11-11). Built: `max_document_bytes` (`src/config/sealed.ts`) with a
   ceiling of 20 MiB, so the bound of the security review holds for every config; the refusal of a `document` kind
   without `min_tier: "strict"` (Zod issue at `kinds.<key>.min_tier`); the route reads its own body (`limitBodies` in
-  `src/http/app.ts` passes `/v1/sealed` through, as it does the event routes); the read budget `DocumentReads`
-  (`src/http/document-reads.ts`); the multipart path of the route; `MediaType` in `envelope.ts`. Decisions of the
+  `src/http/app.ts` passes `/v1/sealed` through, as it does the event routes); the read budget `BodyReads`
+  (`src/http/body-reads.ts`, since D429 shared with `POST /v1/sources`, each route with its own bounds); the multipart path of the route; `MediaType` in `envelope.ts`. Decisions of the
   build, confirmed by the orchestrator (2026-11-11, technical): the ceiling of 20 MiB, the part name `file` with its
   400s, the check against `MediaType`, and the small limit without the `sealed` block. Changed on the orchestrator's
   request: the document limit applies only to `multipart/form-data`. Fixed after the 3d security review (B1, S2–S4):

@@ -68,7 +68,10 @@ export const ErrorBody = z.object({
   error: z.string(),
   message: z.string().optional(),
   current: RuleRef.optional(),
-  issues: z.array(z.unknown()).optional(),
+  /** At most 20; with more, `issues_total` counts them and `truncated` is true (architecture.md 6.6, D429). */
+  issues: z.array(z.unknown()).max(20).optional(),
+  issues_total: z.number().int().positive().optional(),
+  truncated: z.literal(true).optional(),
   /** The next step; every 401 carries the same one (src/http/errors.ts). */
   remedy: z.string().optional(),
   /** Seconds until the next try, on a 429 (D131). */

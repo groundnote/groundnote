@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Right } from "../../src/db/ops-store.js";
 import { bearerIdentity } from "../../src/db/ops-store.js";
+import { SOURCES_BODY_LIMIT } from "../../src/http/app.js";
 import { SOURCES_READ_TIMEOUT_MS } from "../../src/http/routes/sources.js";
 import { newServiceToken } from "../../src/ops/app.js";
 import { mailRequest } from "../domain/sources-fixtures.js";
@@ -55,7 +56,7 @@ function endless(onPull: () => void): ReadableStream<Uint8Array> {
   );
 }
 
-/** A request without a declared length, whose body arrives when the test says so. */
+/** A request declaring the full limit, whose body arrives when the test says so. */
 function held(f: AppFixture, token: string): { answer: Promise<Response>; finish(text: string): void } {
   let control: ReadableStreamDefaultController<Uint8Array> | undefined;
   const stream = new ReadableStream<Uint8Array>({
@@ -64,7 +65,7 @@ function held(f: AppFixture, token: string): { answer: Promise<Response>; finish
     },
   });
   return {
-    answer: send(f, token, stream),
+    answer: send(f, token, stream, { "content-length": String(SOURCES_BODY_LIMIT) }),
     finish: (text) => {
       control?.enqueue(new TextEncoder().encode(text));
       control?.close();
@@ -101,11 +102,10 @@ describe("POST /v1/sources: the right before the body (D429)", () => {
 });
 
 describe("POST /v1/sources: the read budget (D429)", () => {
-  it("a grant holding two bodies at the full limit gets 503 source-busy for the next, and its place back after a success", async () => {
+  it("a grant holds at most a third of the instance: with one body at the full limit its next, undeclared one is 503 source-busy while it is read, and the place is back after a success", async () => {
     const f = await setup();
     const token = bearer(f);
     const holder = held(f, token);
-    const second = held(f, token);
     await vi.waitFor(async () => {
       const busy = await send(f, token, probe());
       expect(busy.status).toBe(503);
@@ -117,8 +117,13 @@ describe("POST /v1/sources: the read budget (D429)", () => {
     holder.finish(JSON.stringify(mailRequest()));
     expect((await holder.answer).status).toBe(201);
     expect((await send(f, token, probe())).status).toBe(201);
-    second.finish(JSON.stringify(mailRequest()));
-    expect((await second.answer).status).toBe(200);
+  });
+
+  it("a body is read only up to its declared length: more is 413", async () => {
+    const f = await setup();
+    const response = await send(f, bearer(f), probe(), { "content-length": "10" });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "payload-too-large" });
   });
 
   it("the instance holds three bodies at the full limit, and a refused body gives its place back", async () => {

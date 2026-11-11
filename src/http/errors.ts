@@ -78,24 +78,41 @@ export interface ErrorExtra {
   current?: string;
   /** Server text: what the caller can do instead (`409 not-auto-adopted`; on a 401 always `UNAUTHORIZED_REMEDY`). */
   remedy?: string;
+  /** At most `MAX_ISSUES` of them (architecture.md 6.6, D429). */
   issues?: readonly unknown[];
+  /** How many issues there were, only when `issues` holds the first `MAX_ISSUES` of more. */
+  issues_total?: number;
+  truncated?: true;
   /** Whole seconds until the next try; the `Retry-After` header of the same 429. */
   retry_after_s?: number;
   /** Why a quote was not found (D133): enums and numbers. */
   diagnosis?: QuoteDiagnosis;
 }
 
+/** The issues an answer lists: a body with many invalid fields would otherwise make an answer far larger than itself. */
+export const MAX_ISSUES = 20;
+
+/** `extra` with at most `MAX_ISSUES` issues, and their count and `truncated` when there were more. */
+function capIssues(extra: ErrorExtra): ErrorExtra {
+  const issues = extra.issues;
+  if (issues === undefined || issues.length <= MAX_ISSUES) return extra;
+  return { ...extra, issues: issues.slice(0, MAX_ISSUES), issues_total: issues.length, truncated: true };
+}
+
 /** An expected failure with a stable code; never logged as an internal error. */
 export class ApiError extends Error {
+  readonly extra: ErrorExtra;
+
   constructor(
     readonly status: ContentfulStatusCode,
     readonly code: ErrorCode,
-    readonly extra: ErrorExtra = {},
+    extra: ErrorExtra = {},
     /** Response headers besides the body, such as `Retry-After` on a 429. */
     readonly headers: Readonly<Record<string, string>> = {},
   ) {
     super(code);
     this.name = "ApiError";
+    this.extra = capIssues(extra);
   }
 }
 
