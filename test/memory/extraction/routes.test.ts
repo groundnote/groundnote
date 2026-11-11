@@ -20,7 +20,7 @@ afterEach(() => {
 function caller(rights: Right[], scopes = ["acme"]): Caller {
   return {
     channel: "api",
-    grant: { id: "service:runner", kind: "service", auth: "bearer", identity: "x", scopes, rights, label: null, active: true, createdAt: "2026-01-01T00:00:00Z", disabledAt: null },
+    grant: { id: "service:runner", kind: "service", auth: "bearer", identity: "x", scopes, rights, label: null, active: true, createdAt: "2026-01-01T00:00:00Z", disabledAt: null, expiresAt: null },
     credential: { auth: "bearer", identity: "x" },
   };
 }

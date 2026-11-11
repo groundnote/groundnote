@@ -94,8 +94,8 @@ export type OpsStatus = z.infer<typeof OpsStatus>;
 
 export const GrantOut = z.object({
   id: z.string(),
-  kind: z.enum(["person", "service"]),
-  auth: z.enum(["email", "access-service", "bearer"]),
+  kind: z.enum(["person", "service", "agent"]),
+  auth: z.enum(["email", "access-service", "bearer", "access-agent", "agent-bearer"]),
   identity: z.string().nullable(),
   fingerprint: z.string().nullable(),
   scopes: z.array(ScopeName),
