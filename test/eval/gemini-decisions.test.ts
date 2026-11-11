@@ -122,6 +122,11 @@ describe("parseReply", () => {
     expect(parseReply(text, 3)).toEqual({ scores: [0, 2 / 3, 1], inputTokens: 5 });
   });
 
+  it("refuses a score past the top level instead of reading it as the top", () => {
+    const text = JSON.stringify({ answers: { q0: { type: "score", score: 7 }, q1: { type: "score", score: 0 } }, usage: { total_input_tokens: 1 } });
+    expect(parseReply(text, 2)).toEqual({ scores: null, inputTokens: 1 });
+  });
+
   it("gives null scores with the token count when an answer is missing", () => {
     const text = JSON.stringify({ answers: { q0: { type: "noul", noul: 0.5 } }, usage: { total_input_tokens: 77 } });
     expect(parseReply(text, 2)).toEqual({ scores: null, inputTokens: 77 });

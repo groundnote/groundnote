@@ -118,20 +118,20 @@ export function scoreBody(judge: Judge, query: string, statements: readonly stri
   return askBody({ ...text, state: { request: query }, items: statements.map((rule) => ({ rule })) });
 }
 
+/** Score answers are the expected level index; divided by the top index they compare to a `noul`. */
+const TOP_LEVEL = SCORE_QUESTION.levels.length - 1;
+
 const Answer = z.union([
   z.object({ type: z.literal("noul"), noul: z.number().min(0).max(1) }),
-  z.object({ type: z.literal("score"), score: z.number().min(0) }),
+  z.object({ type: z.literal("score"), score: z.number().min(0).max(TOP_LEVEL) }),
 ]);
 
 const Usage = z.object({ total_input_tokens: z.number().int().min(0) });
 
 const Reply = z.object({ answers: z.record(z.string(), Answer), usage: Usage });
 
-/** Score answers are the expected level index; divided by the top index they compare to a `noul`. */
-const TOP_LEVEL = SCORE_QUESTION.levels.length - 1;
-
 function valueOf(answer: z.infer<typeof Answer>): number {
-  return answer.type === "noul" ? answer.noul : Math.min(1, answer.score / TOP_LEVEL);
+  return answer.type === "noul" ? answer.noul : answer.score / TOP_LEVEL;
 }
 
 /** The scores of a 200 answer in question order, or null when one is missing; usage either way. */

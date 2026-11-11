@@ -13,7 +13,15 @@ pnpm eval:semantic -- --model <id>          # any id of src/search/semantic/mode
 pnpm eval:semantic -- --out <name>          # results/<name>.md and .json, default latest
 pnpm eval:semantic -- --no-answer-extra     # plus the 26 no-answer queries of no-answer-extra.json
 pnpm eval:semantic -- --sweep 0.3,0.4,0.5,0.6,0.7 --no-answer-extra   # stage c threshold sweep (JEV)
+pnpm eval:semantic -- --judge gemini-relevance --sweep 0.5,0.6,0.7,0.8,0.9 --no-answer-extra   # the same with Gemini Decision 1
 ```
+
+- **Judge:** `--judge jev` (default) or `gemini-relevance`, `gemini-answers`, `gemini-score`
+  (`eval/gemini/decisions.ts`, same `JevClient` interface, so stage c is the real `RerankStage`).
+  Gemini runs with `timeout_ms` 5000 and a pacer below its free tier that waits outside the timed
+  part; the stage books tokens at the JEV price, the runner reports them at Gemini's list price.
+  Key from `~/.config/groundnote/gemini-test.key` only; without it the run stops before any model
+  or network work. Results and recommendation: `eval/gemini/README.md`.
 
 - **Sweep:** one abc run at reranker threshold 0 and limit 50 with the c score of every head; each
   threshold then filters that list (`atThreshold`), which is what a run at that threshold returns
