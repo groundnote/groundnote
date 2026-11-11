@@ -163,7 +163,7 @@ export function recordUsage(ops: OpsStore, entry: { now: Date; zone: string; pro
 
 ### 5.1 Model table (`semantic/models.ts`)
 
-Both candidates are covered; the measurement decides which one the docs recommend.
+Every model of the table is covered; the measurements (section 14, items 8 and 9) decide which one the docs recommend.
 
 ```ts
 export type Pooling = "cls" | "last_token";
@@ -188,7 +188,7 @@ export interface ModelSpec {
 
 The granite models are ModernBERT; transformers.js 3.8.1 loads them with `AutoModel` (checked
 2026-11-11). IBM ships no `model_quantized.onnx`; its `model_quint8_avx2.onnx` runs on x86 and on
-Apple silicon. Measurement: section 14, item 9.
+Apple silicon (measured there; x86 is the platform the file was built for, not measured). Measurement: section 14, item 9.
 
 `revision`, `files[].sha256` and `files[].bytes` are taken once from the pinned commit when the
 model is added (download, hash, record); a unit test checks that every entry has a 40-hex revision
@@ -510,7 +510,7 @@ supply chain); redaction.md §4.
    `search()` (`pnpm eval:semantic -- --variants a,ab --model <id>`, results in
    `eval/semantic/results/synth-<id>.md`, summary in `eval/semantic/results/model-comparison.md`).
    granite-311m equals or beats bge-m3 on the synthetic set and on the real data at about 60 % of
-   its memory and half its latency; granite-97m comes close at a third of the memory. Both are
+   its memory (process RSS after loading) and about two thirds of its p95 latency; granite-97m comes close at a third of the memory. Both are
    options of `search.semantic.model`; the default stays `bge-m3` until the maintainers decide on
    a switch (a switch re-embeds every scope, `vec_rule.model` changes). EmbeddingGemma is not in
    the table: weights in an external-data file that onnxruntime-node 1.21 loads only by path, the

@@ -64,7 +64,7 @@ The file contains no secrets. It is validated at start; invalid configuration re
 backup key (`scope-keys`). Create the keys with `groundnote key create` after `scope create`
 ([backup.md](backup.md)).
 
-`search.semantic` (`{enabled, model: "bge-m3" | "qwen3-embedding-0.6b", model_dir}`) switches on
+`search.semantic` (`{enabled, model: "bge-m3" | "qwen3-embedding-0.6b" | "granite-embedding-311m-multilingual-r2" | "granite-embedding-97m-multilingual-r2", model_dir}`) switches on
 stage b for every scope whose `providers_allowed` names `local`; fetch the model once with
 `groundnote model fetch` and check it with `groundnote doctor`. `search.reranker` (`{enabled,
 monthly_cap_usd, monthly_cap_usd_per_grant, timeout_ms, threshold, threshold_proactive}`) switches on stage c for scopes with `reranker: true`
