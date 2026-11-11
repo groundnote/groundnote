@@ -170,6 +170,36 @@ describe("bulk form", () => {
     expect(await again.text()).toContain("already-decided");
   });
 
+  it("refuses a confirmed name the agent changed with name-unconfirmed only under sealed.scopes (architecture.md §16.4, C1)", async () => {
+    for (const sealed of [true, false]) {
+      const f = await accessApp(["acme", "beta"], { config: { approval: { mode: "manual" }, ...(sealed ? { sealed: { scopes: { acme: { tier: "strict" } }, kinds: {} } } : {}) } });
+      fixtures.push(f);
+      f.person(ANNA, ["acme"], ["read", "propose", "decide"]);
+      const jwtApi = await f.sign({ email: ANNA }, { aud: AUD.api });
+      const jwt = await f.sign({ email: ANNA }, { aud: AUD.approval });
+      const csrf = csrfToken(String(f.env.GROUNDNOTE_SESSION_SECRET), ANNA);
+      const post = async (path: string, body: unknown, headers: Record<string, string>): Promise<Response> =>
+        f.app.request(path, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+      const created = (await (await post("/v1/entities", { scope: "acme", type: "department", name: "Vertrieb", parent_id: null }, { "cf-access-jwt-assertion": jwtApi })).json()) as { entity: { id: string; ref: string } };
+      const approval = { "cf-access-jwt-assertion": jwt, origin: PUBLIC_URL, csrf };
+      expect((await post("/v1/reviews", { target: created.entity.ref, verdict: "confirm" }, approval)).status).toBe(200);
+      const db = f.stores.scopes.open("acme");
+      db.prepare(
+        `INSERT INTO entity_version (id, version, type, name, aliases, parent_id, status, valid_from, valid_to, evidence, change, channel, changed_by, changed_at, reason)
+         SELECT id, version + 1, type, 'Verkauf', aliases, parent_id, status, valid_from, valid_to, evidence, 'update', 'api', 'service:1', changed_at, 'neuer Name' FROM entity_current WHERE id = ?`,
+      ).run(created.entity.id);
+      const renamed = `entity/${created.entity.id}@3`;
+      const answer = await post("/v1/reviews/bulk", { targets: [renamed] }, approval);
+      if (sealed) {
+        expect(answer.status).toBe(409);
+        expect(await answer.json()).toMatchObject({ error: "name-unconfirmed", remedy: "Confirm the entity on its own first.", current: renamed });
+      } else {
+        expect(answer.status).toBe(200);
+        expect(await answer.json()).toEqual({ confirmed: 1 });
+      }
+    }
+  });
+
   it("JSON: refuses a body that is not an object", async () => {
     const s = await setup({ mode: "manual" });
     for (const body of [null, [], "x", 1]) {
