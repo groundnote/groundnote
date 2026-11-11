@@ -8,7 +8,8 @@ import { modelDirPermissionProblem } from "../../config/startup.js";
 import { checkUrl, CliFile, cliConfigPath, loadSource, type Credential } from "../cli-credentials.js";
 import { CommandError, isRecord } from "../cli-io.js";
 import { checkOpsSocket } from "../cli-ops-client.js";
-import { FeedersStatus, NotionVerification, OpsStatus, type Finding } from "../schemas.js";
+import { FeedersStatus, GrantList, NotionVerification, OpsStatus, type Finding } from "../schemas.js";
+import { checkAgentGrants } from "./grant-checks.js";
 import type { z } from "zod";
 import { detectAtRest } from "./at-rest.js";
 import { checkInternalParticipants, checkProposalExpiry } from "./approval-checks.js";
@@ -86,6 +87,8 @@ export interface DoctorRemote {
   sealedChain(scope: string): Promise<unknown>;
   /** `GET /ops/keyholders` over the ops socket, once with the sealed block. */
   keyholders(): Promise<unknown>;
+  /** `GET /ops/grants` (active grants) over the ops socket; called only after `opsStatus` answered. */
+  grants(): Promise<unknown>;
   /** `GET /health` at the credential's url. */
   health(credential: Credential): Promise<unknown>;
   /** `GET /v1/status` with the api credential. */
@@ -503,7 +506,16 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
     host ? checkProposalExpiry(ops.status) : skip("approval-expiry", NO_HOST),
     ...checkMemory(await memoryFacts(io, ops.status, feederStatus)),
     await sealedFinding(io, host, config, ops.status),
+    await agentGrantsFinding(io, host, ops.status),
   ];
+}
+
+/** `agent-grants`: the active grants, asked only after `opsStatus` answered; the mode is the one doctor runs with. */
+async function agentGrantsFinding(io: GatherIo, host: boolean, status: OpsStatus | undefined): Promise<Finding> {
+  const list = host && status !== undefined ? await askParsed(() => io.remote.grants(), GrantList) : null;
+  const mode = io.env.GROUNDNOTE_AUTH_MODE;
+  const authMode = mode === "cloudflare-access" || mode === "dev-token" ? mode : null;
+  return checkAgentGrants({ host, authMode, now: io.now, grants: list?.grants ?? null });
 }
 
 async function sealedFinding(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding> {

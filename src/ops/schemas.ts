@@ -184,6 +184,7 @@ export const CHECK_IDS = [
   "quality",
   "notion-verification",
   "sealed-recipients",
+  "agent-grants",
 ] as const;
 export const CheckId = z.enum(CHECK_IDS);
 export type CheckId = z.infer<typeof CheckId>;
