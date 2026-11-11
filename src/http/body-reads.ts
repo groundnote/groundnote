@@ -3,7 +3,7 @@
  * each route has its own instance with its own bounds (`POST /v1/sealed`, architecture.md §16.13 3d; `POST /v1/sources`,
  * 6.2, D429). A request reserves before a byte is read, and every byte it holds stays reserved until the reservation is
  * given back in a `finally`. Bytes count as body bytes; what one of them costs in memory while it is parsed is the
- * route's to state.
+ * route's to state. `OpenAnswers` counts open answers with it, one unit per answer (D432).
  */
 export interface Reservation {
   /** Reserves `bytes` more for a body read without a declared length; `false` when the grant's or the instance's budget has none. */

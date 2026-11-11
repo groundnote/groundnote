@@ -14,6 +14,7 @@ import { cliVersion } from "./cli-config.js";
 import { approvalCredential } from "./cli-credentials.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { callApi, deadmanPing, failure, send } from "./cli-http.js";
+import { MAX_WAITS, MS_PER_S, sleepOf, waitSeconds } from "./cli-import.js";
 import { CommandError, CommandUsageError, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
 import type { DoctorRemote } from "./doctor/gather.js";
 import { runDoctor } from "./doctor/run.js";
@@ -34,10 +35,16 @@ const exportCommand: OpsHandler = async (args, io) => {
   const scope = scopeArg(positionals[0]);
   const out = resolve(io.cwd, values.out ?? `${scope}-export-${stamp(new Date())}.tar.gz.age`);
   const credential = approvalCredential(io);
-  const response = await send(io, credential, "export", { params: { scope } });
-  if (!response.ok) {
+  let response: Response;
+  for (let waited = 0; ; waited += 1) {
+    response = await send(io, credential, "export", { params: { scope } });
+    if (response.ok) break;
     const body: unknown = await response.json().catch(() => undefined);
-    throw failure(response.status, body);
+    const error = failure(response.status, body);
+    // Another export is being built, or the archive does not fit the budget of unsent answers beside the others (D432):
+    // a wait, like `source-busy` in `sources import`.
+    if ((error.code !== "export-running" && error.code !== "answers-busy") || waited >= MAX_WAITS) throw error;
+    await sleepOf(io)(waitSeconds(response) * MS_PER_S);
   }
   const data = Buffer.from(await response.arrayBuffer());
   if (!hasAgeHeader(data)) throw new CommandError("unexpected-response", "the answer is not an age file");

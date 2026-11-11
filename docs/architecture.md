@@ -697,7 +697,7 @@ Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SH
 | POST | `/v1/events/graph/:feeder`, `/v1/events/graph/:feeder/lifecycle` | none, `clientState` per item | — | `?validationToken` → `200 text/plain`; `202 {accepted: true}`, also when a check fails; `404`, `503` (feeders.md §8.2) |
 | POST | `/mcp` | mcp | read/propose | Streamable HTTP, stateless; `GET`/`DELETE /mcp` → 405 |
 | POST | `/v1/sources` | api | propose | `SourceRequest` → 201 `{created: true, id, version}` / 200 `{created: false, id, version}` (feeders.md §6.1); before a byte is read: the right for the grant (403), a declared length over 10 MiB (413), a place in the read budget (503 `source-busy`); the body has 90 s (408), see 6.2 |
-| GET | `/v1/sources/:id?scope=&include=&version=` | api | propose | own sources, or the caller's own lane of another grant's id (6.2a) → 200 `SourceOut`; otherwise the same 404 |
+| GET | `/v1/sources/:id?scope=&include=&version=` | api | propose | own sources, or the caller's own lane of another grant's id (6.2a) → 200 `SourceOut`; otherwise the same 404; like every answer from 1 MiB on it needs a place for unsent large answers (429 `answers-open`, 503 `answers-busy`, D432) |
 | POST | `/v1/proposals` | api | propose | `ProposalRequest` → 201 `ProposalCreated` |
 | GET | `/v1/proposals?scope=` | api | read | → `{scope, proposals: ProposalSummary[]}` in the order by value (D395) |
 | POST | `/v1/rules/:id/retract` | api | propose | `{version, reason}` → 200 `{ref, status: "superseded", valid_until}`; only auto-adopted rules (approval-modes.md §8) |
@@ -709,7 +709,7 @@ Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SH
 | GET | `/v1/rules/:id?version=` | api | read | → `{bundle, versions: RuleVersionOut[], decisions: DecisionOut[]}` |
 | GET | `/v1/provenance/:id?version=` | api | read | → `Provenance` |
 | GET | `/v1/status` | api | read | → `{instance, version, scopes: [{scope, counts: {proposed, confirmed, superseded, rejected} \| null, locked}], stages: {a: "on", b: "on" \| "off" \| "loading" \| "failed", c: "on" \| "off" \| "budget"}, checks: [{id: "backup-age" \| "restore-probe", status: "ok" \| "warn" \| "fail" \| "skip"}]}`; `stages` is what a search over the grant's scopes meets now: b `off` while disabled or no scope allows `local`, `loading`/`failed` by its model, c `off` while disabled or no scope may run it, `budget` once the monthly cap is reached (states only, no amount); a locked scope has `counts: null, locked: true` and does not turn the answer into 503; `checks` (D99) is the worst status over the grant's created scopes only (`ops.sqlite` is the ops side's and is checked by `doctor`), computed with doctor's pure functions, without message, remedy or path |
-| GET | `/v1/export/:scope` | approval | decide | persons only (D71) → `200 application/octet-stream`, encrypted to the scope's current key (section 4.4, D118), `content-disposition: attachment; filename="<scope>-export-<UTC stamp>.tar.gz.age"`; no key → `409 key-missing`, too large → `409 backup-too-large`; process log line `export` with grant, scope, counts |
+| GET | `/v1/export/:scope` | approval | decide | persons only (D71) → `200 application/octet-stream`, encrypted to the scope's current key (section 4.4, D118), `content-disposition: attachment; filename="<scope>-export-<UTC stamp>.tar.gz.age"`; no key → `409 key-missing`, too large → `409 backup-too-large`; one build per instance at a time, else `503 export-running`, and one export per person until it is sent, else `429 answers-open` (D432); process log line `export` with grant, scope, counts |
 
 Body limits: 10 MiB on `/v1/sources` and `/v1/events/jamie/:feeder`, 256 KiB elsewhere (413). `relation` query = `<kind>:<name>`;
 `status` ∈ `proposed|confirmed|superseded` (rejected is not addressable); `limit` 1–200 (default
@@ -719,11 +719,26 @@ Body limits: 10 MiB on `/v1/sources` and `/v1/events/jamie/:feeder`, 256 KiB els
 Listener (`src/http/listen.ts`, every public route): `headersTimeout` 20 s and `requestTimeout` 120 s while the request
 arrives, checked every 5 s; `keepAliveTimeout` 5 s once an answer is out; and an idle timeout of 60 s
 (`IDLE_TIMEOUT_MS`, D430) without progress in either direction, also while the answer is sent. Progress is a byte read,
-a write completed, or a large write the client drains, however slowly. Node's first check after a write compares with
+a write completed, or a large write whose queue in the process shrinks between two checks. The queue shrinks only when
+the kernel takes a next step of the answer, and the kernel takes it once the client has read about that much: measured
+on macOS loopback in steps of about 650 KiB, so a client has to read about 650 KiB per idle time (about 11 KiB/s at
+60 s); one that reads less is cut like a silent one (D430). Node's first check after a write compares with
 the whole write and lets it pass, so a connection without progress is destroyed with its buffers after 60 to 120 s, and
 its request gets no answer. A client that reads slowly keeps its answer for answer size ÷ read rate: per 60 s only the
-kernel's socket buffers have to drain. That residual is no worse than before; a bound (a minimum rate, or open answers
-per grant) is a cut of its own. The timer also runs while a handler works without traffic. Two routes, both reserved
+kernel's step has to drain. What such answers hold is bounded (D432, `src/http/open-answers.ts`): after every route,
+the middleware `holdAnswers` sizes the finished answer (`content-length`, else its body) and, for a caller with a
+grant, an answer of 1 MiB or more (`LARGE_ANSWER_BYTES`) takes one of 4 places of that grant
+(`OPEN_ANSWERS_PER_GRANT`; a person on the approval channel is her grant) and its size in bytes from the instance's
+budget of 256 MiB (`OPEN_ANSWER_BYTES`) before it is written; an answer that finds nothing else open passes the budget
+whatever its size. It gives both back once the answer is handed to the kernel whole (`finish`) or its connection
+closes (`close`, also by the idle timeout). Without a place the answer is dropped: `429 answers-open` for the grant's
+bound, `503 answers-busy` for the instance's, both with `Retry-After: 10`; the route has done its work, so an access
+row it wrote stays. Smaller answers need no place. Routes without a caller (health, events) are not counted. The
+unsent answers of the instance hold at most 256 MiB or, alone, one answer of any size (D432). `GET /v1/proposals`
+lists every proposal of a scope and is counted like every other route; its pages are a later cut (D432). `GET
+/v1/export/:scope` builds one archive per instance at a time (`503 export-running`, `Retry-After: 60`, the place is
+free once the archive is built) and one export per person until it is sent (`429 answers-open`); it holds the
+archive's bytes in the same budget itself once the archive is built, before its access row. The timer also runs while a handler works without traffic. Two routes, both reserved
 for a person with `decide` on the approval channel, lift it from their own socket for the work before their first byte
 and arm it again before they answer (`liftIdleTimeout`, D430): `POST /v1/redactions` (transaction and `VACUUM`, which
 grow with the scope file) and `GET /v1/export/:scope` (build, gzip and encryption up to `backup.max_plain_bytes`). A
@@ -1095,6 +1110,9 @@ Body `ErrorBody`. Codes are stable API.
 | 409 | `name-unconfirmed` | bulk confirm or move request of an entity in a scope under `sealed.scopes` whose name or aliases differ from its confirmed ones; with `current` (16.4, 16.13 3a) |
 | 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place; header `Retry-After` and `retry_after_s` (16.13 3d) |
 | 503 | `source-busy` | `POST /v1/sources`: the grant's or the instance's read budget has no place for the body (6.2, D429); header `Retry-After` and `retry_after_s` in seconds |
+| 429 | `answers-open` | any route with a caller: the grant has 4 answers of 1 MiB or more that are not yet sent; `GET /v1/export/:scope`: the person's own export is not yet sent (section 6, D432); header `Retry-After` and `retry_after_s` in seconds |
+| 503 | `answers-busy` | any route with a caller: the unsent answers of 1 MiB or more of the instance hold its budget of 256 MiB (section 6, D432); header `Retry-After` and `retry_after_s` in seconds |
+| 503 | `export-running` | `GET /v1/export/:scope`: another export of the instance is being built (D432); header `Retry-After` and `retry_after_s` in seconds |
 | 500 | `internal` | logged with a request id, no details in the body |
 | ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |
 | ops | `sealed-off` (409) · `sealed-scope-off` (409) · `sealed-epoch-unknown` (404) · every other refusal of an epoch or a pin confirmation (409, codes of 16.5) | `sealed chain …` (16.5) |
