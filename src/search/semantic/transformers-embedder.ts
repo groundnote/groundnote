@@ -122,7 +122,8 @@ export const loadTransformersEmbedder: EmbedderLoader = async (spec: ModelSpec, 
   try {
     const options = { local_files_only: true };
     const tokenize = await lib.tokenizer(spec.repo, options);
-    const forward = await lib.model(spec.repo, { ...options, dtype: spec.dtype });
+    const file = spec.modelFileName === undefined ? {} : { model_file_name: spec.modelFileName };
+    const forward = await lib.model(spec.repo, { ...options, dtype: spec.dtype, ...file });
     return { ok: true, embedder: new TransformersEmbedder(spec, tokenize, forward) };
   } catch (error) {
     return { ok: false, reason: "load-error", detail: error instanceof Error ? `${error.name}: ${error.message}` : typeof error };

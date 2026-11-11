@@ -1,4 +1,5 @@
 import type { Finding } from "../schemas.js";
+import type { ModelId } from "../../search/semantic/models.js";
 import { fail, ok, skip, warn } from "./checks.js";
 
 /**
@@ -8,7 +9,7 @@ import { fail, ok, skip, warn } from "./checks.js";
  */
 
 /** `search.semantic` with `model_dir` resolved against the data dir. */
-export type SemanticStage = { enabled: false } | { enabled: true; model: "bge-m3" | "qwen3-embedding-0.6b"; model_dir: string };
+export type SemanticStage = { enabled: false } | { enabled: true; model: ModelId; model_dir: string };
 
 export type RerankerStage = { enabled: false } | { enabled: true; provider: "typesafe"; monthly_cap_usd: number; monthly_cap_usd_per_grant: number };
 

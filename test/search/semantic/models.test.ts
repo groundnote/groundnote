@@ -13,11 +13,15 @@ describe("model table", () => {
       expect(file.path, file.path).not.toMatch(/(^|\/)\.\.(\/|$)|^\//);
     }
     expect(new Set(spec.files.map((f) => f.path)).size).toBe(spec.files.length);
-    expect(spec.files.map((f) => f.path)).toEqual(expect.arrayContaining(["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_quantized.onnx"]));
+    // the ONNX file transformers.js opens: `model_file_name`, else `model` with the dtype suffix
+    const suffix = { q8: "_quantized", fp16: "_fp16", fp32: "" }[spec.dtype];
+    const onnx = `onnx/${spec.modelFileName ?? "model"}${suffix}.onnx`;
+    expect(spec.files.map((f) => f.path)).toEqual(expect.arrayContaining(["config.json", "tokenizer.json", "tokenizer_config.json", onnx]));
     expect(["cls", "last_token"]).toContain(spec.pooling);
     expect(spec.dims).toBeGreaterThan(0);
     expect(spec.maxTokens).toBe(512);
-    expect(spec.dtype).toBe("q8");
+    // a quantized graph either way: q8 by name, or IBM's quint8 file under its own name
+    expect(spec.dtype === "q8" || (spec.dtype === "fp32" && spec.modelFileName?.includes("quint8") === true)).toBe(true);
     expect(spec.documentPrefix).toBe("");
   });
 

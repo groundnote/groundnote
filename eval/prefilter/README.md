@@ -1,0 +1,26 @@
+# Pre-filter in front of the extraction (M2)
+
+Question: can a cheap judge skip mails that the extraction would answer with `empty`, without
+losing mails it would answer with `done`? Labels come from extraction jobs (`done` = useful,
+`empty` = nothing to store). Measure: share of extractions saved at the largest threshold that
+still keeps at least 98 % of the useful mails (`metrics.ts`). The threshold is chosen on the
+measured scores themselves, so the saving is an upper bound until it is checked on new mails.
+
+```sh
+pnpm eval:prefilter -- --dry-run                                        # tokens and cost, no key, no network
+pnpm eval:prefilter                                                     # synthetic mails.json → results/jev-synthetic.json
+pnpm eval:prefilter -- --input <jsonl> --scopes <scope>                # local labels, prints numbers only
+```
+
+- **JEV** (`jev.ts`): one `noul` per mail with the fixed question `PREFILTER_QUESTION`; the mail
+  text goes to TypeSafe AI in the USA. Only items of `--scopes` (default `synthetic`) are sent,
+  `privat` is refused outright. Hard cap `--cap-usd` (default 0.05): a call whose estimate would
+  pass it is not sent. Key from `TYPESAFE_API_KEY` or the keychain item `typesafe-api-key`.
+- **Synthetic set** (`mails.json`): 40 invented mails, 20 useful and 20 empty, with hard cases on
+  both sides (a one-line decision is useful, a polite reply with a date is not). Easier than real
+  mail; a result here shows whether the question works, not what it saves in practice.
+- **Input format** for real labels (kept outside the repo, under `$TMPDIR` or the practice
+  directory): JSON lines `{ "id", "scope", "label": 0|1, "text" }`.
+- A local variant (fine-tuned mmBERT-base, MIT, and a logistic regression on frozen mmBERT
+  vectors, both cross-validated) runs on the same labels outside the repo; results are reported
+  with the numbers of `results/`.
