@@ -123,6 +123,25 @@ function answerLeft(env: unknown): Promise<void> {
 }
 
 /**
+ * Runs `work` with the listener's idle timeout lifted from this request's socket (D430), then arms it again with the
+ * value it had. The redaction works synchronously (its transaction, then `VACUUM` of the scope file) and waits between
+ * compaction attempts; on a large file the socket timer would fire in such a wait and drop the answer of a redaction
+ * that went through. The body is read by then, so nothing here waits for the client. Through `app.request`, which has
+ * no socket, `work` just runs.
+ */
+async function withoutIdleTimeout<T>(env: unknown, work: () => Promise<T>): Promise<T> {
+  const socket = (env as { outgoing?: ServerResponse } | undefined)?.outgoing?.socket;
+  if (socket === null || socket === undefined) return work();
+  const idle = socket.timeout ?? 0;
+  socket.setTimeout(0);
+  try {
+    return await work();
+  } finally {
+    if (!socket.destroyed) socket.setTimeout(idle);
+  }
+}
+
+/**
  * `POST /v1/redactions`, the check order of docs/redaction.md 5.5. The lock of run, probe and verify is
  * held from step 6 on and passes to the follow-up in step 12, so no copy overlaps a redaction.
  */
@@ -175,7 +194,7 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
       if (requiredMissing(db, payload.primary, request.targets).length > 0) {
         throw new ApiError(400, "validation-failed", { message: "targets must hold every link that copies the quote of the rule" });
       }
-      outcome = await redact(
+      outcome = await withoutIdleTimeout(c.env, () => redact(
         { ops: deps.ops, scopes: deps.scopes, lexical: searchSettings(deps.config).lexical, backup: deps.config.backup, log: deps.log, now: deps.now, ...(deps.backup.mountGuard === undefined ? {} : { mountGuard: deps.backup.mountGuard }) },
         {
           scope: payload.scope,
@@ -190,7 +209,7 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
             logAccess([scopeDb], { caller, operation: "redact", outcome: 200, crossScope: false, refs, at: deps.now() });
           },
         },
-      );
+      ));
     } catch (error) {
       release();
       // The scope transaction failed: the journal is ahead of the file, and the answer is the one every later request gets.

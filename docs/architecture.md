@@ -714,8 +714,8 @@ a write completed, or a large write the client drains, however slowly. Node's fi
 the whole write and lets it pass, so a connection without progress is destroyed with its buffers after 60 to 120 s, and
 its request gets no answer. A client that reads slowly keeps its answer for answer size ÷ read rate: per 60 s only the
 kernel's socket buffers have to drain. That residual is no worse than before; a bound (a minimum rate, or open answers
-per grant) is a cut of its own. A handler that works 60 s or longer without traffic loses its answer as well
-(`POST /v1/redactions` on a very large scope file, D430). A route that streams or long-polls sends within that time;
+per grant) is a cut of its own. The timer also runs while a handler works without traffic; `POST /v1/redactions`, whose
+`VACUUM` grows with the scope file, lifts it from its own socket while the redaction runs (D430). A route that streams or long-polls sends within that time;
 no route does today. The ops listener on its Unix socket has no idle timeout (D430).
 
 ### 6.1 Shared schemas (`domain/schemas.ts`)

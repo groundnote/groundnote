@@ -19,6 +19,7 @@ import { OpsStore } from "../../src/db/ops-store.js";
 import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
 import { ScopeStore } from "../../src/db/scope-store.js";
 import { REMEDY } from "../../src/graph/errors.js";
+import { listen } from "../../src/http/listen.js";
 import { jsonLogger } from "../../src/log.js";
 import { signPreview } from "../../src/redaction/preview.js";
 import { oldBackups, startFollowUpBackup } from "../../src/redaction/redact.js";
@@ -1054,6 +1055,47 @@ describe("the follow-up backup (docs/redaction.md 7.1)", () => {
       await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
       expect(finished).toEqual([true]);
       expect(termOf(beta)).toBe("[]");
+    });
+
+    it("through the listener: a compaction longer than the idle timeout still gets its answer (D430)", { timeout: 15_000 }, async () => {
+      const IDLE_MS = 200;
+      // A copy backup retries a busy compaction with a wait in between; Litestream gets one attempt and never waits.
+      const copy = { kind: "copy", directory: "/nonexistent", deadman_url: "https://hc.example.org/x", retention_days: 30, max_plain_bytes: 2 ** 30 } as const;
+      const s = await flow(undefined, {
+        config: { backup: copy },
+        backupRun: () => Promise.resolve({ ok: true, kind: "litestream", ran: false, started_at: NOW.toISOString(), finished_at: NOW.toISOString(), ops: null, scopes: [] }),
+      });
+      const exec = s.db.exec.bind(s.db);
+      const pragma = s.db.pragma.bind(s.db);
+      let vacuumed = false;
+      // A `VACUUM` that blocks longer than the idle time, then a reader that holds the checkpoint back, so the purge waits.
+      vi.spyOn(s.db, "exec").mockImplementation(((sql: string) => {
+        if (sql === "VACUUM") {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, IDLE_MS + 100);
+          vacuumed = true;
+        }
+        return exec(sql);
+      }));
+      vi.spyOn(s.db, "pragma").mockImplementation(((source: string, options?: Database.PragmaOptions) => {
+        const rows = pragma(source, options);
+        if (source !== "wal_checkpoint(TRUNCATE)" || !vacuumed) return rows;
+        vacuumed = false;
+        return [{ busy: 1, log: 0, checkpointed: 0 }];
+      }));
+      const listener = await listen(s.f.app.fetch, "127.0.0.1", 0, IDLE_MS);
+      const target = `rule/${RULE}`;
+      const shown = await s.preview(target);
+
+      const response = await fetch(`http://127.0.0.1:${String(listener.port)}/v1/redactions`, {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": s.jwt, "content-type": "application/json", origin: PUBLIC_URL, csrf: s.csrf },
+        body: JSON.stringify({ preview: shown.preview, targets: [target], category: "confidential", confirm: target }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(await body(response)).toMatchObject({ purge: "pending" });
+      await s.f.lock.idle();
+      await listener.close();
     });
 
     describe("a response that never closes while the lock waits for it", () => {
