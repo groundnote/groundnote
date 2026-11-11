@@ -2699,7 +2699,7 @@ the plausibility check (A18).
 
 ### 16.13 Cut of PR 3 (D428)
 
-**Status: 3a built; 3b built in part (see its end); 3c–3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
+**Status: 3a and 3b built; 3c–3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
 migration of 16.4 (`review.via`, #87) are built as five sub-PRs in the order below. Each ends with `pnpm lint`,
 `pnpm typecheck`, `pnpm test`, its docs (this section, cli.md, glossary where named) and a security review
 before the code review. Decisions: the end of this section. The cut builds on D427 (#103, B4).
@@ -2895,15 +2895,19 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 - Conditions from the security review of 3a (2026-11-11):
   - The match that follows a merge only through a link a person confirmed excludes `via = 'copy'`.
   - Doctor and start refuse a scope that holds sealed rows but is no longer under `sealed.scopes`.
-- **Built in part** (branch `feat/sealed-store`, 2026-11-11). Built: config, right `sealed-write`, `envelope.ts`,
+- **Built** (branch `feat/sealed-store`, 2026-11-11). Built: config, right `sealed-write`, `envelope.ts`,
   `encryptionRecipients`, `store.ts` (with the queue `sealSerialized` and `appendConfirmedLabel`), `subjects.ts`,
   `meta.ts`, the route, migration 0044, `sealed-subject` in classify, adopt and `model-output.ts`, AT-S1, and of the 3a
   conditions the `copy` exclusion (`confirmedSameAs`) and the start refusal (`sealed-scope-removed`, `scope-guard.ts`).
   Decisions of the build: outward `sealed-subject` reads `review`, so an agent does not learn that an entity is a
   sealed subject; a `same_as` review with `via` null counts as unconfirmed like a `copy` (its path is unknown); the store
   also refuses `sealed-kind-floor` (409) when the pinned strict head floors a kind the config sends to standard; the
-  route imports `encryptToRecipients` and hands it to the store. Open: the doctor check of a removed scope, the byte test,
-  `test/http/sealed-create.test.ts` and the rename case of classify in modes A, B and C.
+  composition root hands `encryptToRecipients` to the app as `sealEncrypt` (`AppDeps`), and the route to the store.
+  Removed scope: start refuses (`sealed-scope-removed`, its message names the scopes and the remedy "add them back with
+  their tier"); doctor reads no scope file and shows the service down (`ops-socket`, `ops-unreachable`), so the start
+  log carries the code. No new column: 0044 is a trigger, and the sealed tables are classified since 0040. Proof:
+  `test/sealed/store.test.ts`, `test/http/sealed-create.test.ts` (with the byte test over the data dir with `-wal` and
+  `-shm`, a `VACUUM INTO` copy and an export), `test/structure/sealed-subject.test.ts` (modes A, B and C).
 
 **3c The sealing flow: listing and page.** The exception and the rename rows come with 3b (B5, R3).
 
