@@ -1,3 +1,4 @@
+import { encryptToRecipients } from "../../src/keys/age.js";
 import { memoryVault } from "../support/token-vault.js";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { parseEnv, type RawEnv } from "../../src/config/env.js";
@@ -141,6 +142,7 @@ function build(
   const config = parseConfig({ ...validConfig(), ...options.config });
   const secrets = feederSecrets(config, env);
   const app = createApp({
+    sealEncrypt: encryptToRecipients,
     env: parseEnv(env),
     config,
     feederSecrets: secrets,

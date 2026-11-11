@@ -95,7 +95,7 @@ const STAGE_STATE = /^(?:on|off|loading|failed|budget)$/;
  */
 const RULE_REASONS = ["payment", "external-sensitive", "contradiction", "review", "unchecked-quote", "uncertain", "mode", "daily-limit", "volume", "quality-gate", "quote-support", "one-off"];
 const STRUCTURE_REASONS = ["end-unconfirmed", "relation-pending", "relation-support"];
-const REASONS = anyOf([...RULE_REASONS, ...STRUCTURE_EXCEPTIONS.filter((e) => e !== "injection" && e !== "secret"), ...STRUCTURE_REASONS].map(literal));
+const REASONS = anyOf([...RULE_REASONS, ...STRUCTURE_EXCEPTIONS.filter((e) => e !== "injection" && e !== "secret" && e !== "sealed-subject"), ...STRUCTURE_REASONS].map(literal));
 
 /** The one text `why_found` has without query terms or a quote (`buildWhy`); every other value names them and stays foreign. */
 const WHY_BY_MEANING = anyOf([literal("found by meaning, not by a word of the query")]);

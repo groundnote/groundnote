@@ -196,6 +196,13 @@ describe("architecture", () => {
     expect([...closure(graph, sealed)].filter(inDir("src/keys"))).toEqual([]);
   });
 
+  it("AT-S1: the sealed store and the encryption stay out of the closure of search, extraction and export (§16.13 3b)", () => {
+    expect(files).toContain("src/sealed/store.ts");
+    const readers = files.filter((file) => inDir("src/search")(file) || inDir("src/extraction")(file) || inDir("src/export")(file));
+    const reached = [...closure(graph, readers)];
+    expect(reached.filter((file) => file === "src/sealed/store.ts" || file === "src/keys/age.ts")).toEqual([]);
+  });
+
   it("AT1c: the closure of src/structure/policy/** stays out of the person path, approval, http and mcp", () => {
     const reached = [...closure(graph, files.filter(isStructurePolicy))];
     const allowedDecision = new Set(["src/decision/policy/secrets.ts", "src/decision/policy/ruleset.ts"]);

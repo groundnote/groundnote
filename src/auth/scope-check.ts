@@ -42,7 +42,8 @@ export type Operation =
   | "read_knowledge"
   | "read_timeline"
   | "read_open"
-  | "read_gaps";
+  | "read_gaps"
+  | "seal";
 
 export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   search: "read",
@@ -81,12 +82,13 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   read_timeline: "read",
   read_open: "read",
   read_gaps: "decide",
+  seal: "sealed-write",
 };
 
 export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {
-  mcp: ["read", "propose"],
-  approval: ["read", "decide", "redact"],
-  api: ["read", "propose", "extract", "handoff"],
+  mcp: ["read", "propose", "sealed-write"],
+  approval: ["read", "decide", "redact", "sealed-write"],
+  api: ["read", "propose", "extract", "handoff", "sealed-write"],
 };
 
 const PERSON_ONLY: ReadonlySet<Channel> = new Set(["mcp", "approval"]);

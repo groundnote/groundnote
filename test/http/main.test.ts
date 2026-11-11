@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
 import { canaryWord, RULE, seedCanary } from "../support/canary.js";
 import { closeStores, NOW, openStores, tempDir } from "../support/db.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
+import { chainKeys, pinEpoch, strictSet } from "../support/sealed-chain.js";
 import { CHALLENGE, devEnv } from "./fixture.js";
 
 const running: Running[] = [];
@@ -152,5 +153,29 @@ describe("groundnote serve", () => {
     const service = await startService({ ...env, GROUNDNOTE_PORT: String(await freePort()) }, KEYGEN);
     running.push(service);
     expect(await opsStatus(service.opsSocket, dev.GROUNDNOTE_OPS_TOKEN ?? "")).toBe(200);
+  });
+
+  it("refuses a scope that holds sealed rows outside sealed.scopes before it opens the ops store or a scope", async () => {
+    const dir = tempDir("groundnote-main-");
+    const configPath = join(dir, "groundnote.json");
+    writeFileSync(configPath, JSON.stringify(validConfig()));
+    const dataDir = join(dir, "data");
+    mkdirSync(dataDir, { mode: 0o700 });
+    const stores = openStores(dataDir);
+    stores.scopes.create("acme");
+    const keys = await chainKeys();
+    await pinEpoch(stores.scopes.open("acme"), keys, strictSet(keys, 1));
+    closeStores(stores);
+    const file = join(dataDir, "scopes", "acme.sqlite");
+    const before = readFileSync(file);
+    const openOps = vi.spyOn(OpsStore, "open");
+    await expect(startService({ ...devEnv(), GROUNDNOTE_CONFIG: configPath, GROUNDNOTE_DATA_DIR: dataDir, GROUNDNOTE_PORT: String(await freePort()) })).rejects.toMatchObject({
+      reason: "sealed-scope-removed",
+    });
+    expect(openOps).not.toHaveBeenCalled();
+    // Read only: SQLite leaves an empty `-wal` beside the file, but not one byte of the file changed.
+    expect(readFileSync(file).equals(before)).toBe(true);
+    expect(existsSync(`${file}-wal`) ? statSync(`${file}-wal`).size : 0).toBe(0);
+    openOps.mockRestore();
   });
 });

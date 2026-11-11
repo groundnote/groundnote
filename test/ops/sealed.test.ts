@@ -51,7 +51,7 @@ const chain = (c: Cli, args: string[]): Promise<number> => Promise.resolve((SEAL
 const SEALED: SealedOps = {
   instance: "example",
   keygen: KEYGEN,
-  config: { scopes: { acme: { tier: "strict", detection: "off" } }, kinds: { "tax-id": { form: "value", min_tier: "strict" } } },
+  config: { scopes: { acme: { tier: "strict", detection: "off" } }, kinds: { "tax-id": { form: "value", min_tier: "strict" } }, subject_types: ["person", "organisation"] },
 };
 
 let online: SshTestKey;
@@ -104,7 +104,7 @@ describe("without the sealed block", () => {
     expect(parseConfig(base).sealed).toBeUndefined();
     const scope = parseConfig(base).scopes[0]?.name ?? "";
     const sealed = { scopes: { [scope]: { tier: "strict" } }, kinds: { "tax-id": { form: "value", min_tier: "strict" } } };
-    expect(parseConfig({ ...base, sealed }).sealed).toEqual({ ...sealed, scopes: { [scope]: { tier: "strict", detection: "off" } } });
+    expect(parseConfig({ ...base, sealed }).sealed).toEqual({ ...sealed, scopes: { [scope]: { tier: "strict", detection: "off" } }, subject_types: ["person", "organisation"] });
     expect(() => parseConfig({ ...base, sealed: { ...sealed, scopes: { "not-configured": { tier: "strict" } } } })).toThrow(/sealed\.scopes\.not-configured/);
     expect(() => parseConfig({ ...base, sealed: { ...sealed, scopes: { [scope]: { tier: "strict", detection: "autonomous" } } } })).toThrow(/config/);
     // The host checks signatures only with the image's ssh-keygen (D420, D421): no key may point it at another file.

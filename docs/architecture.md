@@ -2699,7 +2699,7 @@ the plausibility check (A18).
 
 ### 16.13 Cut of PR 3 (D428)
 
-**Status: 3a built; 3b–3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
+**Status: 3a and 3b built; 3c–3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
 migration of 16.4 (`review.via`, #87) are built as five sub-PRs in the order below. Each ends with `pnpm lint`,
 `pnpm typecheck`, `pnpm test`, its docs (this section, cli.md, glossary where named) and a security review
 before the code review. Decisions: the end of this section. The cut builds on D427 (#103, B4).
@@ -2812,12 +2812,13 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   import closure of `src/sealed/**` stays free of `src/keys/**` (D422) and MCP may import the store in PR 5.
 - Store contract:
   ```ts
-  type SealInput = { scope: ScopeName; kind: SealedKind; subject: Subject;            // entity | external (API)
+  type SealContext = { scope: ScopeName; scopeTier: Tier; config: Pick<SealedConfig, "kinds" | "subject_types"> };
+  type SealInput = { kind: SealedKind; subject: Subject;                              // entity | external (API)
     content: { form: "value"; value: string } | { form: "document"; mediaType: string; bytes: Uint8Array };
     validUntil?: Day; documentDate?: Day; origin: "person" | "agent" | "service" | "client"; createdBy: GrantId };
-  prepareSeal(db, ctx, input, deps: { encrypt }): Promise<Prepared | Failure>  // outside a transaction: chain, head, sid, envelope, age file
-  commitSeal(db, prepared, now): { ok: true; ref: SealedRef } | Failure       // sync, in the caller's transaction: rereads head and seq,
-                                                                               // writes entry, version n = 1, subject seq 1, blob gen 1
+  prepareSeal(db, ctx, input, deps: { encrypt }): Promise<{ ok: true; prepared: Prepared } | Failure>  // outside a transaction: chain, head, sid, envelope, age file
+  commitSeal(db, ctx, prepared, now): { ok: true; sealed: { entryId; sid; n: 1; ref: SealedRef } } | Failure  // sync, in the caller's transaction:
+                                                    // rereads head, kind floor, seq and subject, writes entry, version n = 1, subject seq 1, blob gen 1
   ```
   A queue per scope inside `store.ts` runs prepare and commit one after another (the service is the only writer,
   section 4). So `409 sealed-head-moved` and `sealed-entry-moved` stay a fail-closed exception, never a retry
@@ -2894,7 +2895,36 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - No FTS, index or `DERIVED_PURGES` entry for a sealed table.
 - Conditions from the security review of 3a (2026-11-11):
   - The match that follows a merge only through a link a person confirmed excludes `via = 'copy'`.
-  - Doctor and start refuse a scope that holds sealed rows but is no longer under `sealed.scopes`.
+  - Doctor and start refuse a scope that holds sealed rows but is no longer under `sealed.scopes`. **Approved
+    deviation** (orchestrator, 2026-11-11, technical; D428): start refuses, doctor shows the service down. Doctor
+    opens no scope file; its `ops-unreachable` fix points to the start log for the refusing code.
+- **Built** (branch `feat/sealed-store`, 2026-11-11). Built: config, right `sealed-write`, `envelope.ts`,
+  `encryptionRecipients`, `store.ts` (with the queue `sealSerialized` and `appendConfirmedLabel`), `subjects.ts`,
+  `meta.ts`, the route, migration 0044, `sealed-subject` in classify, adopt and `model-output.ts`, AT-S1, and of the 3a
+  conditions the start refusal (`sealed-scope-removed`, `scope-guard.ts`). Groundwork, not built: `confirmedSameAs`
+  (the `copy` exclusion, current `same_as` links only) has no production caller yet; the resolution of PR 9 and 10 is
+  its first one.
+  Decisions of the build: outward `sealed-subject` reads `review`, so an agent does not learn that an entity is a
+  sealed subject; a `same_as` review with `via` null counts as unconfirmed like a `copy` (its path is unknown); the store
+  also refuses `sealed-kind-floor` (409) when the pinned strict head floors a kind the config sends to standard, in
+  `prepareSeal` and again in `commitSeal`; the composition root hands `encryptToRecipients` to the app as `sealEncrypt`
+  (`AppDeps`), and the route to the store. The route writes a `search_log` row for every refusal of prepare or commit
+  too, without a ref; a grant without `read` gets `404 sealed-subject-unknown` also where the subject's type, its
+  archive or its tombstone would answer, so the codes do not tell it whether an entity exists. Removed scope: start
+  refuses (`sealed-scope-removed`, its message names the scopes and the remedy "add them back with their tier"),
+  checked read only before the ops store and any scope opens; doctor reads no scope file and shows the service down
+  (`ops-socket`, `ops-unreachable`), so the start log carries the code (approved deviation above). No new column: 0044
+  is a trigger, and the sealed tables are classified since 0040. Proof:
+  `test/sealed/store.test.ts`, `test/http/sealed-create.test.ts` (with the byte test over the data dir with `-wal` and
+  `-shm`, a `VACUUM INTO` copy and an export), `test/structure/sealed-subject.test.ts` (modes A, B and C).
+- **Decided after the 3b review** (orchestrator, 2026-11-11, technical; D428):
+  - *Deferred:* `isSealedSubject` (via `classify.ts`) reads `sealed_version_subject` also in scopes outside
+    `sealed.scopes`. This has no effect, since a scope outside `sealed.scopes` that holds sealed rows does not start
+    (`sealed-scope-removed`). The switch through `IntakeDeps` and `PolicyContext` comes with 3c or a cut of its own.
+  - *External subject key:* the contract format of `key` (16.4) stays; numeric ids are allowed. **Binding for PR 6**
+    (detection): the detector also checks `subject.key` and refuses a key that matches a sealed kind (pattern plus
+    check digit, such as a tax id). Residual until then: a grant with `sealed-write` could store an identifier in
+    plain text as a key, in `subject_ref` and in the export. Only the operator grants `sealed-write`.
 
 **3c The sealing flow: listing and page.** The exception and the rename rows come with 3b (B5, R3).
 

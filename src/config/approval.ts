@@ -41,6 +41,8 @@ export const STRUCTURE_EXCEPTIONS = [
   "contradiction",
   "injection",
   "secret",
+  // architecture.md §16.4, PR 3b: a rename of a sealed subject, or a same_as link with one as an end; raised by the host alone.
+  "sealed-subject",
 ] as const;
 export type StructureException = (typeof STRUCTURE_EXCEPTIONS)[number];
 

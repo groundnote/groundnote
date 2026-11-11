@@ -159,12 +159,16 @@ describe("annotateForeign", () => {
 
 describe("server fields of the memory phase", () => {
   it("knows every reason code the policies give, and the fixed texts of search and live hints", () => {
-    const structure = [...STRUCTURE_EXCEPTIONS.filter((e) => e !== "injection" && e !== "secret"), "end-unconfirmed", "relation-pending", "relation-support", "quality-gate", "mode", "daily-limit", "review"];
+    const structure = [...STRUCTURE_EXCEPTIONS.filter((e) => e !== "injection" && e !== "secret" && e !== "sealed-subject"), "end-unconfirmed", "relation-pending", "relation-support", "quality-gate", "mode", "daily-limit", "review"];
     for (const reason of [...Reason.options, ...structure]) {
       expect(annotateForeign({ proposals: [{ ref: "rule/acme-0001@1", reasons: [reason] }] }).proposals[0], reason).not.toHaveProperty("untrusted");
     }
     const why = buildWhy(["semantic"], null);
     expect(annotateForeign({ bundles: [{ ref: "rule/acme-0001@1", why_found: why }] }).bundles[0]).not.toHaveProperty("untrusted");
+  });
+
+  it("never takes sealed-subject from a model: only the host raises it (architecture.md §16.13 3b)", () => {
+    expect(annotateForeign({ proposals: [{ ref: "rule/acme-0001@1", reasons: ["sealed-subject"] }] }).proposals[0]).toHaveProperty("untrusted", true);
   });
 
   it("keeps reason codes, coverage, channels and the live note as server text, and query terms in why_found foreign", () => {

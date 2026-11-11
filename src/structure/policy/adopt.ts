@@ -14,7 +14,7 @@ import { reclassify, STRUCTURE_RULESET, type PolicyException, type StructureClas
  */
 
 export type StructureReason =
-  | Exclude<PolicyException, "injection" | "secret">
+  | Exclude<PolicyException, "injection" | "secret" | "sealed-subject">
   | "review"
   | "relation-pending"
   | "relation-support"
@@ -34,6 +34,8 @@ const OUTWARD: Readonly<Record<PolicyException, StructureReason>> = {
   "end-unconfirmed": "end-unconfirmed",
   injection: "review",
   secret: "review",
+  // Outward like a detector: an agent learns that its write waits, not that the entity is the subject of a sealed entry.
+  "sealed-subject": "review",
 };
 
 export interface PolicyContext {

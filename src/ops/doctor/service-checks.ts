@@ -23,7 +23,7 @@ export function checkOpsListener(input: { host: boolean; socket: string; answer:
   if (answer.kind === "untrusted") {
     return fail("ops-socket", `ops-socket-untrusted: ${answer.message}`, "the data dir must be 0700 and this user's, every parent root's or this user's and not writable by others");
   }
-  if (answer.kind === "unreachable") return fail("ops-socket", `ops-unreachable: ${answer.message}`, "start the service (groundnote serve) as the data dir's owner");
+  if (answer.kind === "unreachable") return fail("ops-socket", `ops-unreachable: ${answer.message}`, "start the service (groundnote serve) as the data dir's owner; if it refuses to start, see the service's start log for the refusing code");
   if (answer.kind === "not-sent") return skip("ops-socket", `${input.socket} accepted; GET /ops/status not asked without a valid ops token (see ops-token)`);
   if (answer.kind === "invalid") return fail("ops-socket", `the listener answered unexpectedly: ${answer.message}`, "run the same version of CLI and service");
   if (answer.kind === "rejected") return ok("ops-socket", `${input.socket} answers (401, see ops-token)`);

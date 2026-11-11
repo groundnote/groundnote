@@ -48,6 +48,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `proposals list` | `GET /v1/proposals?scope=` | api | read |
 | `propose` | `POST /v1/proposals` | api | propose |
 | `rule retract` | `POST /v1/rules/:id/retract` | api | propose, only auto-adopted versions |
+| — (no command yet, PR 5) | `POST /v1/sealed` `{scope, kind, subject, value, valid_until?}` → 201 `SealedMeta`, `pending` (architecture.md §16.10, §16.13 3b); `409 sealed-off` without the `sealed` block, `409 sealed-scope-off` outside `sealed.scopes`, `409 sealed-no-sealing-head` without a sealing head of the chain; no answer and no error holds the value | api | sealed-write |
 | `entity resolve` | `GET /v1/entities/resolve` | api | read |
 | `entity list` | `GET /v1/entities?scope=&page=` | api | read |
 | `entity tree` | `GET /v1/entities/:id/tree` | api | read |
