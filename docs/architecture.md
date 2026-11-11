@@ -2522,7 +2522,8 @@ proposal §5.6, fixed in PR 4.
 signer tool reaches every holder of the chains its signer serves without passing the host: the holder
 listens on a private interface (on the interactive holder's machine a local socket) and the signer tool
 pins it by the holder's `signing_key` from the signed chain. On this path a holder accepts only a
-`SealedRevoke` signed by a signer of the strict chain of its `scope`; anything else is refused. A holder
+`SealedRevoke` or a `SealedRevocationList` signed by a signer of the strict chain of its `scope`, and the signer tool's
+probe, answered with its signed `SealedHolderState` (16.14 4h); anything else is refused. A holder
 with a `signing_key` answers each with its `SealedRevokeReceipt` (16.8); the signer tool keeps per
 revocation the holders whose receipt is missing, warns until none is, and sends each holder that a newly
 pinned epoch adds the whole list of revocations (16.8).
@@ -3301,7 +3302,10 @@ R1–R11 and S3–S8 of the first round; T1–T5 of the second round's security 
 lock, T2 the fresh state, T3 revocations and stop read again before the journal line, T4 a `caller` value beside the
 outcome, T5 the rights of `state_dir`); U1–U7 of the third (U1 the state id, U2 operations older than a fresh state,
 U3 `resume` as compare-and-swap, U4–U7 the check points: a restored `state_dir`, what counts as fresh, the direct
-listener's spawn budget, a stop written as root); R12–R21 continue the review's numbering. Decisions F1–F6
+listener's spawn budget, a stop written as root); V1–V7 of the fourth (V1 a list per served scope at every release, V2 every core file
+written at a fresh start, V3 the clock span on the state's `created_at`, V4 the direct path of 16.9 and its negative
+tests, V5 the heartbeat's transport, V6 a failed probe counting as missing, V7 the empty pins after a fresh state);
+R12–R21 continue the review's numbering. Decisions F1–F6
 below (F4 and F5 by the operator).
 
 **Rules for every sub-PR** (those of 16.13, and):
@@ -3584,23 +3588,35 @@ never touch the same files at the same time.
     revocation (4h) or a pin, passes one queue in `state.ts`, so no two writes of `hash-pins.json` or any other file
     interleave. An exclusive lock on `lock` lets one `run` use the directory (`sealed-holder-state-busy`); it covers
     everything but `stop.d/`.
-  - **What counts as fresh** (U5): a `state_dir` with none of the core files. One with some of them missing, or with a
+  - **What counts as fresh** (U5): a `state_dir` with none of the core files. One with a core file of its `layout` missing, or with a
     core file that does not parse, is corrupt: the holder does not start (`sealed-holder-state-corrupt`), never starts
-    fresh, and a missing `stop.d/` lifts nothing there. A fresh start writes `state.json` with a new `state_id`,
-    `created_at` now and `fresh: true`, and sends an event.
+    fresh, and a missing `stop.d/` lifts nothing there. A fresh start writes, in one synced step, `state.json` with a new
+    `state_id`, `created_at` now, `fresh: true` and its `layout` (the set of core files), and every other core file of
+    that layout empty, then sends an event; so a second start finds them all, and a core file of its layout that is
+    missing stays corrupt (V2). A core file a later sub-PR introduces is added by that sub-PR to the fresh start and to
+    the layout: `journal.jsonl` by 4i, which creates it empty in a directory of the 4d-2 layout under the lock and
+    raises the layout, since nothing was journaled before 4i.
   - **Fresh state** (T2, U1, U2): while `fresh` is true the holder releases and re-seals nothing, whatever `stop.d/`
     holds; it polls, pins (first use as above), takes revocations over the direct path and from the host (4h) and names
     its `state_id` in the channel hello and in every receipt. The flag is lifted only by a person's `keyholder resume`,
-    and the holder checks the condition itself: per scope it serves, a stored `SealedRevocationList` that names this
-    holder and its own `state_id`, signed by a signer of that scope's pinned strict chain, with every revocation it
-    lists held in `revocations.jsonl`; otherwise `resume` refuses (`sealed-holder-fresh-unlisted`). No look at `sealed
+    and the holder checks the condition itself: per scope it serves (a scope with pins in `state_dir`), a stored
+    `SealedRevocationList` that names this holder and its own `state_id`, signed by a signer of that scope's pinned
+    strict chain, with every revocation it lists held in `revocations.jsonl`; otherwise `resume` refuses
+    (`sealed-holder-fresh-unlisted`). **The same check runs at every release** (V1): a release in a scope without such
+    a list for the current `state_id` is refused (reason `stopped`; journal and event `sealed-holder-fresh-unlisted`),
+    so a scope pinned after the fresh state, by first use or a new chain, needs its own list before its first release. No look at `sealed
     revocations status` lifts it, and a list for another `state_id` is refused when it arrives
     (`sealed-revocation-list-state`), so no earlier `resend` can be used again. **Operations older than the state**
     (U2): journal, counts, caps, highest `n`, confirmation `at` and hash pins start empty, so the holder refuses every
-    operation whose signed `created_at` lies before `created_at` of `state.json` (answer reason `operation`; journal and
+    operation whose signed `created_at` lies before `created_at` of `state.json` plus 5 minutes (V3: the span the clocks
+    may differ, as in 16.8; answer reason `operation`; journal and
     event `sealed-operation-before-state`); a release id journaled before the loss cannot replay and an old operation
     cannot spend its caps again; it has to be signed anew. Residual: the caps per entry and scope count from zero for
-    operations signed after the state.
+    operations signed after the state. Residual (V7): highest `n`, confirmation `at` and hash pins start empty too, so
+    until the holder sees them anew an older blob with an older `SealedConfirm` passes rollback and hash pin (16.6)
+    for a new operation naming its ref. PR 4 has no source for these values: the signer tool's list of its
+    confirmations (16.6) fills only from PR 6, which decides whether a `SealedRevocationList` carries it for the holder
+    to take over.
   - **Restored `state_dir`** (U4): a `state_dir` restored from an older backup is not fresh; it lacks the revocations,
     journal lines and pins written since, so a release id journaled since could replay and a revocation taken since is
     gone. Residual, named in the guide: after every restore of `state_dir` run `groundnote keyholder reset-state --config
@@ -3611,7 +3627,8 @@ never touch the same files at the same time.
     where the host sees both.
   - `client.ts`; `pins.ts` (P4); `first-use.ts` (a bootstrap only after the comparison with `--expect`, as 2c-1);
     `heartbeat.ts` (a plain GET to `heartbeat.deadman_url` every 5 minutes while the process runs; a sign of life
-    only, never content, a code, a subject or a scope, F4).
+    only, never content, a code, a subject or a scope, F4; only over `https`, the config refusing another scheme, a
+    redirect refused and never followed, and no default `User-Agent`, V5).
   - `stop.ts` (P15, T1): the holder stop lives in `stop.d/`, **outside the lock**, one file per stop. `groundnote
     keyholder stop --config <file> --reason <text>` on the holder's machine adds a file with a unique name (temporary
     file created with `O_EXCL`, sync, rename, directory sync) whether or not `run` holds the lock, and never answers
@@ -3642,7 +3659,7 @@ never touch the same files at the same time.
   binding; state survives a restart, also a kill between write and rename; a second `run` on the same `state_dir`
   refuses; a `state_dir` or file with wider rights than 0700 and 0600, or a stop file owned by root, refuses the start;
   writes through the serial writer never interleave, and two writers' temporary files never share a name. **Fresh**
-  (T2, U5): a new or emptied `state_dir` starts with a new `state_id` and `fresh: true` and releases nothing; one with
+  (T2, U5): a new or emptied `state_dir` starts with a new `state_id` and `fresh: true` and releases nothing; a second start after a fresh start finds every core file and starts (V2); one with
   a core file missing or unreadable does not start, also without `stop.d/`; `reset-state` writes a new `state_id`
   and `fresh: true`. **Stop** (T1): `run` runs as a real child process holding the lock, `keyholder stop` as a second
   process ends with exit 0, and the running process sees the stop at its next gate without a restart (the release
@@ -3651,7 +3668,8 @@ never touch the same files at the same time.
   `sealed-holder-state-busy`; a stop added between `resume`'s read and its removal survives (U3); stop and resume
   survive a restart. `resume` out of a fresh state is tested in 4h with the list. An event holds no value or label and
   is spooled while the notifier is down; the heartbeat is a plain GET of `heartbeat.deadman_url` with nothing added to the URL, no body and no header of its
-  own, so it carries no content, code, subject or scope (F4), and it stops with the process; the self-check.
+  own, so it carries no content, code, subject or scope (F4); an `http` URL is refused by the config, a redirect is not
+  followed and counts as a failed ping, and no `User-Agent` is sent (V5); it stops with the process; the self-check.
 - Proof: the tests; manual on the always-on holder's machine: `keyholder run` as the holder user under launchd
   connects to a test host and pins after first use; `keyholder stop` as a second process while that service runs
   ends with exit 0 and reaches the notifier (a release then refused with `stopped` is the manual proof of 4i); after a
@@ -3814,7 +3832,8 @@ never touch the same files at the same time.
   host and straight to every holder with a `signing_key` in the scope's pinned chains. `groundnote sealed revocations
   status` probes every holder over the direct path for its signed `state_id` and counts, per revocation, only receipts
   that name the holder's current `state_id`: a new `state_id` makes every revocation missing for that holder again
-  (U1). It warns loudly and names the holders missing and the holder stop. After a new epoch is pinned, each added
+  (U1). A probe that fails, or whose `SealedHolderState` does not verify, makes the holder count as missing for every
+  revocation, never with a cached `state_id` (V6). It warns loudly and names the holders missing and the holder stop. After a new epoch is pinned, each added
   holder gets the whole list; `groundnote sealed revocations resend --holder <h-id>` sends a holder every revocation of
   the scope and then a `SealedRevocationList` for the `state_id` its probe gave, which the person signs (Touch ID).
   Holder addresses come from the operator's own file in the signer state directory, never from the host (proposed).
@@ -3827,7 +3846,9 @@ never touch the same files at the same time.
   list or probe, or one by B's signer, is refused, before a spawn wherever the pre-checks decide (the spawn function a
   counted test double); a revocation already held is receipted again without a spawn; a flood gives
   `sealed-direct-busy` and `status` warns for that holder (U6); a new epoch adds a holder that gets the whole list.
-  **State id** (U1): a holder has receipted X, then its `state_dir` is emptied; `status` names it missing for X until
+  **Negative** (V4): a `SealedHolderState` with a wrong nonce, naming another holder or signed with the `auth_key` is
+  refused by the signer tool; a list signed by another scope's signer or naming another scope is refused by the
+  holder; a failed probe names the holder missing although its receipts exist (V6). **State id** (U1): a holder has receipted X, then its `state_dir` is emptied; `status` names it missing for X until
   the new list for the new `state_id` is receipted; a `resend` that is not delivered leaves `keyholder resume` refusing
   with `sealed-holder-fresh-unlisted`; an old list naming another `state_id` is refused
   (`sealed-revocation-list-state`); a list whose revocations the holder does not all hold is not stored; after a
@@ -3853,8 +3874,8 @@ never touch the same files at the same time.
   synced; the state changes of the release (hash pin, highest `n`, greatest confirmation `at`) are synced before as
   well.
 - Files: `src/holder/release.ts`, in this order, first failure answers: replay (release id in the journal) →
-  revocations of `revocations.jsonl` (P14) → operation signature, scope binding, lifetime (4a) and `created_at` not before the state's (U2) → ref, requester,
-  sink → own count below `max_releases` → caps → holder stop and `fresh` (read fresh, 4d-2) → integrity gate (4f-1) → tier (`standard` only;
+  revocations of `revocations.jsonl` (P14) → operation signature, scope binding, lifetime (4a) and `created_at` not before the state's plus 5 minutes (U2, V3) → ref, requester,
+  sink → own count below `max_releases` → caps → holder stop and `fresh` (read fresh, 4d-2) → a stored list of the ref's scope for the current `state_id` (V1) → integrity gate (4f-1) → tier (`standard` only;
   `restore` always refused) → **kind floor before the decryption** (R1: a `standard` blob whose signed ref names a
   kind the pinned strict epoch floors is refused, `blobTierAllowed`) → for every sink but `display` a signer's
   `SealedConfirm` (`unconfirmed`), its label against the ref's (`label-mismatch`), the greatest `at` seen and `at` no
@@ -3868,7 +3889,7 @@ never touch the same files at the same time.
   proposal §5.7 through `events.ts` (first release per entry and requester, every denial by cap or check).
 - Caps: per entry 3 and per scope 20 in 24 hours, per operation `max_releases` (proposal §5.7), set in the holder file
   only; the host cannot raise them.
-- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped`, `pre-check`, `envelope-mismatch`,
+- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped` (also for `sealed-holder-fresh-unlisted`, V1), `pre-check`, `envelope-mismatch`,
   `label-mismatch`, `blob-mismatch`, `unconfirmed`, `replay`, `operation` (also for `sealed-operation-lifetime` and `sealed-operation-before-state`, which
   the journal and the event name); holder alarm `sealed-blob-floor`.
 - Tests against a fake host that approves everything (proposal §17 PR 4): no signed operation; ref, requester or sink
@@ -3880,8 +3901,11 @@ never touch the same files at the same time.
   `keyholder stop` from a second process while `run` holds the lock, and the next release is refused with `stopped`.
   **Late revocation** (T3): a revocation receipted on the direct path, or a stop set, while a release waits before
   its journal line is enforced by that release. **Older than the state** (U2): after a fresh state or `reset-state`
-  an operation whose `created_at` lies before it is refused, so a release id journaled before the loss does not
-  replay and its caps are not spent again; one signed after it passes; nothing is released while `fresh` is true. The journal line exists when the decryption fails;
+  an operation whose `created_at` lies before it plus 5 minutes is refused (V3), so a release id journaled before the
+  loss does not replay and its caps are not spent again; one signed later passes; nothing is released while `fresh`
+  is true. **List per scope** (V1): after `resume`, a scope pinned later releases nothing until its own list for the
+  current `state_id` is stored, while a scope with its list releases. **Layout** (V2): a `state_dir` of the 4d-2
+  layout gets an empty journal and the raised layout; one of the 4i layout without a journal is corrupt. The journal line exists when the decryption fails;
   `endpoint` plaintext never reaches the fake host (its received bytes searched); no value in logs, `state_dir` or the
   temp directory; the two scope tests of 16.8; no confirmation, an older confirmation, a label that differs, `at` +
   5 min + 1 ms; another hash and a lower `n`; `lock`, `unlock` and `delete` from invented test signers; `restore`;
@@ -3926,7 +3950,8 @@ never touch the same files at the same time.
 - PR 6: the interactive holder, `display`, `user-denied`, `interactive_ttl_s`, the writer of `confirm` rows from
   `display` (the first real release outside `display` needs it), the batch full verification of `strict` blobs, its
   local socket for the direct path, the signer tool's confirmation list, the refusal of public identifiers as kinds
-  (16.3); with it the residual of P7 begins to close.
+  (16.3); whether a `SealedRevocationList` also carries the signer tool's confirmations for a fresh holder state (V7);
+  with it the residual of P7 begins to close.
 - PR 7: recovery, canary drill, re-seal after the loss of the interactive holder; the recovery stanza checked.
 - PR 8: signing and routes of `lock`, `unlock`, `delete` (`423 sealed-locked`, `410 sealed-deleted`), versions n > 1,
   the revocation list after a restore, Q16; only then the `sealed` block in production.
