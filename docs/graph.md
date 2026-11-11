@@ -214,7 +214,8 @@ CREATE TRIGGER link_end_once BEFORE UPDATE ON link WHEN NOT (OLD.valid_to IS NUL
 BEGIN SELECT RAISE(ABORT, 'append-only'); END;       -- contract: valid_to set once; no route sets it in this phase
 
 CREATE TABLE review (                                  -- person verdicts on agent versions and proposed links;
-                                                       -- PR 3 adds via (single · bulk · move), architecture.md §16.4
+                                                       -- migration 0043 adds via (single · bulk · move · copy),
+                                                       -- null on rows from before; copy only on link/…, architecture.md §16.4
   seq INTEGER PRIMARY KEY,
   id TEXT NOT NULL UNIQUE,                             -- <scope>-r<nnnn>; same id-in-scope trigger as link
   target TEXT NOT NULL,                                -- entity/<id>@<n> | link/<id>
@@ -229,7 +230,11 @@ CREATE TABLE review (                                  -- person verdicts on age
   CHECK (verdict <> 'revert' OR target GLOB 'entity/*'),
   CHECK (verdict = 'confirm' OR length(trim(coalesce(reason, ''))) > 0));
 CREATE UNIQUE INDEX review_once ON review(target);    -- one verdict per entity version or link;
-                                                       -- PR 3: review_once per (target, via), architecture.md §16.4
+                                                       -- 0043: review_once per (target, via); triggers review_via_set
+                                                       -- (no row without via: review-via-missing) and review_via_admit
+                                                       -- (copy only on a link: review-copy-not-link; a second row only as
+                                                       -- a single confirm after a bulk, move or null confirm, else
+                                                       -- already-decided), architecture.md §16.4
 
 -- append-only pairs (BEFORE UPDATE / BEFORE DELETE → RAISE(ABORT, 'append-only')) on entity,
 -- entity_version, review; on link only BEFORE DELETE (updates go through link_end_once).

@@ -88,6 +88,12 @@ function insertLink(db: Db, row: Row): void {
   insert(db, "link", marked ? { follows_proposal: 0, ...row } : row);
 }
 
+/** A file before migration 0043 has no `review.via`; from it on, every row names its path. */
+function insertReview(db: Db, row: Row): void {
+  const marked = db.prepare("SELECT 1 FROM pragma_table_info('review') WHERE name = 'via'").get() !== undefined;
+  insert(db, "review", marked ? { via: "single", ...row } : row);
+}
+
 function seedGraph(db: Db): void {
   const root = addEntity(db, 1, null);
   const child = addEntity(db, 2, root, { evidence: null });
@@ -100,9 +106,9 @@ function seedGraph(db: Db): void {
   insertLink(db, { seq: 2, id: "acme-l0002", from_ref: "source/jamie:m1", to_ref: `entity/${root}`, type: "belongs_to", origin: "deterministic", confidence: null, reason: null, evidence: null, valid_from: AT, valid_to: null, created_at: AT, created_by: "code" });
   insertLink(db, { seq: 3, id: "acme-l0003", from_ref: `attachment/${MAIL}#1`, to_ref: `entity/${child}`, type: "mentions", origin: "human", confidence: null, reason: "steht im Anhang", evidence: null, valid_from: AT, valid_to: "2026-04-01T00:00:00Z", created_at: AT, created_by: "person:1" });
   const review = { verdict: "confirm", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
-  insert(db, "review", { ...review, seq: 1, id: "acme-r0001", target: `entity/${child}@1`, reason: "passt", new_version: 2 });
-  insert(db, "review", { ...review, seq: 2, id: "acme-r0002", target: `entity/${root}@1`, reason: null, new_version: 2 });
-  insert(db, "review", { ...review, seq: 3, id: "acme-r0003", target: "link/acme-l0001", verdict: "reject", reason: "falsch", new_version: null });
+  insertReview(db, { ...review, seq: 1, id: "acme-r0001", target: `entity/${child}@1`, reason: "passt", new_version: 2 });
+  insertReview(db, { ...review, seq: 2, id: "acme-r0002", target: `entity/${root}@1`, reason: null, new_version: 2 });
+  insertReview(db, { ...review, seq: 3, id: "acme-r0003", target: "link/acme-l0001", verdict: "reject", reason: "falsch", new_version: null });
 }
 
 function seedStructure(db: Db): void {

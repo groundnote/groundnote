@@ -369,7 +369,7 @@ describe("expiry and recheck (P7, P13)", () => {
     const entity = structured(await callTool(s.mcp, "entity_create", { scope: "acme", type: "topic", name: "Lieferzeit", parent_id: null })).entity as { id: string };
     await callTool(s.mcp, "link_propose", { scope: "acme", from_ref: "acme-0001", to_ref: entity.id, type: "concerns", confidence: 0.9, reason: "the rule is about the delivery time" });
     const db = s.f.stores.scopes.open("acme");
-    insert(db, "review", { seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: NOW.toISOString() });
+    insert(db, "review", { via: "single", seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: NOW.toISOString() });
     const count = async () => (structured(await callTool(s.mcp, "link_list", { scope: "acme", ref: entity.id, grouped: true })).groups as unknown[]).length;
     expect(await count()).toBe(1);
     s.advance(1);

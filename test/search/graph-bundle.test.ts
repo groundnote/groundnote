@@ -38,8 +38,8 @@ function link(db: Db, from: string, to: string, type: string, spec: LinkSpec = {
   if (spec.verdict !== undefined) {
     const { n } = db.prepare("SELECT coalesce(max(seq), 0) + 1 AS n FROM review").get() as { n: number };
     db.prepare(
-      `INSERT INTO review (seq, id, target, verdict, decided_by, decided_by_identity, decided_at, reason, new_version)
-       VALUES (?, ?, ?, ?, 'person:1', 'reviewer@example.org', '2026-11-03T08:00:00Z', ?, NULL)`,
+      `INSERT INTO review (seq, id, target, verdict, decided_by, decided_by_identity, decided_at, reason, new_version, via)
+       VALUES (?, ?, ?, ?, 'person:1', 'reviewer@example.org', '2026-11-03T08:00:00Z', ?, NULL, 'single')`,
     ).run(n, reviewId("acme", n), `link/${id}`, spec.verdict, spec.verdict === "reject" ? "wrong object" : null);
   }
   return id;
@@ -194,7 +194,7 @@ describe("bundles with graph links (G6)", () => {
     const found = async (entity: string) => (await run(stores, { ...BODY, entity })).bundles.map((b) => b.head.ref).sort();
     expect(await found(keep)).toEqual([`rule/${own}@2`]);
 
-    const context: StructureContext = { scope: "acme", grantId: "person:7", identity: "reviewer@example.org", now: new Date("2026-11-08T12:00:00Z"), zone: "Europe/Berlin", maxDepth: 16, approval: ApprovalConfig.parse({ mode: "autonomous" }), log: jsonLogger(() => undefined) };
+    const context: StructureContext = { scope: "acme", grantId: "person:7", identity: "reviewer@example.org", now: new Date("2026-11-08T12:00:00Z"), zone: "Europe/Berlin", maxDepth: 16, approval: ApprovalConfig.parse({ mode: "autonomous" }), sealedScope: false, log: jsonLogger(() => undefined) };
     expect(mergeEntities(acme, { from: twin, into: keep, reason: "one partner" }, context).ok).toBe(true);
     expect(await found(keep)).toEqual([`rule/${own}@2`, `rule/${onTwin}@2`]);
     expect(await found(twin)).toEqual([`rule/${own}@2`, `rule/${onTwin}@2`]);

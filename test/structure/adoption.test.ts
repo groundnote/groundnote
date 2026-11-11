@@ -45,6 +45,7 @@ function setup(mode: Mode, extra: Partial<ApprovalConfig> = {}): Setup {
     zone: "Europe/Berlin",
     maxDepth: f.deps.graph.max_depth,
     approval,
+    sealedScope: false,
     log,
   };
   return { ...f, intake: { approval, log }, logs, person, root: seedEntity(f.db, { name: "Stammhaus", type: "organisation", status: "active" }) };
@@ -65,13 +66,13 @@ function link(s: Setup, to: string, more: { from?: string; type?: "concerns" | "
 function confirm(s: Setup, target: string) {
   const parsed = targetOf(target);
   if (parsed === null) throw new Error(target);
-  return reviewStructure(s.db, parsed, { target, verdict: "confirm" }, s.person);
+  return reviewStructure(s.db, parsed, { target, verdict: "confirm" }, s.person, "single");
 }
 
 function take(s: Setup, target: string, verdict: "revert" | "reject") {
   const parsed = targetOf(target);
   if (parsed === null) throw new Error(target);
-  return reviewStructure(s.db, parsed, { target, verdict, reason: "not what we meant" }, s.person);
+  return reviewStructure(s.db, parsed, { target, verdict, reason: "not what we meant" }, s.person, "single");
 }
 
 const rows = (s: Setup, table: string): number => (s.db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
@@ -575,7 +576,7 @@ describe("waiting items (§6)", () => {
     const spent = { ...s.person, approval: ApprovalConfig.parse({ mode: "autonomous", max_auto_structure_per_day: 0 }) };
     const parsed = targetOf(held.entity.ref);
     if (parsed === null) throw new Error("target");
-    expect(reviewStructure(s.db, parsed, { target: held.entity.ref, verdict: "revert", reason: "nein" }, spent).ok).toBe(true);
+    expect(reviewStructure(s.db, parsed, { target: held.entity.ref, verdict: "revert", reason: "nein" }, spent, "single").ok).toBe(true);
     const adopted = (): number => kids.filter((ref) => s.db.prepare("SELECT 1 FROM structure_adoption WHERE target = ?").get(ref) !== undefined).length;
     expect(adopted()).toBe(0);
     create(s, "Lager");
@@ -1353,7 +1354,7 @@ describe("what a person took back, read literally (§3)", () => {
          SELECT id, 2, type, name, ?, parent_id, status, valid_from, valid_to, evidence, 'update', channel, changed_by, changed_at, reason FROM entity_version WHERE id = ? AND version = 1`,
       )
       .run(JSON.stringify(["Ace", CYRILLIC]), id);
-    insert(s.db, "review", { seq: 1, id: "acme-r0001", target: `entity/${id}@2`, verdict: "revert", reason: "not what we meant", decided_by: "person:7", decided_by_identity: "anna@example.org", decided_at: "2026-11-05T09:00:00Z" });
+    insert(s.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: `entity/${id}@2`, verdict: "revert", reason: "not what we meant", decided_by: "person:7", decided_by_identity: "anna@example.org", decided_at: "2026-11-05T09:00:00Z" });
     const house = create(s, "Haus").entity.id;
     expect(create(s, CYRILLIC, house, { force: true, reason: "another one" }).reasons).toContain("reverted-before");
   });

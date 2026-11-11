@@ -24,7 +24,7 @@ function setup(mode: Mode = "autonomous"): Setup {
   fixtures.push(f);
   const approval = ApprovalConfig.parse({ mode });
   const log = jsonLogger(() => undefined);
-  const person: StructureContext = { scope: "acme", grantId: "person:7", identity: "anna@example.org", now: f.deps.now, zone: "Europe/Berlin", maxDepth: f.deps.graph.max_depth, approval, log };
+  const person: StructureContext = { scope: "acme", grantId: "person:7", identity: "anna@example.org", now: f.deps.now, zone: "Europe/Berlin", maxDepth: f.deps.graph.max_depth, approval, sealedScope: false, log };
   return { ...f, intake: { approval, log }, person, root: seedEntity(f.db, { name: "Stammhaus", type: "organisation", status: "active" }) };
 }
 
@@ -37,7 +37,7 @@ const link = (s: Setup, from: string, to: string) =>
 function confirm(s: Setup, target: string): void {
   const parsed = targetOf(target);
   if (parsed === null) throw new Error(target);
-  const result = reviewStructure(s.db, parsed, { target, verdict: "confirm" }, s.person);
+  const result = reviewStructure(s.db, parsed, { target, verdict: "confirm" }, s.person, "single");
   if (!result.ok) throw new Error(result.error.code);
 }
 

@@ -36,7 +36,7 @@ function setup(extra: Partial<ApprovalConfig> = {}, mode: Mode = "autonomous"): 
   const logs: string[] = [];
   const approval = ApprovalConfig.parse({ mode, ...extra });
   const log = jsonLogger((line) => logs.push(line));
-  const person: StructureContext = { scope: "acme", grantId: "person:7", identity: "anna@example.org", now: f.deps.now, zone: "Europe/Berlin", maxDepth: f.deps.graph.max_depth, approval, log };
+  const person: StructureContext = { scope: "acme", grantId: "person:7", identity: "anna@example.org", now: f.deps.now, zone: "Europe/Berlin", maxDepth: f.deps.graph.max_depth, approval, sealedScope: false, log };
   return { ...f, intake: { approval, log }, logs, person, root: seedEntity(f.db, { name: "Stammhaus", type: "organisation", status: "active" }), names: [...NAMES] };
 }
 
@@ -55,7 +55,7 @@ function link(s: Setup, grant: string, to: string, day = 0) {
 function confirm(s: Setup, target: string) {
   const parsed = targetOf(target);
   if (parsed === null) throw new Error(target);
-  return reviewStructure(s.db, parsed, { target, verdict: "confirm" }, s.person);
+  return reviewStructure(s.db, parsed, { target, verdict: "confirm" }, s.person, "single");
 }
 
 const adopted = (s: Setup): string[] => (s.db.prepare("SELECT target FROM structure_adoption ORDER BY id").all() as { target: string }[]).map((row) => row.target);

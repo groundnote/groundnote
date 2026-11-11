@@ -44,3 +44,8 @@ export function checkSealed(config: { scopes: readonly { name: string }[]; seale
     ctx.addIssue({ code: "custom", path: ["sealed", "scopes", scope], message: "names no scope of `scopes`" });
   }
 }
+
+/** The scope is under `sealed.scopes`; without the block no scope is. */
+export function isSealedScope(sealed: SealedConfig | undefined, scope: string): boolean {
+  return sealed !== undefined && Object.hasOwn(sealed.scopes, scope);
+}

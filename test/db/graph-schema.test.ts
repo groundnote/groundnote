@@ -72,7 +72,7 @@ describe("graph tables", () => {
     const f = withSource();
     const id = seedEntity(f.db, { name: "Sales" });
     insert(f.db, "link", linkRow(1));
-    insert(f.db, "review", { seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: AT });
+    insert(f.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: AT });
     for (const sql of [
       "UPDATE entity SET created_by = 'human'", "DELETE FROM entity",
       "UPDATE entity_version SET name = 'x'", "DELETE FROM entity_version",
@@ -95,7 +95,7 @@ describe("graph tables", () => {
     expect(() => insert(f.db, "entity", { seq: 2, id: "acme-e0001", scope: "acme", created_at: AT, created_by: "agent" })).toThrow(/entity-id-not-in-scope/);
     seedEntity(f.db, { name: "Sales" });
     expect(() => insert(f.db, "link", linkRow(1, { id: "beta-l0001" }))).toThrow(/link-id-not-in-scope/);
-    expect(() => insert(f.db, "review", { seq: 1, id: "beta-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: AT })).toThrow(/review-id-not-in-scope/);
+    expect(() => insert(f.db, "review", { via: "single", seq: 1, id: "beta-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: AT })).toThrow(/review-id-not-in-scope/);
     closeStores(f.stores);
   });
 
@@ -168,7 +168,7 @@ describe("open check (D63)", () => {
     insert(f.db, "rule_version", version());
     seedEntity(f.db, { name: "Sales" });
     insert(f.db, "link", linkRow(1));
-    insert(f.db, "review", { seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: AT });
+    insert(f.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: AT });
     expect(countVersions(f.db)).toBe(4);
     f.stores.scopes.recordWrite("acme");
     expect(f.stores.ops.getBackupState("acme")?.versionCount).toBe(4);

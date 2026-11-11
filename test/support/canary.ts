@@ -103,8 +103,8 @@ function seedGraph(db: Db, word: string): void {
   writeEntityFts(db, 1, `Abteilung ${word}`, [`Kurz ${word}`]);
   insert(db, "link", { follows_proposal: 0, seq: 1, id: LINK, from_ref: `rule/${CITING}`, to_ref: `entity/${ENTITY}`, type: "concerns", origin: "proposed", confidence: 0.7, reason: `Bezug ${word}`, evidence: `Beleg ${word}`, valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
   const review = { decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
-  insert(db, "review", { ...review, seq: 1, id: "acme-r0001", target: `entity/${ENTITY}@1`, verdict: "confirm", reason: `Passt ${word}`, new_version: 2 });
-  insert(db, "review", { ...review, seq: 2, id: "acme-r0002", target: `link/${LINK}`, verdict: "reject", reason: `Falsch ${word}`, new_version: null });
+  insert(db, "review", { via: "single", ...review, seq: 1, id: "acme-r0001", target: `entity/${ENTITY}@1`, verdict: "confirm", reason: `Passt ${word}`, new_version: 2 });
+  insert(db, "review", { via: "single", ...review, seq: 2, id: "acme-r0002", target: `link/${LINK}`, verdict: "reject", reason: `Falsch ${word}`, new_version: null });
 }
 
 /** The canary in every content column, through the real index writers. */
@@ -241,8 +241,8 @@ export function seedColumnWords(db: Db): { words: Map<string, ColumnWord>; contr
   insert(db, "entity_closure", { ancestor_id: COLUMN_ENTITY, descendant_id: COLUMN_ENTITY, depth: 0 });
   insert(db, "link", { follows_proposal: 0, seq: 1, id: COLUMN_LINK, from_ref: `rule/${COLUMN_CITING}`, to_ref: entity, type: "concerns", origin: "proposed", confidence: 0.7, reason: put("link.reason/link", link), evidence: put("link.evidence/link", link), valid_from: AT, valid_to: null, created_at: AT, created_by: "service:1" });
   const review = { decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
-  insert(db, "review", { ...review, seq: 1, id: "acme-r0001", target: `${entity}@1`, verdict: "confirm", reason: put("review.reason/entity", entity), new_version: 2 });
-  insert(db, "review", { ...review, seq: 2, id: "acme-r0002", target: link, verdict: "reject", reason: put("review.reason/link", link), new_version: null });
+  insert(db, "review", { via: "single", ...review, seq: 1, id: "acme-r0001", target: `${entity}@1`, verdict: "confirm", reason: put("review.reason/entity", entity), new_version: 2 });
+  insert(db, "review", { via: "single", ...review, seq: 2, id: "acme-r0002", target: link, verdict: "reject", reason: put("review.reason/link", link), new_version: null });
   insert(db, "entity_identifier", {
     seq: 1, id: "acme-i0001", entity_id: COLUMN_ENTITY, kind: "email", system: null, value: `${put("entity_identifier.value/entity", entity)}@example.org`, role_address: 0, origin: "deterministic",
     evidence: put("entity_identifier.evidence/entity", entity), display_name: put("entity_identifier.display_name/entity", entity), display_as_of: AT, valid_from: AT, valid_until: null, created_by: "code", ended_by: null,

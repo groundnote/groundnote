@@ -584,9 +584,10 @@ export function autoStructure(db: Db, since: string, zone: string): StructureAdo
   const start = startOfDayInZone(since, zone).toISOString();
   const rows = db
     .prepare(
-      `SELECT a.target, a.mode, a.decided_at, c.basis, r.verdict FROM structure_adoption a
+      `SELECT a.target, a.mode, a.decided_at, c.basis,
+              (SELECT r.verdict FROM review r WHERE r.target = a.target ORDER BY r.seq DESC LIMIT 1) AS verdict
+         FROM structure_adoption a
          JOIN structure_classification c ON c.id = a.classification_id
-         LEFT JOIN review r ON r.target = a.target
        WHERE a.decided_at >= ? ORDER BY a.decided_at DESC, a.id DESC`,
     )
     .all(start) as { target: string; mode: Mode; decided_at: string; basis: string; verdict: "confirm" | "reject" | "revert" | null }[];

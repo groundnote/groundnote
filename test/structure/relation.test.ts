@@ -69,7 +69,7 @@ describe("LinkSettlePort over the real settler", () => {
         const { n } = w.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS n FROM link").get() as { n: number };
         const id = `acme-l${String(n).padStart(4, "0")}`;
         insert(w.db, "link", { follows_proposal: 0, seq: n, id, from_ref: held.from, to_ref: other.to_ref, type: "related", origin: "proposed", confidence: 0.6, reason: "x", evidence: null, valid_from: NOW.toISOString(), valid_to: null, created_at: NOW.toISOString(), created_by: "service:1" });
-        insert(w.db, "review", { seq: n, id: `acme-r${String(n).padStart(4, "0")}`, target: `link/${id}`, verdict: "reject", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: NOW.toISOString(), reason: "no", new_version: null });
+        insert(w.db, "review", { via: "single", seq: n, id: `acme-r${String(n).padStart(4, "0")}`, target: `link/${id}`, verdict: "reject", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: NOW.toISOString(), reason: "no", new_version: null });
       },
       endWaits: (scope, name) => {
         const held = ids.get(key(scope, name));
@@ -133,7 +133,7 @@ describe("intake of judged links", () => {
   it("a hold whose link a person decided meanwhile is closed, the judge is not asked, and it blocks nothing behind it", async () => {
     const w = world();
     const decided = propose(w, rule(w, "A"), rule(w, "B"));
-    insert(w.db, "review", { seq: 1, id: "acme-r0001", target: `link/${decided.link.id ?? ""}`, verdict: "reject", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: NOW.toISOString(), reason: "no", new_version: null });
+    insert(w.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: `link/${decided.link.id ?? ""}`, verdict: "reject", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: NOW.toISOString(), reason: "no", new_version: null });
     const open = propose(w, rule(w, "C"), rule(w, "D"));
     const judge = new FakeRelationJudge({ relation: "agrees", confidence: 0.95 });
     const asked = await askHeld("acme", w.deps, judge, new RelationSettler(w.deps), 1);
