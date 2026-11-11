@@ -41,6 +41,31 @@ const SealedKindConfig = z
     if (kind.form === "document" && kind.min_tier !== "strict") ctx.addIssue({ code: "custom", path: ["min_tier"], message: "a `document` kind needs `min_tier: \"strict\"`" });
   });
 
+const SealedPurpose = z
+  .object({
+    basis: z.enum(["art-6-1-b", "art-6-1-c", "art-6-1-f", "art-2-2-c"]).meta({ description: "The legal basis of the purpose under the GDPR." }),
+    scopes: z.array(ScopeName).optional().meta({ description: "Scopes the purpose may be used in; every scope under `sealed.scopes` unless set." }),
+  })
+  .strict();
+
+/**
+ * The ceiling of `release.operation_max_days`: the bound signer tool and holder hold themselves (`OPERATION_MAX_DAYS` of
+ * `src/sealed/operation.ts`, D427). Repeated here because the config may not import `src/sealed`; a test ties both.
+ */
+export const OPERATION_MAX_DAYS_CEILING = 7;
+
+const SealedRelease = z
+  .object({
+    operation_max_days: z
+      .number()
+      .int()
+      .min(1)
+      .max(OPERATION_MAX_DAYS_CEILING)
+      .default(OPERATION_MAX_DAYS_CEILING)
+      .meta({ description: "Days an operation may run after it was drafted and after its signer's clock; only lowers the bound of 7 days the signer tool and the holders hold." }),
+  })
+  .strict();
+
 /** The default and the ceiling of `max_document_bytes`: the memory one request may hold, base64 and envelope aside (16.13 3d). */
 export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
@@ -62,6 +87,11 @@ export const SealedConfig = z
       .meta({
         description: "Largest document in bytes on `POST /v1/sealed`; its multipart body may be 16 KiB larger, a JSON value keeps 256 KiB. 20 MiB unless set, never more.",
       }),
+    purposes: z
+      .record(PurposeCode, SealedPurpose)
+      .default({})
+      .meta({ description: "Purposes an operation may name, by code, such as `tax-filing`; an operation with a code not listed is refused. None unless set." }),
+    release: SealedRelease.default({ operation_max_days: OPERATION_MAX_DAYS_CEILING }).meta({ description: "Bounds of releases under signed operations." }),
   })
   .strict();
 export type SealedConfig = z.infer<typeof SealedConfig>;

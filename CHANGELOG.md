@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Sealed operations on the host (architecture.md §16.14 4b, D434), off without the `sealed` block: the right
+  `sealed-release` on `mcp` and `api`, the config keys `sealed.purposes` and `sealed.release.operation_max_days` (1 to 7,
+  default 7), scope migration 0045 (`sealed_operation`, `sealed_operation_signature`, `sealed_operation_revoke`,
+  append-only) and the routes `POST /v1/sealed/operations`, `GET /v1/sealed/operations/:op`, `POST
+  /v1/sealed/operations/:op/signature` and `/revoke`. The host sets kind, subject and labels from the store, scans the
+  purpose note for secrets and injection signals (`422 purpose-sensitive`) and checks a signature or a `revoke-op` only
+  against the strict sealing head. No MCP tool before PR 5.
+
 - Optional agent application on the MCP channel (architecture.md §5.1, D431): `access.aud_mcp_agent` with
   `access.agent_emails` (both or neither). A JWT valid for that audience is accepted on `/mcp` only and only for a
   listed e-mail, else 401, also when a person grant exists for the e-mail or the token names `aud_mcp` as well;

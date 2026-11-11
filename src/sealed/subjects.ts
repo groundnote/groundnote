@@ -92,18 +92,40 @@ export function sealedEntriesOf(db: Db, scope: string, entityId: string): { kind
   return rows.map((row) => ({ kind: row.kind, ref: sealedRef(scope, row.entry_id.slice(scope.length + 1), row.n) }));
 }
 
-/** Who gave the entity its current name and when: `changed_by` and `changed_at` of the earliest version since it has it. */
-export function nameGivenBy(db: Db, entityId: string): { changedBy: string; changedAt: string } | undefined {
-  const versions = db.prepare("SELECT name, changed_by, changed_at FROM entity_version WHERE id = ? ORDER BY version DESC").all(entityId) as {
+/** The row of a version sealed into its envelope (`seq` 1): its label is what `sealed_label` compares against (16.8). */
+export function sealedSubject(db: Db, entryId: string, n: number): SubjectRow | undefined {
+  const raw = db.prepare("SELECT entry_id, n, seq, subject_type, subject_ref, subject_label FROM sealed_version_subject WHERE entry_id = ? AND n = ? AND seq = 1").get(entryId, n) as Raw | undefined;
+  return raw === undefined ? undefined : toRow(raw);
+}
+
+/** The earliest version since which the entity has its current name, with its channel. */
+function nameGiver(db: Db, entityId: string): { changed_by: string; changed_at: string; channel: string } | undefined {
+  const versions = db.prepare("SELECT name, changed_by, changed_at, channel FROM entity_version WHERE id = ? ORDER BY version DESC").all(entityId) as {
     name: string;
     changed_by: string;
     changed_at: string;
+    channel: string;
   }[];
   const current = versions[0];
   if (current === undefined) return undefined;
   const since = versions.findIndex((version) => version.name !== current.name);
-  const giver = versions[(since === -1 ? versions.length : since) - 1] ?? current;
-  return { changedBy: giver.changed_by, changedAt: giver.changed_at };
+  return versions[(since === -1 ? versions.length : since) - 1] ?? current;
+}
+
+/** Who gave the entity its current name and when: `changed_by` and `changed_at` of the earliest version since it has it. */
+export function nameGivenBy(db: Db, entityId: string): { changedBy: string; changedAt: string } | undefined {
+  const giver = nameGiver(db, entityId);
+  return giver === undefined ? undefined : { changedBy: giver.changed_by, changedAt: giver.changed_at };
+}
+
+/**
+ * `named` of an operation's ref (16.8): who gave the name and when, only where an agent version gave it (channel `mcp` or
+ * `api`, graph.md §12); a name a person set on the approval channel has none.
+ */
+export function agentNamed(db: Db, entityId: string): { by: string; at: string } | undefined {
+  const giver = nameGiver(db, entityId);
+  if (giver === undefined || giver.channel === "approval") return undefined;
+  return { by: giver.changed_by, at: giver.changed_at };
 }
 
 /**

@@ -467,3 +467,8 @@ keys you choose (a scope name, a status name).
 | `sealed.kinds.<key>.valid_until` | boolean | no |  |  | `true` lets an entry of the kind carry a `valid_until` day, such as the expiry of an ID card. |
 | `sealed.subject_types` | array of string | no | `"person"`, `"organisation"` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | Entity types a sealed entry may name as its subject; `person` and `organisation` unless set. |
 | `sealed.max_document_bytes` | integer | no | `20971520` | 1 to 20971520 | Largest document in bytes on `POST /v1/sealed`; its multipart body may be 16 KiB larger, a JSON value keeps 256 KiB. 20 MiB unless set, never more. |
+| `sealed.purposes` | map of object | no | `{}` | keys: pattern `^[a-z][a-z0-9-]{1,39}$` | Purposes an operation may name, by code, such as `tax-filing`; an operation with a code not listed is refused. None unless set. |
+| `sealed.purposes.<key>.basis` | string | yes |  | one of `"art-6-1-b"`, `"art-6-1-c"`, `"art-6-1-f"`, `"art-2-2-c"` | The legal basis of the purpose under the GDPR. |
+| `sealed.purposes.<key>.scopes` | array of string | no |  | each: pattern `^[a-z][a-z0-9-]{1,39}$` | Scopes the purpose may be used in; every scope under `sealed.scopes` unless set. |
+| `sealed.release` | object | no | `{"operation_max_days":7}` |  | Bounds of releases under signed operations. |
+| `sealed.release.operation_max_days` | integer | no | `7` | 1 to 7 | Days an operation may run after it was drafted and after its signer's clock; only lowers the bound of 7 days the signer tool and the holders hold. |

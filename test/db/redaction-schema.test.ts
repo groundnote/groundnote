@@ -102,6 +102,11 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   sealed_blob_check: ["entry_id", "blob_sha256", "verify_kind", "holder_id", "statement", "signature", "checked_at"],
   // D421: the interactive holder's signed pin confirmation; ids, hashes of signed sets, times.
   sealed_pin_confirm: ["tier", "holder_id", "set_sha256", "statement", "signature", "received_at"],
+  // D434 (4b): operations, their signature and `revoke-op`. `sealed_operation.statement` holds subject labels, so it is
+  // personal data; no tombstone reaches it until PR 8 decides how (§16.4, Q16). Ids, fingerprints, times otherwise.
+  sealed_operation: ["op", "statement", "drafted_by", "drafted_at"],
+  sealed_operation_signature: ["op", "signature", "signer_fingerprint", "signed_at"],
+  sealed_operation_revoke: ["op", "statement", "signature", "signer_fingerprint", "received_at"],
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */

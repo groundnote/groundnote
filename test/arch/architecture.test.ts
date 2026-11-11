@@ -242,6 +242,8 @@ describe("architecture", () => {
       "src/search/rerank/stage-c.ts",
       // Package 7: the composition root builds the proposal port with its intake context and the ruleset.
       "src/memory/runtime.ts",
+      // D434 (16.8 "note scanned"): the note of a sealed operation passes the same secret scan before it is stored.
+      "src/sealed/operations.ts",
       // D393: the composition root runs the expiry tick, the only caller of expireProposals.
       "src/main.ts",
     ]);

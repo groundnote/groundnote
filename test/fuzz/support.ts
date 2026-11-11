@@ -62,6 +62,7 @@ export function fuzzApp(): FuzzApp {
   const config = parseConfig({ ...validConfig(), limits: { requests_per_minute: 100_000, decisions_per_minute: 100_000, login_attempts_per_minute: 100_000 } });
   const app = createApp({
     sealEncrypt: encryptToRecipients,
+    sshKeygen: null,
     env: parseEnv(env),
     config,
     memory: testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: new Map(), env, now, log }),

@@ -33,6 +33,7 @@ import { RateLimiter } from "./rate-limit.js";
 import { registerDecision } from "./routes/decision.js";
 import { registerRetract } from "./routes/retract.js";
 import { registerSealedRoutes, SEALED_PATH } from "./routes/sealed.js";
+import { registerSealedOperations } from "./routes/sealed-operations.js";
 import type { SealDeps } from "../sealed/store.js";
 import { registerEntities } from "./routes/entities.js";
 import { EVENT_PATH, registerEvents } from "./routes/events.js";
@@ -76,6 +77,8 @@ export interface AppDeps {
   gmailKeys?: JWTVerifyGetKey;
   /** `encryptToRecipients` of `src/keys/age.ts`: the composition root hands it to the sealed store, which imports no key (D422). */
   sealEncrypt: SealDeps["encrypt"];
+  /** The checked `ssh-keygen` (`resolveSshKeygen`) for signed operations; null without the `sealed` block. */
+  sshKeygen: string | null;
   /** Large answers a caller and the instance have open at once (D432); tests bring smaller bounds. */
   openAnswers?: OpenAnswers;
   /** Exports a caller builds or receives at once, one (D432); tests bring their own. */
@@ -242,6 +245,7 @@ export function createApp(deps: AppDeps): App {
   registerDecision(app, routeDeps);
   registerRetract(app, routeDeps);
   registerSealedRoutes(app, routeDeps);
+  registerSealedOperations(app, routeDeps);
   registerStructure(app, routeDeps);
   registerRedactions(app, routeDeps);
   registerApproval(app, routeDeps);

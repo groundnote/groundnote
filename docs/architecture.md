@@ -3579,7 +3579,7 @@ below (F4 and F5 by the operator).
   is a manual proof named per sub-PR: on the MacBook for a signer with Secretive and Touch ID; on the always-on
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
-- **Migrations.** The next free scope number is 0045 (0043 and 0044 are taken, 16.13), the next free ops number 0043.
+- **Migrations.** Ops and scope share one sequence of numbers (D434): `migrate()` stops with `MigrationGapError` at a known migration below a file's `schema_version` that never ran (`src/db/migrate.ts`, test `test/db/migrate-build.test.ts`), so a number landing below one already taken would lock files that are ahead. Reserved: scope 0045 4b, scope 0046 4g, scope 0047 4j, ops 0048 G1 (agent grants), ops 0049 4f-1. Before every push against `main` the numbers are checked against `origin/main`.
 - **Authentication.** 4b (right `sealed-release`), 4d-1 (channel), 4g (release audit on `approval`) and 4h (the direct
   path, which takes signed statements from the network) touch authentication and the approval channel; issue #82
   covers them as it covered 3b (AGENTS.md).
@@ -3673,7 +3673,7 @@ never touch the same files at the same time.
 | 4d-1 channel on the host | 4a | – | `sealed.channel.listen` | – |
 | 4d-2 holder process | 4d-1 | – | holder file: base keys, `state_dir`, `heartbeat.deadman_url`, `notifier_url` | always-on holder's machine, reboot |
 | 4e full verification | 4d-2 | – | holder file: `identity`, `age` | always-on holder's machine |
-| 4f-1 integrity manifest | 4c, 4d-2 | ops 0043 | – | MacBook, Touch ID |
+| 4f-1 integrity manifest | 4c, 4d-2 | ops 0049 | – | MacBook, Touch ID |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
 | 4g release on the host | 4b, 4d-1 | scope 0046 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
@@ -3725,7 +3725,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 - Security review: no namespace shared; the bound of 7 days never comes from config upwards; instants compared in UTC;
   no code names a value.
 
-**4b Operations on the host.**
+**4b Operations on the host** (built 2026-11-11, D434). Proposed and built so, open for the review: the draft answer `201 {op, scope, refs, not_after, created_at}` (refs with kind, subject and labels only for `read`); `GET` answers `{op, scope, statement, remaining_releases, signed, revoked}`, `statement` the exact text the signer signs, `remaining_releases` equal to `max_releases` until 4g; the signature route takes `{signature}` over the stored bytes, the revoke route `{statement, signature}`; a ref without `@n` takes its newest version until the confirmed version of 16.6 arrives with 4g; `named` only where the version that gave the current name came on `mcp` or `api`; a grant without `read` gets `404 sealed-unknown` for `version-unknown` and `sealed-subject-archived`; access lines carry the outcome and no ref. Codes as proposed below, and `400 sealed-operation-ref-scope`, `422 sealed-operation-revoke-target` (a `revoke-op` naming another operation), `422 sealed-statement-future` for a `revoke-op`, `403 sealed-operation-signer`, `409 sealed-no-sealing-head` without a strict sealing head.
 
 - Config (R11): `sealed.purposes` (16.3) and `sealed.release` with `operation_max_days` only (integer 1 to 7, default
   7), both read here.
@@ -3988,7 +3988,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
   the PAM files, sudoers, polkit rules, the systemd units of Groundnote and its backup, the members of the `docker`
   group, owner and mode of the Docker socket, and the list of setuid files; per served scope a signature of a signer of
   that scope's strict chain over the same bytes, `seq` above the last accepted (Q14).
-- Migration ops `0043-sealed-manifest` (instance-wide): the manifest as signed and its signatures (proposed).
+- Migration ops `0049-sealed-manifest` (instance-wide): the manifest as signed and its signatures (proposed).
 - Report (F6, decided): a **root-owned reporter** on the host OS (a systemd timer) gathers the values the non-root
   container cannot read and writes them to a file mounted read-only into the container; the service adds the image
   digest and serves the report on `GET /keyholder/v1/integrity`. **Residual** (S7): the reporter runs as root, so an
