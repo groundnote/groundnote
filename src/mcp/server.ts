@@ -44,11 +44,12 @@ const REGISTRARS: readonly { tools: Readonly<Record<string, Operation>>; registe
 export const TOOL_OPERATION: Readonly<Record<string, Operation>> = Object.fromEntries(REGISTRARS.flatMap(({ tools }) => Object.entries(tools)));
 
 /**
- * The registrars a caller is served: an agent grant only those whose tools all run an operation of `AGENT_OPERATIONS`
- * (§5.4), so another tool is unknown to it; step 4 of the scope check stays the guard behind.
+ * The registrars a caller is served: a person all of them, every other kind only those whose tools all run an operation
+ * of `AGENT_OPERATIONS` (§5.4), so another tool is unknown to it and a kind added later starts narrow; step 4 of the
+ * scope check stays the guard behind.
  */
 function servedTo(caller: Caller): typeof REGISTRARS {
-  if (caller.grant.kind !== "agent") return REGISTRARS;
+  if (caller.grant.kind === "person") return REGISTRARS;
   return REGISTRARS.filter(({ tools }) => Object.values(tools).every((operation) => AGENT_OPERATIONS.has(operation)));
 }
 
