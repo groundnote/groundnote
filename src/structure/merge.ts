@@ -113,7 +113,10 @@ function copyLink(db: Db, scope: string, row: LinkRow, ends: { from: string; to:
   return id;
 }
 
-/** A person's review, else the policy's adoption, written again for the copy: the standing moves, never rises. */
+/**
+ * A person's review, else the policy's adoption, written again for the copy: the standing moves, never rises. The copy
+ * has `via = 'copy'`, which never confirms a name (architecture.md §16.4, B1).
+ */
 function copyStanding(db: Db, scope: string, from: string, to: string): void {
   const review = db.prepare("SELECT verdict, decided_by, decided_by_identity, decided_at, reason FROM review WHERE target = ?").get(from) as
     | { verdict: string; decided_by: string; decided_by_identity: string; decided_at: string; reason: string | null }
@@ -124,8 +127,8 @@ function copyStanding(db: Db, scope: string, from: string, to: string): void {
   }
   const { seq } = db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM review").get() as { seq: number };
   db.prepare(
-    `INSERT INTO review (seq, id, target, verdict, decided_by, decided_by_identity, decided_at, reason, new_version)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+    `INSERT INTO review (seq, id, target, verdict, decided_by, decided_by_identity, decided_at, reason, new_version, via)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'copy')`,
   ).run(seq, `${scope}-r${String(seq).padStart(4, "0")}`, to, review.verdict, review.decided_by, review.decided_by_identity, review.decided_at, review.reason);
 }
 

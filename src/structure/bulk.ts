@@ -52,7 +52,7 @@ export function bulkConfirm(db: Db, targets: readonly Target[], context: Structu
     return db.transaction((): StructureResult<BulkConfirmed> => {
       const refs: string[] = [];
       for (const target of ordered) {
-        const reviewed = reviewStructure(db, target, { target: refOf(target), verdict: "confirm" }, context);
+        const reviewed = reviewStructure(db, target, { target: refOf(target), verdict: "confirm" }, context, "bulk");
         if (!reviewed.ok) throw new Refused(reviewed.error);
         refs.push(...reviewed.value.refs);
       }

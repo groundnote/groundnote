@@ -166,14 +166,14 @@ function decideAll(db: Db, approval: ApprovalConfig, log: Logger, write: (now: D
   let decisions = 0;
   for (let day = 0; day < DECISION_DAYS_MAX; day += 1) {
     const now = new Date(START + (DECISION_DAY + day) * DAY_MS);
-    const context: StructureContext = { scope: "acme", grantId: "person:1", identity: "anna@example.org", now, zone: "Europe/Berlin", maxDepth: 16, approval, log };
+    const context: StructureContext = { scope: "acme", grantId: "person:1", identity: "anna@example.org", now, zone: "Europe/Berlin", maxDepth: 16, approval, sealedScope: false, log };
     for (;;) {
       const item = pendingStructure(db).find((i) => !waitsOnlyForLimit(i) && (i.kind === "link" ? i.unsettledEnds.length === 0 : i.parentSettled));
       if (item === undefined) break;
       const target = item.kind === "entity" ? `entity/${item.id}@${String(item.version)}` : `link/${item.id}`;
       const parsed = targetOf(target);
       if (parsed === null) throw new Error(`bad target ${target}`);
-      const done = reviewStructure(db, parsed, { target, verdict: "confirm" }, context);
+      const done = reviewStructure(db, parsed, { target, verdict: "confirm" }, context, "single");
       if (!done.ok) throw new Error(done.error.code);
       decisions += 1;
     }
@@ -185,7 +185,7 @@ function decideAll(db: Db, approval: ApprovalConfig, log: Logger, write: (now: D
 
 /** §9: each form of the page sent as shown, from the top, with what it has ticked. */
 function sendForms(db: Db, approval: ApprovalConfig, now: Date, log: Logger): NonNullable<LoadResult["forms"]> {
-  const context: StructureContext = { scope: "acme", grantId: "person:1", identity: "anna@example.org", now, zone: "Europe/Berlin", maxDepth: 16, approval, log };
+  const context: StructureContext = { scope: "acme", grantId: "person:1", identity: "anna@example.org", now, zone: "Europe/Berlin", maxDepth: 16, approval, sealedScope: false, log };
   const groups = groupBySource(db, pendingStructure(db));
   const ticked = preselected(groups);
   const result = { sent: groups.length, confirmed: 0, refused: 0, left: 0 };

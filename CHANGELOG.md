@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `review.via` (`single`, `bulk`, `move`, `copy`; scope migration 0043, architecture.md §16.4, §16.13 3a): every
+  review row records the path that wrote it, so the export carries it in the current format. Rows from before keep
+  null; triggers refuse a new row without `via` and a second row on a target other than a `single` `confirm` after a
+  `bulk`, `move` or old `confirm`; `copy` stands only on links a merge or a split copies. An entity's confirmed name is
+  that of its newest version with a `single` `confirm`, counted from its newest revival by a split. Only in a scope
+  under `sealed.scopes`: bulk confirm and the apply of a move request answer `409 name-unconfirmed` for an entity whose
+  confirmed name or aliases differ from its current ones, and a person can confirm the current name singly with
+  nothing pending. Other scopes behave as before. Until 3c, the bulk form of `/approval/structure` can still
+  preselect an item it then refuses with `name-unconfirmed`. `/approval/auto` shows an adoption once, also when its
+  target has two reviews.
 - `groundnote keyholder enroll start|answer|finish`, `disable` and `list` (architecture.md §16.9, D425): the host
   registers a key holder only after it signed a challenge with its `auth_key` (`ssh-keygen -Y sign -n
   groundnote-sealed-enroll`) and returned the nonce it decrypted from a blob to its recipient, once and within fifteen

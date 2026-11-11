@@ -252,7 +252,7 @@ describe("links (read side)", () => {
     link(f, 1, "rule/acme-0001", `entity/${ids.object ?? ""}`);
     link(f, 2, "source/mail:<reply@x>", `entity/${ids.customer ?? ""}`, { type: "belongs_to" });
     link(f, 3, "rule/acme-0002", `entity/${ids.org ?? ""}`);
-    insert(f.db, "review", { seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z" });
+    insert(f.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z" });
     const strict = listLinks(f.deps, { ref: `entity/${ids.sales ?? ""}`, grouped: true });
     expect(strict.groups?.map((g) => [g.kind, g.count])).toEqual([["rule", 1]]);
     expect(strict.groups?.[0]?.entries[0]).toMatchObject({ ref: "rule/acme-0001", origin: "proposed", proposed: false, via: ids.object });

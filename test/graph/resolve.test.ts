@@ -87,7 +87,7 @@ describe("people: first name against full name (P10)", () => {
     const { f, anna } = people();
     const full = createEntity(f.deps, { type: "person", name: "Anna Beispiel", parent_id: null, force: true, reason: "same person, full name" }).entity.id;
     const { link } = proposeLink(f.deps, { from_ref: `entity/${anna}`, to_ref: `entity/${full}`, type: "same_as", confidence: 0.9, reason: "same person" });
-    insert(f.db, "review", { seq: 1, id: "acme-r0001", target: `link/${link.id ?? ""}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "you@example.org", decided_at: "2026-11-06T00:00:00.000Z" });
+    insert(f.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: `link/${link.id ?? ""}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "you@example.org", decided_at: "2026-11-06T00:00:00.000Z" });
     tombstone(f.db, `entity/${full}`);
     expect(resolveEntity(f.deps, { q: "Anna" }).candidates.map((c) => c.id)).toContain(anna);
     expect(resolveEntity(f.deps, { q: "Anna" }).candidates.find((c) => c.id === anna)?.merged_from).toBeUndefined();
@@ -100,7 +100,7 @@ describe("people: first name against full name (P10)", () => {
     const { link } = proposeLink(f.deps, { from_ref: `entity/${anna}`, to_ref: `entity/${full}`, type: "same_as", confidence: 0.9, reason: "same person in two mails" });
     expect(resolveEntity(f.deps, { q: "Anna" }).candidates[0]?.id).toBe(anna);
 
-    insert(f.db, "review", { seq: 1, id: "acme-r0001", target: `link/${link.id ?? ""}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z" });
+    insert(f.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: `link/${link.id ?? ""}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z" });
     const merged = resolveEntity(f.deps, { q: "Anna" }).candidates;
     expect(merged.map((c) => c.id)).toEqual([full]);
     expect(merged[0]).toMatchObject({ match: "exact", merged_from: ["Anna"] });
@@ -112,7 +112,7 @@ describe("people: first name against full name (P10)", () => {
     const full = createEntity(f.deps, { type: "person", name: "Anna Beispiel", parent_id: null, force: true, reason: "same person, full name" }).entity.id;
     const { link } = proposeLink(f.deps, { from_ref: `entity/${anna}`, to_ref: `entity/${full}`, type: "same_as", confidence: 0.9, reason: "same person in two mails" });
     expect(() => proposeLink(f.deps, { from_ref: `entity/${full}`, to_ref: `entity/${anna}`, type: "same_as", confidence: 0.9, reason: "same person in two mails" })).toThrow("validation-failed");
-    insert(f.db, "review", { seq: 1, id: "acme-r0001", target: `link/${link.id ?? ""}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z" });
+    insert(f.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: `link/${link.id ?? ""}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z" });
     expect(findCandidates(f.db, "anna", { type: "person", exclude: new Set([anna]) }).map((c) => c.merged_from)).toEqual([undefined]);
     closeStores(f.stores);
   });
@@ -122,7 +122,7 @@ describe("people: first name against full name (P10)", () => {
     const full = createEntity(f.deps, { type: "person", name: "Anna Beispiel", parent_id: null, force: true, reason: "same person, full name" }).entity.id;
     const propose = (from: string, to: string) => proposeLink(f.deps, { from_ref: `entity/${from}`, to_ref: `entity/${to}`, type: "same_as", confidence: 0.9, reason: "same person in two mails" });
     const { link } = propose(anna, full);
-    insert(f.db, "review", { seq: 1, id: "acme-r0001", target: `link/${link.id ?? ""}`, verdict: "reject", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z", reason: "the wrong one stays" });
+    insert(f.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: `link/${link.id ?? ""}`, verdict: "reject", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z", reason: "the wrong one stays" });
     expect(propose(full, anna).created).toBe(true);
     closeStores(f.stores);
   });
@@ -145,7 +145,7 @@ describe("links of a merged entity", () => {
     const topic = createEntity(f.deps, { type: "topic", name: "Lieferzeit", parent_id: null }).entity.id;
     const about = proposeLink(f.deps, { from_ref: `entity/${topic}`, to_ref: `entity/${anna}`, type: "related", confidence: 0.9, reason: "she decides on delivery times" }).link;
     for (const [seq, target] of [[1, link.id], [2, about.id]] as const) {
-      insert(f.db, "review", { seq, id: `acme-r000${String(seq)}`, target: `link/${target ?? ""}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z" });
+      insert(f.db, "review", { via: "single", seq, id: `acme-r000${String(seq)}`, target: `link/${target ?? ""}`, verdict: "confirm", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T09:00:00Z" });
     }
     const refs = (id: string) => listLinks(f.deps, { ref: `entity/${id}`, grouped: true }).groups?.flatMap((g) => g.entries.map((e) => e.ref)) ?? [];
     expect(refs(full)).toContain(`entity/${topic}`);

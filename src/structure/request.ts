@@ -16,7 +16,8 @@ export type StructureErrorCode =
   | "parent-archived"
   | "duplicate-candidate"
   | "redacted"
-  | "entity-pending";
+  | "entity-pending"
+  | "name-unconfirmed";
 
 export interface StructureError {
   status: 400 | 404 | 409 | 422;
@@ -42,6 +43,7 @@ const STATUS: Readonly<Record<StructureErrorCode, StructureError["status"]>> = {
   "duplicate-candidate": 409,
   redacted: 409,
   "entity-pending": 409,
+  "name-unconfirmed": 409,
 };
 
 export const STRUCTURE_REMEDY = {
@@ -60,6 +62,7 @@ export const STRUCTURE_REMEDY = {
     "An entity of the same type and name now lives at the old place (see current). Rename, move or archive one of them first, then revert.",
   redacted: "This entity was deleted for good; nothing can change it any more.",
   "entity-pending": "This entity has changes waiting for your decision. Decide them first, then apply the move.",
+  "name-unconfirmed": "Confirm the entity on its own first.",
 } as const satisfies Readonly<Record<StructureErrorCode, string>>;
 
 export function structureError(code: StructureErrorCode, extra: Pick<StructureError, "current" | "message" | "issues"> = {}): StructureError {

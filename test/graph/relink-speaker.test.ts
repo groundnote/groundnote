@@ -41,7 +41,7 @@ function link(f: Fixture, entity: string, type: string, origin: "deterministic" 
 
 function judge(f: Fixture, id: string, verdict: "confirm" | "reject"): void {
   const { seq } = f.r.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM review").get() as { seq: number };
-  insert(f.r.db, "review", {
+  insert(f.r.db, "review", { via: "single",
     seq,
     id: `acme-r${String(seq).padStart(4, "0")}`,
     target: `link/${id}`,

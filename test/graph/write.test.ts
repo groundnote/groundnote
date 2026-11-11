@@ -180,7 +180,7 @@ describe("link_propose", () => {
     expect(first).toMatchObject({ created: true, counts_in_bundles: false, proposed_min_confidence: 0.8, link: { id: "acme-l0001", origin: "proposed", status: "proposed", confidence: 0.7 } });
     expect(first.path.map((p) => p.name)).toEqual(["Holding"]);
     expect(proposeLink(f.deps, input)).toMatchObject({ created: false, link: { id: "acme-l0001" } });
-    insert(f.db, "review", { seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "reject", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T12:00:00Z", reason: "not about it" });
+    insert(f.db, "review", { via: "single", seq: 1, id: "acme-r0001", target: "link/acme-l0001", verdict: "reject", decided_by: "person:1", decided_by_identity: "a@example.org", decided_at: "2026-11-05T12:00:00Z", reason: "not about it" });
     expect(proposeLink(f.deps, input)).toMatchObject({ created: false, link: { status: "rejected" }, counts_in_bundles: false });
     const strong = proposeLink(f.deps, { ...input, from_ref: "rule/acme-0001", type: "concerns", confidence: 0.9 });
     expect(strong).toMatchObject({ created: true, counts_in_bundles: true });

@@ -2697,9 +2697,9 @@ the plausibility check (A18).
   check from `entity_version` and `review`, and a row `seq` > 1 is appended only for a resolution or
   another label, which `sealed_version_subject_transition` admits.
 
-### 16.13 Cut of PR 3 (proposed, D428)
+### 16.13 Cut of PR 3 (D428)
 
-**Status: proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
+**Status: 3a built; 3b–3e proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
 migration of 16.4 (`review.via`, #87) are built as five sub-PRs in the order below. Each ends with `pnpm lint`,
 `pnpm typecheck`, `pnpm test`, its docs (this section, cli.md, glossary where named) and a security review
 before the code review. Decisions: the end of this section. The cut builds on D427 (#103, B4).
@@ -2782,6 +2782,13 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - A scope outside `sealed.scopes` keeps its behaviour (C1).
   - A redacted entity stays refused.
   - A single confirm of an older version stays `version-outdated`.
+- **Built** (branch `feat/sealed-review-via`, 2026-11-11). Additions to the cut: an archived entity takes no
+  single confirm of its name alone (`409 already-decided`, fail-closed, since an archived entity is no subject);
+  the triggers abort with `review-via-missing` (a row without `via`) and `review-copy-not-link` (`copy` on an entity
+  target), every other refused second row with `already-decided`; migration 0043 also writes
+  `review_redaction_only` again with `via` among the kept columns. `reviewStructure` takes `via` as a required
+  argument. `/approval/auto` reads the verdict of a target's newest review by `seq`, so a second row does not
+  double an adoption. Until 3c, §9 can still preselect an item that bulk refuses with `name-unconfirmed`.
 
 **3b Store and `POST /v1/sealed` for values.**
 
@@ -2885,6 +2892,9 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - Neither `encrypt` nor `store.ts` comes into the closure of `src/search/**`, `src/extraction/**` or
     `src/export/**`.
   - No FTS, index or `DERIVED_PURGES` entry for a sealed table.
+- Conditions from the security review of 3a (2026-11-11):
+  - The match that follows a merge only through a link a person confirmed excludes `via = 'copy'`.
+  - Doctor and start refuse a scope that holds sealed rows but is no longer under `sealed.scopes`.
 
 **3c The sealing flow: listing and page.** The exception and the rename rows come with 3b (B5, R3).
 
@@ -2904,6 +2914,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - The listing has no value and escapes all output.
   - CSRF and `decide` unchanged.
   - When the subjects read fails, the item waits (fail-closed).
+  - Condition from the security review of 3a (2026-11-11): the listing shows the difference between the current
+    and the confirmed name visibly, against homoglyphs.
 
 **3d Documents.**
 

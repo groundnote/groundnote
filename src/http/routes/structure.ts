@@ -3,6 +3,7 @@ import { registerIdentityPages } from "../../approval/identity.js";
 import { structureErrorPage } from "../../approval/routes.js";
 import { csrfPasses } from "../../auth/csrf.js";
 import { checkAccess, logAccess, type Caller, type Operation } from "../../auth/scope-check.js";
+import { isSealedScope } from "../../config/sealed.js";
 import { RULE_ID } from "../../domain/ids.js";
 import type { Db } from "../../db/connection.js";
 import { entityRef, scopeOfEntityId } from "../../graph/ids.js";
@@ -108,6 +109,7 @@ function context(caller: Caller, scope: string, deps: RouteDeps): StructureConte
     zone: deps.config.zone,
     maxDepth: deps.config.graph.max_depth,
     approval: deps.config.approval,
+    sealedScope: isSealedScope(deps.config.sealed, scope),
     log: deps.log,
   };
 }
@@ -174,7 +176,7 @@ export function registerStructure(app: App, deps: RouteDeps): void {
     if (!parsed.ok) return refuse(c, parsed.error, form, deps);
     const target = targetOf(parsed.request.target);
     if (target === null) return refuse(c, structureError("validation-failed", { message: "invalid target" }), form, deps);
-    const result = run(caller, "review_structure", target.scope, deps, (db, ctx) => reviewStructure(db, target, parsed.request, ctx), parsed.request.target);
+    const result = run(caller, "review_structure", target.scope, deps, (db, ctx) => reviewStructure(db, target, parsed.request, ctx, "single"), parsed.request.target);
     if (!result.ok) return refuse(c, result.error, form, deps);
     if (form && next !== undefined && target.kind === "link") return c.redirect(`${next}?linked=${parsed.request.verdict}#concerns`, 303);
     if (form) return c.redirect(doneUrl(target.scope, parsed.request.verdict), 303);
