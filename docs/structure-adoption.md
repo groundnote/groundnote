@@ -10,7 +10,7 @@ sources in three weeks produced about 550 single reviews of entities and links. 
 
 | # | Question | Decision | Rejected alternative |
 |---|---|---|---|
-| O1 | Who adopts? | Code only: `src/structure/policy/**`, after a deterministic classification (`s2`). No model, no tool input, no route sets it. | A model or an agent flag: it can be steered by the text it judges. |
+| O1 | Who adopts? | Code only: `src/structure/policy/**`, after a deterministic classification (`s3`). No model, no tool input, no route sets it. | A model or an agent flag: it can be steered by the text it judges. |
 | O2 | Where is an adoption stored? | Two new append-only tables, `structure_classification` and `structure_adoption`. The policy writes no `entity_version`, `review` or `link` row. | Rebuilding `review` and `entity_version` with a policy origin (the hint of D83): weakens the person-only CHECKs and drops other slices' triggers on those tables (D141). |
 | O3 | Do modes A and B differ? | No. Both adopt unless a mandatory exception applies; sensitive classes are about rule text (D142). Mode C (`manual`) never adopts. | Treating every `person` entity as `personal-data` in B: B would keep the whole P3 load. |
 | O4 | What does the status say? | `entity.status` stays what a person decided: `unconfirmed` until a person confirms. `pending: false` and `auto_adopted_at` carry the adoption (D143). | Mapping to `active`: "active" would no longer mean "a person confirmed". |

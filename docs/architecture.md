@@ -2815,9 +2815,9 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   type SealInput = { scope: ScopeName; kind: SealedKind; subject: Subject;            // entity | external (API)
     content: { form: "value"; value: string } | { form: "document"; mediaType: string; bytes: Uint8Array };
     validUntil?: Day; documentDate?: Day; origin: "person" | "agent" | "service" | "client"; createdBy: GrantId };
-  prepareSeal(db, ctx, input, deps: { encrypt }): Promise<Prepared | Failure>  // outside a transaction: chain, head, sid, envelope, age file
-  commitSeal(db, prepared, now): { ok: true; ref: SealedRef } | Failure       // sync, in the caller's transaction: rereads head and seq,
-                                                                               // writes entry, version n = 1, subject seq 1, blob gen 1
+  prepareSeal(db, ctx, input, deps: { encrypt }): Promise<{ ok: true; prepared: Prepared } | Failure>  // outside a transaction: chain, head, sid, envelope, age file
+  commitSeal(db, ctx, prepared, now): { ok: true; sealed: { entryId; sid; n: 1; ref: SealedRef } } | Failure  // sync, in the caller's transaction:
+                                                    // rereads head, kind floor, seq and subject, writes entry, version n = 1, subject seq 1, blob gen 1
   ```
   A queue per scope inside `store.ts` runs prepare and commit one after another (the service is the only writer,
   section 4). So `409 sealed-head-moved` and `sealed-entry-moved` stay a fail-closed exception, never a retry
@@ -2894,18 +2894,26 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - No FTS, index or `DERIVED_PURGES` entry for a sealed table.
 - Conditions from the security review of 3a (2026-11-11):
   - The match that follows a merge only through a link a person confirmed excludes `via = 'copy'`.
-  - Doctor and start refuse a scope that holds sealed rows but is no longer under `sealed.scopes`.
+  - Doctor and start refuse a scope that holds sealed rows but is no longer under `sealed.scopes`. **Approved
+    deviation** (orchestrator, 2026-11-11, technical; D428): start refuses, doctor shows the service down. Doctor
+    opens no scope file; its `ops-unreachable` fix points to the start log for the refusing code.
 - **Built** (branch `feat/sealed-store`, 2026-11-11). Built: config, right `sealed-write`, `envelope.ts`,
   `encryptionRecipients`, `store.ts` (with the queue `sealSerialized` and `appendConfirmedLabel`), `subjects.ts`,
   `meta.ts`, the route, migration 0044, `sealed-subject` in classify, adopt and `model-output.ts`, AT-S1, and of the 3a
-  conditions the `copy` exclusion (`confirmedSameAs`) and the start refusal (`sealed-scope-removed`, `scope-guard.ts`).
+  conditions the start refusal (`sealed-scope-removed`, `scope-guard.ts`). Groundwork, not built: `confirmedSameAs`
+  (the `copy` exclusion, current `same_as` links only) has no production caller yet; the resolution of PR 9 and 10 is
+  its first one.
   Decisions of the build: outward `sealed-subject` reads `review`, so an agent does not learn that an entity is a
   sealed subject; a `same_as` review with `via` null counts as unconfirmed like a `copy` (its path is unknown); the store
-  also refuses `sealed-kind-floor` (409) when the pinned strict head floors a kind the config sends to standard; the
-  composition root hands `encryptToRecipients` to the app as `sealEncrypt` (`AppDeps`), and the route to the store.
-  Removed scope: start refuses (`sealed-scope-removed`, its message names the scopes and the remedy "add them back with
-  their tier"); doctor reads no scope file and shows the service down (`ops-socket`, `ops-unreachable`), so the start
-  log carries the code. No new column: 0044 is a trigger, and the sealed tables are classified since 0040. Proof:
+  also refuses `sealed-kind-floor` (409) when the pinned strict head floors a kind the config sends to standard, in
+  `prepareSeal` and again in `commitSeal`; the composition root hands `encryptToRecipients` to the app as `sealEncrypt`
+  (`AppDeps`), and the route to the store. The route writes a `search_log` row for every refusal of prepare or commit
+  too, without a ref; a grant without `read` gets `404 sealed-subject-unknown` also where the subject's type, its
+  archive or its tombstone would answer, so the codes do not tell it whether an entity exists. Removed scope: start
+  refuses (`sealed-scope-removed`, its message names the scopes and the remedy "add them back with their tier"),
+  checked read only before the ops store and any scope opens; doctor reads no scope file and shows the service down
+  (`ops-socket`, `ops-unreachable`), so the start log carries the code (approved deviation above). No new column: 0044
+  is a trigger, and the sealed tables are classified since 0040. Proof:
   `test/sealed/store.test.ts`, `test/http/sealed-create.test.ts` (with the byte test over the data dir with `-wal` and
   `-shm`, a `VACUUM INTO` copy and an export), `test/structure/sealed-subject.test.ts` (modes A, B and C).
 
