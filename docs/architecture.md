@@ -710,8 +710,12 @@ Body limits: 10 MiB on `/v1/sources` and `/v1/events/jamie/:feeder`, 256 KiB els
 Listener (`src/http/listen.ts`, every public route): `headersTimeout` 20 s and `requestTimeout` 120 s while the request
 arrives, checked every 5 s; `keepAliveTimeout` 5 s once an answer is out; and an idle timeout of 60 s
 (`IDLE_TIMEOUT_MS`, D430) without progress in either direction, also while the answer is sent. Progress is a byte read,
-a write completed, or a large write the client drains, however slowly. A connection without progress for 60 s is
-destroyed with its buffers and its request gets no answer. A route that streams or long-polls sends within that time;
+a write completed, or a large write the client drains, however slowly. Node's first check after a write compares with
+the whole write and lets it pass, so a connection without progress is destroyed with its buffers after 60 to 120 s, and
+its request gets no answer. A client that reads slowly keeps its answer for answer size ÷ read rate: per 60 s only the
+kernel's socket buffers have to drain. That residual is no worse than before; a bound (a minimum rate, or open answers
+per grant) is a cut of its own. A handler that works 60 s or longer without traffic loses its answer as well
+(`POST /v1/redactions` on a very large scope file, D430). A route that streams or long-polls sends within that time;
 no route does today. The ops listener on its Unix socket has no idle timeout (D430).
 
 ### 6.1 Shared schemas (`domain/schemas.ts`)

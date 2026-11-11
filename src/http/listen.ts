@@ -23,9 +23,10 @@ const CONNECTIONS_CHECK_MS = 5_000;
  * `requestTimeout` ends once the request is in and `keepAliveTimeout` starts once the answer is out, so a client
  * that stops reading held its answer in memory for as long as it liked. Node's socket timeout fires after this
  * long without progress: a byte read, a write completed, or a large write that moved on (net.js compares the
- * write queue before it fires). A slow reader and a stream that sends within the time stay open; a peer that
- * moves nothing for 60 s is destroyed with its buffers. 60 s is nginx's `send_timeout` and
- * `client_body_timeout`, and longer than any handler works without traffic (D430, docs/architecture.md §6).
+ * write queue before it fires). The first firing after a write compares with the whole write and lets it pass,
+ * so a peer that moves nothing is destroyed with its buffers after 60 to 120 s. A slow reader and a stream that
+ * sends within the time stay open; a slow reader only bounds itself (D430). 60 s is nginx's `send_timeout` and
+ * `client_body_timeout` (D430, docs/architecture.md §6).
  */
 export const IDLE_TIMEOUT_MS = 60_000;
 

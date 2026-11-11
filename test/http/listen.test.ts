@@ -3,7 +3,7 @@ import { connect, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { IDLE_TIMEOUT_MS, listen, type Listener } from "../../src/http/listen.js";
 
-/** D430: an answer that makes no progress for the idle time ends its connection; one that moves stays open. */
+/** D430: an answer that makes no progress ends its connection after one or two idle times; one that moves stays open. */
 
 const IDLE_MS = 200;
 
@@ -64,8 +64,10 @@ describe("idle timeout of the public listener", () => {
 
     const at = await within(closed, 3_000);
 
+    // Node's first check after the write compares with the whole write, which moved on, so it takes one or two idle times.
     expect(at).not.toBe("open");
     expect((at as number) - started).toBeGreaterThanOrEqual(IDLE_MS - 20);
+    expect((at as number) - started).toBeLessThan(2 * IDLE_MS + 500);
     const open = await new Promise<number>((done, failed) => {
       listener.server.getConnections((error, count) => {
         if (error === null) done(count);
