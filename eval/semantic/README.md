@@ -17,7 +17,9 @@ pnpm eval:semantic -- --sweep 0.3,0.4,0.5,0.6,0.7 --no-answer-extra   # stage c 
 
 - **Sweep:** one abc run at reranker threshold 0 and limit 50 with the c score of every head; each
   threshold then filters that list (`atThreshold`), which is what a run at that threshold returns
-  on the `api` channel (a `message` keeps one weak head when c drops all). One JEV call per query
+  for one scope per query on the `api` channel (a `message` keeps one weak head when c drops all;
+  several scopes are interleaved, so `atThreshold` refuses them). Scores are rounded to three
+  places in the bundle, so heads within 0.0005 below a threshold count as kept. One JEV call per query
   instead of one per threshold. Expected cost for 206 queries about 0.07 USD; the cap of 0.5 USD
   of the run's ops file stops it.
 - **No-answer extra:** invented questions checked by topic words against `corpus.json`; kept apart

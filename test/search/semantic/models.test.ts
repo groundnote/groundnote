@@ -14,7 +14,8 @@ describe("model table", () => {
     }
     expect(new Set(spec.files.map((f) => f.path)).size).toBe(spec.files.length);
     // the ONNX file transformers.js opens: `model_file_name`, else `model` with the dtype suffix
-    const onnx = `onnx/${spec.modelFileName ?? "model"}${spec.dtype === "q8" ? "_quantized" : ""}.onnx`;
+    const suffix = { q8: "_quantized", fp16: "_fp16", fp32: "" }[spec.dtype];
+    const onnx = `onnx/${spec.modelFileName ?? "model"}${suffix}.onnx`;
     expect(spec.files.map((f) => f.path)).toEqual(expect.arrayContaining(["config.json", "tokenizer.json", "tokenizer_config.json", onnx]));
     expect(["cls", "last_token"]).toContain(spec.pooling);
     expect(spec.dims).toBeGreaterThan(0);

@@ -8,7 +8,10 @@ limit 10, stage c off, on one Apple-silicon Mac; numbers only.
 Reproduce: `groundnote model fetch --model <id>`, then
 `pnpm eval:semantic -- --variants a,ab --model <id> --out synth-<id>`. Real data: local harness
 outside the repo, same `eval/semantic/harness.ts`, 74 rules in three scopes, 52 queries (12 without
-an answer); no content is published.
+an answer); no content is published. EmbeddingGemma was measured with a table entry that is not
+committed (repo `onnx-community/embeddinggemma-300m-ONNX` at `5090578d9565bb06545b4552f76e6bc2c93e4a66`,
+q8, pooling from the graph output `sentence_embedding`), so `--model embeddinggemma-300m` is refused
+on this branch.
 
 ## Models
 

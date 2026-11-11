@@ -21,4 +21,9 @@ describe("atThreshold", () => {
     expect(at(0.5)).toMatchObject({ hit5: 1, noAnswerWithHit: 0 });
     expect(at(0.7)).toMatchObject({ hit5: 0, noAnswerWithHit: 0 });
   });
+
+  it("refuses queries over several scopes, which search() interleaves", () => {
+    const r = result("q1", {}, ["a1"], [0.9]);
+    expect(() => atThreshold([{ ...r, q: { ...r.q, scopes: ["s", "t"] } }], 0.5)).toThrow(/one scope per query/);
+  });
 });

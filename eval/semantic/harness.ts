@@ -273,12 +273,16 @@ export async function runVariant(built: Built, settings: SearchRunSettings, stag
 }
 
 /**
- * What a run with reranker threshold `t` would return, from one run at threshold 0 with a large
- * limit: stage c orders its heads by score and drops those below the threshold, unscored heads keep
- * their place after them, so filtering the ranked list and cutting it to `limit` is the same result.
- * Holds for the `api` channel only (a message keeps one weak head when c drops all).
+ * What a run with reranker threshold `t` would return, from one run at threshold 0 with limit 50:
+ * stage c orders its heads by score and drops those below the threshold, unscored heads keep their
+ * place after them, so filtering the ranked list and cutting it to `limit` is the same result.
+ * Holds only for one scope per query (several scopes are interleaved by position, which a filter
+ * after the merge would change), on the `api` channel (a message keeps one weak head when c drops
+ * all) and without unscored heads beyond place 50 (proposals, withheld passages). The score in the
+ * bundle is rounded to three places, so a head within 0.0005 below `t` counts as kept.
  */
 export function atThreshold(results: readonly QueryResult[], t: number, limit = 10): QueryResult[] {
+  if (results.some((r) => r.q.scopes.length !== 1)) throw new Error("atThreshold needs one scope per query");
   return results.map((r) => {
     const keep = r.ranked.map((id, i) => ({ id, score: r.scores[i] ?? null })).filter((h) => h.score === null || h.score >= t).slice(0, limit);
     return { ...r, ranked: keep.map((h) => h.id), scores: keep.map((h) => h.score) };

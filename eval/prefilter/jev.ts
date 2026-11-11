@@ -4,7 +4,7 @@
  *
  *   pnpm eval:prefilter -- --dry-run                         # tokens and cost estimate, no key, no network
  *   pnpm eval:prefilter                                      # synthetic set mails.json, writes results/
- *   pnpm eval:prefilter -- --input <jsonl> --scopes sylvester-ug   # local labels, prints numbers only
+ *   pnpm eval:prefilter -- --input <jsonl> --scopes <scope>   # local labels, prints numbers only
  *
  * Items: `{ id, scope, label: 0|1, text }`, as JSON array or JSON lines. Only items of `--scopes`
  * (default `synthetic`) are sent; `privat` is refused outright. Hard cap `--cap-usd` (default 0.05):
@@ -96,7 +96,8 @@ async function main(): Promise<void> {
     const t0 = performance.now();
     const result = await client.ask({ ...ask, deadline: performance.now() + TIMEOUT_MS, signal: AbortSignal.timeout(TIMEOUT_MS) });
     times.push(performance.now() - t0);
-    spentTokens += result.usage.inputTokens + (result.usage.unmeteredCalls > 0 ? next * result.usage.unmeteredCalls : 0);
+    // unmetered requests are already booked with their estimate by the client
+    spentTokens += result.usage.inputTokens;
     const score = result.ok ? result.scores[0] : undefined;
     if (score === undefined) {
       failed += 1;

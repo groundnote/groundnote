@@ -9,7 +9,7 @@ measured scores themselves, so the saving is an upper bound until it is checked 
 ```sh
 pnpm eval:prefilter -- --dry-run                                        # tokens and cost, no key, no network
 pnpm eval:prefilter                                                     # synthetic mails.json → results/jev-synthetic.json
-pnpm eval:prefilter -- --input <jsonl> --scopes sylvester-ug            # local labels, prints numbers only
+pnpm eval:prefilter -- --input <jsonl> --scopes <scope>                # local labels, prints numbers only
 ```
 
 - **JEV** (`jev.ts`): one `noul` per mail with the fixed question `PREFILTER_QUESTION`; the mail
