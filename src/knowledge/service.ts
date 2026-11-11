@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Config } from "../config/file.js";
 import { DETAILS, type EntityRef, type EntryKind } from "../contracts/kinds.js";
 import type { EntryLine, KnowledgePage, SourceKind, KnowledgeSection, OpenItems, OpenQuery, Timeline, TimelineQuery } from "../contracts/output.js";
-import type { EntryFilter, EntryReadPort, IdentityPort, KnowledgeReadPort, RenderableEntry } from "../contracts/ports.js";
+import type { EntryFilter, EntryReadPort, IdentityPort, KnowledgeCache, KnowledgeReadPort, RenderableEntry } from "../contracts/ports.js";
 import type { Db } from "../db/connection.js";
 import { REDACTED_TEXT } from "../db/redaction-columns.js";
 import { markOf, tombstoneOf } from "../domain/redacted.js";
@@ -95,7 +95,8 @@ export class KnowledgeService implements KnowledgeReadPort {
     }));
   }
 
-  async page(scope: string, entity: EntityRef): Promise<KnowledgePage | null> {
+  /** With `cache: "read"` the page is the same, a stale cache row stays, and nothing is remembered or summarised. */
+  async page(scope: string, entity: EntityRef, cache: KnowledgeCache): Promise<KnowledgePage | null> {
     const asked = parseEntityRef(entity);
     if (asked === null || scopeOfEntityId(asked.id) !== scope) return null;
     const { entity: current } = await this.deps.identity.currentOf(scope, entity);
@@ -113,7 +114,7 @@ export class KnowledgeService implements KnowledgeReadPort {
     const input_hash = sha256(JSON.stringify({ entity: current, version: row.version, lines: shown.map((line) => [line.ref, line.origin, line.recheck, line.corroborated_by]), identifiers: identifiers.map((i) => [i.kind, i.system, i.value]) }));
     const envelope = await this.envelope(scope, [current], shown.length, Object.values(sections).some((section) => section.truncated));
     const path = pathOf(db, target.id).map((step) => ("redacted" in step ? { ref: step.ref, name: REDACTED_TEXT } : { ref: entityRef(step.id), name: step.name }));
-    const cached = this.cached(db, current, input_hash);
+    const cached = this.cached(db, current, input_hash, cache);
     const page: KnowledgePage = {
       ...envelope,
       entity,
@@ -126,7 +127,7 @@ export class KnowledgeService implements KnowledgeReadPort {
       built_at: cached?.built_at ?? this.deps.now().toISOString(),
       input_hash,
     };
-    if (cached === null) this.remember(db, current, page, shown);
+    if (cached === null && cache === "write") this.remember(db, current, page, shown);
     return page;
   }
 
@@ -154,10 +155,11 @@ export class KnowledgeService implements KnowledgeReadPort {
     return out;
   }
 
-  private cached(db: Db, entity: EntityRef, hash: string): { built_at: string; summary: KnowledgePage["summary"] } | null {
+  private cached(db: Db, entity: EntityRef, hash: string, cache: KnowledgeCache): { built_at: string; summary: KnowledgePage["summary"] } | null {
     const row = db.prepare("SELECT input_hash, built_at, body FROM knowledge_page WHERE entity = ?").get(entity) as { input_hash: string; built_at: string; body: string } | undefined;
     if (row === undefined) return null;
     if (row.input_hash !== hash) {
+      if (cache === "read") return null;
       db.prepare("DELETE FROM knowledge_page WHERE entity = ?").run(entity);
       return null;
     }

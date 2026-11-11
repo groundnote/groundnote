@@ -742,7 +742,7 @@ dev token. Both a JWT header and a bearer on one request → 401. Dev tokens are
   frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`. All output is
   escaped (`hono/html`).
 
-### 5.4 Agent grants (D433, specified; slices G1–G3 built, G4 and G5 not built; slices in 15.6)
+### 5.4 Agent grants (D433, specified; slices G1–G4 built, G5 not built; slices in 15.6)
 
 An agent grant lets a program read on `mcp` in its own name, without a person who signs in. It has a grant kind of
 its own (`agent`, id `agent:<seq>`), two auth kinds of its own and its own list of operations. It never reaches a
@@ -829,35 +829,58 @@ request (the grant is looked up per request, nothing is cached).
 operation added later stays closed to agents until it is listed here. Every call writes its `search_log` row
 (5.2 step 6); that is the audit, not a side effect to avoid. Beyond it **an agent writes nothing but spend booked to
 its own capped grant**; a read that writes shared state or starts a model call booked to no grant takes a read-only
-path for an agent.
+path for an agent. Each such path is fail closed: it writes or calls out only for the kinds named (`entity_knowledge`
+writes for a person only, the check before quoting runs for a person or a service only, and the tool list is whole for a person only), so a kind added later reads.
 
 | MCP tool | Operation | Writes besides `search_log` | Agent |
 |---|---|---|---|
 | `scopes` | `list_scopes` | — | yes |
-| `search_rules` | `search` | stage c spend in `ai_usage` under the caller's grant, capped by `monthly_cap_usd_per_grant`; stages b and c send the query to the providers the scope allows, as for every caller | yes |
+| `search_rules` | `search` | stage c spend in `ai_usage` under the caller's grant, capped by `monthly_cap_usd_per_grant`; stages b and c send the query to the providers the scope allows, as for every caller; for persons and services also the check before quoting (D408: `peek` with the connector's shared token, its shared budget of 60 a minute, `memory_pending` rows in the ops DB for a page that changed or went away); **for an agent no check**: its passage heads are `unchecked: off`, `stages.check` is `off` (reason `only for a person or a service`) | yes (no check since G4) |
 | `read_rule`, `provenance` | `read_rule`, `provenance` | — (`src/domain/rules.ts` writes nothing) | yes |
 | `open_proposals` | `list_proposals` | — | yes, read only |
 | `entity_resolve`, `entity_tree`, `entity_path` | `resolve_entity`, `read_entity` | — | yes |
 | `link_list` | `list_links` | — | yes |
-| `entity_knowledge` | `read_knowledge` | for persons: the page cache, `knowledge_page` and `knowledge_page_ref` (insert, and delete of a stale row; `src/knowledge/service.ts` `cached`, `remember`), and with `memory.knowledge_page.summary` a model call in the background booked to no grant (not wired today: `new KnowledgeService` in `src/memory/runtime.ts` and `src/memory/ops.ts` passes no summary writer); **for an agent: nothing**, the read-only path below | yes, from G4 |
+| `entity_knowledge` | `read_knowledge` | for persons: the page cache, `knowledge_page` and `knowledge_page_ref` (insert, and delete of a stale row; `src/knowledge/service.ts` `cached`, `remember`), and with `memory.knowledge_page.summary` a model call in the background booked to no grant (not wired today: `new KnowledgeService` in `src/memory/runtime.ts` and `src/memory/ops.ts` passes no summary writer); **for an agent: nothing**, the read-only path below | yes (G4) |
 | `timeline`, `open_items` | `read_timeline`, `read_open` | — (`timeline` and `open` in `src/knowledge/service.ts` write nothing) | yes |
 | `propose_rule`, `rule_retract`, `entity_create`, `entity_move`, `entity_update`, `link_propose`; the `sealed_*` tools (16.10) | `propose`, `retract`, `create_entity`, `move_entity`, `update_entity`, `propose_link`; `sealed-*` | proposals, entities, links, sealed values | no: right |
 | — (`POST /v1/feedback`, `api`) | `feedback` | a `feedback` row: a verdict on search results in the grant's name | no: right `read`, but it writes a judgment |
 | — (`GET /v1/sources/:id`, `api`) | `read_source` | its access row | no: right `propose` (D92) |
 
-**Read-only knowledge page** (R2, slice G4; owner `src/knowledge/service.ts`): `page(scope, entity, cache)` with
-`cache: "write" | "read"`; `entity_knowledge` passes `"read"` for an agent grant and `"write"` for every other. With
+**Read-only knowledge page** (R2, slice G4, built; owner `src/knowledge/service.ts`): `page(scope, entity, cache)` with
+`cache: "write" | "read"` (`KnowledgeCache`), a required parameter of `KnowledgeReadPort.page` in
+`src/contracts/ports.ts` and of `readPage` in `src/knowledge/read.ts`, so every caller chooses; `entity_knowledge`
+passes `"write"` for a person grant only and `"read"` for every other kind (`knowledgeCacheOf`), and the person-only and service reads (the approval
+page, `GET /v1/entities/:id/knowledge` on `api`, the quality suites) pass `"write"` as before. With
 `"read"` the page is built exactly as before (it is computed in full before the cache is consulted), a cached
 summary is shown when its `input_hash` matches, a stale row is ignored, not deleted, and neither `remember` nor a
 summary runs. Chosen over booking the summary to the agent's grant because the cache and its summary are shared:
 whichever grant reads first would pay for every later reader, and the summary has no per-grant cap to book to. A
 read-only path also keeps an agent from settling the cache row with `summary: null` for the persons who read after
-it. Until G4, `AGENT_OPERATIONS` leaves `read_knowledge` out, so G3 opens no write.
+it. `read_knowledge` joined `AGENT_OPERATIONS` with this path in G4; G3 had left it out, so G3 opened no write.
+
+**No check before quoting for an agent** (slice G4, built; owner `src/search/search.ts` `runCheck`): `SearchCaller`
+carries the grant's `kind` beside `grantId` and `channel`, set by `search_rules` and `POST /v1/search` from the
+caller's grant, and the check of D408 runs only for `person` and `service`; any other kind gets every passage head
+`unchecked: off` and `stages.check` `{state: "off", reason: "only for a person or a service"}`, after the `off` of a
+missing port or `heads: 0` and before `skipped` for a message. The port is not called, so no `peek` reaches Notion, the
+connector's budget of `CHECKS_PER_MINUTE` is not spent and no `memory_pending` row is written. Chosen over booking the
+check to the agent because token, budget and queue belong to the connector, not to a grant: an agent's searches would
+spend the persons' budget, so their checks would answer `budget`, and would queue full reads for the runner with the
+shared token; the stored read is quoted as it is, marked unchecked, as for a search without a port.
 
 The MCP server of an agent registers only the tools of the list and only the prompts whose text names no other tool
 (a test over the prompt texts), so the model does not plan with tools it cannot call; a call to another tool name is
 an unknown tool. Step 4 of the scope check stays the guard. Nothing an agent does is a proposal, a decision or a
-change of structure, so nothing it does appears as a person's act.
+change of structure, so nothing it does appears as a person's act. Built in G4: `src/mcp/server.ts` names every tool
+with its operation (`TOOL_OPERATION`) and registers every registrar for a person only, for every other kind only the
+registrars whose tools all run an operation of `AGENT_OPERATIONS` (`servedTo`, `test/mcp/served-kinds.test.ts`), which are the twelve tools `scopes`, `search_rules`, `read_rule`, `provenance`,
+`open_proposals`, `entity_resolve`, `entity_tree`, `entity_path`, `link_list`, `entity_knowledge`, `timeline`,
+`open_items` (`link_propose` and `link_list` therefore have registrars of their own). `src/mcp/prompts.ts` names the
+tools of every prompt text (`PROMPT_TOOLS`) and registers a prompt only with all of them, so an agent is offered
+`prepare_reply` only; the texts are not changed. Another tool name answers the SDK's tool error `MCP error -32602:
+Tool <name> not found` (`isError`, no `structuredContent`) before any scope check, so it writes no `search_log` row.
+Not covered: the server `instructions` (`src/mcp/instructions.ts`), the description of `entity_resolve` and the `next`
+steps of graph answers are the same for every caller and still name tools an agent lacks, such as `entity_create`.
 
 **Limits.** Per grant, as for every grant, with no new key: `limits.grant_requests_per_minute` and its handshake
 bucket on `/mcp`, the places of `OpenAnswers` (D432, 4 open answers of 1 MiB or more per grant; MCP answers stay far
@@ -873,7 +896,8 @@ expired, or is an `agent-bearer` grant in `cloudflare-access` mode (check `agent
 
 **Error cases.**
 
-Each row names the slice that builds it and the mode it holds in; the G3 rows are the proof of slice G3 (15.6).
+Each row names the slice that builds it and the mode it holds in; the G3 rows are the proof of slice G3, the G4 row
+part of the proof of slice G4 (15.6).
 
 | Case | Answer | Slice, mode |
 |---|---|---|
@@ -882,7 +906,7 @@ Each row names the slice that builds it and the mode it holds in; the G3 rows ar
 | JWT and bearer on one request | `401` | G3, both |
 | `gna_` bearer on `api` or `approval`, `gn_` bearer on `mcp`, `gna_` bearer in `cloudflare-access` mode | `401` (none is read there) | G3, both (the last case `cloudflare-access`) |
 | Service token on `/mcp` whose common name has only a service grant | `401 unauthorized` (until G3 `403 channel-not-allowed`) | G3, `cloudflare-access` |
-| Agent calls a tool outside `AGENT_OPERATIONS` (one another grant has) | the client gets the MCP error for an unknown tool on `tools/call`, since the tool is not registered (G4); `403 channel-not-allowed` from step 4 is only the guard behind it, and until G4 the tool error the client gets | G3 (guard) and G4, both |
+| Agent calls a tool outside `AGENT_OPERATIONS` (one another grant has) | the client gets the MCP error for an unknown tool on `tools/call` (`MCP error -32602: Tool <name> not found`), since the tool is not registered (G4); `403 channel-not-allowed` from step 4 is only the guard behind it, proven on `authorizeScopes` (G3 had answered it as the tool error) | G3 (guard) and G4, both |
 | Scope not in the grant | `403 scope-not-allowed` | G3, both |
 | Over the request rate | `429 rate-limited` with `Retry-After` | G3, both |
 | `POST /ops/grants` with `rights`, `expires_in_days` outside 1–90, or an unknown key | `400 validation-failed` (the CLI exits 2 first) | G2, both |
@@ -1222,8 +1246,8 @@ const FeedbackRequest = z.object({
 
 `stages` is in every response; b or c not running is never an error (200). `check` is the check before
 quoting of the first passage heads against Notion (D408): `ran` when at least one head got an answer, `skipped`
-for a search serving a message or without a passage head, `off` without a port or with
-`search.passage_check.heads: 0`, `failed`/`budget` with the most frequent code when every asked head failed. Per head,
+for a search serving a message or without a passage head, `off` without a port, with
+`search.passage_check.heads: 0` or for a caller that is neither a person nor a service (an agent, 5.4), `failed`/`budget` with the most frequent code when every asked head failed. Per head,
 `freshness` is `checked`, `stale` (Notion names a newer edit than the stored read), `unchecked` with `settling` (Notion
 names no newer edit, but the read came within two minutes of the edit, D322; queued and counted as an answer), with
 `off`, `beyond-limit` or `proactive` when not asked, or `failed` with a code. An empty `bundles` is
@@ -1494,7 +1518,7 @@ names are foreign text. The CLI prints through the same renderer.
 | `rule_retract` | propose | `{ref: "rule/<id>@<n>", reason}` | as `POST /v1/rules/:id/retract`; only auto-adopted rules (approval-modes.md §8) |
 
 That is **15 tools** (14 before slice A); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
-An agent grant (D433, slice G4, not built) is served only the tools and prompts of `AGENT_OPERATIONS` (section 5.4); until then it sees every tool, and step 4 of the scope check refuses those outside the list.
+An agent grant (D433, slice G4) is served only the twelve tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
 The sealed store adds seven `sealed_*` tools (section 16.10, not built), none matching AT4.
 `search_rules` description, verbatim six sentences: "Cite every bundle with its date and source.
 Ask the person \"still valid?\" only if a head carries `recheck`, and read
@@ -1964,7 +1988,7 @@ scope migration 0009, D135–D140. Search stage c has one threshold per use sinc
 | Bulk confirm of a structure | Built per source, with adoption in modes A and B and move requests | [structure-adoption.md](structure-adoption.md) |
 | Relevance threshold re-measure | Measure `coverage` / `matched_terms` cut-offs on real data before any default for `search.min_coverage` | D67, search/lexical.md |
 
-### 15.6 Agent grants on `mcp` (specified: section 5.4, D433; G1–G3 built, G4 and G5 not built)
+### 15.6 Agent grants on `mcp` (specified: section 5.4, D433; G1–G4 built, G5 not built)
 
 **Scope.** A read-only grant kind `agent` with required expiry, reached by a Cloudflare service token behind Access
 and by a `gna_` bearer only without Access (`dev-token`), on `mcp` only. **Order.** G1 to G3 in sequence; G4 and G5 after G3, in either order. Until G3
@@ -1977,7 +2001,7 @@ marked built in part), then the code.
 | **G1** storage | `src/db/migrations/ops/0043-agent-grants.ts` (the next free ops number; `migrate` refuses an ops number added later below one already applied with `MigrationGapError`, so the manifest migration of §16.14, planned as ops 0043 before, takes 0044), `src/db/migrations/ops/index.ts`, `src/db/ops-store.ts` (kinds, auth kinds, `expiresAt` on `Grant`, `expiresInDays` on `NewGrant`: the store sets `expires_at = created_at + n × 24 h` from one reading of its clock), section 4.2; because `grantOut` maps every grant: `kind` and `auth` of `GrantOut` in `src/ops/schemas.ts` take the new values and an `agent-bearer` grant shows only its fingerprint (`src/ops/app.ts`); `expires_at` and `expired` stay G2. **Built** | migration test: an ops file with person and service grants, active and disabled, migrates with row count and every column unchanged; `grant_disable_only`, `grant_no_delete` and `grant_redact_person_only` still refuse, so a service with `redact` is still refused; the CHECKs refuse an agent without `expires_at`, with `expires_at` not after `created_at`, with rights other than `["read"]`, with auth `bearer`, a service with `agent-bearer` and a person with `expires_at`; the store creates (with `expiresInDays` 1 and 90; 0, 91 and 1.5 throw; `expires_at` is exactly n × 24 h after `created_at` under a fixed clock), finds, lists and disables an agent grant |
 | **G2** ops route and CLI | `src/ops/app.ts`, `src/ops/schemas.ts`, `src/ops/cli-grants.ts` (`grantLine` shows the fingerprint for `agent-bearer` as for `bearer`, and `expires`/`expired` with `expires_at`), `src/ops/cli-help.ts`, `docs/cli.md` §1 (stdout rule b) and §5; because the ops app did not know the auth mode, `OpsDeps.authMode` (`src/ops/app.ts`), set from `env.authMode` in `src/main.ts` (and in the test stacks), so the route refuses `agent-bearer` in `cloudflare-access` mode without deriving the mode itself. **Built** | `test/ops/`: the token is printed once and only its hash is stored, `expires_at` is creation plus n days in UTC, `--rights` and `--expires-in 0` or `91` exit 2, a body with `rights` or an unknown key is `400`, `agent-bearer` in `cloudflare-access` mode is `400 agent-bearer-needs-dev-token`, a second active grant for one common name is `409`, `grants list` shows `expires_at`, `expired` and the fingerprint of an `agent-bearer` grant, never its identity hash, `grants disable agent:<n>` |
 | **G3** authentication | `src/auth/identity.ts` (`isAgentAuth`; `credentialKind` answers `"agent"` for `access-agent` and `agent-bearer`, until G3 `"service"` for every auth but `email`), `src/auth/credentials.ts` (on `mcp` a `common_name` is `access-agent`, a `gna_` bearer `agent-bearer` in `dev-token` mode only), `src/auth/service-bearer.ts` (agent format), `src/auth/scope-check.ts` (`identifyCaller` with the clock and the kinds of each channel, `grantExpired`, `AGENT_OPERATIONS` without `read_knowledge`), `src/http/app.ts`, `src/config/env.ts` and `src/config/errors.ts` (`dev-token-format`), `src/config/bearer-format.ts` (both bearer formats, outside `src/auth/` because the CLI reads the environment and its closure holds nothing of `auth`, AT6); the D431 names of 5.4 "Names"; because they named every grant but a person a service: the sealed `origin` (`src/http/routes/sealed.ts`, which `sealed_entry` already allows as `agent`) and the grant label of the approval pages (`src/approval/routes.ts`). **Built** | `test/auth/agent-grant.test.ts`: every G3 row of the error table of 5.4 in the mode it names (unknown and disabled agent in both modes, expired in both modes at the exact instant with `grant-expired` in the log, JWT with bearer, `gna_` on `api` and `approval`, `gn_` on `mcp`, `gna_` in `cloudflare-access` mode with an `agent-bearer` row present, a service grant's token on `mcp` `401` on both audiences, a tool outside `AGENT_OPERATIONS` `403`, scope outside the grant, request rate and open answers of D432 per agent grant, `dev-token-format` for both formats); an agent never reaches a person grant or a service grant with the same identity string; disable takes effect on the next request; an unreadable `expires_at` counts as expired; `test/mcp/mcp.test.ts` with the changed answer `403` → `401`; `test/auth/agent-audience.test.ts` (D431) green unchanged |
-| **G4** MCP surface | `src/mcp/server.ts`, `src/mcp/prompts.ts`, `src/knowledge/service.ts` (`page(…, cache)`), `src/mcp/tools/entity-knowledge.ts`, `src/auth/scope-check.ts` (`read_knowledge` joins `AGENT_OPERATIONS`) | `test/mcp/`: `tools/list` of an agent equals the tools of `AGENT_OPERATIONS`; `tools/call` of `propose_rule` is an unknown tool; the prompt texts of an agent name only its tools; a search writes `search_log` with `agent:<n>` and stage c spend under that grant; an agent's request bucket is separate from a person's; `test/knowledge/`: an agent's `entity_knowledge` leaves `knowledge_page` and `knowledge_page_ref` unchanged, also with a stale row, and starts no summary with a writer injected and `memory.knowledge_page.summary` on, while a person's read still writes the cache |
+| **G4** MCP surface | `src/mcp/server.ts`, `src/mcp/prompts.ts`, `src/knowledge/service.ts` (`page(…, cache)`), `src/mcp/tools/entity-knowledge.ts`, `src/auth/scope-check.ts` (`read_knowledge` joins `AGENT_OPERATIONS`); also `src/contracts/ports.ts` (`KnowledgeCache`, the port's `page` takes it), `src/knowledge/read.ts` (`readPage` passes it on), `src/mcp/tools/link-tools.ts` (`registerLinkPropose` and `registerLinkList` apart), and `"write"` in the person and service reads (`src/approval/knowledge/routes.ts`, `src/http/routes/knowledge.ts`, `src/quality/suites.ts`); `src/search/search.ts` (`SearchCaller.kind`, no check before quoting but for a person or a service) with the callers `src/mcp/tools/search-rules.ts`, `src/http/routes/search.ts`, `src/memory/ops.ts`. **Built**: `test/mcp/agent-surface.test.ts` (with `knowledgeCacheOf`: only a person writes, an agent, a service and an unknown kind read), `test/knowledge/service.test.ts` (cache `read`), `test/auth/agent-grant.test.ts` (an agent lists `prepare_reply` only, `read_knowledge` in the list), `test/search/passage-answer.test.ts` (an agent's search and one of an unknown kind with the real check and a fake Notion: no request to Notion, the port not called, so its budget untouched, no `memory_pending` row, heads `unchecked: off`; a person's search after it checks and queues as before); `test/mcp/served-kinds.test.ts` (a person is served every tool, a service the agent tools), `test/mcp/agent-search-check.test.ts` (an agent's `search_rules` writes `search_log` under `agent:<n>` with `check: off` and asks the port nothing, a service over `POST /v1/search` still checks); stage c spend under the agent grant is the per-grant booking every grant has (`test/search/rerank/stage-c.test.ts`) | `test/mcp/`: `tools/list` of an agent equals the tools of `AGENT_OPERATIONS`; `tools/call` of `propose_rule` is an unknown tool; the prompt texts of an agent name only its tools; a search writes `search_log` with `agent:<n>`, and stage c spend is booked per grant (`test/search/rerank/stage-c.test.ts`); an agent's request bucket is separate from a person's; `test/knowledge/`: an agent's `entity_knowledge` leaves `knowledge_page` and `knowledge_page_ref` unchanged, also with a stale row, and starts no summary with a writer injected and `memory.knowledge_page.summary` on, while a person's read still writes the cache |
 | **G5** doctor and guides | `src/ops/doctor/` (`agent-grants`), `docs/cli.md` §6, `docs/guide/mcp-clients.md`, `docs/guide/security.md`, `docs/agents.md` | doctor test (ok, warn within 7 days, warn when expired, warn for an `agent-bearer` grant in `cloudflare-access` mode); a guide step for each mode with command, expected output, check and way back (behind Access: Cloudflare service token, Service Auth policy, `grants add --kind agent --access-common-name`, client headers `CF-Access-Client-Id` and `CF-Access-Client-Secret`; without Access: `grants add --kind agent` and `Authorization: Bearer`); the guides no longer say that a service token works on `/mcp` |
 
 **Later, not part of G1–G5.** Replacing D431 (variant E of 5.4: the agent application admits only service tokens,

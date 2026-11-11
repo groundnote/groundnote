@@ -199,7 +199,9 @@ the cap per grant.
 
 ### A7 — the check before quoting asks Notion while answering (D408)
 
-A search over MCP or the API asks Notion about its first `search.passage_check.heads` passage heads (default 3).
+A search over MCP or the API asks Notion about its first `search.passage_check.heads` passage heads (default 3), for a
+person or a service only: the search of an agent grant asks nothing, spends none of the connector's budget and queues
+nothing (D433).
 - **What leaves:** only `GET https://api.notion.com/v1/pages/<32-hex-id>` with the token of the connector of the
   head's own scope in the `Authorization` header; no query, passage or page text. Of the answer only
   `last_edited_time`, `archived` and `in_trash` are read; `properties` (titles, personal data) are discarded, never

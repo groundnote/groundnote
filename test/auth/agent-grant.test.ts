@@ -209,16 +209,6 @@ describe("agent credentials on mcp without Access (D433)", () => {
 });
 
 describe("what an agent may do on mcp (§5.2 step 4, §5.4)", () => {
-  it("refuses an operation outside AGENT_OPERATIONS that its right would allow, with 403", async () => {
-    const f = await access();
-    accessAgent(f, "ci-reader", ["beta"]);
-    f.person("anna@example.org", ["beta"], ["read"]);
-    const agent = await connect(f, await jwtHeader(f, { common_name: "ci-reader" }));
-    expect(toolError(await call(agent, "entity_knowledge", { id: "beta-e0001" }))).toEqual({ error: "channel-not-allowed" });
-    const person = await connect(f, await jwtHeader(f, { email: "anna@example.org" }));
-    expect(toolError(await call(person, "entity_knowledge", { id: "beta-e0001" }))).not.toEqual({ error: "channel-not-allowed" });
-  });
-
   it("counts the request rate per agent grant", async () => {
     const f = await access({ config: { limits: { grant_requests_per_minute: 1 } } });
     accessAgent(f, "agent-a");
@@ -359,7 +349,7 @@ describe("edge cases of the agent credential (D433 with D431)", () => {
       const args = { scope: "beta", name: "Sales North", type: "department", entity: "Sales North", new_parent: "top", message: "Wann kommt die Lieferung?", source: "mail:<invented@example.org>", ref: "source/mail:<invented@example.org>", description: "Angebot", request: "Mails zum Angebot" };
       expect((await client.getPrompt({ name, arguments: args })).messages.length, name).toBeGreaterThan(0);
     }
-    expect(prompts.length).toBe(7);
+    expect(prompts).toEqual(["prepare_reply"]);
     for (const scope of ["acme", "beta"]) expect(logRows(f, scope)).toEqual([]);
     const resources = (await (await rpc(f, headers, "resources/list")).json()) as { error?: { code: number } };
     expect(resources.error?.code).toBe(-32601);
@@ -409,7 +399,7 @@ describe("scope check for agent grants (unit)", () => {
       }
     });
     expect(new Set(opened)).toEqual(AGENT_OPERATIONS);
-    expect(AGENT_OPERATIONS.has("read_knowledge")).toBe(false);
+    expect(AGENT_OPERATIONS.has("read_knowledge")).toBe(true);
   });
 
   it("refuses an agent credential on approval and api with 403 behind the readers", () => {
