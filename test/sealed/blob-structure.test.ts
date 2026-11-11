@@ -44,7 +44,7 @@ function withStanza(stanzas: readonly AgeStanza[], index: number, stanza: AgeSta
 describe("structural blob check", () => {
   it("passes a typage blob to one tag and two X25519 recipients and counts them", async () => {
     const checked = checkBlobStructure(await encryptToRecipients(PLAIN, [TAG, ALWAYS_ON, RECOVERY]), SET);
-    expect(checked).toEqual({ ok: true, structure: { x25519: 2, p256tag: 1, tagsAddressed: [INTERACTIVE_HOLDER] } });
+    expect(checked).toEqual({ ok: true, structure: { payload: 46, x25519: 2, p256tag: 1, tagsAddressed: [INTERACTIVE_HOLDER] } });
   });
 
   it("passes the stanzas in any order", async () => {
@@ -134,7 +134,7 @@ describe("structural blob check", () => {
     const pinnedHash = createHash("sha256").update(pinned.recipient.key).digest().subarray(0, 4);
     const forgedTag = createHmac("sha256", "age-encryption.org/p256tag").update(enc).update(pinnedHash).digest().subarray(0, 4);
     const forged = withStanza(stanzas, 0, { ...foreign, args: [b64(forgedTag), foreign.args[1] ?? ""] });
-    expect(checkBlobStructure(forged, SET)).toEqual({ ok: true, structure: { x25519: 2, p256tag: 1, tagsAddressed: [INTERACTIVE_HOLDER] } });
+    expect(checkBlobStructure(forged, SET)).toEqual({ ok: true, structure: { payload: 32, x25519: 2, p256tag: 1, tagsAddressed: [INTERACTIVE_HOLDER] } });
   });
 
   it("passes a swapped X25519 recipient: the documented limit, X25519 stanzas name no recipient", async () => {
