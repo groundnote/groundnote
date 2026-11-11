@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { autoStructure } from "../../src/approval/policy-queries.js";
 import { ApprovalConfig } from "../../src/config/approval.js";
 import { confirmedName } from "../../src/graph/confirmed-name.js";
 import { createEntity, updateEntity } from "../../src/graph/entities.js";
@@ -216,6 +217,30 @@ describe("name-unconfirmed (C1: only in a sealed scope)", () => {
     expect(vias(s, ref)).toEqual([{ target: ref, via: "bulk" }, { target: ref, via: "single" }]);
     expect(confirmedName(s.db, id)).toMatchObject({ version: loadEntity(s.db, id)?.version, aliases: ["LG"] });
     expect(review(s, ref, s.sealed)).toMatchObject({ ok: false, error: { code: "already-decided" } });
+    const shown = autoStructure(s.db, "2026-11-01", "Europe/Berlin").filter((row) => row.target === ref);
+    expect(shown.map((row) => row.state), "/approval/auto shows the adoption once").toEqual(["person-confirmed"]);
+  });
+
+  it("a single confirm after an old confirm with via null or after a move confirm, never after a copy", () => {
+    const s = setup();
+    const id = created(s, "Lager", s.root);
+    confirmNow(s, id);
+    const ref = current(s, id);
+    s.db.exec("DROP TRIGGER review_via_set");
+    insert(s.db, "review", reviewRow(90, ref, "confirm", null));
+    expect(review(s, ref, s.sealed)).toMatchObject({ ok: true, value: { target: ref } });
+    expect(vias(s, ref).map((r) => r.via)).toEqual([null, "single"]);
+
+    const moved = heldMove(s);
+    intakeUpdate(s.deps, { id: moved.id, aliases_add: ["VK"], reason: "Kurzform", force: false }, s.intake);
+    expect(review(s, current(s, moved.id), s.sealed).ok).toBe(true);
+    expect(decideMoveRequest(s.db, moved.request, { verdict: "apply", subtree_size: 4 }, s.sealed).ok).toBe(true);
+    const after = current(s, moved.id);
+    expect(review(s, after, s.sealed)).toMatchObject({ ok: true, value: { target: after } });
+    expect(vias(s, after).map((r) => r.via)).toEqual(["move", "single"]);
+
+    insert(s.db, "review", reviewRow(900, "link/acme-l0009", "confirm", "copy"));
+    expect(() => insert(s.db, "review", reviewRow(901, "link/acme-l0009", "confirm", "single"))).toThrow(/already-decided/);
   });
 
   it("a scope outside sealed.scopes answers review, bulk and move as before", () => {

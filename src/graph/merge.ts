@@ -10,8 +10,8 @@ const MAX_HOPS = 20;
 function confirmedPairs(db: Db): [string, string][] {
   const rows = db
     .prepare(
-      `SELECT l.from_ref, l.to_ref FROM link l JOIN review r ON r.target = 'link/' || l.id AND r.verdict = 'confirm'
-        WHERE l.type = 'same_as' AND l.valid_to IS NULL AND l.from_ref LIKE 'entity/%' AND l.to_ref LIKE 'entity/%'`,
+      `SELECT l.from_ref, l.to_ref FROM link l
+        WHERE EXISTS (SELECT 1 FROM review r WHERE r.target = 'link/' || l.id AND r.verdict = 'confirm') AND l.type = 'same_as' AND l.valid_to IS NULL AND l.from_ref LIKE 'entity/%' AND l.to_ref LIKE 'entity/%'`,
     )
     .all() as { from_ref: string; to_ref: string }[];
   const linked = rows.flatMap((row) => {
