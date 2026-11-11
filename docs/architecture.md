@@ -579,7 +579,7 @@ row with `kind = 'run'` whose `result.ops.ok` is true (`ops_backup_at` in `GET /
 **Feeder tables** (`migrations/ops/0005-feeders.ts`, feeders.md §5.7; writer `src/feeders/ops-tables.ts`): `feeder_job`,
 `feeder_subscription`, `feeder_watch`, `feeder_cursor`. Ids and codes only, never content; operational state, not append-only.
 
-**Agent grants** (D433; section 5.4, slice G1 built): the ops migration `0048-agent-grants` rebuilds `grant`,
+**Agent grants** (D433; section 5.4, slice G1 built): the ops migration `0043-agent-grants` rebuilds `grant`,
 because SQLite cannot change a table CHECK in place:
 `grant_new` with the columns and CHECKs below, every row copied unchanged with `expires_at` NULL, `DROP TABLE grant`
 (its implicit delete fires no trigger), `ALTER TABLE grant_new RENAME TO grant`, then the index
@@ -588,7 +588,7 @@ of 0001 and `grant_redact_person_only` of 0005, which the drop takes with it as 
 `REFERENCES grant` in `src/db/migrations/`); `search_log.grant_id` and `ai_usage.grant_id` hold the id as text.
 
 ```sql
--- 0048-agent-grants: differences to 0001; every other column, CHECK, the index, grant_no_delete and
+-- 0043-agent-grants: differences to 0001; every other column, CHECK, the index, grant_no_delete and
 -- grant_redact_person_only (0005) as before; expires_at is the last column
   id TEXT NOT NULL UNIQUE,                         -- <kind>:<seq>, e.g. person:2, service:3, agent:4
   kind TEXT NOT NULL CHECK (kind IN ('person','service','agent')),
@@ -1968,7 +1968,7 @@ marked built in part), then the code.
 
 | Slice | Files | Proof |
 |---|---|---|
-| **G1** storage | `src/db/migrations/ops/0048-agent-grants.ts` (48, above the scope numbers 0045–0047 that §16.14 reserves; `migrate` refuses a lower ops number added later with `MigrationGapError`, so the ops migration that §16.14 plans as 0043 takes a number above 48), `src/db/migrations/ops/index.ts`, `src/db/ops-store.ts` (kinds, auth kinds, `expiresAt` on `Grant`, `expiresInDays` on `NewGrant`: the store sets `expires_at = created_at + n × 24 h` from one reading of its clock), section 4.2; because `grantOut` maps every grant: `kind` and `auth` of `GrantOut` in `src/ops/schemas.ts` take the new values and an `agent-bearer` grant shows only its fingerprint (`src/ops/app.ts`); `expires_at` and `expired` stay G2. **Built** | migration test: an ops file with person and service grants, active and disabled, migrates with row count and every column unchanged; `grant_disable_only`, `grant_no_delete` and `grant_redact_person_only` still refuse, so a service with `redact` is still refused; the CHECKs refuse an agent without `expires_at`, with `expires_at` not after `created_at`, with rights other than `["read"]`, with auth `bearer`, a service with `agent-bearer` and a person with `expires_at`; the store creates (with `expiresInDays` 1 and 90; 0, 91 and 1.5 throw; `expires_at` is exactly n × 24 h after `created_at` under a fixed clock), finds, lists and disables an agent grant |
+| **G1** storage | `src/db/migrations/ops/0043-agent-grants.ts` (the next free ops number; `migrate` refuses an ops number added later below one already applied with `MigrationGapError`, so the manifest migration of §16.14, planned as ops 0043 before, takes 0044), `src/db/migrations/ops/index.ts`, `src/db/ops-store.ts` (kinds, auth kinds, `expiresAt` on `Grant`, `expiresInDays` on `NewGrant`: the store sets `expires_at = created_at + n × 24 h` from one reading of its clock), section 4.2; because `grantOut` maps every grant: `kind` and `auth` of `GrantOut` in `src/ops/schemas.ts` take the new values and an `agent-bearer` grant shows only its fingerprint (`src/ops/app.ts`); `expires_at` and `expired` stay G2. **Built** | migration test: an ops file with person and service grants, active and disabled, migrates with row count and every column unchanged; `grant_disable_only`, `grant_no_delete` and `grant_redact_person_only` still refuse, so a service with `redact` is still refused; the CHECKs refuse an agent without `expires_at`, with `expires_at` not after `created_at`, with rights other than `["read"]`, with auth `bearer`, a service with `agent-bearer` and a person with `expires_at`; the store creates (with `expiresInDays` 1 and 90; 0, 91 and 1.5 throw; `expires_at` is exactly n × 24 h after `created_at` under a fixed clock), finds, lists and disables an agent grant |
 | **G2** ops route and CLI | `src/ops/app.ts`, `src/ops/schemas.ts`, `src/ops/cli-grants.ts` (`grantLine` shows the fingerprint for `agent-bearer` as for `bearer`; today only `auth === "bearer"` gets it, `src/ops/cli-grants.ts:100`), `src/ops/cli-help.ts`, `docs/cli.md` §1 (stdout rule b) and §5 | `test/ops/`: the token is printed once and only its hash is stored, `expires_at` is creation plus n days in UTC, `--rights` and `--expires-in 0` or `91` exit 2, a body with `rights` or an unknown key is `400`, `agent-bearer` in `cloudflare-access` mode is `400 agent-bearer-needs-dev-token`, a second active grant for one common name is `409`, `grants list` shows `expires_at`, `expired` and the fingerprint of an `agent-bearer` grant, never its identity hash, `grants disable agent:<n>` |
 | **G3** authentication | `src/auth/identity.ts` (`credentialKind` answers `"agent"` for `access-agent` and `agent-bearer`; today it answers `"service"` for every auth but `email`, `src/auth/identity.ts:12`), `src/auth/credentials.ts`, `src/auth/service-bearer.ts` (agent format), `src/auth/scope-check.ts` (`identifyCaller` with the clock, `AGENT_OPERATIONS` without `read_knowledge`), `src/http/app.ts`, `src/config/env.ts` (`dev-token-format`); the D431 names of 5.4 "Names" | `test/auth/agent-grant.test.ts`: every row of the error table of 5.4 in both modes; a `gna_` bearer in `cloudflare-access` mode is `401`; an agent never reaches a person grant or a service grant with the same identity string; a service grant's token on `mcp` is `401`; expiry at the exact instant; disable takes effect on the next request; `test/auth/agent-audience.test.ts` (D431) green with only the renamed identifiers changed |
 | **G4** MCP surface | `src/mcp/server.ts`, `src/mcp/prompts.ts`, `src/knowledge/service.ts` (`page(…, cache)`), `src/mcp/tools/entity-knowledge.ts`, `src/auth/scope-check.ts` (`read_knowledge` joins `AGENT_OPERATIONS`) | `test/mcp/`: `tools/list` of an agent equals the tools of `AGENT_OPERATIONS`; `tools/call` of `propose_rule` is an unknown tool; the prompt texts of an agent name only its tools; a search writes `search_log` with `agent:<n>` and stage c spend under that grant; an agent's request bucket is separate from a person's; `test/knowledge/`: an agent's `entity_knowledge` leaves `knowledge_page` and `knowledge_page_ref` unchanged, also with a stale row, and starts no summary with a writer injected and `memory.knowledge_page.summary` on, while a person's read still writes the cache |
@@ -3549,7 +3549,7 @@ below (F4 and F5 by the operator).
   is a manual proof named per sub-PR: on the MacBook for a signer with Secretive and Touch ID; on the always-on
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
-- **Migrations.** The next free scope number is 0045 (0043 and 0044 are taken, 16.13), the next free ops number 0043.
+- **Migrations.** The next free scope number is 0045 (0043 and 0044 are taken, 16.13), the next free ops number 0044 (0043 is taken by the agent grants, D433).
 - **Authentication.** 4b (right `sealed-release`), 4d-1 (channel), 4g (release audit on `approval`) and 4h (the direct
   path, which takes signed statements from the network) touch authentication and the approval channel; issue #82
   covers them as it covered 3b (AGENTS.md).
@@ -3643,7 +3643,7 @@ never touch the same files at the same time.
 | 4d-1 channel on the host | 4a | – | `sealed.channel.listen` | – |
 | 4d-2 holder process | 4d-1 | – | holder file: base keys, `state_dir`, `heartbeat.deadman_url`, `notifier_url` | always-on holder's machine, reboot |
 | 4e full verification | 4d-2 | – | holder file: `identity`, `age` | always-on holder's machine |
-| 4f-1 integrity manifest | 4c, 4d-2 | ops 0043 | – | MacBook, Touch ID |
+| 4f-1 integrity manifest | 4c, 4d-2 | ops 0044 | – | MacBook, Touch ID |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
 | 4g release on the host | 4b, 4d-1 | scope 0046 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
@@ -3947,7 +3947,7 @@ never touch the same files at the same time.
   the PAM files, sudoers, polkit rules, the systemd units of Groundnote and its backup, the members of the `docker`
   group, owner and mode of the Docker socket, and the list of setuid files; per served scope a signature of a signer of
   that scope's strict chain over the same bytes, `seq` above the last accepted (Q14).
-- Migration ops `0043-sealed-manifest` (instance-wide): the manifest as signed and its signatures (proposed).
+- Migration ops `0044-sealed-manifest` (instance-wide): the manifest as signed and its signatures (proposed).
 - Report (F6, decided): a **root-owned reporter** on the host OS (a systemd timer) gathers the values the non-root
   container cannot read and writes them to a file mounted read-only into the container; the service adds the image
   digest and serves the report on `GET /keyholder/v1/integrity`. **Residual** (S7): the reporter runs as root, so an
