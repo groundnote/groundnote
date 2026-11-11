@@ -32,6 +32,12 @@ If you use feeders, add a bypass policy for `/v1/events/*`, because mail and mee
 service checks their signatures itself. Configuration keys: `access.team_domain`, `access.aud_mcp`,
 `access.aud_approval`, `access.aud_api` ([Configuration reference](configuration-reference.md)).
 
+An agent that signs in on its own (for example with a one-time PIN) can get a fourth Access application on its own
+hostname in front of `/mcp`, with a policy that admits only the agent's address. Put its audience in
+`access.aud_mcp_agent` and the same addresses in `access.agent_emails`: Groundnote then accepts that audience only
+for those addresses, on `/mcp` only, so a person who signs in there never reaches their own grant. Each agent
+address still needs its own person grant with the rights you give it.
+
 > [!WARNING]
 > `dev-token` mode (a shared bearer token) is for local tests only. Never publish its port on a public interface.
 > Its approval sessions cannot be revoked before they expire (8 hours); only changing `GROUNDNOTE_SESSION_SECRET`

@@ -154,7 +154,9 @@ const Config = z.object({
   access: z.object({                                    // required in cloudflare-access mode
     team_domain: z.string().url(),                      // https://<team>.cloudflareaccess.com; JWKS = <team_domain>/cdn-cgi/access/certs
     aud_mcp: z.string().min(1), aud_approval: z.string().min(1), aud_api: z.string().min(1),
-  }).strict().refine(distinctAuds).optional(),
+    aud_mcp_agent: z.string().min(1).optional(),        // agents' own Access app in front of /mcp (§5.1)
+    agent_emails: z.array(LowercaseAsciiEmail).min(1).max(20).optional(),  // unique; only together with aud_mcp_agent
+  }).strict().refine(distinctAuds).refine(agentPair).optional(),
   search: z.object({
     synonyms: z.array(z.array(z.string().min(1)).min(2)).default([]),  // groups, case-insensitive
     languages: z.array(z.enum(["de", "en"])).min(1).default(["de", "en"]),
@@ -620,7 +622,7 @@ normalized (CRLF, CR, NEL, U+2028, U+2029 → LF) and its Markdown/HTML characte
 
 | Channel | Paths | cloudflare-access mode | dev-token mode | Kinds | Max rights |
 |---|---|---|---|---|---|
-| `mcp` | `/mcp` | `Cf-Access-Jwt-Assertion`, aud `aud_mcp` | `Authorization: Bearer $GROUNDNOTE_DEV_MCP_TOKEN` → `GROUNDNOTE_DEV_IDENTITY` | person | read, propose |
+| `mcp` | `/mcp` | `Cf-Access-Jwt-Assertion`, aud `aud_mcp`, or aud `aud_mcp_agent` for an e-mail in `agent_emails` | `Authorization: Bearer $GROUNDNOTE_DEV_MCP_TOKEN` → `GROUNDNOTE_DEV_IDENTITY` | person | read, propose |
 | `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
 | `api` | other `/v1/*` | JWT, aud `aud_api` (person or Access service token) **or** service bearer | service bearer | person, service | read, propose |
 
@@ -638,6 +640,11 @@ JWT check (`jose`): `createRemoteJWKSet(<team_domain>/cdn-cgi/access/certs)`, `j
 The key set has explicit fetch limits: `cooldownDuration` 60 s (no refetch for an unknown `kid`
 sooner), `cacheMaxAge` 10 min, `timeoutDuration` 5 s. Identity: string `email` → person
 (printable ASCII only, else 401; lowercased, auth `email`); no `email` but `common_name` → service (auth `access-service`); else 401.
+Agent application (optional, `access.aud_mcp_agent` with `access.agent_emails`, D431): on `mcp` only, a JWT is
+first checked against `aud_mcp_agent`; if it is valid for it, it is accepted only with an `email` in
+`agent_emails`, else 401, even if it also names `aud_mcp` and even if a grant exists for that e-mail. The listed
+e-mail still needs its own active person grant. `approval` and `api` never accept `aud_mcp_agent`. Without the
+two keys the channel accepts `aud_mcp` alone, as before.
 Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SHA-256 hex (auth
 `bearer`). Both a JWT header and a bearer on one request → 401. Dev tokens are compared with
 `timingSafeEqual` on SHA-256 digests.

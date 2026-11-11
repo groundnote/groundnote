@@ -49,6 +49,8 @@ keys you choose (a scope name, a status name).
 | `access.aud_mcp` | string | yes |  | at least 1 character | Audience tag of the Access application in front of `/mcp`. |
 | `access.aud_approval` | string | yes |  | at least 1 character | Audience tag of the Access application in front of `/approval`; must differ from the other two. |
 | `access.aud_api` | string | yes |  | at least 1 character | Audience tag of the Access application in front of the rest of `/v1`; must differ from the other two. |
+| `access.aud_mcp_agent` | string | no |  | at least 1 character | Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails`, never for anyone else's grant. Needs `agent_emails`; must differ from the other three. |
+| `access.agent_emails` | array of string | no |  | 1 to 20 items | The only e-mails a JWT with `aud_mcp_agent` may carry; lowercase. Each still needs its own person grant. Needs `aud_mcp_agent`. |
 
 ## search
 

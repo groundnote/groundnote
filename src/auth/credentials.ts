@@ -12,6 +12,8 @@ export type AuthSettings =
       mode: "cloudflare-access";
       teamDomain: string;
       aud: Readonly<Record<Channel, string>>;
+      /** The agents' own Access application in front of `/mcp`; `undefined` without `aud_mcp_agent`. */
+      agent: { aud: string; emails: ReadonlySet<string> } | undefined;
       keys: JWTVerifyGetKey;
       sessionSecret: string;
     }
@@ -42,6 +44,10 @@ export function authSettings(env: Env, config: Config, keys: JWTVerifyGetKey | u
     mode: "cloudflare-access",
     teamDomain: config.access.team_domain,
     aud: { mcp: config.access.aud_mcp, approval: config.access.aud_approval, api: config.access.aud_api },
+    agent:
+      config.access.aud_mcp_agent === undefined || config.access.agent_emails === undefined
+        ? undefined
+        : { aud: config.access.aud_mcp_agent, emails: new Set(config.access.agent_emails) },
     keys,
     sessionSecret: env.sessionSecret,
   };
@@ -72,7 +78,16 @@ export async function readCredential(
 
   if (settings.mode === "cloudflare-access") {
     if (jwt !== undefined) {
-      return verifyAccessJwt(jwt, settings.aud[channel], { teamDomain: settings.teamDomain, keys: settings.keys, now });
+      const jwtSettings = { teamDomain: settings.teamDomain, keys: settings.keys, now };
+      if (channel === "mcp" && settings.agent !== undefined) {
+        // The agent application is checked first, so a token valid for it stays bound to the agent list even if it
+        // also names `aud_mcp`: its policy admits agents only, and a person's e-mail there must not reach that grant.
+        const agent = await verifyAccessJwt(jwt, settings.agent.aud, jwtSettings);
+        if (agent !== undefined) {
+          return agent.auth === "email" && settings.agent.emails.has(agent.identity) ? agent : undefined;
+        }
+      }
+      return verifyAccessJwt(jwt, settings.aud[channel], jwtSettings);
     }
     return channel === "api" && bearer !== undefined ? serviceBearerCredential(bearer) : undefined;
   }
