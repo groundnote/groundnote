@@ -510,12 +510,10 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
   ];
 }
 
-/** `agent-grants`: the active grants, asked only after `opsStatus` answered; the mode is the one doctor runs with. */
+/** `agent-grants`: the active grants, asked only after `opsStatus` answered; the mode is the service's own `auth_mode`. */
 async function agentGrantsFinding(io: GatherIo, host: boolean, status: OpsStatus | undefined): Promise<Finding> {
   const list = host && status !== undefined ? await askParsed(() => io.remote.grants(), GrantList) : null;
-  const mode = io.env.GROUNDNOTE_AUTH_MODE;
-  const authMode = mode === "cloudflare-access" || mode === "dev-token" ? mode : null;
-  return checkAgentGrants({ host, authMode, now: io.now, grants: list?.grants ?? null });
+  return checkAgentGrants({ host, authMode: status?.auth_mode ?? null, now: io.now, grants: list?.grants ?? null });
 }
 
 async function sealedFinding(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding> {

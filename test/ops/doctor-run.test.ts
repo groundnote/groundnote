@@ -234,21 +234,26 @@ describe("groundnote doctor", () => {
     for (const secret of [OPS_TOKEN, API_TOKEN]) expect(r.err).not.toContain(secret);
   });
 
-  it("agent-grants reads GET /ops/grants and the mode of GROUNDNOTE_AUTH_MODE, naming a gna_ grant by fingerprint only", async () => {
+  it("agent-grants reads GET /ops/grants and the service's auth_mode of GET /ops/status, naming a gna_ grant by fingerprint only", async () => {
     const h = await host();
     const hash = createHash("sha256").update(`gna_${"x".repeat(43)}`).digest("hex");
     const bearer = { id: "agent:2", kind: "agent", auth: "agent-bearer", identity: null, fingerprint: `sha256:${hash.slice(0, 12)}`, scopes: ["acme"], rights: ["read"], label: "night run", active: true, created_at: FRESH, disabled_at: null, expires_at: "2026-12-01T12:00:00.000Z", expired: false };
-    const remote = { opsStatus: () => Promise.resolve(opsStatus(h)), grants: () => Promise.resolve({ grants: [bearer] }) };
-    const access = await doctor(["--json"], { ...h.env, GROUNDNOTE_AUTH_MODE: "cloudflare-access" }, h.base, remote);
+    const remoteOf = (mode: OpsStatus["auth_mode"]) => ({ opsStatus: () => Promise.resolve({ ...opsStatus(h), auth_mode: mode }), grants: () => Promise.resolve({ grants: [bearer] }) });
+    expect(h.env).not.toHaveProperty("GROUNDNOTE_AUTH_MODE");
+    // Bare metal: cli.env has no GROUNDNOTE_AUTH_MODE, so only the service's own answer names the mode.
+    const access = await doctor(["--json"], h.env, h.base, remoteOf("cloudflare-access"));
     const finding = DoctorReport.parse(JSON.parse(access.out)).checks.find((f) => f.id === "agent-grants");
     expect(finding).toMatchObject({ status: "warn", remedy: expect.stringContaining("groundnote grants disable agent:2") as unknown });
-    expect(finding?.message).toContain(`agent:2 (sha256:${hash.slice(0, 12)})`);
+    expect(finding?.message).toContain(`agent-bearer grants in cloudflare-access mode, which reads no gna_ bearer (a mode switch or a restore): agent:2 (sha256:${hash.slice(0, 12)})`);
     expect(access.out).not.toContain(hash);
     expect(access.out).not.toContain("night run");
     expect(access.asked).toContain("grants");
-    const dev = await doctor(["--json"], { ...h.env, GROUNDNOTE_AUTH_MODE: "dev-token" }, h.base, remote);
+    const dev = await doctor(["--json"], { ...h.env, GROUNDNOTE_AUTH_MODE: "cloudflare-access" }, h.base, remoteOf("dev-token"));
     expect(byId(dev)["agent-grants"]).toBe("ok");
-    const silent = await doctor(["--json"], h.env, h.base, { opsStatus: remote.opsStatus, grants: () => Promise.reject(new CommandError("ops-unreachable", "gone")) });
+    const older = await doctor(["--json"], { ...h.env, GROUNDNOTE_AUTH_MODE: "dev-token" }, h.base, remoteOf(undefined));
+    const unknown = DoctorReport.parse(JSON.parse(older.out)).checks.find((f) => f.id === "agent-grants");
+    expect(unknown).toMatchObject({ status: "warn", message: expect.stringContaining("the service reports no auth mode (an older version)") as unknown });
+    const silent = await doctor(["--json"], h.env, h.base, { opsStatus: remoteOf("cloudflare-access").opsStatus, grants: () => Promise.reject(new CommandError("ops-unreachable", "gone")) });
     expect(byId(silent)["agent-grants"]).toBe("skip");
   });
 

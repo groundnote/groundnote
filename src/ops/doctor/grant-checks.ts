@@ -12,7 +12,7 @@ const FINGERPRINT_TEXT = /^sha256:[0-9a-f]{12}$/;
 
 export interface AgentGrantFacts {
   host: boolean;
-  /** `GROUNDNOTE_AUTH_MODE` as doctor sees it; `null` when unset or of another value. */
+  /** `auth_mode` of `GET /ops/status`, the service's own mode; `null` when an older service does not report it. */
   authMode: "cloudflare-access" | "dev-token" | null;
   now: Date;
   /** The active grants of `GET /ops/grants`; `null` when the service did not answer. */
@@ -36,6 +36,8 @@ function expiresSoon(g: GrantOut, now: Date): boolean {
  * `agent-grants` (architecture.md §5.4, D433): an active agent grant that expires within 7 days or has expired, and
  * an `agent-bearer` grant in `cloudflare-access` mode, where `/mcp` reads no `gna_` bearer (one left from a
  * `dev-token` run or brought back by a restore). `expired` is the service's own rule at the ops listener's clock.
+ * Without a reported mode an `agent-bearer` grant is a warning too, never a silent ok: the grant may be dead behind
+ * Access, and doctor can prove neither case.
  */
 export function checkAgentGrants(input: AgentGrantFacts): Finding {
   if (!input.host) return skip("agent-grants", NO_HOST);
@@ -44,7 +46,9 @@ export function checkAgentGrants(input: AgentGrantFacts): Finding {
   if (agents.length === 0) return ok("agent-grants", "no active agent grant");
   const expired = agents.filter((g) => g.expired);
   const soon = agents.filter((g) => expiresSoon(g, input.now));
-  const unread = input.authMode === "cloudflare-access" ? agents.filter((g) => g.auth === "agent-bearer") : [];
+  const bearers = agents.filter((g) => g.auth === "agent-bearer");
+  const unread = input.authMode === "cloudflare-access" ? bearers : [];
+  const unknown = input.authMode === null ? bearers : [];
   const messages: string[] = [];
   const remedies: string[] = [];
   if (expired.length > 0) {
@@ -58,6 +62,10 @@ export function checkAgentGrants(input: AgentGrantFacts): Finding {
   if (unread.length > 0) {
     messages.push(`agent-bearer grants in cloudflare-access mode, which reads no gna_ bearer (a mode switch or a restore): ${unread.map(named).join(", ")}`);
     remedies.push(`${disableOf(unread)}; behind Access an agent uses a Cloudflare service token (groundnote grants add --kind agent --access-common-name <client id> …)`);
+  }
+  if (unknown.length > 0) {
+    messages.push(`agent-bearer grants while the service reports no auth mode (an older version), so doctor cannot tell whether /mcp reads them: ${unknown.map(named).join(", ")}`);
+    remedies.push(`update the service to the CLI's version (see version) and run doctor again; if GROUNDNOTE_AUTH_MODE of the service is cloudflare-access: ${disableOf(unknown)}`);
   }
   const counted = agents.length === 1 ? "1 active agent grant" : `${String(agents.length)} active agent grants`;
   if (messages.length === 0) return ok("agent-grants", `${counted}, none expires within ${String(AGENT_EXPIRY_WARN_DAYS)} days`);

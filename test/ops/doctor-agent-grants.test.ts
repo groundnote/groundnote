@@ -68,9 +68,18 @@ describe("doctor agent-grants (architecture.md §5.4, D433)", () => {
     expect(`${finding.message} ${finding.remedy ?? ""}`).not.toMatch(/night runner|runner\.access|agent:9/);
   });
 
-  it("finds no bearer problem in dev-token mode, nor when the mode is unknown", () => {
+  it("finds no bearer problem in dev-token mode", () => {
     expect(checkAgentGrants(facts([bearer("agent:8")], "dev-token"))).toMatchObject({ status: "ok", message: "1 active agent grant, none expires within 7 days" });
-    expect(checkAgentGrants(facts([bearer("agent:8")], null)).status).toBe("ok");
+  });
+
+  it("warns, never a silent ok, for an agent-bearer grant when an older service reports no auth mode", () => {
+    const finding = checkAgentGrants(facts([bearer("agent:8"), agent("agent:9")], null));
+    expect(finding.status).toBe("warn");
+    expect(finding.message).toBe(`agent-bearer grants while the service reports no auth mode (an older version), so doctor cannot tell whether /mcp reads them: agent:8 (sha256:${HASH_PREFIX})`);
+    expect(finding.remedy).toContain("groundnote grants disable agent:8");
+    expect(finding.remedy).toContain("see version");
+    expect(`${finding.message} ${finding.remedy ?? ""}`).not.toMatch(/night runner|runner\.access|agent:9/);
+    expect(checkAgentGrants(facts([agent("agent:9")], null))).toMatchObject({ status: "ok", message: "1 active agent grant, none expires within 7 days" });
   });
 
   it("names every problem in one line, and shows an id or fingerprint of another shape as unexpected value", () => {

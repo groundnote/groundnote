@@ -73,6 +73,8 @@ export const OpsStatus = z.object({
   ),
   /** Stage c spending this calendar month in the instance zone (`spentThisMonthUsd`); absent from a service before stage c. */
   usage: z.object({ reranker_month_usd: z.number(), reranker_month_usd_by_grant: z.array(z.object({ grant_id: z.string(), usd: z.number() })) }).optional(),
+  /** `GROUNDNOTE_AUTH_MODE` of the service, for doctor's `agent-grants` (cli.env need not carry it); absent from a service before G5. */
+  auth_mode: z.enum(["cloudflare-access", "dev-token"]).optional(),
   /** Live pragmas of the service's handles; absent from a service before R6. */
   storage: z.object({ handles: z.array(z.object({ file: z.string(), secure_delete: z.number().int(), temp_store: z.number().int() })) }).optional(),
   /** Public facts of every registered key, never an identity; absent from a service before R6. */
