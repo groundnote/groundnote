@@ -3517,8 +3517,13 @@ host hardening of proposal §3.1: signed integrity manifest, root-session push a
 4f-1, 4f-2, 4g–4j. Each ends like a sub-PR of 16.13: `pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs (this
 section, cli.md, glossary, the operator guide where named) and a security review before the code review. The deviation
 number D433 is provisional (D431 is taken by #121, D432 goes to a parallel PR); the coordinator fixes it when this cut
-lands. Revised after the security review and the coordinator's review of 2026-11-11 (B1, B2, R1–R11, S3–S8; decisions
-F1, F2, F3, F6 below) and after their second round (the holder stop outside the lock, R12–R16, S2–S5).
+lands. Revised three times after the security review and the coordinator's review of 2026-11-11. Finding ids: B1, B2,
+R1–R11 and S3–S8 of the first round; T1–T5 of the second round's security review (T1 the holder stop outside the
+lock, T2 the fresh state, T3 revocations and stop read again before the journal line, T4 a `caller` value beside the
+outcome, T5 the rights of `state_dir`); U1–U7 of the third (U1 the state id, U2 operations older than a fresh state,
+U3 `resume` as compare-and-swap, U4–U7 the check points: a restored `state_dir`, what counts as fresh, the direct
+listener's spawn budget, a stop written as root); R12–R21 continue the review's numbering. Decisions F1, F2, F3, F6
+below.
 
 **Rules for every sub-PR** (those of 16.13, and):
 
@@ -3642,10 +3647,15 @@ never touch the same files at the same time.
     statements PR 4 needs, each in a namespace of its own (16.5), each naming its `holder` (`HolderId`) and signed with
     that holder's `signing_key` (S6); names proposed: `SealedReleaseOutcome` (`groundnote-sealed-outcome`: holder,
     release id, op, ref with version, blob hash, outcome, reason, sink, `decided_at`; proposal §5.6 step 5; never a
-    value: a `caller` value travels beside it, S4),
+    value: a `caller` value travels beside it, T4),
     `SealedDelivery` (`groundnote-sealed-delivery`: holder, release id, op, sink, `delivered_at`), `SealedResealStart`,
     `SealedResealMap`, `SealedResealEnd` (`groundnote-sealed-reseal-start`, `-map`, `-end`). `SealedManifest` comes
-    with 4f-1. The channel namespace `groundnote-sealed-channel` stays outside `SEALED_STATEMENTS`, as
+    with 4f-1. For the fresh state of 4d-2 (U1): `SealedRevokeReceipt` gains `state_id` (a change of the schema of
+    16.5, made there when 4a lands); `SealedHolderState` (`groundnote-sealed-holder-state`, by the holder: `holder`,
+    `state_id`, the signer tool's `nonce`, `at`); `SealedRevocationList` (`groundnote-sealed-revocation-list`, by a
+    signer of the scope's strict chain: `holder`, `state_id`, the sorted `revoke_sha256` of every revocation of the
+    scope its tool holds, `at`). The list is no revocation head: it is needed once per fresh state, carries no
+    freshness rule, and the dropped head's namespace stays unused (D427). The channel namespace `groundnote-sealed-channel` stays outside `SEALED_STATEMENTS`, as
     `groundnote-sealed-enroll` does (D425).
   - `src/sealed/operation.ts` (new, no key, no `src/keys/**`, D422): `verifyOperation` (signature by a signer of the
     strict chain of `op.scope`, every ref in `op.scope`), `operationLifetime(op, now, maxDays)` with the constant
@@ -3660,7 +3670,7 @@ never touch the same files at the same time.
 - Tests: `test/sealed/operation.test.ts`:
   - canonical round trip of every new statement; every namespace unique, none equal to `groundnote-sealed-enroll`,
     `groundnote-sealed-channel` or the dropped `groundnote-sealed-revocation-head`; an outcome or delivery without
-    `holder` is refused;
+    `holder` and a receipt without `state_id` are refused;
   - `refLabels`: a label only for an entity, `sealed_label` and `named` only beside `subject_label`;
   - lifetime at 7 days and at 7 days + 1 ms, from the clock and from `created_at`, lowered to 3 days by the argument;
     `created_at` at now + 5 min and + 5 min + 1 ms; every refusal is `sealed-operation-lifetime`;
@@ -3753,12 +3763,14 @@ never touch the same files at the same time.
   - Sub-path `GET /keyholder/v1/chains?since=`: the stored sets and pin confirmations of the scopes whose chains name
     the holder; nothing for a holder no epoch names (16.5).
   - Per holder in memory: last contact, peer address, and the `machine` value and a random `process` value of its
-    signed hello (P17).
+    signed hello (P17), and the `state_id` the hello names (U1), shown by `keyholder list`.
 - Doctor: `sealed-holder-same-machine`, a **warning only** (F3, decided): the peer address is loopback or one of the
   host's own addresses, or the holder's `machine` value equals the host's machine id. Behind Docker's port publishing
   the peer address may be the gateway, which says nothing; the warning names the signal it saw.
-- Doctor: `sealed-holder-duplicate` (warn, proposed): two `process` values of one holder id within 15 minutes, so two
-  processes with a `state_dir` each run as one holder; the lock of 4d-2 binds a directory, not a holder id.
+- Doctor: `sealed-holder-duplicate` (warn, proposed): the `process` values of one holder id alternate within 15
+  minutes, an older value reappearing after a newer one, so two processes with a `state_dir` each run as one holder;
+  the lock of 4d-2 binds a directory, not a holder id. A restart brings a new value and never the old one back, so it
+  does not warn (R17).
 - Migrations: none. Codes: `401 keyholder-auth`, `503 keyholder-busy`; doctor `sealed-holder-same-machine`,
   `sealed-holder-duplicate`.
 - Tests: `test/sealed/channel.test.ts`: an enroll signature replayed on the channel and a channel signature at
@@ -3766,7 +3778,8 @@ never touch the same files at the same time.
   by key happens; a signed message replayed with another method, path, query, body or instance is refused; an unknown,
   revoked, stale or replayed message is refused without a spawn (the spawn function is a counted test double); the
   spawn budget; a public listen address refused; no listener without the block; doctor warns for loopback and for an
-  equal `machine` value, and only warns; two `process` values of one holder warn `sealed-holder-duplicate`.
+  equal `machine` value, and only warns; alternating `process` values of one holder warn `sealed-holder-duplicate`, a restart (a new value, the old one gone)
+  does not (R17).
 - Proof: the tests above.
 - Security review: both points of D425 S3; every signed field bound to the request; no process for an
   unauthenticated message; the TLS pin; the bind check and the published port; no account on the host; nothing served
@@ -3779,36 +3792,59 @@ never touch the same files at the same time.
   - `config.ts`, the holder's file `groundnote-holder.json` with the keys read here (R11): instance, holder id, kind
     `always-on`, host URL and channel key fingerprint, paths of `auth_key`, `signing_key` and `ssh-keygen`, `state_dir`,
     `heartbeat_url`, `notifier_url`.
-  - `state.ts`, the **durable state of the holder** (B2) in `state_dir`, named in the config's description: the pins
-    per scope and tier (D424 form), `revocations.jsonl` (every `SealedRevoke` as signed, kept forever, 16.8),
-    `hash-pins.json` (the first blob hash per scope, sid and `n`, 16.6), `highest-n.json` (the highest confirmed `n`
-    per sid, rollback), `confirm-at.json` (the greatest confirmation `at` per scope, sid and `n`), `stop` (the holder
-    stop with its reason), `journal.jsonl` (4i) and a `lock` file. Directory 0700, files 0600, all of the holder user;
-    the start refuses a `state_dir` or file with wider rights or another owner, as for the data directory
-    (`sealed-holder-state-permissions`, S5). A JSON file is written to a temporary file, synced, renamed and the
-    directory synced; a JSONL file is appended and synced. **One serial writer** (R13): every write of the state, from
-    a release (4i), a re-seal (4j), a revocation (4h) or a pin, passes one queue in `state.ts`, so no two writes of
-    `hash-pins.json` or any other file interleave. An exclusive lock on `lock` lets one `run` use the directory
-    (`sealed-holder-state-busy`); it covers every file but `stop`. A file that does not parse stops the holder
-    (`sealed-holder-state-corrupt`), never a fresh start.
-  - **Fresh state** (S2): a `state_dir` without its state files (new, emptied or replaced) starts with the stop set,
-    reason `fresh-state`, since revocations it held would be lost unnoticed. The holder polls, pins (first use as
-    above) and takes revocations over the direct path and from the host (4h), but releases and re-seals nothing; the
-    signer tool resends the whole list (4h), and a person lifts the stop with `keyholder resume` only once `sealed
-    revocations status` shows a receipt of this holder for every revocation.
+  - `state.ts`, the **durable state of the holder** (B2) in `state_dir`, named in the config's description. Core files:
+    `state.json` (`state_id`, 128 random bits as hex, `created_at` in UTC and the flag `fresh`; U1), the pins per scope
+    and tier (D424 form), `revocations.jsonl` (every `SealedRevoke` as signed, kept forever, 16.8), `lists/` (the
+    `SealedRevocationList`s for this `state_id`; U1), `hash-pins.json` (the first blob hash per scope, sid and `n`,
+    16.6), `highest-n.json` (the highest confirmed `n` per sid, rollback), `confirm-at.json` (the greatest confirmation
+    `at` per scope, sid and `n`) and `journal.jsonl` (4i); besides them `stop.d/` (below) and a `lock` file. Directory
+    0700, files 0600, all of the holder user; the start refuses a `state_dir` or file with wider rights or another
+    owner, as for the data directory (`sealed-holder-state-permissions`, T5). A JSON file is written to a temporary file
+    with a unique name created exclusively (`O_EXCL`, U3), synced, renamed and the directory synced; a JSONL file is
+    appended and synced. **One serial writer** (R13): every write of the state, from a release (4i), a re-seal (4j), a
+    revocation (4h) or a pin, passes one queue in `state.ts`, so no two writes of `hash-pins.json` or any other file
+    interleave. An exclusive lock on `lock` lets one `run` use the directory (`sealed-holder-state-busy`); it covers
+    everything but `stop.d/`.
+  - **What counts as fresh** (U5): a `state_dir` with none of the core files. One with some of them missing, or with a
+    core file that does not parse, is corrupt: the holder does not start (`sealed-holder-state-corrupt`), never starts
+    fresh, and a missing `stop.d/` lifts nothing there. A fresh start writes `state.json` with a new `state_id`,
+    `created_at` now and `fresh: true`, and sends an event.
+  - **Fresh state** (T2, U1, U2): while `fresh` is true the holder releases and re-seals nothing, whatever `stop.d/`
+    holds; it polls, pins (first use as above), takes revocations over the direct path and from the host (4h) and names
+    its `state_id` in the channel hello and in every receipt. The flag is lifted only by a person's `keyholder resume`,
+    and the holder checks the condition itself: per scope it serves, a stored `SealedRevocationList` that names this
+    holder and its own `state_id`, signed by a signer of that scope's pinned strict chain, with every revocation it
+    lists held in `revocations.jsonl`; otherwise `resume` refuses (`sealed-holder-fresh-unlisted`). No look at `sealed
+    revocations status` lifts it, and a list for another `state_id` is refused when it arrives
+    (`sealed-revocation-list-state`), so no earlier `resend` can be used again. **Operations older than the state**
+    (U2): journal, counts, caps, highest `n`, confirmation `at` and hash pins start empty, so the holder refuses every
+    operation whose signed `created_at` lies before `created_at` of `state.json` (answer reason `operation`; journal and
+    event `sealed-operation-before-state`); a release id journaled before the loss cannot replay and an old operation
+    cannot spend its caps again; it has to be signed anew. Residual: the caps per entry and scope count from zero for
+    operations signed after the state.
+  - **Restored `state_dir`** (U4): a `state_dir` restored from an older backup is not fresh; it lacks the revocations,
+    journal lines and pins written since, so a release id journaled since could replay and a revocation taken since is
+    gone. Residual, named in the guide: after every restore of `state_dir` run `groundnote keyholder reset-state --config
+    <file>` (takes the lock, the service stopped); it keeps the files and writes a new `state_id`, `created_at` now and
+    `fresh: true`, so the rules of the fresh state apply.
   - **Lock residual** (operator error): the lock binds a `state_dir`, not a holder id; two `state_dir`s with the same
     holder file run as two holders with their own counts and caps. Doctor `sealed-holder-duplicate` (4d-1) warns
     where the host sees both.
   - `client.ts`; `pins.ts` (P4); `first-use.ts` (a bootstrap only after the comparison with `--expect`, as 2c-1);
     `heartbeat.ts` (a GET to `heartbeat_url` every 5 minutes while the process runs).
-  - `stop.ts` (P15): the stop is a durable state in the file `stop`, **outside the lock**. `groundnote keyholder stop
-    --config <file> --reason <text>` on the holder's machine writes it atomically (temporary file, sync, rename,
-    directory sync) whether or not `run` holds the lock, and never answers `sealed-holder-state-busy`; the integrity
-    check (4f-1), a fresh state and a state the holder cannot read set it too. `run` reads `stop` fresh from disk at
-    every release (step "holder stop" of 4i, and again before the journal line) and before every blob of a re-seal
-    (4j), never from a copy taken at start; a `stop` it cannot read counts as set. `keyholder resume` takes the lock:
-    stopping works always, lifting only while the service is stopped. While the stop stands the holder releases and
-    re-seals nothing; it keeps polling, pinning, verifying and taking revocations.
+  - `stop.ts` (P15, T1): the holder stop lives in `stop.d/`, **outside the lock**, one file per stop. `groundnote
+    keyholder stop --config <file> --reason <text>` on the holder's machine adds a file with a unique name (temporary
+    file created with `O_EXCL`, sync, rename, directory sync) whether or not `run` holds the lock, and never answers
+    `sealed-holder-state-busy`; the integrity check (4f-1) and a state the holder cannot read add one too. `run` reads
+    `stop.d/` fresh from disk at every release (step "holder stop" of 4i, and again before the journal line) and before
+    every blob of a re-seal (4j), never from a copy taken at start; a stop it cannot read counts as set, and a stop it
+    has once seen stays set in that process even when its file goes, so deleting a file lifts nothing while `run` runs
+    (U5). `keyholder resume` takes the lock (stopping works always, lifting only while the service is stopped) and works
+    as a compare-and-swap (U3, R20): it removes exactly the stop files it read and checked, by their unique names, so a
+    stop added meanwhile stays. **A stop written as root** (U7, `sudo keyholder stop`) belongs to root: `run` cannot
+    read it and counts it as set, and the start refuses the directory for the file's owner
+    (`sealed-holder-state-permissions`) until root removes it; this fails closed, and the guide says so. While a stop
+    stands the holder releases and re-seals nothing; it keeps polling, pinning, verifying and taking revocations.
   - `events.ts`: notifier events of proposal §5.7 to `notifier_url` (every stop, every operation and recipient set it
     accepts; the release events join with 4i, the re-seal events with 4j) and a daily digest; an event carries code,
     instance, scope, holder, op, ref, reason and time in UTC, never a value, label or subject (proposed); a failed send
@@ -3816,30 +3852,35 @@ never touch the same files at the same time.
   - Self-check (S7): at start the holder warns (event `sealed-holder-same-machine`) when the host URL resolves to
     loopback or to one of its own addresses.
   - CLI: `groundnote keyholder run --config <file>`, `keyholder first-use --config <file> --scope <s> --expect <file>`,
-    `keyholder stop|resume --config <file>`.
+    `keyholder stop|resume|reset-state --config <file>`.
 - Migrations: none. Codes: holder alarms `sealed-chain-fork`, `sealed-first-use-mismatch` (existing),
   `sealed-channel-key-mismatch`, `sealed-holder-state-busy`, `sealed-holder-state-corrupt`,
-  `sealed-holder-state-permissions`, the stop reason `fresh-state`, event `sealed-holder-same-machine`.
+  `sealed-holder-state-permissions`, `sealed-holder-fresh-unlisted`, `sealed-revocation-list-state`,
+  `sealed-operation-before-state`, event `sealed-holder-same-machine`.
 - Tests: `test/holder/pins.test.ts`, `test/holder/state.test.ts`: an online signer's epoch pinned only with a
   confirmation, a recovery signer's at once, a fork alarms and keeps the pin, a bootstrap only after first use; scope
   binding; state survives a restart, also a kill between write and rename; a second `run` on the same `state_dir`
-  refuses; a corrupt file stops the holder; a `state_dir` or file with wider rights than 0700 and 0600 refuses the
-  start; writes through the serial writer never interleave; a new or emptied `state_dir` starts stopped with
-  `fresh-state`. **Stop** (blocker of the second review): `run` runs as a real child process holding the lock,
-  `keyholder stop` as a second process ends with exit 0, and the running process sees the stop at its next gate
-  without a restart (the release refused with `stopped` is tested in 4i, the halt of a running re-seal in 4j); an
-  unreadable `stop` counts as set; `keyholder resume` while `run` holds the lock answers `sealed-holder-state-busy`;
-  stop and resume survive a restart. An event holds no value or label and is spooled while the notifier is down;
-  heartbeat sent and stopped with the process; the self-check.
+  refuses; a `state_dir` or file with wider rights than 0700 and 0600, or a stop file owned by root, refuses the start;
+  writes through the serial writer never interleave, and two writers' temporary files never share a name. **Fresh**
+  (T2, U5): a new or emptied `state_dir` starts with a new `state_id` and `fresh: true` and releases nothing; one with
+  a core file missing or unreadable does not start, also without `stop.d/`; `reset-state` writes a new `state_id`
+  and `fresh: true`. **Stop** (T1): `run` runs as a real child process holding the lock, `keyholder stop` as a second
+  process ends with exit 0, and the running process sees the stop at its next gate without a restart (the release
+  refused with `stopped` is tested in 4i, the halt of a running re-seal in 4j); an unreadable stop counts as set; a
+  stop file deleted while `run` runs lifts nothing; `keyholder resume` while `run` holds the lock answers
+  `sealed-holder-state-busy`; a stop added between `resume`'s read and its removal survives (U3); stop and resume
+  survive a restart. `resume` out of a fresh state is tested in 4h with the list. An event holds no value or label and
+  is spooled while the notifier is down; heartbeat sent and stopped with the process; the self-check.
 - Proof: the tests; manual on the always-on holder's machine: `keyholder run` as the holder user under launchd
   connects to a test host and pins after first use; `keyholder stop` as a second process while that service runs
   ends with exit 0 and reaches the notifier (a release then refused with `stopped` is the manual proof of 4i); after a
-  reboot with
-  FileVault and no automatic login it stays offline until a person logs in, and the heartbeat service raises its alarm
-  after 15 minutes (spike S3 reboot, open in 16.12).
-- Security review: durable state, atomic writes, one serial writer, one `run` per state; a stop any local person sets
-  at once, read fresh, that the host cannot lift; a fresh state starts stopped; rights checked at start; the lock
-  residual; events content-free; holder files of the holder user only.
+  reboot with FileVault and no automatic login it stays offline until a person logs in, and the heartbeat service
+  raises its alarm after 15 minutes (spike S3 reboot, open in 16.12).
+- Security review: durable state, atomic writes with unique temporary names, one serial writer, one `run` per state; a
+  stop that anyone with the holder user's rights (or root) sets at once (R21), read fresh, never lost to `resume`, that
+  the host cannot lift; a fresh or reset state releases nothing until the holder itself holds the signed list for its
+  `state_id`, and nothing under operations older than it; rights checked at start; the residuals of a restored state
+  and of the lock; events content-free; holder files of the holder user only.
 
 **4e Full verification of `standard` blobs.**
 
@@ -3938,7 +3979,7 @@ never touch the same files at the same time.
 - **Delivery path** (R10). An outcome or delivery counts only signed with the `signing_key` of the holder the channel
   authenticated and naming that holder (S6). `endpoint`: the holder's `SealedDelivery` writes the one
   `sealed_release_delivery` row; the plaintext never passes the host. `caller`: the plaintext comes in the same
-  channel message beside the signed `SealedReleaseOutcome`, never inside it (S4), so neither `holder_sig` nor
+  channel message beside the signed `SealedReleaseOutcome`, never inside it (T4), so neither `holder_sig` nor
   `sealed_release_outcome` holds it; it lands in `src/sealed/caller-store.ts`, in memory only, one `Buffer` per
   release, never logged, zeroed and
   dropped after the one delivery or after `delivery_ttl_s`. It goes out once: in the answer to the waiting `POST` if
@@ -3970,39 +4011,55 @@ never touch the same files at the same time.
 
 - Config (R11): holder file `direct.listen` (a private interface of the always-on holder's machine), read here.
 - Files, holder: `src/holder/direct.ts`, the listener (the interactive holder's local socket comes with PR 6); the
-  holder proves its `signing_key` from the signed chain to the signer tool, accepts only a `SealedRevoke` signed by a
-  signer of its scope's strict chain, and stores it in `revocations.jsonl` of 4d-2. **The receipt goes out only after
-  that write is synced** (B2): a `SealedRevokeReceipt` whose `revoke_sha256` covers the revocation's signed bytes.
-  Before any `ssh-keygen` is spawned the listener runs the pre-checks of 4d-1 with a spawn budget of the same kind:
-  the body within its limit, the canonical form, `instance`, a scope it serves, a free place; a revocation it already
-  holds is answered with its receipt again without a spawn. The holder also takes the revocations the host relays
-  (`GET /keyholder/v1/revocations?since=`, and with every request of 4g) into the same file through the serial writer
-  of 4d-2; a revocation the holder holds binds from then on, also after a restart.
+  holder proves its `signing_key` from the signed chain to the signer tool, accepts only a `SealedRevoke` or a
+  `SealedRevocationList` signed by a signer of its scope's strict chain and the probe of `status`, and stores a
+  revocation in `revocations.jsonl` of 4d-2. **The receipt goes out only after that write is synced** (B2): a
+  `SealedRevokeReceipt` whose `revoke_sha256` covers the revocation's signed bytes and which names the holder's
+  `state_id` (U1). A list is stored in `lists/` only when it names this holder and its own `state_id` and every
+  revocation it lists is held, and is then receipted the same way; the probe is answered with a `SealedHolderState`
+  over the signer tool's nonce. Before any `ssh-keygen` is spawned the listener runs the pre-checks of 4d-1: the body
+  within its limit, the canonical form, `instance`, a scope it serves, a free place; a revocation it already holds is
+  answered with its receipt again without a spawn. **Spawn budget without a holder id** (U6): the sender is a signer
+  tool, known only once its signature holds, so the budget hangs on the peer address (one check at a time each) and on
+  the listener as a whole (a fixed number at a time); a flood fills it, every further message gets
+  `sealed-direct-busy`, a revocation sent meanwhile stays unreceipted, and `sealed revocations status` warns for that
+  holder and names the holder stop; the host's relay (below) still delivers. The holder also takes the revocations the
+  host relays (`GET /keyholder/v1/revocations?since=`, and with every request of 4g) into the same file through the
+  serial writer of 4d-2; a revocation the holder holds binds from then on, also after a restart.
 - Files, host (R14): `GET /keyholder/v1/revocations?since=` in the channel of 4d-1 serves the signed revocations
   verbatim (`sealed_operation_revoke` of 4b; `lock`, `unlock`, `delete` from PR 8) of the scopes whose chains name
   the holder, in the order stored.
 - Files, signer tool: every revocation `sealed op revoke` signs (and from PR 8 `lock`, `unlock`, `delete`) goes to the
-  host and straight to every holder with a `signing_key` in the scope's pinned chains; per revocation the holders whose
-  receipt is missing; `groundnote sealed revocations status` warns loudly, names them and the holder stop; after a new
-  epoch is pinned, each added holder gets the whole list, and `groundnote sealed revocations resend --holder <h-id>`
-  sends it to a holder with a fresh state (S2, 4d-2). Holder addresses come from the operator's own file in the
-  signer state directory, never from the host (proposed).
+  host and straight to every holder with a `signing_key` in the scope's pinned chains. `groundnote sealed revocations
+  status` probes every holder over the direct path for its signed `state_id` and counts, per revocation, only receipts
+  that name the holder's current `state_id`: a new `state_id` makes every revocation missing for that holder again
+  (U1). It warns loudly and names the holders missing and the holder stop. After a new epoch is pinned, each added
+  holder gets the whole list; `groundnote sealed revocations resend --holder <h-id>` sends a holder every revocation of
+  the scope and then a `SealedRevocationList` for the `state_id` its probe gave, which the person signs (Touch ID).
+  Holder addresses come from the operator's own file in the signer state directory, never from the host (proposed).
+  Residual (16.8): the list holds what this signer tool knows; a revocation only another signer's tool knows reaches
+  the holder when that signer resends too.
 - Migrations: none. Codes (proposed): `sealed-revoke-unreceipted` (warning), `sealed-receipt-mismatch`, holder
-  `sealed-direct-refused`.
-- Tests: a receipt round trip; no receipt when the sync fails; a receipt of another revocation, holder, instance or
-  scope clears nothing; a receipt signed with the `auth_key` is refused; a message that is no `SealedRevoke`, or one by
-  B's signer, is refused, before a spawn wherever the pre-checks decide (the spawn function a counted test double); a
-  revocation already held is receipted again without a spawn; a new epoch adds a holder that gets the whole list; a
-  holder with a fresh state stays stopped until it has receipted the resent list and a person resumed it (S2); **a
-  revocation received over the direct
-  path, then a restart of the holder, then a host that withholds it: the holder still refuses** (B2; checked again in
-  4i's release).
+  `sealed-direct-refused`, `sealed-direct-busy`, `sealed-revocation-list-state`; `sealed-holder-fresh-unlisted` (4d-2).
+- Tests: a receipt round trip; no receipt when the sync fails; a receipt of another revocation, holder, instance, scope
+  or `state_id` clears nothing; a receipt signed with the `auth_key` is refused; a message that is no `SealedRevoke`,
+  list or probe, or one by B's signer, is refused, before a spawn wherever the pre-checks decide (the spawn function a
+  counted test double); a revocation already held is receipted again without a spawn; a flood gives
+  `sealed-direct-busy` and `status` warns for that holder (U6); a new epoch adds a holder that gets the whole list.
+  **State id** (U1): a holder has receipted X, then its `state_dir` is emptied; `status` names it missing for X until
+  the new list for the new `state_id` is receipted; a `resend` that is not delivered leaves `keyholder resume` refusing
+  with `sealed-holder-fresh-unlisted`; an old list naming another `state_id` is refused
+  (`sealed-revocation-list-state`); a list whose revocations the holder does not all hold is not stored; after a
+  delivered list `resume` lifts `fresh`. **A revocation received over the direct path, then a restart of the holder,
+  then a host that withholds it: the holder still refuses** (B2; checked again in 4i's release).
 - Proof: manual on the MacBook: `sealed op revoke` signed with Secretive and Touch ID reaches the always-on holder past
-  the host, its receipt clears the warning; with the holder unreachable the warning names it and the holder stop.
-- Security review: the path does not depend on the host; the holder pinned by `signing_key`; only revocations
-  accepted, with the pre-checks and the spawn budget of 4d-1 before any `ssh-keygen`; durable before the receipt; a
-  fresh state releases nothing before the resent list is receipted; a receipt binds instance, scope, holder and hash; the host cannot clear a
-  warning.
+  the host, its receipt clears the warning; with the holder unreachable the warning names it and the holder stop;
+  after `keyholder reset-state` the warning names the holder until `sealed revocations resend` (the list signed with
+  Touch ID) is receipted, and only then does `keyholder resume` lift `fresh`.
+- Security review: the path does not depend on the host; the holder pinned by `signing_key`; only revocations, lists
+  and the probe accepted, with the pre-checks of 4d-1 and the spawn budget of U6 before any `ssh-keygen`; durable
+  before the receipt; a receipt binds instance, scope, holder, `state_id` and hash; the holder itself enforces the
+  list for its `state_id` before a fresh state releases; the host cannot clear a warning.
 
 **4i Release on the always-on holder.**
 
@@ -4015,33 +4072,35 @@ never touch the same files at the same time.
   synced; the state changes of the release (hash pin, highest `n`, greatest confirmation `at`) are synced before as
   well.
 - Files: `src/holder/release.ts`, in this order, first failure answers: replay (release id in the journal) →
-  revocations of `revocations.jsonl` (P14) → operation signature, scope binding and lifetime (4a) → ref, requester,
-  sink → own count below `max_releases` → caps → holder stop (read fresh, 4d-2) → integrity gate (4f-1) → tier (`standard` only;
+  revocations of `revocations.jsonl` (P14) → operation signature, scope binding, lifetime (4a) and `created_at` not before the state's (U2) → ref, requester,
+  sink → own count below `max_releases` → caps → holder stop and `fresh` (read fresh, 4d-2) → integrity gate (4f-1) → tier (`standard` only;
   `restore` always refused) → **kind floor before the decryption** (R1: a `standard` blob whose signed ref names a
   kind the pinned strict epoch floors is refused, `blobTierAllowed`) → for every sink but `display` a signer's
   `SealedConfirm` (`unconfirmed`), its label against the ref's (`label-mismatch`), the greatest `at` seen and `at` no
   later than its clock plus 5 minutes → hash pin and rollback (16.6) → blob structure → **revocations and stop read
-  again from disk** (S3: a revocation receipted, or a stop set, while this release waited still binds it) → journal
+  again from disk** (T3: a revocation receipted, or a stop set, while this release waited still binds it) → journal
   line, synced → decrypt → envelope against the signed ref entry and `op.scope` (`envelope-mismatch`, 16.8) → sink.
   `src/holder/journal.ts`: hash-chained JSON lines (previous line's SHA-256, release id, op, ref, version, sink,
   requester, blob hash, `at` in UTC). `src/holder/sinks.ts`: `endpoint:<id>` from the allowlist, body
   `groundnote-sealed-endpoint/1` (proposed: `contract`, `release_id`, `op`, `ref`, `kind`, `form`, value or
-  `media_type` and `content_b64`), then `SealedDelivery`; `caller` beside the `SealedReleaseOutcome` in the same message, never inside it (S4). Release events of
+  `media_type` and `content_b64`), then `SealedDelivery`; `caller` beside the `SealedReleaseOutcome` in the same message, never inside it (T4). Release events of
   proposal §5.7 through `events.ts` (first release per entry and requester, every denial by cap or check).
 - Caps: per entry 3 and per scope 20 in 24 hours, per operation `max_releases` (proposal §5.7), set in the holder file
   only; the host cannot raise them.
 - Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped`, `pre-check`, `envelope-mismatch`,
-  `label-mismatch`, `blob-mismatch`, `unconfirmed`, `replay`, `operation` (also for `sealed-operation-lifetime`, which
+  `label-mismatch`, `blob-mismatch`, `unconfirmed`, `replay`, `operation` (also for `sealed-operation-lifetime` and `sealed-operation-before-state`, which
   the journal and the event name); holder alarm `sealed-blob-floor`.
 - Tests against a fake host that approves everything (proposal §17 PR 4): no signed operation; ref, requester or sink
   outside it; beyond `max_releases`; after `not_after`; a journaled release id; each refused. **Concurrency** (B1):
   N requests at once for one operation with `max_releases` 2 give exactly 2 releases; the same release id twice at
   once gives exactly one. **Floor** (R1): a `standard` blob of a floored kind is refused and the decrypt port is never
   called. **Restart** (B2): after a restart the journal, counts, hash pins, highest `n`, confirmation `at` and stop
-  hold, and a revocation the fake host now withholds still binds. **Stop without a restart** (second review):
+  hold, and a revocation the fake host now withholds still binds. **Stop without a restart** (T1):
   `keyholder stop` from a second process while `run` holds the lock, and the next release is refused with `stopped`.
-  **Late revocation** (S3): a revocation receipted on the direct path, or a stop set, while a release waits before
-  its journal line is enforced by that release. The journal line exists when the decryption fails;
+  **Late revocation** (T3): a revocation receipted on the direct path, or a stop set, while a release waits before
+  its journal line is enforced by that release. **Older than the state** (U2): after a fresh state or `reset-state`
+  an operation whose `created_at` lies before it is refused, so a release id journaled before the loss does not
+  replay and its caps are not spent again; one signed after it passes; nothing is released while `fresh` is true. The journal line exists when the decryption fails;
   `endpoint` plaintext never reaches the fake host (its received bytes searched); no value in logs, `state_dir` or the
   temp directory; the two scope tests of 16.8; no confirmation, an older confirmation, a label that differs, `at` +
   5 min + 1 ms; another hash and a lower `n`; `lock`, `unlock` and `delete` from invented test signers; `restore`;
@@ -4051,7 +4110,7 @@ never touch the same files at the same time.
   at the notifier, no plaintext on disk; then `keyholder stop` while the service runs under launchd and a new release
   request: `release-denied` with reason `stopped`.
 - Security review: serial decisions; fail-closed order on durable own state; stop and revocations read fresh, again
-  before the journal line; floor and journal before decrypting;
+  before the journal line; operations older than the state refused; floor and journal before decrypting;
   replay; requester marked as the host's; endpoint pin; zeroing; events content-free; caps not raisable by the host.
 
 **4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
@@ -4064,8 +4123,8 @@ never touch the same files at the same time.
 - Files, holder: `src/holder/reseal.ts`: starts only on a newly pinned standard epoch, decrypts, encrypts to its own
   pin, signs per blob `SealedResealMap` (old → new hash, Q13), and start and end; its hash pin follows the map
   (16.6), through the serial writer of 4d-2 and synced before the upload; its blobs run in the decision queue of 4i,
-  one per item (R13). **It runs only while the holder stop is not set and the integrity check of 4f-1 passes; it
-  reads `stop` fresh before every blob and halts at once when either changes** (S5); the end report counts what was
+  one per item (R13). **It runs only while no holder stop is set, `fresh` is false and the integrity check of 4f-1
+  passes; it reads `stop.d/` and `fresh` before every blob and halts at once when any of them changes** (S5); the end report counts what was
   done. `strict` is re-sealed
   from PR 6 and PR 7.
 - Codes (proposed): `sealed-reseal-not-pinned`, `sealed-reseal-map-invalid`, `sealed-reseal-run-ended`,
@@ -4095,8 +4154,9 @@ never touch the same files at the same time.
 
 **Proposed in this cut** (technical, for the maintainers; nothing here is decided): the holder statements and their
 namespaces (4a); `src/sealed/operation.ts` shared by signer tool, host and holder; `sealed.channel.listen`, the channel
-message form and its pre-checks (4d-1); doctor `sealed-holder-duplicate` (4d-1); `src/holder/` with AT-S3, the files of `state_dir`, the stop outside the
-lock and the start of a fresh state (4d-2); the decrypt port
+message form and its pre-checks (4d-1); doctor `sealed-holder-duplicate` (4d-1); `src/holder/` with AT-S3, the files of `state_dir` with `state.json`, the stop files in `stop.d/`
+outside the lock, the fresh state and `keyholder reset-state` (4d-2); `SealedHolderState`, `SealedRevocationList` and
+the `state_id` in the receipt (4a); `sealed revocations status` with its probe and `sealed revocations resend` (4h); the decrypt port
 (4e); the ops table of the manifest and the reporter's form (4f-1); the host cap of 20 per grant and 24 hours and `404
 release-unknown` (4g); holder addresses from the operator's file (4h); the endpoint body and the event content (4d-2,
 4i); the sub-paths of `/keyholder/v1/*`; every code marked proposed.
