@@ -384,7 +384,9 @@ creation instant plus n × 24 h, UTC). With `--access-common-name` it is the gra
 (auth `access-agent`); without, the new `gna_` bearer token goes to stdout once (`--json`: `{id, token,
 expires_at}`), which only `dev-token` mode accepts: in `cloudflare-access` mode the service answers
 `400 agent-bearer-needs-dev-token`. stderr names the new id and its `expires_at`. A second active agent grant for
-the same common name is `409 grant-exists`; renewal is a new grant, then `grants disable` of the old one. `list`
+the same common name is `409 grant-exists`. Renewal is a new grant: with a new service token (new common name) or a
+new bearer, `grants add`, switch the client, then `grants disable` the old one; to keep the same common name, `grants
+disable` the old grant first, then `grants add` (the client is refused in between). `list`
 shows an agent grant with `expires <instant>`, or `expired <instant>` from that instant on by the service's clock
 (`--json`: `expires_at` and `expired` on every grant, `null` and `false` for persons and services); an
 `agent-bearer` grant shows its fingerprint as a service bearer does.
