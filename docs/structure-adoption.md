@@ -36,7 +36,7 @@ An idempotent answer (`moved: false`, `updated: false`, `created: false`) writes
 classification. The answer gains `adoption: "auto" | "review"`, `reasons: Reason[]` and
 `marking: string | null` (`auto-adopted on <YYYY-MM-DD>` in `config.zone`, iff `auto`).
 
-## 3. Mandatory exceptions (`STRUCTURE_EXCEPTIONS`, never configurable; ruleset `s2`)
+## 3. Mandatory exceptions (`STRUCTURE_EXCEPTIONS`, never configurable; ruleset `s3`)
 
 | Exception | Applies to | Raised when | Outward reason |
 |---|---|---|---|
@@ -52,6 +52,7 @@ classification. The answer gains `adoption: "auto" | "review"`, `reasons: Reason
 | `contradiction` | link | type `contradicts` | `contradiction` |
 | `injection` | all | `detectInjectionSignals` over name, aliases, reason, evidence | `review` |
 | `secret` | all | the §5.2 secret scan over the same fields. Not a refusal: structure stays effective as today (D144b), it only never adopts | `review` |
+| `sealed-subject` | update, link | an update that renames an entity that is the current subject of a sealed version, or a `same_as` link with such an end (architecture.md §16.4, PR 3b). Only the host raises it; no model output can name it | `review` |
 
 Outward, `injection` and `secret` read `review`, so nothing about a detector reaches an agent
 (approval-modes.md §5.5). Mode `manual` adds `mode`; the daily limit is `daily-limit`. `config.approval`

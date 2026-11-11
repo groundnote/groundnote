@@ -182,7 +182,7 @@ describe("the guards of 0040", () => {
   it("a blob without the age header, as text, or to an unknown epoch", () => {
     expect(probe("sealed_blob", blob("acme-s0001", 1, 2, Buffer.from("not an age file")))).toMatch(/CHECK/);
     expect(probe("sealed_blob", { ...blob("acme-s0001", 1, 2, ageBlob("x")), blob: "age-encryption.org/v1\nx" })).toMatch(/CHECK/);
-    expect(probe("sealed_blob", blob("acme-s0001", 1, 2, ageBlob("x"), { epoch: 2 }))).toMatch(/FOREIGN KEY/);
+    expect(probe("sealed_blob", blob("acme-s0001", 1, 2, ageBlob("x"), { epoch: 2 }))).toMatch(/sealed-epoch-unknown/); // 0044 refuses before the foreign key
     expect(probe("sealed_blob", blob("acme-s0001", 1, 2, ageBlob("x"), { blob_sha256: "A".repeat(64) }))).toMatch(/CHECK/);
     expect(probe("sealed_blob", blob("acme-s0009", 1, 1, ageBlob("x")))).toMatch(/FOREIGN KEY/);
   });
@@ -263,7 +263,7 @@ describe("the guards of 0040", () => {
     expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { valid_until: "2026-02-30" }))).toMatch(/CHECK/);
     expect(probe("sealed_version", sealedVersion("acme-s0001", 2, { document_date: "2026-13-01" }))).toMatch(/CHECK/);
     expect(probe("sealed_recipient_set", recipientSet("strict", 2, { received_at: Buffer.from(AT) }))).toMatch(/CHECK/);
-    expect(probe("sealed_blob", blob("acme-s0001", 1, 2, ageBlob("x"), { tier: Buffer.from("standard") }))).toMatch(/CHECK|FOREIGN KEY/);
+    expect(probe("sealed_blob", blob("acme-s0001", 1, 2, ageBlob("x"), { tier: Buffer.from("standard") }))).toMatch(/CHECK|FOREIGN KEY|sealed-epoch-unknown/);
     expect(probe("sealed_entry", entry(3, { created_by: 7 }))).toBeNull();
   });
 });

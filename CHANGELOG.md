@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Sealed store for values (architecture.md §16.13 3b): `POST /v1/sealed` (api, new right `sealed-write`, also in the
+  maxima of `mcp` and `approval`) seals a value only to the recipients of the sealing head of its chain
+  (`max(scope tier, kind min_tier)`) and answers 201 with `SealedMeta`, status `pending`. The envelope is padded to
+  multiples of 256 bytes (`size_bucket`). Config `sealed.subject_types` (default `person`, `organisation`) and
+  `sealed.kinds.*.valid_until`. Scope migration 0044 refuses a blob of an epoch the chain does not hold. The structure
+  exception `sealed-subject` (ruleset `s3`) holds an agent's rename of a sealed subject and a `same_as` link with one;
+  a model can never name it. A start refuses a scope that holds sealed rows but is no longer under `sealed.scopes`.
 - `review.via` (`single`, `bulk`, `move`, `copy`; scope migration 0043, architecture.md §16.4, §16.13 3a): every
   review row records the path that wrote it, so the export carries it in the current format. Rows from before keep
   null; triggers refuse a new row without `via` and a second row on a target other than a `single` `confirm` after a

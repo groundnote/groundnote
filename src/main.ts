@@ -19,7 +19,7 @@ import { createOpsApp, startOpsListener } from "./ops/app.js";
 import { BackupLock } from "./backup/lock.js";
 import { INSTANCE_KEY, KeyDirectory } from "./keys/directory.js";
 import { fileTokenVault, type VaultCipher } from "./feeders/token-vault.js";
-import { decryptBuffer, encryptBuffer, hasAgeHeader, Undecryptable } from "./keys/age.js";
+import { decryptBuffer, encryptBuffer, encryptToRecipients, hasAgeHeader, Undecryptable } from "./keys/age.js";
 import { probeBackups } from "./backup/probe.js";
 import { runBackup } from "./backup/run.js";
 import type { RunAnswer } from "./backup/schemas.js";
@@ -39,6 +39,7 @@ import { SemanticStage } from "./search/semantic/stage-b.js";
 import { loadTransformersEmbedder } from "./search/semantic/transformers-embedder.js";
 import type { VectorIndexOps } from "./ops/app.js";
 import type { SealedOps } from "./ops/sealed-app.js";
+import { removedSealedScopes } from "./sealed/scope-guard.js";
 import { IMAGE_SSH_KEYGEN, resolveSshKeygen } from "./sealed/ssh-signature.js";
 import { StartupError } from "./config/errors.js";
 import { verifyBackups } from "./backup/verify.js";
@@ -237,6 +238,10 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     afterMigrate: rehashOnOpen(extractionSettingsOf(config), log),
   });
   scopes.warnUnknownFiles();
+  const removed = removedSealedScopes(config.scopes.map((s) => s.name), config.sealed, (scope) => scopes.exists(scope), (scope) => scopes.open(scope));
+  if (removed.length > 0) {
+    throw new StartupError("sealed-scope-removed", `sealed: ${removed.join(", ")} hold sealed entries or chains but are not under sealed.scopes; add them back with their tier`);
+  }
   const semantic = semanticStage(config, env.dataDir, scopes, log, now);
   indexer = semantic.indexer;
   const reranker = rerankStage(config, typesafeApiKey, ops, log, now);
@@ -254,7 +259,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const configured = config.scopes.map((s) => s.name);
   const lock = new BackupLock();
   const run = (): Promise<RunAnswer> => runBackup({ dataDir: env.dataDir, backup: config.backup, configured, scopes, ops, snapshot: vacuumInto, now, keyDir, ...mounts });
-  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory });
+  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients });
 
   let opsListener;
   try {

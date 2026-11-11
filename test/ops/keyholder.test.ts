@@ -16,7 +16,7 @@ import { FIXTURE_NOW, opsFixture, type OpsFixture } from "../support/ops.js";
 // `groundnote keyholder …` over the ops socket (D425). Keys by ssh-keygen and typage in a tmpdir; every value is invented.
 
 const NS = "groundnote-sealed-enroll";
-const SEALED: SealedOps = { instance: "example", keygen: KEYGEN, config: { scopes: {}, kinds: {} } };
+const SEALED: SealedOps = { instance: "example", keygen: KEYGEN, config: { scopes: {}, kinds: {}, subject_types: ["person", "organisation"] } };
 
 interface Started {
   challenge: string;

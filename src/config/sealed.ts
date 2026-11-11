@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { EntityType } from "../graph/config.js";
 import { ScopeName } from "./scope-name.js";
 
 /**
  * The `sealed` block of `groundnote.json` (architecture.md §16.3, D421), with the keys PR 2b needs: the tier of each
- * scope and the form and floor of each kind. The host's `ssh-keygen` is the image path and has no key (D420, D421).
+ * scope, the form, floor and `valid_until` of each kind, and the entity types a subject may have (PR 3b). The host's `ssh-keygen` is the image path and has no key (D420, D421).
  * Without the block nothing is sealed, no scope has a tier and every `sealed` route answers `sealed-off`. Detection stays
  * `off` until PR 9 brings a detector.
  */
@@ -26,6 +27,7 @@ const SealedKindConfig = z
     min_tier: z.literal("strict").optional().meta({
       description: "`strict` keeps the kind off the standard chain in every scope; drafts of the strict chain carry it as `kind_floors`.",
     }),
+    valid_until: z.boolean().optional().meta({ description: "`true` lets an entry of the kind carry a `valid_until` day, such as the expiry of an ID card." }),
   })
   .strict();
 
@@ -33,6 +35,11 @@ export const SealedConfig = z
   .object({
     scopes: z.record(ScopeName, SealedScope).meta({ description: "Scopes with sealed entries and their tier; a scope not listed has none." }),
     kinds: z.record(SealedKind, SealedKindConfig).meta({ description: "Kinds of sealed entries by name, such as `tax-id`, with their form and floor." }),
+    subject_types: z
+      .array(EntityType)
+      .min(1)
+      .default(["person", "organisation"])
+      .meta({ description: "Entity types a sealed entry may name as its subject; `person` and `organisation` unless set." }),
   })
   .strict();
 export type SealedConfig = z.infer<typeof SealedConfig>;

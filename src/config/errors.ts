@@ -10,6 +10,7 @@ export type StartupRefusal =
   | "config-unreadable"
   | "config-invalid"
   | "sealed-ssh-keygen-missing"
+  | "sealed-scope-removed"
   | "access-missing"
   | "public-url-not-https"
   | "team-domain-not-https"

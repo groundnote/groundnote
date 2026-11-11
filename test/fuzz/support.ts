@@ -1,3 +1,4 @@
+import { encryptToRecipients } from "../../src/keys/age.js";
 import { mkdirSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { expect } from "vitest";
@@ -60,6 +61,7 @@ export function fuzzApp(): FuzzApp {
   // The fuzzers send thousands of requests from one grant on a frozen clock; the limits have their own tests.
   const config = parseConfig({ ...validConfig(), limits: { requests_per_minute: 100_000, decisions_per_minute: 100_000, login_attempts_per_minute: 100_000 } });
   const app = createApp({
+    sealEncrypt: encryptToRecipients,
     env: parseEnv(env),
     config,
     memory: testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: new Map(), env, now, log }),

@@ -76,6 +76,7 @@ export const Subject = z.discriminatedUnion("type", [
   }).strict(),
   z.object({ type: z.literal("unresolved") }).strict(),
 ]);
+export type Subject = z.infer<typeof Subject>;
 
 /**
  * `age1…` (X25519, 32 bytes) or `age1tag1…` (compressed P-256 point, 33 bytes) in bech32 lower case only, checksum, length
