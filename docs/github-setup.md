@@ -129,7 +129,7 @@ Going public (maintainer decision):
 Before the first release:
 
 1. Enable the workflows that stayed off while the repository was private:
-   `gh workflow enable` for `codeql.yml`, `scorecard.yml`, `mutation.yml` and `release.yml`.
+   `gh workflow enable` for `codeql.yml`, `scorecard.yml`, `dco.yml`, `mutation.yml` and `release.yml`.
    GitHub Actions itself is on since 2026-11-11 (`allowed_actions=all`): every action in the
    workflows is pinned to a commit SHA, so `all` does not run moving tags.
 2. Wait for the first green run of `ci`, `dco` and `analyze` on a pull request, then add them as
@@ -141,7 +141,7 @@ Before the first release:
 | #   | Severity | Point                                                                                                                   | Proposal                                                                                                                                        |
 | --- | -------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | high     | `main` has only the initial README; everything above lives on `integrate/phase1`                                        | merge `integrate/phase1` into `main` before going public                                                                                        |
-| 2   | high     | The workflows already exist on `integrate/phase1`. CodeQL and the Scorecard upload fail while the repository is private | decided: GitHub Actions was off from 2026-11-07 to 2026-11-11. Since then `ci.yml` runs on the maintainer's self-hosted runners (label `notebook-privat`, while the repository is private); CodeQL, Scorecard, mutation and release stay disabled as workflows until the first release, see the checklist below |
+| 2   | high     | The workflows already exist on `integrate/phase1`. CodeQL and the Scorecard upload fail while the repository is private | decided: GitHub Actions was off from 2026-11-07 to 2026-11-11. Since then `ci.yml` runs on the maintainer's self-hosted runners (label `notebook-privat`, while the repository is private); CodeQL, Scorecard, DCO, mutation and release run on GitHub-hosted runners and stay disabled as workflows until the first release, see the checklist below |
 | 3   | high     | No ruleset, private vulnerability reporting or secret scanning while private                                            | run `apply-public-settings.sh` right after going public; or upgrade to GitHub Team                                                              |
 | 4   | medium   | Org 2FA requirement off                                                                                                 | enable in the org settings after checking that every member uses 2FA (members without it are removed); not readable via the API                 |
 | 5   | medium   | Required status checks                                                                                                  | add `ci`, `dco`, `analyze` to the `main` ruleset after the first green run                                                                      |

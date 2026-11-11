@@ -15,9 +15,12 @@ concurrency:
 # Runs on the self-hosted runners of the account ci-groundnote (label notebook-privat). The host
 # provides pnpm (the version in packageManager), age, Docker (rootless) and the system packages
 # Playwright's Chromium needs; jobs have no sudo.
+# Every job that runs repository code carries the same `if`: a pull request from a fork never runs
+# on the maintainer's machine. Its jobs are skipped, and `ci` fails on the skipped results.
 jobs:
   lint:
     name: lint
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, notebook-privat]
     timeout-minutes: 10
     steps:
@@ -33,6 +36,7 @@ jobs:
 
   typecheck:
     name: typecheck
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, notebook-privat]
     timeout-minutes: 10
     steps:
@@ -47,6 +51,7 @@ jobs:
 
   test:
     name: test (node ${{ matrix.node }})
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, notebook-privat]
     timeout-minutes: 15
     strategy:
@@ -68,6 +73,7 @@ jobs:
 
   docker:
     name: docker build
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, notebook-privat]
     timeout-minutes: 20
     env:
@@ -93,6 +99,7 @@ jobs:
 
   site:
     name: site
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, notebook-privat]
     timeout-minutes: 10
     steps:
