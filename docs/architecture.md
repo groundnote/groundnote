@@ -1689,9 +1689,9 @@ Binding from the PR named; section 1 takes them over when that PR merges.
 
 | # | Invariant | PR |
 |---|---|---|
-| S1 | **No private key on the host.** Holder identities, signer keys and the recovery key never reach it; it holds public recipients, signed statements and ciphertext. Scope keys and the feeders' token vault stay as they are (invariant 9) and open no sealed entry | 2 |
+| S1 | **No private key on the host.** Holder identities, signer keys and the recovery key never reach it; it holds public recipients, signed statements and ciphertext. Scope keys and the feeders' token vault stay as they are (invariant 9) and open no sealed entry. Does not hold for `standard` where host and always-on holder share a machine: root there uses that holder's identity (16.8), so the two must run on separate machines (16.12) | 2 |
 | S2 | **No value at rest, no hash of a value.** Outside a holder a value or document exists only inside an age file; no table, log, index, export, extraction pack, JEV request or `search_log` row holds it or a hash or HMAC over it (sole exception: the holder-signed restore allowance, proposal §11.3). Values are padded to 256-byte buckets, documents to 64 KiB | 3, 9 |
-| S3 | **No standing access.** Plaintext leaves a holder only in a release inside an operation a signer signed; the holder checks it on its own state (16.8). Outside `display` it releases only a version with a signer's `SealedConfirm`; a policy confirmation is never a reason to release (Q12, 16.6) | 4 |
+| S3 | **No standing access.** Plaintext leaves a holder only in a release inside an operation a signer signed; the holder checks it on its own state (16.8). Outside `display` it releases only a version with a signer's `SealedConfirm`; a policy confirmation is never a reason to release (Q12, 16.6). Does not hold for `standard` where host and always-on holder share a machine: root there decrypts without an operation (16.8), so the two must run on separate machines (16.12) | 4 |
 | S4 | **Signed means bound.** Every blob is encrypted to a chain a signer signed and the encrypting party pinned; every signed statement names its `instance` and `scope`, and host and holder verify it against the pinned strict chain of exactly that scope (16.5); the exception is the instance-wide `SealedManifest` (Q14), which names `instance` and per scope an entry that counts only for a signer of that scope's strict chain (16.5) | 2 |
 | S5 | **Append-only.** Sealed tables of the scope file are append-only by trigger (invariant 1); every row is complete at its insert and no column is set later; a version's status is derived from its events (16.6); a blob's content, a candidate's character offsets and a subject row's `subject_label` (by a tombstone of the entity) go only by a redaction tombstone (16.4). What the proposal set after the insert is an appended row of its own table (16.4), the current value derived like a version's status (Q2 decided): `sealed_blob.structure_ok` and `verified_*` → `sealed_blob_check`; `sealed_operation.signature`, `signer_fingerprint` and `signed_at` → `sealed_operation_signature`; `sealed_release_outcome.delivered_at` → `sealed_release_delivery`; `sealed_reseal_run.count` and `ended_at` → `sealed_reseal_run_end`; `sealed_candidate.verdict` → `sealed_candidate_verdict`; `outcome`, `entry_id`, `state` and `state_since` → `sealed_candidate_state`; the offsets of `location` → `sealed_candidate_offsets`; a resolved or renamed subject → `sealed_version_subject` (16.4). Tables of `ops.sqlite` are outside S5 (16.4: `key_holder.revoked_at`) | 3, 8 |
 | S6 | **Set only in `groundnote.json`.** Tier and detection level of a scope; no MCP tool, route or form changes them, and no MCP tool signs, locks or deletes | 2, 5 |
@@ -2359,23 +2359,32 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
     recognise such an operation). Both hold the bound themselves: it never comes from the host's config, and
     `release.operation_max_days` (16.3; default 7 days, fixed by the maintainers 2026-11-11, technical,
     confirmed by the operator; proposal 30 days) may only lower it. The signer tool shows `not_after` as an
-    absolute instant with its zone before it signs. So a `revoke-op` the host withholds and the direct path
+    absolute instant with its zone before it signs. The holder also refuses an operation whose `created_at`
+    lies beyond its clock plus 5 minutes, as for its other statements. So a `revoke-op` the host withholds and the direct path
     does not deliver binds at the latest when its operation expires, at most 7 days after signing.
   - **`lock` and `delete`** (PR 4, PR 8). Expiry ends only the operations signed before; a `lock` or
     `delete` a holder never got would not bind an operation signed later. So the signer tool refuses to sign an
-    operation naming a sid it has itself locked (without a later `unlock`) or deleted, and it sends every
-    holder a newly pinned epoch adds its whole list of revocations over the direct path and warns until that
+    operation naming a sid it has itself locked (without a later `unlock`) or deleted, and it sends each
+    holder that a newly pinned epoch adds the whole list of revocations over the direct path and warns until that
     holder has sent a receipt for each. Residual: a holder that never got a `lock` or `delete` keeps releasing
     that sid under operations signed before it until they expire, and another signer whose tool does not know
     the revocation, or a signer tool that lost its list, may sign a new operation naming the sid; against
     both only the holder stop and the caps work.
-  - **Residual: host and always-on holder on one machine.** In the operator's deployment the host and the
-    always-on holder run on the same Mini. Root there is root over that holder too: an always-on holder's
-    keys work without a person (S3), and a dedicated holder user, as for the interactive holder (S2b), does
-    not keep root from acting as that user. So root can withhold a revocation from that holder and sign its
-    receipt, and the warning stays silent; only the receipt of a holder on another machine (the interactive
-    holder) then shows delivery. S1 (no holder key on the host) holds only with the always-on holder on a
-    machine of its own (D427).
+  - **Residual: host and always-on holder on one machine** (confirmed by the security review of 2026-11-11;
+    it holds independent of D427). Where host and always-on holder share a machine, root there is root over
+    that holder: its identity works without a person ("after first unlock", no user presence, S3), so root,
+    acting as the holder user, decrypts every `standard` blob with `age -d`, without an operation, a cap or a
+    journal line (`spikes/sealed-crypto/RESULTS.md` on `spike/sealed-crypto` at `e372fbb`: S3 variant and
+    "Consequences"). A dedicated holder user and the Secure Enclave do not prevent this; they only keep the
+    identity from being copied to another machine (S3 export). Root there can also withhold a revocation from
+    that holder and sign its receipt, so the warning stays silent and only the receipt of a holder on another
+    machine shows delivery. `strict` stays protected: its chain has no always-on recipient, and the
+    interactive holder asks one Touch ID per blob on its own machine. So S1 and S3 (16.1) and the caps (below)
+    do not hold for `standard` on such a machine, and host and always-on holder **must run on separate
+    machines** (fixed by the maintainers 2026-11-11, 16.12). **Binding for PR 4:** doctor warns where it can
+    tell that host and always-on holder are the same machine. Separated, the residual stays on the always-on
+    holder's own machine: root there reads `standard` the same way, while `strict` stays with the interactive
+    holder; so the list of kinds sealed in `standard` stays narrow.
 - **Host order** (first failure answers): `sealed-release`; operation in the scope, signed, open, not
   revoked or exhausted; ref in it; requester; sink; host cap per grant; only then the entry and version
   state. Entry-level codes go only to a grant with `read`; without it the answer is `release-denied`.
@@ -2392,7 +2401,8 @@ it early. A `restore` operation names purpose `restore`, one ref, no other sink.
   own count is the chain's. Releases of an interactive holder are attended, one Touch ID per blob, and each
   such holder counts `max_releases` on its own journal; the signer tool shows the resulting bound before
   signing: `max_releases` × the holders of the chain that release, the interactive holders and, in a
-  `standard` scope, the always-on holder.
+  `standard` scope, the always-on holder. Caps and `max_releases` do not bind root on the always-on holder's
+  machine, nor root on the host where host and always-on holder share a machine (residual above).
 
 | Sink | Plaintext goes | Passes host · model |
 |---|---|---|
@@ -2422,14 +2432,14 @@ listens on a private interface (on the interactive holder's machine a local sock
 pins it by the holder's `signing_key` from the signed chain. On this path a holder accepts only a
 `SealedRevoke` signed by a signer of the strict chain of its `scope`; anything else is refused. A holder
 with a `signing_key` answers each with its `SealedRevokeReceipt` (16.8); the signer tool keeps per
-revocation the holders whose receipt is missing, warns until none is, and sends a holder that a newly
-pinned epoch adds its whole list of revocations (16.8).
+revocation the holders whose receipt is missing, warns until none is, and sends each holder that a newly
+pinned epoch adds the whole list of revocations (16.8).
 
 **Enrollment** (PR 2c-2, D425). `src/ops/keyholder-app.ts` is the only writer of `key_holder` and of ops
 `sealed_enroll_challenge` (ops migration 0041), over the ops socket: `POST /ops/keyholders/enroll` (`holder`, `kind`,
 `recipient`, `auth_key`; CLI `groundnote keyholder enroll start`) answers a challenge, the canonical JSON
 `{v: 1, instance, challenge, holder, kind, recipient, auth_key, nonce_sha256, issued_at, expires_at}` (`challenge` 32
-random hex characters, valid fifteen minutes, the host on the Mini and the holder on the MacBook needing two transfers and Touch ID), and a blob that `encryptToRecipients` encrypted to the `recipient` alone,
+random hex characters, valid fifteen minutes, the host and the holder on separate machines needing two transfers and Touch ID), and a blob that `encryptToRecipients` encrypted to the `recipient` alone,
 holding a nonce of 32 random bytes as exactly 64 lower-case hex characters, nothing else; the host keeps the challenge
 as signed and the SHA-256 of the nonce, never the nonce. **The blob is no decryption oracle** (security review 2c-2,
 S1): every enrollment uses a fresh identity, never one that a chain names, and the holder decrypts the blob only into
@@ -2614,9 +2624,14 @@ for a test release into `display` lasts at most 1 day; PR 11 fixes how host and 
 operation (16.3, 16.8) · after the security review of 2026-11-11: signer tool and holder hold that bound
 themselves and refuse a longer `not_after`, the host's config only lowering it; the receipt
 `SealedRevokeReceipt` with its content and namespace, sent by holders with a `signing_key` only; the
-signer tool refuses an operation naming a sid it locked or deleted and sends every holder a newly pinned
-epoch adds its whole list; the residuals of `lock` and `delete` and of host and always-on holder on one
-machine are named (16.8).
+signer tool refuses an operation naming a sid it locked or deleted and sends each holder that a newly
+pinned epoch adds the whole list; the residuals of `lock` and `delete` are named; the holder refuses an
+operation whose `created_at` lies beyond its clock plus 5 minutes (16.8) · host and always-on holder must run
+on separate machines, since on a shared machine root reads every `standard` blob and S1, S3 and the caps do
+not hold for `standard` there; doctor warns where it can tell they share one (PR 4); in the operator's setup
+they are separate (the host runs on a separate server), and the residual is root on the always-on holder's
+machine reading `standard`, while `strict` stays with the interactive holder, so the list of kinds sealed in
+`standard` stays narrow (16.1, 16.8).
 
 **Assumed until the operator decides** (built with the recommendation, marked where code rests on it):
 O1's scrub by a person through a version-level tombstone (the recommendation; the operator's answer names
