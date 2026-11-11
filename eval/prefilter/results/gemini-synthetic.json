@@ -1,0 +1,63 @@
+{
+ "input": "eval/prefilter/mails.json",
+ "items": 40,
+ "useful": 20,
+ "empty": 20,
+ "estimatedTokens": 7829,
+ "estimatedUsd": 0.00078,
+ "capUsd": 0.05,
+ "model": "gemini-decision-1",
+ "scored": 40,
+ "failed": 0,
+ "statuses": {},
+ "stoppedAtCap": false,
+ "spentTokens": 9836,
+ "listPriceUsd": 0.00098,
+ "p50Ms": 263,
+ "p95Ms": 418,
+ "auc": 1,
+ "best98": {
+  "threshold": 0.729695739618807,
+  "usefulKept": 1,
+  "usefulLost": 0,
+  "emptyCaught": 20,
+  "saved": 0.5
+ },
+ "cuts": [
+  {
+   "threshold": 0.05,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 15,
+   "saved": 0.375
+  },
+  {
+   "threshold": 0.1,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 17,
+   "saved": 0.425
+  },
+  {
+   "threshold": 0.2,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 18,
+   "saved": 0.45
+  },
+  {
+   "threshold": 0.3,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 19,
+   "saved": 0.475
+  },
+  {
+   "threshold": 0.5,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 20,
+   "saved": 0.5
+  }
+ ]
+}
