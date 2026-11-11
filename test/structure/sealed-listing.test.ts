@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readSealedListing } from "../../src/approval/sealed-listing.js";
 import type { ListedSubject } from "../../src/approval/sealed-listing.js";
-import { nameChanges, scriptOf, sealedSection } from "../../src/approval/sealed-views.js";
+import { nameChanges, pairAliases, scriptOf, sealedSection } from "../../src/approval/sealed-views.js";
 import { structurePage, structureSection } from "../../src/approval/structure-views.js";
 import type { Viewer } from "../../src/approval/views.js";
 import { ApprovalConfig } from "../../src/config/approval.js";
@@ -196,6 +196,22 @@ describe("the listing under sealed-subject", () => {
     expect(page).not.toContain("Confirm its name");
     expect(page).toContain(`value="entity/${person}@1">`);
     expect(page).toContain("If this stays, tell the operator.");
+  });
+
+  it("links an entity held only for its confirmed name to its own item below (D14)", async () => {
+    const s = await setup();
+    const person = createEntity(s.deps, { type: "person", name: "Erika Beispiel", parent_id: null }).entity.id;
+    const items = pendingStructure(s.db);
+    const sealed = { readable: true as const, subjects: [], held: new Set([person]) };
+    const page = String(await structurePage(VIEWER, "acme", { items, groups: groupBySource(s.db, items), requests: [], sealed }, null, null));
+    expect(page).toContain(`<a class="pill-caution" href="#${person}">Confirm its name on its own first</a>`);
+    expect(page).toContain(`value="entity/${person}@1" disabled>`);
+  });
+
+  it("pairs aliases that look the same first, then the rest in order (D15)", () => {
+    expect(pairAliases(["Neu", "B\u0435a"], ["Bea", "Alt"])).toEqual([["B\u0435a", "Bea"], ["Neu", "Alt"]]);
+    expect(pairAliases(["B\u0435a", "Zusatz"], ["Bea"])).toEqual([["B\u0435a", "Bea"]]);
+    expect(pairAliases(["Neu"], ["Alt", "Weg"])).toEqual([]);
   });
 
   it("holds every item when the subjects cannot be read (fail-closed), and the page preselects no entity", async () => {

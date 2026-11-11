@@ -82,6 +82,24 @@ function warning(subject: Html | string, now: string, other: string, what: Html 
 
 const quoted = (text: string): Html => html`“<bdi>${text}</bdi>”`;
 
+/**
+ * Which new alias replaced which confirmed one: first those that look the same (equal `skeleton()`), the homoglyph
+ * case, then the rest in order when as many came as went. Whatever stays unpaired is named as new or gone.
+ */
+export function pairAliases(added: readonly string[], removed: readonly string[]): [string, string][] {
+  const pairs: [string, string][] = [];
+  const left = [...removed];
+  const rest: string[] = [];
+  for (const alias of added) {
+    const at = left.findIndex((was) => skeleton(was) === skeleton(alias));
+    const twin = at === -1 ? undefined : left.splice(at, 1)[0];
+    if (twin === undefined) rest.push(alias);
+    else pairs.push([alias, twin]);
+  }
+  if (rest.length !== left.length) return pairs;
+  return [...pairs, ...rest.flatMap((alias, i): [string, string][] => (left[i] === undefined ? [] : [[alias, left[i]]]))];
+}
+
 function aliasWarnings(s: ListedSubject): Html[] {
   if (s.confirmed === null) return [];
   const confirmed = s.confirmed.aliases;
@@ -90,12 +108,12 @@ function aliasWarnings(s: ListedSubject): Html[] {
   if (added.length === 0 && removed.length === 0) {
     return JSON.stringify(confirmed) === JSON.stringify(s.aliases) ? [] : [html`<p>The aliases are in another order than when the name was confirmed.</p>`];
   }
-  if (added.length === removed.length) {
-    return added.flatMap((alias, i) => warning(html`Alias ${quoted(alias)}: `, alias, removed[i] ?? "", html`the confirmed alias ${quoted(removed[i] ?? "")}`));
-  }
+  const pairs = pairAliases(added, removed);
+  const paired = new Set(pairs.flatMap(([now, was]) => [now, was]));
   return [
-    ...added.map((alias) => html`<p>The alias ${quoted(alias)} is new since the name was confirmed.</p>`),
-    ...removed.map((alias) => html`<p>The confirmed alias ${quoted(alias)} is gone.</p>`),
+    ...pairs.flatMap(([now, was]) => warning(html`Alias ${quoted(now)}: `, now, was, html`the confirmed alias ${quoted(was)}`)),
+    ...added.filter((alias) => !paired.has(alias)).map((alias) => html`<p>The alias ${quoted(alias)} is new since the name was confirmed.</p>`),
+    ...removed.filter((alias) => !paired.has(alias)).map((alias) => html`<p>The confirmed alias ${quoted(alias)} is gone.</p>`),
   ];
 }
 

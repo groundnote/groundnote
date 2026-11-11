@@ -43,7 +43,6 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   review: "Needs your review",
   mode: "This scope is set to confirm everything",
   "daily-limit": "The daily limit of automatic adoptions was reached",
-  "name-unconfirmed": "Confirm its name on its own first",
   "sealed-unreadable": "Not preselected: sealed subjects could not be read",
 };
 
@@ -317,9 +316,10 @@ function bulkRow(item: PendingItem, group: number, ticked: boolean, hold: Hold):
       ? html`<input type="checkbox" id="${id}" name="target" value="${target}" disabled>`
       : html`<input type="checkbox" id="${id}" name="target" value="${target}">`;
   const shown = item.waits.reasons.length > 0 || ticked ? reasonsOf(item) : ["review"];
-  const own = hold === "differs" ? ["name-unconfirmed"] : hold === "unreadable" ? ["sealed-unreadable"] : [];
-  const reasons = hold === null ? shown : [...shown.filter((r) => r !== "review"), ...own];
-  const above = hold === "listed" ? html`<p class="meta"><a class="pill-caution" href="#sealed-${item.id}">Confirm its name above first</a></p>` : "";
+  const reasons = hold === null ? shown : [...shown.filter((r) => r !== "review"), ...(hold === "unreadable" ? ["sealed-unreadable"] : [])];
+  const link = (href: string, text: string): Html => html`<p class="meta"><a class="pill-caution" href="${href}">${text}</a></p>`;
+  const above =
+    hold === "listed" ? link(`#sealed-${item.id}`, "Confirm its name above first") : hold === "differs" ? link(`#${item.id}`, "Confirm its name on its own first") : "";
   return html`<li>${box} <label class="check" for="${id}">${bulkLabel(item)}</label>${waits(reasons)}${above}${lettersWarning(item)}</li>`;
 }
 
