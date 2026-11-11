@@ -3029,14 +3029,16 @@ before the code review. Decisions: the end of this section. The cut builds on D4
     declared length; only a chunked body is counted while it streams and refused at the first chunk over the limit.
     The read has `BODY_READ_TIMEOUT_MS` = 90 s (`408 read-timeout`, the stream cancelled): 20 MiB need about
     1.9 Mbit/s, under the 120 s asked for.
-  - **Budget** (S2), after `EventReads`: before the first byte a request reserves its declared length, or its whole
-    limit when it declares none, per grant and over the instance, and gives it back in a `finally` after the seal,
-    also after a refusal. Per grant one body at the full limit (`max(256 KiB, max_document_bytes + 16 KiB)`), per
-    instance `DOCUMENTS_PER_INSTANCE` = 2 of them. With the factor 10 above, the documents in flight hold at most
+  - **Budget** (S2), after `EventReads`: before the first byte a multipart with the document limit reserves its
+    declared length, or its whole limit when it declares none, per grant and over the instance, and gives it back in a
+    `finally` after the seal, also after a refusal. Per grant one body at the full limit (`max_document_bytes +
+    16 KiB`), per instance `DOCUMENTS_PER_INSTANCE` = 2 of them. A JSON value and any other body of up to 256 KiB
+    reserves nothing (S5 of the review): slow documents never hold a value off; read time and 413 stay. With the factor 10 above, the documents in flight hold at most
     about 2 × 20 MiB × 10 ≈ 400 MiB at the ceiling. No place: `503 sealed-busy` with `Retry-After: 90` and
     `retry_after_s` (a place is free at the latest after one read's time).
   - The multipart is parsed in memory by Hono's `parseBody` (`hono/utils/body`, the runtime's `formData()`) on a
-    fresh `Request` over the route's own buffer, so the route's request keeps no `bodyCache`; no file is written. The file part is named `file` and occurs exactly
+    fresh `Request` over the route's own buffer, so the route's request keeps no `bodyCache`; no file is written. The
+    import depends on the pinned Hono; `test/http/sealed-document.test.ts` runs with every Hono update. The file part is named `file` and occurs exactly
     once; every field at most once; an unknown field, a second file, an empty file or a `subject` that is no JSON is
     `400 validation-failed` with path and code only.
   - `media_type` is the part's own `content-type`, never sniffed, checked against `MediaType` of the envelope
@@ -3050,7 +3052,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
     of the limit + 1, a body over limit and overhead as a stream and by `content-length`, an endless stream stopped
     near the limit, JSON at 256 KiB and 256 KiB + 1 with JSON, another and no content type under a larger document
     limit, `403` without `sealed-write` before a byte is read, 256 KiB for a grant without a vault scope, `503
-    sealed-busy` for the grant's and the instance's budget and its release after success and refusal, an empty temp
+    sealed-busy` for the grant's and the instance's budget and its release after success and refusal, a JSON value
+    sealed while the budget is full, an empty temp
     directory while the parsed document is held and sealed and after the answer, off state, media type, the config
     refusal).
 

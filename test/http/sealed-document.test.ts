@@ -15,6 +15,8 @@ import { chainKeys, pinEpoch, strictSet, type ChainKeys } from "../support/seale
 import { accessApp, AUD, body, type AppFixture, type FixtureOptions } from "./fixture.js";
 
 // A document on `POST /v1/sealed` (architecture.md §16.13 3d). Bytes, file name and names are invented; nothing is a real document.
+// The route parses the multipart with `hono/utils/body`, an import that depends on the pinned Hono: run this file on every
+// Hono update.
 
 const ANNA = "anna@example.org";
 const BERTA = "berta@example.org";
@@ -339,6 +341,9 @@ describe("POST /v1/sealed with a document", () => {
     const bertaSeal = send(f, berta.stream, {}, MULTIPART, BERTA);
     await berta.reading;
     expect((await send(f, document, {}, MULTIPART, CARLA)).status).toBe(503);
+    // A JSON value never reserves from the document budget (S5): it is sealed while the budget is full.
+    const value = { scope: "acme", kind: "tax-id", subject: { type: "entity", ref: `entity/${f.entity}` }, value: "ERFUNDEN-TESTWERT-5150" };
+    expect((await send(f, Buffer.from(JSON.stringify(value)), {}, "application/json", CARLA)).status).toBe(201);
     anna.open();
     berta.open();
     expect([(await annaSeal).status, (await bertaSeal).status]).toEqual([201, 201]);
