@@ -1,7 +1,9 @@
 import { performance } from "node:perf_hooks";
 import { describe, expect, it, vi } from "vitest";
 import type { RerankerConfig } from "../../../src/config/file.js";
+import type { GrantKind } from "../../../src/db/ops-store.js";
 import { jsonLogger } from "../../../src/log.js";
+import { RELATION_GRANT, SUPPORT_GRANT } from "../../../src/memory/runtime.js";
 import { recordUsage } from "../../../src/search/rerank/budget.js";
 import { estimatedInputTokens, jevClient } from "../../../src/search/rerank/jev-client.js";
 import { RERANK_CALLS_PER_GRANT, RERANK_CALLS_PER_INSTANCE, RERANK_CANDIDATES, RerankStage, type RerankScope } from "../../../src/search/rerank/stage-c.js";
@@ -426,6 +428,68 @@ describe("the agents' cap (D435)", () => {
     expect(usageRows(busy.stores)).toEqual([]);
     expect((await run(busy.stores, BODY, NOW, SETTINGS, stages, agent(2))).stages.c).toMatchObject({ state: "budget", reason: expect.stringContaining("for agent grants") as unknown });
     expect((await run(busy.stores, BODY, NOW, SETTINGS, stages)).stages.c.state).toBe("ran");
+  });
+
+  it("answers budget with the cap reached exactly, and reranks just under it", async () => {
+    const reached = world();
+    spend(reached, "agent:1", 1_000_000);
+    const atCap = await run(reached.stores, BODY, NOW, SETTINGS, stagesWith(reached, new FakeJev([SCORED]), { ...ON, monthly_cap_usd_agents: 0.042 }), agent(2));
+    expect(atCap.stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0.042 USD for agent grants reached (2026-11, Europe/Berlin)" });
+
+    const under = world();
+    spend(under, "agent:1", 999_999);
+    const jev = new FakeJev([SCORED]);
+    expect((await run(under.stores, BODY, NOW, SETTINGS, stagesWith(under, jev, { ...ON, monthly_cap_usd_agents: 0.042 }), agent(2))).stages.c.state).toBe("ran");
+    expect(jev.calls).toHaveLength(1);
+  });
+
+  it("with a cap of 0 an agent never reranks, a person and a service do", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED, SCORED]);
+    const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd_agents: 0 });
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, agent(1))).stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0 USD for agent grants reached (2026-11, Europe/Berlin)" });
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "person:4", kind: "person", channel: "mcp" } })).stages.c.state).toBe("ran");
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:5", kind: "service", channel: "api" } })).stages.c.state).toBe("ran");
+    expect(jev.calls).toHaveLength(2);
+    expect(stages.c?.readiness(["acme"], "agent:1", "agent")).toBe("budget");
+    expect(stages.c?.readiness(["acme"], "person:4", "person")).toBe("on");
+    expect(stages.c?.readiness(["acme"], "service:5", "service")).toBe("on");
+  });
+
+  it("counts the month in the instance zone, not in UTC", () => {
+    const w = world();
+    const usage = (at: string, grantId: string): void => {
+      recordUsage(w.stores.ops, { now: new Date(at), zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId, calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    };
+    // 2026-11-01T00:30 CET: in Berlin a new month has begun, in UTC it is still October
+    const stage = (): RerankStage =>
+      new RerankStage({ reranker: { ...ON, monthly_cap_usd_agents: 0.04 }, scopes: SCOPES, client: jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: new FakeJev([]).fetch, now: () => performance.now() }), ops: w.stores.ops, zone: "Europe/Berlin", now: () => new Date("2026-10-31T23:30:00.000Z"), log: jsonLogger(() => undefined) });
+    // 23:30 CET on 31 October: last month's spending
+    usage("2026-10-31T22:30:00.000Z", "agent:1");
+    expect(stage().readiness(["acme"], "agent:2", "agent")).toBe("on");
+    // 00:10 CET on 1 November, still 31 October in UTC: this month's
+    usage("2026-10-31T23:10:00.000Z", "agent:1");
+    expect(stage().readiness(["acme"], "agent:2", "agent")).toBe("budget");
+  });
+
+  it("the service's own uses do not count for the agents' cap", async () => {
+    const w = world();
+    for (const grantId of ["service:quality", SUPPORT_GRANT, RELATION_GRANT]) spend(w, grantId, 1_000_000);
+    const jev = new FakeJev([SCORED]);
+    const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd_agents: 0.04 });
+    expect(stages.c?.readiness(["acme"], "agent:1", "agent")).toBe("on");
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, agent(1))).stages.c.state).toBe("ran");
+  });
+
+  it("a grant of an unknown kind is held to the agents' cap, and its usage counts for it", async () => {
+    const w = world();
+    const robot = "robot" as GrantKind;
+    const stages = stagesWith(w, new FakeJev([]), { ...ON, monthly_cap_usd_agents: 0 });
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "robot:9", kind: robot, channel: "mcp" } })).stages.c).toMatchObject({ state: "budget", reason: expect.stringContaining("for agent grants") as unknown });
+
+    const spent = world();
+    spend(spent, "robot:9", 1_000_000);
+    expect(stagesWith(spent, new FakeJev([]), { ...ON, monthly_cap_usd_agents: 0.042 }).c?.readiness(["acme"], "agent:2", "agent")).toBe("budget");
   });
 });
 
