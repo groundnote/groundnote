@@ -159,6 +159,17 @@ describe("POST /v1/sealed/operations (draft)", () => {
     expect(ref).not.toHaveProperty("sealed_label");
   });
 
+  // The former counter-test "a label a person set on the approval page has no named" is gone: approval writes only
+  // confirm, revert and archive (0002), none of which gives a name, so no such label exists.
+  it("names the agent when a person brings an agent's name back by revert and then confirms it", async () => {
+    const f = await app();
+    entityVersion(f, 3, { name: "Erika Muster", changed_by: "service:7", changed_at: "2026-11-01T11:00:00Z" });
+    entityVersion(f, 4, { name: "Erika Beispiel", change: "revert", channel: "approval", changed_by: "person:9", changed_at: "2026-11-01T12:00:00Z" });
+    entityVersion(f, 5, { name: "Erika Beispiel", change: "confirm", channel: "approval", changed_by: "person:9", changed_at: "2026-11-01T12:30:00Z" });
+    const ref = (JSON.parse((await drafted(f)).text) as { refs: Record<string, unknown>[] }).refs[0];
+    expect(ref).toMatchObject({ subject_label: "Erika Beispiel", named: { by: "person:1", at: "2026-11-01T10:00:00Z" } });
+  });
+
   it("names the agent when a person brings an agent's name back by revert", async () => {
     const f = await app();
     insert(f.stores.scopes.open("acme"), "sealed_version_subject", { entry_id: "acme-s0001", n: 1, seq: 2, subject_type: "entity", subject_ref: `entity/${f.entity}`, subject_label: "Erika Muster", by: "person:1", at: "2026-11-01T13:00:00Z" });
