@@ -23,6 +23,12 @@ All notable changes to this project are documented here. The format follows
   pruning the shared page cache and without starting a summary. `search_rules` of an agent starts no check before
   quoting: its passage heads stay `unchecked: off` and `stages.check` is `off` ("only for a person or a service"),
   no request goes to Notion and no page is queued. Persons see every tool and prompt and get the check as before.
+- Doctor check `agent-grants` (architecture.md §5.4, D433, slice G5): warns for an active agent grant that expires
+  within 7 days or has expired, and for an `agent-bearer` grant while `GROUNDNOTE_AUTH_MODE` is `cloudflare-access`,
+  which never reads a `gna_` bearer; each line names `grants add` or `grants disable`, and a grant only by id and
+  fingerprint. The guides (`mcp-clients.md`, `security.md`, `agents.md`) give each mode its steps for an agent grant:
+  a Cloudflare service token with a Service Auth policy behind Access, a `gna_` bearer without. Corrected: a service
+  token works on `/mcp` only together with an agent grant, never with a service grant.
 - Optional agent application on the MCP channel (architecture.md §5.1, D431): `access.aud_mcp_agent` with
   `access.agent_emails` (both or neither). A JWT valid for that audience is accepted on `/mcp` only and only for a
   listed e-mail, else 401, also when a person grant exists for the e-mail or the token names `aud_mcp` as well;

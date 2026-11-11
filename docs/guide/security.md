@@ -39,7 +39,8 @@ for those addresses, on `/mcp` only, so a person who signs in there never reache
 address still needs its own person grant with the rights you give it; on `/approval` it is refused whatever its
 grant says. Turn on Managed OAuth on this application as well, so MCP clients can sign in there, and route only
 `/mcp` of its hostname to Groundnote. Groundnote's `401` names the protected-resource metadata under `public_url`,
-which sits behind the first MCP application, not behind this one.
+which sits behind the first MCP application, not behind this one. A program that needs no address of its own reads
+with an agent grant and a Cloudflare service token instead (section 2).
 
 > [!WARNING]
 > `dev-token` mode (a shared bearer token) is for local tests only. Never publish its port on a public interface.
@@ -56,8 +57,9 @@ A **grant** gives a person or a service access to named scopes with named rights
 
 | Who | Rights | Notes |
 |---|---|---|
-| Agent that searches | `read` | One read-only service token per agent. |
-| Agent that files proposals | `read`, `propose` | Cannot confirm, reject or revoke. No MCP tool can. |
+| Program that searches on `/mcp` | `read` (agent grant) | One agent grant per program, with an expiry (below). A service grant does not work on `/mcp`. |
+| Assistant that files proposals | `read`, `propose` | The person grant of the person it works for. Cannot confirm, reject or revoke. No MCP tool can. |
+| Program on the HTTP API `/v1/*` | `read`, `propose` (service grant) | Feeders, scripts, the paperless connector. |
 | Approver | `read`, `decide` | A person, signed in through Access. |
 | Person who erases data | `redact` (plus `decide` to approve) | `redact` is for persons only; a service grant with it is refused. |
 | Extraction runner | `extract` | Nothing else ([Extraction](extraction.md)). |
@@ -70,6 +72,28 @@ docker exec groundnote groundnote grants disable service:3
 
 `service:3` stands for the id printed by `grants list`. Service tokens are shown once and stored only as SHA-256
 hashes. A leaked token is disabled with `grants disable`.
+
+**Agent grants** (`--kind agent`) are how a program reads on `/mcp` without a person who signs in. A service
+grant never applies on `/mcp`, and its token or Cloudflare service token there answers `401`: on `/mcp` a
+service token works only together with an agent grant for its Client ID. An agent grant
+
+- holds only `read`, never more; there is no `--rights` for it;
+- always expires, after 1 to 90 days (`--expires-in`); `groundnote doctor` warns 7 days ahead and for an expired
+  grant that is still active (`agent-grants`);
+- may call only an allow-list of twelve read tools and is offered only the prompt `prepare_reply`; a read tool added
+  later stays closed to it until it is listed;
+- writes nothing but its `search_log` rows (the audit of every call) and stage c spend booked to its own grant,
+  capped by `monthly_cap_usd_per_grant`. It runs no check before quoting and fills no shared cache.
+
+Behind Access it logs in with a Cloudflare service token, admitted by a Service Auth policy on the `/mcp`
+application; without Access with a `gna_` bearer token, which `cloudflare-access` mode never reads. Steps, check
+and way back for both: [Connect an MCP client](mcp-clients.md#a-program-of-its-own-agent-grant).
+
+```sh
+docker exec groundnote groundnote grants add --kind agent --scope sales --expires-in 30 \
+  --access-common-name 0123456789abcdef0123456789abcdef.access --label "nightly report"
+docker exec groundnote groundnote grants disable agent:2
+```
 
 ### 3. Keys and their second copy
 
