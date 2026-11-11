@@ -211,16 +211,6 @@ export const SealedRevoke = z.object({
   at: Instant,
 }).strict();
 
-/** Instance-wide: no `scope`, one entry per scope whose strict chain lists the signer (16.9, Q8). */
-export const SealedRevocationHead = z.object({
-  v: z.literal(1),
-  instance: ScopeName,
-  signer: SshFingerprint,
-  seq: z.number().int().min(1),
-  at: Instant,
-  scopes: z.array(z.object({ scope: ScopeName, digest: Sha256 }).strict()).min(1),
-}).strict();
-
 /**
  * The interactive holder's confirmation that a person compared old and new fingerprints in its window (D420): signed
  * with its `signing_key` from the epoch the confirmed one builds on (its `base` for a rebase), at strict epoch 1 from that
@@ -243,7 +233,6 @@ export const SEALED_STATEMENTS = {
   "groundnote-sealed-seal": SealedSeal,
   "groundnote-sealed-dismiss": SealedDismiss,
   "groundnote-sealed-revoke": SealedRevoke,
-  "groundnote-sealed-revocation-head": SealedRevocationHead,
   "groundnote-sealed-pin": SealedPinConfirm,
 } as const;
 export type SealedNamespace = keyof typeof SEALED_STATEMENTS;
