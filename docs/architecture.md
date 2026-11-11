@@ -1681,7 +1681,7 @@ a person signed, released by a key holder outside the host. Rationale, threat mo
 cryptography and spikes: [proposals/sealed-vault.md](proposals/sealed-vault.md) ("proposal §n"). This
 section fixes names, shapes and owners and closes gaps the proposal left ("Contract fixes", 16.12); every
 part names the PR of proposal §17 that builds it, and nothing exists in `src/` before that PR merges.
-Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423, D424, D425, D426, D427.
+Decisions, spike results and open points: 16.12. Terms: [glossary.md](glossary.md); deviations D417, D418, D419, D420, D421, D422, D423, D424, D425, D426, D427, D428.
 
 ### 16.1 Invariants of the sealed store
 
@@ -2700,8 +2700,7 @@ the plausibility check (A18).
 **Status: proposed, not built.** PR 3 of proposal §17 (store, create paths, registries, AT-S1) and the graph
 migration of 16.4 (`review.via`, #87) are built as five sub-PRs in the order below. Each ends with `pnpm lint`,
 `pnpm typecheck`, `pnpm test`, its docs (this section, cli.md, glossary where named) and a security review
-before the code review. Decisions: the end of this section. The cut goes up only after #102 (D427) has merged;
-it is then rebased and D428 is named in the introduction of §16 (B4).
+before the code review. Decisions: the end of this section. The cut builds on D427 (#103, B4).
 
 **Rules for every sub-PR.**
 
@@ -2722,6 +2721,16 @@ it is then rebased and D428 is named in the introduction of §16 (B4).
 - **Migrations.** The next free scope number is 0043; 0039 is taken and stays untouched. PR 3 needs no ops
   migration (the next free ops number would also be 0043).
 - **Production.** The `sealed` block stays absent in production until PR 8 (16.3).
+- **Contract of D427.**
+  - *Separate machines.* PR 3 is the first PR that seals to `standard`. S1 and S3 hold for `standard` only
+    where host and always-on holder run on separate machines (16.1, 16.12). PR 3 does not check that; the
+    doctor warning comes with PR 4. Because of the production rule above, no `standard` blob exists in
+    production before that warning.
+  - *`release.operation_max_days`, the holder bound of 7 days and `SealedRevokeReceipt`* belong to PR 4 and 6.
+    PR 3 writes no operation and no revocation, and its config refuses `release` like every key that is
+    not yet built (16.3).
+  - *Public identifiers* are refused as a kind from PR 6 (16.3). PR 3 accepts any configured kind, so its
+    tests and examples use only non-public kinds (`tax-id`, `id-card-no`), never one that PR 6 will refuse.
 
 **3a Graph: `review.via` and the confirmed name.** Touches no sealed table.
 
@@ -2772,7 +2781,8 @@ it is then rebased and D428 is named in the introduction of §16 (B4).
 
 **3b Store and `POST /v1/sealed` for values.**
 
-- Config (`src/config/sealed.ts`, 16.3): `subject_types` (default `person`, `organisation`) and `kinds.*.valid_until`.
+- Config (`src/config/sealed.ts`, 16.3): `subject_types` (default `person`, `organisation`) and `kinds.*.valid_until`;
+  `release`, `purposes` and the other later keys stay refused.
 - Rights (`src/auth/`): `sealed-write` in the maxima of `mcp`, `api` and `approval` (16.7). Issue #82 covers the
   auth change (AGENTS.md).
 - Files:
@@ -2965,7 +2975,7 @@ it is then rebased and D428 is named in the introduction of §16 (B4).
   without a confirmed name; `confirmedName` counts only versions after its newest revival (3a).
 - B3: no new export format number. No release has shipped one (CHANGELOG `[0.1.0] - Unreleased`, no release
   tag), so `review.via` joins the current unreleased format.
-- B4: the cut goes up after #102 (D427) has merged; then it is rebased and D428 is named in the introduction of §16.
+- B4: the cut goes up after D427 (#103); rebased onto it, D428 named in the introduction of §16.
 - B5: the exception `sealed-subject` comes with 3b, so every sub-PR lands safely on its own.
 - C1: the name rules (`409 name-unconfirmed` for bulk and move, the single confirm with nothing pending) bind only
   in scopes under `sealed.scopes`; other scopes stay unchanged, which a test of 3a shows.
