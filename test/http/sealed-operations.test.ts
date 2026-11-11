@@ -164,7 +164,7 @@ describe("POST /v1/sealed/operations (draft)", () => {
   it("names the agent when a person brings an agent's name back by revert and then confirms it", async () => {
     const f = await app();
     entityVersion(f, 3, { name: "Erika Muster", changed_by: "service:7", changed_at: "2026-11-01T11:00:00Z" });
-    entityVersion(f, 4, { name: "Erika Beispiel", change: "revert", channel: "approval", changed_by: "person:9", changed_at: "2026-11-01T12:00:00Z" });
+    entityVersion(f, 4, { name: "Erika Beispiel", status: "unconfirmed", change: "revert", channel: "approval", changed_by: "person:9", changed_at: "2026-11-01T12:00:00Z" });
     entityVersion(f, 5, { name: "Erika Beispiel", change: "confirm", channel: "approval", changed_by: "person:9", changed_at: "2026-11-01T12:30:00Z" });
     const ref = (JSON.parse((await drafted(f)).text) as { refs: Record<string, unknown>[] }).refs[0];
     expect(ref).toMatchObject({ subject_label: "Erika Beispiel", named: { by: "person:1", at: "2026-11-01T10:00:00Z" } });
