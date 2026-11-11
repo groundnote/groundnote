@@ -707,6 +707,13 @@ Body limits: 10 MiB on `/v1/sources` and `/v1/events/jamie/:feeder`, 256 KiB els
 100), `after` = rule id (order by `seq`). Routes of the sealed store (`/v1/sealed/*`, `/approval/sealed/*`,
 `/keyholder/v1/*`): section 16.10, not built.
 
+Listener (`src/http/listen.ts`, every public route): `headersTimeout` 20 s and `requestTimeout` 120 s while the request
+arrives, checked every 5 s; `keepAliveTimeout` 5 s once an answer is out; and an idle timeout of 60 s
+(`IDLE_TIMEOUT_MS`, D430) without progress in either direction, also while the answer is sent. Progress is a byte read,
+a write completed, or a large write the client drains, however slowly. A connection without progress for 60 s is
+destroyed with its buffers and its request gets no answer. A route that streams or long-polls sends within that time;
+no route does today. The ops listener on its Unix socket has no idle timeout (D430).
+
 ### 6.1 Shared schemas (`domain/schemas.ts`)
 
 ```ts
@@ -778,7 +785,8 @@ holds it, so it costs only what it sends and a feeder without `content-length` r
 source-busy` while it is read once a budget is full. The place goes back in a `finally` once the request is answered,
 with success or an error. Without a place the answer is `503 source-busy` with `Retry-After: 90` and `retry_after_s:
 90`; `groundnote sources import` waits for it as for a 429. The body has 90 s to arrive (`408 read-timeout`; 10 MiB in
-that time needs about 0.9 Mbit/s). Held heap per body byte once the body is parsed, measured with Node 22: the read
+that time needs about 0.9 Mbit/s); a body that stops for 60 s loses its connection earlier, without an answer (the
+listener's idle timeout, D430). Held heap per body byte once the body is parsed, measured with Node 22: the read
 buffer 1, the decoded string 1 (2 once a single character lies outside Latin-1), the parsed value from about 0 for long
 strings up to about 21 for a body of empty objects (`[{},{},…]`), so 24 at most; the instance's budget thus holds at most
 about 720 MiB of heap, a text body about 120 MiB. Factor and bound are the heap held after parsing: while `JSON.parse`

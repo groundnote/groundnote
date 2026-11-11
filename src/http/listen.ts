@@ -19,12 +19,23 @@ export const HEADERS_TIMEOUT_MS = 20_000;
 export const REQUEST_TIMEOUT_MS = 120_000;
 const CONNECTIONS_CHECK_MS = 5_000;
 
-/** Binds an app's fetch handler to `host:port`; port 0 picks a free port. */
-export function listen(fetch: FetchHandler, host: string, port: number): Promise<Listener> {
+/**
+ * `requestTimeout` ends once the request is in and `keepAliveTimeout` starts once the answer is out, so a client
+ * that stops reading held its answer in memory for as long as it liked. Node's socket timeout fires after this
+ * long without progress: a byte read, a write completed, or a large write that moved on (net.js compares the
+ * write queue before it fires). A slow reader and a stream that sends within the time stay open; a peer that
+ * moves nothing for 60 s is destroyed with its buffers. 60 s is nginx's `send_timeout` and
+ * `client_body_timeout`, and longer than any handler works without traffic (D430, docs/architecture.md §6).
+ */
+export const IDLE_TIMEOUT_MS = 60_000;
+
+/** Binds an app's fetch handler to `host:port`; port 0 picks a free port. Tests shorten `idleTimeoutMs`. */
+export function listen(fetch: FetchHandler, host: string, port: number, idleTimeoutMs = IDLE_TIMEOUT_MS): Promise<Listener> {
   const server = createAdaptorServer({
     fetch,
     serverOptions: { headersTimeout: HEADERS_TIMEOUT_MS, requestTimeout: REQUEST_TIMEOUT_MS, connectionsCheckingInterval: CONNECTIONS_CHECK_MS },
   });
+  server.setTimeout(idleTimeoutMs);
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, host, () => {
