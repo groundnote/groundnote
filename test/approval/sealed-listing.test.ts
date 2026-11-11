@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 /** A scope with one pending person an assistant created and a sealed value of it; `sealed` sets the config block. */
-async function setup(sealed: boolean): Promise<{ page: () => Promise<string>; person: string }> {
+async function setup(sealed: boolean): Promise<{ page: () => Promise<string>; overview: () => Promise<string>; person: string }> {
   const f = await accessApp(["acme"], sealed ? { config: { sealed: SEALED } } : {});
   fixtures.push(f);
   const agent = f.person("agent@example.org", ["acme"], ["read", "propose"]);
@@ -43,7 +43,8 @@ async function setup(sealed: boolean): Promise<{ page: () => Promise<string>; pe
   const committed = commitSeal(db, ctx, prepared.prepared, NOW);
   if (!committed.ok) throw new Error(committed.code);
   const jwt = await f.sign({ email: ANNA }, { aud: AUD.approval });
-  return { person, page: async () => (await f.app.request("/approval/structure?scope=acme", { headers: { "cf-access-jwt-assertion": jwt } })).text() };
+  const get = async (path: string): Promise<string> => (await f.app.request(path, { headers: { "cf-access-jwt-assertion": jwt } })).text();
+  return { person, page: () => get("/approval/structure?scope=acme"), overview: () => get("/approval") };
 }
 
 describe("/approval/structure with sealed subjects", () => {
@@ -54,16 +55,24 @@ describe("/approval/structure with sealed subjects", () => {
     expect(text).toContain(`id="sealed-${person}"`);
     expect(text).toContain("groundnote:sealed/acme/s0001@1");
     expect(text).toContain("Confirm this name");
-    expect(text).toContain("Confirm its name on its own first");
-    expect(text).not.toContain(`value="entity/${person}@1" checked`);
+    expect(text).toContain(`<a class="pill-caution" href="#sealed-${person}">Confirm its name above first</a>`);
+    expect(text, "D9: the server would refuse it, so the box is disabled").toContain(`value="entity/${person}@1" disabled>`);
+    expect(text).toContain(`<a href="#sealed-${person}">Its name waits above, under Names of sealed subjects</a>`);
+    expect(text).toContain("1 name of a sealed subject waits for your confirmation.");
     expect(text).not.toContain(VALUE);
   });
 
+  it("counts the waiting name on the overview and links to it (D6)", async () => {
+    const { overview } = await setup(true);
+    expect(await overview()).toContain('<a href="/approval/structure?scope=acme#sealed-h">1 name of a sealed subject waits for your confirmation.</a>');
+  });
+
   it("is off without the sealed block: no listing, and the bulk form preselects as before", async () => {
-    const { page, person } = await setup(false);
+    const { page, overview, person } = await setup(false);
     const text = await page();
     expect(text).not.toContain("Names of sealed subjects");
     expect(text).not.toContain("groundnote:sealed/");
     expect(text).toContain(`value="entity/${person}@1" checked`);
+    expect(await overview()).not.toContain("sealed subject");
   });
 });

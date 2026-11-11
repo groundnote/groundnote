@@ -278,7 +278,7 @@ function registerPages(app: App, deps: RouteDeps): void {
         scope,
         proposals: openProposals(db),
         locked: false,
-        structure: structureSection(scope, structureSummary(db)),
+        structure: structureSection(scope, structureSummary(db), isSealedScope(deps.config.sealed, scope) ? readSealedListing(db, scope, [], deps.log) : NOTHING_SEALED),
         policy: html`${scopePolicy(scope, scopeCounts(db, scope, deps.config, deps.config.zone, deps.now()))}${redactEntryLink(viewer(caller, deps), scope)}`,
       };
     });

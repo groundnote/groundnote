@@ -28,6 +28,8 @@ export interface ListedSubject {
   entries: { kind: string; ref: string }[];
   /** A pending or adopted version a person can take back. */
   revertable: boolean;
+  /** The revert archives the entity, since what it takes back is the create (as on the other items). */
+  revertArchives: boolean;
   unusualCharacters: boolean;
 }
 
@@ -44,6 +46,8 @@ function listedSubject(db: Db, scope: string, id: string): ListedSubject[] {
   const confirmed = confirmedName(db, id);
   const labels = versionsOfEntity(db, id).flatMap((row) => (row.label === null ? [] : [row.label]));
   const aliases = aliasesOf(entity);
+  const pending = pendingVersions(db, id);
+  const adopted = adoptedVersions(db, id);
   return [
     {
       id,
@@ -55,7 +59,8 @@ function listedSubject(db: Db, scope: string, id: string): ListedSubject[] {
       labels: [...new Set(labels)],
       givenBy: nameGivenBy(db, id),
       entries: sealedEntriesOf(db, scope, id),
-      revertable: pendingVersions(db, id).length > 0 || adoptedVersions(db, id).length > 0,
+      revertable: pending.length > 0 || adopted.length > 0,
+      revertArchives: (pending.length > 0 ? pending[0] : adopted.at(-1)) === 1,
       unusualCharacters: [entity.name, ...aliases, ...labels].some((text) => hasUnusualCharacter(text)),
     },
   ];

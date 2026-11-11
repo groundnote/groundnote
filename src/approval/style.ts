@@ -181,8 +181,12 @@ form.bulk { margin-top: 0.75rem; }
   border-top: 1px solid var(--line); scroll-margin-top: 1rem; }
 .change:target { border-top: 3px solid var(--accent); }
 .change > * { min-width: 0; }
-.change h2 { margin: 0.5rem 0 0.25rem; font-size: 1.25rem; overflow-wrap: anywhere; }
-.change h2 .meta { font-size: 0.9375rem; font-weight: 400; }
+.change h2, .change h3 { margin: 0.5rem 0 0.25rem; font-size: 1.25rem; overflow-wrap: anywhere; }
+.change h2 .meta, .change h3 .meta { font-size: 0.9375rem; font-weight: 400; }
+.change code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1em; }
+.check-name { margin-top: 0.75rem; font-size: 0.9375rem; }
+.check-name p + p { margin-top: 0.5rem; }
+.refs > li { overflow-x: auto; overflow-wrap: normal; white-space: nowrap; }
 .change .facts { margin-top: 0.75rem; }
 @media (min-width: 60rem) {
   .change { grid-template-columns: minmax(0, 1fr) 20rem; align-items: start; }

@@ -1,6 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readSealedListing } from "../../src/approval/sealed-listing.js";
-import { differingCodePoints, sealedSection } from "../../src/approval/sealed-views.js";
+import type { ListedSubject } from "../../src/approval/sealed-listing.js";
+import { nameChanges, scriptOf, sealedSection } from "../../src/approval/sealed-views.js";
+import { structurePage, structureSection } from "../../src/approval/structure-views.js";
 import type { Viewer } from "../../src/approval/views.js";
 import { ApprovalConfig } from "../../src/config/approval.js";
 import { SealedConfig } from "../../src/config/sealed.js";
@@ -10,6 +12,7 @@ import { encryptToRecipients } from "../../src/keys/age.js";
 import { jsonLogger, type Logger } from "../../src/log.js";
 import { commitSeal, prepareSeal } from "../../src/sealed/store.js";
 import { listedUnderSealedSubject } from "../../src/sealed/subjects.js";
+import { groupBySource, pendingStructure, structureSummary } from "../../src/structure/pending.js";
 import { bulkConfirm } from "../../src/structure/bulk.js";
 import { mergeEntities, splitEntity } from "../../src/structure/merge.js";
 import { decideMoveRequest } from "../../src/structure/move-requests.js";
@@ -122,18 +125,36 @@ describe("the listing under sealed-subject", () => {
     expect(listing(s)).toMatchObject({ readable: true, subjects: [{ id: from, confirmed: null, labels: ["Anna Beispiel"] }] });
   });
 
-  it("shows a homoglyph rename as code points against the confirmed name and the sealed label", async () => {
+  it("names a homoglyph by position, script and code point, marks it under Name now and warns once (D1, D7, D8)", async () => {
     const s = await setup();
     const person = createEntity(s.deps, { type: "person", name: "Anna Beispiel", parent_id: null }).entity.id;
     expect(confirmSingly(s, person).ok).toBe(true);
     await seal(s, person);
-    intakeUpdate(s.deps, { id: person, name: "Аnna Beispiel", reason: "Schreibweise aus der Mail", force: false }, s.intake);
+    intakeUpdate(s.deps, { id: person, name: "\u0410nna Beispiel", reason: "Schreibweise aus der Mail", force: false }, s.intake);
     expect(listed(s, person)).toBe(true);
     const page = String(await sealedSection(VIEWER, listing(s)));
-    expect(page).toContain("the confirmed name");
-    expect(page).toContain("<code>U+0410</code> where the confirmed name has <code>U+0041</code>");
-    expect(page).toContain("<code>U+0410</code> where the name it was sealed under has <code>U+0041</code>");
+    expect(page).toContain("Name changed since confirmed");
+    expect(page).toContain("<strong>Check this name</strong>");
+    expect(page).toContain(
+      "Looks the same but is a different name: letter 1 is Cyrillic <bdi>\u0410</bdi> (<code>U+0410</code>), the confirmed name has Latin <bdi>A</bdi> (<code>U+0041</code>). Confirm only if that is intended.",
+    );
+    expect(page, "the label equals the confirmed name: no second warning").not.toContain("the name it was sealed under");
+    expect(page).toContain("<dd lang=\"\"><bdi><mark>\u0410</mark>nna Beispiel</bdi></dd>");
     expect(page).toContain("Unusual characters");
+  });
+
+  it("shows a differing alias as the name is shown, and isolates every name in bdi (D2, S2)", async () => {
+    const subject: ListedSubject = {
+      id: "acme-e0007", version: 3, type: "person", name: "Bea Muster", aliases: ["B\u0435a", "\u202Etsum"], confirmed: { name: "Bea Muster", aliases: ["Bea", "\u202Etsum"] },
+      labels: ["Bea Muster"], givenBy: undefined, entries: [{ kind: "tax-id", ref: "groundnote:sealed/acme/s0003@1" }], revertable: true, revertArchives: true, unusualCharacters: true,
+    };
+    const page = String(await sealedSection(VIEWER, { readable: true, subjects: [subject], held: new Set() }));
+    expect(page).toContain(
+      "Alias “<bdi>B\u0435a</bdi>”: Looks the same but is a different name: letter 2 is Cyrillic <bdi>\u0435</bdi> (<code>U+0435</code>), the confirmed alias “<bdi>Bea</bdi>” has Latin <bdi>e</bdi> (<code>U+0065</code>).",
+    );
+    expect(page).toContain("<bdi>\u202Etsum</bdi>");
+    expect(page).toContain("<h3 id=\"hs-acme-e0007\"><bdi lang=\"\">Bea Muster</bdi>");
+    expect(page, "D3: the revert names what it does").toContain("Revert: archive the new entity");
   });
 
   it("escapes every name it shows", async () => {
@@ -145,10 +166,36 @@ describe("the listing under sealed-subject", () => {
     expect(page).toContain("&lt;script&gt;");
   });
 
-  it("names the differing code points after the common start and end", () => {
-    expect(differingCodePoints("Аnna", "Anna")).toEqual({ now: ["U+0410"], other: ["U+0041"] });
-    expect(differingCodePoints("Anna B.", "Anna")).toEqual({ now: ["U+0020", "U+0042", "U+002E"], other: [] });
-    expect(differingCodePoints("Anna", "Anna")).toEqual({ now: [], other: [] });
+  it("names each differing letter after the common start and end, and its script", () => {
+    expect(nameChanges("\u0410nn\u0430", "Anna")).toEqual([{ at: 0, now: ["\u0410"], other: ["A"] }, { at: 3, now: ["\u0430"], other: ["a"] }]);
+    expect(nameChanges("Anna B.", "Anna")).toEqual([{ at: 4, now: [" ", "B", "."], other: [] }]);
+    expect(nameChanges("Anna", "Anna")).toEqual([]);
+    expect(["A", "\u0410", "\u03B1", "7", "\u0F40"].map(scriptOf)).toEqual(["Latin", "Cyrillic", "Greek", "digit or sign", "other"]);
+  });
+
+  it("counts waiting names in the intro, the empty line and the overview (D5, D6)", async () => {
+    const s = await setup();
+    const person = createEntity(s.deps, { type: "person", name: "Erika Beispiel", parent_id: null }).entity.id;
+    await seal(s, person);
+    expect(bulkConfirm(s.db, [target(current(s, person))], s.plain).ok).toBe(true);
+    const read = listing(s);
+    const page = String(await structurePage(VIEWER, "acme", { items: [], groups: [], requests: [], sealed: read }, null, null));
+    expect(page).toContain("1 name of a sealed subject waits for your confirmation. Nothing else is waiting.");
+    expect(page).toContain("No other structure changes in acme.");
+    const overview = String(await structureSection("acme", structureSummary(s.db), read));
+    expect(overview).toContain('<a href="/approval/structure?scope=acme#sealed-h">1 name of a sealed subject waits for your confirmation.</a>');
+    expect(overview).not.toContain("No structure changes in acme.");
+  });
+
+  it("names its own reason when the subjects cannot be read, and disables no box (D4)", async () => {
+    const s = await setup();
+    const person = createEntity(s.deps, { type: "person", name: "Erika Beispiel", parent_id: null }).entity.id;
+    const items = pendingStructure(s.db);
+    const page = String(await structurePage(VIEWER, "acme", { items, groups: groupBySource(s.db, items), requests: [], sealed: { readable: false } }, null, null));
+    expect(page).toContain("Not preselected: sealed subjects could not be read");
+    expect(page).not.toContain("Confirm its name");
+    expect(page).toContain(`value="entity/${person}@1">`);
+    expect(page).toContain("If this stays, tell the operator.");
   });
 
   it("holds every item when the subjects cannot be read (fail-closed), and the page preselects no entity", async () => {

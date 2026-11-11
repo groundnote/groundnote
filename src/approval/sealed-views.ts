@@ -1,41 +1,127 @@
 import { html } from "hono/html";
+import { skeleton } from "../text/skeleton.js";
 import type { ListedSubject, SealedListing } from "./sealed-listing.js";
 import { injectionNotice, when, type Html, type Viewer } from "./views.js";
 
 /*
- * "Names of sealed subjects" on `/approval/structure` (architecture.md §16.4, §16.13 3c). Names and labels may come from
- * assistants: every interpolation is escaped by `hono/html`. No sealed value is read or shown, only kind and ref.
+ * "Names of sealed subjects" on `/approval/structure` (architecture.md §16.4, §16.13 3c). Names, aliases and labels may
+ * come from assistants: every interpolation is escaped by `hono/html` and isolated in `<bdi>`, so a right-to-left
+ * character cannot turn the text around it. No sealed value is read or shown, only kind and ref.
  */
 
 const codePoint = (char: string): string => `U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
 
+/** Scripts a person knows by name; a letter of any other script is "other". */
+const SCRIPTS: readonly (readonly [string, RegExp])[] = [
+  ["Latin", /\p{Script=Latin}/u],
+  ["Cyrillic", /\p{Script=Cyrillic}/u],
+  ["Greek", /\p{Script=Greek}/u],
+  ["Armenian", /\p{Script=Armenian}/u],
+  ["Georgian", /\p{Script=Georgian}/u],
+  ["Cherokee", /\p{Script=Cherokee}/u],
+  ["Hebrew", /\p{Script=Hebrew}/u],
+  ["Arabic", /\p{Script=Arabic}/u],
+  ["Han", /\p{Script=Han}/u],
+  ["Hiragana", /\p{Script=Hiragana}/u],
+  ["Katakana", /\p{Script=Katakana}/u],
+  ["Hangul", /\p{Script=Hangul}/u],
+  ["digit or sign", /\p{Script=Common}/u],
+];
+
+export function scriptOf(char: string): string {
+  return SCRIPTS.find(([, pattern]) => pattern.test(char))?.[0] ?? "other";
+}
+
+/** One place where two names differ: `at` counts letters (code points) of the name now from 0. */
+export interface NameChange {
+  at: number;
+  now: string[];
+  other: string[];
+}
+
 /**
- * The code points where two names differ, after their common start and end. Letters that look alike (a Cyrillic "а"
- * for a Latin "a") read the same on the page, so the difference is shown as code points (condition of the 3a review).
+ * Where two names differ, after their common start and end. Of a stretch of equal length each differing letter is a
+ * change of its own, so a Cyrillic "А" for a Latin "A" is named with its position (condition of the 3a review).
  */
-export function differingCodePoints(now: string, other: string): { now: string[]; other: string[] } {
+export function nameChanges(now: string, other: string): NameChange[] {
   const a = Array.from(now);
   const b = Array.from(other);
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let end = 0;
   while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  return { now: a.slice(start, a.length - end).map(codePoint), other: b.slice(start, b.length - end).map(codePoint) };
+  const midA = a.slice(start, a.length - end);
+  const midB = b.slice(start, b.length - end);
+  if (midA.length !== midB.length) return [{ at: start, now: midA, other: midB }];
+  return midA.flatMap((char, i) => {
+    const was = midB[i];
+    return was === undefined || was === char ? [] : [{ at: start + i, now: [char], other: [was] }];
+  });
 }
 
-const points = (list: readonly string[]): Html => (list.length === 0 ? html`nothing` : html`<code>${list.join(" ")}</code>`);
+const glyph = (char: string): Html => html`${scriptOf(char)} <bdi>${char}</bdi> (<code>${codePoint(char)}</code>)`;
 
-function difference(what: string, other: string, name: string): Html | string {
-  if (other === name) return "";
-  const diff = differingCodePoints(name, other);
-  return html`<p class="alert">The name now differs from ${what} “<span lang="">${other}</span>”: it has ${points(diff.now)} where ${what} has ${points(diff.other)}.</p>`;
+const glyphs = (chars: readonly string[]): Html => (chars.length === 0 ? html`nothing` : html`${chars.map((c, i) => html`${i === 0 ? "" : ", "}${glyph(c)}`)}`);
+
+function changeText(change: NameChange, what: Html | string): Html {
+  if (change.now.length === 0) {
+    const where = change.at === 0 ? "at the start" : `after letter ${String(change.at)}`;
+    return html`${where} the name now has nothing, ${what} has ${glyphs(change.other)}`;
+  }
+  const where = change.now.length === 1 ? `letter ${String(change.at + 1)} is` : `letters ${String(change.at + 1)}–${String(change.at + change.now.length)} are`;
+  return html`${where} ${glyphs(change.now)}, ${what} has ${glyphs(change.other)}`;
 }
 
-function differences(s: ListedSubject): Html {
-  const aliasesDiffer = s.confirmed !== null && JSON.stringify(s.confirmed.aliases) !== JSON.stringify(s.aliases);
-  return html`${s.confirmed === null ? "" : difference("the confirmed name", s.confirmed.name, s.name)}
-${s.labels.map((label) => difference("the name it was sealed under", label, s.name))}
-${aliasesDiffer ? html`<p class="alert">The aliases differ from the confirmed ones (<span lang="">${s.confirmed?.aliases.join(", ") ?? ""}</span>).</p>` : ""}`;
+/** One warning: a person reads which letter differs, in which script, and the code points, never only "differs". */
+function warning(subject: Html | string, now: string, other: string, what: Html | string): Html[] {
+  if (now === other) return [];
+  const lead = skeleton(now) === skeleton(other) ? "Looks the same but is a different name" : "A different name";
+  const changes = nameChanges(now, other);
+  return [html`<p>${subject}${lead}: ${changes.map((c, i) => html`${i === 0 ? "" : "; "}${changeText(c, what)}`)}. Confirm only if that is intended.</p>`];
+}
+
+const quoted = (text: string): Html => html`“<bdi>${text}</bdi>”`;
+
+function aliasWarnings(s: ListedSubject): Html[] {
+  if (s.confirmed === null) return [];
+  const confirmed = s.confirmed.aliases;
+  const added = s.aliases.filter((alias) => !confirmed.includes(alias));
+  const removed = confirmed.filter((alias) => !s.aliases.includes(alias));
+  if (added.length === 0 && removed.length === 0) {
+    return JSON.stringify(confirmed) === JSON.stringify(s.aliases) ? [] : [html`<p>The aliases are in another order than when the name was confirmed.</p>`];
+  }
+  if (added.length === removed.length) {
+    return added.flatMap((alias, i) => warning(html`Alias ${quoted(alias)}: `, alias, removed[i] ?? "", html`the confirmed alias ${quoted(removed[i] ?? "")}`));
+  }
+  return [
+    ...added.map((alias) => html`<p>The alias ${quoted(alias)} is new since the name was confirmed.</p>`),
+    ...removed.map((alias) => html`<p>The confirmed alias ${quoted(alias)} is gone.</p>`),
+  ];
+}
+
+/** Every difference in one block; a label equal to the confirmed name is covered by the confirmed name's warning. */
+function checkThisName(s: ListedSubject): Html | string {
+  const confirmed = s.confirmed?.name;
+  const warnings = [
+    ...(confirmed === undefined ? [] : warning("", s.name, confirmed, "the confirmed name")),
+    ...s.labels.filter((label) => label !== confirmed).flatMap((label) => warning("", s.name, label, html`the name it was sealed under ${quoted(label)}`)),
+    ...aliasWarnings(s),
+  ];
+  return warnings.length === 0 ? "" : html`<div class="alert check-name" role="note"><p><strong>Check this name</strong></p>${warnings}</div>`;
+}
+
+/** The name now, its differing letters marked against the confirmed name, else against the first differing label. */
+function markedName(s: ListedSubject): Html {
+  const other = s.confirmed?.name ?? s.labels.find((label) => label !== s.name);
+  if (other === undefined || other === s.name) return html`<bdi>${s.name}</bdi>`;
+  const hit = new Set(nameChanges(s.name, other).flatMap((c) => c.now.map((_, i) => c.at + i)));
+  const runs: { marked: boolean; text: string }[] = [];
+  Array.from(s.name).forEach((char, i) => {
+    const last = runs.at(-1);
+    if (last?.marked === hit.has(i)) last.text += char;
+    else runs.push({ marked: hit.has(i), text: char });
+  });
+  return html`<bdi>${runs.map((run) => (run.marked ? html`<mark>${run.text}</mark>` : run.text))}</bdi>`;
 }
 
 function subjectForms(s: ListedSubject, viewer: Viewer): Html {
@@ -48,22 +134,24 @@ function subjectForms(s: ListedSubject, viewer: Viewer): Html {
 <button type="submit">Confirm this name</button></form>
 ${s.revertable ? html`<form method="post" action="/v1/reviews">${fields("revert")}
 <label for="sr-${s.id}">Why undo it? <span class="hint">Required</span></label><textarea id="sr-${s.id}" name="reason" maxlength="1000" required></textarea>
-<button class="danger" type="submit">Revert to the state before</button></form>` : ""}
+<button class="danger" type="submit">${s.revertArchives ? "Revert: archive the new entity" : "Revert to the state before"}</button></form>` : ""}
 </div>`;
 }
+
+const aliasList = (aliases: readonly string[]): Html => html`${aliases.map((alias, i) => html`${i === 0 ? "" : ", "}<bdi>${alias}</bdi>`)}`;
 
 function subjectItem(s: ListedSubject, viewer: Viewer): Html {
   const given = s.givenBy === undefined ? html`unknown` : html`${viewer.grantLabel(s.givenBy.changedBy)}, ${when(s.givenBy.changedAt, viewer.zone)}`;
   return html`<article class="change" id="sealed-${s.id}" aria-labelledby="hs-${s.id}">
-<div class="read"><span class="status status-proposed">Name not confirmed</span>
-<h2 id="hs-${s.id}"><span lang="">${s.name}</span> <span class="meta">${s.type}</span></h2>
+<div class="read"><span class="status status-proposed">${s.confirmed === null ? "Name not confirmed" : "Name changed since confirmed"}</span>
+<h3 id="hs-${s.id}"><bdi lang="">${s.name}</bdi> <span class="meta">${s.type}</span></h3>
+${checkThisName(s)}
 ${s.unusualCharacters ? html`<p class="meta"><span class="pill-caution">Unusual characters: may imitate another name</span></p>` : ""}
-<dl class="facts"><dt>Name now</dt><dd lang="">${s.name}</dd>
-${s.aliases.length === 0 ? "" : html`<dt>Also called</dt><dd lang="">${s.aliases.join(", ")}</dd>`}
-<dt>Confirmed name</dt><dd>${s.confirmed === null ? "none yet" : html`<span lang="">${s.confirmed.name}</span>`}</dd>
+<dl class="facts"><dt>Name now</dt><dd lang="">${markedName(s)}</dd>
+${s.aliases.length === 0 ? "" : html`<dt>Also called</dt><dd lang="">${aliasList(s.aliases)}</dd>`}
+<dt>Confirmed name</dt><dd>${s.confirmed === null ? "none yet" : html`<bdi lang="">${s.confirmed.name}</bdi>`}</dd>
 <dt>Name given by</dt><dd>${given}</dd>
-<dt>Sealed entries</dt><dd><ul class="list">${s.entries.map((e) => html`<li>${e.kind} <code>${e.ref}</code></li>`)}</ul></dd></dl>
-${differences(s)}
+<dt>Sealed entries</dt><dd><ul class="list refs">${s.entries.map((e) => html`<li>${e.kind} <code>${e.ref}</code></li>`)}</ul></dd></dl>
 ${injectionNotice("text an assistant may have written", [s.name, ...s.aliases, ...s.labels])}</div>
 ${subjectForms(s, viewer)}
 </article>`;
@@ -73,7 +161,7 @@ ${subjectForms(s, viewer)}
 export function sealedSection(viewer: Viewer, listing: SealedListing): Html {
   const head = html`<h2 id="sealed-h">Names of sealed subjects</h2>`;
   if (!listing.readable) {
-    return html`<section aria-labelledby="sealed-h">${head}<p class="alert" role="alert">The subjects of sealed entries could not be read. Until they can, no entity below is preselected; reload the page to try again.</p></section>`;
+    return html`<section aria-labelledby="sealed-h">${head}<p class="alert" role="alert">The subjects of sealed entries could not be read. Until they can, no entity below is preselected; reload the page to try again. If this stays, tell the operator.</p></section>`;
   }
   if (listing.subjects.length === 0) return html``;
   return html`<section aria-labelledby="sealed-h">${head}
