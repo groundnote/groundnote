@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
-import { SealedKind } from "../config/sealed.js";
+import { PurposeCode, SealedKind } from "../config/sealed.js";
 import { EntityRef } from "../contracts/kinds.js";
 import { Instant } from "../domain/schemas.js";
 import { decodeAgeRecipient } from "./age-recipient.js";
+import { SEALED_REF } from "./ref.js";
 
 /**
  * The signed statements of the sealed store (docs/architecture.md §16.5). Every schema is `.strict()`: a key the
@@ -16,6 +17,11 @@ export const N = z.number().int().min(1);
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 export const OpId = z.string().regex(/^op-[a-z0-9]{12}$/);
 export const CandidateId = z.string().regex(/^[a-z][a-z0-9-]{1,39}-c\d{4,}$/);
+/** Branded, for a function that takes a scope and a sid side by side (`revocationState`), so the two cannot be swapped (S7). */
+export const SealedScopeName = ScopeName.brand<"SealedScopeName">();
+export type SealedScopeName = z.infer<typeof SealedScopeName>;
+export const SealedSid = Sid.brand<"SealedSid">();
+export type SealedSid = z.infer<typeof SealedSid>;
 export const HolderId = z.string().regex(/^h-[a-z0-9]{8}$/);
 export type HolderId = z.infer<typeof HolderId>;
 const SSH_KEY_LINE = /^(ssh-ed25519|ecdsa-sha2-nistp256) ([A-Za-z0-9+/]+={0,2})$/;
@@ -226,7 +232,139 @@ export const SealedPinConfirm = z.object({
   at: Instant,
 }).strict();
 
-/** Namespace → schema; `ssh-keygen -Y verify -n` binds a signature to exactly one of them. */
+/** 128 random bits of a holder's `state.json` (4d-2, U1): a new one makes every receipt of the old state count for nothing. */
+export const StateId = z.string().regex(/^[0-9a-f]{32}$/);
+/** The signer tool's probe nonce: 32 random bytes as 64 lower-case hex characters, the form of the enrollment nonce (D425). */
+export const Nonce = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * By a holder with its `signing_key` (D427): the receipt of exactly one revocation, `revoke_sha256` over its signed bytes,
+ * for the holder's current `state_id`, so a receipt of an earlier state clears no warning.
+ */
+export const SealedRevokeReceipt = z.object({ ...Signed, holder: HolderId, revoke_sha256: Sha256, state_id: StateId, at: Instant }).strict();
+
+export const SealedRef = z.string().regex(SEALED_REF);
+/** A ref with its version: what a holder decided on is always one version. */
+export const SealedVersionRef = SealedRef.regex(/@[1-9]\d*$/);
+/** `<kind>:<seq>` of ops `grant` (person or service). */
+export const GrantId = z.string().regex(/^(?:person|service):[1-9]\d{0,8}$/);
+export const Sink = z.union([z.literal("display"), z.literal("caller"), z.literal("restore"), z.string().regex(/^endpoint:[a-z][a-z0-9-]{1,39}$/)]);
+/** Made by the host per release request (`sealed_release.id`); proposed in the form of `OpId`. */
+export const ReleaseId = z.string().regex(/^rel-[a-z0-9]{12}$/);
+/** Made by the holder that starts a re-seal run (`sealed_reseal_run.id`); proposed in the form of `OpId`. */
+export const ResealRunId = z.string().regex(/^rs-[a-z0-9]{12}$/);
+const Label = z.string().min(1).max(200);
+
+interface RefLabels {
+  subject: Subject;
+  subject_label?: string | undefined;
+  sealed_label?: string | undefined;
+  named?: unknown;
+}
+
+/** `labelOnlyForEntity`, and `sealed_label` and `named` stand only beside `subject_label` (16.8). */
+function refLabels(ref: RefLabels, ctx: z.core.$RefinementCtx): void {
+  labelOnlyForEntity(ref, ctx);
+  if (ref.subject_label !== undefined) return;
+  if (ref.sealed_label !== undefined || ref.named !== undefined) ctx.addIssue({ code: "custom", message: "sealed-label-detail-without-label" });
+}
+
+export const SealedOperationRef = z.object({
+  ref: SealedRef,
+  kind: SealedKind,
+  subject: Subject,
+  subject_label: Label.optional(),
+  sealed_label: Label.optional(),
+  named: z.object({ by: z.string().max(80), at: Instant }).strict().optional(),
+}).strict().superRefine(refLabels);
+
+/** Every ref in `scope` and the lifetime are checked by `verifyOperation` and `operationLifetime` (`src/sealed/operation.ts`). */
+export const SealedOperation = z.object({
+  ...Signed,
+  op: OpId,
+  purpose: z.object({ code: PurposeCode, note: z.string().max(200) }).strict(),
+  refs: z.array(SealedOperationRef).min(1).max(50),
+  requesters: z.array(GrantId).min(1).max(5),
+  // At most 10: the three fixed sinks and a few endpoints; every sink is shown to the person who signs, and the bound caps the signed bytes.
+  sinks: z.array(Sink).min(1).max(10),
+  max_releases: z.number().int().min(1).max(50),
+  not_after: Instant,
+  created_at: Instant,
+}).strict();
+export type SealedOperation = z.infer<typeof SealedOperation>;
+
+/** The reasons of `release-denied` (§16.10): a closed list, so an outcome can never carry a value. */
+export const ReleaseReason = z.enum(["cap", "stopped", "pre-check", "user-denied", "envelope-mismatch", "label-mismatch", "blob-mismatch", "unconfirmed", "replay", "operation"]);
+
+/** A reason exactly for a denial: a release has none. */
+function reasonOnlyForDenial(outcome: { outcome: "released" | "denied"; reason: string | null }, ctx: z.core.$RefinementCtx): void {
+  if ((outcome.outcome === "denied") === (outcome.reason !== null)) return;
+  ctx.addIssue({ code: "custom", message: "sealed-outcome-reason" });
+}
+
+/** Proposal §5.6 step 5, by the deciding holder; `expired` is the host's and never signed. A `caller` value travels beside it (T4). */
+export const SealedReleaseOutcome = z.object({
+  ...Signed,
+  holder: HolderId,
+  release_id: ReleaseId,
+  op: OpId,
+  ref: SealedVersionRef,
+  blob_sha256: Sha256,
+  outcome: z.enum(["released", "denied"]),
+  reason: ReleaseReason.nullable(),
+  sink: Sink,
+  decided_at: Instant,
+}).strict().superRefine(reasonOnlyForDenial);
+
+export const SealedDelivery = z.object({ ...Signed, holder: HolderId, release_id: ReleaseId, op: OpId, sink: Sink, delivered_at: Instant }).strict();
+
+/**
+ * A re-seal run after a newly pinned epoch (P20): start, one map per blob (old → new hash, Q13), end with the count. The
+ * start names the epoch with `set_sha256` like `SealedPinConfirm`, so a run binds to the set its holder pinned, never to
+ * another set under the same epoch number (a fork, D423).
+ */
+export const SealedResealStart = z.object({
+  ...Signed,
+  holder: HolderId,
+  run: ResealRunId,
+  tier: z.enum(["standard", "strict"]),
+  epoch: z.number().int().min(1),
+  set_sha256: Sha256,
+  started_at: Instant,
+}).strict();
+
+export const SealedResealMap = z.object({ ...Signed, holder: HolderId, run: ResealRunId, sid: Sid, n: N, old_sha256: Sha256, new_sha256: Sha256, at: Instant }).strict();
+
+export const SealedResealEnd = z.object({ ...Signed, holder: HolderId, run: ResealRunId, count: z.number().int().min(0), ended_at: Instant }).strict();
+
+/** The holder's answer to the signer tool's probe (4h): its current `state_id`, bound to the tool's fresh nonce. */
+export const SealedHolderState = z.object({ ...Signed, holder: HolderId, state_id: StateId, nonce: Nonce, at: Instant }).strict();
+
+/** Strictly ascending: one revocation once, and one list of revocations has one signed spelling. */
+function sortedOnce(list: { revoke_sha256: readonly string[] }, ctx: z.core.$RefinementCtx): void {
+  if (list.revoke_sha256.every((hash, i) => i === 0 || (list.revoke_sha256[i - 1] ?? "") < hash)) return;
+  ctx.addIssue({ code: "custom", message: "sealed-list-not-sorted" });
+}
+
+/**
+ * By a signer of the scope's strict chain, once per fresh holder state (U1): every revocation of the scope its tool holds.
+ * No revocation head: it carries no freshness rule (D427).
+ */
+export const SealedRevocationList = z.object({
+  ...Signed,
+  holder: HolderId,
+  state_id: StateId,
+  // At most 10 000 (about 670 KB of hashes): lock, unlock and delete per sid and revoke-op per operation over a scope's
+  // life, deletions kept forever; the bound caps what one parse takes, and a scope reaching it needs a new contract decision.
+  revoke_sha256: z.array(Sha256).max(10_000),
+  at: Instant,
+}).strict().superRefine(sortedOnce);
+
+/**
+ * Namespace → schema; `ssh-keygen -Y verify -n` binds a signature to exactly one of them. The channel
+ * (`groundnote-sealed-channel`) and enrollment (`groundnote-sealed-enroll`) signatures are no statements and stay outside (D425);
+ * the dropped `groundnote-sealed-revocation-head` is never used again (D427).
+ */
 export const SEALED_STATEMENTS = {
   "groundnote-sealed-set": RecipientSet,
   "groundnote-sealed-confirm": SealedConfirm,
@@ -235,6 +373,15 @@ export const SEALED_STATEMENTS = {
   "groundnote-sealed-dismiss": SealedDismiss,
   "groundnote-sealed-revoke": SealedRevoke,
   "groundnote-sealed-pin": SealedPinConfirm,
+  "groundnote-sealed-revoke-receipt": SealedRevokeReceipt,
+  "groundnote-sealed-op": SealedOperation,
+  "groundnote-sealed-outcome": SealedReleaseOutcome,
+  "groundnote-sealed-delivery": SealedDelivery,
+  "groundnote-sealed-reseal-start": SealedResealStart,
+  "groundnote-sealed-reseal-map": SealedResealMap,
+  "groundnote-sealed-reseal-end": SealedResealEnd,
+  "groundnote-sealed-holder-state": SealedHolderState,
+  "groundnote-sealed-revocation-list": SealedRevocationList,
 } as const;
 export type SealedNamespace = keyof typeof SEALED_STATEMENTS;
 export type SealedStatementOf<N extends SealedNamespace> = z.infer<(typeof SEALED_STATEMENTS)[N]>;

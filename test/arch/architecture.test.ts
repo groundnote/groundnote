@@ -193,6 +193,7 @@ describe("architecture", () => {
   it("the import closure of src/sealed/** holds no file of src/keys/**, so MCP may import it under AT1 (§16.2, D422)", () => {
     const sealed = files.filter(inDir("src/sealed"));
     expect(sealed).toContain("src/sealed/blob-structure.ts");
+    expect(sealed).toContain("src/sealed/operation.ts");
     expect([...closure(graph, sealed)].filter(inDir("src/keys"))).toEqual([]);
   });
 
