@@ -22,6 +22,7 @@ import { sealedMeta } from "../../src/sealed/meta.js";
 import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { commitSeal, prepareSeal, type SealContext, type SealInput } from "../../src/sealed/store.js";
 import { graphFixture, seedEntity, type GraphFixture } from "../graph/support.js";
+import { devApp, devEnv } from "../http/fixture.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { closeStores } from "../support/db.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
@@ -262,6 +263,23 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
     const offAnswer = await post(off, { statement: Buffer.from(offAttest.bytes).toString("utf8"), signature: offAttest.signature });
     expect(await offAnswer.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-wrong-scope" });
     expect(checks(s.db)).toBe(0);
+  });
+
+  it("the doctor report hangs on the ops socket only: the public app and the channel never answer it", async () => {
+    const s = await scope();
+    const env = devEnv();
+    const pub = devApp(env);
+    try {
+      for (const token of [undefined, env.GROUNDNOTE_OPS_TOKEN, env.GROUNDNOTE_DEV_MCP_TOKEN]) {
+        const answer = await pub.app.request("/ops/sealed/acme/verification", { headers: token === undefined ? {} : { authorization: `Bearer ${token}` } });
+        expect([401, 404], String(answer.status)).toContain(answer.status);
+      }
+    } finally {
+      pub.close();
+    }
+    const channel = await app(s.db).request("/ops/sealed/acme/verification", { headers: headers("GET", "/ops/sealed/acme/verification") });
+    expect(channel.status).toBe(401);
+    expect(await channel.json()).toEqual({ error: "keyholder-auth" });
   });
 
   it("stays closed without the sealed channel: nothing listens, so neither route is reachable", async () => {
