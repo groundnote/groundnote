@@ -75,8 +75,8 @@ runner spends. It does not police a runner that reports a wrong cost
 > [!TIP]
 > A claim grants a job its measured need, at most `max_tokens_per_job`, and reserves exactly that against the cap; a
 > job whose need passes the limit waits as `job-limit` without a call. A job that reaches its grant or the limit
-> anyway ends as `failed(token-limit:<limit>)`. `<limit>` stands for the limit that was in force. Backfill does not queue such a job again, because it would spend the same tokens. Raise the limit for
-> versions stored afterwards.
+> anyway ends as `failed(token-limit:<limit>)`. `<limit>` stands for the limit that was in force. A plain backfill does not queue such a job again, because it would spend the same tokens. Raise the limit, then queue those jobs with
+> `extraction backfill <scope> --cut` ([below](#queue-again-the-mails-read-in-part)).
 
 ### Per connector: `extract`
 
@@ -318,7 +318,8 @@ per scope:
   ran into. `reserve_usd_job` of a kind is the largest reservation of an open job, its measured need (D436), or the
   reservation of the whole limit while no job is open or one is not measured yet.
 - `reextraction` counts versions an older profile extracted, `batches` the scope's batches (see the batch section).
-- `groundnote extraction backfill sales --json` prints `{"scope":"sales","created":<number>}`.
+- `groundnote extraction backfill sales --json` prints `{"scope":"sales","created":<number>}`; with `--cut` also
+  `"cut":{"token_limit":<number>,"attachments_not_read":<number>}`.
 
 ## Check
 
@@ -346,7 +347,7 @@ per scope:
 | `extraction-failed`, code `lease-expired` | The runner let the lease run out once more after the last retry delay, for example at its subscription usage limit, or `claim_seconds` is too short. | Fix the runner, then `extraction backfill <scope> --expired`. |
 | `extraction-failed`, code `deliver-failed:<class>` | An unexpected error inside the service. `<class>` is the error class. | Read the service log line `extraction-deliver-failed`, fix the cause, then `extraction backfill <scope>`. |
 | `extraction-job-limit` | A job was measured before its first call as larger than `max_tokens_per_job` or over 200 windows, and waits. | Raise the limit to the need it names; the jobs run on their own. |
-| `extraction-token-limit` | A job hit `max_tokens_per_job` although its estimate fit. | Raise the limit; the old jobs stay failed and the line turns ok. |
+| `extraction-token-limit` | A job hit `max_tokens_per_job` although its estimate fit. | Raise the limit; the line turns ok. Then `extraction backfill <scope> --cut` queues the old jobs again. |
 
 ```sh
 docker exec groundnote groundnote extraction backfill sales --expired
@@ -355,6 +356,32 @@ docker exec groundnote groundnote extraction backfill sales --expired
 `--expired` queues only `lease-expired` jobs of the current profile, with attempts reset. Neither a start nor the
 first claim does this on its own, because a runner that cannot finish within `claim_seconds` would hit the same
 limit again.
+
+### Queue again the mails read in part
+
+Before prompt `p4` (D436) a mail was read in part in two ways: its attachments were cut (the result names
+`attachments_not_read`), or the job ended as `failed(token-limit:<n>)`. `p4` reads every mail whole, but its update does
+not extract the stored versions again: an ended `p3` job stays the result of its version. `--cut` queues exactly these
+versions again under the current profile (D438), nothing else.
+
+1. Wait until `p4` is live: the `doctor` line `quality` is green for a run after the update (the new prompt changes
+   the quality fingerprint, D347).
+2. If `extraction-token-limit` warns, raise `memory.extraction.max_tokens_per_job.<kind>` first, or the jobs end there
+   again.
+3. Queue them, once per scope:
+
+   ```sh
+   docker exec groundnote groundnote extraction backfill sales --cut --json
+   ```
+
+   The answer counts the queued jobs per reason, for example
+   `{"scope":"sales","created":5,"cut":{"token_limit":3,"attachments_not_read":2}}`. The jobs run on the batch lane
+   while batch is on for the scope, else on `live`, and spend tokens like any job.
+4. Check with `extraction status sales` that the open jobs go down, then look at the approval page.
+
+The old `p3` job stays as the history of its version, with its entries and the proposals it made; the version gets a
+new job of `p4`. Proposals of the new run may repeat what the partial run proposed already. A second call queues
+nothing, and a scope you do not name stays untouched.
 
 ## Roll back
 

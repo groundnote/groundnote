@@ -265,8 +265,8 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   (D436): a batch request knows no held outputs.
 - `max_tokens_per_job` (per kind of source; meetings 400 000) counts cached input in full, so a long meeting reaches it sooner than its
   text suggests: one window took about 22 000 tokens, the largest meeting of practice test 3 235 000. A job ended
-  at the limit stays `failed(token-limit:<limit>)`; `extraction backfill` does not queue it again, since the tokens
-  it spent would count against the next run too. Raising the limit helps versions stored afterwards, and the
+  at the limit stays `failed(token-limit:<limit>)`; a plain `extraction backfill` does not queue it again, since the tokens
+  it spent would count against the next run too; after raising the limit `extraction backfill --cut` does (D438). Raising the limit helps versions stored afterwards, and the
   `doctor` line turns ok once the limit of the kind is above every limit a job of that kind ran into.
 - The list prices in `src/config/memory/prices.ts` are those of 2026-10-06 and do not follow a price change by
   themselves; `memory.extraction.price` overrides them, and the cache rates it leaves out are those of the model's

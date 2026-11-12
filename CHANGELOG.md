@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `groundnote extraction backfill <scope> --cut` (D438) queues again, under the current profile, the mails a job read
+  only in part: jobs ended as `failed(token-limit:<n>)` and `p3` results that name `attachments_not_read`, nothing
+  else. The old `p3` job stays as the history of its version; a second call queues nothing. The answer counts the
+  queued jobs per reason under `cut`; the `doctor` remedy of `extraction-token-limit` names the switch. Run it once
+  per scope after a green quality run of `p4` ([extraction guide](docs/guide/extraction.md#queue-again-the-mails-read-in-part)).
 - Sealed operations on the host (architecture.md §16.14 4b, D434), off without the `sealed` block: the right
   `sealed-release` on `mcp` and `api`, the config keys `sealed.purposes` and `sealed.release.operation_max_days` (1 to 7,
   default 7), scope migration 0046 (`sealed_operation`, `sealed_operation_signature`, `sealed_operation_revoke`,
