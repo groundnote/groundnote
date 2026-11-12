@@ -1,4 +1,4 @@
-import { MAX_CANDIDATES, MAX_ENTRIES_HARD, type ContextPack } from "../contracts/extraction.js";
+import { MAX_CANDIDATES, MAX_ENTRIES_HARD, type ContextPack, MAIL_CONTEXT_MAX_SEGMENTS } from "../contracts/extraction.js";
 import { isRoleAddress, type IdentityConfig } from "../config/memory/identity.js";
 import { traitKeysOf } from "../config/memory/index.js";
 import { normalizeIdentifierValue, type Sighting } from "../contracts/identity.js";
@@ -6,7 +6,7 @@ import type { EntityRef, EntryKind } from "../contracts/kinds.js";
 import type { IdentityPort } from "../contracts/ports.js";
 import type { SourceVersion } from "../domain/source-read.js";
 import type { ExtractionSettings } from "./profile.js";
-import { segmentsIn, segmentsOf, windowsOf, type NumberedSegment, type WindowBounds } from "./segments.js";
+import { labelOf, segmentsIn, segmentsOf, windowsOf, type NumberedSegment, type WindowBounds } from "./segments.js";
 
 /**
  * The context pack of each window (docs/memory.md §2): built by code, never by the model. It holds the
@@ -98,13 +98,14 @@ function mailContextOf(version: SourceVersion, segments: readonly NumberedSegmen
   const context: { n: number; text: string }[] = [];
   let room = MAIL_CONTEXT_MAX_CHARS;
   for (const s of segments) {
-    if (s.attachment !== undefined || room <= 0) break;
+    if (s.attachment !== undefined || room <= 0 || context.length >= MAIL_CONTEXT_MAX_SEGMENTS) break;
     const text = s.text.slice(0, room);
     context.push({ n: s.n, text });
     room -= text.length;
   }
-  if (context.length === 0 && version.sender === null) return undefined;
-  return { sender: version.sender, segments: context };
+  const sender = labelOf(version.sender);
+  if (context.length === 0 && sender === null) return undefined;
+  return { sender, segments: context };
 }
 
 /** Segments whose text differs from the version before, by number. */

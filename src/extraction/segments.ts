@@ -46,6 +46,11 @@ export interface WindowBounds {
   last: number;
 }
 
+/** A sender as a pack carries it: an empty one names nobody and is null, as a missing one. */
+export function labelOf(sender: string | null): string | null {
+  return sender === null || sender.trim().length === 0 ? null : sender;
+}
+
 /** Splits at the last whitespace before the limit, so no word is cut; a word longer than the limit is. */
 function chunks(text: string): string[] {
   const out: string[] = [];
@@ -76,7 +81,7 @@ function paragraphs(excerpt: string): string[] {
 function mailSegments(version: SourceVersion): NumberedSegment[] {
   const segments: NumberedSegment[] = (version.excerpt === null ? [] : paragraphs(version.excerpt)).map((text, i) => ({
     n: i + 1,
-    speaker: version.sender,
+    speaker: labelOf(version.sender),
     start_s: 0,
     timed: false,
     text,
@@ -107,7 +112,7 @@ export function segmentsOf(version: SourceVersion): NumberedSegment[] {
   }
   if (version.kind === "mail") return mailSegments(version);
   if (version.excerpt === null) return [];
-  return paragraphs(version.excerpt).map((text, i) => ({ n: i + 1, speaker: version.sender, start_s: 0, timed: false, text }));
+  return paragraphs(version.excerpt).map((text, i) => ({ n: i + 1, speaker: labelOf(version.sender), start_s: 0, timed: false, text }));
 }
 
 /** The part of a segment (D436): 0 for the text of the source, the attachment's `n` for an attachment. */

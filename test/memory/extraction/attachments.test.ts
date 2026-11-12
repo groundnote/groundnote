@@ -407,6 +407,31 @@ describe("a job with large attachments (D436)", () => {
 });
 
 describe("the mail context of an attachment window (D436)", () => {
+  it("keeps the bounds of the strict pack: 300 short paragraphs, a sender of 600 or 0 characters (security finding pack.ts)", async () => {
+    for (const sender of ["a".repeat(600), "", "b".repeat(500)]) {
+      const w = world();
+      worlds.push(w);
+      const text = Array.from({ length: 300 }, (_, i) => `Absatz ${String(i + 1)} der Beispiel Energie GmbH.`).join("\n\n");
+      const base = mailRequest({ text, attachments: [file("Seite eins der Abrechnung.", "text-layer")] });
+      const raw = { ...base, source: { ...(base.source as object), sender } };
+      const parsed = SourceRequest.safeParse(raw);
+      if (!parsed.success) {
+        expect(sender.length).toBeGreaterThan(500);
+        continue;
+      }
+      const stored = storeSource(w.db, parsed.data, { feeder: "service:1", now: NOW });
+      if (!stored.ok) throw new Error(stored.conflict);
+      new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: MAIL, version: 1, extract: true });
+      const [claimed] = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
+      const job = ClaimedJob.parse(claimed);
+      for (const window of job.windows) ContextPack.parse(window.pack);
+      const context = job.windows.at(-1)?.pack.mail_context;
+      expect(context?.segments.length).toBeLessThanOrEqual(100);
+      expect(context?.sender).toBe(sender === "" ? null : sender);
+      expect(job.windows[0]?.pack.segments[0]?.speaker).toBe(sender === "" ? null : sender);
+    }
+  });
+
   it("carries sender and the start of the mail text in every attachment window, and an entry citing it is outside the window", async () => {
     const w = world();
     worlds.push(w);

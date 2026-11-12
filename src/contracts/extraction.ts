@@ -140,10 +140,18 @@ const Participant = z
   })
   .strict();
 
+/**
+ * The longest label a pack carries as speaker or sender: the bound of a stored sender (`source-schemas.ts`, 500), so
+ * every stored mail fits a pack; an empty one is null (`labelOf`).
+ */
+export const PACK_LABEL_MAX_CHARS = 500;
+/** Segments of mail text a `mail_context` carries at most (D436). */
+export const MAIL_CONTEXT_MAX_SEGMENTS = 100;
+
 const PackSegment = z
   .object({
     n: z.number().int().min(1),
-    speaker: z.string().min(1).max(200).nullable(),
+    speaker: z.string().min(1).max(PACK_LABEL_MAX_CHARS).nullable(),
     text: z.string().min(1).max(10_000),
     /**
      * Set on a segment read from a mail's attachment (D414), whose speaker is null. Context for the prompt only:
@@ -185,8 +193,8 @@ export const ContextPack = z
      */
     mail_context: z
       .object({
-        sender: z.string().min(1).max(500).nullable(),
-        segments: z.array(z.object({ n: z.number().int().min(1), text: z.string().min(1).max(10_000) }).strict()).max(100),
+        sender: z.string().min(1).max(PACK_LABEL_MAX_CHARS).nullable(),
+        segments: z.array(z.object({ n: z.number().int().min(1), text: z.string().min(1).max(10_000) }).strict()).max(MAIL_CONTEXT_MAX_SEGMENTS),
       })
       .strict()
       .optional(),
