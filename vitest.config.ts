@@ -1,13 +1,17 @@
 import { configDefaults, defineConfig } from "vitest/config";
 
 /**
- * Files that time work against a fixed limit, so they run in a group of their own after every other
- * file, one at a time. The load probes time a search behind 600 quote probes: next to the other files
- * on four workers, single searches took 541–771 ms in full runs against the 500 ms limit; on their own
- * all 17 tests passed. The merge clusters take CPU time for 2000 and 8000 statements on one entity:
- * in a full run the ratio came to 9.56 against the limit of 9, on its own it passed.
+ * Every `*.timed.test.ts` compares wall or CPU time with a fixed limit or ratio, so these files run in a
+ * group of their own after every other file, one at a time; a time that only stops a hang (a test's
+ * timeout, a race against a timer) stays in `unit`. Next to the other files on four workers, the load
+ * probes took 541–771 ms in full runs against their 500 ms limit, and an earlier form of the merge
+ * clusters came to a ratio of 9.56 against 9. Alone in this group, other sessions on the machine still
+ * pushed the load probes to 562 ms at a load of 90: those limits on work (load probes, MCP batch bodies,
+ * practice test 2) count reference runs taken beside the work (test/support/reference.ts), and
+ * `pnpm test:timed` checks their milliseconds on a quiet machine. The merge clusters (10 000 against
+ * 40 000 statements, 2 < ratio < 8) and the linearity checks compare runs with each other.
  */
-const TIMED = ["test/http/load-probes.test.ts", "test/identity/candidates-growth.test.ts"];
+const TIMED = ["test/**/*.timed.test.ts"];
 
 export default defineConfig({
   test: {

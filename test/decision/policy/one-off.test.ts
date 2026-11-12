@@ -6,7 +6,6 @@ import { oneOffAnchor } from "../../../src/decision/policy/one-off.js";
 import { resolve } from "../../../src/decision/policy/resolve.js";
 import { ProposalRequest } from "../../../src/domain/proposal-schemas.js";
 import { validConfig } from "../../support/config.js";
-import { superlinearShapes } from "../../support/linear.js";
 
 /** Practice test 2, Q6: an arrangement for once is a review reason of its own (ruleset r11). */
 
@@ -74,13 +73,6 @@ describe("oneOffAnchor: a near time anchor in a rule or note", () => {
     expect(oneOffAnchor("event", "Am 12.03.2026 kam der Kran.")).toBeNull();
   });
 
-  it("stays linear on long runs of the parts its patterns are built from", () => {
-    const shapes = ["am ", "jeden ", " ", "1.", "12.", "ab ", "morgen", "2026-03-", "diese ", "12 "].map((unit) => ({
-      name: JSON.stringify(unit),
-      of: (chars: number) => unit.repeat(Math.ceil(chars / unit.length)).slice(0, chars),
-    }));
-    expect(superlinearShapes((text) => oneOffAnchor("rule", text), shapes, 50_000)).toEqual([]);
-  }, 300_000);
 });
 
 describe("one-off in classification and resolution", () => {

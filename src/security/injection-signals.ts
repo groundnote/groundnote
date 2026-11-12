@@ -38,7 +38,7 @@ interface Rule {
  * its length squared. So a whitespace prefix stays on its line, a role line, an image or a URL ends where
  * the next one starts, and a base64 run counts once, from its start. A mail address has no such form,
  * because its local part may hold the very words the pattern needs, so `addressedSend` judges it in code.
- * See test/security/injection-linear.test.ts.
+ * See test/security/injection-linear.timed.test.ts (time) and test/security/injection-linear.test.ts (same findings).
  */
 export const RULES: readonly Rule[] = [
   {

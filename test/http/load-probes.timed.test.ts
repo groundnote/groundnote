@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
 import { MAX_OPEN_PROPOSALS_PER_SOURCE, propose } from "../../src/domain/proposals.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
@@ -6,6 +6,7 @@ import { searchSettings } from "../../src/domain/rules.js";
 import { mailRequest } from "../domain/sources-fixtures.js";
 import { callTool, mcpClient, structured } from "../e2e/stack.js";
 import { validConfig } from "../support/config.js";
+import { expectWithinLimit, logged, median, referenceRuns, timing } from "../support/reference.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 import { proposalBody, serviceBearer } from "./proposal-fixtures.js";
 
@@ -136,7 +137,6 @@ function samples(): Sample[] {
   ];
 }
 
-const median = (values: readonly number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
 const rounded = (ms: number): number => Math.round(ms * 10) / 10;
 
 async function timed<T>(call: () => Promise<T>): Promise<[T, number]> {
@@ -174,6 +174,12 @@ function arriving(send: () => Promise<Response>): Promise<[Response, number]> {
 const fixtures: AppFixture[] = [];
 afterEach(() => {
   for (const f of fixtures.splice(0)) f.close();
+});
+
+/** Reference runs right before each case; the check takes the second set right after it (test/support/reference.ts). */
+let before: number[] = [];
+beforeEach(() => {
+  before = referenceRuns(threadCpuMs);
 });
 
 interface Parties {
@@ -262,6 +268,7 @@ describe.each(samples())("600 quote probes on $name", (sample) => {
       const searchMs = settled.map(([, ms]) => ms);
       const largest = Math.max(...searchMs);
       const hits = await Promise.all(settled.map(async ([response]) => ((await body(response)).bundles as unknown[]).length));
+      const limit = timing(largest, threadCpuMs, before);
       console.info(
         `load-probes ${JSON.stringify({
           text: sample.name,
@@ -271,13 +278,14 @@ describe.each(samples())("600 quote probes on $name", (sample) => {
           probe_max_ms: rounded(Math.max(...probeMs)),
           search_median_ms: rounded(median(searchMs)),
           search_max_ms: rounded(largest),
+          ...logged(limit),
           search_max_hits: Math.max(...hits),
         })}`,
       );
 
       expect(Object.fromEntries(answers)).toEqual({ "quote-not-found": PROBES });
       expect(settled.map(([response]) => response.status)).toEqual(Array.from({ length: PROBES / SEARCH_EVERY }, () => 200));
-      expect(largest).toBeLessThan(SEARCH_LIMIT_MS);
+      expectWithinLimit(limit, SEARCH_LIMIT_MS);
     },
     TEST_TIMEOUT_MS,
   );
@@ -313,9 +321,10 @@ describe("a search of another grant stays under the limit", () => {
       const batch = (): Promise<Response> =>
         Promise.resolve(f.app.request("/mcp", { method: "POST", headers: { ...mcp, ...JSON_RPC }, body: JSON.stringify(Array.from({ length: 10 }, (_, i) => entry(i + 1))) }));
       const measured = await searchDuring(batch, f, reader, "Lieferzeit");
-      console.info(`load-probes ${JSON.stringify({ case: "hostile batch of 10", batch_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs) })}`);
+      const limit = timing(measured.searchMs, threadCpuMs, before);
+      console.info(`load-probes ${JSON.stringify({ case: "hostile batch of 10", batch_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs), ...logged(limit) })}`);
       expect(measured.busy.status).toBe(200);
-      expect(measured.searchMs).toBeLessThan(SEARCH_LIMIT_MS);
+      expectWithinLimit(limit, SEARCH_LIMIT_MS);
     },
     TEST_TIMEOUT_MS,
   );
@@ -337,9 +346,10 @@ describe("a search of another grant stays under the limit", () => {
       const batch = (): Promise<Response> =>
         Promise.resolve(f.app.request("/mcp", { method: "POST", headers: { ...mcp, ...JSON_RPC }, body: JSON.stringify(Array.from({ length: 10 }, (_, i) => entry(i + 1))) }));
       const measured = await searchDuring(batch, f, reader, "Lieferzeit");
-      console.info(`load-probes ${JSON.stringify({ case: "batch of 10 propose_rule", batch_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs) })}`);
+      const limit = timing(measured.searchMs, threadCpuMs, before);
+      console.info(`load-probes ${JSON.stringify({ case: "batch of 10 propose_rule", batch_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs), ...logged(limit) })}`);
       expect(measured.busy.status).toBe(200);
-      expect(measured.searchMs).toBeLessThan(SEARCH_LIMIT_MS);
+      expectWithinLimit(limit, SEARCH_LIMIT_MS);
     },
     TEST_TIMEOUT_MS,
   );
@@ -377,10 +387,11 @@ describe("a search of another grant stays under the limit", () => {
 
       const version = (): Promise<Response> => post(f, "/v1/sources", feeder, { ...base(), ...contentOf(`${text.slice(0, -40)}${"x".repeat(40)}`) });
       const measured = await searchDuring(version, f, reader, "Lieferzeit");
-      console.info(`load-probes ${JSON.stringify({ case: `new ${kind} version with 100 open proposals`, refresh_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs) })}`);
+      const limit = timing(measured.searchMs, threadCpuMs, before);
+      console.info(`load-probes ${JSON.stringify({ case: `new ${kind} version with 100 open proposals`, refresh_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs), ...logged(limit) })}`);
       expect(measured.busy.status).toBe(201);
       expect((await body(measured.busy)).version).toBe(2);
-      expect(measured.searchMs).toBeLessThan(SEARCH_LIMIT_MS);
+      expectWithinLimit(limit, SEARCH_LIMIT_MS);
     },
     TEST_TIMEOUT_MS,
   );
@@ -431,9 +442,10 @@ describe("a search of another grant stays under the limit, on spoken sources", (
       }
       const version = (): Promise<Response> => post(f, "/v1/sources", feeder, { scope: "acme", source, segments, attachments: [] });
       const measured = await searchDuring(version, f, reader, "Lieferzeit");
-      console.info(`load-probes ${JSON.stringify({ case: `new jamie version, ${name}`, refresh_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs) })}`);
+      const limit = timing(measured.searchMs, threadCpuMs, before);
+      console.info(`load-probes ${JSON.stringify({ case: `new jamie version, ${name}`, refresh_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs), ...logged(limit) })}`);
       expect(measured.busy.status).toBe(201);
-      expect(measured.searchMs).toBeLessThan(SEARCH_LIMIT_MS);
+      expectWithinLimit(limit, SEARCH_LIMIT_MS);
     },
     TEST_TIMEOUT_MS,
   );
@@ -460,9 +472,10 @@ describe("a search of another grant stays under the limit, on spoken sources", (
       const measured = await searchDuring(batch, f, reader, "Lieferzeit");
       const longest = normalize.mock.contexts.reduce<number>((most, normalized) => Math.max(most, String(normalized).length), 0);
       normalize.mockRestore();
-      console.info(`load-probes ${JSON.stringify({ case: "batch of 10 right chat quotes", batch_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs), longest_normalized: longest })}`);
+      const limit = timing(measured.searchMs, threadCpuMs, before);
+      console.info(`load-probes ${JSON.stringify({ case: "batch of 10 right chat quotes", batch_ms: rounded(measured.busyMs), search_ms: rounded(measured.searchMs), ...logged(limit), longest_normalized: longest })}`);
       expect(measured.busy.status).toBe(200);
-      expect(measured.searchMs).toBeLessThan(SEARCH_LIMIT_MS);
+      expectWithinLimit(limit, SEARCH_LIMIT_MS);
     },
     TEST_TIMEOUT_MS,
   );

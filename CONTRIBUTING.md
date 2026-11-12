@@ -61,10 +61,30 @@ Run all three before opening a pull request. Do not disable lint rules or use `a
 the type checker.
 
 `pnpm test` runs two Vitest projects: `unit` with all other test files on four workers, then
-`timed` once `unit` has finished, on one worker, because its files time work against a fixed limit
-and the other files would slow it down: `test/http/load-probes.test.ts` (a search behind quote
-probes) and `test/identity/candidates-growth.test.ts` (merge clusters against many statements).
-`pnpm test --project timed` runs only the timed files.
+`timed` once `unit` has finished, on one worker, with every `test/**/*.timed.test.ts`: these files
+compare wall or CPU time with a fixed limit or ratio, and the other files would slow them down. A
+case that does so goes into a `*.timed.test.ts`, as a rule beside the `*.test.ts` of its subject;
+helpers both files need go into a `*-fixtures.ts` module. A timeout that only stops a hang stays in
+`unit`. `pnpm test --project timed` runs only the timed files.
+
+Other sessions on the same machine slow the timed files too. The load probes, the MCP batch bodies
+and the hostile texts of practice test 2 sit close enough to their limits that this turned a load
+probe red (562 ms against 500). They compare their time with a fixed reference work taken right
+before and after them (`test/support/reference.ts`), and the limit holds as the same number of
+reference runs as on a quiet machine. `pnpm test:timed` runs the timed files against the limits in
+milliseconds themselves; run it on a quiet machine. The other absolute limits keep a wide distance and
+stay in milliseconds: in `test/security/injection-linear.timed.test.ts` the longest case of a 2 MiB run
+took 453 ms against 5000 and the run of sentence ends 2 ms against 100; in
+`test/fuzz/search.timed.test.ts` the 400 searches of one property took 317 ms together against 2000
+for each (load 8–14 on 12.11.2026). Limits on timers (read, greeting and check timeouts, idle times)
+stay in milliseconds too, as a busy core does not lengthen a timer as it lengthens work.
+
+The relative check is weakly proven: three runs of the timed project at loads of 7 to 11 (12.11.2026),
+in which the ratio varied less than the milliseconds in 14 of 22 cases but not in all; for one load
+probe on punctuation the ratio varied by 1.49 and the milliseconds by 1.11. Under load the check can
+be about 20 % softer or stricter than its limit, and high load and the CI machines (ubuntu, Node 22
+and 24) are unchecked. The proof of the limits in milliseconds stays `pnpm test:timed` on a quiet
+machine.
 
 Other checks, for when you touch the matching area:
 

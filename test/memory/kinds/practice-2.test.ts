@@ -65,20 +65,6 @@ describe("Q2: pd-phone reads no date and no bare digit run as a phone number", (
   });
 });
 
-describe("Q2 stays linear on hostile text", () => {
-  it.each([
-    ["dates glued by separators", "1.1.11 - ".repeat(20_000)],
-    ["prefixes without digits", "0 / ".repeat(40_000)],
-    ["phone words before short runs", "Tel. 12 ".repeat(20_000)],
-    ["one long dotted run", `0${".1".repeat(80_000)}`],
-  ])("%s", (_name, text) => {
-    const started = performance.now();
-    textPatterns(text, 10_000);
-    // 53 ms measured for 200k characters; the bound only catches a backtracking blow-up.
-    expect(performance.now() - started).toBeLessThan(3_000);
-  });
-});
-
 function storeMail(db: Db, text: string): void {
   // No authentication results: the sender is external, as for most mails of practice test 2.
   const stored = storeSource(db, SourceRequest.parse(mailRequest({ text, attachments: [] })), { feeder: "service:1", now: NOW });
