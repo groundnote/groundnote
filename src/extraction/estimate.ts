@@ -1,0 +1,70 @@
+import type { RenderedPrompt } from "../contracts/extraction.js";
+import { segmentsIn, windowsOf, type NumberedSegment } from "./segments.js";
+
+/**
+ * What a job needs before its first call (D436): measured from the segments and the rendered prompts, without a
+ * provider call, so a job its `max_tokens_per_job` cannot carry waits in `budget` instead of failing after the
+ * spending. The log line `extraction-estimate` sets need beside booked tokens and calibrates the factor.
+ */
+
+/** Characters per input token: German and the digits of invoices tokenize worse than the 4 of stage c. */
+export const EXTRACTION_CHARS_PER_TOKEN = 3;
+/** Output tokens expected per call; `MAX_OUTPUT_TOKENS` stays the cap of a call. */
+export const OUTPUT_TOKENS_EXPECTED = 4_000;
+/** A claim holds at most this many windows (`ClaimedJob.windows`); a longer source waits as `job-limit` (D436). */
+export const MAX_WINDOWS = 200;
+
+export interface JobNeed {
+  /** Every window once. */
+  tokens: number;
+  /** The largest window: one retry of it. */
+  largest: number;
+  windows: number;
+}
+
+function needOf(each: readonly number[]): JobNeed {
+  return { tokens: each.reduce((sum, t) => sum + t, 0), largest: Math.max(0, ...each), windows: each.length };
+}
+
+const tokensOf = (chars: number): number => Math.ceil(chars / EXTRACTION_CHARS_PER_TOKEN) + OUTPUT_TOKENS_EXPECTED;
+
+/**
+ * A lower bound from the segment text alone, before any pack is built: a source of hundreds of millions of characters
+ * is measured without a search for candidates (D436). The rendered prompt only adds to it.
+ */
+export function textNeed(segments: readonly NumberedSegment[]): JobNeed {
+  return needOf(windowsOf(segments).map((bounds) => tokensOf(segmentsIn(segments, bounds).reduce((sum, s) => sum + s.text.length, 0))));
+}
+
+/**
+ * The fixed part of every call before its pack is built, on the yardstick of `promptNeed` (3 characters per token):
+ * system prompt, output schema and the frame of a window without candidates come to about 8 900 (M1 billed about
+ * 7 100 real input tokens for a mail of one window, docs/practice-findings.md). 9 500 leaves room for participants, so
+ * a claim does not reserve less than `prepare` then measures; candidates add to it, and `prepare` checks the cap again.
+ */
+export const PROMPT_FIXED_TOKENS = 9_500;
+
+/**
+ * The estimate a claim reserves by before any pack exists (D436): characters of the segments in their windows plus the
+ * fixed part of each call; no search, no rendering. `prepare` replaces it with the measured need.
+ */
+export function claimNeed(segments: readonly NumberedSegment[]): JobNeed {
+  const text = textNeed(segments);
+  return { tokens: text.tokens + text.windows * PROMPT_FIXED_TOKENS, largest: text.windows === 0 ? 0 : text.largest + PROMPT_FIXED_TOKENS, windows: text.windows };
+}
+
+/** The need of the rendered windows: system, user and output schema of every call. */
+export function promptNeed(prompts: readonly RenderedPrompt[], schema: unknown): JobNeed {
+  const schemaChars = JSON.stringify(schema).length;
+  return needOf(prompts.map((p) => tokensOf(p.system.length + p.user.length + schemaChars)));
+}
+
+/** The estimated input of one call: what a runner checks against the rest of the job's limit before it calls. */
+export function inputTokens(prompt: RenderedPrompt, schema: unknown): number {
+  return Math.ceil((prompt.system.length + prompt.user.length + JSON.stringify(schema).length) / EXTRACTION_CHARS_PER_TOKEN);
+}
+
+/** Tokens the limit must allow: every window once and the largest again, for one retry. */
+export function neededWithRetry(need: JobNeed): number {
+  return need.tokens + need.largest;
+}

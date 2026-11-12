@@ -8,7 +8,10 @@ import { ClaimedJob, ContextPack, ExtractionResult } from "../../../src/contract
 import { ApiResult, apiFormSchema, DETAILS_GUIDE, fromApiForm } from "../../../src/extraction/api-form.js";
 import { anthropicModel, apiSchema } from "../../../src/extraction/anthropic.js";
 import { CLAUDE_ARGS, claudeCliModel, parseCliAnswer } from "../../../src/extraction/claude-cli.js";
+import { health, measureOpen, reservationOf } from "../../../src/extraction/jobs.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
+import { currentProfileHash } from "../../../src/extraction/profile.js";
+import { reservationsUsd } from "../../../src/config/memory/index.js";
 import { ModelExtractionProbe, ModelRunner, type JobSource } from "../../../src/extraction/runner.js";
 import { jsonLogger } from "../../../src/log.js";
 import { commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, world, type World } from "./setup.js";
@@ -49,7 +52,7 @@ function refusingOnce(w: World, issues: string[]): JobSource {
     deliver: (job, request) => {
       if (refused) return w.service.deliver(job, request);
       refused = true;
-      return Promise.resolve({ ok: true, response: { outcome: { state: "rejected_output", issues }, retry: { remedy: "fix it", lease_until: "1970-01-01T00:10:00.000Z" } } });
+      return Promise.resolve({ ok: true, response: { outcome: { state: "rejected_output", issues }, retry: { remedy: "fix it", lease_until: "1970-01-01T00:10:00.000Z", windows: [1] } } });
     },
   };
 }
@@ -94,6 +97,70 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(w.db.prepare("SELECT runner, state FROM extraction_job").get()).toEqual({ runner: "internal", state: "done" });
   });
 
+  it("calls only the refused window again with the remedy and delivers the held output of the other (D436)", async () => {
+    const w = world();
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(600)}` });
+    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const nothing = JSON.stringify({ nothing_found: true });
+    const model = new FakeExtractionModel([nothing, "{}", nothing]);
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
+    expect(model.prompts).toHaveLength(3);
+    expect(model.prompts[2]?.user).toContain("YOUR PREVIOUS ANSWER WAS REFUSED");
+    expect(model.prompts[2]?.user).toContain("Teil 3 der Besprechung");
+    expect(model.prompts[2]?.user).not.toContain("Teil 1 der Besprechung");
+    expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
+  });
+
+  it("holds what the claim granted when the estimate falls short: no call past it, the job ends token-limit (security findings runner.ts, jobs.ts)", async () => {
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } }));
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(600)}` });
+    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const caps: number[] = [];
+    const call = { input_tokens: 60_000, output_tokens: 200, cost_usd: 0.01 };
+    const model = {
+      complete: (_prompt: RenderedPrompt, limits: ModelLimits) => {
+        caps.push(limits.maxTokens);
+        return Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: call });
+      },
+    };
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
+    const granted = w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().get() as number;
+    expect(granted).toBeLessThan(60_200);
+    expect(caps).toHaveLength(1);
+    expect(caps[0]).toBeLessThan(granted);
+    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"failed","error":"token-limit:100000"}');
+    const used = w.db.prepare("SELECT sum(input_tokens + output_tokens) FROM extraction_usage").pluck().get() as number;
+    expect(used).toBeLessThanOrEqual(granted + call.input_tokens + call.output_tokens);
+  });
+
+  it("keeps two parallel claims within the rest of the month when the model spends more than estimated: at most one call over each grant (security finding jobs.ts)", async () => {
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL }, budgets: { extraction_usd_month: 100 } }));
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(600)}` });
+    for (const id of [SOURCE, "jamie:m2"]) {
+      seedMeeting(w.db, id, [1, 2, 3, 4, 5, 6].map(long));
+      new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: id, version: 1, extract: true });
+    }
+    measureOpen(w.db);
+    const reserveUsd = reservationsUsd(w.settings.memory.extraction);
+    if (reserveUsd === undefined) throw new Error("a model with a price expected");
+    const needs = w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().all() as number[];
+    // The rest of the month holds exactly the two reservations.
+    const rest = needs.reduce((sum, need) => sum + reservationOf({ reserveUsd, limits: w.settings.memory.extraction.max_tokens_per_job }, "jamie", need), 0);
+    w.settings.memory.budgets.extraction_usd_month = rest;
+    // Each call spends far more output than estimated; at the list price of claude-sonnet-5-5 (2 and 10 USD per million).
+    const call = { input_tokens: 200, output_tokens: 60_000, cost_usd: null };
+    const callUsd = (call.input_tokens * 2 + call.output_tokens * 10) / 1_000_000;
+    const model = { complete: () => Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: call }) };
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(2)).toBe(2);
+    expect(w.db.prepare("SELECT count(DISTINCT job_id) FROM extraction_usage").pluck().get()).toBe(2);
+    expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).spent_usd_month).toBeLessThanOrEqual(rest + 2 * callUsd);
+  });
+
   it("tries once more with the remedy in the prompt after a refused output", async () => {
     const w = setup();
     const model = new FakeExtractionModel([result([commitment({ segment: 1 })]), result()]);
@@ -105,14 +172,14 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
   });
 
   it("delivers at the token limit, so the server books the usage and ends the job as failed(token-limit)", async () => {
-    const base = settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 1000 } });
+    const base = settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 50_000 } });
     const w = world(base);
     worlds.push(w);
     seedMeeting(w.db);
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
-    const model = { complete: () => Promise.resolve({ text: result(), usage: { input_tokens: 900, output_tokens: 200, cost_usd: 0.01 } }) };
+    const model = { complete: () => Promise.resolve({ text: result(), usage: { input_tokens: 49_900, output_tokens: 200, cost_usd: 0.01 } }) };
     expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
-    expect(w.db.prepare("SELECT state, outcome FROM extraction_job").get()).toEqual({ state: "failed", outcome: '{"state":"failed","error":"token-limit:1000"}' });
+    expect(w.db.prepare("SELECT state, outcome FROM extraction_job").get()).toEqual({ state: "failed", outcome: '{"state":"failed","error":"token-limit:50000"}' });
     expect(w.db.prepare("SELECT sum(cost_usd) AS usd FROM extraction_usage").get()).toEqual({ usd: 0.01 });
   });
 
