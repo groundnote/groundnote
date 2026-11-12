@@ -1,0 +1,62 @@
+{
+ "input": "eval/prefilter/mails.json",
+ "items": 40,
+ "skippedOtherScope": 0,
+ "useful": 20,
+ "empty": 20,
+ "estimatedTokens": 7669,
+ "estimatedUsd": 0.00032,
+ "capUsd": 0.05,
+ "model": "jev-1.14.0",
+ "scored": 40,
+ "failed": 0,
+ "stoppedAtCap": false,
+ "spentTokens": 17485,
+ "spentUsd": 0.00073,
+ "p50Ms": 224,
+ "auc": 1,
+ "best98": {
+  "threshold": 0.95,
+  "usefulKept": 1,
+  "usefulLost": 0,
+  "emptyCaught": 20,
+  "saved": 0.5
+ },
+ "cuts": [
+  {
+   "threshold": 0.05,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 1,
+   "saved": 0.025
+  },
+  {
+   "threshold": 0.1,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 4,
+   "saved": 0.1
+  },
+  {
+   "threshold": 0.2,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 9,
+   "saved": 0.225
+  },
+  {
+   "threshold": 0.3,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 11,
+   "saved": 0.275
+  },
+  {
+   "threshold": 0.5,
+   "usefulKept": 1,
+   "usefulLost": 0,
+   "emptyCaught": 18,
+   "saved": 0.45
+  }
+ ]
+}
