@@ -1,88 +1,15 @@
-import { createHmac } from "node:crypto";
-import { connect, type Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENT_BODY_MAX_BYTES } from "../../src/config/file.js";
 import { bytesToReserve, EventReads } from "../../src/http/event-reads.js";
-import { HEADERS_TIMEOUT_MS, listen, REQUEST_TIMEOUT_MS, type Listener } from "../../src/http/listen.js";
-import { FEEDER_ENV, jamieFeeder, recording, WEBHOOK_SECRET } from "../support/feeders.js";
+import { HEADERS_TIMEOUT_MS, listen, REQUEST_TIMEOUT_MS } from "../../src/http/listen.js";
+import { FEEDER_ENV, jamieFeeder } from "../support/feeders.js";
 import { GRAPH_ENV, graphFeeder } from "../support/graph.js";
 import { accessApp, type AppFixture } from "./fixture.js";
+import { AT, BODY, closeOpened, counters, GRAPH, hold, JAMIE, jobs, postDelivery, served, sign, signed, statusOf, untilRefused, app, fixtures, listeners } from "./event-reads-fixtures.js";
 
 /** docs/feeders.md §8: what the event routes hold before a request proved anything, and that it is given back. */
 
-const AT = new Date("2026-11-05T12:00:00.000Z");
-const NOW_S = AT.getTime() / 1000;
-const JAMIE = "/v1/events/jamie/jamie-one";
-const GRAPH = "/v1/events/graph/graph-one";
-const BODY = recording("jamie-delivery.json");
-
-const fixtures: AppFixture[] = [];
-const listeners: Listener[] = [];
-const sockets: Socket[] = [];
-afterEach(async () => {
-  for (const socket of sockets.splice(0)) socket.destroy();
-  await Promise.all(listeners.splice(0).map((l) => l.close()));
-  for (const f of fixtures.splice(0)) f.close();
-});
-
-const sign = (body: string | Buffer, t: number = NOW_S): string => `t=${String(t)},v0=${createHmac("sha256", WEBHOOK_SECRET).update(`${String(t)}.`).update(body).digest("hex")}`;
-const signed = (body: string): Record<string, string> => ({ "content-type": "application/json", "x-jamie-signature": sign(body), "jamie-event": "meeting.completed" });
-
-async function app(limits: Record<string, unknown>): Promise<AppFixture> {
-  const f = await accessApp(["acme"], { now: () => AT, config: { feeders: [jamieFeeder(), graphFeeder()], limits: { event_rejections_per_minute: 1000, event_reads_per_address: 1000, ...limits } }, env: { ...FEEDER_ENV, ...GRAPH_ENV } });
-  fixtures.push(f);
-  return f;
-}
-
-async function served(f: AppFixture): Promise<number> {
-  const listener = await listen(f.app.fetch, "127.0.0.1", 0);
-  listeners.push(listener);
-  return listener.port;
-}
-
-interface Open {
-  socket: Socket;
-  /** All that came back, once the server closed the connection. */
-  closed: Promise<string>;
-}
-
-/** A request that stops after `sent` bytes of its declared body, on a socket of its own. */
-function hold(port: number, path: string, head: Record<string, string>, declared: number | null, sent = "{"): Open {
-  const socket = connect(port, "127.0.0.1");
-  sockets.push(socket);
-  let answer = "";
-  socket.on("data", (data) => {
-    answer += data.toString();
-  });
-  const closed = new Promise<string>((done) => {
-    socket.on("close", () => {
-      done(answer);
-    });
-    socket.on("error", () => undefined);
-  });
-  const lines = Object.entries({ host: "x", ...head, ...(declared === null ? { "transfer-encoding": "chunked" } : { "content-length": String(declared) }) }).map(([k, v]) => `${k}: ${v}`);
-  socket.write(`POST ${path} HTTP/1.1\r\n${lines.join("\r\n")}\r\n\r\n${declared === null ? `${sent.length.toString(16)}\r\n${sent}\r\n` : sent}`);
-  return { socket, closed };
-}
-
-const statusOf = (answer: string): number => Number(/^HTTP\/1\.1 (\d{3})/.exec(answer)?.[1]);
-
-const postDelivery = (port: number, body: string = BODY, path: string = JAMIE): Promise<Response> => fetch(`http://127.0.0.1:${String(port)}${path}`, { method: "POST", headers: signed(body), body });
-
-/** Waits until the holders have their places: only then does a delivery get a 429. */
-async function untilRefused(port: number): Promise<Response> {
-  let refused: Response | undefined;
-  await vi.waitFor(async () => {
-    const response = await postDelivery(port);
-    expect(response.status).toBe(429);
-    refused = response;
-  });
-  if (refused === undefined) throw new Error("not refused");
-  return refused;
-}
-
-const jobs = (f: AppFixture): number => (f.stores.ops.db.prepare("SELECT count(*) AS n FROM feeder_job").get() as { n: number }).n;
-const counters = (f: AppFixture): string => f.logs.filter((line) => line.includes("reads_limited")).join("\n");
+afterEach(closeOpened);
 
 describe("EventReads", () => {
   const limits = { event_reads_per_address: 100, event_read_bytes_per_address: 1000, event_reads_per_feeder: 2, event_reads_total: 3, event_read_bytes_per_feeder: 100, event_read_bytes_total: 150, event_read_timeout_ms: 1500 };
@@ -358,21 +285,6 @@ describe("places come back, and a real delivery goes through afterwards", () => 
     expect(jobs(f)).toBe(1);
   });
 
-  it("after the read's time: the connection ends well before Jamie's 30 s", async () => {
-    const f = await app({ ...LIMITS, event_read_timeout_ms: 150 });
-    const port = await served(f);
-    const started = Date.now();
-    const stalled = hold(port, JAMIE, signed(BODY), BODY.length);
-    const answer = await stalled.closed;
-    expect(statusOf(answer)).toBe(408);
-    expect(answer).toContain('{"error":"read-timeout"}');
-    expect(Date.now() - started).toBeLessThan(5000);
-    // Its own read has the same short time, which a loaded machine can miss, and a sender would try again as well.
-    await vi.waitFor(async () => {
-      expect((await postDelivery(port)).status).toBe(202);
-    });
-    expect(jobs(f)).toBe(1);
-  });
 });
 
 describe("the listener and the config", () => {

@@ -1,22 +1,16 @@
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BODY_LIMIT, SOURCES_BODY_LIMIT } from "../../src/http/app.js";
 import { Keywords, Relation, RuleId, RuleRef, ScopeName } from "../../src/domain/schemas.js";
 import { FeedbackRequest, SearchRequest } from "../../src/search/schemas.js";
 import { jamieRequest, mailRequest } from "../domain/sources-fixtures.js";
-import { authHeaders, expectContract, fuzzApp, send, type FuzzApp } from "./support.js";
+import { postSource, uniqueJamieId, uniqueMailId } from "./limits-fixtures.js";
+import { expectContract, fuzzApp, type FuzzApp } from "./support.js";
 
-/** F2: every Zod bound exactly at and just beyond its limit, and the body limits (413). */
-
-const KIB = 1024;
-const MIB = 1024 * KIB;
+/** F2: every Zod bound exactly at and just beyond its limit; the body limits (413) are in limits.timed.test.ts. */
 
 /** A string of exactly `n` UTF-16 units built from one generated BMP letter. */
 const filler = fc.constantFrom("a", "Z", "ä", "ß", "€", "x");
 const str = (ch: string, n: number): string => ch.repeat(n);
-
-let counter = 0;
-const uniqueMailId = (): string => `mail:<limit-${String(++counter)}@example.org>`;
 
 type Build = (value: string) => Record<string, unknown>;
 
@@ -27,8 +21,8 @@ const SOURCE_FIELDS: readonly [string, number, number, Build][] = [
   ["attachment.filename", 1, 500, (v) => mailRequest({ source: { ...(mailRequest().source as object), id: uniqueMailId() }, attachments: [{ filename: v, media_type: "text/plain", size: null, external: null, text: null, text_origin: null }] })],
   ["attachment.media_type", 3, 200, (v) => mailRequest({ source: { ...(mailRequest().source as object), id: uniqueMailId() }, attachments: [{ filename: "a", media_type: v, size: null, external: null, text: null, text_origin: null }] })],
   ["attachment.external", 0, 500, (v) => mailRequest({ source: { ...(mailRequest().source as object), id: uniqueMailId() }, attachments: [{ filename: "a", media_type: "text/plain", size: null, external: v, text: null, text_origin: null }] })],
-  ["segment.speaker", 1, 200, (v) => jamieRequest({ source: { ...(jamieRequest().source as object), id: `jamie:limit-${String(++counter)}` }, segments: [{ start_s: 0, speaker: v, text: "x" }] })],
-  ["segment.text", 1, 10_000, (v) => jamieRequest({ source: { ...(jamieRequest().source as object), id: `jamie:limit-${String(++counter)}` }, segments: [{ start_s: 0, speaker: null, text: v }] })],
+  ["segment.speaker", 1, 200, (v) => jamieRequest({ source: { ...(jamieRequest().source as object), id: uniqueJamieId() }, segments: [{ start_s: 0, speaker: v, text: "x" }] })],
+  ["segment.text", 1, 10_000, (v) => jamieRequest({ source: { ...(jamieRequest().source as object), id: uniqueJamieId() }, segments: [{ start_s: 0, speaker: null, text: v }] })],
 ];
 
 describe("fuzz: SourceRequest bounds over HTTP (F2)", () => {
@@ -40,8 +34,7 @@ describe("fuzz: SourceRequest bounds over HTTP (F2)", () => {
     f.close();
   });
 
-  const post = (payload: unknown, extra: Record<string, string> = {}) =>
-    send(f.app, "/v1/sources", { method: "POST", headers: authHeaders(f.token, extra), body: typeof payload === "string" ? payload : JSON.stringify(payload) });
+  const post = (payload: unknown) => postSource(f, payload);
 
   it.each(SOURCE_FIELDS)("%s: accepts min..max, rejects max+1 and min-1", async (_name, min, max, build) => {
     await fc.assert(
@@ -75,44 +68,6 @@ describe("fuzz: SourceRequest bounds over HTTP (F2)", () => {
     const make = (n: number) => mailRequest({ source: { ...(mailRequest().source as object), id: uniqueMailId() }, attachments: Array.from({ length: n }, () => one) });
     expect((await post(make(200))).response.status).toBe(201);
     expect((await post(make(201))).response.status).toBe(400);
-  });
-
-  it("body limit /v1/sources: exactly 10 MiB is read, one byte more is 413", async () => {
-    const pad = (size: number): string => {
-      const head = JSON.stringify(mailRequest({ source: { ...(mailRequest().source as object), id: uniqueMailId() }, text: "" }));
-      // replace the empty text with filler so the body is valid JSON of exactly `size` bytes
-      return head.replace('"text":""', `"text":"${"t".repeat(size - head.length)}"`);
-    };
-    for (const withLength of [false, true]) {
-      const atLimit = pad(SOURCES_BODY_LIMIT);
-      expect(Buffer.byteLength(atLimit)).toBe(SOURCES_BODY_LIMIT);
-      const ok = await post(atLimit, withLength ? { "content-length": String(SOURCES_BODY_LIMIT) } : {});
-      expectContract(ok, f);
-      expect(ok.response.status).toBe(422); // read and parsed: over source_max_bytes (docs/feeders.md §6.1a)
-      const over = pad(SOURCES_BODY_LIMIT + 1);
-      const tooLarge = await post(over, withLength ? { "content-length": String(SOURCES_BODY_LIMIT + 1) } : {});
-      expectContract(tooLarge, f);
-      expect(tooLarge.response.status).toBe(413);
-    }
-  });
-
-  it("body limit elsewhere: 256 KiB reaches routing, one byte more is 413, without credentials 401", async () => {
-    for (const path of ["/v1/search", "/v1/proposals", "/v1/search/x/feedback", "/v1/rules/acme-0001/decision", "/mcp", "/health"]) {
-      const at = await send(f.app, path, { method: "POST", headers: authHeaders(f.token), body: "x".repeat(BODY_LIMIT) });
-      expectContract(at, f);
-      expect(at.response.status, path).not.toBe(413);
-      const over = await send(f.app, path, { method: "POST", headers: authHeaders(f.token), body: "x".repeat(BODY_LIMIT + 1) });
-      expectContract(over, f);
-      if (path.startsWith("/v1/rules") || path === "/mcp") {
-        // approval and mcp channels do not accept a service bearer: credentials fail before the body
-        expect(over.response.status, path).toBe(401);
-      } else {
-        expect(over.response.status, path).toBe(413);
-      }
-    }
-    const anonymous = await send(f.app, "/v1/search", { method: "POST", body: "x".repeat(2 * MIB) });
-    expectContract(anonymous, f);
-    expect(anonymous.response.status).toBe(401);
   });
 });
 

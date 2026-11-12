@@ -1,45 +1,12 @@
 import { get, type Server } from "node:http";
-import { connect, type Socket } from "node:net";
+import { connect } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { IDLE_TIMEOUT_MS, listen, type Listener } from "../../src/http/listen.js";
+import { IDLE_TIMEOUT_MS, listen } from "../../src/http/listen.js";
+import { closeOpened, IDLE_MS, listeners, serve, serverSocketClosed, sockets, within } from "./listen-fixtures.js";
 
 /** D430: an answer that makes no progress ends its connection after one or two idle times; one that moves stays open. */
 
-const IDLE_MS = 200;
-
-const listeners: Listener[] = [];
-const sockets: Socket[] = [];
-afterEach(async () => {
-  for (const socket of sockets.splice(0)) socket.destroy();
-  await Promise.all(listeners.splice(0).map((l) => l.close()));
-});
-
-async function serve(fetch: () => Response, idleMs: number = IDLE_MS): Promise<Listener> {
-  const listener = await listen(fetch, "127.0.0.1", 0, idleMs);
-  listeners.push(listener);
-  return listener;
-}
-
-/** Resolves with the server side's socket of the next connection, once it has closed. */
-function serverSocketClosed(listener: Listener): Promise<number> {
-  return new Promise((done) => {
-    listener.server.once("connection", (socket: Socket) => {
-      socket.once("close", () => {
-        done(Date.now());
-      });
-    });
-  });
-}
-
-const within = <T>(promise: Promise<T>, ms: number): Promise<T | "open"> =>
-  Promise.race([
-    promise,
-    new Promise<"open">((done) => {
-      setTimeout(() => {
-        done("open");
-      }, ms).unref();
-    }),
-  ]);
+afterEach(closeOpened);
 
 describe("idle timeout of the public listener", () => {
   it("is 60 s by default", async () => {
@@ -47,34 +14,6 @@ describe("idle timeout of the public listener", () => {
     listeners.push(listener);
     expect((listener.server as Server).timeout).toBe(IDLE_TIMEOUT_MS);
     expect(IDLE_TIMEOUT_MS).toBe(60_000);
-  });
-
-  it("ends the connection of a client that does not read a large answer", async () => {
-    const answer = new Uint8Array(32 * 1024 * 1024);
-    const listener = await serve(() => new Response(answer));
-    const closed = serverSocketClosed(listener);
-    const client = connect(listener.port, "127.0.0.1");
-    sockets.push(client);
-    const started = Date.now();
-    client.on("connect", () => {
-      client.write("GET /large HTTP/1.1\r\nhost: groundnote.example\r\n\r\n");
-      client.pause();
-    });
-    client.on("error", () => undefined);
-
-    const at = await within(closed, 3_000);
-
-    // Node's first check after the write compares with the whole write, which moved on, so it takes one or two idle times.
-    expect(at).not.toBe("open");
-    expect((at as number) - started).toBeGreaterThanOrEqual(IDLE_MS - 20);
-    expect((at as number) - started).toBeLessThan(2 * IDLE_MS + 500);
-    const open = await new Promise<number>((done, failed) => {
-      listener.server.getConnections((error, count) => {
-        if (error === null) done(count);
-        else failed(error);
-      });
-    });
-    expect(open).toBe(0);
   });
 
   it("gives a slow but steady reader the whole answer, past several idle times", { timeout: 15_000 }, async () => {

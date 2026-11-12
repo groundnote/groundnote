@@ -1,6 +1,3 @@
-import { createServer } from "node:https";
-import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HolderClient, pinnedConnect } from "../../src/holder/client.js";
 import { HolderError, type HolderConfig } from "../../src/holder/config.js";
@@ -16,6 +13,7 @@ import { ChannelPresence, NonceWindow, SpawnBudget } from "../../src/sealed/chan
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
+import { holderConfig } from "./client-fixtures.js";
 
 // The holder's side of the channel (architecture.md §16.14 4d-2) against the host part of 4d-1, on 127.0.0.1 only:
 // the listener binds exactly the address the client dials. Invented holder, keys and TLS pair.
@@ -29,18 +27,7 @@ let presence: ChannelPresence;
 let reached = 0;
 
 function config(pin: string): HolderConfig {
-  return {
-    instance: "inst-a",
-    holder: HOLDER,
-    kind: "always-on",
-    host: { url: `https://127.0.0.1:${String(host.port)}`, channel_spki_sha256: pin },
-    auth_key: auth.path,
-    signing_key: auth.path,
-    ssh_keygen: KEYGEN,
-    state_dir: join(tempDir("holder-client-"), "state"),
-    heartbeat: { deadman_url: "https://127.0.0.1:9/ping" },
-    notifier_url: "https://127.0.0.1:9/events",
-  };
+  return holderConfig(HOLDER, auth, `https://127.0.0.1:${String(host.port)}`, pin);
 }
 
 function client(pin: string): HolderClient {
@@ -104,27 +91,6 @@ describe("the holder's channel client (16.14 4d-2)", () => {
     expect(failure).toBeInstanceOf(HolderError);
     expect((failure as HolderError).code).toBe("sealed-channel-key-mismatch");
     expect(reached).toBe(before);
-  });
-
-  it("a host that drips its answer one byte at a time is cut at the request's deadline (S2)", async () => {
-    const drip = generateChannelTls(new Date());
-    const timers: NodeJS.Timeout[] = [];
-    const slow = createServer({ key: drip.keyPem, cert: drip.certPem }, (_req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      timers.push(setInterval(() => res.write(" "), 50));
-    });
-    await new Promise<void>((done) => slow.listen(0, "127.0.0.1", done));
-    const port = (slow.address() as AddressInfo).port;
-    const dripping = new HolderClient({ config: { ...config(drip.spki_sha256), host: { url: `https://127.0.0.1:${String(port)}`, channel_spki_sha256: drip.spki_sha256 } }, keygen: KEYGEN, signEnv: { HOME: tempDir("holder-home-") }, now: () => new Date(), deadlineMs: 800 });
-    const started = Date.now();
-    try {
-      await expect(dripping.request("GET", "/keyholder/v1/chains")).rejects.toThrow(/sealed-holder-channel-failed: no complete answer from the host within 800 ms/);
-      expect(Date.now() - started).toBeLessThan(5_000);
-    } finally {
-      for (const timer of timers) clearInterval(timer);
-      slow.closeAllConnections();
-      await new Promise((done) => slow.close(done));
-    }
   });
 
   it("first use in a new state_dir spools the event of the fresh state, also when it fails after (S3)", async () => {

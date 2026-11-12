@@ -124,9 +124,15 @@ export function expectNoLeak(sent: Sent, fixture: Pick<FuzzApp, "secrets" | "roo
   }
 }
 
+/** The request kept to its CPU budget (task F6): asked only in `*.timed.test.ts`, which run on their own. */
+export function expectWithinBudget(sent: Sent): void {
+  expect(sent.cpuMs).toBeLessThan(REQUEST_BUDGET_MS);
+}
+
 /**
  * The response contract of section 6.6: never 500, an error is an `ErrorBody` whose code belongs to
- * its status, success only where `successes` allows it, nothing leaks, and the budget holds.
+ * its status, success only where `successes` allows it, and nothing leaks. The budget is
+ * {@link expectWithinBudget}, apart, because it times the request.
  */
 export function expectContract(
   sent: Sent,
@@ -136,7 +142,6 @@ export function expectContract(
 ): void {
   const { status } = sent.response;
   expect(status, fixture.logs?.filter((line) => line.includes('"level":"error"')).at(-1)).not.toBe(500);
-  expect(sent.cpuMs).toBeLessThan(REQUEST_BUDGET_MS);
   expectNoLeak(sent, fixture);
   if (successes.includes(status)) return;
   if ((sent.response.headers.get("content-type") ?? "").startsWith("text/html")) {
