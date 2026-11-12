@@ -507,13 +507,15 @@ every stored version without one under the current profile, and again the profil
 unknown ruleset rejected (`rejected_code` `secret-detected`, D411; the first claim after a start does this too). `--expired` also queues the jobs whose lease ran
 out after the last retry (`lease-expired`), e.g. after a subscription runner was at its limit; attempts, invalid
 attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. `--cut` also queues, under the current profile, the
-versions a job read only in part (D438): jobs ended as `failed(token-limit:<n>)` and results that name
-`attachments_not_read`, of the current profile and of a prompt version it supersedes. The old job of a superseded
-version stays as its history and the version gets a new job; a `token-limit` job of the current profile runs again in
-place, its entries go, its usage stays. A version that has a job of the current profile already gets none, so a second
+versions a job read only in part (D438): jobs ended as `failed(token-limit:<n>)`, of the current profile and of a
+prompt version it supersedes, and results of a superseded prompt version that name `attachments_not_read` (the current
+one never writes it). A `token-limit` job stays failed while `max_tokens_per_job` of its kind is no higher than `<n>`,
+as `doctor` judges it. The old job of a superseded version stays as its history and the version gets a new job; a
+`token-limit` job of the current profile runs again in place, its entries go, its usage stays and no longer counts
+against its grant (a new pass, scope migration 0047). A version that has a job of the current profile already gets none, so a second
 call queues nothing. The body is `{expired?: boolean, cut?: boolean}`; the answer is `{scope, created}`, where `created`
-counts new and requeued jobs, and with `--cut` also `cut: {token_limit, attachments_not_read}`, the part of `created`
-the switch queued ([memory/extraction.md](memory/extraction.md), "Known limits").
+counts new and requeued jobs, and with `--cut` also `cut: {token_limit, attachments_not_read, token_limit_held}`: the part of
+`created` the switch queued per reason, and the token-limit jobs it held back ([memory/extraction.md](memory/extraction.md), "Known limits").
 
 ### `restore`
 

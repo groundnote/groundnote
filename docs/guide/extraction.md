@@ -319,7 +319,7 @@ per scope:
   reservation of the whole limit while no job is open or one is not measured yet.
 - `reextraction` counts versions an older profile extracted, `batches` the scope's batches (see the batch section).
 - `groundnote extraction backfill sales --json` prints `{"scope":"sales","created":<number>}`; with `--cut` also
-  `"cut":{"token_limit":<number>,"attachments_not_read":<number>}`.
+  `"cut":{"token_limit":<number>,"attachments_not_read":<number>,"token_limit_held":<number>}`.
 
 ## Check
 
@@ -377,7 +377,9 @@ an operating check; the code does not enforce it.
    ```
 
    The answer counts the queued jobs per reason, for example
-   `{"scope":"sales","created":5,"cut":{"token_limit":3,"attachments_not_read":2}}`. The jobs run on the batch lane
+   `{"scope":"sales","created":5,"cut":{"token_limit":3,"attachments_not_read":2,"token_limit_held":0}}`.
+   `token_limit_held` counts the jobs at a limit no lower than the one of their kind today; they stay failed until you
+   raise it and call again. The jobs run on the batch lane
    while batch is on for the scope, else on `live`, and spend tokens like any job.
 3. Check with `extraction status sales` that the open jobs go down, then look at the approval page.
 

@@ -82,7 +82,8 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
   `memory.scopes.<s>.budgets`) and `max_tokens_per_job`. At the cap a job waits in `budget` and is released later, never
   dropped. A claim grants its job the tokens of its measured need with one retry, at most `max_tokens_per_job`, and
   reserves exactly these at the dearest rate of the price (D436); the runner may spend no more (`max_tokens`, the need
-  but at most the limit less what earlier attempts booked). A job whose need is over its limit or over 200 windows
+  but at most the limit less what earlier attempts of the current pass booked; a job queued again in place starts a new
+  pass, D438). A job whose need is over its limit or over 200 windows
   waits as `job-limit` from its measuring and reserves nothing. The need
   is estimated from the text before the claim and measured on the rendered prompts in `prepare`; a larger measured need
   that no longer fits sends the job back to `budget`. A claim is refused while booked cost, the reservations of the
