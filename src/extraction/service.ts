@@ -52,7 +52,7 @@ import {
   type LaneFilter,
   type Rejection,
 } from "./jobs.js";
-import { MAX_WINDOWS, neededWithRetry, promptNeed, textNeed } from "./estimate.js";
+import { MAX_WINDOWS, neededWithRetry, claimNeed, promptNeed } from "./estimate.js";
 import { buildPacks, participantSightings, type PackEntrySource, type SightingReader } from "./pack.js";
 import { currentProfileHash, profileOf, providerAllowed, supersededHashes, type ExtractionSettings } from "./profile.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
@@ -195,7 +195,7 @@ export class ExtractionService {
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // Size first (D436): a mail may carry hundreds of millions of characters, so candidates are searched and packs
     // built only for a job its limit can carry; its text is never cut.
-    const early = textNeed(segmentsOf(version));
+    const early = claimNeed(segmentsOf(version));
     if (early.windows > MAX_WINDOWS || neededWithRetry(early) > limit) {
       recordNeed(db, row.id, early);
       holdForJobLimit(db, row.id, neededWithRetry(early), now);

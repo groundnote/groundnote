@@ -3,7 +3,10 @@ import { reservationsUsd } from "../../../src/config/memory/index.js";
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { finish, openReservationsUsd, recordJobUsage } from "../../../src/extraction/jobs.js";
+import { claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
+import { segmentsOf } from "../../../src/extraction/segments.js";
+import { readSourceVersion } from "../../../src/domain/source-read.js";
 import { mailRequest } from "../../domain/sources-fixtures.js";
 import { NOW } from "../../support/db.js";
 import { seedMeeting, settingsWith, world, type World } from "./setup.js";
@@ -62,6 +65,18 @@ describe("a large mail that does not fit the rest of the month (D436, S1)", () =
     const big = w.db.prepare("SELECT state, need_tokens AS need, json_extract(outcome, '$.reason') AS reason, json_extract(outcome, '$.need') AS held FROM extraction_job WHERE source_id = ?").get("mail:<big@example.org>") as { need: number; held: number };
     expect(big).toMatchObject({ state: "budget", reason: "job-limit" });
     expect(big.held).toBe(big.need);
+  });
+
+  it("holds a job whose estimate was too low at its claim with the need of the claim, fixed prompt share included (R4)", async () => {
+    const w = setup("claude-opus-5-5", 300_000);
+    w.db.prepare("UPDATE extraction_job SET need_tokens = 1000, windows = 1 WHERE source_id = ?").run("mail:<big@example.org>");
+    // measureOpen measures only unmeasured jobs, so the low estimate reaches prepare, whose early check sizes the job.
+    await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 10 });
+    const version = readSourceVersion(w.db, "mail:<big@example.org>", 1);
+    if (version === undefined) throw new Error("version expected");
+    const held = w.db.prepare("SELECT need_tokens AS need, json_extract(outcome, '$.need') AS held FROM extraction_job WHERE source_id = ?").get("mail:<big@example.org>");
+    const need = neededWithRetry(claimNeed(segmentsOf(version)));
+    expect(held).toEqual({ need, held: need });
   });
 
   it("shows doctor a mail whose reservation alone is above the cap (extraction-cap)", async () => {
