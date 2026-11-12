@@ -125,12 +125,12 @@ describe("with the sealed block", () => {
     expect(await verification.json()).toEqual({ error: "sealed-scope-off" });
   });
 
-  it("gives doctor the verification report of a sealed scope, refs only (16.14 4e-1)", async () => {
+  it("gives doctor the verification report of a sealed scope, refs only (16.14 4e-1, 4e-1b)", async () => {
     const f = opsFixture({ sealed: SEALED });
     f.stores.scopes.create("acme");
     const response = await f.get("/ops/sealed/acme/verification");
     expect(response.status).toBe(200);
-    expect(VerificationAnswer.parse(await response.json())).toEqual({ scope: "acme", unverified: [], failed: [], partly_readable: [] });
+    expect(VerificationAnswer.parse(await response.json())).toEqual({ scope: "acme", unverified: [], failed: [], partly_readable: [], dates_unbound: [], dates_stated: 0 });
   });
 
   it("answers 503 scope-locked for a locked scope, not an internal error", async () => {

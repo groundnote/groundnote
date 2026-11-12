@@ -5,12 +5,15 @@ import { authorizeScopes, checkAccess, logAccess, type Caller } from "../../auth
 import { isSealedScope, type SealedConfig } from "../../config/sealed.js";
 import { ScopeName } from "../../config/scope-name.js";
 import { Day } from "../../domain/schemas.js";
+import type { Db } from "../../db/connection.js";
 import { agePayloadLength } from "../../sealed/blob-structure.js";
+import { SpawnBudget } from "../../sealed/channel.js";
 import { DOCUMENT_BUCKET, MediaType } from "../../sealed/envelope.js";
 import { sealedMeta } from "../../sealed/meta.js";
+import { verifySshSignature } from "../../sealed/ssh-signature.js";
 import { N, SealedKind, Sid, Subject } from "../../sealed/statements.js";
-import { commitSeal, nextSealed, prepareClientSeal, prepareSeal, sealSerialized, type ClientSealInput, type Prepared, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
-import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { bindDates, commitSeal, nextSealed, prepareClientSeal, prepareSeal, sealSerialized, type ClientSealInput, type Prepared, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
+import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps, type SealedDatesGate } from "../app.js";
 import { BodyReads } from "../body-reads.js";
 import { ApiError } from "../errors.js";
 import { bytesToReserve, readWithin } from "../event-reads.js";
@@ -24,6 +27,8 @@ export const BODY_READ_TIMEOUT_MS = 90_000;
 export const DOCUMENTS_PER_INSTANCE = 2;
 /** Room for the age header of a client blob: about a hundred stanzas (16.13 3e). */
 export const AGE_HEADER_ALLOWANCE = 16 * 1024;
+/** `ssh-keygen -Y verify` answers in milliseconds and is cut at 10 s; a place frees within that (16.14 4e-1b). */
+export const DATES_RETRY_AFTER_S = 10;
 
 /**
  * The largest age file a client sends for a document of `maxDocument` bytes (16.13 3e): its base64 in the envelope, the
@@ -64,19 +69,29 @@ const CreateDocument = z
   .object({ scope: ScopeName, kind: SealedKind, subject: SubjectField, valid_until: Day.optional(), document_date: Day.optional(), file: z.file().min(1) })
   .strict();
 
+/** A `SealedDates` is a few hundred bytes and an SSH signature under 1 KiB (16.14 4e-1b). */
+const SignedText = z.string().min(1).max(4096);
+
 /** A blob the client sealed (16.13 3e) as JSON; the media type is checked on its own, as on the multipart path. */
 const ClientJson = z
   .object({
     scope: ScopeName, kind: SealedKind, subject: Subject, sid: Sid, epoch: N, form: z.enum(["value", "document"]), media_type: z.string().optional(),
-    blob: z.base64().min(1), valid_until: Day.optional(), document_date: Day.optional(),
+    blob: z.base64().min(1), valid_until: Day.optional(), document_date: Day.optional(), dates_statement: SignedText.optional(), dates_signature: SignedText.optional(),
   })
   .strict();
+
+/**
+ * The armored signature as a multipart text field: `multipart/form-data` turns every line break of a text field into
+ * CR LF (HTML form encoding), so the armor's own LF lines are taken back; the armor holds base64 and markers only.
+ */
+const MultipartSignature = SignedText.transform((text) => text.replaceAll("\r\n", "\n"));
 
 /** A client's document blob as multipart: the age file in exactly one part named `blob`, the epoch as a decimal. */
 const ClientDocument = z
   .object({
     scope: ScopeName, kind: SealedKind, subject: SubjectField, sid: Sid, epoch: z.string().regex(/^[1-9]\d{0,8}$/).transform(Number), form: z.literal("document"),
-    media_type: z.string(), valid_until: Day.optional(), document_date: Day.optional(), blob: z.file().min(1),
+    media_type: z.string(), valid_until: Day.optional(), document_date: Day.optional(), dates_statement: SignedText.optional(), dates_signature: MultipartSignature.optional(),
+    blob: z.file().min(1),
   })
   .strict();
 
@@ -122,6 +137,15 @@ const STATUS: Readonly<Record<SealCode, 400 | 404 | 409>> = {
   "sealed-blob-recipient-types": 400,
   "sealed-blob-unknown-tag": 400,
   "sealed-blob-tag-twice": 400,
+  "sealed-dates-unsigned": 400,
+  "sealed-dates-mismatch": 400,
+  "sealed-dates-epoch": 409,
+  "sealed-statement-not-canonical": 400,
+  "sealed-statement-invalid": 400,
+  "sealed-statement-future": 400,
+  "sealed-not-a-signer": 400,
+  "sealed-signature-invalid": 400,
+  "sealed-signature-malformed": 400,
 };
 
 /**
@@ -135,11 +159,28 @@ export function issuesOf(error: z.ZodError): { path: (string | number)[]; code: 
   return error.issues.map((issue) => ({ path: issue.path.filter((key) => typeof key !== "symbol"), code: issue.code }));
 }
 
+/**
+ * The signed days beside a client's blob (16.14 4e-1b): statement and signature together, a statement only with a day,
+ * and a day only with a statement (`sealed-dates-unsigned`), so no day of a client seal is the host's word.
+ */
+function datesOf(fields: Pick<z.infer<typeof ClientJson>, "valid_until" | "document_date" | "dates_statement" | "dates_signature">): { statement: string; signature: string } | undefined {
+  const { valid_until, document_date, dates_statement, dates_signature } = fields;
+  const dated = valid_until !== undefined || document_date !== undefined;
+  const wrong = dates_statement === undefined ? (dates_signature === undefined ? undefined : "dates_statement") : dates_signature === undefined ? "dates_signature" : dated ? undefined : "dates_statement";
+  if (wrong !== undefined) throw new ApiError(400, "validation-failed", { issues: [{ path: [wrong], code: "custom" }] });
+  if (dates_statement === undefined || dates_signature === undefined) {
+    if (dated) throw new ApiError(400, "sealed-dates-unsigned");
+    return undefined;
+  }
+  return { statement: dates_statement, signature: dates_signature };
+}
+
 /** The client's fields as `ClientSealInput`: a media type with a document only, a document date only with a document. */
 function clientRequest(fields: Omit<z.infer<typeof ClientJson>, "blob">, blob: Buffer): ClientRequest {
   const { scope, kind, subject, sid, epoch, form, media_type, valid_until, document_date } = fields;
   const wrong = (form === "document") !== (media_type !== undefined) ? "media_type" : form === "value" && document_date !== undefined ? "document_date" : undefined;
   if (wrong !== undefined) throw new ApiError(400, "validation-failed", { issues: [{ path: [wrong], code: "custom" }] });
+  const signed = datesOf(fields);
   let mediaType: string | null = null;
   if (media_type !== undefined) {
     const checked = MediaType.safeParse(media_type);
@@ -147,7 +188,7 @@ function clientRequest(fields: Omit<z.infer<typeof ClientJson>, "blob">, blob: B
     mediaType = checked.data;
   }
   const dates = { ...(valid_until === undefined ? {} : { validUntil: valid_until }), ...(document_date === undefined ? {} : { documentDate: document_date }) };
-  return { origin: "client", scope, input: { kind, subject, form, mediaType, sid, epoch, blob, ...dates } };
+  return { origin: "client", scope, input: { kind, subject, form, mediaType, sid, epoch, blob, ...dates, ...(signed === undefined ? {} : { dates: signed }) } };
 }
 
 function valueRequest(raw: Buffer): CreateRequest {
@@ -211,7 +252,32 @@ async function documentRequest(raw: Buffer, contentType: string, sealed: SealedC
  * Checks the grant and the scope's sealed state, then prepares and commits the seal through the scope's queue. Every
  * refusal is logged without a ref; the request's content reaches neither the log nor an answer.
  */
-async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, request: CreateRequest): Promise<Response> {
+/**
+ * A client's seal: every cheap check, then, for signed days only, the signature within the spawn budget (16.14 4e-1b,
+ * one place per grant, `CHANNEL_SPAWN_LIMIT` per instance); without a place `503 sealed-busy`, logged with outcome 503, nothing written.
+ */
+async function prepareClient(db: Db, ctx: SealContext, deps: RouteDeps, gate: SealedDatesGate, request: ClientRequest, caller: Caller): Promise<{ ok: true; prepared: Prepared } | { ok: false; code: SealCode }> {
+  const grant = caller.grant.id;
+  const prepared = prepareClientSeal(db, ctx, { ...request.input, createdBy: grant }, { instance: deps.config.instance, now: deps.now() });
+  if (!prepared.ok || prepared.prepared.dates === null) return prepared;
+  const keygen = deps.sshKeygen;
+  if (keygen === null) throw new Error("sealed: signed days without a checked ssh-keygen");
+  const release = gate.budget.acquire(grant);
+  if (release === null) {
+    // Logged like every other refusal of the route, without a ref; nothing was written.
+    db.transaction(() => {
+      logAccess([db], { caller, operation: "seal", outcome: 503, crossScope: false, refs: [], at: deps.now() });
+    })();
+    throw sealedBusy("Other signed days are being checked.", DATES_RETRY_AFTER_S);
+  }
+  try {
+    return await bindDates(prepared.prepared, (input) => gate.verify({ keygen, ...input }));
+  } finally {
+    release();
+  }
+}
+
+async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, gate: SealedDatesGate, request: CreateRequest): Promise<Response> {
   const caller = callerOf(c);
   const access = checkAccess(caller, { operation: "seal", scopes: [request.scope], crossScope: false }, deps);
   const db = access.dbs.get(request.scope);
@@ -221,7 +287,7 @@ async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, r
 
   const ctx: SealContext = { scope: request.scope, scopeTier, config: sealed };
   const prepare = (): Promise<{ ok: true; prepared: Prepared } | { ok: false; code: SealCode }> => {
-    if (request.origin === "client") return Promise.resolve(prepareClientSeal(db, ctx, { ...request.input, createdBy: caller.grant.id }));
+    if (request.origin === "client") return prepareClient(db, ctx, deps, gate, request, caller);
     const input: SealInput = {
       kind: request.kind,
       subject: request.subject,
@@ -258,14 +324,8 @@ async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, r
   return c.json(outcome.meta, 201);
 }
 
-function sealedBusy(): ApiError {
-  const seconds = Math.ceil(BODY_READ_TIMEOUT_MS / 1000);
-  return new ApiError(
-    503,
-    "sealed-busy",
-    { message: `Other documents are being sealed. Try again in ${String(seconds)} s.`, retry_after_s: seconds },
-    { "retry-after": String(seconds) },
-  );
+function sealedBusy(message: string, seconds: number): ApiError {
+  return new ApiError(503, "sealed-busy", { message: `${message} Try again in ${String(seconds)} s.`, retry_after_s: seconds }, { "retry-after": String(seconds) });
 }
 
 /**
@@ -287,6 +347,7 @@ function documentLimitApplies(caller: Caller, sealed: SealedConfig, multipart: b
  */
 export function registerSealedRoutes(app: App, deps: RouteDeps): void {
   const sealed = deps.config.sealed;
+  const gate: SealedDatesGate = deps.sealedDates ?? { budget: new SpawnBudget(), verify: verifySshSignature };
   // One limit for every multipart, decided before a byte is read: the larger of a document and a client's blob of one.
   const documentLimit = sealed === undefined ? MULTIPART_OVERHEAD : clientBlobLimit(sealed.max_document_bytes) + MULTIPART_OVERHEAD;
   const reads = new BodyReads(documentLimit, DOCUMENTS_PER_INSTANCE * documentLimit);
@@ -303,13 +364,13 @@ export function registerSealedRoutes(app: App, deps: RouteDeps): void {
     const reserve = bytesToReserve(c.req.raw, limit);
     // Only a document reserves from the budget; a body of up to 256 KiB runs without it, as on every other route (S5).
     const reservation = document ? reads.admit(caller.grant.id, reserve) : null;
-    if (reservation === undefined) throw sealedBusy();
+    if (reservation === undefined) throw sealedBusy("Other documents are being sealed.", Math.ceil(BODY_READ_TIMEOUT_MS / 1000));
     let raw: Buffer | undefined;
     let request: CreateRequest | undefined;
     try {
       raw = await readWithin(c.req.raw, limit, BODY_READ_TIMEOUT_MS);
       request = multipart ? await documentRequest(raw, contentType, sealed) : valueRequest(raw);
-      return await seal(c, deps, sealed, request);
+      return await seal(c, deps, sealed, gate, request);
     } finally {
       raw?.fill(0);
       if (request?.origin === "host" && request.content.form === "document") request.content.bytes.fill(0);

@@ -267,7 +267,7 @@ export async function verifyNextEpoch(ctx: SealedContext, pinned: PinnedChains, 
   };
 }
 
-type ScopeNamespace = "groundnote-sealed-confirm" | "groundnote-sealed-seal" | "groundnote-sealed-dismiss" | "groundnote-sealed-revoke" | "groundnote-sealed-op";
+type ScopeNamespace = "groundnote-sealed-confirm" | "groundnote-sealed-dates" | "groundnote-sealed-seal" | "groundnote-sealed-dismiss" | "groundnote-sealed-revoke" | "groundnote-sealed-op";
 
 /** How far a signed instant may lie beyond the checking clock (16.6, 16.8): one bound for confirmations, revocations and operations. */
 export const FUTURE_SKEW_MS = 5 * 60 * 1000;

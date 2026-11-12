@@ -4,7 +4,7 @@ import { fail, NO_HOST, ok, skip, warn } from "./checks.js";
 import { shownCode } from "./service-checks.js";
 
 /**
- * `sealed-unverified`, `sealed-verify-failed` and `sealed-blob-partly-readable` (architecture.md §16.6, §16.14 4e-1),
+ * `sealed-unverified`, `sealed-verify-failed`, `sealed-blob-partly-readable` (architecture.md §16.6, §16.14 4e-1) and `sealed-dates-unbound` (4e-1b),
  * from `GET /ops/sealed/:scope/verification`. Like `sealed-recipients` they read what the host stored: a root host can
  * forge them; the holder's own alarm is what protects.
  */
@@ -25,6 +25,8 @@ export const VerificationAnswer = z
     unverified: z.array(z.object({ ref: Ref, since: Instant }).strict()),
     failed: z.array(z.object({ ref: Ref, holder: HolderId, verify_kind: z.enum(["structural", "full"]), checked_at: Instant }).strict()),
     partly_readable: z.array(z.object({ ref: Ref, readable: z.array(HolderId), unreadable: z.array(HolderId) }).strict()),
+    dates_unbound: z.array(z.object({ ref: Ref }).strict()),
+    dates_stated: z.number().int().min(0),
   })
   .strict();
 export type VerificationAnswer = z.infer<typeof VerificationAnswer>;
@@ -116,6 +118,26 @@ export function checkSealedPartlyReadable(facts: VerificationFacts): Finding {
   );
 }
 
+/**
+ * A client's version with a day but no signed `SealedDates` (16.14 4e-1b): sealed before 4e-1b, or a row the host lost.
+ * Versions the host sealed carry their days as the host's word until PR 6; they are counted, never a finding.
+ */
+export function checkSealedDatesUnbound(facts: VerificationFacts): Finding {
+  const id = "sealed-dates-unbound";
+  const scopes = scopesOr(facts, id);
+  if (!Array.isArray(scopes)) return scopes;
+  const unbound = scopes.flatMap((item) => (item.ok ? item.answer.dates_unbound.map((version) => version.ref) : []));
+  const stated = scopes.reduce((sum, item) => sum + (item.ok ? item.answer.dates_stated : 0), 0);
+  const refused = refusedLines(scopes);
+  const statedLine = `${String(stated)} dated versions the host sealed state their days unsigned until PR 6`;
+  if (unbound.length === 0) return refused.length === 0 ? ok(id, `every dated version of sealed create carries signed days; ${statedLine}`) : warn(id, refused.join("; "), REFUSED_REMEDY);
+  return warn(
+    id,
+    [`${String(unbound.length)} versions of sealed create carry a day without a signature: ${listed(unbound)}`, ...refused].join("; "),
+    "their days are the host's word: seal the value again with groundnote sealed create --valid-until/--document-date --key, which signs the days",
+  );
+}
+
 export function checkSealedVerification(facts: VerificationFacts): Finding[] {
-  return [checkSealedUnverified(facts), checkSealedVerifyFailed(facts), checkSealedPartlyReadable(facts)];
+  return [checkSealedUnverified(facts), checkSealedVerifyFailed(facts), checkSealedPartlyReadable(facts), checkSealedDatesUnbound(facts)];
 }

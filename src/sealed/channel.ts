@@ -206,6 +206,8 @@ export const VerifyTask = z
         size_bucket: z.number().int().positive(),
       })
       .strict(),
+    // The version's `SealedDates` verbatim from `sealed_version_dates`, null without a row (16.14 4e-1b); the holder checks it in 4e-2.
+    dates: z.object({ statement: z.string().min(1).max(4096), signature: z.string().min(1).max(4096) }).strict().nullable(),
   })
   .strict();
 export type VerifyTask = z.infer<typeof VerifyTask>;

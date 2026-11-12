@@ -102,3 +102,9 @@ export function seedOperations(db: Db): void {
   sealedInsert(db, "sealed_operation_signature", { op, signature: "erfundene Signatur", signer_fingerprint: `SHA256:${"B".repeat(43)}`, signed_at: "2026-11-02T10:05:00Z" });
   sealedInsert(db, "sealed_operation_revoke", { op, statement: JSON.stringify({ action: "revoke-op", target: op }), signature: "erfundene Signatur", signer_fingerprint: `SHA256:${"B".repeat(43)}`, received_at: "2026-11-02T11:00:00Z" });
 }
+
+/** Scope migration 0048 (16.14 4e-1b): the signed days of the document version of `seedSealed`. */
+export function seedDates(db: Db): void {
+  const statement = JSON.stringify({ v: 1, instance: "acme", scope: "acme", sid: "s0002", n: 1, blob_sha256: "a".repeat(64), strict_epoch: 1, valid_until: null, document_date: "2026-10-01", at: SEALED_AT });
+  sealedInsert(db, "sealed_version_dates", { entry_id: "acme-s0002", n: 1, statement, signature: "erfundene Datumssignatur", signer_fingerprint: `SHA256:${"D".repeat(43)}`, received_at: SEALED_AT });
+}

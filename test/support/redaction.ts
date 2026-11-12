@@ -2,7 +2,7 @@ import { openConnection, type Db } from "../../src/db/connection.js";
 import { migrate } from "../../src/db/migrate.js";
 import { scopeMigrations } from "../../src/db/migrations/scope/index.js";
 import { insert, jamieSource, NOW, ruleRow, version } from "./db.js";
-import { seedOperations, seedSealed } from "./sealed.js";
+import { seedDates, seedOperations, seedSealed } from "./sealed.js";
 
 // A scope file with every content column filled and every nullable one empty somewhere, for the
 // trigger and schema tests of docs/redaction.md 3.5. All data is invented.
@@ -182,12 +182,13 @@ export function emptyScope(): Db {
   return db;
 }
 
-/** The seed, the sealed rows of migration 0040, whose subject is `acme-e0001` of the seed, and an operation of 0046. */
+/** The seed, the sealed rows of migration 0040, whose subject is `acme-e0001` of the seed, an operation of 0046 and signed days of 0048. */
 export function redactionScope(): Db {
   const db = emptyScope();
   seed(db);
   seedSealed(db);
   seedOperations(db);
+  seedDates(db);
   return db;
 }
 

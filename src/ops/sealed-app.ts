@@ -76,7 +76,7 @@ export function registerSealed(app: Hono, deps: SealedRouteDeps): void {
     return c.json(answer, 200);
   });
 
-  // What doctor reads for `sealed-unverified`, `sealed-verify-failed` and `sealed-blob-partly-readable` (16.14 4e-1).
+  // What doctor reads for `sealed-unverified`, `sealed-verify-failed`, `sealed-blob-partly-readable` (16.14 4e-1) and `sealed-dates-unbound` (4e-1b).
   app.get("/ops/sealed/:scope/verification", (c) => {
     const resolved = resolveScope(deps, c.req.param("scope"));
     if (!resolved.ok) return resolved.response;

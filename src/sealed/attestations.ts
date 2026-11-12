@@ -102,6 +102,7 @@ export function nextVerifyTask(db: Db, scope: string, holder: string): { task: V
   const subject = sealedSubject(db, row.entry_id, row.n);
   if (subject === undefined) throw new Error("sealed: a version without its subject row seq 1");
   const sid = row.entry_id.slice(scope.length + 1);
+  const dates = db.prepare("SELECT statement, signature FROM sealed_version_dates WHERE entry_id = ? AND n = ?").get(row.entry_id, row.n) as { statement: string; signature: string } | undefined;
   return {
     createdAt: row.created_at,
     task: {
@@ -125,6 +126,7 @@ export function nextVerifyTask(db: Db, scope: string, holder: string): { task: V
         document_date: row.document_date,
         size_bucket: row.size_bucket,
       },
+      dates: dates === undefined ? null : { statement: dates.statement, signature: dates.signature },
     },
   };
 }
@@ -203,7 +205,14 @@ export interface VerificationReport {
   failed: { ref: string; holder: string; verify_kind: "structural" | "full"; checked_at: string }[];
   /** Current blobs with a `full` `ok` of one holder and a `full` not `ok` of another (P7). */
   partly_readable: { ref: string; readable: string[]; unreadable: string[] }[];
+  /** Current versions of origin `client` with a day and no `sealed_version_dates` row (16.14 4e-1b), the oldest first. */
+  dates_unbound: { ref: string }[];
+  /** Current versions of every other origin with a day: stated by the host until PR 6, no finding. */
+  dates_stated: number;
 }
+
+/** The newest version of its entry, with a day. */
+const DATED_CURRENT = `(v.valid_until IS NOT NULL OR v.document_date IS NOT NULL) AND v.n = (SELECT max(n) FROM sealed_version WHERE entry_id = v.entry_id)`;
 
 const refOf = (scope: string, entryId: string, n: number): string => sealedRef(scope, entryId.slice(scope.length + 1), n);
 
@@ -225,6 +234,17 @@ export function verificationReport(db: Db, scope: string): VerificationReport {
     .prepare(`SELECT entry_id, n, gen, holder_id, ok FROM sealed_blob_check c WHERE verify_kind = 'full' AND ${CHECK_CURRENT_GEN}
         ORDER BY entry_id, n, gen, holder_id`)
     .all() as { entry_id: string; n: number; gen: number; holder_id: string; ok: number }[];
+  const unbound = db
+    .prepare(
+      `SELECT v.entry_id, v.n FROM sealed_version v JOIN sealed_entry e ON e.id = v.entry_id
+        WHERE e.origin = 'client' AND ${DATED_CURRENT}
+          AND NOT EXISTS (SELECT 1 FROM sealed_version_dates d WHERE d.entry_id = v.entry_id AND d.n = v.n)
+        ORDER BY v.created_at, e.seq`,
+    )
+    .all() as { entry_id: string; n: number }[];
+  const stated = db
+    .prepare(`SELECT count(*) AS n FROM sealed_version v JOIN sealed_entry e ON e.id = v.entry_id WHERE e.origin <> 'client' AND ${DATED_CURRENT}`)
+    .get() as { n: number };
   const byBlob = new Map<string, { entryId: string; n: number; readable: string[]; unreadable: string[] }>();
   for (const row of full) {
     const key = `${row.entry_id}\u0000${String(row.n)}\u0000${String(row.gen)}`;
@@ -238,5 +258,7 @@ export function verificationReport(db: Db, scope: string): VerificationReport {
     partly_readable: [...byBlob.values()]
       .filter((blob) => blob.readable.length > 0 && blob.unreadable.length > 0)
       .map((blob) => ({ ref: refOf(scope, blob.entryId, blob.n), readable: blob.readable, unreadable: blob.unreadable })),
+    dates_unbound: unbound.map((row) => ({ ref: refOf(scope, row.entry_id, row.n) })),
+    dates_stated: stated.n,
   };
 }

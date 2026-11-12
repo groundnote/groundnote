@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import { PurposeCode, SealedKind } from "../config/sealed.js";
 import { EntityRef } from "../contracts/kinds.js";
-import { Instant } from "../domain/schemas.js";
+import { Day, Instant } from "../domain/schemas.js";
 import { decodeAgeRecipient } from "./age-recipient.js";
 import { SEALED_REF } from "./ref.js";
 
@@ -200,6 +200,22 @@ export const SealedAttest = z.object({
   at: Instant,
 }).strict();
 
+/**
+ * By a signer of the strict epoch `strict_epoch` names (16.14 4e-1b): the days of version `n` as the person gave them to
+ * `sealed create`, bound to the blob it encrypted, so the host's plaintext columns cannot change unseen. At least one day.
+ */
+export const SealedDates = z.object({
+  ...Signed,
+  sid: Sid,
+  n: N,
+  blob_sha256: Sha256,
+  strict_epoch: z.number().int().min(1),
+  valid_until: Day.nullable(),
+  document_date: Day.nullable(),
+  at: Instant,
+}).strict().refine((dates) => dates.valid_until !== null || dates.document_date !== null, { message: "sealed-dates-empty" });
+export type SealedDates = z.infer<typeof SealedDates>;
+
 export const SealedSeal = z.object({
   ...Signed,
   candidate: CandidateId,
@@ -369,6 +385,7 @@ export const SEALED_STATEMENTS = {
   "groundnote-sealed-set": RecipientSet,
   "groundnote-sealed-confirm": SealedConfirm,
   "groundnote-sealed-attest": SealedAttest,
+  "groundnote-sealed-dates": SealedDates,
   "groundnote-sealed-seal": SealedSeal,
   "groundnote-sealed-dismiss": SealedDismiss,
   "groundnote-sealed-revoke": SealedRevoke,
