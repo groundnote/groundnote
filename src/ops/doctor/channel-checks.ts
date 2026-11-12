@@ -1,0 +1,64 @@
+import type { SealedConfig } from "../../config/sealed.js";
+import type { KeyholderList } from "../cli-keyholder.js";
+import type { Finding } from "../schemas.js";
+import { fail, NO_HOST, ok, skip, warn } from "./checks.js";
+import { shownCode } from "./service-checks.js";
+
+/**
+ * The key-holder channel in doctor (architecture.md §16.14 4d-1, D439): `sealed-channel` (the listener and its TLS key),
+ * `sealed-holder-same-machine` and `sealed-holder-duplicate` (warnings only, F3), all from `GET /ops/keyholders`, which
+ * carries what the service saw of every holder since it started.
+ */
+
+/** `keyholder list` as doctor got it: the answer, the code of a refusal, or null when the service was not asked. */
+export type ChannelListFetch = { ok: true; list: KeyholderList } | { ok: false; code: string } | null;
+
+export interface ChannelFacts {
+  host: boolean;
+  /** groundnote.json as far as these checks read it; undefined when it is unreadable. */
+  config: { sealed?: SealedConfig | undefined } | undefined;
+  list: ChannelListFetch;
+}
+
+const INIT = "run `groundnote keyholder channel init` on the host as the service user, then restart the service";
+
+const CLOSED_REMEDY: Readonly<Record<string, string>> = {
+  "sealed-channel-tls-missing": INIT,
+  "sealed-channel-tls-unreadable": "give `<GROUNDNOTE_KEY_DIR>/channel` mode 0700 and `tls.key`, `tls.crt` mode 0600, owned by the service user, or write a new pair with `groundnote keyholder channel init --force` and give every holder the new pin; then restart the service",
+  "sealed-channel-tls-expired": "write a new pair with `groundnote keyholder channel init --force`, give every holder the new pin, then restart the service",
+};
+
+function channelFinding(facts: ChannelFacts, list: KeyholderList): Finding {
+  const status = list.channel;
+  if (status.state === "open") return ok("sealed-channel", `listening on ${status.listen}; TLS key SPKI SHA-256 ${status.spki_sha256}, certificate valid to ${status.not_after}`);
+  if (status.state === "closed") {
+    return fail("sealed-channel", `the key-holder channel is closed: ${shownCode(status.code)}`, CLOSED_REMEDY[status.code] ?? "see the service log (keyholder-channel-closed)");
+  }
+  if (facts.config?.sealed?.channel !== undefined) return fail("sealed-channel", "groundnote.json sets sealed.channel but the service runs without it", "restart the service with this groundnote.json");
+  return skip("sealed-channel", "no sealed.channel in groundnote.json");
+}
+
+function sameMachineFinding(list: KeyholderList): Finding {
+  const seen = list.holders.filter((holder) => (holder.channel?.same_machine ?? null) !== null);
+  if (seen.length === 0) return ok("sealed-holder-same-machine", "no key holder looks like it runs on the host's machine (a VM, a bridge or Docker's gateway can hide it)");
+  const names = seen.map((holder) => `${holder.id} (${holder.channel?.same_machine ?? ""})`).join(", ");
+  return warn("sealed-holder-same-machine", `key holder on the host's machine: ${names}`, "run the always-on holder on a machine of its own (architecture.md §16.8); behind Docker's port publishing the peer address may be the gateway, which says nothing");
+}
+
+function duplicateFinding(list: KeyholderList): Finding {
+  const seen = list.holders.filter((holder) => holder.channel?.duplicate === true);
+  if (seen.length === 0) return ok("sealed-holder-duplicate", "no key holder id is used by two processes");
+  return warn("sealed-holder-duplicate", `two processes alternate as key holder ${seen.map((holder) => holder.id).join(", ")} within 15 minutes`, "stop one of them: each holder id runs once, with one state_dir");
+}
+
+export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
+  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate"] as const;
+  if (!facts.host) return ids.map((id) => skip(id, NO_HOST));
+  if (facts.config?.sealed === undefined) return ids.map((id) => skip(id, facts.config === undefined ? "groundnote.json unreadable (see config-file)" : "no sealed block in groundnote.json"));
+  if (facts.list === null) return ids.map((id) => skip(id, "the service did not answer (see ops-socket)"));
+  if (!facts.list.ok) {
+    const code = shownCode(facts.list.code);
+    return ids.map((id) => warn(id, `the service gave no key holder list: ${code}`, "see `groundnote keyholder list`"));
+  }
+  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list)];
+}

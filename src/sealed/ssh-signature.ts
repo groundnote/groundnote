@@ -19,7 +19,12 @@ export type SshSignatureResult = { ok: true; fingerprint: SshFingerprint; key: S
  * signed with the `auth_key`, which authenticates the channel only, and nothing a holder states is checked with it.
  */
 export const SEALED_ENROLL_NAMESPACE = "groundnote-sealed-enroll";
-export type SshNamespace = SealedNamespace | typeof SEALED_ENROLL_NAMESPACE;
+/**
+ * A message of the key-holder channel (16.14 4d-1), signed with the `auth_key` like the enrollment but under a
+ * namespace of its own, so neither signature passes as the other (D425 S3). Not a statement of `SEALED_STATEMENTS`.
+ */
+export const SEALED_CHANNEL_NAMESPACE = "groundnote-sealed-channel";
+export type SshNamespace = SealedNamespace | typeof SEALED_ENROLL_NAMESPACE | typeof SEALED_CHANNEL_NAMESPACE;
 
 const ARMOR = /^-----BEGIN SSH SIGNATURE-----\n([A-Za-z0-9+/=\n]+)\n-----END SSH SIGNATURE-----\n?$/;
 const MAGIC = Buffer.from("SSHSIG", "ascii");

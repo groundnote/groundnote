@@ -23,6 +23,7 @@ AGENTS.md. Commands in the guides assume a Docker container called `groundnote`;
 - [Security checklist](docs/guide/security.md): what an operator must set up
 - [Backup, restore, upgrade](docs/guide/backup-restore-upgrade.md): back up, prove a restore, move, upgrade with a way back
 - [Operations](docs/guide/operations.md): `doctor`, nightly runs, logs, common failures
+- [Key-holder channel](docs/guide/keyholder-channel.md): TLS key, pin and private publishing of the sealed store's channel (test instances only)
 - [Profiles and vault](docs/guide/profiles-and-vault.md): what exists today and what is planned
 - [FAQ](docs/guide/faq.md): short answers
 

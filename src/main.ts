@@ -39,8 +39,12 @@ import { SemanticStage } from "./search/semantic/stage-b.js";
 import { loadTransformersEmbedder } from "./search/semantic/transformers-embedder.js";
 import type { VectorIndexOps } from "./ops/app.js";
 import type { SealedOps } from "./ops/sealed-app.js";
+import { listEpochs, type EpochOut } from "./sealed/chain-store.js";
+import { chainKeys, ChannelPresence, NonceWindow, SpawnBudget, type KeyholderChannelView } from "./sealed/channel.js";
 import { removedSealedScopes } from "./sealed/scope-guard.js";
-import { IMAGE_SSH_KEYGEN, resolveSshKeygen } from "./sealed/ssh-signature.js";
+import { IMAGE_SSH_KEYGEN, resolveSshKeygen, verifySshSignature } from "./sealed/ssh-signature.js";
+import { channelHolderOf, hostFacts, openKeyholderChannel } from "./http/keyholder-channel.js";
+import { readChannelTls } from "./keys/channel-tls.js";
 import { StartupError } from "./config/errors.js";
 import { verifyBackups } from "./backup/verify.js";
 import { extractionSettingsOf, memoryRuntime, type MemoryRuntime } from "./memory/runtime.js";
@@ -262,6 +266,44 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const run = (): Promise<RunAnswer> => runBackup({ dataDir: env.dataDir, backup: config.backup, configured, scopes, ops, snapshot: vacuumInto, now, keyDir, ...mounts });
   const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null });
 
+  const presence = new ChannelPresence();
+  const epochsOf = (scope: string): EpochOut[] => (scopes.exists(scope) ? listEpochs(scopes.open(scope)) : []);
+  let channel;
+  try {
+    channel =
+      sealed === null
+        ? { status: { state: "off" as const }, listener: null, detail: null }
+        : await openKeyholderChannel({
+          listen: sealed.config.channel?.listen,
+          tls: () => readChannelTls(keyDir, now()),
+          deps: {
+            gate: {
+              instance: sealed.instance,
+              keygen: sealed.keygen,
+              holder: channelHolderOf(ops.db),
+              nonces: new NonceWindow(),
+              budget: new SpawnBudget(),
+              verify: verifySshSignature,
+              now,
+              startedAt: new Date(startedAt),
+              chainKeys: () => chainKeys(Object.keys(sealed.config.scopes).flatMap(epochsOf)),
+            },
+            presence,
+            scopes: Object.keys(sealed.config.scopes),
+            epochs: epochsOf,
+            log,
+          },
+        });
+  } catch (error) {
+    await indexer?.stop();
+    scopes.close();
+    ops.close();
+    throw error;
+  }
+  if (channel.status.state === "closed") log.warn("keyholder-channel-closed", { code: channel.status.code, detail: channel.detail });
+  if (channel.status.state === "open") log.info("keyholder-channel-listening", { listen: channel.status.listen, spki_sha256: channel.status.spki_sha256 });
+  const channelView: KeyholderChannelView = { status: channel.status, presence, host: hostFacts() };
+
   let opsListener;
   try {
     const opsApp = createOpsApp({
@@ -277,6 +319,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       keyDir,
       feeders,
       sealed,
+      channel: channelView,
       memory: memoryOps({
         config,
         ops: ops.db,
@@ -306,6 +349,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     });
     opsListener = await startOpsListener(opsApp, env.opsSocket);
   } catch (error) {
+    await channel.listener?.close();
     await indexer?.stop();
     scopes.close();
     ops.close();
@@ -317,6 +361,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     publicListener = await listen(app.fetch, env.host, env.port);
   } catch (error) {
     await opsListener.close();
+    await channel.listener?.close();
     await indexer?.stop();
     scopes.close();
     ops.close();
@@ -340,6 +385,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       await stopFeeders();
       await stopMemory();
       await opsListener.close();
+      await channel.listener?.close();
       await indexer?.stop();
       await lock.idle();
       reranker.flush();

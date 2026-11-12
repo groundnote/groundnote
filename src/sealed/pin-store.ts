@@ -1,10 +1,10 @@
-import { randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import type { Failure, PinnedChains, PinnedEpoch, VerifiedEpoch } from "./chain.js";
 import { baseOf, canonicalJson, chainFork, epochSha256 } from "./chain.js";
+import { FileLockBusy, withLock as withFileLock, writeAtomically } from "./atomic-file.js";
 import { RecipientSet, Sha256 } from "./statements.js";
 
 /**
@@ -93,40 +93,16 @@ function readPins(dir: string, tier: Tier): PinnedEpoch[] {
   return parseLines(path, tier, readFileSync(path, "utf8"));
 }
 
-export function writeAtomically(dir: string, name: string, content: string): void {
-  const tmp = join(dir, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
-  const fd = openSync(tmp, "wx", 0o600);
-  try {
-    writeSync(fd, content);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  renameSync(tmp, join(dir, name));
-  const dirFd = openSync(dir, "r");
-  try {
-    fsyncSync(dirFd);
-  } finally {
-    closeSync(dirFd);
-  }
-}
-
+/**
+ * The lock of the shared writer (`atomic-file.ts`) with the pin store's code: the pin store and the signer tool's
+ * local state (4c) both take it, so a busy lock is `sealed-pin-store-busy` for either.
+ */
 export function withLock<T>(dir: string, name: string, run: () => T): T {
-  const lock = join(dir, `${name}.lock`);
-  let fd: number;
   try {
-    fd = openSync(lock, "wx", 0o600);
+    return withFileLock(dir, name, run);
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "EEXIST") {
-      throw new PinStoreError("sealed-pin-store-busy", `${lock} exists: another run holds it, or one crashed (then remove the file)`);
-    }
+    if (error instanceof FileLockBusy) throw new PinStoreError("sealed-pin-store-busy", `${error.lock} exists: another run holds it, or one crashed (then remove the file)`);
     throw error;
-  }
-  try {
-    return run();
-  } finally {
-    closeSync(fd);
-    rmSync(lock, { force: true });
   }
 }
 

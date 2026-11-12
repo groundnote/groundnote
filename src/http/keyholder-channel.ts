@@ -1,0 +1,178 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { IncomingMessage } from "node:http";
+import { networkInterfaces } from "node:os";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
+import type { Db } from "../db/connection.js";
+import { Instant } from "../domain/schemas.js";
+import type { Logger } from "../log.js";
+import type { EpochOut } from "../sealed/chain-store.js";
+import {
+  authenticateChannel,
+  CHANNEL_MESSAGE_HEADER,
+  CHANNEL_SIGNATURE_HEADER,
+  ChannelHello,
+  type ChannelGate,
+  type ChannelHolder,
+  type ChannelPresence,
+  type ChannelStatus,
+  type HostFacts,
+} from "../sealed/channel.js";
+import { IDLE_TIMEOUT_MS, listen, type Listener } from "./listen.js";
+
+/**
+ * The key-holder channel's routes `/keyholder/v1/*` (docs/architecture.md §16.9, §16.14 4d-1), apart from the public and
+ * the ops listener. Every request is authenticated by `authenticateChannel` before a route sees it; nothing is served to
+ * a holder no stored epoch names (16.5).
+ */
+
+/** A channel body is a hello or, from 4e on, an attestation; none comes near this. */
+export const CHANNEL_BODY_LIMIT = 64 * 1024;
+
+export interface KeyholderChannelDeps {
+  gate: ChannelGate;
+  presence: ChannelPresence;
+  /** Scopes under `sealed.scopes`. */
+  scopes: readonly string[];
+  /** Every stored epoch of a scope with its pin confirmations (`listEpochs`). */
+  epochs(scope: string): EpochOut[];
+  log: Logger;
+  /** The peer address of the connection from the server's bindings (`c.env`), or null where none is known. */
+  peer(bindings: unknown): string | null;
+}
+
+export interface KeyholderChannelEnv {
+  Variables: { holder: string; body: Uint8Array };
+}
+
+const Since = z.object({ since: Instant.optional() }).strict();
+
+/** The row of `key_holder` a message names, looked up by id only (D425 S3). */
+export function channelHolderOf(ops: Db): (id: string) => ChannelHolder | undefined {
+  const statement = ops.prepare("SELECT auth_key, revoked_at FROM key_holder WHERE id = ?");
+  return (id) => {
+    const row = statement.get(id) as { auth_key: string; revoked_at: string | null } | undefined;
+    return row === undefined ? undefined : { auth_key: row.auth_key, revoked: row.revoked_at !== null };
+  };
+}
+
+/** The signed body as JSON; undefined for one that does not parse, which the schema then refuses. */
+function jsonOf(body: Uint8Array): unknown {
+  try {
+    return JSON.parse(Buffer.from(body).toString("utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+function names(epoch: EpochOut, holder: string): boolean {
+  return epoch.recipients.after.some((recipient) => recipient.holder === holder);
+}
+
+function newer(epoch: EpochOut, since: string | undefined): boolean {
+  if (since === undefined) return true;
+  const after = Date.parse(since);
+  return Date.parse(epoch.received_at) > after || epoch.confirmations.some((confirm) => Date.parse(confirm.received_at) > after);
+}
+
+/** The stored sets and pin confirmations as signed, of the scopes whose chains name the holder. */
+function chainsFor(deps: KeyholderChannelDeps, holder: string, since: string | undefined): { scope: string; epochs: object[] }[] {
+  const out: { scope: string; epochs: object[] }[] = [];
+  for (const scope of deps.scopes) {
+    const epochs = deps.epochs(scope);
+    if (!epochs.some((epoch) => names(epoch, holder))) continue;
+    out.push({
+      scope,
+      epochs: epochs
+        .filter((epoch) => newer(epoch, since))
+        .map((epoch) => ({ tier: epoch.tier, epoch: epoch.epoch, statement: epoch.statement, signature: epoch.signature, received_at: epoch.received_at, voided_by: epoch.voided_by, confirmations: epoch.confirmations })),
+    });
+  }
+  return out;
+}
+
+export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<KeyholderChannelEnv> {
+  const app = new Hono<KeyholderChannelEnv>();
+  app.use("*", bodyLimit({ maxSize: CHANNEL_BODY_LIMIT, onError: () => Response.json({ error: "payload-too-large" }, { status: 413 }) }));
+  app.use("*", async (c, next) => {
+    const url = new URL(c.req.url);
+    const body = new Uint8Array(await c.req.arrayBuffer());
+    const auth = await authenticateChannel(deps.gate, {
+      method: c.req.method,
+      path: `${url.pathname}${url.search}`,
+      body,
+      message: c.req.header(CHANNEL_MESSAGE_HEADER),
+      signature: c.req.header(CHANNEL_SIGNATURE_HEADER),
+    });
+    if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
+    c.set("holder", auth.message.holder);
+    c.set("body", body);
+    deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
+    return next();
+  });
+
+  app.post("/keyholder/v1/hello", (c) => {
+    const parsed = ChannelHello.safeParse(jsonOf(c.get("body")));
+    if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
+    deps.presence.hello(c.get("holder"), parsed.data, deps.peer(c.env), deps.gate.now());
+    return c.body(null, 204);
+  });
+
+  app.get("/keyholder/v1/chains", (c) => {
+    const parsed = Since.safeParse(c.req.query());
+    if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
+    return c.json({ scopes: chainsFor(deps, c.get("holder"), parsed.data.since) });
+  });
+
+  app.notFound(() => Response.json({ error: "not-found" }, { status: 404 }));
+  // As the ops app: the log names the error's class and a request id, never its message, which may hold a path or a value.
+  app.onError((error) => {
+    const requestId = randomUUID();
+    deps.log.error("keyholder-channel-internal", { request_id: requestId, name: error.name });
+    return Response.json({ error: "internal", message: `request ${requestId}` }, { status: 500 });
+  });
+  return app;
+}
+
+/** Node's server bindings carry the incoming request; its socket names the peer. */
+export function nodePeer(bindings: unknown): string | null {
+  if (typeof bindings !== "object" || bindings === null || !("incoming" in bindings) || !(bindings.incoming instanceof IncomingMessage)) return null;
+  return bindings.incoming.socket.remoteAddress ?? null;
+}
+
+/** The host's own addresses and its machine id (`/etc/machine-id`, null where there is none) for `sealed-holder-same-machine`. */
+export function hostFacts(machineIdFile = "/etc/machine-id"): HostFacts {
+  const addresses = Object.values(networkInterfaces()).flatMap((list) => (list ?? []).map((entry) => entry.address));
+  let machine: string | null = null;
+  try {
+    machine = readFileSync(machineIdFile, "utf8").trim();
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error)) throw error;
+  }
+  return { addresses, machine: machine === "" ? null : machine };
+}
+
+export type ChannelTlsLoad = { ok: true; tls: { keyPem: string; certPem: string; spki_sha256: string; not_after: string } } | { ok: false; code: string; detail: string };
+
+export interface OpenChannelInput {
+  /** `sealed.channel.listen`; undefined without it, and then nothing opens. */
+  listen: { host: string; port: number } | undefined;
+  /** Reads the TLS key the CLI wrote; asked only when `listen` is set. */
+  tls(): ChannelTlsLoad;
+  deps: Omit<KeyholderChannelDeps, "peer">;
+}
+
+/** Opens the channel listener when `sealed.channel` is set and its TLS key is readable; otherwise it stays closed (D439). */
+export async function openKeyholderChannel(input: OpenChannelInput): Promise<{ status: ChannelStatus; listener: Listener | null; detail: string | null }> {
+  if (input.listen === undefined) return { status: { state: "off" }, listener: null, detail: null };
+  const loaded = input.tls();
+  if (!loaded.ok) return { status: { state: "closed", code: loaded.code }, listener: null, detail: loaded.detail };
+  const app = createKeyholderChannelApp({ ...input.deps, peer: nodePeer });
+  const { host, port } = input.listen;
+  const listener = await listen(app.fetch, host, port, IDLE_TIMEOUT_MS, { key: loaded.tls.keyPem, cert: loaded.tls.certPem });
+  const address = host.includes(":") ? `[${host}]:${String(listener.port)}` : `${host}:${String(listener.port)}`;
+  return { status: { state: "open", listen: address, spki_sha256: loaded.tls.spki_sha256, not_after: loaded.tls.not_after }, listener, detail: null };
+}

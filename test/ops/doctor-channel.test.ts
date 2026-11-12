@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { SealedConfig } from "../../src/config/sealed.js";
+import type { KeyholderList } from "../../src/ops/cli-keyholder.js";
+import { checkKeyholderChannel, type ChannelListFetch } from "../../src/ops/doctor/channel-checks.js";
+
+// Doctor of the key-holder channel (16.14 4d-1, D439) from invented `keyholder list` answers.
+const PIN = "d".repeat(64);
+
+function config(channel: boolean): { sealed: SealedConfig } {
+  return { sealed: SealedConfig.parse({ scopes: { acme: { tier: "strict" } }, kinds: {}, ...(channel ? { channel: { listen: { host: "10.0.0.2", port: 8443 } } } : {}) }) };
+}
+
+function holder(id: string, seen: { same_machine?: "peer-loopback" | "peer-own-address" | "machine-id" | null; duplicate?: boolean } | null): KeyholderList["holders"][number] {
+  return {
+    id,
+    kind: "always-on",
+    recipient_fingerprint: "r",
+    auth_key_fingerprint: "a",
+    enrolled_at: "2026-11-01T00:00:00.000Z",
+    revoked_at: null,
+    status: "active",
+    channel: seen === null ? null : { last_contact: "2026-11-12T10:00:00.000Z", peer: "10.0.0.9", machine: "m", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: seen.same_machine ?? null, duplicate: seen.duplicate ?? false },
+  };
+}
+
+function list(channel: KeyholderList["channel"], holders: KeyholderList["holders"] = []): ChannelListFetch {
+  return { ok: true, list: { holders, channel } };
+}
+
+const statuses = (findings: { id: string; status: string }[]): Record<string, string> => Object.fromEntries(findings.map((f) => [f.id, f.status]));
+
+describe("doctor sealed-channel, sealed-holder-same-machine, sealed-holder-duplicate", () => {
+  it("skips away from the host, without the sealed block and without an answer", () => {
+    for (const facts of [{ host: false, config: config(true), list: null }, { host: true, config: undefined, list: null }, { host: true, config: config(true), list: null }]) {
+      expect(statuses(checkKeyholderChannel(facts))).toEqual({ "sealed-channel": "skip", "sealed-holder-same-machine": "skip", "sealed-holder-duplicate": "skip" });
+    }
+  });
+
+  it("is ok with the pin while the channel is open, and skips the channel without sealed.channel", () => {
+    const open = checkKeyholderChannel({ host: true, config: config(true), list: list({ state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" }) });
+    expect(open[0]).toMatchObject({ id: "sealed-channel", status: "ok" });
+    expect(open[0]?.message).toContain(PIN);
+    expect(checkKeyholderChannel({ host: true, config: config(false), list: list({ state: "off" }) })[0]).toMatchObject({ id: "sealed-channel", status: "skip" });
+  });
+
+  it("fails red with its own fix when the channel is closed or the service runs without the config's channel", () => {
+    const missing = checkKeyholderChannel({ host: true, config: config(true), list: list({ state: "closed", code: "sealed-channel-tls-missing" }) })[0];
+    expect(missing).toMatchObject({ id: "sealed-channel", status: "fail" });
+    expect(missing?.remedy).toContain("groundnote keyholder channel init");
+    const expired = checkKeyholderChannel({ host: true, config: config(true), list: list({ state: "closed", code: "sealed-channel-tls-expired" }) })[0];
+    expect(expired?.remedy).toContain("--force");
+    const unreadable = checkKeyholderChannel({ host: true, config: config(true), list: list({ state: "closed", code: "sealed-channel-tls-unreadable" }) })[0];
+    expect(unreadable?.remedy).toContain("0600");
+    const restart = checkKeyholderChannel({ host: true, config: config(true), list: list({ state: "off" }) })[0];
+    expect(restart).toMatchObject({ status: "fail", remedy: "restart the service with this groundnote.json" });
+  });
+
+  it("warns only, naming the signal, for a holder on the host's machine and for two processes", () => {
+    const findings = checkKeyholderChannel({
+      host: true,
+      config: config(true),
+      list: list({ state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" }, [holder("h-00000001", { same_machine: "peer-loopback" }), holder("h-00000002", { duplicate: true }), holder("h-00000003", null)]),
+    });
+    expect(statuses(findings)).toEqual({ "sealed-channel": "ok", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn" });
+    expect(findings[1]?.message).toBe("key holder on the host's machine: h-00000001 (peer-loopback)");
+    expect(findings[2]?.message).toContain("h-00000002");
+    const quiet = checkKeyholderChannel({ host: true, config: config(true), list: list({ state: "off" }, [holder("h-00000001", {})]) });
+    expect(quiet[1]?.status).toBe("ok");
+    expect(quiet[2]?.status).toBe("ok");
+  });
+
+  it("warns with the code when the service gives no list", () => {
+    expect(statuses(checkKeyholderChannel({ host: true, config: config(true), list: { ok: false, code: "sealed-off" } }))).toEqual({ "sealed-channel": "warn", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn" });
+  });
+});

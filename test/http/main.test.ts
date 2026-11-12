@@ -2,9 +2,12 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { connect as tlsConnect } from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
 import { startService, type Running } from "../../src/main.js";
+import { generateChannelTls, spkiSha256, writeChannelTls } from "../../src/keys/channel-tls.js";
+import { KeyDirectory } from "../../src/keys/directory.js";
 import { RerankStage } from "../../src/search/rerank/stage-c.js";
 import { validConfig } from "../support/config.js";
 import { OpsStore } from "../../src/db/ops-store.js";
@@ -20,6 +23,19 @@ const running: Running[] = [];
 afterEach(async () => {
   for (const r of running.splice(0)) await r.close();
 });
+
+/** The SPKI pin of the certificate the channel presents; only the pin is compared, as a holder does. */
+function tlsPin(port: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = tlsConnect({ host: "127.0.0.1", port, rejectUnauthorized: false }, () => {
+      const peer = socket.getPeerX509Certificate();
+      socket.end();
+      if (peer === undefined) reject(new Error("no peer certificate"));
+      else resolve(spkiSha256(peer));
+    });
+    socket.once("error", reject);
+  });
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -41,6 +57,21 @@ function opsStatus(socketPath: string, token: string): Promise<number> {
       response.resume();
       response.once("end", () => {
         resolve(response.statusCode ?? 0);
+      });
+    });
+    request.once("error", reject);
+    request.end();
+  });
+}
+
+function opsGet(socketPath: string, token: string, path: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    // No shared agent: a kept-alive socket of a service this test stopped would be reused and fail with EPIPE.
+    const request = httpRequest({ socketPath, path, agent: false, headers: { authorization: `Bearer ${token}` } }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.once("end", () => {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
       });
     });
     request.once("error", reject);
@@ -192,6 +223,38 @@ describe("groundnote serve", () => {
     const service = await startService({ ...env, GROUNDNOTE_PORT: String(await freePort()) }, KEYGEN);
     running.push(service);
     expect(await opsStatus(service.opsSocket, dev.GROUNDNOTE_OPS_TOKEN ?? "")).toBe(200);
+  });
+
+  it("keeps the key-holder channel closed without its TLS key and opens it on sealed.channel.listen once the CLI wrote one (D439)", async () => {
+    const dir = tempDir("groundnote-main-");
+    const configPath = join(dir, "groundnote.json");
+    const base = validConfig();
+    // A port freed by `freePort` comes back at once, so the two ports are taken apart before either service binds.
+    const publicPort = String(await freePort());
+    let channelPort = await freePort();
+    while (String(channelPort) === publicPort) channelPort = await freePort();
+    const sealed = { scopes: { [parseConfig(base).scopes[0]?.name ?? ""]: { tier: "strict" } }, kinds: {}, channel: { listen: { host: "127.0.0.1", port: channelPort } } };
+    writeFileSync(configPath, JSON.stringify({ ...base, sealed }));
+    const dev = devEnv();
+    const keyDir = join(dir, "keys");
+    const env = { ...dev, GROUNDNOTE_CONFIG: configPath, GROUNDNOTE_DATA_DIR: join(dir, "data"), GROUNDNOTE_KEY_DIR: keyDir };
+    const closed = await startService({ ...env, GROUNDNOTE_PORT: publicPort }, KEYGEN);
+    expect(await opsGet(closed.opsSocket, dev.GROUNDNOTE_OPS_TOKEN ?? "", "/ops/keyholders")).toEqual({ holders: [], channel: { state: "closed", code: "sealed-channel-tls-missing" } });
+    await expect(tlsPin(channelPort)).rejects.toThrow();
+    await closed.close();
+
+    const tls = generateChannelTls(new Date());
+    writeChannelTls(new KeyDirectory(keyDir), tls, false);
+    const open = await startService({ ...env, GROUNDNOTE_PORT: publicPort }, KEYGEN);
+    running.push(open);
+    expect(await opsGet(open.opsSocket, dev.GROUNDNOTE_OPS_TOKEN ?? "", "/ops/keyholders")).toEqual({
+      holders: [],
+      channel: { state: "open", listen: `127.0.0.1:${String(channelPort)}`, spki_sha256: tls.spki_sha256, not_after: tls.not_after },
+    });
+    expect(await tlsPin(channelPort)).toBe(tls.spki_sha256);
+    running.splice(running.indexOf(open), 1);
+    await open.close();
+    await expect(tlsPin(channelPort)).rejects.toThrow();
   });
 
   it("refuses a scope that holds sealed rows outside sealed.scopes before it opens the ops store or a scope", async () => {

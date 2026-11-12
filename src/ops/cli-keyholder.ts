@@ -8,6 +8,8 @@ import { Instant } from "../domain/schemas.js";
 import { canonicalJson, recipientFingerprint } from "../sealed/chain.js";
 import { sshFingerprint } from "../sealed/ssh-signature.js";
 import { AgeRecipient, HolderId, SshPublicKey } from "../sealed/statements.js";
+import { ChannelTlsBusy, ChannelTlsExists, generateChannelTls, writeChannelTls } from "../keys/channel-tls.js";
+import { KeyDirectory } from "../keys/directory.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
@@ -31,8 +33,25 @@ const Holder = z
   })
   .strict();
 const Started = z.object({ challenge: z.string(), holder: z.string(), statement: z.string(), namespace: z.literal("groundnote-sealed-enroll"), blob: z.string(), expires_at: z.string() }).strict();
-/** The answer of `GET /ops/keyholders`; doctor reads it as well. */
-export const KeyholderList = z.object({ holders: z.array(Holder) }).strict();
+const HolderChannel = z
+  .object({
+    last_contact: Instant,
+    peer: z.string().nullable(),
+    machine: z.string().nullable(),
+    process: z.string().nullable(),
+    state_id: z.string().nullable(),
+    same_machine: z.enum(["peer-loopback", "peer-own-address", "machine-id"]).nullable(),
+    duplicate: z.boolean(),
+  })
+  .strict();
+const ChannelStatus = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("off") }).strict(),
+  z.object({ state: z.literal("closed"), code: z.string() }).strict(),
+  z.object({ state: z.literal("open"), listen: z.string(), spki_sha256: z.string().regex(/^[0-9a-f]{64}$/), not_after: Instant }).strict(),
+]);
+/** The answer of `GET /ops/keyholders` with what the key-holder channel saw (16.14 4d-1); doctor reads it as well. */
+export const KeyholderList = z.object({ holders: z.array(Holder.extend({ channel: HolderChannel.nullable() })), channel: ChannelStatus }).strict();
+export type KeyholderList = z.infer<typeof KeyholderList>;
 /** Exactly what `keyholder-app.ts` signs as the challenge (D425); a key it does not name makes the file no challenge. */
 const ChallengeFile = z
   .object({
@@ -217,15 +236,54 @@ async function disable(args: string[], io: CommandIo, ops: () => OpsCall): Promi
   return EXIT.ok;
 }
 
+function channelLine(status: KeyholderList["channel"]): string {
+  if (status.state === "off") return "off (no sealed.channel)";
+  if (status.state === "closed") return `closed (${status.code})`;
+  return `open on ${status.listen}, TLS key SPKI SHA-256 ${status.spki_sha256}, certificate valid to ${status.not_after}`;
+}
+
+function contactLine(seen: NonNullable<KeyholderList["holders"][number]["channel"]>): string {
+  const flags = [seen.same_machine === null ? "" : `same machine as the host (${seen.same_machine})`, seen.duplicate ? "two processes alternate" : ""].filter((flag) => flag !== "");
+  return `last contact ${seen.last_contact} from ${seen.peer ?? "unknown"}, machine ${seen.machine ?? "-"}, process ${seen.process ?? "-"}, state ${seen.state_id ?? "-"}${flags.length === 0 ? "" : `; ${flags.join("; ")}`}`;
+}
+
+/**
+ * `keyholder channel init [--force]` on the host (D439): writes the channel's TLS key and self-signed certificate into
+ * `<key dir>/channel/`, which the service only reads; prints the SPKI pin the holders' files name. An existing pair stays
+ * unless `--force`, since a new key means a new pin on every holder.
+ */
+function channelInit(args: string[], io: CommandIo): number {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, force: { type: "boolean" } } });
+  if (positionals.length !== 0) throw new CommandUsageError("keyholder channel init takes no arguments");
+  const root = io.env.GROUNDNOTE_KEY_DIR;
+  if (root === undefined || root === "") throw new CommandError("key-missing", "GROUNDNOTE_KEY_DIR is not set");
+  const tls = generateChannelTls(new Date());
+  let directory: string;
+  try {
+    directory = writeChannelTls(new KeyDirectory(root), tls, values.force === true);
+  } catch (error) {
+    if (error instanceof ChannelTlsExists) throw new CommandError("sealed-channel-tls-exists", `${error.message}; keep it, or replace it with --force and give every holder the new pin`);
+    if (error instanceof ChannelTlsBusy) throw new CommandError("sealed-channel-tls-busy", error.message);
+    throw error;
+  }
+  const answer = { directory, spki_sha256: tls.spki_sha256, not_after: tls.not_after };
+  emit(io, values.json, answer, () => {
+    io.stderr(`wrote the channel's TLS key and certificate to ${directory}\n`);
+    io.stderr(`SPKI SHA-256 ${tls.spki_sha256} (the pin of every holder's file), valid to ${tls.not_after}; restart the service to open the channel\n`);
+  });
+  return EXIT.ok;
+}
+
 async function list(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: JSON_FLAG });
   if (positionals.length !== 0) throw new CommandUsageError("keyholder list takes no arguments");
   const answer = answerOf(KeyholderList, await callOps(ops, "keyholderList"), "list");
   emit(io, values.json, answer, () => {
-    io.stderr(`${String(answer.holders.length)} key holders\n`);
+    io.stderr(`${String(answer.holders.length)} key holders; channel ${channelLine(answer.channel)}\n`);
     for (const h of answer.holders) {
       io.stderr(`${h.id} ${h.kind.padEnd(11)} ${h.status.padEnd(7)} enrolled ${h.enrolled_at}${h.revoked_at === null ? "" : `, revoked ${h.revoked_at}`}\n`);
       io.stderr(`  recipient ${h.recipient_fingerprint}\n  auth key  ${h.auth_key_fingerprint}\n`);
+      io.stderr(`  channel   ${h.channel === null ? "no contact since the service started" : contactLine(h.channel)}\n`);
     }
   });
   return EXIT.ok;
@@ -240,4 +298,10 @@ export const KEYHOLDER_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   },
   "keyholder disable": disable,
   "keyholder list": list,
+  "keyholder channel": (args, io) =>
+    Promise.resolve().then(() => {
+      const [name = "", ...rest] = args;
+      if (name !== "init") throw new CommandUsageError("keyholder channel needs init");
+      return channelInit(rest, io);
+    }),
 };

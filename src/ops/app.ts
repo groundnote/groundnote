@@ -30,6 +30,7 @@ import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
 import { LoginStarted, LoginState, NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
 import { spentByAgentsThisMonthUsd, spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
 import type { VectorIndexer } from "../search/semantic/indexer.js";
+import type { KeyholderChannelView } from "../sealed/channel.js";
 import { registerKeyholders } from "./keyholder-app.js";
 import { registerSealed, type SealedOps } from "./sealed-app.js";
 
@@ -105,6 +106,8 @@ export interface OpsDeps {
   memory: MemoryOps;
   /** The `sealed` block (architecture.md §16.3); null when it is absent. */
   sealed: SealedOps | null;
+  /** The key-holder channel for `keyholder list` (16.14 4d-1); absent where the service runs none. */
+  channel?: KeyholderChannelView | undefined;
 }
 
 
