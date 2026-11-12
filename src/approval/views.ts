@@ -466,6 +466,13 @@ function duplicates(page: RulePage, zone: string): Html {
   )}</ul></section>`;
 }
 
+/** D437: the extraction found the same statement again in this source; only the count is kept, the quote above is the first. */
+function furtherEvidence(page: RulePage): Html {
+  const n = page.furtherEvidence;
+  if (n === 0) return html``;
+  return html`<p class="meta" id="further-evidence">The source says this ${n === 1 ? "once more" : `${String(n)} more times`} under another quote. No new proposal was filed for it.</p>`;
+}
+
 function rejectedItem(r: RejectedView, zone: string): Html {
   const by = r.identity === null ? "" : html` by ${r.identity}`;
   const at = r.decidedAt === null ? "" : html` on ${when(r.decidedAt, zone)}`;
@@ -728,6 +735,7 @@ ${rejectedSimilar(page, viewer.zone)}
 ${duplicates(page, viewer.zone)}
 <section aria-labelledby="said"><h2 id="said">${page.source.kind === "manual" ? "Quote as given by the proposer" : "What was said"}</h2>
 <figure class="quote${page.source.kind === "manual" ? " unverified" : ""}"><blockquote lang="">${v.quote}</blockquote><figcaption>${sourceCaption(v, page.source)}</figcaption></figure>
+${furtherEvidence(page)}
 ${injectionNotice("quote", [v.quote, v.speaker ?? ""])}
 ${excerpt(page.source, v, viewer.zone)}
 ${injectionNotice("source", [page.source.title ?? "", page.source.sender ?? "", ...page.source.excerpt.flatMap((e) => [e.speaker ?? "", e.text])])}</section>

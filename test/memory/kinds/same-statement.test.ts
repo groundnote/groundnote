@@ -6,8 +6,9 @@ import type { Db } from "../../../src/db/connection.js";
 import { normaliseWording, statementKey } from "../../../src/domain/kinds/same-statement.js";
 import { scopeFacts } from "../../../src/quality/facts.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
-import { insert, jamieSource, type Stores } from "../../support/db.js";
-import { closeAll, kindsPort, kindsScope } from "./fixture.js";
+import { rulePage } from "../../../src/approval/queries.js";
+import { insert, jamieSource, NOW, type Stores } from "../../support/db.js";
+import { closeAll, kindsPort, kindsScope, SETTINGS } from "./fixture.js";
 
 const opened: Stores[] = [];
 afterEach(() => {
@@ -39,10 +40,11 @@ function note(sourceId: string, quote: string, statement: string, by: "extractio
   } as EntryProposal;
 }
 
-function setup(): { db: Db; port: ReturnType<typeof kindsPort> } {
+function setup(): { db: Db; port: ReturnType<typeof kindsPort>; logs: string[] } {
   const db = kindsScope(opened);
   for (const [id, first, second] of MAILS) seedMail(db, id, [first, second]);
-  return { db, port: kindsPort({ db, judge: new FakeQuoteSupportPort(), supportOn: false }) };
+  const logs: string[] = [];
+  return { db, logs, port: kindsPort({ db, judge: new FakeQuoteSupportPort(), supportOn: false, logs }) };
 }
 
 describe("statementKey (D437)", () => {
@@ -59,15 +61,28 @@ describe("statementKey (D437)", () => {
 
 describe("KindsProposalPort: the same statement from the same source (D437)", () => {
   it("files no second proposal and keeps the new quote as evidence of the head", async () => {
-    const { db, port } = setup();
+    const { db, port, logs } = setup();
     const [id, first, second] = MAILS[0];
     const head = await port.propose(note(id, first, "Der Abschlag wird per Lastschrift eingezogen."));
     expect(head).toMatchObject({ outcome: "created" });
     const again = await port.propose(note(id, second, "der Abschlag wird per Lastschrift eingezogen"));
     expect(again).toEqual({ outcome: "duplicate", ref: head.outcome === "created" ? head.ref : "", match: "statement" });
     expect(db.prepare("SELECT count(*) FROM proposal_key WHERE source_id = ?").pluck().get(id)).toBe(2);
+    expect(logs.filter((line) => line.includes('"proposal-same-statement"'))).toHaveLength(1);
+    expect(logs.join("\n")).not.toContain("Lastschrift");
     expect(await port.propose(note(id, second, "Der Abschlag wird per Lastschrift eingezogen."))).toMatchObject({ outcome: "duplicate" });
     expect(await port.propose(note(id, second, "Der Abschlag wird per Lastschrift eingezogen."))).not.toHaveProperty("match");
+  });
+
+  it("shows the further evidence on the approval page of the head", async () => {
+    const { db, port } = setup();
+    const [id, first, second] = MAILS[0];
+    const head = await port.propose(note(id, first, "Der Abschlag wird per Lastschrift eingezogen."));
+    if (head.outcome !== "created") throw new Error(head.outcome);
+    const ruleId = head.ref.replace(/^rule\//, "").replace(/@\d+$/, "");
+    expect(rulePage(db, "acme", ruleId, SETTINGS, NOW)?.furtherEvidence).toBe(0);
+    await port.propose(note(id, second, "Der Abschlag wird per Lastschrift eingezogen."));
+    expect(rulePage(db, "acme", ruleId, SETTINGS, NOW)?.furtherEvidence).toBe(1);
   });
 
   it("files the same statement from another source as a proposal of its own", async () => {

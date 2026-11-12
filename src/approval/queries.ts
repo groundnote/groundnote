@@ -102,6 +102,8 @@ export interface RulePage {
   source: SourceView;
   supersedes: VersionView | null;
   duplicates: VersionView[];
+  /** D437: quotes of the same source the extraction found again for this statement; kept as evidence, not as a proposal. */
+  furtherEvidence: number;
   rejectedSimilar: RejectedView[];
   versions: HistoryVersion[];
   /** docs/feeders.md §16.2: the `rule_source_check` history, oldest first. */
@@ -279,6 +281,8 @@ export function rulePage(db: Db, scope: string, id: string, settings: SearchSett
     source: sourceOf(db, row),
     supersedes: predecessor === undefined ? null : view(predecessor),
     duplicates: row.status === "proposed" ? duplicatesOf(db, current, settings, now) : [],
+    // The first key is the quote the entry was filed with; every further one is evidence of D437. Only hashes are kept.
+    furtherEvidence: Math.max(0, (db.prepare("SELECT count(*) FROM proposal_key WHERE rule_id = ?").pluck().get(id) as number) - 1),
     rejectedSimilar: similar.map((hit) => {
       const parsed = parseRuleRef(hit.ref);
       if (parsed === null) throw new Error(`rejected-similar returned an invalid ref: ${hit.ref}`);
