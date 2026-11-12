@@ -1,26 +1,20 @@
 import { randomBytes } from "node:crypto";
-import { request } from "node:https";
-import { connect as tcpConnect } from "node:net";
-import { connect, type TLSSocket } from "node:tls";
+import { connect } from "node:tls";
 import { afterEach, describe, expect, it } from "vitest";
 import { SealedConfig } from "../../src/config/sealed.js";
 import { jsonLogger } from "../../src/log.js";
 import { openKeyholderChannel, type ChannelTlsLoad, type OpenChannelInput } from "../../src/http/keyholder-channel.js";
-import { listen, PeerSlots, peerKeys, TLS_BOUNDS, type Listener } from "../../src/http/listen.js";
+import { listen, PeerSlots, peerKeys, TLS_BOUNDS } from "../../src/http/listen.js";
 import { generateChannelTls, spkiSha256 } from "../../src/keys/channel-tls.js";
 import { canonicalJson } from "../../src/sealed/chain.js";
 import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, sha256Hex, SpawnBudget } from "../../src/sealed/channel.js";
 import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, sshSign } from "../helpers/sealed-keys.js";
+import { closedWithin, closeOpened, https, ok, opened, silentSocket, tlsSocket } from "./keyholder-channel-fixtures.js";
 
 // The channel listener (16.14 4d-1, D439) on loopback with an invented TLS key and invented holders.
+afterEach(closeOpened);
 const BASE = { scopes: { acme: { tier: "strict" } }, kinds: {} };
-const opened: Listener[] = [];
-
-afterEach(async () => {
-  for (const listener of opened.splice(0)) await listener.close();
-});
-
 function input(listen: OpenChannelInput["listen"], tls: () => ChannelTlsLoad, presence = new ChannelPresence(), holders = new Map<string, string>()): OpenChannelInput {
   return {
     listen,
@@ -47,20 +41,6 @@ function input(listen: OpenChannelInput["listen"], tls: () => ChannelTlsLoad, pr
       log: jsonLogger(() => undefined),
     },
   };
-}
-
-function https(port: number, path: string, method: string, headers: Record<string, string>, body = ""): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, path, method, headers, rejectUnauthorized: false }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer) => chunks.push(chunk));
-      res.on("end", () => {
-        resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
-      });
-    });
-    req.on("error", reject);
-    req.end(body);
-  });
 }
 
 describe("sealed.channel.listen", () => {
@@ -141,61 +121,9 @@ describe("openKeyholderChannel", () => {
   });
 });
 
-/** Resolves "closed" when the server ends a raw TCP socket that never starts a handshake, "open" if it is still up after `waitMs`. */
-function silentSocket(port: number, waitMs: number): Promise<"closed" | "open"> {
-  return new Promise((resolve) => {
-    const socket = tcpConnect({ host: "127.0.0.1", port });
-    const timer = setTimeout(() => {
-      socket.destroy();
-      resolve("open");
-    }, waitMs);
-    socket.on("close", () => {
-      clearTimeout(timer);
-      resolve("closed");
-    });
-    socket.on("error", () => undefined);
-  });
-}
-
-function tlsSocket(port: number, host = "127.0.0.1"): Promise<TLSSocket> {
-  return new Promise((resolve, reject) => {
-    const socket = connect({ host, port, rejectUnauthorized: false }, () => {
-      resolve(socket);
-    });
-    socket.once("error", reject);
-  });
-}
-
-/**
- * Whether the server ends `socket` within `ms`. The socket reads what comes: a socket nobody reads sees the server's
- * FIN only once its buffered data is consumed, and then no close ever comes. Without reading, 5 of 6 runs of 80 silent
- * sockets each had one that the server had destroyed after 300 ms and that still looked open 3 s later.
- */
-function closedWithin(socket: TLSSocket, ms: number): Promise<boolean> {
-  socket.resume();
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      resolve(false);
-    }, ms);
-    socket.once("close", () => {
-      clearTimeout(timer);
-      resolve(true);
-    });
-  });
-}
-
-const ok = (): Response => new Response(null, { status: 204 });
-
 describe("bounds of the TLS listener (S1 and the commit check)", () => {
   it("has its bounds as constants", () => {
     expect(TLS_BOUNDS).toEqual({ handshakeTimeoutMs: 10_000, requestDeadlineMs: 10_000, checkIntervalMs: 1_000, maxPerAddress: 4, maxPerPrefix: 16, maxConnections: 256 });
-  });
-
-  it("cuts a peer that never finishes its handshake", async () => {
-    const tls = generateChannelTls(new Date());
-    const quick = await listen(ok, "127.0.0.1", 0, 60_000, { key: tls.keyPem, cert: tls.certPem, bounds: { handshakeTimeoutMs: 200 } });
-    opened.push(quick);
-    expect(await silentSocket(quick.port, 3_000)).toBe("closed");
   });
 
   // Every listener here binds the address its sockets dial: on macOS a listener on "::" with port 0 can share its port
@@ -265,22 +193,4 @@ describe("bounds of the TLS listener (S1 and the commit check)", () => {
     for (const socket of two) socket.destroy();
   });
 
-  it("closes a socket that finished its handshake and sends no request after the deadline", async () => {
-    const tls = generateChannelTls(new Date());
-    const server = await listen(ok, "127.0.0.1", 0, 60_000, { key: tls.keyPem, cert: tls.certPem, bounds: { requestDeadlineMs: 300, checkIntervalMs: 100 } });
-    opened.push(server);
-    const silent = await tlsSocket(server.port);
-    expect(await closedWithin(silent, 2_000)).toBe(true);
-  });
-
-  it("does not cut a long poll whose request came in time", async () => {
-    const tls = generateChannelTls(new Date());
-    const slow = async (): Promise<Response> => {
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      return new Response("done", { status: 200 });
-    };
-    const server = await listen(slow, "127.0.0.1", 0, 60_000, { key: tls.keyPem, cert: tls.certPem, bounds: { requestDeadlineMs: 300, checkIntervalMs: 100 } });
-    opened.push(server);
-    expect(await https(server.port, "/keyholder/v1/requests", "GET", {})).toEqual({ status: 200, body: "done" });
-  });
 });
