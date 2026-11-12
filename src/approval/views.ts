@@ -466,6 +466,21 @@ function duplicates(page: RulePage, zone: string): Html {
   )}</ul></section>`;
 }
 
+/**
+ * D437: quotes the extraction assigned to this statement; only the count is kept, the quote above is the first. Told as
+ * what the extraction did: no person and no quote check looked at those quotes one by one.
+ */
+function furtherEvidence(page: RulePage): Html {
+  const n = page.furtherEvidence;
+  if (n === 0) return html``;
+  // A successor of a replaced head (D393, D410) holds the predecessor's keys too, so a quote may stand in an older version.
+  const told =
+    n === 1
+      ? "one more quote of this source, earlier versions included, to this statement. It was not checked on its own"
+      : `${String(n)} more quotes of this source, earlier versions included, to this statement. They were not checked one by one`;
+  return html`<p class="meta" id="further-evidence">The extraction assigned ${told}.</p>`;
+}
+
 function rejectedItem(r: RejectedView, zone: string): Html {
   const by = r.identity === null ? "" : html` by ${r.identity}`;
   const at = r.decidedAt === null ? "" : html` on ${when(r.decidedAt, zone)}`;
@@ -728,6 +743,7 @@ ${rejectedSimilar(page, viewer.zone)}
 ${duplicates(page, viewer.zone)}
 <section aria-labelledby="said"><h2 id="said">${page.source.kind === "manual" ? "Quote as given by the proposer" : "What was said"}</h2>
 <figure class="quote${page.source.kind === "manual" ? " unverified" : ""}"><blockquote lang="">${v.quote}</blockquote><figcaption>${sourceCaption(v, page.source)}</figcaption></figure>
+${furtherEvidence(page)}
 ${injectionNotice("quote", [v.quote, v.speaker ?? ""])}
 ${excerpt(page.source, v, viewer.zone)}
 ${injectionNotice("source", [page.source.title ?? "", page.source.sender ?? "", ...page.source.excerpt.flatMap((e) => [e.speaker ?? "", e.text])])}</section>

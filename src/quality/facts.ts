@@ -1,6 +1,7 @@
 import type { Db } from "../db/connection.js";
 import type { EntryKind } from "../contracts/kinds.js";
 import { EntryKind as EntryKindSchema } from "../contracts/kinds.js";
+import { statementKey } from "../domain/kinds/same-statement.js";
 
 /** What the nightly run reads from the copy of a scope file itself; counts and refs, no text. */
 export interface AdoptionRow {
@@ -19,6 +20,48 @@ export interface ScopeFacts {
   adoption(): readonly AdoptionRow[];
   /** Entries that started as a proposal: the base of `autonomy_rate`. */
   proposals(): number;
+  /**
+   * `duplicates_against_store` (D437): of the extraction's proposals that replace nothing, those whose `statementKey`
+   * equals one filed before them, from the same source and speaker or only from another source. A successor of an expired
+   * or outdated proposal (D393, D410) and an agent's proposal (D351) are wanted, so neither counts. Reported only, no target.
+   */
+  repeats(): { same_source: Count; other_source: Count };
+}
+
+interface Count {
+  numerator: number;
+  denominator: number;
+}
+
+interface FiledRow {
+  rule_id: string;
+  kind: string;
+  statement: string;
+  source_id: string;
+  speaker: string | null;
+  relations: string;
+  details: string | null;
+  expires_on: string | null;
+}
+
+function repeatsOf(rows: readonly FiledRow[]): { same_source: Count; other_source: Count } {
+  const seen = new Map<string, { sources: Set<string>; said: Set<string> }>();
+  let same = 0;
+  let other = 0;
+  for (const row of rows) {
+    const kind = EntryKindSchema.parse(row.kind);
+    const key = statementKey(kind, { statement: row.statement, relations: JSON.parse(row.relations), details: row.details === null ? null : JSON.parse(row.details), expires_on: row.expires_on });
+    if (key === null) continue;
+    const before = seen.get(key) ?? { sources: new Set<string>(), said: new Set<string>() };
+    // The same claim of another speaker of the source is a statement of its own, as in the proposal port (D437).
+    const said = JSON.stringify([row.source_id, row.speaker]);
+    if (before.said.has(said)) same += 1;
+    else if ([...before.sources].some((source) => source !== row.source_id)) other += 1;
+    before.sources.add(row.source_id);
+    before.said.add(said);
+    seen.set(key, before);
+  }
+  return { same_source: { numerator: same, denominator: rows.length }, other_source: { numerator: other, denominator: rows.length } };
 }
 
 interface Row {
@@ -27,7 +70,8 @@ interface Row {
   retracted: number;
 }
 
-export function scopeFacts(db: Db): ScopeFacts {
+/** `extractionGrant`: the grant `rule_version.changed_by` names for a proposal of the extraction (D437). */
+export function scopeFacts(db: Db, extractionGrant: string): ScopeFacts {
   return {
     superseded() {
       const rows = db
@@ -55,6 +99,17 @@ export function scopeFacts(db: Db): ScopeFacts {
     },
     proposals() {
       return db.prepare<[], { n: number }>("SELECT count(*) AS n FROM rule_version WHERE version = 1 AND status = 'proposed'").get()?.n ?? 0;
+    },
+    repeats() {
+      const rows = db
+        .prepare<[string], FiledRow>(
+          `SELECT v.rule_id, v.kind, v.statement, v.source_id, v.speaker, v.relations, v.details, v.expires_on
+           FROM rule r JOIN rule_version v ON v.rule_id = r.id AND v.version = 1
+           WHERE v.status = 'proposed' AND v.changed_by = ?
+             AND NOT EXISTS (SELECT 1 FROM proposal_replaced p WHERE p.by_rule_id = r.id) ORDER BY r.seq`,
+        )
+        .all(extractionGrant);
+      return repeatsOf(rows);
     },
   };
 }

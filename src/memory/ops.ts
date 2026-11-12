@@ -22,7 +22,7 @@ import { QualityGate } from "../quality/gate.js";
 import { runNight, type NightDeps, type OpenedSuites } from "../quality/night.js";
 import type { SearchProbe } from "../quality/suites.js";
 import { search, searchOutputOf, type SearchStages } from "../search/search.js";
-import { linksOf } from "./runtime.js";
+import { EXTRACTION_GRANT, linksOf } from "./runtime.js";
 import type { MemoryRunner } from "../connectors/runtime/runner.js";
 import { connectorOwner } from "../connectors/runtime/ingest.js";
 import { VERIFICATION_STREAM } from "../http/routes/events-notion.js";
@@ -100,7 +100,7 @@ function openSuites(deps: MemoryOpsDeps, copyPath: string): OpenedSuites {
     knowledge,
     entries,
     search: searchProbe(deps, copy),
-    facts: scopeFacts(copy),
+    facts: scopeFacts(copy, EXTRACTION_GRANT),
     close: () => {
       copy.close();
     },

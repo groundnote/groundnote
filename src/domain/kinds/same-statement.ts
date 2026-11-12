@@ -1,0 +1,76 @@
+import type { EntryKind } from "../../contracts/kinds.js";
+
+/**
+ * "Same statement" of docs/proposals/same-statement-corroboration.md: a deterministic key of kind, normalised wording
+ * and the key fields of the kind. Amounts, dates and numbers stay part of it, so any difference is a new statement.
+ * `null` where a part of the key is missing: when in doubt, a new entry (D437).
+ */
+
+export interface StatementBody {
+  statement: string;
+  /** Parsed `relations` of the version, compared as a set. */
+  relations: unknown;
+  /** Parsed `details` of the version, proposed or stored form; state fields never enter the key. */
+  details?: unknown;
+  /** `valid_until` of a rule or note; `valid_from` stays out, its default is the day of the mail. */
+  expires_on?: string | null | undefined;
+}
+
+const QUOTES = /[„“”«»‟″]/gu;
+const APOSTROPHES = /[‚‘’‹›′]/gu;
+const DASHES = /[‐‑‒–—―−]/gu;
+const TRAILING = /[\s.!?;:,…]+$/u;
+
+/** NFKC, lower case (`de`), typographic quotes and dashes unified, whitespace collapsed, trailing punctuation dropped. */
+export function normaliseWording(text: string): string {
+  return text
+    .normalize("NFKC")
+    .toLocaleLowerCase("de")
+    .replace(QUOTES, '"')
+    .replace(APOSTROPHES, "'")
+    .replace(DASHES, "-")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(TRAILING, "");
+}
+
+type Fields = Readonly<Record<string, unknown>>;
+
+function fieldsOf(details: unknown): Fields | null {
+  return details !== null && typeof details === "object" && !Array.isArray(details) ? (details as Fields) : null;
+}
+
+/** A field as it enters the key; an array is a set. */
+function part(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => JSON.stringify(item)).sort();
+  if (typeof value === "string") return value;
+  return value ?? null;
+}
+
+function keyParts(kind: EntryKind, wording: string, body: StatementBody): unknown[] | null {
+  if (kind === "rule" || kind === "note") return [wording, part(body.relations), body.expires_on ?? null];
+  const d = fieldsOf(body.details);
+  if (d === null) return null;
+  switch (kind) {
+    case "fact":
+      return d.key === null || d.key === undefined ? [d.subject, wording] : [d.subject, d.key, d.value];
+    case "trait":
+      return d.key === null || d.key === undefined ? [d.person, wording] : [d.person, d.key, d.value];
+    case "commitment":
+      return [wording, d.debtor, d.creditor, d.due];
+    case "question":
+      return [wording, d.asked_by, d.asked_of];
+    case "event":
+      return [wording, d.occurred, d.precision, part(d.participants)];
+    case "resolution":
+      return [wording, part(d.subjects), part(d.decided_by), typeof d.rationale === "string" ? normaliseWording(d.rationale) : null];
+  }
+}
+
+export function statementKey(kind: EntryKind, body: StatementBody): string | null {
+  const wording = normaliseWording(body.statement);
+  if (wording === "") return null;
+  const parts = keyParts(kind, wording, body);
+  if (parts === null || parts.some((p) => p === undefined)) return null;
+  return JSON.stringify([kind, ...parts.map(part)]);
+}

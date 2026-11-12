@@ -52,7 +52,7 @@ export class StubSearch implements SearchProbe {
 }
 
 export function facts(over: Partial<ScopeFacts> = {}): ScopeFacts {
-  return { superseded: () => new Set(), adoption: () => [], proposals: () => 0, ...over };
+  return { superseded: () => new Set(), adoption: () => [], proposals: () => 0, repeats: () => ({ same_source: { numerator: 0, denominator: 0 }, other_source: { numerator: 0, denominator: 0 } }), ...over };
 }
 
 export function suites(over: Partial<OpenedSuites> = {}): OpenedSuites {
