@@ -15,6 +15,12 @@ All notable changes to this project are documented here. The format follows
   /v1/sealed/operations/:op/signature` and `/revoke`. The host sets kind, subject and labels from the store, scans the
   purpose note for secrets and injection signals (`422 purpose-sensitive`) and checks a signature or a `revoke-op` only
   against the strict sealing head. No MCP tool before PR 5.
+- The same statement of the same source files no second proposal (D437, issue #151): after a miss of the quote key,
+  an extraction proposal is compared by `statementKey` with the heads of its source (any version, same scope). A
+  match answers `duplicate` with the new optional `match: "statement"`, keeps the new quote as a further
+  `proposal_key` row, and the approval page of the head shows the number of further quotes. The same statement from
+  another source stays a proposal of its own. Log line `proposal-same-statement`; reported number
+  `duplicates_against_store` (`same_source`, `other_source`) in the nightly quality run.
 
 - Agent grants (architecture.md §5.4, D433, slices G1 to G3): a new grant kind `agent` with rights `read` only and a
   mandatory expiry, `expires_in_days` from 1 to 90 (`expires_at` on every grant, `expired` in the list). Created with

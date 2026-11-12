@@ -30,6 +30,8 @@ Before this package the measurement counted "forbidden or superseded in the top 
 - `superseded_in_top_5` (hard) counts queries with an entry whose latest version is `superseded` in
   the store copy. The eval set no longer lists those; the store decides.
 - `forbidden_in_top_5` counts current entries the case forbids. It is reported and has no target.
+- `duplicates_against_store` (D437) counts, in the store copy, proposals whose `statementKey` equals one filed
+  before them, from the same source and from another source only. It is reported and has no target.
 - `eval/semantic/harness.ts` and `eval/lexical/run.ts` split the same way (`supersededInTop5`,
   `superseded5`), so the next measurement shows both columns. A retract writes a superseded version
   (`src/decision/policy/retract.ts`), so a retracted entry counts as superseded too.
