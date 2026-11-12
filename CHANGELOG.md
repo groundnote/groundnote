@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format follows
   only in part: jobs ended as `failed(token-limit:<n>)` and `p3` results that name `attachments_not_read`, nothing
   else. The old `p3` job stays as the history of its version; a second call queues nothing. The answer counts the
   queued jobs per reason under `cut`; the `doctor` remedy of `extraction-token-limit` names the switch. Run it once
-  per scope after a green quality run of `p4` ([extraction guide](docs/guide/extraction.md#queue-again-the-mails-read-in-part)).
+  per scope after the update, after raising the limit if `extraction-token-limit` warns ([extraction guide](docs/guide/extraction.md#queue-again-the-mails-read-in-part)).
 - Sealed operations on the host (architecture.md §16.14 4b, D434), off without the `sealed` block: the right
   `sealed-release` on `mcp` and `api`, the config keys `sealed.purposes` and `sealed.release.operation_max_days` (1 to 7,
   default 7), scope migration 0046 (`sealed_operation`, `sealed_operation_signature`, `sealed_operation_revoke`,
@@ -163,7 +163,8 @@ All notable changes to this project are documented here. The format follows
   measured at the claim that no longer fits the cap sends the job back to `budget`, and a job that passes its grant
   anyway ends `failed(token-limit:<limit>)`. After an invalid output only the refused windows run again
   (`retry.windows`); the batch correction run still repeats the whole job. `max_tokens_per_job.mail` defaults to
-  1 000 000. Prompt `p4` supersedes `p3` without re-extracting the store; it goes live only after a green quality run.
+  1 000 000. Prompt `p4` supersedes `p3` without re-extracting the store; it is live with the update. A green quality run of `p4`
+  (`eval check`, with an eval set) is an operating check, not enforced by the code.
   **Breaking for an external runner:** the claim (`ContextPack.mail_context`) and the result answer (`retry.windows`)
   fail the strict parse of an older runner; update the runner together with the server, the route keeps its path.
 - The export format is now `groundnote-export/4`: `history.jsonl` carries the six sealed tables, `sealed_blob` without its

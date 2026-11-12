@@ -364,11 +364,13 @@ Before prompt `p4` (D436) a mail was read in part in two ways: its attachments w
 not extract the stored versions again: an ended `p3` job stays the result of its version. `--cut` queues exactly these
 versions again under the current profile (D438), nothing else.
 
-1. Wait until `p4` is live: the `doctor` line `quality` is green for a run after the update (the new prompt changes
-   the quality fingerprint, D347).
-2. If `extraction-token-limit` warns, raise `memory.extraction.max_tokens_per_job.<kind>` first, or the jobs end there
+`p4` is live with the update. If an eval set is set up (`GROUNDNOTE_EVAL_DIR`), you may first check that a quality
+run after the update is green (`doctor` line `quality`; the new prompt changes the quality fingerprint, D347). That is
+an operating check; the code does not enforce it.
+
+1. If `extraction-token-limit` warns, raise `memory.extraction.max_tokens_per_job.<kind>` first, or the jobs end there
    again.
-3. Queue them, once per scope:
+2. Queue them, once per scope:
 
    ```sh
    docker exec groundnote groundnote extraction backfill sales --cut --json
@@ -377,7 +379,7 @@ versions again under the current profile (D438), nothing else.
    The answer counts the queued jobs per reason, for example
    `{"scope":"sales","created":5,"cut":{"token_limit":3,"attachments_not_read":2}}`. The jobs run on the batch lane
    while batch is on for the scope, else on `live`, and spend tokens like any job.
-4. Check with `extraction status sales` that the open jobs go down, then look at the approval page.
+3. Check with `extraction status sales` that the open jobs go down, then look at the approval page.
 
 The old `p3` job stays as the history of its version, with its entries and the proposals it made; the version gets a
 new job of `p4`. Proposals of the new run may repeat what the partial run proposed already. A second call queues
