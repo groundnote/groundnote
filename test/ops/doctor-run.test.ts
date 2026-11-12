@@ -553,6 +553,21 @@ describe("groundnote doctor", () => {
       expect(finding(await doctor(["--json"], h.env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)) }), "stage-c-budget")?.status).toBe("skip");
       expect(finding(await doctor(["--json"], h.env, h.base), "stage-c-budget")?.status).toBe("skip");
     });
+
+    it("stage-c-budget warns from the agents' sum in GET /ops/status and stays quiet when a service before D435 sends none", async () => {
+      const h = await host();
+      const scopes = [{ name: "acme", providers_allowed: ["typesafe"], reranker: true }];
+      writeFileSync(join(h.base, "groundnote.json"), JSON.stringify(withStages(h, { reranker: { enabled: true, monthly_cap_usd: 5, monthly_cap_usd_agents: 1 } }, scopes)));
+      const usage = (agents: number | undefined) => ({
+        opsStatus: () => Promise.resolve({ ...opsStatus(h), usage: { reranker_month_usd: 1.2, reranker_month_usd_by_grant: [{ grant_id: "agent:3", usd: 0.5 }], ...(agents === undefined ? {} : { reranker_month_usd_agents: agents }) } }),
+      });
+      const reached = finding(await doctor(["--json"], h.env, h.base, usage(1)), "stage-c-budget");
+      expect(reached).toMatchObject({ status: "warn" });
+      expect(reached?.message).toContain("agent grants spent 1.00 of 1.00 USD together");
+      expect(reached?.message).not.toContain("agent:3");
+      expect(finding(await doctor(["--json"], h.env, h.base, usage(0.99)), "stage-c-budget")).toMatchObject({ status: "ok", message: "1.20 of 5.00 USD this month" });
+      expect(finding(await doctor(["--json"], h.env, h.base, usage(undefined)), "stage-c-budget")).toMatchObject({ status: "ok", message: "1.20 of 5.00 USD this month" });
+    });
   });
 
   const findingOf = (r: Result, id: string): { status: string; message: string; remedy: string | null } | undefined => DoctorReport.parse(JSON.parse(r.out)).checks.find((f) => f.id === id);

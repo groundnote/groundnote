@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { monthIn, recordUsage, spentByGrantThisMonthUsd, spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../../../src/search/rerank/budget.js";
+import { cappedAsAgent, monthIn, recordUsage, spentByAgentsThisMonthUsd, spentByGrantThisMonthUsd, spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../../../src/search/rerank/budget.js";
 import { closeStores, openStores, tempDir } from "../../support/db.js";
 
 const ZONE = "Europe/Berlin";
@@ -66,6 +66,25 @@ describe("recordUsage and spentThisMonthUsd", () => {
       { grant_id: "service:1", usd: (3000 * 42) / 1e9 },
     ]);
     closeStores(stores);
+  });
+
+  it("sums the agent grants of this month together; an unknown kind counts as an agent, persons, services and no grant do not (D435)", () => {
+    const stores = openStores(tempDir());
+    const now = new Date("2026-11-05T12:00:00Z");
+    recordUsage(stores.ops, entry(now, 1000, "acme", "agent:3"));
+    recordUsage(stores.ops, entry(now, 2000, "beta", "agent:4"));
+    recordUsage(stores.ops, entry(now, 4000, "acme", "robot:5"));
+    recordUsage(stores.ops, entry(now, 8000, "acme", "person:1"));
+    recordUsage(stores.ops, entry(now, 16000, "acme", "service:quality"));
+    recordUsage(stores.ops, entry(now, 32000, "acme", ""));
+    recordUsage(stores.ops, entry(new Date("2026-10-05T12:00:00Z"), 64000, "acme", "agent:3"));
+    expect(spentByAgentsThisMonthUsd(stores.ops, now, ZONE)).toBe((7000 * 42) / 1e9);
+    closeStores(stores);
+  });
+
+  it("caps every grant id as an agent's but person:… and service:…, also one without a colon or an empty one (fail closed, D435)", () => {
+    const ids = ["agent:3", "robot:5", "person:1", "service:2", "service:quality", "person", "service", "agent", "", "Person:1", " person:1"];
+    expect(ids.map(cappedAsAgent)).toEqual([true, true, false, false, false, true, true, true, true, true, true]);
   });
 
   it("usage from before the grant column belongs to no grant in the list", () => {

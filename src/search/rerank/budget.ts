@@ -30,6 +30,30 @@ export function spentByGrantThisMonthUsd(ops: OpsStore, now: Date, zone: string,
   return row.nusd / NANO_PER_USD;
 }
 
+/**
+ * Whether stage c holds a search of `grantId` to `monthly_cap_usd_agents` and counts its usage there (D435); the
+ * one source of both, so no caller can name a kind that differs from the id. An id is `<kind>:<seq>`
+ * (`OpsStore.createGrant`; id and kind of a grant never change), as are the ids of the service's own JEV uses
+ * (`service:quality`): the prefix is the kind. Any id but `person:…` and `service:…` is an agent's, also an
+ * empty one or one without a colon, so a kind added later is capped like an agent until it is decided
+ * otherwise (fail closed, as G4).
+ */
+export function cappedAsAgent(grantId: string): boolean {
+  return !grantId.startsWith("person:") && !grantId.startsWith("service:");
+}
+
+/**
+ * Spent this month by all agent grants together, {@link cappedAsAgent} in SQL; read by stage c and by
+ * `GET /ops/status` for `doctor`. Booked `''` is usage from before ops migration 0007 and belongs to no grant;
+ * no search reaches stage c with an empty id, so it is never an agent's.
+ */
+export function spentByAgentsThisMonthUsd(ops: OpsStore, now: Date, zone: string): number {
+  const row = ops.db
+    .prepare("SELECT coalesce(sum(cost_nusd), 0) AS nusd FROM ai_usage WHERE month = ? AND grant_id <> '' AND grant_id NOT GLOB 'person:*' AND grant_id NOT GLOB 'service:*'")
+    .get(monthIn(zone, now)) as { nusd: number };
+  return row.nusd / NANO_PER_USD;
+}
+
 /** What each grant spent this month, the most first; read by `GET /ops/status` for `doctor`. */
 export function spentPerGrantThisMonthUsd(ops: OpsStore, now: Date, zone: string): { grant_id: string; usd: number }[] {
   const rows = ops.db
@@ -115,11 +139,11 @@ export function mergeUsage(a: UsageRow, b: UsageRow): UsageRow {
   };
 }
 
-/** USD of increments not yet written that fall into the month of `now` in `zone`; with `grantId`, of that grant only. */
-export function unbookedUsd(rows: Iterable<UsageRow>, now: Date, zone: string, grantId?: string): number {
+/** USD of increments not yet written that fall into the month of `now` in `zone`; with `of`, of the grants it admits only. */
+export function unbookedUsd(rows: Iterable<UsageRow>, now: Date, zone: string, of?: (grantId: string) => boolean): number {
   const month = monthIn(zone, now);
   let nusd = 0;
-  for (const row of rows) if (row.month === month && (grantId === undefined || row.grantId === grantId)) nusd += row.costNusd;
+  for (const row of rows) if (row.month === month && (of === undefined || of(row.grantId))) nusd += row.costNusd;
   return nusd / NANO_PER_USD;
 }
 

@@ -121,7 +121,7 @@ describe("passage heads in the answer (D404)", () => {
   });
 });
 
-const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
+const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
 
 describe("passages in stage c (D405)", () => {
   it("scores passage heads in the same call as the entries and orders both by score; below the threshold a passage drops", async () => {

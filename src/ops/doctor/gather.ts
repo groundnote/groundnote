@@ -499,7 +499,7 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
     api.finding,
     checkVersion({ cli: io.cliVersion, service: ops.status?.version ?? api.version }),
     stageBModel(io, host, dataDir, config, serviceUid),
-    config === undefined ? skip("stage-c-budget", noConfig) : checkStageCBudget({ reranker: config.search.reranker, scopes: config.scopes, spentUsd: ops.status?.usage?.reranker_month_usd ?? null, grantsUsd: ops.status?.usage?.reranker_month_usd_by_grant ?? [] }),
+    config === undefined ? skip("stage-c-budget", noConfig) : checkStageCBudget({ reranker: config.search.reranker, scopes: config.scopes, spentUsd: ops.status?.usage?.reranker_month_usd ?? null, grantsUsd: ops.status?.usage?.reranker_month_usd_by_grant ?? [], agentsUsd: ops.status?.usage?.reranker_month_usd_agents ?? null }),
     ...(await redactionFindings(io, host, dataDir, config, ops.status)),
     ...checkFeeders({ configured, missingSecrets, trustedProxy: config?.limits.trusted_proxy ?? false, status: feederStatus, now: io.now }),
     host ? checkInternalParticipants(config) : skip("approval-participants", NO_HOST),

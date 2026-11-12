@@ -74,6 +74,7 @@ describe("parseConfig", () => {
       model: "jev-1.14.0",
       monthly_cap_usd: 5,
       monthly_cap_usd_per_grant: 1,
+      monthly_cap_usd_agents: 1,
       timeout_ms: 1000,
       threshold: 0.3,
       threshold_proactive: 0.5,
@@ -86,7 +87,7 @@ describe("parseConfig", () => {
       scopes: [{ name: "acme", providers_allowed: ["local", "typesafe"], reranker: true }],
       search: {
         semantic: { enabled: true, model: "qwen3-embedding-0.6b", model_dir: "/srv/models" },
-        reranker: { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 0, monthly_cap_usd_per_grant: 0, timeout_ms: 100, threshold: 1 },
+        reranker: { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 0, monthly_cap_usd_per_grant: 0, monthly_cap_usd_agents: 1000, timeout_ms: 100, threshold: 1 },
       },
     };
     const parsed = parseConfig(config);
@@ -105,6 +106,8 @@ describe("parseConfig", () => {
     ["negative cap", { reranker: { enabled: true, monthly_cap_usd: -1 } }, "monthly_cap_usd"],
     ["grant cap above 1000", { reranker: { enabled: true, monthly_cap_usd_per_grant: 1001 } }, "monthly_cap_usd_per_grant"],
     ["negative grant cap", { reranker: { enabled: true, monthly_cap_usd_per_grant: -1 } }, "monthly_cap_usd_per_grant"],
+    ["agent cap above 1000", { reranker: { enabled: true, monthly_cap_usd_agents: 1001 } }, "monthly_cap_usd_agents"],
+    ["negative agent cap", { reranker: { enabled: true, monthly_cap_usd_agents: -1 } }, "monthly_cap_usd_agents"],
     ["timeout below 100", { reranker: { enabled: true, timeout_ms: 99 } }, "timeout_ms"],
     ["timeout above 5000", { reranker: { enabled: true, timeout_ms: 5001 } }, "timeout_ms"],
     ["fractional timeout", { reranker: { enabled: true, timeout_ms: 150.5 } }, "timeout_ms"],

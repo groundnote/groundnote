@@ -8,7 +8,7 @@ import type { StageState } from "../schemas.js";
 import { findSecrets } from "../../decision/policy/secrets.js";
 import { passageEmbeddingText } from "../passages/build.js";
 import type { Candidate, PassageCandidate, SearchStage, StageInput, StageOutcome, StageQuery, StageReadiness, StageRequest } from "../stage.js";
-import { mergeUsage, monthIn, spentByGrantThisMonthUsd, spentThisMonthUsd, unbookedUsd, usageKey, usageRow, writeUsage, type UsageRow } from "./budget.js";
+import { cappedAsAgent, mergeUsage, monthIn, spentByAgentsThisMonthUsd, spentByGrantThisMonthUsd, spentThisMonthUsd, unbookedUsd, usageKey, usageRow, writeUsage, type UsageRow } from "./budget.js";
 import { errorFields } from "../stage.js";
 import { coverageAsk, estimatedInputTokens, jevAskBody, jevRequestBody, MAX_REQUESTS_PER_SCORE, type JevAsk, type JevAsker, type JevClient, type JevResult } from "./jev-client.js";
 import { CallSlots } from "./slots.js";
@@ -129,7 +129,10 @@ export class RerankStage implements SearchStage {
     this.#book();
   }
 
-  /** The cap a search of `grantId` has reached at `at`, the instance's first; null when none. Calls in flight count with their reservation. */
+  /**
+   * The cap a search of `grantId` has reached at `at`: the instance's first, then the agents' together
+   * (only for an id {@link cappedAsAgent}, D435), then the grant's own; null when none. Calls in flight count with their reservation.
+   */
   #reachedCap(grantId: string, at: Date): string | null {
     const { reranker, ops, zone } = this.deps;
     if (!reranker.enabled) return null;
@@ -138,7 +141,10 @@ export class RerankStage implements SearchStage {
     if (spentThisMonthUsd(ops, at, zone) + unbookedUsd(pending, at, zone) >= reranker.monthly_cap_usd) {
       return `monthly cap of ${String(reranker.monthly_cap_usd)} USD reached ${month}`;
     }
-    if (spentByGrantThisMonthUsd(ops, at, zone, grantId) + unbookedUsd(pending, at, zone, grantId) >= reranker.monthly_cap_usd_per_grant) {
+    if (cappedAsAgent(grantId) && spentByAgentsThisMonthUsd(ops, at, zone) + unbookedUsd(pending, at, zone, cappedAsAgent) >= reranker.monthly_cap_usd_agents) {
+      return `monthly cap of ${String(reranker.monthly_cap_usd_agents)} USD for agent grants reached ${month}`;
+    }
+    if (spentByGrantThisMonthUsd(ops, at, zone, grantId) + unbookedUsd(pending, at, zone, (id) => id === grantId) >= reranker.monthly_cap_usd_per_grant) {
       return `monthly cap of ${String(reranker.monthly_cap_usd_per_grant)} USD per grant reached ${month}`;
     }
     return null;

@@ -11,7 +11,7 @@ import { callerOf, type App, type RouteDeps } from "../app.js";
 
 /**
  * The stages as a search of this grant would meet them now (section 7.8): b `loading` until its
- * model is loaded, c `budget` once the monthly cap or the grant's is reached. States only, no amount or path.
+ * model is loaded, c `budget` once the monthly cap, the agents' (for an agent) or the grant's is reached. States only, no amount or path.
  */
 function stages(deps: RouteDeps, scopes: readonly string[], grantId: string): { a: "on"; b: StageReadiness; c: StageReadiness } {
   return { a: "on", b: deps.stages.b?.readiness(scopes, grantId) ?? "off", c: deps.stages.c?.readiness(scopes, grantId) ?? "off" };

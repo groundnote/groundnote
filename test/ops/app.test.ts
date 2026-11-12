@@ -512,13 +512,18 @@ describe("GET /ops/status", () => {
       backup: { kind: "copy", directory, export_directory: null, running: null, ops_backup_at: null, last_run: null, last_probe: null },
     });
     expect(before.scopes.map((s) => [s.scope, s.created, s.locked, s.version_count])).toEqual([["acme", true, false, 5], ["beta", false, false, null]]);
-    expect(before.usage).toEqual({ reranker_month_usd: 0, reranker_month_usd_by_grant: [] });
+    expect(before.usage).toEqual({ reranker_month_usd: 0, reranker_month_usd_by_grant: [], reranker_month_usd_agents: 0 });
     recordUsage(f.stores.ops, { now: FIXTURE_NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 2, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
     const november = spentThisMonthUsd(f.stores.ops, FIXTURE_NOW, "Europe/Berlin");
     expect(november).toBeGreaterThan(0);
     // 2026-10-31T22:30Z is 23:30 CET, still October in the instance zone: not this month's spending
     recordUsage(f.stores.ops, { now: new Date("2026-10-31T22:30:00.000Z"), zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
-    expect(OpsStatus.parse(await (await f.get("/ops/status")).json()).usage).toEqual({ reranker_month_usd: november, reranker_month_usd_by_grant: [{ grant_id: "service:1", usd: november }] });
+    expect(OpsStatus.parse(await (await f.get("/ops/status")).json()).usage).toEqual({ reranker_month_usd: november, reranker_month_usd_by_grant: [{ grant_id: "service:1", usd: november }], reranker_month_usd_agents: 0 });
+    // an agent grant's spending counts for the instance and in the agents' sum, which names no grant (D435)
+    recordUsage(f.stores.ops, { now: FIXTURE_NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "agent:7", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    const usage = OpsStatus.parse(await (await f.get("/ops/status")).json()).usage;
+    expect(usage?.reranker_month_usd_agents).toBe(0.042);
+    expect(usage?.reranker_month_usd).toBeCloseTo(november + 0.042, 12);
 
     await f.post("/ops/backup/run", {});
     await f.post("/ops/backup/probe", {});
