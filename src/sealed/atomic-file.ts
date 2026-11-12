@@ -74,3 +74,15 @@ export function withLock<T>(dir: string, name: string, run: () => T): T {
     rmSync(lock, { force: true });
   }
 }
+
+/** Appends `line` and a newline to `dir/name` (0600 when new) and syncs it and the directory, which a new file enters. */
+export function appendSynced(dir: string, name: string, line: string): void {
+  const fd = openSync(join(dir, name), "a", 0o600);
+  try {
+    writeSync(fd, `${line}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  syncDirectory(dir);
+}

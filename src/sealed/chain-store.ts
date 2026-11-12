@@ -487,3 +487,29 @@ export function listEpochs(db: Db): EpochOut[] {
     };
   });
 }
+
+function statementOf(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Every key a stored chain shows in public, as base64 key blobs: the signers' keys and each holder's `signing_key`.
+ * An `auth_key` among them would authenticate whoever read the chain, so neither enrollment nor the channel takes one.
+ * Kept beside the chain store, not in `channel.ts`, so the holder (16.14 4d-2) reads the message form without the store.
+ */
+export function chainKeys(epochs: readonly EpochOut[]): Set<string> {
+  const keys = new Set<string>();
+  for (const epoch of epochs) {
+    for (const signer of epoch.signers.after) keys.add(sshKeyBlob(signer.key).toString("base64"));
+    const set = RecipientSetSchema.safeParse(statementOf(epoch.statement));
+    if (!set.success) continue;
+    if (set.data.tier === "strict") for (const signer of set.data.signers) keys.add(sshKeyBlob(signer.key).toString("base64"));
+    for (const recipient of set.data.recipients) if ("signing_key" in recipient) keys.add(sshKeyBlob(recipient.signing_key).toString("base64"));
+  }
+  return keys;
+}

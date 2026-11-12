@@ -4,10 +4,9 @@ import { privateListenAddress } from "../../src/config/sealed.js";
 import { createKeyholderChannelApp } from "../../src/http/keyholder-channel.js";
 import { jsonLogger } from "../../src/log.js";
 import { canonicalJson } from "../../src/sealed/chain.js";
-import type { EpochOut } from "../../src/sealed/chain-store.js";
+import { chainKeys, type EpochOut } from "../../src/sealed/chain-store.js";
 import {
   CHANNEL_MESSAGE_HEADER,
-  chainKeys,
   CHANNEL_SIGNATURE_HEADER,
   ChannelPresence,
   NonceWindow,

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -12,7 +11,7 @@ import { operationLifetime, revocationState, verifyOperation } from "../sealed/o
 import { writeAtomically } from "../sealed/atomic-file.js";
 import { checkPrivate, openPinStore, PinStoreError, withLock, type PinStore } from "../sealed/pin-store.js";
 import { SEALED_REF } from "../sealed/ref.js";
-import { IMAGE_SSH_KEYGEN } from "../sealed/ssh-signature.js";
+import { IMAGE_SSH_KEYGEN, sshSign, type SshNamespace } from "../sealed/ssh-signature.js";
 import { OpId, SealedScopeName, SealedSid, SshPublicKey, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import { boundCombining } from "../security/combining.js";
 import { isInvisible } from "../security/untrusted.js";
@@ -179,27 +178,16 @@ function keepRevocation(dir: string, signed: { statement: string; signature: str
   });
 }
 
-function signEnv(env: RawEnv, home: string): Record<string, string> {
+function signEnv(env: RawEnv, home: string): { HOME: string; SSH_AUTH_SOCK?: string } {
   return { HOME: home, ...(env.SSH_AUTH_SOCK === undefined ? {} : { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK }) };
 }
 
-/** `ssh-keygen -Y sign` over `bytes` from stdin with the signer's key; the armored signature from stdout. */
-function sshSignWith(keygen: string, keyFile: string, namespace: string, bytes: Buffer, io: CommandIo): Promise<string> {
-  return new Promise((done, fail) => {
-    const child = spawn(keygen, ["-Y", "sign", "-q", "-f", keyFile, "-n", namespace], { shell: false, stdio: ["pipe", "pipe", "pipe"], timeout: SIGN_TIMEOUT_MS, env: signEnv(io.env, io.home) });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-    child.on("error", () => {
-      fail(new CommandError("sealed-op-sign-failed", "ssh-keygen could not be started"));
-    });
-    child.on("close", (code) => {
-      if (code === 0) done(Buffer.concat(out).toString("utf8"));
-      else fail(new CommandError("sealed-op-sign-failed", `ssh-keygen -Y sign exited with ${String(code)}: ${visible(Buffer.concat(err).toString("utf8").trim())}`));
-    });
-    child.stdin.end(bytes);
-  });
+/** `ssh-keygen -Y sign` over `bytes` with the signer's key (`sshSign`); a failure is `sealed-op-sign-failed`. */
+async function sshSignWith(keygen: string, keyFile: string, namespace: SshNamespace, bytes: Buffer, io: CommandIo): Promise<string> {
+  const signed = await sshSign({ keygen, keyFile, namespace, bytes, env: signEnv(io.env, io.home), timeoutMs: SIGN_TIMEOUT_MS });
+  if (signed.ok) return signed.signature;
+  if (!signed.started) throw new CommandError("sealed-op-sign-failed", "ssh-keygen could not be started");
+  throw new CommandError("sealed-op-sign-failed", `ssh-keygen -Y sign exited with ${String(signed.exit)}: ${visible(signed.stderr)}`);
 }
 
 interface Signer {

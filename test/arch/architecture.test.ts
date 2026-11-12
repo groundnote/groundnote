@@ -197,6 +197,15 @@ describe("architecture", () => {
     expect([...closure(graph, sealed)].filter(inDir("src/keys"))).toEqual([]);
   });
 
+  it("AT-S3: the holder's closure holds no src/db/**, src/http/**, src/keys/** and no src/sealed/store.ts; only the CLI imports it (§16.14 4d-2)", () => {
+    const holder = files.filter(inDir("src/holder"));
+    expect(holder).toContain("src/holder/state.ts");
+    const reached = [...closure(graph, holder)];
+    expect(reached.filter((file) => inDir("src/db")(file) || inDir("src/http")(file) || inDir("src/keys")(file) || file === "src/sealed/store.ts")).toEqual([]);
+    const importers = files.filter((file) => !inDir("src/holder")(file) && (graph.get(file) ?? []).some(inDir("src/holder")));
+    expect(importers).toEqual(["src/ops/cli-holder.ts"]);
+  });
+
   it("AT-S1: the sealed store and the encryption stay out of the closure of search, extraction and export (§16.13 3b)", () => {
     expect(files).toContain("src/sealed/store.ts");
     const readers = files.filter((file) => inDir("src/search")(file) || inDir("src/extraction")(file) || inDir("src/export")(file));
