@@ -137,6 +137,7 @@ const STATUS: Readonly<Record<SealCode, 400 | 404 | 409>> = {
   "sealed-blob-recipient-types": 400,
   "sealed-blob-unknown-tag": 400,
   "sealed-blob-tag-twice": 400,
+  "sealed-dates-unsigned": 400,
   "sealed-dates-mismatch": 400,
   "sealed-dates-epoch": 409,
   "sealed-statement-not-canonical": 400,
@@ -253,15 +254,22 @@ async function documentRequest(raw: Buffer, contentType: string, sealed: SealedC
  */
 /**
  * A client's seal: every cheap check, then, for signed days only, the signature within the spawn budget (16.14 4e-1b,
- * one place per grant, `CHANNEL_SPAWN_LIMIT` per instance); without a place `503 sealed-busy`, nothing written.
+ * one place per grant, `CHANNEL_SPAWN_LIMIT` per instance); without a place `503 sealed-busy`, logged with outcome 503, nothing written.
  */
-async function prepareClient(db: Db, ctx: SealContext, deps: RouteDeps, gate: SealedDatesGate, request: ClientRequest, grant: string): Promise<{ ok: true; prepared: Prepared } | { ok: false; code: SealCode }> {
+async function prepareClient(db: Db, ctx: SealContext, deps: RouteDeps, gate: SealedDatesGate, request: ClientRequest, caller: Caller): Promise<{ ok: true; prepared: Prepared } | { ok: false; code: SealCode }> {
+  const grant = caller.grant.id;
   const prepared = prepareClientSeal(db, ctx, { ...request.input, createdBy: grant }, { instance: deps.config.instance, now: deps.now() });
   if (!prepared.ok || prepared.prepared.dates === null) return prepared;
   const keygen = deps.sshKeygen;
   if (keygen === null) throw new Error("sealed: signed days without a checked ssh-keygen");
   const release = gate.budget.acquire(grant);
-  if (release === null) throw sealedBusy("Other signed days are being checked.", DATES_RETRY_AFTER_S);
+  if (release === null) {
+    // Logged like every other refusal of the route, without a ref; nothing was written.
+    db.transaction(() => {
+      logAccess([db], { caller, operation: "seal", outcome: 503, crossScope: false, refs: [], at: deps.now() });
+    })();
+    throw sealedBusy("Other signed days are being checked.", DATES_RETRY_AFTER_S);
+  }
   try {
     return await bindDates(prepared.prepared, (input) => gate.verify({ keygen, ...input }));
   } finally {
@@ -279,7 +287,7 @@ async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, g
 
   const ctx: SealContext = { scope: request.scope, scopeTier, config: sealed };
   const prepare = (): Promise<{ ok: true; prepared: Prepared } | { ok: false; code: SealCode }> => {
-    if (request.origin === "client") return prepareClient(db, ctx, deps, gate, request, caller.grant.id);
+    if (request.origin === "client") return prepareClient(db, ctx, deps, gate, request, caller);
     const input: SealInput = {
       kind: request.kind,
       subject: request.subject,

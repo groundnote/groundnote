@@ -147,7 +147,10 @@ interface DatedVersion {
  * `ja` (the days are this command's own arguments, Touch ID is the act), signed outside an SSH session and checked
  * against the pinned strict epoch before anything is sent.
  */
-async function signDates(io: CommandIo, start: SigningStart, version: DatedVersion): Promise<{ dates_statement: string; dates_signature: string }> {
+/** How the days are signed: `sshSignWith` in the command, another function in a test that needs a wrong signature. */
+export type SignBytes = typeof sshSignWith;
+
+async function signDates(io: CommandIo, start: SigningStart, version: DatedVersion, sign: SignBytes): Promise<{ dates_statement: string; dates_signature: string }> {
   const text = canonicalJson({
     v: 1, instance: version.instance, scope: version.scope, sid: version.sid, n: 1, blob_sha256: createHash("sha256").update(version.blob).digest("hex"),
     strict_epoch: start.strict.epoch, valid_until: version.validUntil ?? null, document_date: version.documentDate ?? null, at: new Date().toISOString(),
@@ -157,13 +160,13 @@ async function signDates(io: CommandIo, start: SigningStart, version: DatedVersi
   if (!parsed.ok) throw new CommandError(parsed.code, "the days form no valid statement; nothing signed");
   const days = parsed.statement;
   io.stderr(`signing the days of ${days.scope}/${days.sid}@${String(days.n)} (instance ${days.instance}): valid_until ${days.valid_until ?? "none"}, document_date ${days.document_date ?? "none"}, strict epoch ${String(days.strict_epoch)}\n`);
-  const signature = await sshSignWith(start.keygen, start.keyFile, DATES_NAMESPACE, bytes, io);
+  const signature = await sign(start.keygen, start.keyFile, DATES_NAMESPACE, bytes, io);
   const checked = await verifyScopeStatement({ keygen: start.keygen, instance: version.instance, scope: version.scope }, start.strict, DATES_NAMESPACE, { bytes, signature });
   if (!checked.ok) throw new CommandError(checked.code, "the signature of the days does not hold against the pinned strict epoch; nothing sent");
   return { dates_statement: text, dates_signature: signature };
 }
 
-export async function sealedCreate(args: string[], io: CommandIo): Promise<number> {
+export async function sealedCreate(args: string[], io: CommandIo, sign: SignBytes = sshSignWith): Promise<number> {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: OPTIONS });
   if (positionals.length > 0) throw new CommandUsageError("sealed create takes no argument: the value comes on stdin, never as an argument");
   const scope = parsed(ScopeName, values.scope, "--scope <s> with a valid scope name is required");
@@ -179,6 +182,7 @@ export async function sealedCreate(args: string[], io: CommandIo): Promise<numbe
 
   const dated = validUntil !== undefined || documentDate !== undefined;
   if (dated !== (values.key !== undefined)) throw new CommandUsageError("--key <file.pub> with a signer's key goes exactly with --valid-until or --document-date");
+  if (values["ssh-keygen"] !== undefined && values.key === undefined) throw new CommandUsageError("--ssh-keygen <path> only with --key, which signs the days");
 
   const store = openStore(io, values["pin-dir"], instance, scope);
   const signer = values.key === undefined ? undefined : signingStart(io, { key: values.key, sshKeygen: values["ssh-keygen"], scope }, () => store);
@@ -197,7 +201,7 @@ export async function sealedCreate(args: string[], io: CommandIo): Promise<numbe
   const common = { v: 1 as const, scope, sid: next.data.sid, version: 1, kind, subject };
   const days = { ...(validUntil === undefined ? {} : { valid_until: validUntil }), ...(documentDate === undefined ? {} : { document_date: documentDate }) };
   const signed = async (blob: Buffer): Promise<Record<string, string>> =>
-    signer === undefined ? days : { ...days, ...(await signDates(io, signer, { instance, scope, sid: next.data.sid, blob, validUntil, documentDate })) };
+    signer === undefined ? days : { ...days, ...(await signDates(io, signer, { instance, scope, sid: next.data.sid, blob, validUntil, documentDate }, sign)) };
   let answer: unknown;
   if (mediaType === undefined) {
     const blob = await sealTo(check.pinned, { ...common, form: "value", value: await readValue(io) });

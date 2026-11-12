@@ -37,6 +37,7 @@ export type SealCode =
   | "sealed-entry-moved"
   | "sealed-epoch-not-head"
   | "sealed-blob-padding"
+  | "sealed-dates-unsigned"
   | "sealed-dates-mismatch"
   | "sealed-dates-epoch"
   | "sealed-statement-not-canonical"
@@ -250,6 +251,8 @@ export function prepareClientSeal(db: Db, ctx: SealContext, input: ClientSealInp
   const blobSha256 = createHash("sha256").update(input.blob).digest("hex");
   const validUntil = input.validUntil ?? null;
   const documentDate = input.documentDate ?? null;
+  // A day of a client seal is never the host's word (16.14 4e-1b): the store holds the rule, whatever path calls it.
+  if ((validUntil !== null || documentDate !== null) && input.dates === undefined) return failure("sealed-dates-unsigned");
   let dates: PreparedDates | null = null;
   if (input.dates !== undefined) {
     const checked = checkDates(db, ctx, env, input.dates, { sid: input.sid, blobSha256, validUntil, documentDate, set: head.set });

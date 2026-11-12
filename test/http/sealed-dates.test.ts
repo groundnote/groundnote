@@ -8,6 +8,7 @@ import { sealingHead, submitEpoch, submitPinConfirm } from "../../src/sealed/cha
 import { SpawnBudget, VerifyTask } from "../../src/sealed/channel.js";
 import { sealEnvelope, type EnvelopeContent } from "../../src/sealed/envelope.js";
 import { sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import { prepareClientSeal } from "../../src/sealed/store.js";
 import type { RecipientSet, SealedDates } from "../../src/sealed/statements.js";
 import { sshKey, sshSign, type SshTestKey, signStatement } from "../helpers/sealed-keys.js";
 import { NOW } from "../support/db.js";
@@ -273,8 +274,21 @@ describe("POST /v1/sealed with signed days (16.14 4e-1b)", () => {
       release();
       expect((await first).status).toBe(201);
       expect([h.gate.spawns, rows(h, "beta")]).toEqual([1, { entries: 0, dates: 0 }]);
+      expect(scopeDb(h, "beta").prepare("SELECT operation, outcome, refs FROM search_log WHERE outcome = 503").all(), String(across)).toEqual([{ operation: "seal", outcome: 503, refs: "[]" }]);
       expect((await post(h, request(await clientBlob(h, {}, "beta"), { scope: "beta" }), second)).status).toBe(201);
     }
+  });
+});
+
+describe("prepareClientSeal holds the rule itself (S2)", () => {
+  it("refuses a client day without a statement, whatever path calls the store", async () => {
+    const h = await host();
+    const blob = await clientBlob(h);
+    const ctx = { scope: "acme", scopeTier: "standard" as const, config: { kinds: { "id-card": { form: "value" as const, valid_until: true } }, subject_types: ["person"] } };
+    const input = { kind: "id-card", subject: SUBJECT, form: "value" as const, mediaType: null, sid: "s0001", epoch: 1, blob, createdBy: "person:1" };
+    const env = { instance: "inst-a", now: NOW };
+    expect(prepareClientSeal(scopeDb(h), ctx, { ...input, validUntil: "2027-01-31" }, env)).toEqual({ ok: false, code: "sealed-dates-unsigned" });
+    expect(prepareClientSeal(scopeDb(h), ctx, input, env).ok).toBe(true);
   });
 });
 

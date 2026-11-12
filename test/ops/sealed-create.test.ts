@@ -3,12 +3,15 @@ import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { encryptToRecipients, generateKey } from "../../src/keys/age.js";
 import { canonicalJson, encryptionRecipients, epochSha256 } from "../../src/sealed/chain.js";
+import { spawnRunner } from "../../src/backup/runner.js";
+import { sealedCreate } from "../../src/ops/cli-sealed-create.js";
+import { CommandError, type CommandIo } from "../../src/ops/cli-io.js";
 import { sealingHead, submitEpoch } from "../../src/sealed/chain-store.js";
 import { sealEnvelope } from "../../src/sealed/envelope.js";
 import type { RecipientSet } from "../../src/sealed/statements.js";
 import { seedEntity } from "../graph/support.js";
 import { NOW, tempDir } from "../support/db.js";
-import { signStatement, sshKey } from "../helpers/sealed-keys.js";
+import { signStatement, sshKey, sshSign } from "../helpers/sealed-keys.js";
 import { CHAIN_CTX, chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { run, stdinOf, URL_BASE } from "./support/cli-harness.js";
@@ -338,10 +341,36 @@ describe("sealed create with signed days (16.14 4e-1b)", () => {
     const results = [
       await dated(h, ["--valid-until", "2027-01-31"]),
       await dated(h, ["--key", keys.recovery.path]),
+      await dated(h, ["--ssh-keygen", "/usr/bin/ssh-keygen"]),
       await dated(h, ["--valid-until", "2027-01-31", "--key", keys.interactiveKey.path]),
       await dated(h, ["--valid-until", "2027-01-31", "--key", keys.recovery.path], { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" }),
     ];
-    expect(results.map((r) => [r.code, r.err.split(":")[0], r.calls.length])).toEqual([[2, "usage", 0], [2, "usage", 0], [1, "sealed-operation-signer", 0], [1, "sealed-op-forwarded-agent", 0]]);
+    expect(results.map((r) => [r.code, r.err.split(":")[0], r.calls.length])).toEqual([[2, "usage", 0], [2, "usage", 0], [2, "usage", 0], [1, "sealed-operation-signer", 0], [1, "sealed-op-forwarded-agent", 0]]);
+    expect(count(h)).toEqual({ n: 0 });
+  });
+
+  it("checks the signature against the pinned strict epoch and sends nothing when it does not hold", async () => {
+    const h = await datedHost();
+    const methods: string[] = [];
+    const io: CommandIo = {
+      env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt },
+      stdout: () => undefined,
+      stderr: () => undefined,
+      fetch: (input, init) => {
+        methods.push(init?.method ?? "GET");
+        return h.fetchApp(input, init);
+      },
+      runner: spawnRunner,
+      cwd: tempDir("groundnote-cli-cwd-"),
+      home: h.home,
+      stdin: stdinOf(`${VALUE}\n`),
+    };
+    // A real signature by a signer of the pin, over other bytes: only the CLI's own check can catch it.
+    const wrong = (_keygen: string, _keyFile: string, namespace: string): Promise<string> => Promise.resolve(sshSign(keys.recovery, namespace, Buffer.from("andere Bytes")));
+    const argv = ["--scope", "acme", "--kind", "tax-id", "--subject", `entity/${h.entity}`, "--instance", "inst-a", "--pin-dir", h.root, "--valid-until", "2027-01-31", "--key", keys.recovery.path];
+    const refused = await sealedCreate(argv, io, wrong).catch((error: unknown) => error);
+    expect(refused instanceof CommandError ? refused.code : refused).toBe("sealed-signature-invalid");
+    expect(methods).toEqual(["GET"]);
     expect(count(h)).toEqual({ n: 0 });
   });
 
