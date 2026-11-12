@@ -473,7 +473,11 @@ function duplicates(page: RulePage, zone: string): Html {
 function furtherEvidence(page: RulePage): Html {
   const n = page.furtherEvidence;
   if (n === 0) return html``;
-  const told = n === 1 ? "one more quote of this source to this statement. It was not checked on its own" : `${String(n)} more quotes of this source to this statement. They were not checked one by one`;
+  // A successor of a replaced head (D393, D410) holds the predecessor's keys too, so a quote may stand in an older version.
+  const told =
+    n === 1
+      ? "one more quote of this source, earlier versions included, to this statement. It was not checked on its own"
+      : `${String(n)} more quotes of this source, earlier versions included, to this statement. They were not checked one by one`;
   return html`<p class="meta" id="further-evidence">The extraction assigned ${told}.</p>`;
 }
 

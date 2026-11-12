@@ -102,7 +102,10 @@ export interface RulePage {
   source: SourceView;
   supersedes: VersionView | null;
   duplicates: VersionView[];
-  /** D437: quotes of the same source the extraction found again for this statement; kept as evidence, not as a proposal. */
+  /**
+   * D437: quotes of the same source the extraction found again for this statement; kept as evidence, not as a proposal.
+   * A successor of a replaced head (D393, D410) counts the predecessor's quotes too, of older versions as well.
+   */
   furtherEvidence: number;
   rejectedSimilar: RejectedView[];
   versions: HistoryVersion[];
