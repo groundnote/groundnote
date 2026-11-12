@@ -1,110 +1,133 @@
-# Gemini Decision 1 gegen JEV (synthetisch, 11./12.11.2026)
+# Gemini Decision 1 against JEV (synthetic, 2026-11-11/12)
 
-Google hat am 11.11.2026 `gemini-decision-1` mit der Decisions API veröffentlicht. `decisions.ts` ist
-ein Adapter mit derselben Schnittstelle wie der JEV-Client (`JevClient`/`JevAsker`), so läuft Stufe c
-durch das echte `search()` und `RerankStage`, und der Vorfilter nutzt Frage und Mails aus `eval/prefilter/items.ts` und die Metriken aus
-`eval/prefilter/metrics.ts`, wie `jev.ts`.
-API-Form aus https://aistudio.google.com/docs/decisions-api (abgerufen 11.11.2026): `POST
-/v1beta/decisions`, Header `x-goog-api-key`, gemeinsamer `input`, bis 1.000 `questions`, `noul` in
-0,01–0,99, nur Eingabe-Token kosten (0,10 USD je Mio.).
+Google released `gemini-decision-1` with the Decisions API on 2026-11-11. `decisions.ts` is an
+adapter with the interface of the JEV client (`JevClient`/`JevAsker`), so stage c runs through the
+real `search()` and `RerankStage`, and the pre-filter uses the question and loader of
+`eval/prefilter/items.ts` and the metrics of `eval/prefilter/metrics.ts`, as `jev.ts` does. API form
+from https://aistudio.google.com/docs/decisions-api (fetched 2026-11-11): `POST /v1beta/decisions`,
+header `x-goog-api-key`, one shared `input`, up to 1,000 `questions`, `noul` in 0.01–0.99, only
+input tokens are billed (0.10 USD per million).
 
 ```sh
-pnpm eval:semantic -- --judge gemini-relevance --sweep 0.3,0.4,0.5,0.6,0.7,0.8,0.9 --no-answer-extra --out gemini-relevance-sweep
-pnpm eval:semantic -- --judge jev --sweep 0.3,0.4,0.5,0.6,0.7,0.8,0.9 --no-answer-extra --out jev-sweep
-pnpm eval:prefilter-gemini        # und pnpm eval:prefilter für JEV
+pnpm eval:semantic -- --judge gemini-relevance --sweep 0.5,0.6,0.7 --no-answer-extra --out gemini-relevance-sweep-run2
+pnpm eval:semantic -- --judge jev --sweep 0.5,0.6,0.7 --no-answer-extra --out jev-sweep-run2
+pnpm eval:prefilter-gemini        # and pnpm eval:prefilter for JEV
 ```
 
-- **Nur synthetische Daten**: Korpus `eval/lexical/data` plus `eval/semantic/no-answer-extra.json`
-  (300 Regeln, 206 Anfragen, davon 42 ohne Antwort) und `eval/prefilter/mails.json` (40 Mails). Der
-  Schlüssel ist einer der Gratisstufe, die mit Eingaben trainieren darf; der Gemini-Vorfilter nimmt
-  darum kein `--input`, und `run.ts` liest nur feste Pfade.
-- **Schlüssel** nur aus `~/.config/groundnote/gemini-test.key` (ein Deskriptor, `O_NOFOLLOW`, Modus
-  0600 Pflicht), nie ausgegeben; Weiterleitungen abgelehnt, damit der Header nicht mitwandert. Fehlt
-  die Datei, bricht der Lauf vor Modell, Temp-Verzeichnis und Netz ab.
-- **Drosselung** (`Pacer`) unter 90 % der Gratisstufe (200 RPM, 50k TPM, 10.000 RPD), außerhalb der
-  gemessenen Zeit. Gemini läuft mit `timeout_ms` 5000 (JEV: Vorgabe 1000), damit langsame Aufrufe in
-  der Latenz stehen statt als Ausfall.
-- **Stufe-c-Varianten**: `relevance` = JEV-Frage und -Kriterien wörtlich, je Kandidat eine
-  `noul`-Frage, Anfrage als gemeinsame Eingabe; `answers` = strengere Frage „beantwortet die Regel die
-  Anfrage?“; `score` = vier geordnete Stufen, Erwartungswert / 3.
-- **Schwellensuche** wie bei JEV: ein Lauf mit Schwelle 0 und Limit 50, jede Schwelle filtert diese
-  Liste (`atThreshold`). Latenz = `search()` gesamt (a+b+c) in diesem Lauf.
+- **Synthetic data only**: corpus `eval/lexical/data` plus `eval/semantic/no-answer-extra.json`
+  (300 rules, 206 queries, 42 of them without an answer, 164 answerable) and
+  `eval/prefilter/mails.json` (40 mails). The key is a free-tier key, and the free tier may train on
+  its input; so the Gemini pre-filter takes no `--input`, and `run.ts` reads fixed paths only.
+- **Key** from `~/.config/groundnote/gemini-test.key` only (one descriptor, `O_NOFOLLOW`, mode 0600
+  required), never printed; redirects are refused so the header cannot follow to another host.
+  Without the file the run stops before the model, the temp directory and any network.
+- **Pacing** (`Pacer`) below 90 % of the free tier (200 RPM, 50k TPM, 10,000 RPD), outside the timed
+  part. Gemini runs with `timeout_ms` 5000 (JEV: the default 1000), so slow calls show in the latency
+  instead of as failures.
+- **Stage-c variants**: `relevance` = the JEV question and criteria word for word, one `noul`
+  question per candidate, the request as shared input; `answers` = the stricter question "does the
+  rule answer the request?"; `score` = four ordered levels, expected level / 3.
+- **Threshold sweep** as for JEV: one run at threshold 0 and limit 50, each threshold filters that
+  list (`atThreshold`). Latency = `search()` as a whole (a+b+c) in that run.
 
-## Ergebnis Stufe c (206 Anfragen, 42 ohne Antwort)
+## Stage c over three runs: JEV against Gemini `relevance`
 
-| Richter | Schwelle | R@5 | Hit@5 | Fehlalarme ohne Antwort | p50 ms | p95 ms | Token | USD je Anfrage (Liste) |
+Three runs per judge on 2026-11-12, same corpus, same code path; run 1 is the full sweep of
+`*-sweep.md`, runs 2 and 3 are `*-sweep-run2.md` and `*-sweep-run3.md`. Mean and range (min–max)
+over the three runs.
+
+| Judge | Threshold | False alarms without answer (of 42) | Hit@5 | R@5 |
+|---|---|---|---|---|
+| JEV 1.14.0 | 0.5 | 12.7 (12–13) | 0.982 (0.982–0.982) | 0.898 (0.895–0.901) |
+| JEV 1.14.0 | 0.6 | 10.0 (10–10) | 0.982 (0.982–0.982) | 0.893 (0.886–0.898) |
+| JEV 1.14.0 | 0.7 | 8.7 (8–9) | 0.978 (0.976–0.982) | 0.873 (0.869–0.876) |
+| Gemini `relevance` | 0.5 | 5.0 (5–5) | 0.976 (0.976–0.976) | 0.869 (0.868–0.871) |
+| Gemini `relevance` | 0.6 | 5.0 (5–5) | 0.976 (0.976–0.976) | 0.852 (0.851–0.854) |
+| Gemini `relevance` | 0.7 | 3.0 (3–3) | 0.976 (0.976–0.976) | 0.840 (0.839–0.842) |
+
+p95 of `search()` per run: JEV 410, 493, 486 ms; Gemini 1192, 957, 947 ms. Gemini run 3 got three
+429s (3 of 206 queries without stage c); its false alarms and Hit@5 equal those of runs 1 and 2.
+
+- **False alarms**: Gemini keeps 5 to 8 fewer no-answer queries with a hit at the same threshold (7.7 at 0.5, 5.0 at 0.6, 5.7 at 0.7),
+  and the gap is far outside the spread of either judge (JEV moves by at most one query between
+  runs, Gemini not at all). On this set the advantage is reproducible, not noise.
+- **Hits**: Hit@5 is 0.976 for Gemini against 0.978–0.982 for JEV, one answerable query of 164. R@5
+  is lower with Gemini at every threshold (0.84–0.87 against 0.87–0.90): it drops some second
+  relevant rules from the top 5. At about equal R@5 the gap in false alarms stays: Gemini 0.5
+  (R@5 0.869, 5 false alarms) against JEV 0.7 (R@5 0.873, 8.7).
+- **Earlier figure**: the brief quoted 12/42 for JEV at 0.7 from an earlier run that is not stored in
+  the repo; none of the three runs here comes near it at 0.7 (8–9), they reach 12–13 only at 0.5.
+
+## Stage c, all variants (first run, 206 queries)
+
+| Judge | Threshold | R@5 | Hit@5 | False alarms without answer | p50 ms | p95 ms | Tokens | USD per query (list) |
 |---|---|---|---|---|---|---|---|---|
-| JEV 1.14.0 | 0,5 | 0,90 | 0,98 | 13/42 | 291 | 410 | 1,02 Mio. | 0,00021 |
-| JEV 1.14.0 | 0,7 | 0,87 | 0,98 | 9/42 | 291 | 410 | | |
-| JEV 1.14.0 | 0,8 | 0,84 | 0,97 | 6/42 | 291 | 410 | | |
-| JEV 1.14.0 | 0,9 | 0,78 | 0,93 | 1/42 | 291 | 410 | | |
-| Gemini `relevance` | 0,5 | 0,87 | 0,98 | 5/42 | 550 | 1192 | 1,11 Mio. | 0,00054 |
-| Gemini `relevance` | 0,7 | 0,84 | 0,98 | 3/42 | 550 | 1192 | | |
-| Gemini `relevance` | 0,9 | 0,79 | 0,95 | 1/42 | 550 | 1192 | | |
-| Gemini `score` | 0,5 | 0,85 | 0,98 | 4/42 | 545 | 973 | 1,04 Mio. | 0,00051 |
-| Gemini `score` | 0,6 | 0,81 | 0,96 | 2/42 | 545 | 973 | | |
-| Gemini `answers` | 0,3 | 0,77 | 0,93 | 2/42 | 549 | 1260 | 1,06 Mio. | 0,00052 |
-| Gemini `answers` | 0,7 | 0,59 | 0,74 | 1/42 | 549 | 1260 | | |
+| JEV 1.14.0 | 0.5 | 0.90 | 0.98 | 13/42 | 291 | 410 | 1.02 M | 0.00021 |
+| JEV 1.14.0 | 0.7 | 0.87 | 0.98 | 9/42 | 291 | 410 | | |
+| JEV 1.14.0 | 0.8 | 0.84 | 0.97 | 6/42 | 291 | 410 | | |
+| JEV 1.14.0 | 0.9 | 0.78 | 0.93 | 1/42 | 291 | 410 | | |
+| Gemini `relevance` | 0.5 | 0.87 | 0.98 | 5/42 | 550 | 1192 | 1.11 M | 0.00054 |
+| Gemini `relevance` | 0.7 | 0.84 | 0.98 | 3/42 | 550 | 1192 | | |
+| Gemini `relevance` | 0.9 | 0.79 | 0.95 | 1/42 | 550 | 1192 | | |
+| Gemini `score` | 0.5 | 0.85 | 0.98 | 4/42 | 545 | 973 | 1.04 M | 0.00051 |
+| Gemini `score` | 0.6 | 0.81 | 0.96 | 2/42 | 545 | 973 | | |
+| Gemini `answers` | 0.3 | 0.77 | 0.93 | 2/42 | 549 | 1260 | 1.06 M | 0.00052 |
+| Gemini `answers` | 0.7 | 0.59 | 0.74 | 1/42 | 549 | 1260 | | |
 
-Alle Schwellen 0,3–0,9 je Richter: `eval/semantic/results/{jev,gemini-relevance,gemini-answers,gemini-score}-sweep.md`.
-JEV lag am 12.11. bei 0,7 mit 9/42 Fehlalarmen. Der Auftrag nannte aus einem früheren Lauf 12/42 bei
-gleichem Hit@5 0,98; dieser Lauf ist nicht im Repo abgelegt. Nimmt man die Angabe beim Wort, schwankt
-JEV zwischen Läufen um etwa drei Anfragen ohne Antwort.
+All thresholds 0.3–0.9 per judge: `eval/semantic/results/{jev,gemini-relevance,gemini-answers,gemini-score}-sweep.md`.
 
-- **Güte**: Bei gleichem R@5 hatte Gemini `relevance` in diesem einen Lauf weniger Fehlalarme (R@5
-  0,87: 5 statt 9; R@5 0,84: 3 statt 6 von 42). Der Abstand von 3–4 Anfragen liegt in der Größenordnung
-  der Streuung zwischen zwei JEV-Läufen; ein Vorsprung ist damit angedeutet, nicht belegt. Hit@5 bleibt bei beiden bis 0,8 bei 0,97–0,98. Sprachübergreifend gleich
-  (Hit@5 1,00), Umschreibungen bei JEV etwas besser (Hit@5 0,88 gegen 0,81 bei 0,5).
-- **`answers`** ist zu streng: wenig Fehlalarme, aber Hit@5 fällt schon bei 0,5 auf 0,85.
-- **`score`** gleicht `relevance` bei 0,5, kippt aber ab 0,7 steil (Hit@5 0,84); die Schwelle wäre
-  empfindlich.
-- **Latenz** (`search()` gesamt, a+b+c, Gratisstufe): p50 550 gegen 291 ms (1,9-fach), p95 je
-  Variante 1192 (`relevance`), 1260 (`answers`) und 973 ms (`score`) gegen 410 ms bei JEV (2,4- bis
-  3,1-fach). Gemessen ist nicht Stufe c allein und nicht mit `timeout_ms` 1000; ob Stufe c mit der
-  Vorgabe ausfiele, ist nicht gezählt. Bei `relevance` und `answers` liegt schon p95 der ganzen Suche
-  über 1000 ms, was Ausfälle mit der Vorgabe nahelegt. Ob die bezahlte Stufe schneller ist, ist nicht
-  gemessen.
-- **Kosten**: Gemini braucht ähnlich viele Token, kostet aber 0,10 statt 0,042 USD je Mio.: etwa das
-  2,5-Fache je Anfrage. Gemessen in der Gratisstufe (0 USD); die Spalte nennt den Listenpreis.
-- **Stabilität**: `answers` bekam zweimal 429 (2 von 206 Anfragen ohne Stufe c); die anderen Läufe
-  liefen ohne Fehler.
+- **`answers`** is too strict: few false alarms, but Hit@5 drops to 0.85 at 0.5 already.
+- **`score`** matches `relevance` at 0.5 but falls steeply from 0.7 (Hit@5 0.84); its threshold
+  would be fragile.
+- **Cross-lingual** queries the same for both (Hit@5 1.00); paraphrases slightly better with JEV
+  (Hit@5 0.88 against 0.81 at 0.5).
+- **Latency** (`search()` as a whole, a+b+c, free tier): p50 550 against 291 ms (1.9×); p95 of
+  Gemini 947–1260 ms over all runs and variants against 410–493 ms for JEV (about 2× to 3×). This is
+  not stage c alone and not with `timeout_ms` 1000; whether stage c would fail under the default is
+  not counted. The p95 of the whole search close to or past 1000 ms suggests failures under the
+  default. Whether the paid tier is faster is not measured.
+- **Cost**: Gemini needs about as many tokens but costs 0.10 instead of 0.042 USD per million: about
+  2.5× per query. Measured on the free tier (0 USD); the column gives the list price.
+- **Stability**: two runs got 429s despite the pacer (`answers` 2, `relevance` run 3 three of 206
+  queries without stage c); the others had no errors.
 
-## Ergebnis Vorfilter (40 Mails, 20 verwertbar, 20 leer)
+## Pre-filter (40 mails, 20 useful, 20 empty)
 
-| Richter | AUC | Ersparnis bei ≥ 98 % erhaltenen verwertbaren Mails | Schwelle | p50 ms | Token | USD (Liste) |
+| Judge | AUC | Saving at ≥ 98 % useful mails kept | Threshold | p50 ms | Tokens | USD (list) |
 |---|---|---|---|---|---|---|
-| JEV 1.14.0 | 1,000 | 50 % (20 von 20 leeren erkannt) | 0,95 | 224 | 17.485 | 0,00073 |
-| Gemini Decision 1 | 1,000 | 50 % (20 von 20 leeren erkannt) | 0,73 | 263 | 9.836 | 0,00098 |
+| JEV 1.14.0 | 1.000 | 50 % (20 of 20 empty caught) | 0.95 | 224 | 17,485 | 0.00073 |
+| Gemini Decision 1 | 1.000 | 50 % (20 of 20 empty caught) | 0.73 | 263 | 9,836 | 0.00098 |
 
-Beide trennen den synthetischen Satz vollständig; er ist leichter als echte Post und sagt nichts über
-die Ersparnis im Betrieb. Gemini trennt schon bei 0,5 vollständig, JEV erst nahe 0,95.
-Zahlen: `eval/prefilter/results/{jev,gemini}-synthetic.json`.
+Both separate the synthetic set completely; it is easier than real mail and says nothing about the
+saving in practice. Gemini separates fully from 0.5 on, JEV only near 0.95.
+Numbers: `eval/prefilter/results/{jev,gemini}-synthetic.json`.
 
-## Kosten der Messläufe
+## Cost of the measurements
 
-Gemini: 3,23 Mio. Token, 0,32 USD zum Listenpreis, tatsächlich 0 USD (Gratisstufe). JEV: 0,044 USD.
+Gemini: 5.45 M tokens, 0.54 USD at list price, 0 USD paid (free tier). JEV: 0.13 USD.
 
-## Empfehlung: nicht wechseln, als Kandidat für Stufe c weiter messen
+## Recommendation: do not switch now; Gemini `relevance` is the candidate for stage c
 
-- **Nicht wechseln**: Die Gratisstufe darf mit Eingaben trainieren, kommt also für echte Bereiche nicht
-  in Frage; die bezahlte Stufe braucht eine eigene Anbieterentscheidung (Provider-Eintrag neben
-  `typesafe`, Auftragsverarbeitung, Datenort). Dazu kostet eine Anfrage das 2,5-Fache, und die
-  Latenz (p95 der Suche 973–1260 ms gegen 410 ms) passt schlecht zur Vorgabe `timeout_ms` 1000.
-- **Vorfilter**: kein Grund zu ergänzen, beide sind auf dem synthetischen Satz gleich.
-- **Stufe c weiter messen**: Gemini `relevance` hatte bei gleichem Recall weniger Fehlalarme, innerhalb
-  der Streuung eines Laufs. Das lohnt eine zweite Messung mit mehreren Läufen je Richter, mit bezahltem Schlüssel (Latenz, ohne Training) und mit größerem
-  Satz ohne Antwort, bevor über eine Ergänzung entschieden wird, z. B. als Richter des
-  Abdeckungsurteils (`COVERAGE_QUESTION`), wo die Latenz weniger zählt.
+- **Quality**: on the synthetic set Gemini `relevance` reproducibly keeps fewer false alarms (3–5
+  against 8–13 of 42 at the same thresholds) at practically the same Hit@5, at the price of a lower
+  R@5. That is the better trade for stage c, whose job is to drop what does not belong.
+- **Why not switch now**: the free tier may train on its input and is out of the question for real
+  scopes; the paid tier needs a provider decision of its own (a provider entry beside `typesafe`,
+  data processing agreement, data location). A query costs about 2.5× as much, and the latency (p95
+  of the search 947–1260 ms against 410–493 ms) fits the `timeout_ms` default of 1000 badly.
+- **Next step**: measure Gemini `relevance` with a paid key (latency, no training) and with stage c
+  alone under `timeout_ms` 1000, then decide on the provider. If latency holds, switching stage c is
+  the better choice on this evidence; a run on a larger set of real-like no-answer queries should
+  confirm the false-alarm gap first, since 42 synthetic queries are a small set.
+- **Pre-filter**: no reason to add Gemini; both are equal on the synthetic set.
 
-## Grenzen
+## Limits
 
-- `RerankStage` kennt nur den Provider `typesafe` und verbucht zum JEV-Preis; der Runner rechnet die
-  Token zum Gemini-Listenpreis um. Der Kostendeckel (0,5 USD zum JEV-Preis ≈ 1,2 USD zum Gemini-Preis)
-  gilt je Lauf, nicht über mehrere Läufe.
-- Dass nur synthetische Daten gehen, sichern die beiden Runner, nicht das Modul: ein künftiger Harness,
-  der `geminiClient` an `stageC` gibt, ginge an der Provider-Prüfung vorbei. Für echte Daten braucht
-  Gemini einen eigenen Provider-Namen in `stage-c.ts`.
-- Ein Lauf je Richter; die Streuung schätzt nur der Abstand zum früheren, nicht abgelegten JEV-Lauf
-  (9 gegen 12 von 42).
-- Die zwei 429 trotz Drosselung sind nicht geklärt; vermutlich zählt Google Token anders als die
-  gemeldeten Eingabe-Token, die der `Pacer` bucht.
+- `RerankStage` knows the provider `typesafe` only and books at the JEV price; the runner converts the
+  tokens to Gemini's list price. The cost cap (0.5 USD at the JEV price ≈ 1.2 USD at Gemini's) holds
+  per run, not across runs.
+- That only synthetic data goes to Gemini is ensured by the two runners, not by the module: a future
+  harness that hands `geminiClient` to `stageC` would pass the provider check. Real data need a
+  provider name of their own for Gemini in `stage-c.ts`.
+- The 429s despite pacing are not explained; Google probably counts tokens differently from the
+  reported input tokens the `Pacer` books.
