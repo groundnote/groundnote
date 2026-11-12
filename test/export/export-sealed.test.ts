@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { buildExport, EXPORT_FORMAT, EXPORTED_TABLES, OMITTED_COLUMNS } from "../../src/export/export.js";
 import { addEntity, emptyScope } from "../support/redaction.js";
-import { ageBlob, seedOperations, seedSealed } from "../support/sealed.js";
+import { ageBlob, seedDates, seedOperations, seedSealed } from "../support/sealed.js";
 
 // architecture.md §16.4 (O6), D419: the sealed tables leave in history.jsonl without the age file. Invented data only.
 
 const NOW = new Date("2026-11-10T09:30:00Z");
 const SEALED = [
   "sealed_recipient_set", "sealed_entry", "sealed_version", "sealed_version_subject", "sealed_blob", "sealed_blob_check", "sealed_pin_confirm",
-  "sealed_operation", "sealed_operation_signature", "sealed_operation_revoke",
+  "sealed_operation", "sealed_operation_signature", "sealed_operation_revoke", "sealed_version_dates",
 ];
 
 describe("export of sealed entries", () => {
@@ -16,6 +16,7 @@ describe("export of sealed entries", () => {
   addEntity(db, 1, null);
   seedSealed(db);
   seedOperations(db);
+  seedDates(db);
   const out = buildExport(db, { zone: "Europe/Berlin", now: NOW });
   const history = out.files.find((f) => f.name === "history.jsonl")?.content.toString("utf8") ?? "";
   const lines = history.trim().split("\n").map((line) => JSON.parse(line) as { table: string; row: Record<string, unknown> });
@@ -26,8 +27,15 @@ describe("export of sealed entries", () => {
     for (const table of SEALED) expect(EXPORTED_TABLES, table).toContain(table);
     expect(Object.fromEntries(SEALED.map((t) => [t, out.manifest.counts[t]]))).toEqual({
       sealed_recipient_set: 2, sealed_entry: 2, sealed_version: 2, sealed_version_subject: 3, sealed_blob: 2, sealed_blob_check: 1, sealed_pin_confirm: 1,
-      sealed_operation: 1, sealed_operation_signature: 1, sealed_operation_revoke: 1,
+      sealed_operation: 1, sealed_operation_signature: 1, sealed_operation_revoke: 1, sealed_version_dates: 1,
     });
+  });
+
+  it("a row of sealed_version_dates leaves with every column, statement and signature included (16.14 4e-1b)", () => {
+    const rows = lines.filter((l) => l.table === "sealed_version_dates");
+    expect(rows.map(({ row }) => Object.keys(row))).toEqual([["entry_id", "n", "statement", "signature", "signer_fingerprint", "received_at"]]);
+    expect(rows[0]?.row).toMatchObject({ entry_id: "acme-s0002", n: 1, signature: "erfundene Datumssignatur" });
+    expect(JSON.parse(String(rows[0]?.row.statement))).toMatchObject({ sid: "s0002", document_date: "2026-10-01" });
   });
 
   it("a blob row carries its frame and hash, never `blob` or its Base64", () => {

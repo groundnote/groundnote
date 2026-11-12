@@ -34,6 +34,8 @@ import { registerDecision } from "./routes/decision.js";
 import { registerRetract } from "./routes/retract.js";
 import { registerSealedRoutes, SEALED_PATH } from "./routes/sealed.js";
 import { isOperationsPath, registerSealedOperations } from "./routes/sealed-operations.js";
+import type { SpawnBudget } from "../sealed/channel.js";
+import type { verifySshSignature } from "../sealed/ssh-signature.js";
 import type { SealDeps } from "../sealed/store.js";
 import { registerEntities } from "./routes/entities.js";
 import { EVENT_PATH, registerEvents } from "./routes/events.js";
@@ -52,6 +54,12 @@ import { registerStatus } from "./routes/status.js";
 import { registerStructure } from "./routes/structure.js";
 import { registerWellKnown } from "./routes/well-known.js";
 import { holdAnswers, LARGE_ANSWER_BYTES, OPEN_ANSWER_BYTES, OPEN_ANSWERS_PER_GRANT, OpenAnswers } from "./open-answers.js";
+
+/** Places for `ssh-keygen` on `POST /v1/sealed`, one per grant (16.14 4e-1b), and the signature check it takes them for. */
+export interface SealedDatesGate {
+  budget: SpawnBudget;
+  verify: typeof verifySshSignature;
+}
 
 export interface AppDeps {
   env: Env;
@@ -79,6 +87,8 @@ export interface AppDeps {
   sealEncrypt: SealDeps["encrypt"];
   /** The checked `ssh-keygen` (`resolveSshKeygen`) for signed operations; null without the `sealed` block. */
   sshKeygen: string | null;
+  /** The spawn budget and the check of a client's signed days (16.14 4e-1b); tests bring a smaller budget or a counted check. */
+  sealedDates?: SealedDatesGate;
   /** Large answers a caller and the instance have open at once (D432); tests bring smaller bounds. */
   openAnswers?: OpenAnswers;
   /** Exports a caller builds or receives at once, one (D432); tests bring their own. */

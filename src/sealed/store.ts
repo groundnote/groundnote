@@ -3,11 +3,14 @@ import type { SealedConfig } from "../config/sealed.js";
 import type { Db } from "../db/connection.js";
 import { confirmedName } from "../graph/confirmed-name.js";
 import { agePlaintextLength, checkBlobStructure, type BlobStructureCode } from "./blob-structure.js";
-import { blobTierAllowed, chainFor, encryptionRecipients, type Failure, type PinnedChains, type PinnedEpoch, type Tier } from "./chain.js";
-import { sealingHead } from "./chain-store.js";
+import { blobTierAllowed, chainFor, encryptionRecipients, parseSignedStatement, type Failure, type PinnedChains, type PinnedEpoch, type Tier } from "./chain.js";
+import { countingStrictEpoch, sealingHead } from "./chain-store.js";
+import { blobStrictEpoch, DATES_NAMESPACE, datesEpochCovers, datesMatch } from "./dates.js";
 import { DOCUMENT_BUCKET, sealEnvelope, VALUE_BUCKET, type EnvelopeContent } from "./envelope.js";
+import { notInFuture } from "./operation.js";
 import { sealedRef } from "./ref.js";
-import type { Subject } from "./statements.js";
+import type { SshSignatureCode, SshSignatureResult } from "./ssh-signature.js";
+import type { RecipientSet, SshFingerprint, SshPublicKey, Subject } from "./statements.js";
 import { versionsOfEntity } from "./subjects.js";
 
 /**
@@ -34,6 +37,12 @@ export type SealCode =
   | "sealed-entry-moved"
   | "sealed-epoch-not-head"
   | "sealed-blob-padding"
+  | "sealed-dates-mismatch"
+  | "sealed-dates-epoch"
+  | "sealed-statement-not-canonical"
+  | "sealed-statement-invalid"
+  | "sealed-statement-future"
+  | SshSignatureCode
   | BlobStructureCode;
 
 export type Origin = "person" | "agent" | "service" | "client";
@@ -78,6 +87,20 @@ export interface Prepared {
   readonly blobSha256: string;
   readonly origin: Origin;
   readonly createdBy: string;
+  /** A client's signed days (16.14 4e-1b); null for every other seal and for an undated one. */
+  readonly dates: PreparedDates | null;
+}
+
+/**
+ * The checked text of a `SealedDates`, its signature, the strict epoch it names and that epoch's signer keys; `signer`
+ * stays null until `bindDates` checked the signature, and `commitSeal` refuses to write it before.
+ */
+export interface PreparedDates {
+  readonly text: string;
+  readonly signature: string;
+  readonly strictEpoch: number;
+  readonly signers: readonly SshPublicKey[];
+  readonly signer: SshFingerprint | null;
 }
 
 export interface Sealed {
@@ -175,16 +198,44 @@ export interface ClientSealInput {
   blob: Buffer;
   validUntil?: string;
   documentDate?: string;
+  /** A signer's `SealedDates` as signed text and its signature; the route sends one exactly when a day is given. */
+  dates?: { statement: string; signature: string };
   createdBy: string;
+}
+
+/** What the date checks read besides the request: the instance the statement must name and the clock for its `at`. */
+export interface DatesContext {
+  instance: string;
+  now: Date;
+}
+
+/**
+ * Every check of a client's `SealedDates` that needs no process (16.14 4e-1b): canonical bytes, the version, blob and
+ * days of this request (`sealed-dates-mismatch`), `at` by `notInFuture`, `strict_epoch` a stored strict epoch no rebase
+ * voided (`sealed-dates-epoch`) and not below the blob's (S5, `sealed-dates-mismatch`). The signature comes after.
+ */
+function checkDates(db: Db, ctx: SealContext, env: DatesContext, signed: { statement: string; signature: string }, version: { sid: string; blobSha256: string; validUntil: string | null; documentDate: string | null; set: RecipientSet }): Result<{ dates: PreparedDates }> {
+  const parsed = parseSignedStatement(DATES_NAMESPACE, Buffer.from(signed.statement, "utf8"));
+  if (!parsed.ok) return failure(parsed.code);
+  const statement = parsed.statement;
+  if (!datesMatch(statement, { instance: env.instance, scope: ctx.scope, sid: version.sid, n: 1, blobSha256: version.blobSha256, validUntil: version.validUntil, documentDate: version.documentDate })) {
+    return failure("sealed-dates-mismatch");
+  }
+  const future = notInFuture(statement.at, env.now);
+  if (!future.ok) return failure(future.code);
+  const strict = countingStrictEpoch(db, statement.strict_epoch);
+  if (strict === undefined) return failure("sealed-dates-epoch");
+  if (!datesEpochCovers(statement, blobStrictEpoch(version.set))) return failure("sealed-dates-mismatch");
+  return { ok: true, dates: { text: parsed.text, signature: signed.signature, strictEpoch: statement.strict_epoch, signers: strict.signers.map((signer) => signer.key), signer: null } };
 }
 
 /**
  * Outside a transaction, like `prepareSeal`, for a blob sealed by the client: the request against the config and the
  * subject, `sid` the next one, `epoch` the sealing head, the age header against the head's set and the plaintext length
- * from the payload a multiple of the form's bucket. Whether the envelope inside names this scope, sid, kind and subject
- * only a holder can check (`envelope-mismatch`, PR 4).
+ * from the payload a multiple of the form's bucket, then the cheap checks of signed days. Whether the envelope inside
+ * names this scope, sid, kind and subject only a holder can check (`envelope-mismatch`, PR 4).
  */
-export function prepareClientSeal(db: Db, ctx: SealContext, input: ClientSealInput): Result<{ prepared: Prepared }> {
+export function prepareClientSeal(db: Db, ctx: SealContext, input: ClientSealInput, env: DatesContext): Result<{ prepared: Prepared }> {
   const target = checkRequest(db, ctx, input);
   if (!target.ok) return target;
   const { tier, head } = target;
@@ -196,14 +247,39 @@ export function prepareClientSeal(db: Db, ctx: SealContext, input: ClientSealInp
   const bucket = input.form === "value" ? VALUE_BUCKET : DOCUMENT_BUCKET;
   const plain = agePlaintextLength(structure.structure.payload);
   if (plain === undefined || plain % bucket !== 0) return failure("sealed-blob-padding");
+  const blobSha256 = createHash("sha256").update(input.blob).digest("hex");
+  const validUntil = input.validUntil ?? null;
+  const documentDate = input.documentDate ?? null;
+  let dates: PreparedDates | null = null;
+  if (input.dates !== undefined) {
+    const checked = checkDates(db, ctx, env, input.dates, { sid: input.sid, blobSha256, validUntil, documentDate, set: head.set });
+    if (!checked.ok) return checked;
+    dates = checked.dates;
+  }
   return {
     ok: true,
     prepared: {
       scope: ctx.scope, seq, sid: input.sid, tier, epoch: head.set.epoch, headSha256: head.sha256, kind: input.kind, form: input.form,
-      subject: input.subject, mediaType: input.mediaType, validUntil: input.validUntil ?? null, documentDate: input.documentDate ?? null,
-      sizeBucket: plain, blob: input.blob, blobSha256: createHash("sha256").update(input.blob).digest("hex"), origin: "client", createdBy: input.createdBy,
+      subject: input.subject, mediaType: input.mediaType, validUntil, documentDate,
+      sizeBucket: plain, blob: input.blob, blobSha256, origin: "client", createdBy: input.createdBy, dates,
     },
   };
+}
+
+/** `verifySshSignature` with the host's `ssh-keygen` already bound; the route passes it, a test may count it. */
+export type DatesVerify = (input: { namespace: typeof DATES_NAMESPACE; message: Uint8Array; signature: string; signers: readonly SshPublicKey[] }) => Promise<SshSignatureResult>;
+
+/**
+ * The signature of a prepared `SealedDates` by a signer of the strict epoch it names; the only step of a client seal that
+ * spawns `ssh-keygen`, so the caller runs it after `prepareClientSeal` and within its spawn budget. A seal without days
+ * passes unchanged.
+ */
+export async function bindDates(prepared: Prepared, verify: DatesVerify): Promise<Result<{ prepared: Prepared }>> {
+  const dates = prepared.dates;
+  if (dates === null) return { ok: true, prepared };
+  const verified = await verify({ namespace: DATES_NAMESPACE, message: Buffer.from(dates.text, "utf8"), signature: dates.signature, signers: dates.signers });
+  if (!verified.ok) return failure(verified.code);
+  return { ok: true, prepared: { ...prepared, dates: { ...dates, signer: verified.fingerprint } } };
 }
 
 /** Outside a transaction: checks kind, form and subject, picks the chain's sealing head and seals the envelope to it. */
@@ -230,7 +306,7 @@ export async function prepareSeal(db: Db, ctx: SealContext, input: SealInput, de
       scope: ctx.scope, seq, sid, tier, epoch: head.set.epoch, headSha256: head.sha256, kind: input.kind, form: input.content.form,
       subject: input.subject, mediaType: input.content.form === "document" ? input.content.mediaType : null,
       validUntil: input.validUntil ?? null, documentDate: input.documentDate ?? null, sizeBucket, blob,
-      blobSha256: createHash("sha256").update(blob).digest("hex"), origin: input.origin, createdBy: input.createdBy,
+      blobSha256: createHash("sha256").update(blob).digest("hex"), origin: input.origin, createdBy: input.createdBy, dates: null,
     },
   };
 }
@@ -247,8 +323,9 @@ function subjectRow(db: Db, ctx: SealContext, subject: Subject): Result<{ ref: s
 
 /**
  * Synchronous, inside the caller's transaction: reads the sealing heads, the kind floor, the next seq and the subject again
- * and writes entry, version 1, subject row 1 and blob generation 1. A moved head or seq refuses without a write, as do a
- * floor pinned and a subject archived or redacted meanwhile.
+ * and writes entry, version 1, subject row 1, blob generation 1 and the signed days. A moved head or seq refuses without a
+ * write, as do a floor pinned and a subject archived or redacted meanwhile, and a strict epoch of the days that a rebase
+ * voided while their signature was checked (`sealed-dates-epoch`), as `submitPinConfirm` rereads what it checked against.
  */
 export function commitSeal(db: Db, ctx: SealContext, prepared: Prepared, now: Date): Result<{ sealed: Sealed }> {
   const heads = sealingHead(db);
@@ -257,6 +334,11 @@ export function commitSeal(db: Db, ctx: SealContext, prepared: Prepared, now: Da
   // A strict epoch pinned since the prepare may floor the kind; its standard head need not have moved for that.
   if (floored(heads, prepared.tier, prepared.kind)) return failure("sealed-kind-floor");
   if (nextSeq(db) !== prepared.seq) return failure("sealed-entry-moved");
+  const { dates } = prepared;
+  if (dates !== null) {
+    if (dates.signer === null) throw new Error("sealed: signed days reached commitSeal before their signature was checked");
+    if (countingStrictEpoch(db, dates.strictEpoch) === undefined || dates.strictEpoch < blobStrictEpoch(head.set)) return failure("sealed-dates-epoch");
+  }
   const subject = subjectRow(db, ctx, prepared.subject);
   if (!subject.ok) return subject;
   const at = now.toISOString();
@@ -273,6 +355,11 @@ export function commitSeal(db: Db, ctx: SealContext, prepared: Prepared, now: Da
   db.prepare("INSERT INTO sealed_blob (entry_id, n, gen, tier, epoch, blob, blob_sha256) VALUES (?, 1, 1, ?, ?, ?, ?)").run(
     entryId, prepared.tier, prepared.epoch, prepared.blob, prepared.blobSha256,
   );
+  if (dates !== null && dates.signer !== null) {
+    db.prepare("INSERT INTO sealed_version_dates (entry_id, n, statement, signature, signer_fingerprint, received_at) VALUES (?, 1, ?, ?, ?, ?)").run(
+      entryId, dates.text, dates.signature, dates.signer, at,
+    );
+  }
   return { ok: true, sealed: { entryId, sid: prepared.sid, n: 1, ref: sealedRef(prepared.scope, prepared.sid, 1) } };
 }
 

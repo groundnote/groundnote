@@ -119,7 +119,7 @@ describe("groundnote sealed create, opened by the holder", () => {
     const document = randomBytes(LIMIT);
     document.write(MARKER, 0, "utf8");
     writeFileSync(join(cwd, "erfunden.pdf"), document);
-    const r = await cli(h, ["--kind", "id-card-scan", "--file", "erfunden.pdf", "--media-type", "application/pdf", "--document-date", "2026-11-01"], { cwd });
+    const r = await cli(h, ["--kind", "id-card-scan", "--file", "erfunden.pdf", "--media-type", "application/pdf"], { cwd });
     expect([r.code, r.err]).toEqual([0, ""]);
     expect(JSON.parse(r.out)).toMatchObject({ ref: "groundnote:sealed/acme/s0001@1", origin: "client", form: "document" });
     const row = stored(h);

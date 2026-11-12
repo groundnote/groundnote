@@ -219,6 +219,7 @@ describe("groundnote doctor", () => {
       "notion-verification": "skip",
       "sealed-recipients": "skip",
       "sealed-channel": "skip",
+      "sealed-dates-unbound": "skip",
       "sealed-holder-same-machine": "skip",
       "sealed-holder-duplicate": "skip",
       "sealed-unverified": "skip",

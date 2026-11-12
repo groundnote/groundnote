@@ -2,21 +2,17 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import type { RawEnv } from "../config/env.js";
 import { ScopeName } from "../config/scope-name.js";
 import { REDACTED_TEXT } from "../db/redaction-columns.js";
 import { blobTierAllowed, canonicalJson, parseSignedStatement, verifyScopeStatement, type SealedContext, type SignedBytes } from "../sealed/chain.js";
-import { trustedSshKeygen } from "../sealed/keygen-path.js";
 import { operationLifetime, revocationState, verifyOperation } from "../sealed/operation.js";
 import { writeAtomically } from "../sealed/atomic-file.js";
 import { checkPrivate, openPinStore, PinStoreError, withLock, type PinStore } from "../sealed/pin-store.js";
 import { SEALED_REF } from "../sealed/ref.js";
-import { IMAGE_SSH_KEYGEN, sshSign, type SshNamespace } from "../sealed/ssh-signature.js";
-import { OpId, SealedScopeName, SealedSid, SshPublicKey, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
-import { boundCombining } from "../security/combining.js";
-import { isInvisible } from "../security/untrusted.js";
+import { OpId, SealedScopeName, SealedSid, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { comparePin, NextAnswer } from "./cli-sealed-create.js";
+import { signingStart, sshSignWith, visible } from "./cli-sealed-sign.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
 import { CommandError, CommandUsageError, emit, EXIT, isRecord, renderHuman, type CommandIo } from "./cli-io.js";
@@ -34,30 +30,10 @@ type Revocation = SealedStatementOf<"groundnote-sealed-revoke">;
 const OP_NAMESPACE = "groundnote-sealed-op";
 const REVOKE_NAMESPACE = "groundnote-sealed-revoke";
 const REVOCATIONS = "revocations.jsonl";
-/** A person confirms on Touch ID within this; a hang beyond it is a broken agent, not a slow person. */
-const SIGN_TIMEOUT_MS = 120_000;
 
 const Stamp = z.object({ signer_fingerprint: z.string(), at: z.string() }).strict();
 const ReadAnswer = z.object({ op: OpId, scope: ScopeName, statement: z.string(), remaining_releases: z.number().int(), signed: Stamp.nullable(), revoked: Stamp.nullable() }).strict();
 const StoredRevocation = z.object({ statement: z.string(), signature: z.string() }).strict();
-
-/**
- * Host text made safe to show (S5 of the 4a review): every control, bidi, zero-width or other invisible code point,
- * tab and line break included, becomes a visible `[U+XXXX]`, so a label can neither reorder nor hide what is signed.
- * So does every space other than U+0020 and every U+0020 of a run of two or more, so blanks cannot push text aside, and
- * a run of combining marks is cut to 30 (`boundCombining`) with `[+n marks]` where it was cut, so marks cannot pile
- * over the line and the display never differs silently from the signed bytes.
- */
-export function visible(text: string): string {
-  // Code points, not graphemes: each invisible one must be shown on its own, even inside an emoji sequence.
-  const chars = Array.from(boundCombining(text, (dropped) => `[+${String(dropped)} marks]`));
-  return chars.map((ch, at) => {
-    const cp = ch.codePointAt(0) ?? 0;
-    const spaceRun = cp === 0x20 && (chars[at - 1] === " " || chars[at + 1] === " ");
-    const odd = isInvisible(cp) || cp === 0x09 || cp === 0x0a || (/\p{Zs}/u.test(ch) && cp !== 0x20) || spaceRun;
-    return odd ? `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]` : ch;
-  }).join("");
-}
 
 /** A free host text, made visible and JSON-quoted, so its end is unambiguous and no part of it reads as a line of its own. */
 function quoted(text: string): string {
@@ -178,18 +154,6 @@ function keepRevocation(dir: string, signed: { statement: string; signature: str
   });
 }
 
-function signEnv(env: RawEnv, home: string): { HOME: string; SSH_AUTH_SOCK?: string } {
-  return { HOME: home, ...(env.SSH_AUTH_SOCK === undefined ? {} : { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK }) };
-}
-
-/** `ssh-keygen -Y sign` over `bytes` with the signer's key (`sshSign`); a failure is `sealed-op-sign-failed`. */
-async function sshSignWith(keygen: string, keyFile: string, namespace: SshNamespace, bytes: Buffer, io: CommandIo): Promise<string> {
-  const signed = await sshSign({ keygen, keyFile, namespace, bytes, env: signEnv(io.env, io.home), timeoutMs: SIGN_TIMEOUT_MS });
-  if (signed.ok) return signed.signature;
-  if (!signed.started) throw new CommandError("sealed-op-sign-failed", "ssh-keygen could not be started");
-  throw new CommandError("sealed-op-sign-failed", `ssh-keygen -Y sign exited with ${String(signed.exit)}: ${visible(signed.stderr)}`);
-}
-
 interface Signer {
   ctx: SealedContext;
   op: string;
@@ -234,28 +198,11 @@ function signerOf(args: string[], io: CommandIo, command: string): { signer: Sig
   const instance = ScopeName.safeParse(values.instance);
   if (!scope.success || !instance.success) throw new CommandUsageError("--scope <s> and --instance <name> with valid names are required");
   if (values.key === undefined) throw new CommandUsageError("--key <file> with the signer's key is required");
-  if (io.env.SSH_CONNECTION !== undefined || io.env.SSH_CLIENT !== undefined) throw new CommandError("sealed-op-forwarded-agent", "this runs in an SSH session; sign on the signer's own machine, never through a forwarded agent");
-  const keygen = trustedSshKeygen(values["ssh-keygen"] ?? IMAGE_SSH_KEYGEN);
-  if (!keygen.ok) throw new CommandError(keygen.code, keygen.detail);
   const root = values["pin-dir"] === undefined ? join(dirname(cliConfigPath(io)), "sealed-pins") : resolve(io.cwd, values["pin-dir"]);
-  const store = fromStore(() => openPinStore({ root, instance: instance.data, scope: scope.data, create: false }));
-  const pinned = store.pinned().strict;
-  if (pinned?.set.tier !== "strict") throw new CommandError("sealed-pin-behind", `no strict epoch of ${scope.data} is pinned here; run groundnote sealed chain pin first`);
-  const keyFile = resolve(io.cwd, values.key);
-  const publicKey = SshPublicKey.safeParse(readPublicKey(keyFile.endsWith(".pub") ? keyFile : `${keyFile}.pub`).split(" ").slice(0, 2).join(" "));
-  if (!publicKey.success || !pinned.set.signers.some((s) => s.key === publicKey.data)) {
-    throw new CommandError("sealed-operation-signer", `the key is no signer of the pinned strict epoch ${String(pinned.set.epoch)} of ${scope.data}`);
-  }
-  const ctx = { keygen: keygen.path, instance: instance.data, scope: scope.data };
-  return { signer: { ctx, op: op.data, keyFile, strict: pinned.set, holders: holdersOf(store), store, dir: signerDir(io, instance.data, scope.data) }, json: values.json === true };
-}
-
-function readPublicKey(path: string): string {
-  try {
-    return readFileSync(path, "utf8").trim();
-  } catch {
-    throw new CommandUsageError(`cannot read the public key ${path}`);
-  }
+  const start = signingStart(io, { key: values.key, sshKeygen: values["ssh-keygen"], scope: scope.data }, () => fromStore(() => openPinStore({ root, instance: instance.data, scope: scope.data, create: false })));
+  const ctx = { keygen: start.keygen, instance: instance.data, scope: scope.data };
+  const { store } = start;
+  return { signer: { ctx, op: op.data, keyFile: start.keyFile, strict: start.strict, holders: holdersOf(store), store, dir: signerDir(io, instance.data, scope.data) }, json: values.json === true };
 }
 
 class Alarm extends Error {

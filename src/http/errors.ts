@@ -66,6 +66,7 @@ export type ErrorCode =
   | "sealed-scope-off"
   | "sealed-media-type"
   | "sealed-busy"
+  | "sealed-dates-unsigned"
   | "sealed-purpose-unknown"
   | "sealed-purpose-not-allowed"
   | "purpose-sensitive"

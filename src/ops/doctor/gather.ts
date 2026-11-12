@@ -547,7 +547,7 @@ async function askVerification(io: GatherIo, scope: string): Promise<Verificatio
   }
 }
 
-/** `sealed-recipients`, the three findings of the key-holder channel from one `keyholder list`, and the three of verification. */
+/** `sealed-recipients`, the three findings of the key-holder channel from one `keyholder list`, and the four of verification. */
 async function sealedFindings(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding[]> {
   const chains = await sealedChains(io, config, status);
   const list = await askHolders(io, chains);

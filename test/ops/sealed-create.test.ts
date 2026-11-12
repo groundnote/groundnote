@@ -7,8 +7,8 @@ import { sealingHead, submitEpoch } from "../../src/sealed/chain-store.js";
 import { sealEnvelope } from "../../src/sealed/envelope.js";
 import type { RecipientSet } from "../../src/sealed/statements.js";
 import { seedEntity } from "../graph/support.js";
-import { tempDir } from "../support/db.js";
-import { signStatement } from "../helpers/sealed-keys.js";
+import { NOW, tempDir } from "../support/db.js";
+import { signStatement, sshKey } from "../helpers/sealed-keys.js";
 import { CHAIN_CTX, chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { run, stdinOf, URL_BASE } from "./support/cli-harness.js";
@@ -271,6 +271,95 @@ describe("sealed create at its edges (review of 3e)", () => {
     expect([beta.status, (await body(beta)).error]).toEqual([409, "sealed-scope-off"]);
     const dated = await postBlob(h, blob, { document_date: "2026-11-01" });
     expect([dated.status, await body(dated)]).toEqual([400, { error: "validation-failed", issues: [{ path: ["document_date"], code: "custom" }] }]);
+    expect(count(h)).toEqual({ n: 0 });
+  });
+});
+
+describe("sealed create with signed days (16.14 4e-1b)", () => {
+  // An ed25519 test signer: the recovery signer of the pinned strict epoch. The host runs on the real clock, since the
+  // CLI dates its statement by its own; the token outlives the fixture's NOW.
+  const DATED = { scopes: { acme: { tier: "standard" } }, kinds: { "tax-id": { form: "value", min_tier: "strict", valid_until: true }, contract: { form: "document", min_tier: "strict" } } };
+
+  type DatedHost = Host & { root: string; home: string };
+
+  async function datedHost(): Promise<DatedHost> {
+    const f = await accessApp(["acme"], { config: { instance: "inst-a", sealed: DATED }, now: () => new Date() });
+    f.person(ANNA, ["acme"], ["read", "sealed-write"]);
+    open.push(f);
+    const db = f.stores.scopes.open("acme");
+    const entity = seedEntity(db, { name: "Erika Beispiel", type: "person", status: "active" });
+    await pinEpoch(db, keys, strictSet(keys, 1, { "tax-id": "strict" }));
+    const shift = Math.floor((Date.now() - NOW.getTime()) / 1000);
+    const jwt = await f.sign({ email: ANNA }, { aud: AUD.api, issuedAtInS: shift - 60, expiresInS: shift + 3600 });
+    const fetchApp: typeof fetch = (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      return Promise.resolve(f.app.request(`${url.pathname}${url.search}`, init));
+    };
+    return { f, entity, jwt, bodies: [], fetchApp, root: pinStore([{ set: strictSet(keys, 1, { "tax-id": "strict" }) }]), home: tempDir("groundnote-signer-home-") };
+  }
+
+  function dated(h: DatedHost, extra: string[], env: Record<string, string> = {}) {
+    const argv = ["sealed", "create", "--scope", "acme", "--kind", "tax-id", "--subject", `entity/${h.entity}`, "--instance", "inst-a", "--pin-dir", h.root, "--json", ...extra];
+    return run(argv, { env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt, ...env }, fetch: h.fetchApp, home: h.home, stdin: stdinOf(`${VALUE}\n`) });
+  }
+
+  function datesRows(h: Host): unknown {
+    return h.f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_version_dates").get();
+  }
+
+  it("signs the days of a value, shows them from the signed bytes and stores the version with its row", async () => {
+    const h = await datedHost();
+    const r = await dated(h, ["--valid-until", "2027-01-31", "--key", keys.recovery.path]);
+    expect([r.code, r.err]).toEqual([0, "signing the days of acme/s0001@1 (instance inst-a): valid_until 2027-01-31, document_date none, strict epoch 1\n"]);
+    expect(datesRows(h)).toEqual({ n: 1 });
+    const row = h.f.stores.scopes.open("acme").prepare("SELECT statement FROM sealed_version_dates").get() as { statement: string };
+    expect(JSON.parse(row.statement)).toMatchObject({ instance: "inst-a", scope: "acme", sid: "s0001", n: 1, strict_epoch: 1, valid_until: "2027-01-31", document_date: null });
+    expect(row.statement).not.toContain(VALUE);
+  });
+
+  it("signs the document date of a document sent as multipart", async () => {
+    const h = await datedHost();
+    const file = join(tempDir("groundnote-doc-"), "vertrag.pdf");
+    writeFileSync(file, "erfundener Vertrag");
+    const argv = ["sealed", "create", "--scope", "acme", "--kind", "contract", "--subject", `entity/${h.entity}`, "--instance", "inst-a", "--pin-dir", h.root, "--json", "--file", file, "--media-type", "application/pdf", "--document-date", "2026-10-01", "--key", `${keys.recovery.path}.pub`];
+    const r = await run(argv, { env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt }, fetch: h.fetchApp, home: h.home });
+    expect([r.code, r.err.split("\n")[0]]).toEqual([0, "signing the days of acme/s0001@1 (instance inst-a): valid_until none, document_date 2026-10-01, strict epoch 1"]);
+    expect(datesRows(h)).toEqual({ n: 1 });
+  });
+
+  it("seals an undated value without a key and without a row", async () => {
+    const h = await datedHost();
+    const r = await dated(h, []);
+    expect([r.code, r.err, datesRows(h)]).toEqual([0, "", { n: 0 }]);
+  });
+
+  it("refuses a day without --key, --key without a day, a key outside the pinned strict epoch and an SSH session before the host is asked", async () => {
+    const h = await datedHost();
+    const results = [
+      await dated(h, ["--valid-until", "2027-01-31"]),
+      await dated(h, ["--key", keys.recovery.path]),
+      await dated(h, ["--valid-until", "2027-01-31", "--key", keys.interactiveKey.path]),
+      await dated(h, ["--valid-until", "2027-01-31", "--key", keys.recovery.path], { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" }),
+    ];
+    expect(results.map((r) => [r.code, r.err.split(":")[0], r.calls.length])).toEqual([[2, "usage", 0], [2, "usage", 0], [1, "sealed-operation-signer", 0], [1, "sealed-op-forwarded-agent", 0]]);
+    expect(count(h)).toEqual({ n: 0 });
+  });
+
+  it("sends nothing when the key file's halves differ: ssh-keygen refuses to sign, before the POST", async () => {
+    const h = await datedHost();
+    // The public half names the signer, the private half is another key; the CLI's own check after signing (verifyScopeStatement)
+    // is unreachable with the real ssh-keygen, which refuses such a pair itself.
+    const key = join(tempDir("groundnote-wrong-key-"), "id");
+    writeFileSync(key, readFileSync(sshKey("ed25519").path), { mode: 0o600 });
+    writeFileSync(`${key}.pub`, `${keys.recovery.publicKey}\n`);
+    const methods: string[] = [];
+    const fetchApp = h.fetchApp;
+    h.fetchApp = (input, init) => {
+      methods.push(init?.method ?? "GET");
+      return fetchApp(input, init);
+    };
+    const r = await dated(h, ["--valid-until", "2027-01-31", "--key", key]);
+    expect([r.code, r.err.split("\n")[1]?.split(":")[0], methods]).toEqual([1, "sealed-op-sign-failed", ["GET"]]);
     expect(count(h)).toEqual({ n: 0 });
   });
 });

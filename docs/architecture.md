@@ -4213,8 +4213,18 @@ never put into an event, an attestation or an answer, and not kept: it is zeroed
 - Security review: an attestation is never a reason to release; `signing_key`, not `auth_key`; the host only stores
   what a holder signed; a `full` `ok` proves only what the host served.
 
-**4e-1b Binding of `valid_until` and `document_date`** (decided by the coordinator on 2026-11-12, D434; proposed, not
-built). Both days of a version lie in plaintext on the host (`sealed_version`, 16.4) and the envelope holds neither
+**4e-1b Binding of `valid_until` and `document_date`** (decided by the coordinator on 2026-11-12, D434; host side, CLI,
+migration, export and doctor built 2026-11-13; the holder's part stays with 4e-2). Built so, open for the review: the
+places of the spawn budget are taken inside the scope's seal queue (`sealSerialized`), after `prepareClientSeal`, so
+two dated `POST`s of one scope wait in that queue and the budget bounds a grant across scopes and the instance; a place
+missing answers `503 sealed-busy` with `Retry-After: 10` (the cut of `ssh-keygen -Y verify`), the 3d answer for a
+document keeps its 90 s. In multipart the armored `dates_signature` arrives with CR LF line breaks (the form encoding of
+a text field), which the host turns back into LF before the check. `SealedDates` without a day is refused by its
+schema with the issue `sealed-dates-empty`. The CLI prints `signing the days of <scope>/<sid>@<n> (instance <i>):
+valid_until <day|none>, document_date <day|none>, strict epoch <e>` on stderr. `GET /ops/sealed/:scope/verification`
+gains `dates_unbound` (refs) and `dates_stated` (a count). The CLI's own check after signing cannot be driven red with
+the real `ssh-keygen`, which refuses a key file whose halves differ; that test asserts `sealed-op-sign-failed` before
+the `POST`. Both days of a version lie in plaintext on the host (`sealed_version`, 16.4) and the envelope holds neither
 (16.5), so until now they are the host's word and P6 cannot compare them. They stay unencrypted and are bound against
 a change by the host through signed data: a signer signs them on the operator's machine when `sealed create` seals,
 the host stores the signature beside the version, and the holder checks signature and fields in 4e-2. No second

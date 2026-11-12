@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -5,7 +6,8 @@ import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import { Day } from "../domain/schemas.js";
 import { encryptToRecipients } from "../keys/age.js";
-import { blobTierAllowed, encryptionRecipients, type PinnedEpoch } from "../sealed/chain.js";
+import { blobTierAllowed, canonicalJson, encryptionRecipients, parseSignedStatement, verifyScopeStatement, type PinnedEpoch } from "../sealed/chain.js";
+import { DATES_NAMESPACE } from "../sealed/dates.js";
 import { MediaType, sealEnvelope, type EnvelopeContent } from "../sealed/envelope.js";
 import { openPinStore, PinStoreError, type PinStore } from "../sealed/pin-store.js";
 import { SealedKind, Sha256, Sid, Subject } from "../sealed/statements.js";
@@ -13,13 +15,16 @@ import { JSON_FLAG } from "./cli-args.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
 import { CommandError, CommandUsageError, emit, EXIT, isRecord, renderHuman, type CommandIo } from "./cli-io.js";
+import { signingStart, sshSignWith, type SigningStart } from "./cli-sealed-sign.js";
 
 /**
  * `groundnote sealed create` (architecture.md §16.13 3e, cli.md): seals a value or a document on the operator's machine.
  * The value comes on stdin only, never as an argument, and reaches neither a log nor a file. The CLI asks the host for the
  * next sid and the sealing head (`GET /v1/sealed/:scope/next`), compares it with its own pin store (D424) and encrypts only
  * to the pinned set of that epoch, never to a set the host sends. The host checks the blob's header, epoch, sid and
- * padding; whether the envelope inside names this scope, sid, kind and subject only a holder checks (PR 4).
+ * padding; whether the envelope inside names this scope, sid, kind and subject only a holder checks (PR 4). A day given
+ * here is signed as a `SealedDates` with a signer key of the pinned strict epoch (16.14 4e-1b), checked here and sent
+ * beside the blob, so the host's plaintext columns cannot change the days unseen.
  */
 
 export const NextAnswer = z.object({ sid: Sid, tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1), set_sha256: Sha256 }).strict();
@@ -63,6 +68,8 @@ const OPTIONS = {
   "valid-until": { type: "string" },
   "document-date": { type: "string" },
   "pin-dir": { type: "string" },
+  key: { type: "string" },
+  "ssh-keygen": { type: "string" },
 } as const;
 
 function parsed<T>(schema: z.ZodType<T>, value: string | undefined, usage: string): T {
@@ -126,6 +133,36 @@ async function sealTo(pinned: PinnedEpoch, content: EnvelopeContent): Promise<Bu
   }
 }
 
+interface DatedVersion {
+  instance: string;
+  scope: string;
+  sid: string;
+  blob: Buffer;
+  validUntil: string | undefined;
+  documentDate: string | undefined;
+}
+
+/**
+ * The days as a `SealedDates` over the blob encrypted here (16.14 4e-1b): one line rendered from the signed bytes, no
+ * `ja` (the days are this command's own arguments, Touch ID is the act), signed outside an SSH session and checked
+ * against the pinned strict epoch before anything is sent.
+ */
+async function signDates(io: CommandIo, start: SigningStart, version: DatedVersion): Promise<{ dates_statement: string; dates_signature: string }> {
+  const text = canonicalJson({
+    v: 1, instance: version.instance, scope: version.scope, sid: version.sid, n: 1, blob_sha256: createHash("sha256").update(version.blob).digest("hex"),
+    strict_epoch: start.strict.epoch, valid_until: version.validUntil ?? null, document_date: version.documentDate ?? null, at: new Date().toISOString(),
+  });
+  const bytes = Buffer.from(text, "utf8");
+  const parsed = parseSignedStatement(DATES_NAMESPACE, bytes);
+  if (!parsed.ok) throw new CommandError(parsed.code, "the days form no valid statement; nothing signed");
+  const days = parsed.statement;
+  io.stderr(`signing the days of ${days.scope}/${days.sid}@${String(days.n)} (instance ${days.instance}): valid_until ${days.valid_until ?? "none"}, document_date ${days.document_date ?? "none"}, strict epoch ${String(days.strict_epoch)}\n`);
+  const signature = await sshSignWith(start.keygen, start.keyFile, DATES_NAMESPACE, bytes, io);
+  const checked = await verifyScopeStatement({ keygen: start.keygen, instance: version.instance, scope: version.scope }, start.strict, DATES_NAMESPACE, { bytes, signature });
+  if (!checked.ok) throw new CommandError(checked.code, "the signature of the days does not hold against the pinned strict epoch; nothing sent");
+  return { dates_statement: text, dates_signature: signature };
+}
+
 export async function sealedCreate(args: string[], io: CommandIo): Promise<number> {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: OPTIONS });
   if (positionals.length > 0) throw new CommandUsageError("sealed create takes no argument: the value comes on stdin, never as an argument");
@@ -140,7 +177,11 @@ export async function sealedCreate(args: string[], io: CommandIo): Promise<numbe
   if (!document && documentDate !== undefined) throw new CommandUsageError("--document-date only with --file");
   const mediaType = document ? parsed(MediaType, values["media-type"], "--media-type needs type/subtype in lower case") : undefined;
 
+  const dated = validUntil !== undefined || documentDate !== undefined;
+  if (dated !== (values.key !== undefined)) throw new CommandUsageError("--key <file.pub> with a signer's key goes exactly with --valid-until or --document-date");
+
   const store = openStore(io, values["pin-dir"], instance, scope);
+  const signer = values.key === undefined ? undefined : signingStart(io, { key: values.key, sshKeygen: values["ssh-keygen"], scope }, () => store);
   const credential = apiCredential(io);
   const reply = await callApi(io, credential, "sealedNext", { params: { scope }, query: { kind } });
   const next = NextAnswer.safeParse(reply.body);
@@ -154,11 +195,13 @@ export async function sealedCreate(args: string[], io: CommandIo): Promise<numbe
   if (!check.ok) throw new CommandError(check.code, check.message);
 
   const common = { v: 1 as const, scope, sid: next.data.sid, version: 1, kind, subject };
-  const dates = { ...(validUntil === undefined ? {} : { valid_until: validUntil }), ...(documentDate === undefined ? {} : { document_date: documentDate }) };
+  const days = { ...(validUntil === undefined ? {} : { valid_until: validUntil }), ...(documentDate === undefined ? {} : { document_date: documentDate }) };
+  const signed = async (blob: Buffer): Promise<Record<string, string>> =>
+    signer === undefined ? days : { ...days, ...(await signDates(io, signer, { instance, scope, sid: next.data.sid, blob, validUntil, documentDate })) };
   let answer: unknown;
   if (mediaType === undefined) {
     const blob = await sealTo(check.pinned, { ...common, form: "value", value: await readValue(io) });
-    const body = { scope, kind, subject, sid: next.data.sid, epoch: next.data.epoch, form: "value", blob: blob.toString("base64"), ...dates };
+    const body = { scope, kind, subject, sid: next.data.sid, epoch: next.data.epoch, form: "value", blob: blob.toString("base64"), ...(await signed(blob)) };
     answer = (await callApi(io, credential, "sealedCreate", { body })).body;
   } else {
     const bytes = readDocument(io, values.file ?? "");
@@ -169,7 +212,7 @@ export async function sealedCreate(args: string[], io: CommandIo): Promise<numbe
       bytes.fill(0);
     }
     const form = new FormData();
-    for (const [key, value] of Object.entries({ scope, kind, subject: JSON.stringify(subject), sid: next.data.sid, epoch: String(next.data.epoch), form: "document", media_type: mediaType, ...dates })) form.append(key, value);
+    for (const [key, value] of Object.entries({ scope, kind, subject: JSON.stringify(subject), sid: next.data.sid, epoch: String(next.data.epoch), form: "document", media_type: mediaType, ...(await signed(blob)) })) form.append(key, value);
     form.append("blob", new Blob([blob], { type: "application/octet-stream" }), "blob.age");
     answer = (await callApi(io, credential, "sealedCreate", { form })).body;
   }
