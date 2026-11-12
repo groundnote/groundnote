@@ -205,7 +205,7 @@ export class ExtractionService {
     // built only for a job its limit can carry; its text is never cut.
     const early = claimNeed(segmentsOf(version));
     if (early.windows > MAX_WINDOWS || neededWithRetry(early) > limit) {
-      recordNeed(db, row.id, early);
+      recordNeed(db, row.id, early, lease);
       holdForJobLimit(db, row.id, lease, neededWithRetry(early), now);
       return null;
     }
@@ -229,7 +229,7 @@ export class ExtractionService {
       schema,
     );
     const exact = neededWithRetry(need);
-    recordNeed(db, row.id, need);
+    recordNeed(db, row.id, need, lease);
     if (exact > limit) {
       holdForJobLimit(db, row.id, lease, exact, now);
       return null;

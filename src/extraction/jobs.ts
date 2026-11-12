@@ -263,9 +263,18 @@ export function holdOverJobLimit(db: Db, limits: Readonly<Record<ExtractionSourc
     .run(iso(now), MAX_WINDOWS, JSON.stringify(limits)).changes;
 }
 
-/** The need of a job (D436, scope 0045): estimated from the text by `measureOpen`, measured on the prompts by `ExtractionService.prepare`. */
-export function recordNeed(db: Db, id: string, need: JobNeed): void {
-  db.prepare("UPDATE extraction_job SET need_tokens = ?, windows = ? WHERE id = ?").run(neededWithRetry(need), need.windows, id);
+/**
+ * The need of a job (D436, scope 0045): estimated from the text by `measureOpen`, measured on the prompts by
+ * `ExtractionService.prepare`, which names its lease so a claim that lost the job leaves the new claim's need alone.
+ */
+export function recordNeed(db: Db, id: string, need: JobNeed, mark: string | null = null): void {
+  db.prepare("UPDATE extraction_job SET need_tokens = ?, windows = ? WHERE id = ? AND (? IS NULL OR (state = 'claimed' AND lease_sha256 = ?))").run(
+    neededWithRetry(need),
+    need.windows,
+    id,
+    mark,
+    mark,
+  );
 }
 
 /**
