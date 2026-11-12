@@ -20,6 +20,7 @@ import { validConfig } from "../support/config.js";
 import { randomSecret } from "../support/secrets.js";
 import { NO_STAGES, type SearchStages } from "../../src/search/search.js";
 import type { RerankStage } from "../../src/search/rerank/stage-c.js";
+import { IMAGE_SSH_KEYGEN, resolveSshKeygen } from "../../src/sealed/ssh-signature.js";
 
 export const TEAM_DOMAIN = "https://example.cloudflareaccess.com";
 export const PUBLIC_URL = "https://groundnote.example.org";
@@ -149,6 +150,7 @@ function build(
   const secrets = feederSecrets(config, env);
   const app = createApp({
     sealEncrypt: options.sealEncrypt ?? encryptToRecipients,
+    sshKeygen: config.sealed === undefined ? null : resolveSshKeygen(IMAGE_SSH_KEYGEN),
     ...(options.openAnswers === undefined ? {} : { openAnswers: options.openAnswers }),
     ...(options.openExports === undefined ? {} : { openExports: options.openExports }),
     ...(options.exportBuilds === undefined ? {} : { exportBuilds: options.exportBuilds }),

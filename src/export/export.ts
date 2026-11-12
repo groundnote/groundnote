@@ -8,7 +8,7 @@ import { tarGz } from "./tar.js";
 
 /**
  * Tables whose every row goes to history.jsonl: the append-only source of truth of the scope (0001),
- * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419; 0041, D421). An allowlist, so a new table is exported
+ * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419; 0041, D421; the operations of 0046, D434). An allowlist, so a new table is exported
  * only after someone decided it belongs there; derived tables (indexes, closure) are rebuilt from these rows and stay out.
  */
 export const EXPORTED_TABLES: readonly string[] = [
@@ -17,13 +17,17 @@ export const EXPORTED_TABLES: readonly string[] = [
   "source_version", "source_version_segment", "source_version_attachment", "source_participant", "source_event",
   "rule_source_check", "source_lane", "redaction", "redaction_seal",
   "sealed_recipient_set", "sealed_entry", "sealed_version", "sealed_version_subject", "sealed_blob", "sealed_blob_check", "sealed_pin_confirm",
+  "sealed_operation", "sealed_operation_signature", "sealed_operation_revoke",
 ];
 
 /**
  * Columns of an exported table that never leave in history.jsonl. The age file of a sealed entry leaves only through
- * `groundnote sealed recovery-export` (architecture.md §16.4, O6); the export carries its hash and frame.
+ * `groundnote sealed recovery-export` (architecture.md §16.4, O6); the export carries its hash and frame. The signed text of
+ * an operation holds subject labels and the purpose note, which no tombstone reaches until PR 8 (Q16): an erased name would
+ * stay in the archive, so `statement` stays out until PR 8 decides the export anew (§16.14 4b, D434). A `revoke-op` names
+ * only its operation and keeps its statement.
  */
-export const OMITTED_COLUMNS: Readonly<Record<string, readonly string[]>> = { sealed_blob: ["blob"] };
+export const OMITTED_COLUMNS: Readonly<Record<string, readonly string[]>> = { sealed_blob: ["blob"], sealed_operation: ["statement"] };
 
 /**
  * Tables deliberately left out: access logs, derived tables (`lex_*`, closure, vectors, knowledge pages, proposal and

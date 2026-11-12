@@ -113,7 +113,7 @@ const Reseeded = z.object({ scope: ScopeName }).strict();
 
 const Scopes = z.array(ScopeName).min(1);
 const Label = z.string().min(1).max(200).optional();
-const ServiceRights = z.array(z.enum(["read", "propose", "extract", "handoff", "sealed-write"])).min(1);
+const ServiceRights = z.array(z.enum(["read", "propose", "extract", "handoff", "sealed-write", "sealed-release"])).min(1);
 
 const CreateScope = z.object({ name: ScopeName }).strict();
 const VerifyBackup = z.object({ scope: ScopeName.optional() }).strict();
@@ -126,7 +126,7 @@ const CreateGrant = z.union([
       kind: z.literal("person"),
       email: z.email(),
       scopes: Scopes,
-      rights: z.array(z.enum(["read", "propose", "decide", "redact", "sealed-write"])).min(1),
+      rights: z.array(z.enum(["read", "propose", "decide", "redact", "sealed-write", "sealed-release"])).min(1),
       label: Label,
     })
     .strict(),
