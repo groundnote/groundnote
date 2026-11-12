@@ -291,6 +291,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
             presence,
             scopes: Object.keys(sealed.config.scopes),
             epochs: epochsOf,
+            scopeDb: (scope) => (scopes.exists(scope) ? scopes.open(scope) : undefined),
             log,
           },
         });

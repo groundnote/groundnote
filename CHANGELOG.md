@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Verification on the host (architecture.md §16.14 4e-1, D434): the key-holder channel serves `GET /keyholder/v1/verify`, one blob of the holder's chains without its full attestation, oldest first, with the fields the host stores, and takes `POST /keyholder/v1/attestations`. `src/sealed/attestations.ts`, the only writer of `sealed_blob_check`, stores a `SealedAttest` only from the holder the channel authenticated, signed with the `signing_key` of its entry in the signed set the blob was sealed to (never the `auth_key`), for the current blob with the stored hash (`400 sealed-attest-invalid` with a reason, the signature codes, `409 sealed-attest-exists`); `verified` of `SealedMeta` follows. Doctor adds `sealed-unverified` (warn after 24 hours, fail after 7 days), `sealed-verify-failed` and `sealed-blob-partly-readable` from the new ops route `GET /ops/sealed/:scope/verification`. An attestation is never a reason to release.
 - The always-on holder process (architecture.md §16.14 4d-2, D434) on the holder's own machine, with its own file
   `groundnote-holder.json`: `groundnote keyholder run` holds the lock of `state_dir`, checks its rights and layout,
   starts fresh with a new state id in an empty directory and never over a corrupt one, pins the host's channel key by

@@ -62,6 +62,7 @@ export const CLI_ROUTES = {
   sealedChain: { method: "GET", path: "/ops/sealed/:scope/chain", channel: "ops" },
   sealedChainDraft: { method: "POST", path: "/ops/sealed/:scope/chain/draft", channel: "ops" },
   sealedChainSubmit: { method: "POST", path: "/ops/sealed/:scope/chain", channel: "ops" },
+  sealedVerification: { method: "GET", path: "/ops/sealed/:scope/verification", channel: "ops" },
   keyholderList: { method: "GET", path: "/ops/keyholders", channel: "ops" },
   keyholderEnrollStart: { method: "POST", path: "/ops/keyholders/enroll", channel: "ops" },
   keyholderEnrollFinish: { method: "POST", path: "/ops/keyholders/enroll/finish", channel: "ops" },

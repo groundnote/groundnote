@@ -225,6 +225,18 @@ describe("groundnote serve", () => {
     expect(await opsStatus(service.opsSocket, dev.GROUNDNOTE_OPS_TOKEN ?? "")).toBe(200);
   });
 
+  it("opens no key-holder channel and serves no verification without the sealed block (16.14 4e-1)", async () => {
+    const dir = tempDir("groundnote-main-");
+    const configPath = join(dir, "groundnote.json");
+    writeFileSync(configPath, JSON.stringify(validConfig()));
+    const dev = devEnv();
+    const service = await startService({ ...dev, GROUNDNOTE_CONFIG: configPath, GROUNDNOTE_DATA_DIR: join(dir, "data"), GROUNDNOTE_PORT: String(await freePort()) }, KEYGEN);
+    running.push(service);
+    const scope = parseConfig(validConfig()).scopes[0]?.name ?? "";
+    expect(await opsGet(service.opsSocket, dev.GROUNDNOTE_OPS_TOKEN ?? "", "/ops/keyholders")).toEqual({ error: "sealed-off" });
+    expect(await opsGet(service.opsSocket, dev.GROUNDNOTE_OPS_TOKEN ?? "", `/ops/sealed/${scope}/verification`)).toEqual({ error: "sealed-off" });
+  });
+
   it("keeps the key-holder channel closed without its TLS key and opens it on sealed.channel.listen once the CLI wrote one (D439)", async () => {
     const dir = tempDir("groundnote-main-");
     const configPath = join(dir, "groundnote.json");

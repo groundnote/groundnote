@@ -47,7 +47,7 @@ function originOf(origin: string): SealedMeta["origin"] {
   return origin as SealedMeta["origin"];
 }
 
-function subjectOf(type: string, ref: string | null): Subject {
+export function subjectOf(type: string, ref: string | null): Subject {
   if (type === "entity" && ref !== null) return { type: "entity", ref };
   if (type === "external" && ref !== null) {
     const colon = ref.indexOf(":");

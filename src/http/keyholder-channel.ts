@@ -6,10 +6,14 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
+import { ScopeLockedError, ScopeNotCreatedError } from "../db/scope-store.js";
 import { Instant } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
+import { nextVerifyTask, submitAttestation } from "../sealed/attestations.js";
 import type { EpochOut } from "../sealed/chain-store.js";
+import type { SshSignatureCode } from "../sealed/ssh-signature.js";
 import {
+  AttestationBody,
   authenticateChannel,
   CHANNEL_MESSAGE_HEADER,
   CHANNEL_SIGNATURE_HEADER,
@@ -19,6 +23,7 @@ import {
   type ChannelPresence,
   type ChannelStatus,
   type HostFacts,
+  type VerifyTask,
 } from "../sealed/channel.js";
 import { IDLE_TIMEOUT_MS, listen, type Listener } from "./listen.js";
 
@@ -38,6 +43,8 @@ export interface KeyholderChannelDeps {
   scopes: readonly string[];
   /** Every stored epoch of a scope with its pin confirmations (`listEpochs`). */
   epochs(scope: string): EpochOut[];
+  /** The scope file of a scope; undefined without one; it may throw for a locked scope. Asked only for a scope of `scopes`. */
+  scopeDb(scope: string): Db | undefined;
   log: Logger;
   /** The peer address of the connection from the server's bindings (`c.env`), or null where none is known. */
   peer(bindings: unknown): string | null;
@@ -48,6 +55,19 @@ export interface KeyholderChannelEnv {
 }
 
 const Since = z.object({ since: Instant.optional() }).strict();
+
+/** The codes of the signature check, answered as they are; every other refusal of an attestation is `sealed-attest-invalid`. */
+const SIGNATURE_CODES: ReadonlySet<string> = new Set(["sealed-signature-malformed", "sealed-not-a-signer", "sealed-signature-invalid"] satisfies SshSignatureCode[]);
+
+/** The scope file, or `scope-locked` for one that cannot be served until restart (as `openForExpiry` in main.ts). */
+function openScope(deps: KeyholderChannelDeps, scope: string): Db | "scope-locked" | undefined {
+  try {
+    return deps.scopeDb(scope);
+  } catch (error) {
+    if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return "scope-locked";
+    throw error;
+  }
+}
 
 /** The row of `key_holder` a message names, looked up by id only (D425 S3). */
 export function channelHolderOf(ops: Db): (id: string) => ChannelHolder | undefined {
@@ -125,6 +145,38 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     const parsed = Since.safeParse(c.req.query());
     if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
     return c.json({ scopes: chainsFor(deps, c.get("holder"), parsed.data.since) });
+  });
+
+  // One blob of the holder's chains without its `full` attestation, the oldest over every scope first (16.14 4e-1).
+  app.get("/keyholder/v1/verify", (c) => {
+    if (Object.keys(c.req.query()).length > 0) return Response.json({ error: "validation-failed" }, { status: 400 });
+    let next: { task: VerifyTask; createdAt: string } | undefined;
+    for (const scope of deps.scopes) {
+      // A locked scope is passed over, so it holds up no other scope.
+      const db = openScope(deps, scope);
+      const found = db === undefined || db === "scope-locked" ? undefined : nextVerifyTask(db, scope, c.get("holder"));
+      if (found !== undefined && (next === undefined || found.createdAt < next.createdAt)) next = found;
+    }
+    return next === undefined ? c.body(null, 204) : c.json(next.task, 200);
+  });
+
+  app.post("/keyholder/v1/attestations", async (c) => {
+    const parsed = AttestationBody.safeParse(jsonOf(c.get("body")));
+    if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
+    const holder = c.get("holder");
+    const release = deps.gate.budget.acquire(holder);
+    if (release === null) return Response.json({ error: "keyholder-busy" }, { status: 503 });
+    try {
+      const ctx = { instance: deps.gate.instance, keygen: deps.gate.keygen, verify: deps.gate.verify, scopeDb: (scope: string) => (deps.scopes.includes(scope) ? openScope(deps, scope) : undefined) };
+      const signed = { bytes: Buffer.from(parsed.data.statement, "utf8"), signature: parsed.data.signature };
+      const result = await submitAttestation(ctx, holder, signed, deps.gate.now());
+      if (result.ok) return c.json(result.answer, result.answer.stored ? 201 : 200);
+      if (result.code === "sealed-attest-exists") return Response.json({ error: result.code }, { status: 409 });
+      if (SIGNATURE_CODES.has(result.code)) return Response.json({ error: result.code }, { status: 400 });
+      return Response.json({ error: "sealed-attest-invalid", reason: result.code }, { status: 400 });
+    } finally {
+      release();
+    }
   });
 
   app.notFound(() => Response.json({ error: "not-found" }, { status: 404 }));

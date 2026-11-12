@@ -99,7 +99,7 @@ function harness(verifyGate?: Promise<void>, startedAt: Date = new Date(NOW.getT
     if (scope === "other" && brokenStore) throw new Error(`invented failure in ${scope} at /srv/secret/path`);
     return EPOCHS[scope] ?? [];
   };
-  const app = createKeyholderChannelApp({ gate, presence, scopes: ["acme", "other"], epochs, peer: () => "10.0.0.7", log: jsonLogger((line) => logs.push(line)) });
+  const app = createKeyholderChannelApp({ gate, presence, scopes: ["acme", "other"], epochs, scopeDb: () => undefined, peer: () => "10.0.0.7", log: jsonLogger((line) => logs.push(line)) });
   return { app, asked, spawns, presence, clock, logs, chainReads };
 }
 
