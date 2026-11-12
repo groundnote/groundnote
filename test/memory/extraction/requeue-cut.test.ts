@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { profileHash } from "../../../src/contracts/extraction.js";
+import { ClaimedJob, profileHash } from "../../../src/contracts/extraction.js";
 import type { Db } from "../../../src/db/connection.js";
+import { needTokens, requeueSecretRejected, spentUsd, tokensUsed } from "../../../src/extraction/jobs.js";
 import { extractionBackfill } from "../../../src/extraction/ops.js";
 import { currentProfileHash, profileOf } from "../../../src/extraction/profile.js";
 import { insert } from "../../support/db.js";
@@ -83,5 +84,35 @@ describe("extraction backfill --cut queues the versions read in part under the c
     expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true }).cut).toEqual({ token_limit: 2, attachments_not_read: 1 });
     expect(rows(beta)).toEqual(betaBefore);
     expect(extractionBackfill(beta, "beta", w.settings, w.now.at, { cut: true }).cut).toEqual({ token_limit: 2, attachments_not_read: 1 });
+  });
+});
+
+describe("a job queued again in place starts a new pass (D438)", () => {
+  it("grants the rerun of a token-limit job its whole need although its first pass booked nearly the whole limit", async () => {
+    const w = world();
+    worlds.push(w);
+    const h = hashes(w);
+    job(w.db, 1, "jamie:cut3", h.p4, { state: "failed", error: "token-limit:300000" });
+    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 390_000, output_tokens: 9_000, cost_usd: 0.5, at: AT });
+    const spent = spentUsd(w.db, "Europe/Berlin", w.now.at);
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true }).cut?.token_limit).toBe(1);
+    expect(tokensUsed(w.db, "acme-j0001")).toBe(0);
+    const claimed = ClaimedJob.parse((await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 }))[0]);
+    expect(claimed.max_tokens).toBe(needTokens(w.db, "acme-j0001"));
+    expect(claimed.max_tokens).toBeGreaterThan(1_000);
+    expect(spentUsd(w.db, "Europe/Berlin", w.now.at)).toBe(spent);
+  });
+
+  it("counts against the rerun of a secret-detected rejection only what the rerun books", () => {
+    const w = world();
+    worlds.push(w);
+    const h = hashes(w);
+    seedMeeting(w.db, "jamie:secret");
+    insert(w.db, "extraction_job", { seq: 1, id: "acme-j0001", source_id: "jamie:secret", source_version: 1, profile_hash: h.p4, state: "rejected_output", rejected_code: "secret-detected", rejected_ruleset: "r1", outcome: JSON.stringify({ state: "rejected_output", issues: ["secret"] }), created_at: AT, updated_at: AT });
+    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 5_000, output_tokens: 500, cost_usd: 0.01, at: AT });
+    expect(requeueSecretRejected(w.db, h.p4, w.settings.ruleset, w.now.at)).toBe(1);
+    expect(tokensUsed(w.db, "acme-j0001")).toBe(0);
+    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 700, output_tokens: 50, cost_usd: 0.001, at: AT });
+    expect(tokensUsed(w.db, "acme-j0001")).toBe(750);
   });
 });

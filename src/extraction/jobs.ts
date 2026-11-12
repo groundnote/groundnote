@@ -459,10 +459,16 @@ export function claimDue(
   })();
 }
 
+/** Tokens the current pass of a job booked: its usage above the mark an in-place requeue set (D438). */
 export function tokensUsed(db: Db, id: string): number {
-  const row = db.prepare("SELECT coalesce(sum(input_tokens + output_tokens), 0) AS t FROM extraction_usage WHERE job_id = ?").get(id) as { t: number };
-  return row.t;
+  const row = db
+    .prepare(`SELECT coalesce((SELECT sum(input_tokens + output_tokens) FROM extraction_usage WHERE job_id = j.id), 0) - j.tokens_before_pass AS t FROM extraction_job j WHERE j.id = ?`)
+    .get(id) as { t: number } | undefined;
+  return row?.t ?? 0;
 }
+
+/** Starts a new pass of a job queued again in place: what it booked so far no longer counts against its grant (D438). */
+const NEW_PASS = "tokens_before_pass = (SELECT coalesce(sum(input_tokens + output_tokens), 0) FROM extraction_usage WHERE job_id = extraction_job.id)";
 
 /** A cache field the runner left out stays NULL: unknown, not zero (scope migration 0036). */
 export function recordJobUsage(db: Db, id: string, usage: Usage, zone: string, now: Date): void {
@@ -682,7 +688,7 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
  * Queues again the jobs of `hash` that the secret scan of another or an unknown ruleset rejected (D411): the cause,
  * the ruleset, has changed by definition, unlike a fault of the service. A rerun stamps the active ruleset, so the
  * next call finds nothing. The entries of the first run go, since a shorter rerun would leave rows beside its own;
- * the usage stays, it was spent.
+ * the usage stays, it was spent, and the rerun starts a new pass (D438), so the grant counts only its own tokens.
  */
 export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now: Date, lane: Lane = "live"): number {
   return db.transaction(() => {
@@ -696,7 +702,7 @@ export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now
     const entries = db.prepare("DELETE FROM extraction_entry WHERE job_id = ?");
     const queue = db.prepare(
       `UPDATE extraction_job SET state = 'queued', outcome = NULL, remedy = NULL, attempts = 0, invalid_attempts = 0, rejected_code = NULL,
-         rejected_ruleset = NULL, lane = ?, batch_id = NULL, updated_at = ? WHERE id = ?`,
+         rejected_ruleset = NULL, lane = ?, batch_id = NULL, ${NEW_PASS}, updated_at = ? WHERE id = ?`,
     );
     for (const id of ids) {
       entries.run(id);
@@ -719,7 +725,7 @@ export interface CutRequeue {
  * superseded hash stays as the result of its version under that hash, with its entries and usage, and the version
  * gets a new job of the current hash, as `backfill` creates for any version without one; so the provenance of the old
  * run stays true. A `token-limit` job of the current hash runs again in place; its entries go and its usage stays, as
- * in `requeueSecretRejected`. A version that already has a job of the current hash gets nothing, so a second call
+ * in `requeueSecretRejected`, below the mark of the new pass, so its grant is the whole limit again. A version that already has a job of the current hash gets nothing, so a second call
  * queues nothing. Lane as in `backfill`.
  */
 export function requeueCut(db: Db, scope: string, settings: ExtractionSettings, now: Date): CutRequeue {
@@ -734,7 +740,9 @@ export function requeueCut(db: Db, scope: string, settings: ExtractionSettings, 
       .pluck()
       .all(hash, `${TOKEN_LIMIT}:[0-9]*`) as string[];
     const entries = db.prepare("DELETE FROM extraction_entry WHERE job_id = ?");
-    const queue = db.prepare("UPDATE extraction_job SET state = 'queued', outcome = NULL, remedy = NULL, attempts = 0, invalid_attempts = 0, lane = ?, batch_id = NULL, updated_at = ? WHERE id = ?");
+    const queue = db.prepare(
+      `UPDATE extraction_job SET state = 'queued', outcome = NULL, remedy = NULL, attempts = 0, invalid_attempts = 0, lane = ?, batch_id = NULL, ${NEW_PASS}, updated_at = ? WHERE id = ?`,
+    );
     for (const id of own) {
       entries.run(id);
       queue.run(lane, iso(now), id);
