@@ -62,6 +62,18 @@ describe("statementKey (D437)", () => {
 });
 
 describe("KindsProposalPort: the same statement from the same source (D437)", () => {
+  it("refuses a further quote its source does not hold and counts it nowhere (S15)", async () => {
+    const { db, port } = setup();
+    const [id, first] = MAILS[0];
+    const head = await port.propose(note(id, first, "Der Abschlag wird per Lastschrift eingezogen."));
+    if (head.outcome !== "created") throw new Error("head expected");
+    const invented = await port.propose(note(id, "Der Abschlag wird ab sofort per Lastschrift eingezogen", "Der Abschlag wird per Lastschrift eingezogen."));
+    expect(invented).toMatchObject({ outcome: "refused", code: "quote-not-found" });
+    expect(db.prepare("SELECT count(*) FROM proposal_key WHERE source_id = ?").pluck().get(id)).toBe(1);
+    const ruleId = head.ref.replace(/^rule\//u, "").replace(/@\d+$/u, "");
+    expect(rulePage(db, "acme", ruleId, SETTINGS, NOW)?.furtherEvidence).toBe(0);
+  });
+
   it("files no second proposal and keeps the new quote as evidence of the head", async () => {
     const { db, port, logs } = setup();
     const [id, first, second] = MAILS[0];
