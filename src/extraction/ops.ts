@@ -4,12 +4,12 @@ import type { Logger } from "../log.js";
 import { batchHealth } from "./batch.js";
 import { backfill, health, kindHealth, rehashProfiles } from "./jobs.js";
 import type { BackfillAnswer, ExtractionStatus } from "./ops-schemas.js";
-import { currentProfileHash, type ExtractionSettings } from "./profile.js";
+import { currentProfileHash, supersededHashes, type ExtractionSettings } from "./profile.js";
 
 /** What the ops routes `GET /ops/extraction/:scope` and `POST /ops/extraction/:scope/backfill` answer. */
 export function extractionStatus(db: Db, scope: string, settings: ExtractionSettings, now: Date): ExtractionStatus {
   const hash = currentProfileHash(settings);
-  const h = health(db, hash, settings.zone, now);
+  const h = health(db, hash, settings.zone, now, supersededHashes(settings));
   const limits = settings.memory.extraction.max_tokens_per_job;
   const reserves = reservationsUsd(settings.memory.extraction);
   const kinds = kindHealth(db, hash);

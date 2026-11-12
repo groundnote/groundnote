@@ -18,7 +18,7 @@ import { monthIn } from "../search/rerank/budget.js";
 import { MAX_WINDOWS, type JobNeed } from "./estimate.js";
 import { ExtractionListener } from "./listener.js";
 import { LEASE_EXPIRED } from "./ops-schemas.js";
-import { currentProfileHash, profileOf, type ExtractionSettings } from "./profile.js";
+import { currentProfileHash, profileOf, supersededHashes, type ExtractionSettings } from "./profile.js";
 
 /** The rows of `extraction_job` and what changes them; every write names the state it expects. */
 
@@ -153,6 +153,23 @@ export function transientFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, e
     ).run(attempts, iso(plusSeconds(now, delay)), iso(now), row.id);
     db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(row.id);
   })();
+}
+
+/**
+ * The open jobs of a superseded prompt version (D436) take the current hash: they have not run, so their hash names
+ * no extraction yet, as with the rehash of D411. A version that already has a job of the current hash keeps both
+ * rows apart; the sweep then ends the old one. Runs before the sweep, which would end them as `profile-replaced`.
+ */
+export function carryOver(db: Db, hash: string, superseded: readonly string[], now: Date): number {
+  if (superseded.length === 0) return 0;
+  return db
+    .prepare(
+      `UPDATE extraction_job SET profile_hash = ?, updated_at = ?
+       WHERE profile_hash IN (SELECT value FROM json_each(?)) AND state IN ('queued','retry_wait','budget')
+         AND NOT EXISTS (SELECT 1 FROM extraction_job o WHERE o.source_id = extraction_job.source_id AND o.source_version = extraction_job.source_version
+           AND o.profile_hash = ?)`,
+    )
+    .run(hash, iso(now), JSON.stringify(superseded), hash).changes;
 }
 
 /**
@@ -510,7 +527,17 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
   const before = (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n;
   const listener = new ExtractionListener(settings, () => now);
   const lane: Lane = extractionBatchOn(settings.memory, scope) ? "batch" : "live";
+  const superseded = supersededHashes(settings);
   return db.transaction(() => {
+    carryOver(db, hash, superseded, now);
+    // A version with a job of a superseded prompt version keeps it as its result (D436): no new job.
+    const kept = new Set(
+      (
+        db
+          .prepare("SELECT DISTINCT source_id, source_version FROM extraction_job WHERE profile_hash IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify(superseded)) as { source_id: string; source_version: number }[]
+      ).map((r) => JSON.stringify([r.source_id, r.source_version])),
+    );
     // A profile that comes back (A, B, A) finds its own jobs ended by the sweep: they run again.
     const revived = db
       .prepare(
@@ -523,7 +550,7 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
       )
       .run(lane, iso(now), hash, requeue.faults === true ? 1 : 0, requeue.expired === true ? 1 : 0).changes;
     const secret = requeueSecretRejected(db, hash, settings.ruleset, now, lane);
-    for (const v of versions) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) }, lane);
+    for (const v of versions.filter((x) => !kept.has(JSON.stringify([x.source_id, x.version])))) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) }, lane);
     return revived + secret + (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n - before;
   })();
 }
@@ -656,20 +683,22 @@ const RESULT_STATES = "('done','empty','skipped','failed','budget','rejected_out
  * and with a result of the current profile. A profile change makes every stored version due again at once; that is
  * progress to report, not a deadline missed.
  */
-function versionHealth(db: Db, hash: string, cutoff: string): { first: number; open: number; done: number } {
+function versionHealth(db: Db, hash: string, superseded: readonly string[], cutoff: string): { first: number; open: number; done: number } {
+  const current = JSON.stringify([hash, ...superseded]);
   return db
     .prepare(
       `SELECT coalesce(sum(NOT reextraction AND NOT ended AND fetched_at <= ?), 0) AS first, coalesce(sum(reextraction AND NOT ended), 0) AS open,
          coalesce(sum(reextraction AND ended), 0) AS done
        FROM (
          SELECT v.fetched_at,
-           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash <> ?) AS reextraction,
-           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash = ?
-             AND j.state IN ${RESULT_STATES}) AS ended
+           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version
+             AND j.profile_hash NOT IN (SELECT value FROM json_each(?))) AS reextraction,
+           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version
+             AND j.profile_hash IN (SELECT value FROM json_each(?)) AND j.state IN ${RESULT_STATES}) AS ended
          FROM (SELECT id AS source_id, 1 AS version, fetched_at FROM source WHERE kind <> 'manual'
                UNION ALL SELECT source_id, version, fetched_at FROM source_version) v)`,
     )
-    .get(cutoff, hash, hash) as { first: number; open: number; done: number };
+    .get(cutoff, current, current) as { first: number; open: number; done: number };
 }
 
 /**
@@ -703,12 +732,13 @@ export interface ExtractionHealth {
   spent_usd_month: number;
 }
 
-export function health(db: Db, hash: string | null, zone: string, now: Date): ExtractionHealth {
+/** `superseded`: hashes whose ended jobs count as results of the current profile (D436). */
+export function health(db: Db, hash: string | null, zone: string, now: Date, superseded: readonly string[] = []): ExtractionHealth {
   const states = Object.fromEntries(
     (db.prepare("SELECT state, count(*) AS n FROM extraction_job GROUP BY state").all() as { state: JobState; n: number }[]).map((r) => [r.state, r.n]),
   ) as Partial<Record<JobState, number>>;
   const cutoff = iso(new Date(now.getTime() - RESULT_DEADLINE_HOURS * 3_600_000));
-  const versions = hash === null ? { first: 0, open: 0, done: 0 } : versionHealth(db, hash, cutoff);
+  const versions = hash === null ? { first: 0, open: 0, done: 0 } : versionHealth(db, hash, superseded, cutoff);
   const overdue = versions.first + (hash !== null && versions.open > 0 && reextractionStalled(db, hash, now) ? versions.open : 0);
   const overVolume = (db.prepare("SELECT count(*) AS n FROM extraction_job WHERE over_volume = 1").get() as { n: number }).n;
   const failed =

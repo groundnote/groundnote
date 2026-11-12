@@ -24,6 +24,7 @@ import {
   applyBudget,
   backfill,
   beginDelivery,
+  carryOver,
   claimDue,
   errorClass,
   extendLease,
@@ -47,7 +48,7 @@ import {
 } from "./jobs.js";
 import { MAX_WINDOWS, neededWithRetry, promptNeed, textNeed } from "./estimate.js";
 import { buildPacks, participantSightings, type PackEntrySource, type SightingReader } from "./pack.js";
-import { currentProfileHash, profileOf, providerAllowed, type ExtractionSettings } from "./profile.js";
+import { currentProfileHash, profileOf, providerAllowed, supersededHashes, type ExtractionSettings } from "./profile.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
 import { prepareProposal, resolveHandles, type HandleMap } from "./proposals.js";
 import { segmentsOf, type NumberedSegment } from "./segments.js";
@@ -134,6 +135,7 @@ export class ExtractionService {
     if (hash === null || profile === null || reserveUsd === undefined) return [];
     const db = this.deps.scopes.open(scope);
     const now = this.deps.now();
+    carryOver(db, hash, supersededHashes(this.deps.settings), now);
     sweep(db, hash, now);
     if (!this.backfilled.has(`${scope} ${hash}`)) {
       const created = backfill(db, scope, this.deps.settings, now);
