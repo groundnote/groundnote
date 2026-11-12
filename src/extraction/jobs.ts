@@ -212,7 +212,7 @@ export interface ClaimCap {
   zone: string;
 }
 
-const KIND_OF_JOB = "(SELECT kind FROM source WHERE id = extraction_job.source_id)";
+export const KIND_OF_JOB = "(SELECT kind FROM source WHERE id = extraction_job.source_id)";
 
 /**
  * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). Each job is held on

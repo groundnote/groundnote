@@ -167,10 +167,16 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     examples: ["groundnote extraction status acme"],
   },
   "extraction backfill": {
-    usage: ["groundnote extraction backfill <scope> [--expired] [--cut] [--json]"],
+    usage: ["groundnote extraction backfill <scope> [--expired | --cut] [--dry-run] [--json]"],
     about:
-      "Queues an extraction job for every current source version of the scope that has none for the current profile, and again the jobs a fault of the service ended (ops socket). --expired also queues the jobs whose lease ran out after the last retry (failed lease-expired). --cut also queues, under the current profile, the versions a job read only in part: failed token-limit:<n>, also of a superseded prompt version, and old results that name attachments_not_read; the old jobs stay as their history (D438).",
-    examples: ["groundnote extraction backfill acme", "groundnote extraction backfill acme --expired", "groundnote extraction backfill acme --cut"],
+      "Queues an extraction job for every current source version of the scope that has none for the current profile, and again the jobs a fault of the service ended (ops socket). --expired also queues the jobs whose lease ran out after the last retry (failed lease-expired). --cut queues only, under the current profile, the versions a job read in part: failed token-limit:<n>, also of a superseded prompt version, and old results that name attachments_not_read; nothing else, and the old jobs stay as their history (D438). --dry-run counts what the call would queue and the tokens and cost at most of it, and queues nothing.",
+    examples: [
+      "groundnote extraction backfill acme --dry-run",
+      "groundnote extraction backfill acme",
+      "groundnote extraction backfill acme --expired",
+      "groundnote extraction backfill acme --cut --dry-run",
+      "groundnote extraction backfill acme --cut",
+    ],
   },
   "eval run": {
     usage: ["groundnote eval run [--scope <s>] [--json]"],

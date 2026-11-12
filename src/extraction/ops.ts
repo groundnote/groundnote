@@ -1,8 +1,9 @@
-import { EXTRACTION_SOURCE_KINDS, extractionBudgetUsd, reservationsUsd } from "../config/memory/index.js";
+import { BATCH_PRICE_FACTOR, EXTRACTION_SOURCE_KINDS, extractionBatchOn, extractionBudgetUsd, maxCostUsd, priceOf, reservationsUsd } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import type { Logger } from "../log.js";
 import { batchHealth } from "./batch.js";
-import { backfill, health, kindHealth, openReservationsUsd, rehashProfiles, requeueCut } from "./jobs.js";
+import { MAX_WINDOWS } from "./estimate.js";
+import { backfill, extractionKindOf, grantedTokens, health, KIND_OF_JOB, kindHealth, measureOpen, openReservationsUsd, rehashProfiles, requeueCut } from "./jobs.js";
 import type { BackfillAnswer, BackfillRequest, ExtractionStatus } from "./ops-schemas.js";
 import { currentProfileHash, supersededHashes, type ExtractionSettings } from "./profile.js";
 
@@ -36,15 +37,74 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
 
 /**
  * After a profile change: one job per stored version that has none under the current profile, and the
- * jobs a fault of the service ended. `expired` also queues the jobs whose lease ran out after the last retry; `cut` also
- * the versions a job read only in part (D438), counted per reason and within `created`.
+ * jobs a fault of the service ended. `expired` also queues the jobs whose lease ran out after the last retry. `cut`
+ * queues only the versions a job read in part (D438), counted per reason, and nothing of the plain backfill: that one
+ * may follow a decision of its own (a model, a budget). `dry_run` answers the same counts and keeps nothing.
  */
 export function extractionBackfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: BackfillRequest = {}): BackfillAnswer {
-  return db.transaction(() => {
-    const cut = requeue.cut === true ? requeueCut(db, scope, settings, now) : null;
-    const created = backfill(db, scope, settings, now, { faults: true, expired: requeue.expired === true });
-    return cut === null ? { scope, created } : { scope, created: created + cut.token_limit + cut.attachments_not_read, cut };
-  })();
+  if (requeue.dry_run === true) return dryRun(db, scope, settings, now, requeue);
+  return db.transaction(() => queue(db, scope, settings, now, requeue))();
+}
+
+function queue(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: BackfillRequest): BackfillAnswer {
+  if (requeue.cut === true) {
+    const cut = requeueCut(db, scope, settings, now);
+    return { scope, created: cut.token_limit + cut.attachments_not_read, cut };
+  }
+  return { scope, created: backfill(db, scope, settings, now, { faults: true, expired: requeue.expired === true }) };
+}
+
+const OPEN = new Set(["queued", "retry_wait", "budget"]);
+
+/**
+ * Runs the very statements of the real call inside a transaction it always rolls back, so the count can never differ
+ * from what the call would queue. The jobs it queued are measured from their text (`claimNeed`) before the rollback.
+ */
+function dryRun(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: BackfillRequest): BackfillAnswer {
+  const states = (): Map<string, string> =>
+    new Map((db.prepare("SELECT id, state FROM extraction_job").all() as { id: string; state: string }[]).map((r) => [r.id, r.state]));
+  db.exec("BEGIN");
+  try {
+    const before = states();
+    const answer = queue(db, scope, settings, now, requeue);
+    const queued = [...states()].filter(([id, state]) => OPEN.has(state) && before.get(id) !== state);
+    measureOpen(db);
+    return { ...answer, dry_run: previewOf(db, scope, settings, queued, before) };
+  } finally {
+    // SQLite may have rolled back on its own after an I/O or full-disk error; a second ROLLBACK would hide that error.
+    if (db.inTransaction) db.exec("ROLLBACK");
+  }
+}
+
+/** Prices a job as its claim reserves it: its granted tokens at the dearest rate, at the batch price on the batch lane (D415). */
+function previewOf(
+  db: Db,
+  scope: string,
+  settings: ExtractionSettings,
+  queued: readonly [string, string][],
+  before: ReadonlyMap<string, string>,
+): NonNullable<BackfillAnswer["dry_run"]> {
+  const extraction = settings.memory.extraction;
+  const price = priceOf(extraction);
+  const batchOn = extractionBatchOn(settings.memory, scope);
+  const need = db.prepare(`SELECT need_tokens AS need, windows, lane, ${KIND_OF_JOB} AS kind FROM extraction_job WHERE id = ?`);
+  const out = { versions_without_job: 0, queued_again: 0, over_limit: 0, need_tokens: 0, max_usd: price === undefined ? null : 0 };
+  for (const [id] of queued) {
+    if (before.has(id)) out.queued_again += 1;
+    else out.versions_without_job += 1;
+    const row = need.get(id) as { need: number | null; windows: number | null; lane: string; kind: string | null };
+    const kind = extractionKindOf(row.kind, id);
+    const limit = extraction.max_tokens_per_job[kind];
+    if ((row.windows ?? 0) > MAX_WINDOWS || (row.need ?? 0) > limit) {
+      out.over_limit += 1;
+      continue;
+    }
+    const granted = grantedTokens(row.need, limit);
+    out.need_tokens += granted;
+    const factor = batchOn && row.lane === "batch" ? BATCH_PRICE_FACTOR : 1;
+    if (price !== undefined && out.max_usd !== null) out.max_usd += maxCostUsd(granted, price) * factor;
+  }
+  return out;
 }
 
 /**
