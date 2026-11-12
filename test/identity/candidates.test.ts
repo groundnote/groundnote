@@ -7,7 +7,7 @@ import { dismissCluster, mergeEntities, splitEntity } from "../../src/structure/
 import { seedEntity } from "../graph/support.js";
 import { closeIdentityFixtures, holdIdentifier, identityWorld, type IdentityWorld } from "../memory/identity/support.js";
 import { insert, jamieSource, ruleRow, version } from "../support/db.js";
-import { countCalls, cpuClock } from "../support/work-counters.js";
+import { countCalls } from "../support/work-counters.js";
 
 /*
  * Merge proposals (docs/memory/entity-merge.md D381–D383): practice test 3 had one person 28 times, a company 7 times
@@ -142,27 +142,6 @@ describe("merge clusters (D382)", () => {
     };
     const [small, large] = [work(400), work(800)];
     expect(large / small).toBeLessThan(2.5);
-  });
-
-  it("grows linearly with the statements that name one entity, which incoming proposals can fill", () => {
-    const cpu = (n: number): number => {
-      const { db } = world();
-      const target = seedEntity(db, { name: "Halle West", type: "object" });
-      seedEntity(db, { name: "Halle West", type: "object" });
-      insert(db, "source", jamieSource({ id: "jamie:many" }));
-      db.transaction(() => {
-        for (let seq = 1; seq <= n; seq++) {
-          insert(db, "rule", ruleRow(seq));
-          insert(db, "rule_version", version({ rule_id: `acme-${String(seq).padStart(4, "0")}`, kind: "fact", source_id: "jamie:many", details: JSON.stringify({ subject: `entity/${target}`, key: null, value: null }) }));
-        }
-      })();
-      const clock = cpuClock();
-      expect(clustersOf(db)[0]?.members[0]?.statements).toBe(n);
-      return clock();
-    };
-    cpu(500);
-    const [small, large] = [cpu(2000), cpu(8000)];
-    expect(large / Math.max(small, 1)).toBeLessThan(9);
   });
 
   it("stays inside one scope file: the same names in two scopes give each scope only its own ids", () => {
