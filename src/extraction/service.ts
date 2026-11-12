@@ -170,6 +170,10 @@ export class ExtractionService {
   /** The windows of a claimed job, or null when it ended at once (skipped, empty) or failed transiently. */
   private async prepare(db: Db, scope: string, claim: Claim, model: string, kinds: ClaimedJob["windows"][number]["pack"]["kinds"]): Promise<ClaimedJob | null> {
     const { row, token } = claim;
+    // Every write after `buildPacks` names this lease: while the packs are awaited it may run out and another runner may
+    // hold the job, which this claim must then leave alone.
+    const lease = row.lease_sha256;
+    if (lease === null) throw new TypeError(`claimed job ${row.id} holds no lease`);
     const now = this.deps.now();
     const version = this.readable(db, row);
     if (version === undefined) {
@@ -196,7 +200,7 @@ export class ExtractionService {
     const early = claimNeed(segmentsOf(version));
     if (early.windows > MAX_WINDOWS || neededWithRetry(early) > limit) {
       recordNeed(db, row.id, early);
-      holdForJobLimit(db, row.id, neededWithRetry(early), now);
+      holdForJobLimit(db, row.id, lease, neededWithRetry(early), now);
       return null;
     }
     let built;
@@ -205,11 +209,11 @@ export class ExtractionService {
       built = await buildPacks({ settings: this.deps.settings, identity: this.deps.identity, entries: this.deps.entries, sightings: this.sightings }, scope, version, before, kinds);
     } catch (error) {
       this.deps.log.warn("extraction-pack-failed", { scope, job: row.id, error: error instanceof Error ? error.name : "unknown" });
-      transientFailure(db, row, "pack-failed", now);
+      transientFailure(db, row, "pack-failed", this.deps.now(), lease);
       return null;
     }
     if (built.windows.length === 0) {
-      if (finish(db, row.id, { state: "empty" }, now)) this.retire(scope, row);
+      if (finish(db, row.id, { state: "empty" }, this.deps.now(), false, lease)) this.retire(scope, row);
       return null;
     }
     const rendered = built.windows.map(({ pack }) => ({ pack, prompt: renderPrompt(pack) }));
@@ -221,29 +225,36 @@ export class ExtractionService {
     const exact = neededWithRetry(need);
     recordNeed(db, row.id, need);
     if (exact > limit) {
-      holdForJobLimit(db, row.id, exact, now);
+      holdForJobLimit(db, row.id, lease, exact, now);
       return null;
     }
     // The claim reserved the estimate from the text (D436): a larger exact need must still fit the cap, else the job
     // waits in budget instead of running on a reservation too small for what it may spend.
     if (exact > (row.need_tokens ?? limit) && !fitsCap(db, claim.cap, row, exact, claim.factor, now)) {
-      holdForCap(db, row.id, now);
+      holdForCap(db, row.id, lease, now);
       this.deps.log.info("extraction-cap-held", { scope, job: row.id, need: exact });
       return null;
     }
     const insert = db.prepare(
       "INSERT OR REPLACE INTO extraction_claim (job_id, source_id, window_index, window_count, first_segment, last_segment, refs, participants) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
-    db.transaction(() => {
+    // The frames go in only while this claim still holds the job; the lease, lengthened by the windows, checks it.
+    const leaseUntil = db.transaction(() => {
+      const until = extendLease(db, row.id, lease, leaseSecondsFor(this.leaseSeconds, rendered.length), this.deps.now());
+      if (until === null) return null;
       db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(row.id);
       for (const { pack, bounds } of built.windows) {
         const refs = [...pack.candidates.map((c) => c.ref), ...(pack.previous?.entries.map((e) => e.ref) ?? [])];
         insert.run(row.id, row.source_id, bounds.index, bounds.count, bounds.first, bounds.last, JSON.stringify(refs), JSON.stringify(pack.participants.map((p) => ({ n: p.n, entity: p.entity }))));
       }
+      return until;
     })();
+    if (leaseUntil === null) {
+      this.deps.log.info("extraction-lease-lost", { scope, job: row.id });
+      return null;
+    }
     // Exactly what the claim reserves (`grantedTokens`), less what earlier attempts of the job booked.
     const maxTokens = Math.max(1, grantedTokens(exact, limit - tokensUsed(db, row.id)));
-    const leaseUntil = extendLease(db, row.id, leaseSecondsFor(this.leaseSeconds, rendered.length), now);
     return {
       job: row.id,
       lease: token,

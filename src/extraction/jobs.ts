@@ -325,24 +325,31 @@ export function needTokens(db: Db, id: string): number | null {
  * A claimed job its kind's `max_tokens_per_job` cannot carry, or one over `MAX_WINDOWS`, waits in `budget` without a
  * call (D436); its lease and claim frames go, and `releaseJobLimit` lets it run once the limit allows `need`.
  */
-export function holdForJobLimit(db: Db, id: string, need: number, now: Date): void {
-  holdClaimed(db, id, { state: "budget", reason: "job-limit", need }, now);
+export function holdForJobLimit(db: Db, id: string, lease: string, need: number, now: Date): void {
+  holdClaimed(db, id, lease, { state: "budget", reason: "job-limit", need }, now);
 }
 
 /**
  * A claimed job whose exact need no longer fits the cap waits in `budget` without a call (D436); `applyBudget` queues
  * it again once the cap has room for that need.
  */
-export function holdForCap(db: Db, id: string, now: Date): void {
-  holdClaimed(db, id, { state: "budget" }, now);
+export function holdForCap(db: Db, id: string, lease: string, now: Date): void {
+  holdClaimed(db, id, lease, { state: "budget" }, now);
 }
 
-function holdClaimed(db: Db, id: string, outcome: Record<string, unknown>, now: Date): void {
+/**
+ * Only the claim holding `lease` (its sha256) moves the job: `prepare` writes after awaiting its packs, and in between
+ * the lease may have run out and another runner may hold the job.
+ */
+function holdClaimed(db: Db, id: string, lease: string, outcome: Record<string, unknown>, now: Date): void {
   db.transaction(() => {
-    db.prepare(
-      `UPDATE extraction_job SET state = 'budget', outcome = ?, lease_sha256 = NULL, lease_until = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?`,
-    ).run(JSON.stringify(outcome), iso(now), id);
-    db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(id);
+    const changed = db
+      .prepare(
+        `UPDATE extraction_job SET state = 'budget', outcome = ?, lease_sha256 = NULL, lease_until = NULL, next_attempt_at = NULL, updated_at = ?
+         WHERE id = ? AND state = 'claimed' AND lease_sha256 = ?`,
+      )
+      .run(JSON.stringify(outcome), iso(now), id, lease).changes;
+    if (changed === 1) db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(id);
   })();
 }
 
@@ -465,7 +472,6 @@ export function recordJobUsage(db: Db, id: string, usage: Usage, zone: string, n
   );
 }
 
-/** A refused first output gives the runner its lease back for the one more attempt, carrying the remedy. */
 /** Windows one lease of `claim_seconds` covers: windows run one after another, so a long job holds a longer lease (D436). */
 export const WINDOWS_PER_LEASE = 10;
 
@@ -474,13 +480,19 @@ export function leaseSecondsFor(claimSeconds: number, windows: number): number {
   return claimSeconds * Math.max(1, Math.ceil(windows / WINDOWS_PER_LEASE));
 }
 
-/** Lengthens the lease of a claimed job once its windows are known; answers the new end. */
-export function extendLease(db: Db, id: string, seconds: number, now: Date): string {
+/**
+ * Lengthens the lease of a claimed job once its windows are known; answers the new end, or null when `lease` (its
+ * sha256) no longer holds the job or ran out, as after a long `buildPacks`.
+ */
+export function extendLease(db: Db, id: string, lease: string, seconds: number, now: Date): string | null {
   const until = iso(plusSeconds(now, seconds));
-  db.prepare("UPDATE extraction_job SET lease_until = ?, updated_at = ? WHERE id = ? AND state = 'claimed'").run(until, iso(now), id);
-  return until;
+  const changed = db
+    .prepare("UPDATE extraction_job SET lease_until = ?, updated_at = ? WHERE id = ? AND state = 'claimed' AND lease_sha256 = ? AND lease_until > ?")
+    .run(until, iso(now), id, lease, iso(now)).changes;
+  return changed === 1 ? until : null;
 }
 
+/** A refused first output gives the runner its lease back for the one more attempt, carrying the remedy. */
 export function holdForRetry(db: Db, id: string, mark: string, token: string, remedy: string, leaseSeconds: number, now: Date): string {
   const until = iso(plusSeconds(now, leaseSeconds));
   db.prepare(
