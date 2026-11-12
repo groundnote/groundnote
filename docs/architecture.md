@@ -2139,6 +2139,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_pin_confirm` | `tier`, `epoch`, `holder_id`, `set_sha256`, `statement` (`SealedPinConfirm`), `signature`, `received_at` (scope migration 0041; `at` between the epoch's `created_at` and five minutes past `received_at`; strict epoch 1 too since 0042; none for an epoch a stored rebase voided or a standard epoch whose `strict_epoch` it voided, `sealed-epoch-voided`) | service, `submitPinConfirm` storing what the interactive holder signed (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`, D423) | 2b (D421) |
 | `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 4 (D420) |
 | `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 4 (D420) |
+| `sealed_reseal_map` | `run_id`, `entry_id`, `n`, `old_sha256`, `new_sha256` (at most one row per `new_sha256`), `holder_id`, `statement` (`SealedResealMap`), `signature`, `received_at` (scope migration 0050; append-only by trigger; exported with every column, the statement holding no label and no value) | `src/sealed/reseal.ts`, storing what the re-sealing holder signed (16.14 4j, 4e-1b) | 4 |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version` | `entry_id`, `n`, `valid_until`, `document_date` (`Day`), `media_type`, `size_bucket`, `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version_dates` | `entry_id`, `n` (at most one row per version), `statement` (`SealedDates`), `signature`, `signer_fingerprint`, `received_at` (scope migration 0048, 16.14 4e-1b) | `src/sealed/store.ts`, storing in the version's transaction what a signer signed; not authoritative: the holder pins the statements it saw (16.14 4e-1b) | 4 |
@@ -4278,7 +4279,8 @@ envelope inside the payload.
   to the served fields, `strict_epoch` not below the strict epoch of the blob's set (S5) and an epoch of its own strict
   pin history of that scope naming the signer, then the signature; any failure is `full` with `ok: false` and the
   alarm `sealed-dates-mismatch` (proposed). A `strict_epoch` above its newest strict pin is no failure: the holder
-  attests nothing for that blob yet and takes it again once its pin reached that epoch, without an alarm. A `full`
+  attests nothing for that blob yet and takes it again once its pin reached that epoch, without an alarm, and younger
+  blobs pass it (`skip` of 4e-2); a release of such a version is denied (4i). A `full`
   attestation of a version without a statement says nothing about its days; `SealedAttest` gains no field (S6).
   **After `reset-state`** (checked against `src/holder/pins.ts`): the pins start empty and the walk pins every epoch
   after the pin in order (`chainAfterPin`), strict epoch 1 by first use and every later one with its confirmation or
@@ -4370,13 +4372,26 @@ envelope inside the payload.
   against other fields: for a hash already checked with the same fields the holder sends its signed attestation
   again, since a lost `POST` must not hold the oldest-first answer of `verify` until a restart; the same hash with
   other fields raises the alarm (`sealed-blob-fields-changed`, proposed) without a decryption. A failure raises the
-  alarm and its event at once.
+  alarm and its event at once. **Deferred blobs** (S8, decided by the coordinator on 2026-11-12): a blob whose
+  `SealedDates` names a strict epoch above the holder's newest pin (4e-1b) is deferred, not attested. The holder alone
+  cannot step past it: `verify` takes no query and answers the oldest blob without a `full` row of that holder
+  (`nextVerifyTask` in `src/sealed/attestations.ts`, the query check in `src/http/keyholder-channel.ts`), so a
+  deferred blob would hold every younger one. 4e-2 therefore adds one query parameter: `GET
+  /keyholder/v1/verify?skip=<scope>/<sid>@<n>,…` (proposed), at most 16 refs, each well-formed and of a scope the
+  holder serves, otherwise `400 validation-failed`; the host passes over them and nothing else changes; the query is
+  part of the signed path (4d-1). The holder keeps its deferred refs in memory with the strict epoch each waits for,
+  sends them as `skip`, and drops a ref once its pin reached that epoch, so `verify` serves it again; a restart forgets
+  the list and defers anew. With 16 deferred it asks no further until its pin moved (one content-free event
+  `sealed-dates-pin-behind`, proposed, no alarm). A deferred blob stays without attestation, so doctor
+  `sealed-unverified` keeps counting it (warn after 24 h).
 - Codes: holder alarms `envelope-mismatch`, `sealed-blob-floor`, `sealed-blob-unwrap`, and proposed
   `sealed-blob-decrypt-bound`, `sealed-blob-fields-changed` and `sealed-dates-mismatch` (4e-1b);
   `sealed-holder-config-invalid` for `identity` and `age`; `sealed-age-missing` and `sealed-age-untrusted` (proposed) for the binaries.
 - Tests: `test/holder/verify.test.ts` with the adapter: client blobs (3e) with another scope, sid, version, kind,
   form, subject, `media_type` (a PDF declared, HTML inside), or a pad that does not match `size_bucket`, each `ok:
-  false` with the alarm; the statement of 4e-1b as its tests name; a stanza wrapped with a wrong file key; a blob
+  false` with the alarm; the statement of 4e-1b as its tests name; a deferred blob does not hold younger ones: they
+  are verified while it waits, and it is verified once the pin moved; `skip` with 17 refs, a malformed ref or one of a
+  scope the holder does not serve `400 validation-failed`, and a skipped ref never answered; a stanza wrapped with a wrong file key; a blob
   whose hash differs from `blob_sha256`; a `standard` blob of a floored kind refused without a call of the port; the value in no
   log, event, attestation, answer or file of `state_dir`; a checked hash sent again as the same attestation, with
   other fields as the alarm, neither decrypted again. `test/holder/decrypt.test.ts`: the production adapter against
@@ -4588,7 +4603,10 @@ envelope inside the payload.
   later than its clock plus 5 minutes → hash pin and rollback (16.6) → **date pin** (4e-1b: a pinned version needs
   the pinned `SealedDates` bytes in `dates` and both columns equal to its days; an unpinned one with a statement is
   checked as in 4e-1b, `ssh-keygen` included, and pinned with the release's state changes; an unpinned one without a
-  statement passes unbound; a failure is reason `envelope-mismatch` with the alarm `sealed-dates-mismatch`) → blob
+  statement passes unbound; a failure is reason `envelope-mismatch` with the alarm `sealed-dates-mismatch`; a
+  statement naming a strict epoch above the holder's newest pin is denied fail-closed with reason `envelope-mismatch`
+  and the alarm `sealed-dates-pin-behind` (proposed, S9), before the journal line, so it spends neither the
+  operation's count nor a cap, and a new request in the same operation passes once the pin reached that epoch) → blob
   structure → **revocations and stop read
   again from disk** (T3: a revocation receipted, or a stop set, while this release waited still binds it) → journal
   line, synced → decrypt → envelope against the signed ref entry and `op.scope` (`envelope-mismatch`, 16.8) → sink.
@@ -4599,7 +4617,7 @@ envelope inside the payload.
   proposal §5.7 through `events.ts` (first release per entry and requester, every denial by cap or check).
 - Caps: per entry 3 and per scope 20 in 24 hours, per operation `max_releases` (proposal §5.7), set in the holder file
   only; the host cannot raise them.
-- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped` (also for `sealed-holder-fresh-unlisted`, V1), `pre-check`, `envelope-mismatch` (also for `sealed-dates-mismatch`, which the journal and the event name, 4e-1b),
+- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped` (also for `sealed-holder-fresh-unlisted`, V1), `pre-check`, `envelope-mismatch` (also for `sealed-dates-mismatch` and `sealed-dates-pin-behind`, which the journal and the event name, 4e-1b),
   `label-mismatch`, `blob-mismatch`, `unconfirmed`, `replay`, `operation` (also for `sealed-operation-lifetime` and `sealed-operation-before-state`, which
   the journal and the event name); holder alarm `sealed-blob-floor`.
 - Tests against a fake host that approves everything (proposal §17 PR 4): no signed operation; ref, requester or sink
@@ -4608,7 +4626,9 @@ envelope inside the payload.
   once gives exactly one. **Floor** (R1): a `standard` blob of a floored kind is refused and the decrypt port is never
   called. **Date pin** (4e-1b): a pinned version requested without its statement, with other bytes or with a changed
   column, and an unpinned one with a broken statement, each refused with `envelope-mismatch` and the alarm before the
-  journal line and without a call of the decrypt port; an unpinned one with a valid statement released and pinned.
+  journal line and without a call of the decrypt port; an unpinned one with a valid statement released and pinned; a
+  statement above the holder's newest strict pin denied with `envelope-mismatch` and the alarm, without a decryption
+  and without spending the operation's count or a cap, and a new request after the pin moved released.
   **Restart** (B2): after a restart the journal, counts, hash pins, date pins, highest `n`, confirmation `at` and stop
   hold, and a revocation the fake host now withholds still binds. **Stop without a restart** (T1):
   `keyholder stop` from a second process while `run` holds the lock, and the next release is refused with `stopped`.
@@ -4636,12 +4656,13 @@ envelope inside the payload.
 
 **4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
 
-- Migration scope `0050-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` (16.4).
-- Files, host: `src/sealed/reseal.ts`, the only writer of both tables and of `sealed_blob` generation > 1; it takes a
+- Migration scope `0050-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` and `sealed_reseal_map` (16.4),
+  each append-only by trigger; the three join `EXPORTED_TABLES` with every column (`groundnote-export/4`).
+- Files, host: `src/sealed/reseal.ts`, the only writer of the three tables and of `sealed_blob` generation > 1; it takes a
   holder upload only to the recipients of the chain's sealing head (`checkBlobStructure`, trigger 0044), with a valid
   `SealedResealMap` of the authenticated holder; sub-paths `POST /keyholder/v1/reseal/{start,blob,end}`; a release
-  reads the newest generation. It keeps every map it accepts as signed (statement and signature; proposed: a table of
-  0050 beside the run tables) and serves, with every blob of a later generation (in `verify` of 4e-1, the request of
+  reads the newest generation. It keeps every map it accepts as signed in `sealed_reseal_map` (statement and
+  signature, written with the blob of the new generation in one transaction) and serves, with every blob of a later generation (in `verify` of 4e-1, the request of
   4g and the items of a re-seal), the version's `dates` as in 4g together with the chain of maps from the hash its
   `SealedDates` names (generation 1) to the served one (4e-1b).
 - Files, holder: `src/holder/reseal.ts`: starts only on a newly pinned standard epoch, decrypts, encrypts to its own
