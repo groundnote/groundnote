@@ -233,7 +233,8 @@ function replace(db: Db, ruleId: string, version: number, by: string | null, sou
 /**
  * D437: the head that `proposal_key` holds for `sourceId` and the kind (any version, any quote) whose `statementKey` equals
  * the proposal's, first filed first. Nothing leaves the scope file; no search, no model call. A proposal that sets
- * `supersedes` or misses a part of its key matches nothing.
+ * `supersedes` or misses a part of its key matches nothing. Only the same `speaker` as stored matches: in an untrusted
+ * transcript a second speaker repeating a claim is no evidence that the first one made it.
  */
 function sameStatementHead(db: Db, scope: string, sourceId: string, request: ProposalRequest): string | undefined {
   if (request.supersedes !== null) return undefined;
@@ -242,9 +243,9 @@ function sameStatementHead(db: Db, scope: string, sourceId: string, request: Pro
   const heads = db
     .prepare(
       `SELECT c.* FROM current_version c JOIN rule r ON r.id = c.rule_id
-        WHERE c.rule_id IN (SELECT rule_id FROM proposal_key WHERE source_id = ? AND kind = ?) ORDER BY r.seq`,
+        WHERE c.rule_id IN (SELECT rule_id FROM proposal_key WHERE source_id = ? AND kind = ?) AND c.speaker IS ? ORDER BY r.seq`,
     )
-    .all(sourceId, request.kind) as StoredRow[];
+    .all(sourceId, request.kind, request.speaker) as StoredRow[];
   return heads.find((row) => statementKey(row.kind, requestOf(scope, row)) === wanted)?.rule_id;
 }
 
