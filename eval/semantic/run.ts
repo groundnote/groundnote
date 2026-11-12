@@ -311,9 +311,15 @@ async function main(): Promise<void> {
       const superseded = new Set(rules.filter((r) => r.status === "superseded").map((r) => r.id));
       if (sweep.length > 0) {
         const all = await runVariant(built, settings, stagesFor(variant, b, c), queries, 50, before);
-        for (const t of sweep) rows.push({ name: `abc t=${String(t)}`, m: metrics(atThreshold(all, t), superseded) });
+        rss[variant] = rssMb();
+        const cats = [...new Set(queries.map((q) => q.category))].sort();
+        for (const t of sweep) {
+          const name = `abc t=${String(t)}`;
+          rows.push({ name, m: metrics(atThreshold(all, t), superseded) });
+          perCategory[name] = Object.fromEntries(cats.map((cat) => [cat, metrics(atThreshold(all.filter((r) => r.q.category === cat), t), superseded)]));
+        }
         jev = { ...usage(built.stores.ops), failed: all.filter((r) => r.c !== "ran").length };
-        report.sweep = Object.fromEntries(sweep.map((t) => [String(t), Object.fromEntries([...new Set(queries.map((q) => q.category))].sort().map((cat) => [cat, metrics(atThreshold(all.filter((r) => r.q.category === cat), t), superseded)]))]));
+        report.sweep = Object.fromEntries(sweep.map((t) => [String(t), perCategory[`abc t=${String(t)}`]]));
         continue;
       }
       const res = await runVariant(built, settings, stagesFor(variant, b, c), queries, 10, variant === "abc" ? before : undefined);
