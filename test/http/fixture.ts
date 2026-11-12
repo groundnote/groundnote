@@ -75,6 +75,8 @@ export interface FixtureOptions {
   openAnswers?: AppDeps["openAnswers"];
   openExports?: AppDeps["openExports"];
   exportBuilds?: AppDeps["exportBuilds"];
+  /** The spawn budget and the signature check of signed days (16.14 4e-1b), counted or held in a test. */
+  sealedDates?: AppDeps["sealedDates"];
 }
 
 /** The real memory runtime of a test app: no reranker, no network, secrets from `env`. */
@@ -154,6 +156,7 @@ function build(
     ...(options.openAnswers === undefined ? {} : { openAnswers: options.openAnswers }),
     ...(options.openExports === undefined ? {} : { openExports: options.openExports }),
     ...(options.exportBuilds === undefined ? {} : { exportBuilds: options.exportBuilds }),
+    ...(options.sealedDates === undefined ? {} : { sealedDates: options.sealedDates }),
     env: parseEnv(env),
     config,
     feederSecrets: secrets,

@@ -248,11 +248,11 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   },
   "sealed create": {
     usage: [
-      "groundnote sealed create --scope <s> --kind <k> --subject <entity/<id>|<system>:<key>> --instance <name> [--valid-until <day>] [--pin-dir <dir>] [--json]   (stdin: the value)",
-      "groundnote sealed create --scope <s> --kind <k> --subject <entity/<id>|<system>:<key>> --instance <name> --file <path> --media-type <type/subtype> [--valid-until <day>] [--document-date <day>] [--pin-dir <dir>] [--json]",
+      "groundnote sealed create --scope <s> --kind <k> --subject <entity/<id>|<system>:<key>> --instance <name> [--valid-until <day> --key <file.pub> [--ssh-keygen <path>]] [--pin-dir <dir>] [--json]   (stdin: the value)",
+      "groundnote sealed create --scope <s> --kind <k> --subject <entity/<id>|<system>:<key>> --instance <name> --file <path> --media-type <type/subtype> [--valid-until <day>] [--document-date <day>] [--key <file.pub>] [--ssh-keygen <path>] [--pin-dir <dir>] [--json]",
     ],
     about:
-      "Seals a value or a document on this machine with an api grant that holds sealed-write: the value comes on stdin (typed without echo at a terminal), never as an argument. Asks the host for the next sid and its sealing head and compares them with the own pin store: a host ahead of the pin is sealed-pin-behind (run sealed chain pin), a host behind the pin is the alarm sealed-host-behind-pin and another hash under a pinned epoch the alarm sealed-chain-fork, standard offered for a kind the pinned strict epoch floors the alarm sealed-host-below-floor, each exit 3 with nothing sealed. Encrypts only to the pinned set, never to one the host sends.",
+      "Seals a value or a document on this machine with an api grant that holds sealed-write: the value comes on stdin (typed without echo at a terminal), never as an argument. Asks the host for the next sid and its sealing head and compares them with the own pin store: a host ahead of the pin is sealed-pin-behind (run sealed chain pin), a host behind the pin is the alarm sealed-host-behind-pin and another hash under a pinned epoch the alarm sealed-chain-fork, standard offered for a kind the pinned strict epoch floors the alarm sealed-host-below-floor, each exit 3 with nothing sealed. Encrypts only to the pinned set, never to one the host sends. A day (--valid-until, --document-date) is signed as SealedDates with --key, a signer key of the pinned strict epoch (Touch ID with Secretive), never in an SSH session, checked against the pin and sent beside the blob; a day without --key and --key without a day are usage errors.",
     examples: ["printf '%s' \"$VALUE\" | groundnote sealed create --scope acme --kind tax-id --subject entity/acme-e0042 --instance home"],
   },
   "sealed op": {

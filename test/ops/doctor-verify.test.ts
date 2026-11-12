@@ -15,7 +15,7 @@ function since(ageMs: number): string {
 }
 
 function facts(answer: Partial<VerificationAnswer>, change: Partial<VerificationFacts> = {}): VerificationFacts {
-  const full = VerificationAnswer.parse({ scope: "acme", unverified: [], failed: [], partly_readable: [], ...answer });
+  const full = VerificationAnswer.parse({ scope: "acme", unverified: [], failed: [], partly_readable: [], dates_unbound: [], dates_stated: 0, ...answer });
   return { host: true, now: NOW, sealed: true, scopes: [{ scope: "acme", ok: true, answer: full }], ...change };
 }
 
@@ -42,19 +42,29 @@ describe("doctor sealed verification (16.14 4e-1)", () => {
         partly_readable: [{ ref: REF, readable: [A], unreadable: [B] }],
       }),
     );
-    expect(statuses(findings)).toEqual({ "sealed-unverified": "ok", "sealed-verify-failed": "fail", "sealed-blob-partly-readable": "fail" });
+    expect(statuses(findings)).toEqual({ "sealed-unverified": "ok", "sealed-verify-failed": "fail", "sealed-blob-partly-readable": "fail", "sealed-dates-unbound": "ok" });
     expect(findings[1]?.message).toContain(`holder ${B}`);
     expect(findings[2]?.message).toContain(`readable: ${A}; not: ${B}`);
   });
 
   it("skips without a host, without the sealed block or without an answer, and warns for a refused scope", () => {
-    const skipAll = { "sealed-unverified": "skip", "sealed-verify-failed": "skip", "sealed-blob-partly-readable": "skip" };
+    const skipAll = { "sealed-unverified": "skip", "sealed-verify-failed": "skip", "sealed-blob-partly-readable": "skip", "sealed-dates-unbound": "skip" };
     expect(statuses(checkSealedVerification(facts({}, { host: false })))).toEqual(skipAll);
     expect(statuses(checkSealedVerification(facts({}, { sealed: false })))).toEqual(skipAll);
     expect(statuses(checkSealedVerification(facts({}, { scopes: null })))).toEqual(skipAll);
     const refused = checkSealedVerification(facts({}, { scopes: [{ scope: "acme", ok: false, code: "sealed-scope-off" }] }));
-    expect(statuses(refused)).toEqual({ "sealed-unverified": "warn", "sealed-verify-failed": "warn", "sealed-blob-partly-readable": "warn" });
+    expect(statuses(refused)).toEqual({ "sealed-unverified": "warn", "sealed-verify-failed": "warn", "sealed-blob-partly-readable": "warn", "sealed-dates-unbound": "warn" });
     expect(refused[0]?.message).toContain("sealed-scope-off");
+  });
+
+  it("sealed-dates-unbound (4e-1b): warns for a client version without signed days, counts host versions without a finding, green when bound", () => {
+    const unbound = checkSealedVerification(facts({ dates_unbound: [{ ref: REF }], dates_stated: 2 }))[3];
+    expect([unbound?.id, unbound?.status]).toEqual(["sealed-dates-unbound", "warn"]);
+    expect(unbound?.message).toContain(REF);
+    expect(unbound?.remedy).toContain("sealed create");
+    const stated = checkSealedVerification(facts({ dates_stated: 2 }))[3];
+    expect([stated?.status, stated?.message]).toEqual(["ok", expect.stringContaining("2 dated versions the host sealed")]);
+    expect(statuses(checkSealedVerification(facts({})))["sealed-dates-unbound"]).toBe("ok");
   });
 
   it("names at most five refs and counts the rest", () => {

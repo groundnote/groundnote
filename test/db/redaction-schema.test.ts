@@ -107,6 +107,8 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   sealed_operation: ["op", "statement", "drafted_by", "drafted_at"],
   sealed_operation_signature: ["op", "signature", "signer_fingerprint", "signed_at"],
   sealed_operation_revoke: ["op", "statement", "signature", "signer_fingerprint", "received_at"],
+  // 16.14 4e-1b: a signer's `SealedDates`; ids, the two days, a blob hash, fingerprints, times, no label and no value.
+  sealed_version_dates: ["entry_id", "statement", "signature", "signer_fingerprint", "received_at"],
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */

@@ -4,7 +4,7 @@ import type { Db } from "../db/connection.js";
 import type { EpochCode, Failure, PinConfirmCode, PinnedChains, PinnedEpoch, SealedContext, SignedBytes, Tier } from "./chain.js";
 import { baseOf, canonicalJson, effectiveChain, epochSha256, FUTURE_SKEW_MS, parseSignedStatement, pinDecision, recipientFingerprint, verifyNextEpoch, verifyPinConfirm } from "./chain.js";
 import { sshFingerprint } from "./ssh-signature.js";
-import type { RecipientSet, SealedSigner, SignerRole, SshFingerprint, Supersedes } from "./statements.js";
+import type { RecipientSet, SealedSigner, SignerRole, SshFingerprint, StrictRecipientSet, Supersedes } from "./statements.js";
 import { AgeRecipient, HolderId, RecipientSet as RecipientSetSchema, SealedSigner as SealedSignerSchema, SshPublicKey, sshKeyBlob } from "./statements.js";
 
 /**
@@ -203,6 +203,13 @@ export function sealingHead(db: Db): PinnedChains {
   const chains = readChains(db);
   const { pinned } = evidence(db, chains);
   return pinnedChains(chains.strict.findLast(pinned), chains.standard.findLast(pinned));
+}
+
+/** A stored strict epoch no rebase voided (D423), or undefined: the epochs a signer's `SealedDates` may name (16.14 4e-1b). */
+export function countingStrictEpoch(db: Db, epoch: number): StrictRecipientSet | undefined {
+  const entry = readChain(db, "strict")[epoch - 1];
+  if (entry?.voidedBy !== null || entry.set.tier !== "strict") return undefined;
+  return entry.set;
 }
 
 function failure<C>(code: C): Failure<C> {
