@@ -14,6 +14,8 @@ import { EvalRunAnswer, EvalStatusAnswer } from "../../../src/ops/cli-eval.js";
 import { FeedersStatus, NotionVerification } from "../../../src/ops/schemas.js";
 import { startStack, type Stack } from "../../e2e/stack.js";
 import { validConfig } from "../../support/config.js";
+import { insert } from "../../support/db.js";
+import { seedMeeting } from "../extraction/setup.js";
 import { evalDir, searchCases, writeSet } from "../quality/support.js";
 
 const stacks: Stack[] = [];
@@ -40,6 +42,24 @@ describe("the memory routes of the ops socket (docs/memory/extraction.md §6, do
     expect((await s.ops("/ops/extraction/acme/backfill", { expired: "yes" })).status).toBe(400);
     expect((await s.ops("/ops/extraction/acme/backfill", { faults: true })).status).toBe(400);
     expect((await s.opsGet("/ops/extraction/nope")).status).toBe(400);
+  });
+
+  it("queues with cut only the scope it names, counts per reason, and a second call queues nothing (D438)", async () => {
+    const s = await stack({ scopes: ["acme", "beta"] });
+    expect((await s.ops("/ops/scopes", { name: "beta" })).status).toBe(201);
+    const { profile_hash: hash } = ExtractionStatus.parse(await (await s.opsGet("/ops/extraction/acme")).json());
+    const files = ["acme", "beta"].map((scope) => new Database(join(s.dataDir, "scopes", `${scope}.sqlite`)));
+    const at = "2026-03-12T10:00:00Z";
+    for (const db of files) {
+      seedMeeting(db, "jamie:cut");
+      insert(db, "extraction_job", { seq: 1, id: "j-0001", source_id: "jamie:cut", source_version: 1, profile_hash: hash, state: "failed", outcome: JSON.stringify({ state: "failed", error: "token-limit:300000" }), created_at: at, updated_at: at });
+    }
+    const states = (): unknown[] => files.map((db) => db.prepare("SELECT state FROM extraction_job").pluck().get());
+    expect(await (await s.ops("/ops/extraction/acme/backfill", { cut: true })).json()).toEqual({ scope: "acme", created: 1, cut: { token_limit: 1, attachments_not_read: 0, token_limit_held: 0 } });
+    expect(states()).toEqual(["queued", "failed"]);
+    expect(await (await s.ops("/ops/extraction/acme/backfill", { cut: true })).json()).toEqual({ scope: "acme", created: 0, cut: { token_limit: 0, attachments_not_read: 0, token_limit_held: 0 } });
+    expect((await s.ops("/ops/extraction/acme/backfill", { cut: "yes" })).status).toBe(400);
+    for (const db of files) db.close();
   });
 
   it("refuses eval run while the service has no GROUNDNOTE_EVAL_DIR, never a directory from the request", async () => {
