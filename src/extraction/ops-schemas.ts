@@ -54,22 +54,39 @@ export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
 export const LEASE_EXPIRED = "lease-expired";
 
 /**
- * The body of the backfill route; `expired` also queues the jobs that ended as `failed(lease-expired)`, `cut` the
- * versions a job read only in part (D438).
+ * The body of the backfill route; `expired` also queues the jobs that ended as `failed(lease-expired)`. `cut` queues
+ * only the versions a job read in part (D438) and nothing else, so it goes with no `expired`. `dry_run` counts what the
+ * call would queue and keeps nothing.
  */
-export const BackfillRequest = z.object({ expired: z.boolean().optional(), cut: z.boolean().optional() }).strict();
+export const BackfillRequest = z
+  .object({ expired: z.boolean().optional(), cut: z.boolean().optional(), dry_run: z.boolean().optional() })
+  .strict()
+  .refine((b) => !(b.cut === true && b.expired === true), { message: "cut-without-expired", path: ["expired"] });
 export type BackfillRequest = z.infer<typeof BackfillRequest>;
+
+const Count = z.number().int().min(0);
 
 /**
  * `created` counts every job queued; `cut`, present only with the switch, the part `cut` queued, per reason, and the
  * token-limit jobs it held back because the limit of their kind is still no higher than the one they ran into.
+ * `dry_run`, present only with the switch: what would be queued (all of it rolled back), the jobs a version without a
+ * job of the current profile would get and the ended jobs that would run again, the tokens their claims would grant
+ * by the estimate from the text, and those tokens at the dearest rate of the price (null without one). A job over its
+ * limit or over 200 windows would wait as `job-limit` and is counted apart.
  */
 export const BackfillAnswer = z
   .object({
     scope: z.string(),
-    created: z.number().int().min(0),
-    cut: z
-      .object({ token_limit: z.number().int().min(0), attachments_not_read: z.number().int().min(0), token_limit_held: z.number().int().min(0) })
+    created: Count,
+    cut: z.object({ token_limit: Count, attachments_not_read: Count, token_limit_held: Count }).strict().optional(),
+    dry_run: z
+      .object({
+        versions_without_job: Count,
+        queued_again: Count,
+        over_limit: Count,
+        need_tokens: Count,
+        max_usd: z.number().min(0).nullable(),
+      })
       .strict()
       .optional(),
   })
