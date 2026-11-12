@@ -8,8 +8,10 @@ import type { CommandIo, OpsCall } from "../../src/ops/cli-io.js";
 import { ENROLL_TTL_MS } from "../../src/ops/keyholder-app.js";
 import type { SealedOps } from "../../src/ops/sealed-app.js";
 import { canonicalJson, recipientFingerprint } from "../../src/sealed/chain.js";
+import { ChannelPresence, type KeyholderChannelView } from "../../src/sealed/channel.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
-import { KEYGEN, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
+import { KEYGEN, recipientEntry, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
+import { chainKeys, pinEpoch, strictSet } from "../support/sealed-chain.js";
 import { tempDir } from "../support/db.js";
 import { FIXTURE_NOW, opsFixture, type OpsFixture } from "../support/ops.js";
 
@@ -136,7 +138,9 @@ describe("keyholder enroll, revoke and list with an X25519 recipient", () => {
       holders: [{
         id: "h-mini0001", kind: "always-on", status: "active", enrolled_at: FIXTURE_NOW.toISOString(), revoked_at: null,
         recipient_fingerprint: recipientFingerprint(identity.recipient), auth_key_fingerprint: sshFingerprint(auth.publicKey),
+        channel: null,
       }],
+      channel: { state: "off" },
     });
     expect(listed).not.toContain(identity.recipient);
     expect(listed).not.toContain(auth.publicKey.split(" ")[1]);
@@ -377,5 +381,82 @@ describe("the challenge file (review 2c-2, R1)", () => {
       recipient_fingerprint: recipientFingerprint(identity.recipient), auth_key_fingerprint: sshFingerprint(auth.publicKey),
       nonce_file: join(c.io.cwd, "h-strict01-enroll.nonce"),
     });
+  });
+});
+
+describe("keyholder list with the key-holder channel (16.14 4d-1)", () => {
+  const PIN = "d".repeat(64);
+  const seen = (minutes: number): Date => new Date(FIXTURE_NOW.getTime() + minutes * 60_000);
+
+  function channelView(): KeyholderChannelView {
+    const presence = new ChannelPresence();
+    const hello = (process: string) => ({ machine: "machine-host-1", process: process.repeat(32), state_id: "e".repeat(32) });
+    presence.hello("h-test0002", hello("1"), "10.0.0.9", seen(-3));
+    presence.hello("h-test0002", hello("2"), "10.0.0.9", seen(-2));
+    presence.hello("h-test0002", hello("1"), "10.0.0.9", seen(-1));
+    return { status: { state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" }, presence, host: { addresses: ["10.0.0.2"], machine: "machine-host-1" } };
+  }
+
+  it("shows the channel and, per holder, what it saw with the doctor signals", async () => {
+    const f = opsFixture({ sealed: SEALED, channel: channelView() });
+    for (const id of ["h-test0002", "h-test0003"]) {
+      const key = id === "h-test0002" ? auth : other;
+      f.stores.ops.db.prepare("INSERT INTO key_holder (id, kind, recipient, auth_key, enrolled_at) VALUES (?, 'always-on', ?, ?, ?)").run(id, id === "h-test0002" ? identity.recipient : (await generateKey()).recipient, key.publicKey, FIXTURE_NOW.toISOString());
+    }
+    const c = cli(f);
+    expect(await run(c, "keyholder list", ["--json"])).toBe(0);
+    const listed = JSON.parse(c.out.pop() ?? "") as { holders: { id: string; channel: unknown }[]; channel: unknown };
+    expect(listed.channel).toEqual({ state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" });
+    expect(listed.holders.map((h) => [h.id, h.channel])).toEqual([
+      ["h-test0002", { last_contact: seen(-1).toISOString(), peer: "10.0.0.9", machine: "machine-host-1", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: "machine-id", duplicate: true }],
+      ["h-test0003", null],
+    ]);
+    expect(await run(c, "keyholder list", [])).toBe(0);
+    const human = c.err.join("");
+    expect(human).toContain(`channel open on 10.0.0.2:8443, TLS key SPKI SHA-256 ${PIN}`);
+    expect(human).toContain("same machine as the host (machine-id); two processes alternate");
+    expect(human).toContain("channel   no contact since the service started");
+  });
+
+  it("keyholder channel init writes key and certificate once and prints the pin, refusing a second time without --force", async () => {
+    const root = join(tempDir("groundnote-channel-init-"), "keys");
+    const base = cli(opsFixture());
+    const c = { ...base, io: { ...base.io, env: { GROUNDNOTE_KEY_DIR: root } } };
+    expect(await run(c, "keyholder channel", ["init", "--json"])).toBe(0);
+    const first = JSON.parse(c.out.pop() ?? "") as { directory: string; spki_sha256: string; not_after: string };
+    expect(first.directory).toBe(join(root, "channel"));
+    expect(first.spki_sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(c.out.join("") + c.err.join("")).not.toContain("PRIVATE KEY");
+    await expect(run(c, "keyholder channel", ["init"])).rejects.toMatchObject({ code: "sealed-channel-tls-exists" });
+    expect(await run(c, "keyholder channel", ["init", "--force", "--json"])).toBe(0);
+    expect((JSON.parse(c.out.pop() ?? "") as { spki_sha256: string }).spki_sha256).not.toBe(first.spki_sha256);
+    await expect(run(c, "keyholder channel", ["rotate"])).rejects.toMatchObject({ code: "usage", message: "keyholder channel needs init" });
+  });
+});
+
+describe("an auth_key a chain shows (review of 4d-1)", () => {
+  const WITH_ACME: SealedOps = { ...SEALED, config: { ...SEALED.config, scopes: { acme: { tier: "strict", detection: "off" } } } };
+
+  it("is refused at start when a chain names it as a signer's key or a holder's signing_key", async () => {
+    const keys = await chainKeys();
+    const f = opsFixture({ sealed: WITH_ACME });
+    f.stores.scopes.create("acme");
+    await pinEpoch(f.stores.scopes.open("acme"), keys, strictSet(keys, 1));
+    for (const key of [keys.online.publicKey, keys.interactiveKey.publicKey]) {
+      const response = await f.post("/ops/keyholders/enroll", { holder: "h-test0004", kind: "always-on", recipient: identity.recipient, auth_key: key });
+      expect([response.status, await response.json()]).toEqual([409, { error: "sealed-holder-auth-key-in-chain" }]);
+    }
+    expect(f.stores.ops.db.prepare("SELECT count(*) AS n FROM sealed_enroll_challenge").get()).toEqual({ n: 0 });
+  });
+
+  it("is refused at finish when a chain named it after the start", async () => {
+    const base = await chainKeys();
+    const keys = { ...base, interactiveKey: auth, interactive: recipientEntry("interactive", tagRecipient(), auth.publicKey) };
+    const f = opsFixture({ sealed: WITH_ACME });
+    f.stores.scopes.create("acme");
+    const started = await start(f, "h-test0005");
+    await pinEpoch(f.stores.scopes.open("acme"), keys, strictSet(keys, 1));
+    expect(await finish(f, started)).toEqual({ status: 409, body: { error: "sealed-holder-auth-key-in-chain" } });
+    expect(f.stores.ops.db.prepare("SELECT count(*) AS n FROM key_holder").get()).toEqual({ n: 0 });
   });
 });

@@ -13,6 +13,7 @@ import { jsonLogger } from "../../src/log.js";
 import { KeyDirectory } from "../../src/keys/directory.js";
 import { createOpsApp, type FeederOps, type MemoryOps, type OpsDeps, type VectorIndexOps } from "../../src/ops/app.js";
 import type { SealedOps } from "../../src/ops/sealed-app.js";
+import type { KeyholderChannelView } from "../../src/sealed/channel.js";
 import { openStores, tempDir, type Stores } from "./db.js";
 import { randomSecret } from "./secrets.js";
 
@@ -37,6 +38,8 @@ export interface OpsFixtureOptions {
   feeders?: FeederOps;
   memory?: MemoryOps;
   sealed?: SealedOps | null;
+  /** The key-holder channel `keyholder list` shows; none unless set. */
+  channel?: KeyholderChannelView;
   /** Defaults to `dev-token`. */
   authMode?: OpsDeps["authMode"];
 }
@@ -76,6 +79,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
     feeders: options.feeders ?? NO_FEEDERS,
     memory: options.memory ?? NO_MEMORY,
     sealed: options.sealed ?? null,
+    channel: options.channel,
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),
     probe: options.probe ?? ((scopes) => probeBackups({ ...base, snapshot: vacuumInto }, scopes)),

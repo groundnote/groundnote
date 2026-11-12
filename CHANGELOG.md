@@ -31,6 +31,14 @@ All notable changes to this project are documented here. The format follows
   /v1/sealed/operations/:op/signature` and `/revoke`. The host sets kind, subject and labels from the store, scans the
   purpose note for secrets and injection signals (`422 purpose-sensitive`) and checks a signature or a `revoke-op` only
   against the strict sealing head. No MCP tool before PR 5.
+- Key-holder channel on the host (architecture.md §16.14 4d-1, D434, D439), closed unless `sealed.channel.listen` names a
+  private address: `groundnote keyholder channel init` writes its TLS key and self-signed certificate into the key
+  directory and prints the SPKI pin; the service only reads them and listens with TLS 1.3. A channel message signs `{v,
+  instance, holder, method, path, body_sha256, at, nonce}` with the holder's `auth_key` under
+  `groundnote-sealed-channel`; the host binds every field to the request, resolves the holder by the id the message
+  names and runs every check that needs no process before `ssh-keygen` (`401 keyholder-auth`, `503 keyholder-busy`).
+  Routes `GET /keyholder/v1/chains` and `POST /keyholder/v1/hello`; `keyholder list` shows the channel and what it saw
+  of each holder; doctor `sealed-channel`, `sealed-holder-same-machine` and `sealed-holder-duplicate`.
 - The same statement of the same source files no second proposal (D437, issue #151): after a miss of the quote key,
   an extraction proposal is compared by `statementKey` with the heads of its source (any version, same scope). A
   match answers `duplicate` with the new optional `match: "statement"`, keeps the new quote as a further

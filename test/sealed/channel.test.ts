@@ -1,0 +1,357 @@
+import { randomBytes } from "node:crypto";
+import { beforeAll, describe, expect, it } from "vitest";
+import { privateListenAddress } from "../../src/config/sealed.js";
+import { createKeyholderChannelApp } from "../../src/http/keyholder-channel.js";
+import { jsonLogger } from "../../src/log.js";
+import { canonicalJson } from "../../src/sealed/chain.js";
+import type { EpochOut } from "../../src/sealed/chain-store.js";
+import {
+  CHANNEL_MESSAGE_HEADER,
+  chainKeys,
+  CHANNEL_SIGNATURE_HEADER,
+  ChannelPresence,
+  NonceWindow,
+  sameMachineSignal,
+  sha256Hex,
+  SpawnBudget,
+  type ChannelGate,
+  type ChannelHolder,
+  type HolderPresence,
+} from "../../src/sealed/channel.js";
+import { SEALED_CHANNEL_NAMESPACE, SEALED_ENROLL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import { sshKeyBlob } from "../../src/sealed/statements.js";
+import { holderId, KEYGEN, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
+import { chainKeys as testChainKeys, strictSet } from "../support/sealed-chain.js";
+
+// Invented holders and keys only (AGENTS.md); X25519 and ed25519 test keys, never a Secure Enclave key (16.9).
+const NOW = new Date("2026-11-12T10:00:00.000Z");
+const A = holderId();
+const B = holderId();
+const C = holderId();
+const REVOKED = holderId();
+const UNKNOWN = holderId();
+let keyA: SshTestKey;
+let keyB: SshTestKey;
+let keyC: SshTestKey;
+
+beforeAll(() => {
+  keyA = sshKey();
+  keyB = sshKey();
+  keyC = sshKey("ecdsa");
+});
+
+function epoch(scope: string, n: number, holders: readonly string[], receivedAt: string, confirmedAt: readonly string[] = []): EpochOut {
+  const recipients = holders.map((holder) => ({ holder, kind: "always-on", recipient: `age1${scope}${String(n)}`, fingerprint: "0".repeat(64) }));
+  return {
+    tier: "strict",
+    epoch: n,
+    statement: `{"scope":"${scope}","epoch":${String(n)}}`,
+    signature: `sig-${scope}-${String(n)}`,
+    signer_fingerprint: "SHA256:invented",
+    signer_role: "online",
+    received_at: receivedAt,
+    voided_by: null,
+    signers: { before: [], after: [] },
+    recipients: { before: [], after: recipients },
+    confirmations: confirmedAt.map((at) => ({ holder: holders[0] ?? "", statement: "{}", signature: "sig", received_at: at })),
+  };
+}
+
+const EPOCHS: Record<string, EpochOut[]> = {
+  acme: [epoch("acme", 1, [A], "2026-11-01T00:00:00.000Z"), epoch("acme", 2, [A, B], "2026-11-10T00:00:00.000Z")],
+  other: [epoch("other", 1, [B], "2026-11-02T00:00:00.000Z", ["2026-11-11T00:00:00.000Z"])],
+};
+
+function harness(verifyGate?: Promise<void>, startedAt: Date = new Date(NOW.getTime() - 60 * 60_000), inChain: readonly string[] = [], brokenStore = false) {
+  const asked: string[] = [];
+  const spawns: (readonly string[])[] = [];
+  const chainReads = { count: 0 };
+  const holders = new Map<string, ChannelHolder>([
+    [A, { auth_key: keyA.publicKey, revoked: false }],
+    [B, { auth_key: keyB.publicKey, revoked: false }],
+    [C, { auth_key: keyC.publicKey, revoked: false }],
+    [REVOKED, { auth_key: keyA.publicKey, revoked: true }],
+  ]);
+  const clock = { now: NOW };
+  const gate: ChannelGate = {
+    instance: "inst-a",
+    keygen: KEYGEN,
+    holder: (id) => {
+      asked.push(id);
+      return holders.get(id);
+    },
+    nonces: new NonceWindow(),
+    budget: new SpawnBudget(),
+    verify: async (input) => {
+      spawns.push(input.signers);
+      await verifyGate;
+      return verifySshSignature(input);
+    },
+    now: () => clock.now,
+    startedAt,
+    chainKeys: () => {
+      chainReads.count += 1;
+      return new Set(inChain.map((key) => sshKeyBlob(key).toString("base64")));
+    },
+  };
+  const presence = new ChannelPresence();
+  const logs: string[] = [];
+  const epochs = (scope: string): EpochOut[] => {
+    if (scope === "other" && brokenStore) throw new Error(`invented failure in ${scope} at /srv/secret/path`);
+    return EPOCHS[scope] ?? [];
+  };
+  const app = createKeyholderChannelApp({ gate, presence, scopes: ["acme", "other"], epochs, peer: () => "10.0.0.7", log: jsonLogger((line) => logs.push(line)) });
+  return { app, asked, spawns, presence, clock, logs, chainReads };
+}
+
+interface Signed {
+  bytes: Buffer;
+  headers: Record<string, string>;
+}
+
+function signed(key: SshTestKey, fields: Record<string, unknown>, namespace: string = SEALED_CHANNEL_NAMESPACE): Signed {
+  const message = {
+    v: 1,
+    instance: "inst-a",
+    method: "GET",
+    path: "/keyholder/v1/chains",
+    body_sha256: sha256Hex(new Uint8Array()),
+    at: NOW.toISOString(),
+    nonce: randomBytes(32).toString("hex"),
+    ...fields,
+  };
+  const bytes = Buffer.from(canonicalJson(message), "utf8");
+  const signature = sshSign(key, namespace, bytes);
+  return { bytes, headers: { [CHANNEL_MESSAGE_HEADER]: bytes.toString("base64"), [CHANNEL_SIGNATURE_HEADER]: Buffer.from(signature, "utf8").toString("base64") } };
+}
+
+const HELLO = JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32) });
+
+describe("key-holder channel (16.14 4d-1)", () => {
+  it("serves a holder the stored sets and confirmations of exactly the scopes whose chains name it", async () => {
+    const h = harness();
+    const forA = await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers });
+    expect(forA.status).toBe(200);
+    const bodyA = (await forA.json()) as { scopes: { scope: string; epochs: { epoch: number }[] }[] };
+    expect(bodyA.scopes.map((s) => s.scope)).toEqual(["acme"]);
+    expect(bodyA.scopes[0]?.epochs.map((e) => e.epoch)).toEqual([1, 2]);
+    const forC = await h.app.request("/keyholder/v1/chains", { headers: signed(keyC, { holder: C }).headers });
+    expect(await forC.json()).toEqual({ scopes: [] });
+  });
+
+  it("`since` keeps epochs received or confirmed after it", async () => {
+    const h = harness();
+    const path = "/keyholder/v1/chains?since=2026-11-05T00:00:00.000Z";
+    const answer = await h.app.request(path, { headers: signed(keyB, { holder: B, path }).headers });
+    const body = (await answer.json()) as { scopes: { scope: string; epochs: { epoch: number }[] }[] };
+    expect(body.scopes.map((s) => [s.scope, s.epochs.map((e) => e.epoch)])).toEqual([["acme", [2]], ["other", [1]]]);
+  });
+
+  it("refuses an enrollment signature replayed on the channel, and a channel signature at enroll finish (D425 S3)", async () => {
+    const h = harness();
+    const enroll = await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }, SEALED_ENROLL_NAMESPACE).headers });
+    expect(enroll.status).toBe(401);
+    expect(await enroll.json()).toEqual({ error: "keyholder-auth" });
+    const channel = signed(keyA, { holder: A });
+    const signature = Buffer.from(channel.headers[CHANNEL_SIGNATURE_HEADER] ?? "", "base64").toString("utf8");
+    const atFinish = await verifySshSignature({ keygen: KEYGEN, namespace: SEALED_ENROLL_NAMESPACE, message: channel.bytes, signature, signers: [keyA.publicKey] });
+    expect(atFinish).toEqual({ ok: false, code: "sealed-signature-invalid" });
+  });
+
+  it("checks a message naming holder A against A's auth_key only, never looking a holder up by the signing key", async () => {
+    const h = harness();
+    const answer = await h.app.request("/keyholder/v1/chains", { headers: signed(keyB, { holder: A }).headers });
+    expect(answer.status).toBe(401);
+    expect(h.asked).toEqual([A]);
+    expect(h.spawns).toEqual([[keyA.publicKey]]);
+  });
+
+  it("refuses a signed message replayed with another method, path, query, body or instance, without a spawn", async () => {
+    const h = harness();
+    const get = signed(keyA, { holder: A });
+    expect((await h.app.request("/keyholder/v1/chains", { method: "POST", headers: get.headers })).status).toBe(401);
+    expect((await h.app.request("/keyholder/v1/hello", { headers: get.headers })).status).toBe(401);
+    expect((await h.app.request("/keyholder/v1/chains?since=2026-11-01T00:00:00.000Z", { headers: get.headers })).status).toBe(401);
+    const hello = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(HELLO)) });
+    const otherBody = HELLO.replace("machine-holder-1", "machine-holder-2");
+    expect((await h.app.request("/keyholder/v1/hello", { method: "POST", headers: hello.headers, body: otherBody })).status).toBe(401);
+    const foreign = signed(keyA, { holder: A, instance: "inst-b" });
+    expect((await h.app.request("/keyholder/v1/chains", { headers: foreign.headers })).status).toBe(401);
+    expect(h.spawns).toEqual([]);
+  });
+
+  it("refuses a message dated before the service started, within the window too, without a spawn (S3)", async () => {
+    const h = harness(undefined, new Date(NOW.getTime() - 60_000));
+    const before = new Date(NOW.getTime() - 60_000 - 1).toISOString();
+    expect((await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A, at: before }).headers })).status).toBe(401);
+    expect(h.spawns).toEqual([]);
+    const atStart = new Date(NOW.getTime() - 60_000).toISOString();
+    expect((await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A, at: atStart }).headers })).status).toBe(200);
+  });
+
+  it("refuses a holder whose auth_key stands in a chain as a signing or signer key, without a spawn", async () => {
+    const h = harness(undefined, undefined, [keyA.publicKey]);
+    expect((await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers })).status).toBe(401);
+    expect(h.spawns).toEqual([]);
+    expect((await h.app.request("/keyholder/v1/chains", { headers: signed(keyB, { holder: B }).headers })).status).toBe(200);
+  });
+
+  it("reads no chain for a message that fails a cheaper check: stale, replayed or without a place", async () => {
+    let open = (): void => undefined;
+    const h = harness(new Promise((resolve) => (open = resolve)), undefined, [keyC.publicKey]);
+    const stale = new Date(NOW.getTime() - 5 * 60_000 - 1).toISOString();
+    expect((await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A, at: stale }).headers })).status).toBe(401);
+    expect(h.chainReads.count).toBe(0);
+    const first = h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.chainReads.count).toBe(1);
+    expect((await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers })).status).toBe(503);
+    expect(h.chainReads.count).toBe(1);
+    open();
+    expect((await first).status).toBe(200);
+  });
+
+  it("collects the keys a chain shows: signers and each holder's signing_key", async () => {
+    const keys = await testChainKeys();
+    const set = strictSet(keys, 1);
+    const stored: EpochOut = { ...epoch("acme", 1, [], "2026-11-01T00:00:00.000Z"), statement: canonicalJson(set) };
+    const found = chainKeys([stored]);
+    for (const key of [keys.online.publicKey, keys.recovery.publicKey, keys.interactiveKey.publicKey]) expect(found.has(sshKeyBlob(key).toString("base64"))).toBe(true);
+    expect(found.has(sshKeyBlob(keyA.publicKey).toString("base64"))).toBe(false);
+    expect(chainKeys([{ ...stored, statement: "not json" }]).size).toBe(0);
+  });
+
+  it("answers a fault as JSON 500 internal and logs only its class and a request id (R2)", async () => {
+    const h = harness(undefined, undefined, [], true);
+    const answer = await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers });
+    expect(answer.status).toBe(500);
+    const body = (await answer.json()) as { error: string; message: string };
+    expect(body.error).toBe("internal");
+    const line = JSON.parse(h.logs.at(-1) ?? "{}") as Record<string, unknown>;
+    expect(line).toMatchObject({ event: "keyholder-channel-internal", name: "Error", level: "error" });
+    expect(body.message).toBe(`request ${String(line.request_id)}`);
+    expect(h.logs.join("")).not.toContain("/srv/secret/path");
+  });
+
+  it("refuses a body over 64 KiB with 413, with and without Content-Length, before any check of the message (R3)", async () => {
+    const h = harness();
+    const big = "x".repeat(64 * 1024 + 1);
+    const headers = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(big)) }).headers;
+    const sized = await h.app.request("/keyholder/v1/hello", { method: "POST", headers, body: big });
+    expect([sized.status, await sized.json()]).toEqual([413, { error: "payload-too-large" }]);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 65; i++) controller.enqueue(new Uint8Array(1024).fill(120));
+        controller.close();
+      },
+    });
+    const chunked = await h.app.request("/keyholder/v1/hello", { method: "POST", headers, body: stream, duplex: "half" });
+    expect([chunked.status, await chunked.json()]).toEqual([413, { error: "payload-too-large" }]);
+    expect(h.spawns).toEqual([]);
+    expect(h.asked).toEqual([]);
+  });
+
+  it("refuses signed bytes that are not the canonical form, without a spawn", async () => {
+    const h = harness();
+    const message = { v: 1, holder: A, instance: "inst-a", method: "GET", path: "/keyholder/v1/chains", body_sha256: sha256Hex(new Uint8Array()), at: NOW.toISOString(), nonce: "c".repeat(64) };
+    const bytes = Buffer.from(JSON.stringify(message), "utf8");
+    const headers = { [CHANNEL_MESSAGE_HEADER]: bytes.toString("base64"), [CHANNEL_SIGNATURE_HEADER]: Buffer.from(sshSign(keyA, SEALED_CHANNEL_NAMESPACE, bytes), "utf8").toString("base64") };
+    expect((await h.app.request("/keyholder/v1/chains", { headers })).status).toBe(401);
+    expect(h.spawns).toEqual([]);
+  });
+
+  it("refuses an unknown, revoked, stale, future or replayed message without a spawn", async () => {
+    const h = harness();
+    const late = new Date(NOW.getTime() - 5 * 60_000 - 1).toISOString();
+    const early = new Date(NOW.getTime() + 5 * 60_000 + 1).toISOString();
+    for (const fields of [{ holder: UNKNOWN }, { holder: REVOKED }, { holder: A, at: late }, { holder: A, at: early }]) {
+      const answer = await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, fields).headers });
+      expect(answer.status).toBe(401);
+      expect(await answer.json()).toEqual({ error: "keyholder-auth" });
+    }
+    expect(h.spawns).toEqual([]);
+    const once = signed(keyA, { holder: A });
+    expect((await h.app.request("/keyholder/v1/chains", { headers: once.headers })).status).toBe(200);
+    expect((await h.app.request("/keyholder/v1/chains", { headers: once.headers })).status).toBe(401);
+    expect(h.spawns).toHaveLength(1);
+  });
+
+  it("gives one check per holder at a time and a fixed number per instance; a message without a place gets 503", async () => {
+    const budget = new SpawnBudget(2);
+    const releaseA = budget.acquire(A);
+    expect(releaseA).not.toBeNull();
+    expect(budget.acquire(A)).toBeNull();
+    expect(budget.acquire(B)).not.toBeNull();
+    expect(budget.acquire(C)).toBeNull();
+    releaseA?.();
+    expect(budget.acquire(C)).not.toBeNull();
+
+    let open = (): void => undefined;
+    const h = harness(new Promise((resolve) => (open = resolve)));
+    const first = h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers });
+    const second = await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers });
+    expect(second.status).toBe(503);
+    expect(await second.json()).toEqual({ error: "keyholder-busy" });
+    open();
+    expect((await first).status).toBe(200);
+  });
+
+  it("records the hello of an authenticated holder: last contact, peer, machine, process and state_id", async () => {
+    const h = harness();
+    const hello = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(HELLO)) });
+    expect((await h.app.request("/keyholder/v1/hello", { method: "POST", headers: hello.headers, body: HELLO })).status).toBe(204);
+    expect(h.presence.list()).toEqual([{ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32) }]);
+    const bad = JSON.stringify({ machine: "m", process: "x", state_id: "b".repeat(32) });
+    const refused = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(bad)) });
+    expect((await h.app.request("/keyholder/v1/hello", { method: "POST", headers: refused.headers, body: bad })).status).toBe(400);
+  });
+
+  it("binds only a literal private address", () => {
+    for (const host of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.1", "100.64.0.1", "100.127.255.254", "::1", "fd12:3456::1", "fc00::1"]) {
+      expect(privateListenAddress(host), host).toBe(true);
+    }
+    for (const host of ["0.0.0.0", "8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1", "::", "2001:db8::1", "fe80::1", "localhost", "example.invalid"]) {
+      expect(privateListenAddress(host), host).toBe(false);
+    }
+  });
+});
+
+describe("doctor signals of the channel (16.14 4d-1)", () => {
+  const seen = (fields: Partial<HolderPresence>): HolderPresence => ({ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: null, state_id: null, ...fields });
+  const host = { addresses: ["10.0.0.2", "fd00::2"], machine: "machine-host-1" };
+
+  it("names the signal that host and holder share a machine, and none otherwise", () => {
+    expect(sameMachineSignal(seen({ peer: "127.0.0.1" }), host)).toBe("peer-loopback");
+    expect(sameMachineSignal(seen({ peer: "::ffff:127.0.0.1" }), host)).toBe("peer-loopback");
+    expect(sameMachineSignal(seen({ peer: "::1" }), host)).toBe("peer-loopback");
+    expect(sameMachineSignal(seen({ peer: "10.0.0.2" }), host)).toBe("peer-own-address");
+    expect(sameMachineSignal(seen({ machine: "machine-host-1" }), host)).toBe("machine-id");
+    expect(sameMachineSignal(seen({}), host)).toBeNull();
+    expect(sameMachineSignal(seen({ peer: null, machine: null }), { addresses: [], machine: null })).toBeNull();
+  });
+
+  const at = (minutes: number): Date => new Date(NOW.getTime() + minutes * 60_000);
+  const hello = (process: string) => ({ machine: "machine-holder-1", process: process.repeat(32), state_id: "b".repeat(32) });
+
+  it("alternating process values of one holder within 15 minutes are a duplicate", () => {
+    const presence = new ChannelPresence();
+    presence.hello(A, hello("1"), null, at(0));
+    presence.hello(A, hello("2"), null, at(1));
+    expect(presence.duplicate(A, at(1))).toBe(false);
+    presence.hello(A, hello("1"), null, at(2));
+    expect(presence.duplicate(A, at(2))).toBe(true);
+  });
+
+  it("a restart brings a new value and never the old one back, so it is no duplicate", () => {
+    const presence = new ChannelPresence();
+    presence.hello(A, hello("1"), null, at(0));
+    presence.hello(A, hello("1"), null, at(5));
+    presence.hello(A, hello("2"), null, at(6));
+    presence.hello(A, hello("2"), null, at(11));
+    expect(presence.duplicate(A, at(11))).toBe(false);
+    presence.hello(B, hello("1"), null, at(0));
+    presence.hello(B, hello("2"), null, at(20));
+    presence.hello(B, hello("3"), null, at(40));
+    expect(presence.duplicate(B, at(40))).toBe(false);
+  });
+});

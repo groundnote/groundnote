@@ -3,12 +3,15 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import type { OpsStore } from "../db/ops-store.js";
+import type { ScopeStore } from "../db/scope-store.js";
+import { listEpochs } from "../sealed/chain-store.js";
 import { capIssues } from "../domain/schemas.js";
 import { encryptToRecipients } from "../keys/age.js";
 import type { Logger } from "../log.js";
 import { canonicalJson, recipientFingerprint } from "../sealed/chain.js";
+import { chainKeys, sameMachineSignal, type KeyholderChannelView, type SameMachineSignal } from "../sealed/channel.js";
 import { SEALED_ENROLL_NAMESPACE, sshFingerprint, verifySshSignature } from "../sealed/ssh-signature.js";
-import { AgeRecipient, HolderId, SshPublicKey } from "../sealed/statements.js";
+import { AgeRecipient, HolderId, SshPublicKey, sshKeyBlob } from "../sealed/statements.js";
 import type { SealedOps } from "./sealed-app.js";
 
 /**
@@ -21,8 +24,12 @@ import type { SealedOps } from "./sealed-app.js";
 export interface KeyholderRouteDeps {
   sealed: SealedOps | null;
   ops: OpsStore;
+  /** The scope files, for the keys their chains show (`chainKeys`). */
+  scopes: ScopeStore;
   log: Logger;
   now: () => Date;
+  /** The key-holder channel (16.14 4d-1); absent where the service runs none, as in tests of other routes. */
+  channel?: KeyholderChannelView | undefined;
 }
 
 /** Host on the Mini, holder on the MacBook: two transfers, a decryption and Touch ID; the challenge stays single use (D425). */
@@ -83,12 +90,47 @@ function sha256(text: string): Buffer {
   return createHash("sha256").update(text, "utf8").digest();
 }
 
+/**
+ * The `auth_key` stands in no stored chain as a signer's key or a holder's `signing_key` (review of 4d-1): a chain is
+ * public, so such a key would let whoever read it take the holder's place on the channel. The channel refuses the case
+ * as well, since a chain may name the key after the enrollment.
+ */
+function authKeyInChain(deps: KeyholderRouteDeps, sealed: SealedOps, authKey: string): boolean {
+  const blob = sshKeyBlob(authKey).toString("base64");
+  return Object.keys(sealed.config.scopes).some((scope) => deps.scopes.exists(scope) && chainKeys(listEpochs(deps.scopes.open(scope))).has(blob));
+}
+
 /** Ops 0042 holds one holder per id, recipient and `auth_key`, revoked rows included; this names which one is taken first. */
 function holderConflict(db: Db, id: string, recipient: string, authKey: string): string | null {
   if (db.prepare("SELECT 1 FROM key_holder WHERE id = ?").get(id) !== undefined) return "sealed-holder-exists";
   if (db.prepare("SELECT 1 FROM key_holder WHERE recipient = ?").get(recipient) !== undefined) return "sealed-holder-recipient-taken";
   if (db.prepare("SELECT 1 FROM key_holder WHERE auth_key = ?").get(authKey) !== undefined) return "sealed-holder-auth-key-taken";
   return null;
+}
+
+/** What the channel saw of a holder since the service started, in memory only (16.14 4d-1); null before its first contact. */
+export interface HolderChannelOut {
+  last_contact: string;
+  peer: string | null;
+  machine: string | null;
+  process: string | null;
+  state_id: string | null;
+  same_machine: SameMachineSignal | null;
+  duplicate: boolean;
+}
+
+function channelOf(channel: KeyholderChannelView | undefined, id: string, now: Date): HolderChannelOut | null {
+  const seen = channel?.presence.list().find((presence) => presence.holder === id);
+  if (channel === undefined || seen === undefined) return null;
+  return {
+    last_contact: seen.last_contact,
+    peer: seen.peer,
+    machine: seen.machine,
+    process: seen.process,
+    state_id: seen.state_id,
+    same_machine: sameMachineSignal(seen, channel.host),
+    duplicate: channel.presence.duplicate(id, now),
+  };
 }
 
 function holderOut(row: HolderRow): KeyholderOut {
@@ -124,6 +166,7 @@ async function start(deps: KeyholderRouteDeps, sealed: SealedOps, input: unknown
   const db = deps.ops.db;
   const conflict = holderConflict(db, holder, recipient, authKey);
   if (conflict !== null) return fail(409, conflict);
+  if (authKeyInChain(deps, sealed, authKey)) return fail(409, "sealed-holder-auth-key-in-chain");
   const now = deps.now();
   const id = randomBytes(16).toString("hex");
   const nonce = randomBytes(32).toString("hex");
@@ -165,6 +208,10 @@ async function finish(deps: KeyholderRouteDeps, sealed: SealedOps, input: unknow
     deps.log.info("sealed-enroll-refused", { holder: row.holder_id, code: "sealed-enroll-nonce" });
     return fail(409, "sealed-enroll-nonce");
   }
+  if (authKeyInChain(deps, sealed, row.auth_key)) {
+    deps.log.info("sealed-enroll-refused", { holder: row.holder_id, code: "sealed-holder-auth-key-in-chain" });
+    return fail(409, "sealed-holder-auth-key-in-chain");
+  }
   const enrolledAt = now.toISOString();
   const conflict = db.transaction((): string | null => {
     const taken = holderConflict(db, row.holder_id, row.recipient, row.auth_key);
@@ -199,7 +246,8 @@ export function registerKeyholders(app: Hono, deps: KeyholderRouteDeps): void {
   app.get("/ops/keyholders", (c) => {
     if (deps.sealed === null) return fail(409, "sealed-off");
     const rows = deps.ops.db.prepare("SELECT * FROM key_holder ORDER BY enrolled_at, id").all() as HolderRow[];
-    return c.json({ holders: rows.map(holderOut) }, 200);
+    const now = deps.now();
+    return c.json({ holders: rows.map((row) => ({ ...holderOut(row), channel: channelOf(deps.channel, row.id, now) })), channel: deps.channel?.status ?? { state: "off" } }, 200);
   });
 
   app.post("/ops/keyholders/enroll", async (c) => {

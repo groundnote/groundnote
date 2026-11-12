@@ -38,6 +38,7 @@ the CLI runs as `docker exec groundnote groundnote …`. On a machine without Do
 | Decide what a person approves and what the code adopts | [Approval and autonomy](approval-and-autonomy.md) |
 | Check that tokens, keys and data are protected | [Security checklist](security.md) |
 | Back up, restore, move and upgrade | [Backup, restore, upgrade](backup-restore-upgrade.md) |
+| Open the key-holder channel of the sealed store (test instances only) | [Key-holder channel](keyholder-channel.md) |
 | Read `doctor`, the nightly runs and the common failures | [Operations](operations.md) |
 | Extraction profiles and stored tokens | [Profiles and vault](profiles-and-vault.md) |
 | Quick answers | [FAQ](faq.md) |

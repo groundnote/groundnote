@@ -3848,13 +3848,33 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 - Security review: rendering from signed bytes only (S8); no forwarded agent; the `ssh-keygen` path trusted; the bound
   held locally; a draft the host changed is caught.
 
-**4d-1 Key-holder channel on the host** (R4).
+**4d-1 Key-holder channel on the host** (R4). **Built** (2026-11-12, D439): the message form and its pre-checks
+(`src/sealed/channel.ts`: `ChannelMessage`, `authenticateChannel`, `NonceWindow`, `SpawnBudget` with one check per holder and
+four per instance, `ChannelPresence` with `duplicate`, `sameMachineSignal`), the namespace `SEALED_CHANNEL_NAMESPACE` beside
+the enroll namespace, the routes and the listener in `src/http/keyholder-channel.ts` (TLS 1.3 only), the TLS key in
+`src/keys/channel-tls.ts`, the wiring in `src/main.ts`, `keyholder list` with the channel and doctor. Confirmed by the
+coordinator (2026-11-12): `POST /keyholder/v1/hello` with `{machine, process, state_id}` (strict; `process` 32 hex
+characters); the message travels base64 in the header `x-groundnote-channel`, the armored SSH signature base64 in
+`x-groundnote-channel-signature`; `since` keeps an epoch received after it or with a pin confirmation received after it.
+Body limit 64 KiB (`413 payload-too-large`), before the message is read.
 
-- Config (R11, proposed, a new key of 16.3): `sealed.channel.listen` with host and port of a private interface
-  (loopback, RFC 1918, 100.64.0.0/10, fc00::/7; any other address refused). The channel's TLS key is generated into
-  the key directory at the first start with the block, never printed; doctor shows its fingerprint.
+- Config (R11, a new key of 16.3): `sealed.channel.listen` with `host` and `port` of a private interface (loopback,
+  RFC 1918, 100.64.0.0/10, fc00::/7, a literal address; any other refused, `privateListenAddress` in
+  `src/config/sealed.ts`). Without it nothing listens. **The TLS key** (D439, decided by the coordinator 2026-11-12,
+  instead of a key the service generates at its first start, since the service only reads the key directory, which may be a
+  read-only mount, redaction.md section 9, D115): `groundnote keyholder channel init [--force]` writes an ECDSA P-256 key
+  and a self-signed X.509 v3 certificate (minimal DER from `node:crypto`, no dependency, no `openssl` at run time, valid
+  five years; `basicConstraints` critical with `cA` false, `keyUsage` critical with `digitalSignature` only,
+  `extKeyUsage` `serverAuth`, S2 of the security review; written through the shared `writeAtomically` of
+  `src/sealed/atomic-file.ts` under the lock `init.lock`, `sealed-channel-tls-busy` while another run holds it) to `<GROUNDNOTE_KEY_DIR>/channel/tls.key` and `tls.crt` (directory 0700, files 0600, never overwritten
+  without `--force`) and prints the pin, the SHA-256 of the certificate's SubjectPublicKeyInfo, never the key. The
+  service only reads them, with the rights of every key file and the pair checked (a directory it may not read is
+  `unreadable`, never `missing`); missing, unreadable or outside its
+  validity, the channel stays closed (`sealed-channel-tls-missing`, `-unreadable`, `-expired`, log line
+  `keyholder-channel-closed`) and doctor `sealed-channel` fails with the fix; open, doctor shows the pin.
 - **Docker** (S6): inside the container the listener binds the container's address, so the bind check does not see
-  where the port is published. The operator guide publishes the channel port only on the private address
+  where the port is published. The operator guide ([keyholder-channel.md](guide/keyholder-channel.md), built with
+  4d-1) publishes the channel port only on the private address
   (`<private address>:<port>:<port>`), never as `<port>:<port>`, which publishes on every interface and passes host
   firewall rules; the published address is part of the start parameters the manifest covers (4f-1).
 - Files:
@@ -3866,7 +3886,8 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
   - **Before any `ssh-keygen` is spawned** (S6) the host checks, in this order and without a process: the body within
     its limit; the canonical form; `instance`, `method`, `path` and `body_sha256` as above; the holder id names a row
     of `key_holder` that is not revoked; `at` within 5 minutes; the nonce not yet seen in that window; a free place in
-    the spawn budget (one check per holder at a time, a fixed number per instance). Only then `verifySshSignature`
+    the spawn budget (one check per holder at a time, a fixed number per instance); the holder's `auth_key` is no key a
+    stored chain shows (review of 4d-1, last since it reads every chain). Only then `verifySshSignature`
     against that holder's `auth_key`, never a lookup by the key (D425 S3); the nonce is taken once the signature holds.
     An unknown, revoked or wrongly signed holder gets the same `401 keyholder-auth`; no place: `503 keyholder-busy`.
   - Sub-path `GET /keyholder/v1/chains?since=`: the stored sets and pin confirmations of the scopes whose chains name
@@ -3880,7 +3901,9 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
   minutes, an older value reappearing after a newer one, so two processes with a `state_dir` each run as one holder;
   the lock of 4d-2 binds a directory, not a holder id. A restart brings a new value and never the old one back, so it
   does not warn (R17).
-- Migrations: none. Codes: `401 keyholder-auth`, `503 keyholder-busy`; doctor `sealed-holder-same-machine`,
+- Migrations: none. Codes: `401 keyholder-auth`, `503 keyholder-busy`, `413 payload-too-large`; CLI
+  `sealed-channel-tls-exists`, `sealed-channel-tls-busy`; enrollment `409 sealed-holder-auth-key-in-chain`; channel state `sealed-channel-tls-missing`, `-unreadable`, `-expired`; doctor
+  `sealed-channel` (fail while `sealed.channel` is set and the channel is not open), `sealed-holder-same-machine`,
   `sealed-holder-duplicate`.
 - Tests: `test/sealed/channel.test.ts`: an enroll signature replayed on the channel and a channel signature at
   `enroll/finish` are refused (D425 S3); a message naming holder A signed with B's `auth_key` is refused and no lookup
@@ -3892,10 +3915,35 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 - Proof: the tests above.
 - Security review: both points of D425 S3; every signed field bound to the request; no process for an
   unauthenticated message; the TLS pin; the bind check and the published port; no account on the host; nothing served
-  to a holder no epoch names.
+  to a holder no epoch names. Built after the review of 2026-11-12 (`TLS_BOUNDS` in `src/http/listen.ts`, no config
+  key; S1 and the commit check): any host of the private network reaches the listener before it authenticates, so it
+  cuts a handshake after 10 s, a socket whose first request has not arrived 10 s after its handshake and a request not
+  in after 10 s from its first byte, holds at most 4 sockets per peer address (a fifth is destroyed at once, its place
+  comes back on close), at most 16 per IPv6 /64 however many of its addresses a machine uses (R9; IPv4, also mapped
+  into IPv6, counts per address only), and at most 256 in all as a third bar. Only the request has a deadline: the answer of a long
+  poll (`requests?wait=30` of 4g) runs on, bounded by the idle time of 60 s like every answer. The certificate carries
+  the extensions above (S2); a message dated before the service started is refused, since the nonces are kept in memory
+  only and a restart would otherwise accept the messages of the last 5 minutes again (S3). A holder's `auth_key` must
+  not stand in a chain as a signer's key or a holder's `signing_key`, which a chain shows to every reader:
+  `enroll start` and `finish` refuse such a key (`409 sealed-holder-auth-key-in-chain`), and since a chain may name
+  the key after the enrollment, the channel refuses such a holder before any process (`keyholder-auth`), after the
+  cheaper checks and the budget. `GET /keyholder/v1/chains` serves the signed sets and confirmations as
+  stored: holder ids, recipients and `signing_key`s, which the chain names anyway, never an `auth_key` (that stays in
+  `key_holder`). **Residuals**: a clock of the host that jumps back behind the start reopens that window for the
+  messages of the span it jumped (S3); a message signed before a restart with an `at` up to 5 minutes ahead stays
+  acceptable after it, which needs a recording of the channel despite TLS and the pin; a machine of the private
+  network that holds many /64s or many IPv4 addresses (aliases) can fill the global cap of 256 (16 per /64, 4 per
+  address), and a stranger in a holder's own /64 that rotates its addresses can take the 16 places of that /64 (a
+  holder with its own address still gets through beside a stranger that holds only its own four); both hurt
+  availability only, while the host's descriptors stay bounded; a holder taken out of the sets but not revoked keeps receiving the chains of the
+  scopes an epoch named it in, as the wording above says; they are signed and hold no secret, and whoever may no longer
+  read is revoked (`keyholder disable`).
 
 **4d-2 The holder process: state, pins, stop, events, heartbeat** (R4; stop and events before the manifest, R2).
 
+- Condition from the 4d-1 review: the holder forms the pin of the host over the SPKI DER of the certificate it was
+  shown, `getPeerX509Certificate().publicKey.export({type: 'spki', format: 'der'})`, SHA-256 in lower-case hex as
+  `keyholder channel init` prints it, never over `getPeerCertificate().pubkey`.
 - Files: `src/holder/` (new). Architecture test AT-S3 (proposed): its import closure holds no `src/db/**`, no route of
   `src/http/**` and no `src/sealed/store.ts`, and nothing outside it and the CLI imports it.
   - `config.ts`, the holder's file `groundnote-holder.json` with the keys read here (R11): instance, holder id, kind
