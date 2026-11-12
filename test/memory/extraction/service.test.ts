@@ -367,10 +367,10 @@ describe("acceptance §2", () => {
       expect(Object.keys(status).sort()).toEqual([
         "batches", "cap_usd_month", "enabled", "failed", "max_tokens_per_job", "over_volume", "overdue", "profile_hash", "reextraction", "reserve_usd_job", "scope", "source_kinds", "spent_usd_month", "states",
       ]);
-      expect(status).toMatchObject({ scope: "acme", enabled: true, states: { queued: 2 }, overdue: 0, over_volume: 0, failed: {}, spent_usd_month: 0, cap_usd_month: 10, max_tokens_per_job: 400_000, reserve_usd_job: 4 });
+      expect(status).toMatchObject({ scope: "acme", enabled: true, states: { queued: 2 }, overdue: 0, over_volume: 0, failed: {}, spent_usd_month: 0, cap_usd_month: 10, max_tokens_per_job: 1_000_000, reserve_usd_job: 10 });
       expect(status.source_kinds).toEqual({
         jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 1, token_limit: {}, job_limit: {} },
-        mail: { max_tokens_per_job: 100_000, reserve_usd_job: 1, open: 0, token_limit: {}, job_limit: {} },
+        mail: { max_tokens_per_job: 1_000_000, reserve_usd_job: 10, open: 0, token_limit: {}, job_limit: {} },
         chat: { max_tokens_per_job: 50_000, reserve_usd_job: 0.5, open: 1, token_limit: {}, job_limit: {} },
         notion: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 0, token_limit: {}, job_limit: {} },
       });

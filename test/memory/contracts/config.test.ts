@@ -195,7 +195,7 @@ describe("ExtractionConfig", () => {
   });
 
   it("limits the tokens of a job per kind of source: jamie 400 000 (Q14), mail 100 000 (M1), chat and notion 400 000", () => {
-    expect(ExtractionConfig.parse({}).max_tokens_per_job).toEqual({ jamie: 400_000, mail: 100_000, chat: 400_000, notion: 400_000 });
+    expect(ExtractionConfig.parse({}).max_tokens_per_job).toEqual({ jamie: 400_000, mail: 1_000_000, chat: 400_000, notion: 400_000 });
   });
 
   it("takes a number for every kind or an object for some, and refuses a kind that gets no job", () => {

@@ -501,9 +501,9 @@ describe("a mail over its job limit (D436)", () => {
     expect(row.windows).toBeGreaterThan(200);
   });
 
-  it("claims an ordinary mail in a scope with 0.50 USD left: it reserves its need, not its limit of 1 000 000 tokens (D436)", async () => {
+  it("claims an ordinary mail in a scope with 0.50 USD left: it reserves its need, not the default limit of 1 000 000 tokens (D436)", async () => {
     // claude-sonnet-5-5 at 10 USD per million tokens: the limit would reserve 10 USD, the need of this mail a few cents.
-    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: { mail: 1_000_000 } }, budgets: { extraction_usd_month: 0.5 } }));
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL }, budgets: { extraction_usd_month: 0.5 } }));
     worlds.push(w);
     storeMail(w, [file("Abschlag Strom März: 84,00 EUR, fällig am 15.04.2026.", "text-layer")]);
     const [claimed] = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });

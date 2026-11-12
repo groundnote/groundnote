@@ -36,7 +36,7 @@ async function run(argv: string[], body: unknown): Promise<Result> {
 
 const QUIET_KINDS = {
   jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 1, token_limit: { "100000": 13 }, job_limit: {} },
-  mail: { max_tokens_per_job: 100_000, reserve_usd_job: 2, open: 0, token_limit: {}, job_limit: {} },
+  mail: { max_tokens_per_job: 1_000_000, reserve_usd_job: 20, open: 0, token_limit: {}, job_limit: {} },
   chat: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {}, job_limit: {} },
   notion: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {}, job_limit: {} },
 };
@@ -128,10 +128,10 @@ describe("doctor lines of the memory phase", () => {
     expect(both["extraction-failed"]?.remedy).toContain("--expired");
   });
 
-  it("warns on extraction-token-limit per kind: a mail failure at 100000 warns, a meeting's at 100000 stays quiet under 400000", () => {
-    const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, token_limit: { "100000": 3 }, job_limit: {} } };
+  it("warns on extraction-token-limit per kind: a mail failure at 1000000 warns, a meeting's at 100000 stays quiet under 400000", () => {
+    const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, token_limit: { "1000000": 3 }, job_limit: {} } };
     const f = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, source_kinds: kinds }] })));
-    expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 3 mail job(s) ended at max_tokens_per_job.mail 100000" });
+    expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 3 mail job(s) ended at max_tokens_per_job.mail 1000000" });
   });
 
   it("warns on extraction-job-limit while mail jobs wait for their limit (D436), with the largest need, and is ok without", () => {

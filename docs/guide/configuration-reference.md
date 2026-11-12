@@ -361,7 +361,7 @@ keys you choose (a scope name, a status name).
 | `memory.extraction.kinds` | array of string | no | `"rule"`, `"note"`, `"fact"`, `"resolution"`, `"commitment"`, `"question"`, `"trait"`, `"event"` | at least 1 item, each: one of `"rule"`, `"note"`, `"fact"`, `"resolution"`, `"commitment"`, `"question"`, `"trait"`, `"event"` | Entry kinds the extraction may propose; unique. |
 | `memory.extraction.max_tokens_per_job` | integer or object | no | `{}` | 1000 to 2000000 | Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job reaching it ends as `failed(token-limit:<limit>)`. |
 | `memory.extraction.max_tokens_per_job.jamie` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a Jamie meeting. |
-| `memory.extraction.max_tokens_per_job.mail` | integer | no | `100000` | 1000 to 2000000 | Token limit of a job for a mail, attachments included. |
+| `memory.extraction.max_tokens_per_job.mail` | integer | no | `1000000` | 1000 to 2000000 | Token limit of a job for a mail, attachments read whole. |
 | `memory.extraction.max_tokens_per_job.chat` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a chat day. |
 | `memory.extraction.max_tokens_per_job.notion` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a Notion page. |
 | `memory.extraction.claim_seconds` | integer | no | `900` | 60 to 3600 | Seconds a runner holds a claimed job; must cover every window of a long source, else the job fails with `lease-expired`. |
