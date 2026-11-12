@@ -1,11 +1,13 @@
 import { configDefaults, defineConfig } from "vitest/config";
 
 /**
- * Times a search behind 600 quote probes against a fixed limit. Next to the other files on four
- * workers, single searches took 541–771 ms in full runs against the 500 ms limit; on their own all
- * 17 tests passed. So this file runs in a group of its own after every other file, one at a time.
+ * Files that time work against a fixed limit, so they run in a group of their own after every other
+ * file, one at a time. The load probes time a search behind 600 quote probes: next to the other files
+ * on four workers, single searches took 541–771 ms in full runs against the 500 ms limit; on their own
+ * all 17 tests passed. The merge clusters take CPU time for 2000 and 8000 statements on one entity:
+ * in a full run the ratio came to 9.56 against the limit of 9, on its own it passed.
  */
-const LOAD_PROBES = "test/http/load-probes.test.ts";
+const TIMED = ["test/http/load-probes.test.ts", "test/identity/candidates-growth.test.ts"];
 
 export default defineConfig({
   test: {
@@ -25,12 +27,12 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: "unit", include: ["test/**/*.test.ts"], exclude: [...configDefaults.exclude, LOAD_PROBES] },
+        test: { name: "unit", include: ["test/**/*.test.ts"], exclude: [...configDefaults.exclude, ...TIMED] },
       },
       {
         extends: true,
         // A higher group order starts only once the unit group has finished.
-        test: { name: "load-probes", include: [LOAD_PROBES], fileParallelism: false, sequence: { groupOrder: 1 } },
+        test: { name: "timed", include: TIMED, fileParallelism: false, sequence: { groupOrder: 1 } },
       },
     ],
   },
