@@ -459,10 +459,16 @@ export function claimDue(
   })();
 }
 
+/** Tokens the current pass of a job booked: its usage above the mark an in-place requeue set (D438). */
 export function tokensUsed(db: Db, id: string): number {
-  const row = db.prepare("SELECT coalesce(sum(input_tokens + output_tokens), 0) AS t FROM extraction_usage WHERE job_id = ?").get(id) as { t: number };
-  return row.t;
+  const row = db
+    .prepare(`SELECT coalesce((SELECT sum(input_tokens + output_tokens) FROM extraction_usage WHERE job_id = j.id), 0) - j.tokens_before_pass AS t FROM extraction_job j WHERE j.id = ?`)
+    .get(id) as { t: number } | undefined;
+  return row?.t ?? 0;
 }
+
+/** Starts a new pass of a job queued again in place: what it booked so far no longer counts against its grant (D438). */
+const NEW_PASS = "tokens_before_pass = (SELECT coalesce(sum(input_tokens + output_tokens), 0) FROM extraction_usage WHERE job_id = extraction_job.id)";
 
 /** A cache field the runner left out stays NULL: unknown, not zero (scope migration 0036). */
 export function recordJobUsage(db: Db, id: string, usage: Usage, zone: string, now: Date): void {
@@ -665,7 +671,7 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
     const revived = db
       .prepare(
         `UPDATE extraction_job SET state = 'queued', outcome = NULL, attempts = 0, invalid_attempts = 0, remedy = NULL, lane = ?, batch_id = NULL,
-           updated_at = ?
+           ${NEW_PASS}, updated_at = ?
          WHERE profile_hash = ? AND state = 'failed'
            AND (json_extract(outcome, '$.error') = 'profile-replaced'
              OR (? AND json_extract(outcome, '$.error') LIKE '${DELIVER_FAILED}:%')
@@ -682,7 +688,7 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
  * Queues again the jobs of `hash` that the secret scan of another or an unknown ruleset rejected (D411): the cause,
  * the ruleset, has changed by definition, unlike a fault of the service. A rerun stamps the active ruleset, so the
  * next call finds nothing. The entries of the first run go, since a shorter rerun would leave rows beside its own;
- * the usage stays, it was spent.
+ * the usage stays, it was spent, and the rerun starts a new pass (D438), so the grant counts only its own tokens.
  */
 export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now: Date, lane: Lane = "live"): number {
   return db.transaction(() => {
@@ -696,13 +702,88 @@ export function requeueSecretRejected(db: Db, hash: string, ruleset: string, now
     const entries = db.prepare("DELETE FROM extraction_entry WHERE job_id = ?");
     const queue = db.prepare(
       `UPDATE extraction_job SET state = 'queued', outcome = NULL, remedy = NULL, attempts = 0, invalid_attempts = 0, rejected_code = NULL,
-         rejected_ruleset = NULL, lane = ?, batch_id = NULL, updated_at = ? WHERE id = ?`,
+         rejected_ruleset = NULL, lane = ?, batch_id = NULL, ${NEW_PASS}, updated_at = ? WHERE id = ?`,
     );
     for (const id of ids) {
       entries.run(id);
       queue.run(lane, iso(now), id);
     }
     return ids.length;
+  })();
+}
+
+/** Jobs `requeueCut` queued, by why their version was read only in part, and the token-limit jobs it held back (D438). */
+export interface CutRequeue {
+  token_limit: number;
+  attachments_not_read: number;
+  /** Token-limit jobs whose kind's `max_tokens_per_job` is still no higher than the limit they ran into. */
+  token_limit_held: number;
+}
+
+interface CutJob {
+  id: string;
+  source_id: string;
+  source_version: number;
+  profile_hash: string;
+  kind: string | null;
+  reason: "token_limit" | "attachments_not_read";
+  ran_into: number | null;
+}
+
+/**
+ * Queues again, under the current profile, the versions a job read only in part (D438): jobs ended as
+ * `failed(token-limit:<n>)`, and results of a superseded prompt version that name `attachments_not_read` (D414; since
+ * D436 nothing writes it, so only a superseded hash has them). Only the operator's `extraction backfill --cut` calls it.
+ * A token-limit job is held back while `max_tokens_per_job` of its kind is no higher than the `<n>` it ran into, as
+ * `doctor` judges it (`extraction-token-limit`): it would end there again. A job of a superseded hash stays as the
+ * result of its version under that hash, with its entries and usage, and the version gets a new job of the current
+ * hash, as `backfill` creates for any version without one; so the provenance of the old run stays true. A `token-limit`
+ * job of the current hash runs again in place; its entries go and its usage stays, as in `requeueSecretRejected`,
+ * below the mark of the new pass, so its grant is the whole limit again. A version that already has a job of the
+ * current hash gets nothing, so a second call queues nothing. Lane as in `backfill`.
+ */
+export function requeueCut(db: Db, scope: string, settings: ExtractionSettings, now: Date): CutRequeue {
+  const out: CutRequeue = { token_limit: 0, attachments_not_read: 0, token_limit_held: 0 };
+  const hash = currentProfileHash(settings);
+  if (hash === null) return out;
+  const lane: Lane = extractionBatchOn(settings.memory, scope) ? "batch" : "live";
+  const listener = new ExtractionListener(settings, () => now);
+  const limits = settings.memory.extraction.max_tokens_per_job;
+  return db.transaction(() => {
+    const jobs = db
+      .prepare(
+        `SELECT id, source_id, source_version, profile_hash, ${KIND_OF_JOB} AS kind,
+           CASE WHEN state = 'failed' THEN 'token_limit' ELSE 'attachments_not_read' END AS reason,
+           CASE WHEN state = 'failed' THEN CAST(substr(json_extract(outcome, '$.error'), ?) AS INTEGER) END AS ran_into
+         FROM extraction_job
+         WHERE (profile_hash = ? AND state = 'failed' AND json_extract(outcome, '$.error') GLOB ?)
+           OR (profile_hash IN (SELECT value FROM json_each(?))
+             AND ((state = 'failed' AND json_extract(outcome, '$.error') GLOB ?)
+               OR (state IN ('done','empty') AND json_extract(outcome, '$.attachments_not_read') IS NOT NULL)))
+         ORDER BY seq`,
+      )
+      .all(TOKEN_LIMIT.length + 2, hash, `${TOKEN_LIMIT}:[0-9]*`, JSON.stringify(supersededHashes(settings)), `${TOKEN_LIMIT}:[0-9]*`) as CutJob[];
+    const entries = db.prepare("DELETE FROM extraction_entry WHERE job_id = ?");
+    const queue = db.prepare(
+      `UPDATE extraction_job SET state = 'queued', outcome = NULL, remedy = NULL, attempts = 0, invalid_attempts = 0, lane = ?, batch_id = NULL, ${NEW_PASS}, updated_at = ? WHERE id = ?`,
+    );
+    const has = db.prepare("SELECT 1 FROM extraction_job WHERE source_id = ? AND source_version = ? AND profile_hash = ?");
+    for (const job of jobs) {
+      // Two superseded jobs of one version give it one new job; a version with a job of the current hash gets none.
+      if (job.profile_hash !== hash && has.get(job.source_id, job.source_version, hash) !== undefined) continue;
+      if (job.ran_into !== null && limits[extractionKindOf(job.kind, job.id)] <= job.ran_into) {
+        out.token_limit_held += 1;
+        continue;
+      }
+      if (job.profile_hash === hash) {
+        entries.run(job.id);
+        queue.run(lane, iso(now), job.id);
+      } else {
+        listener.stored(db, { scope, source_id: job.source_id, version: job.source_version, extract: mayExtract(db, scope, job.source_id, settings) }, lane);
+      }
+      out[job.reason] += 1;
+    }
+    return out;
   })();
 }
 

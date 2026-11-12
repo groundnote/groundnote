@@ -289,7 +289,7 @@ describe("acceptance §2", () => {
     expect(extractionBackfill(w.db, "acme", w.settings, w.now.at).created).toBe(0);
     expect(row(SOURCE, hash)).toEqual(lost);
 
-    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, true).created).toBe(1);
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { expired: true }).created).toBe(1);
     expect(row(SOURCE, hash)).toEqual({ state: "queued", attempts: 0, invalid_attempts: 0, remedy: null, outcome: null });
     expect(row("jamie:m2", hash)).toMatchObject({ state: "failed", outcome: JSON.stringify({ state: "failed", error: "token-limit:400000" }) });
     expect(row(SOURCE, "b".repeat(64))).toMatchObject({ state: "failed", outcome: JSON.stringify({ state: "failed", error: "lease-expired" }) });
