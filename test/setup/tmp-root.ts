@@ -16,7 +16,11 @@ declare module "vitest" {
  */
 const base = process.env.GROUNDNOTE_TEST_TMP_BASE ?? "/tmp";
 
-/** Global setup: one run root per vitest run, removed at the end; see test/setup/tmp-runs.ts. */
+/**
+ * Global setup: Vitest calls it once for every project of a run (see the projects in
+ * vitest.config.ts), so a run holds one run root per project, each removed at the end; see
+ * test/setup/tmp-runs.ts.
+ */
 export default function setup(project: TestProject): () => void {
   sweepStaleRuns(base, Date.now());
   const root = createRunRoot(base);
