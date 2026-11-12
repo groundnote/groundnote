@@ -3940,6 +3940,62 @@ Body limit 64 KiB (`413 payload-too-large`), before the message is read.
   read is revoked (`keyholder disable`).
 
 **4d-2 The holder process: state, pins, stop, events, heartbeat** (R4; stop and events before the manifest, R2).
+**Built** (2026-11-12, D434; the manual proof on the always-on holder's machine is open): `src/holder/` with
+`config.ts`, `state.ts`, `stop.ts`, `pins.ts`, `client.ts`, `heartbeat.ts` (with the self-check), `events.ts`,
+`https.ts`, `lock.ts` and `run.ts`, the CLI in `src/ops/cli-holder.ts`, AT-S3 in `test/arch/architecture.test.ts`.
+Built so (the codes, the required keys and the lock decided by the coordinator 2026-11-12, the rest open for the
+review):
+
+- The holder's file requires `heartbeat.deadman_url` and `notifier_url` (both `https` only), since an always-on holder
+  without a sign of life or a notifier is not one (P16, P18); `host.url` is an `https` origin without path or query,
+  `host.channel_spki_sha256` the pin. Paths are absolute. The codes `sealed-holder-config-invalid`,
+  `sealed-holder-channel-failed` and `sealed-holder-machine-unknown` are in the list of codes below; the `machine`
+  value of the hello is `/etc/machine-id`, on macOS the platform UUID.
+- Layout 1: `pins/` is the pin store of D424 under `pins/<instance>/<scope>/<tier>.jsonl`; the empty forms are
+  `{"v":1,"pins":[]}`, `{"v":1,"highest":[]}`, `{"v":1,"confirm_at":[]}`, an empty `revocations.jsonl` (lines
+  `{statement, signature}` as signed) and an empty `lists/`; the start checks that each parses, their writers come
+  with 4h and 4i. A fresh start writes every core file through `writeAtomically` (temporary file and rename),
+  `state.json` last, so a crash during it stays fresh (above). A served scope is one with a pin. Unsent events wait in
+  `spool/events.jsonl`.
+- The lock is `lock.ts`, variant B as described above; `run` removes it at its end, also on SIGTERM, and logs a
+  cleared lock as `holder-lock-cleared` with the code `sealed-holder-lock-cleared`. SIGTERM aborts the run's signal,
+  which cuts a request in flight (`AbortSignal.any` with the request's deadline) and stops the pins between two steps
+  (R2 of the review); the end sends nothing, unsent events stay in the spool, so the lock goes at once. The signal
+  also reaches the notifier's transport, so a send in flight ends at once; the end drains the notifier's queue and the
+  serial writer while it holds the lock, and `release` closes the writer before it frees the lock, so a send that
+  finishes later never writes `spool/events.jsonl` without it (`sealed-holder-state-released`; S9/R7). The pause
+  between two polls is `setTimeout` of `node:timers/promises` with the signal, which leaves no listener behind (R1).
+- A poll checks at most one confirmation of each interactive holder of the confirming set and drops the others
+  unread (R4 of the review), so a host cannot spend an `ssh-keygen` per invented confirmation.
+- `first-use` ends with the bootstrap of its scope: a run that pins none, because the scope is pinned already or the
+  host serves no strict epoch 1 for it, is `sealed-first-use-no-bootstrap` (exit 1), never a silent exit 0 (R5).
+- `resume` out of a fresh state: the lists and their check arrive with 4h, so until then every served scope counts as
+  unlisted and `resume` lifts the fresh state only while no scope is served (`sealed-holder-fresh-unlisted`).
+- `run` reads `stop.d/` every second on a timer of its own, apart from the poll, so a host that holds a request open
+  never delays a stop; it polls hello and chains every 60 seconds, each request within 45 seconds in all
+  (`REQUEST_DEADLINE_MS`: the 30 s of the long poll of 4g and 15 s for signature, handshake and answer), so a host that
+  drips its answer is cut. The heartbeat goes out only while a poll round ended within 5 minutes and the stop timer ran
+  within 30 seconds; a process that hangs falls silent and the dead-man check raises its alarm.
+- A poll reads only the scopes the holder serves (a pin in `state_dir`) and, for `first-use`, its scope; other scopes
+  and repeats of a scope are skipped unread (`holder-scopes-ignored`), so a host cannot turn invented scopes into
+  alarms. An alarm is sent once per process for its code, scope and tier (not its epoch, which the host chooses), at
+  most 1024 such keys remembered; several alarms of one code in a poll are one event with `count`, and beyond 8 codes
+  the rest is one `sealed-holder-alarms` event with its count. The event form gains `count` (null for a single event).
+- Events: a new stop is `sealed-holder-stop` (reason `set` or `unreadable`), a pinned epoch `sealed-epoch-pinned`
+  (reason the ground of `pinDecision`), a fresh state `sealed-holder-fresh`. That event is spooled in the step that
+  makes the fresh state (a fresh start in `openState`, also under `first-use` or `resume`, and `reset-state`), before
+  `state.json`, so every fresh state has it and the next `run` sends it. The daily digest `sealed-holder-digest`
+  counts the events per code since the last one, in memory, so a restart starts a new day. The self-check of S7 is a
+  warning only: a host name that does not resolve at the start is logged (`holder-self-check-unresolved`), never a
+  stop.
+- Every level above `state_dir` up to the root belongs to the holder user or root and is not writable by group or
+  others unless its sticky bit is set, and no level of the path as configured is a symlink of another user
+  (`sealed-holder-state-permissions`; S8 of the review, the pin store's own check covers only its own levels); `instance` takes the instance name of `groundnote.json`
+  (`ScopeName`), since it names a directory under `pins/`.
+- Shared instead of rebuilt: `sshSign` in `src/sealed/ssh-signature.ts` (the signer tool's `ssh-keygen -Y sign`, now
+  also the holder's channel messages) and `chainKeys` moved from `src/sealed/channel.ts` to `src/sealed/chain-store.ts`,
+  so the holder imports the message form of the channel without the chain store and its database types (AT-S3,
+  which also keeps `src/keys/**` out of the holder's closure).
 
 - Condition from the 4d-1 review: the holder forms the pin of the host over the SPKI DER of the certificate it was
   shown, `getPeerX509Certificate().publicKey.export({type: 'spki', format: 'der'})`, SHA-256 in lower-case hex as
@@ -3948,7 +4004,8 @@ Body limit 64 KiB (`413 payload-too-large`), before the message is read.
   `src/http/**` and no `src/sealed/store.ts`, and nothing outside it and the CLI imports it.
   - `config.ts`, the holder's file `groundnote-holder.json` with the keys read here (R11): instance, holder id, kind
     `always-on`, host URL and channel key fingerprint, paths of `auth_key`, `signing_key` and `ssh-keygen`, `state_dir`,
-    `heartbeat.deadman_url` (proposed, in the style of `backup.deadman_url`; F4), `notifier_url`.
+    `heartbeat.deadman_url` (in the style of `backup.deadman_url`; F4) and `notifier_url`, both required and `https`
+    only (decided by the coordinator 2026-11-12).
   - `state.ts`, the **durable state of the holder** (B2) in `state_dir`, named in the config's description. Core files:
     `state.json` (`state_id`, 128 random bits as hex, `created_at` in UTC and the flag `fresh`; U1), the pins per scope
     and tier (D424 form), `revocations.jsonl` (every `SealedRevoke` as signed, kept forever, 16.8), `lists/` (the
@@ -3961,8 +4018,31 @@ Body limit 64 KiB (`413 payload-too-large`), before the message is read.
     appended and synced. **One serial writer** (R13): every write of the state, from a release (4i), a re-seal (4j), a
     revocation (4h) or a pin, passes one queue in `state.ts`, so no two writes of `hash-pins.json` or any other file
     interleave. An exclusive lock on `lock` lets one `run` use the directory (`sealed-holder-state-busy`); it covers
-    everything but `stop.d/`.
-  - **What counts as fresh** (U5): a `state_dir` with none of the core files. One with a core file of its `layout` missing, or with a
+    everything but `stop.d/`. **The lock names its process, machine and boot** (decided by the coordinator 2026-11-12,
+    variant B; the machine after S7 of the review, the local id after the commit review): `{v, pid, machine, boot,
+    local}`, `machine` the value of `machineId()` (`/etc/machine-id`, macOS platform UUID), `boot` the system's id of
+    the boot (Linux `/proc/sys/kernel/random/boot_id`, macOS `sysctl kern.bootsessionuuid`; not the boot time, which
+    macOS moves with a stepped clock), `local` 32 random bytes in hex the holder makes once in
+    `~/.local/state/groundnote/holder-host-id` of the holder user (0600 in a directory 0700, owned by that user, else
+    null): outside `state_dir`, so a `state_dir` copied or shared with another machine does not carry it, and a cloned
+    machine id alone does not match. A lock with this machine id, this local id and another boot is left from before a
+    restart or a power loss; the start clears it and reports it (event and log code `sealed-holder-lock-cleared`).
+    Clearing (S6 and the commit review) runs under the guard file `lock.clear`, created exclusively, so only one start
+    clears at a time; under it the lock is read again and must still be the text judged stale, and only then the own
+    lock, written to an own temporary file, replaces it by one `rename`. The lock's place is never empty, so a start
+    that creates the lock exclusively (`O_EXCL`, the way when no lock exists) cannot take it meanwhile, and a lock
+    another start put in place before the guard is never replaced. A lock of the same boot, of another machine or
+    local id or none, a placeholder machine id (`uninitialized`, zeros, all `f`), one that does not parse, an existing
+    `lock.clear`, or any lock while the own machine, boot or local id is unreadable stays `sealed-holder-state-busy`
+    (fail-closed); a crash within one boot needs a person, as the guide says. A start that crashed while clearing
+    leaves `lock.clear`; nothing removes it by itself, a person does with the service stopped (guide, "Files a cleared
+    lock can leave"). Remaining risk: a cloned machine that keeps the copied local id and shares `state_dir` with the
+    original clears the original's lock after its own reboot, and a person who removes a stale lock by hand in the
+    instant between the second read and the `rename`, while a third start creates one, loses that start's lock.
+  - **What counts as fresh** (U5): a `state_dir` with none of the core files, or one a fresh start left before
+    `state.json` was in place, where `state.json` is missing and every other core file present is in its empty form
+    (decided by the coordinator 2026-11-12: a crash at the first start stays fresh; nothing is lost, since every file is
+    empty). One with `state.json` missing beside a core file that holds anything, one with a core file of its `layout` missing, or with a
     core file that does not parse, is corrupt: the holder does not start (`sealed-holder-state-corrupt`), never starts
     fresh, and a missing `stop.d/` lifts nothing there. A fresh start writes, in one synced step, `state.json` with a new
     `state_id`, `created_at` now, `fresh: true` and its `layout` (the set of core files), and every other core file of
@@ -4027,7 +4107,14 @@ Body limit 64 KiB (`413 payload-too-large`), before the message is read.
 - Migrations: none. Codes: holder alarms `sealed-chain-fork`, `sealed-first-use-mismatch` (existing),
   `sealed-channel-key-mismatch`, `sealed-holder-state-busy`, `sealed-holder-state-corrupt`,
   `sealed-holder-state-permissions`, `sealed-holder-fresh-unlisted`, `sealed-revocation-list-state`,
-  `sealed-operation-before-state`, event `sealed-holder-same-machine`.
+  `sealed-operation-before-state`, `sealed-holder-config-invalid` (the holder's file; the paths of the wrong keys,
+  never a value), `sealed-holder-channel-failed` (no answer within the deadline, another status or another form;
+  logged and retried at the next poll), `sealed-holder-machine-unknown` (neither `/etc/machine-id` nor the macOS
+  platform UUID readable; the start refuses), `sealed-first-use-no-bootstrap` (`first-use` pinned no bootstrap of its
+  scope; R5 of the review), `sealed-holder-state-released` (a write after `release`, refused; S9/R7 of the review),
+  events `sealed-holder-same-machine`, `sealed-holder-lock-cleared`,
+  `sealed-holder-fresh`, `sealed-holder-stop`, `sealed-epoch-pinned`, `sealed-holder-alarms`, `sealed-holder-digest`
+  (codes confirmed by the coordinator 2026-11-12).
 - Tests: `test/holder/pins.test.ts`, `test/holder/state.test.ts`: an online signer's epoch pinned only with a
   confirmation, a recovery signer's at once, a fork alarms and keeps the pin, a bootstrap only after first use; scope
   binding; state survives a restart, also a kill between write and rename; a second `run` on the same `state_dir`

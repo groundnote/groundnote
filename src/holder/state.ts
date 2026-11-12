@@ -1,0 +1,373 @@
+import { randomBytes } from "node:crypto";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, type Stats } from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import { Instant } from "../domain/schemas.js";
+import { appendSynced, writeAtomically } from "../sealed/atomic-file.js";
+import type { VerifiedEpoch } from "../sealed/chain.js";
+import { openPinStore, PinStoreError, type PinStore } from "../sealed/pin-store.js";
+import { N, Sha256, Sid, StateId } from "../sealed/statements.js";
+import { ScopeName } from "../config/scope-name.js";
+import { HolderError } from "./config.js";
+import { holderEvent, SPOOL_FILE } from "./event-schema.js";
+import { takeStateLock, type Host, type StateLock } from "./lock.js";
+
+/**
+ * The durable state of the always-on holder in `state_dir` (docs/architecture.md §16.14 4d-2, B2, U1, U5, V2). Core
+ * files of layout 1: `state.json` (written last at a fresh start, so it names the layout the start wrote),
+ * `pins/` (the D424 pin store per scope and tier), `revocations.jsonl`, `lists/`, `hash-pins.json`, `highest-n.json`,
+ * `confirm-at.json`. Besides them `stop.d/` (outside the lock, `stop.ts`), `spool/` (events not yet sent) and `lock`.
+ * One `run` holds `lock`; every write passes one serial queue.
+ */
+
+export const CORE_FILES = ["state.json", "pins", "revocations.jsonl", "lists", "hash-pins.json", "highest-n.json", "confirm-at.json"] as const;
+export type CoreFile = (typeof CORE_FILES)[number];
+const CORE_DIRS: ReadonlySet<CoreFile> = new Set(["pins", "lists"]);
+export const STATE_FILE = "state.json";
+export const LOCK_FILE = "lock";
+export const STOP_DIR = "stop.d";
+export const SPOOL_DIR = "spool";
+
+export const StateFile = z
+  .object({ v: z.literal(1), state_id: StateId, created_at: Instant, fresh: z.boolean(), layout: z.array(z.enum(CORE_FILES)).min(1) })
+  .strict();
+export type StateFile = z.infer<typeof StateFile>;
+
+/** The empty form of every JSON core file; their writers come with 4h and 4i, the start only checks that they parse. */
+const JSON_CORE = {
+  "hash-pins.json": { schema: z.object({ v: z.literal(1), pins: z.array(z.object({ scope: ScopeName, sid: Sid, n: N, sha256: Sha256 }).strict()) }).strict(), empty: { v: 1, pins: [] } },
+  "highest-n.json": { schema: z.object({ v: z.literal(1), highest: z.array(z.object({ scope: ScopeName, sid: Sid, n: N }).strict()) }).strict(), empty: { v: 1, highest: [] } },
+  "confirm-at.json": { schema: z.object({ v: z.literal(1), confirm_at: z.array(z.object({ scope: ScopeName, sid: Sid, n: N, at: Instant }).strict()) }).strict(), empty: { v: 1, confirm_at: [] } },
+} as const;
+/** A signed statement as the holder keeps it: its exact text and the armored signature (16.8: "as signed"). */
+const SignedLine = z.object({ statement: z.string().min(2), signature: z.string().min(1) }).strict();
+
+function errnoOf(error: unknown): string | undefined {
+  return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
+
+function statOrNull(path: string, statOf: (path: string) => Stats): Stats | null {
+  try {
+    return statOf(path);
+  } catch (error) {
+    if (errnoOf(error) === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export interface RightsCheck {
+  /** The holder user; the start refuses anything another user owns (T5, U7). */
+  uid: number;
+  /** `lstatSync`; a test passes one that reports another owner, since a test cannot chown to root. */
+  statOf?: (path: string) => Stats;
+  /** `lstatSync` for the levels above `state_dir`; a test passes another owner, since a test cannot chown. */
+  parentStatOf?: (path: string) => Stats;
+}
+
+function ancestors(path: string): string[] {
+  const out: string[] = [];
+  for (let level = path; ; level = dirname(level)) {
+    out.push(level);
+    if (dirname(level) === level) return out;
+  }
+}
+
+/**
+ * Every level above `state_dir` up to the root (S8 of the 4d-2 review), as written and as resolved: a symlink on the
+ * way belongs to the holder user or root; every directory belongs to one of them and is not writable by group or
+ * others unless the sticky bit keeps them from renaming what is not theirs (as `/tmp`). Otherwise another user could
+ * swap a directory on the way between two starts. `openPinStore` checks only its own levels, so this goes further.
+ */
+export function checkParent(dir: string, rights: RightsCheck): void {
+  const statOf = rights.parentStatOf ?? lstatSync;
+  const trusted = (uid: number): boolean => uid === rights.uid || uid === 0;
+  for (const level of ancestors(dirname(dir))) {
+    const stat = statOf(level);
+    if (stat.isSymbolicLink() && !trusted(stat.uid)) throw new HolderError("sealed-holder-state-permissions", `${level} is a symlink of another user (uid ${String(stat.uid)})`);
+  }
+  for (const level of ancestors(realpathSync(dirname(dir)))) {
+    const stat = statOf(level);
+    if (!stat.isDirectory()) throw new HolderError("sealed-holder-state-permissions", `${level} is no directory`);
+    if (!trusted(stat.uid)) throw new HolderError("sealed-holder-state-permissions", `${level} is owned by another user (uid ${String(stat.uid)})`);
+    if ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0) throw new HolderError("sealed-holder-state-permissions", `${level} is writable by group or others without the sticky bit (chmod go-w)`);
+  }
+}
+
+/**
+ * `state_dir` and everything in it: no symlink, owned by the holder user, directories 0700 and files 0600 at most, as
+ * for the data directory (T5). A stop file written as root fails here (U7): fail-closed until root removes it.
+ */
+export function checkStateRights(dir: string, rights: RightsCheck): void {
+  const statOf = rights.statOf ?? lstatSync;
+  const visit = (path: string): void => {
+    const stat = statOf(path);
+    const isDir = stat.isDirectory();
+    if (!isDir && !stat.isFile()) throw new HolderError("sealed-holder-state-permissions", `${path} is neither a directory nor a regular file`);
+    if (stat.uid !== rights.uid) throw new HolderError("sealed-holder-state-permissions", `${path} is owned by another user (uid ${String(stat.uid)})`);
+    if ((stat.mode & 0o077) !== 0) throw new HolderError("sealed-holder-state-permissions", `${path} is open to group or others (chmod ${isDir ? "700" : "600"})`);
+    if (isDir) for (const name of readdirSync(path)) visit(join(path, name));
+  };
+  visit(dir);
+}
+
+/** One queue for every write of the state (R13): a task starts when the one before it ended, whatever its outcome. */
+export class SerialWriter {
+  private tail: Promise<void> = Promise.resolve();
+  private closed = false;
+
+  /**
+   * Every task queued, also one queued before `close`, runs only while the writer is open: after `release` nothing
+   * writes into `state_dir` without the lock (S9/R7 of the 4d-2 review), a late task fails with
+   * `sealed-holder-state-released`.
+   */
+  run<T>(task: () => T | Promise<T>): Promise<T> {
+    const next = this.tail.then(() => {
+      if (this.closed) throw new HolderError("sealed-holder-state-released", "the state was released; nothing is written without its lock");
+      return task();
+    });
+    // The queue goes on after a failed task; the failure itself reaches the caller through `next`.
+    this.tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+}
+
+function readJson(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new HolderError("sealed-holder-state-corrupt", `${path} is not JSON`);
+    throw error;
+  }
+}
+
+function corrupt(path: string, why: string): HolderError {
+  return new HolderError("sealed-holder-state-corrupt", `${path} ${why}; the holder does not start and never starts fresh over it`);
+}
+
+function readStateFile(dir: string): StateFile {
+  const path = join(dir, STATE_FILE);
+  if (statOrNull(path, lstatSync) === null) throw corrupt(path, "is missing while other core files are there");
+  const parsed = StateFile.safeParse(readJson(path));
+  if (!parsed.success) throw corrupt(path, "is no state file");
+  const layout = new Set(parsed.data.layout);
+  if (layout.size !== CORE_FILES.length || CORE_FILES.some((file) => !layout.has(file))) throw corrupt(path, "names a layout this version does not know");
+  return parsed.data;
+}
+
+function checkLines(path: string): void {
+  const text = readFileSync(path, "utf8");
+  if (text === "") return;
+  if (!text.endsWith("\n")) throw corrupt(path, "does not end with a newline");
+  for (const line of text.slice(0, -1).split("\n")) {
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch (error) {
+      if (error instanceof SyntaxError) throw corrupt(path, "holds a line that is not JSON");
+      throw error;
+    }
+    if (!SignedLine.safeParse(value).success) throw corrupt(path, "holds a line that is no signed statement");
+  }
+}
+
+function checkPins(dir: string, instance: string): void {
+  const root = join(dir, "pins");
+  const instanceDir = join(root, instance);
+  if (statOrNull(instanceDir, lstatSync) === null) return;
+  for (const scope of readdirSync(instanceDir)) {
+    try {
+      const store = openPinStore({ root, instance, scope, create: false });
+      store.history("strict");
+      store.history("standard");
+    } catch (error) {
+      if (error instanceof PinStoreError) throw corrupt(join(instanceDir, scope), `holds no readable pin store (${error.code})`);
+      throw error;
+    }
+  }
+}
+
+/** Every core file of the layout is there and parses (U5); a missing one is corrupt, never a reason to start fresh. */
+function checkLayout(dir: string, instance: string): StateFile {
+  const state = readStateFile(dir);
+  for (const file of state.layout) {
+    const path = join(dir, file);
+    const stat = statOrNull(path, lstatSync);
+    if (stat === null) throw corrupt(path, "is missing");
+    if (CORE_DIRS.has(file) !== stat.isDirectory()) throw corrupt(path, CORE_DIRS.has(file) ? "is no directory" : "is no file");
+  }
+  for (const [file, { schema }] of Object.entries(JSON_CORE)) if (!schema.safeParse(readJson(join(dir, file))).success) throw corrupt(join(dir, file), "does not parse");
+  checkLines(join(dir, "revocations.jsonl"));
+  for (const name of readdirSync(join(dir, "lists"))) {
+    if (name.startsWith(".")) continue;
+    if (!SignedLine.safeParse(readJson(join(dir, "lists", name))).success) throw corrupt(join(dir, "lists", name), "is no signed list");
+  }
+  checkPins(dir, instance);
+  return state;
+}
+
+export function newStateFile(now: Date): StateFile {
+  return { v: 1, state_id: randomBytes(16).toString("hex"), created_at: now.toISOString(), fresh: true, layout: [...CORE_FILES] };
+}
+
+/**
+ * Spools the event `sealed-holder-fresh` in the step that makes a fresh state (a fresh start, `reset-state`), so it is
+ * as durable as the state and `run` sends it, whichever command made the state (S3 of the 4d-2 review).
+ */
+export function spoolFresh(dir: string, from: { instance: string; holder: string; now: Date }): void {
+  spoolEvent(dir, "sealed-holder-fresh", from);
+}
+
+/** Spools one event under the lock, for `run` to send; used where no notifier runs (a fresh state, a cleared lock). */
+function spoolEvent(dir: string, code: string, from: { instance: string; holder: string; now: Date }): void {
+  const spool = join(dir, SPOOL_DIR);
+  if (statOrNull(spool, lstatSync) === null) mkdirSync(spool, { mode: 0o700 });
+  appendSynced(spool, SPOOL_FILE, JSON.stringify(holderEvent({ code }, { instance: from.instance, holder: from.holder, at: from.now })));
+}
+
+/**
+ * A fresh start (V2): every core file empty, then the event, `state.json` last, each written to a temporary file and
+ * renamed (`writeAtomically`), so a second start finds the whole layout and every fresh state has its event. A start
+ * cut before `state.json` is in place leaves only empty core files, which the next start completes as fresh.
+ */
+function writeFresh(input: OpenStateInput): StateFile {
+  const dir = input.dir;
+  for (const file of CORE_DIRS) if (statOrNull(join(dir, file), lstatSync) === null) mkdirSync(join(dir, file), { mode: 0o700 });
+  for (const [file, { empty }] of Object.entries(JSON_CORE)) writeAtomically(dir, file, `${JSON.stringify(empty)}\n`);
+  writeAtomically(dir, "revocations.jsonl", "");
+  spoolFresh(dir, input);
+  const state = newStateFile(input.now);
+  writeAtomically(dir, STATE_FILE, `${JSON.stringify(state)}\n`);
+  return state;
+}
+
+function isEmptyCore(dir: string, file: CoreFile): boolean {
+  const path = join(dir, file);
+  if (CORE_DIRS.has(file)) return lstatSync(path).isDirectory() && readdirSync(path).every((name) => name.startsWith("."));
+  if (!lstatSync(path).isFile()) return false;
+  const text = readFileSync(path, "utf8");
+  if (file === "revocations.jsonl") return text === "";
+  const empty = Object.entries(JSON_CORE).find(([name]) => name === file)?.[1].empty;
+  return empty !== undefined && text === `${JSON.stringify(empty)}\n`;
+}
+
+/**
+ * Fresh: none of the core files, or a fresh start cut before `state.json` was in place, whose core files are all in
+ * their empty form, so nothing is lost by starting fresh. Anything else without `state.json` is corrupt (U5).
+ */
+function startsFresh(dir: string): boolean {
+  const present = CORE_FILES.filter((file) => statOrNull(join(dir, file), lstatSync) !== null);
+  if (present.length === 0) return true;
+  return !present.includes(STATE_FILE) && present.every((file) => isEmptyCore(dir, file));
+}
+
+export interface OpenedState {
+  readonly dir: string;
+  readonly started: "fresh" | "existing";
+  /** The lock of an earlier boot this open cleared (event `sealed-holder-lock-cleared`), or null. */
+  readonly lockCleared: StateLock | null;
+  /** The state as last written; `setState` replaces it. */
+  current(): StateFile;
+  readonly writer: SerialWriter;
+  /** Scopes with pins in `state_dir`: the scopes the holder serves (16.14 4d-2). */
+  servedScopes(): string[];
+  pinStore(scope: string): PinStore;
+  /** Pins `epoch` in `scope` through the serial writer. */
+  pin(scope: string, epoch: VerifiedEpoch): Promise<ReturnType<PinStore["pin"]>>;
+  setState(next: StateFile): Promise<void>;
+  /** Appends a line to `spool/<name>` through the serial writer. */
+  appendSpool(name: string, line: string): Promise<void>;
+  /** Replaces `spool/<name>` through the serial writer. */
+  rewriteSpool(name: string, lines: readonly string[]): Promise<void>;
+  /** Closes the serial writer, then frees the lock; a write queued later fails with `sealed-holder-state-released`. */
+  release(): void;
+}
+
+export interface OpenStateInput extends RightsCheck {
+  dir: string;
+  instance: string;
+  /** The holder id, for the event of a fresh state. */
+  holder: string;
+  now: Date;
+  /** This machine as the lock names it, `holderHost` of `lock.ts`; a test names an invented one. */
+  host: Host;
+}
+
+/**
+ * Opens `state_dir` for one process: the rights, the lock (`sealed-holder-state-busy` while another holds it), then a
+ * fresh start for a directory with none of the core files, or the check of the layout; a missing `state_dir` is made
+ * (0700), its parent must exist.
+ */
+export function openState(input: OpenStateInput): OpenedState {
+  checkParent(input.dir, input);
+  if (statOrNull(input.dir, lstatSync) === null) mkdirSync(input.dir, { mode: 0o700 });
+  checkStateRights(input.dir, input);
+  const lock = takeStateLock(join(input.dir, LOCK_FILE), input.host);
+  const release = lock.release;
+  try {
+    if (lock.cleared !== null) spoolEvent(input.dir, "sealed-holder-lock-cleared", input);
+    const started = startsFresh(input.dir) ? "fresh" : "existing";
+    let state = started === "fresh" ? writeFresh(input) : checkLayout(input.dir, input.instance);
+    const writer = new SerialWriter();
+    const pinRoot = join(input.dir, "pins");
+    const spoolDir = join(input.dir, SPOOL_DIR);
+    const ensureSpool = (): void => {
+      if (statOrNull(spoolDir, lstatSync) === null) mkdirSync(spoolDir, { mode: 0o700 });
+    };
+    const pinStore = (scope: string): PinStore => openPinStore({ root: pinRoot, instance: input.instance, scope, create: false });
+    return {
+      dir: input.dir,
+      started,
+      lockCleared: lock.cleared,
+      writer,
+      current: () => state,
+      servedScopes: () => {
+        const instanceDir = join(pinRoot, input.instance);
+        if (statOrNull(instanceDir, lstatSync) === null) return [];
+        return readdirSync(instanceDir)
+          .filter((scope) => {
+            const pinned = pinStore(scope).pinned();
+            return pinned.strict !== undefined || pinned.standard !== undefined;
+          })
+          .sort();
+      },
+      pinStore,
+      pin: (scope, epoch) => writer.run(() => openPinStore({ root: pinRoot, instance: input.instance, scope, create: true }).pin(epoch)),
+      setState: (next) =>
+        writer.run(() => {
+          writeAtomically(input.dir, STATE_FILE, `${JSON.stringify(StateFile.parse(next))}\n`);
+          state = next;
+        }),
+      appendSpool: (name, line) =>
+        writer.run(() => {
+          ensureSpool();
+          appendSynced(spoolDir, name, line);
+        }),
+      rewriteSpool: (name, lines) =>
+        writer.run(() => {
+          ensureSpool();
+          writeAtomically(spoolDir, name, lines.map((line) => `${line}\n`).join(""));
+        }),
+      release: () => {
+        writer.close();
+        release();
+      },
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+/** Reads `spool/<name>` as lines; none while it does not exist. */
+export function readSpool(dir: string, name: string): string[] {
+  const path = join(dir, SPOOL_DIR, name);
+  if (statOrNull(path, lstatSync) === null) return [];
+  return readFileSync(path, "utf8").split("\n").filter((line) => line !== "");
+}

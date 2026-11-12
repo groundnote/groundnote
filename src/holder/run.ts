@@ -1,0 +1,217 @@
+import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Logger } from "../log.js";
+import type { SealedContext } from "../sealed/chain.js";
+import { trustedSshKeygen } from "../sealed/keygen-path.js";
+import type { RecipientSet } from "../sealed/statements.js";
+import { HolderClient } from "./client.js";
+import { channelAddress, HolderError, type HolderConfig } from "./config.js";
+import type { EventInput } from "./event-schema.js";
+import { alarmEvents, BoundedOnce, Notifier } from "./events.js";
+import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
+import { holderHost, readMachineId } from "./lock.js";
+import type { HttpsTransport } from "./https.js";
+import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
+import { openState, type OpenedState } from "./state.js";
+import { StopWatch } from "./stop.js";
+
+/**
+ * `groundnote keyholder run` and `first-use` (docs/architecture.md §16.14 4d-2): the always-on holder's process. It
+ * holds the lock of `state_dir`, says hello with its `state_id`, polls its chains and pins, watches `stop.d/` on a
+ * timer of its own, sends events and its heartbeat. It releases and re-seals nothing in 4d-2: those gates come with 4i
+ * and 4j, and while `fresh` is true or a stop stands they stay shut.
+ */
+
+export const POLL_MS = 60_000;
+/** `stop.d/` is read on its own timer, so a poll the host holds up never delays a stop (S2 of the 4d-2 review). */
+export const STOP_CHECK_MS = 1_000;
+/**
+ * The heartbeat goes out only while a poll round ended within this span (and the stop timer ran within
+ * `STOP_ALIVE_MS`): a round is at most two requests of `REQUEST_DEADLINE_MS`, the pins and `POLL_MS` of rest.
+ */
+export const ROUND_ALIVE_MS = HEARTBEAT_INTERVAL_MS;
+export const STOP_ALIVE_MS = 30 * STOP_CHECK_MS;
+
+export interface HolderRuntime {
+  config: HolderConfig;
+  signEnv: { HOME: string; SSH_AUTH_SOCK?: string };
+  log: Logger;
+  transport: HttpsTransport;
+  now: () => Date;
+  uid: number;
+}
+
+/** `/etc/machine-id`, or on macOS the platform UUID; the value `sealed-holder-same-machine` compares on the host (P17). */
+export function machineId(): string {
+  const id = readMachineId();
+  if (id === null) throw new HolderError("sealed-holder-machine-unknown", "neither /etc/machine-id nor the macOS platform UUID is readable");
+  return id;
+}
+
+/**
+ * `keyholder first-use` ends with the bootstrap of its scope or not at all (R5 of the 4d-2 review): a run that pinned
+ * no bootstrap, because the scope is pinned already or the host serves no strict epoch 1, is
+ * `sealed-first-use-no-bootstrap`, never a silent exit 0. An alarm stays the report's, with exit 3.
+ */
+export function requireBootstrap(report: PinReport, scope: string): PinReport {
+  if (report.alarms.length > 0 || report.pinned.some((pin) => pin.scope === scope && pin.ground === "first-use-confirmed")) return report;
+  throw new HolderError("sealed-first-use-no-bootstrap", `no bootstrap of ${scope} was pinned: the scope is pinned already, or the host serves no strict epoch 1 for it`);
+}
+
+function keygenOf(config: HolderConfig): string {
+  const keygen = trustedSshKeygen(config.ssh_keygen);
+  if (!keygen.ok) throw new HolderError(keygen.code, keygen.detail);
+  return keygen.path;
+}
+
+async function fetchChains(client: HolderClient, signal?: AbortSignal): Promise<ChainsAnswer> {
+  const answer = await client.request("GET", "/keyholder/v1/chains", undefined, signal);
+  if (answer.status !== 200) throw new HolderError("sealed-holder-channel-failed", `chains answered ${String(answer.status)}`);
+  const parsed = ChainsAnswer.safeParse(answer.body);
+  if (!parsed.success) throw new HolderError("sealed-holder-channel-failed", "the host's chains answer has another form");
+  return parsed.data;
+}
+
+/** Waits `ms` or until `signal` aborts; the timer removes its listener from `signal` either way (R1 of the 4d-2 review). */
+export async function pause(ms: number, signal: AbortSignal): Promise<void> {
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "AbortError")) throw error;
+  }
+}
+
+interface Loop {
+  runtime: HolderRuntime;
+  state: OpenedState;
+  notifier: Notifier;
+  client: HolderClient;
+  ctx: Omit<SealedContext, "scope">;
+  process: string;
+  machine: string;
+  alarmed: BoundedOnce;
+}
+
+/** Spools and sends events without holding up the caller; a failure to spool is logged by its class, never lost silently. */
+function send(loop: Pick<Loop, "notifier" | "runtime">, events: readonly EventInput[]): Promise<void> {
+  return events
+    .reduce((previous, event) => previous.then(() => loop.notifier.emit(event)), Promise.resolve())
+    .catch((error: unknown) => {
+      loop.runtime.log.error("holder-event-spool-failed", { name: error instanceof Error ? error.name : "unknown" });
+    });
+}
+
+/**
+ * One poll: hello with the current `state_id`, the chains, the pins; a channel failure is logged by code and retried.
+ * The run's signal cuts a request and stops between two pin steps, so SIGTERM ends a poll at once (R2).
+ */
+async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
+  const { runtime } = loop;
+  try {
+    const hello = await loop.client.request("POST", "/keyholder/v1/hello", { machine: loop.machine, process: loop.process, state_id: loop.state.current().state_id }, signal);
+    if (hello.status !== 204) throw new HolderError("sealed-holder-channel-failed", `hello answered ${String(hello.status)}`);
+    const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
+    if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });
+    await send(loop, [...report.pinned.map((pin): EventInput => ({ code: "sealed-epoch-pinned", scope: pin.scope, reason: pin.ground })), ...alarmEvents(report.alarms, loop.alarmed)]);
+  } catch (error) {
+    if (signal.aborted) return;
+    if (!(error instanceof HolderError)) throw error;
+    runtime.log.warn("holder-channel", { code: error.code });
+    if (error.code === "sealed-channel-key-mismatch" && loop.alarmed.first(error.code)) await send(loop, [{ code: error.code }]);
+  }
+}
+
+/** The stop timer: reads `stop.d/` every `STOP_CHECK_MS`, whatever the poll does, and reports each new stop. */
+function watchStops(loop: Pick<Loop, "notifier" | "runtime">, onCheck: () => void): () => void {
+  const stops = new StopWatch(loop.runtime.config.state_dir);
+  const check = (): void => {
+    const seen = stops.check();
+    onCheck();
+    if (seen.added.length === 0) return;
+    loop.runtime.log.warn("holder-stop-seen", { added: seen.added.length });
+    void send(
+      loop,
+      seen.added.map((added) => ({ code: "sealed-holder-stop", reason: added === ".unreadable" ? "unreadable" : "set" })),
+    );
+  };
+  check();
+  const timer = setInterval(check, STOP_CHECK_MS);
+  return () => {
+    clearInterval(timer);
+  };
+}
+
+/**
+ * The end of a run (S9/R7 of the 4d-2 review): `end` cuts every send in flight, the notifier's queue and the state's
+ * writer are drained while the lock is held, then `release` closes the writer and frees the lock, so no send that
+ * finishes later writes the spool without it.
+ */
+export async function endRun(input: { end: AbortController; notifier: Pick<Notifier, "drain">; state: OpenedState }): Promise<void> {
+  input.end.abort();
+  await input.notifier.drain();
+  await input.state.writer.run(() => undefined);
+  input.state.release();
+}
+
+/** Runs until `signal` aborts; the lock of `state_dir` is held throughout and released at the end. */
+export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Promise<void> {
+  const { config } = runtime;
+  const ctx = { keygen: keygenOf(config), instance: config.instance };
+  const machine = machineId();
+  const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid, host: holderHost(runtime.signEnv.HOME, runtime.uid) });
+  let roundAt = Date.now();
+  let stopCheckAt = Date.now();
+  const heartbeat = startHeartbeat({ url: config.heartbeat.deadman_url, transport: runtime.transport, log: runtime.log, alive: () => Date.now() - roundAt <= ROUND_ALIVE_MS && Date.now() - stopCheckAt <= STOP_ALIVE_MS });
+  // SIGTERM cuts a send at once; `end` also where the run ends by an error.
+  const end = new AbortController();
+  const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now, signal: AbortSignal.any([signal, end.signal]) });
+  const loop: Loop = { runtime, state, notifier, ctx, machine, process: randomBytes(16).toString("hex"), alarmed: new BoundedOnce(), client: new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now }) };
+  const stopWatching = watchStops(loop, () => {
+    stopCheckAt = Date.now();
+  });
+  try {
+    runtime.log.info("holder-started", { state_id: state.current().state_id, fresh: state.current().fresh, start: state.started });
+    if (state.lockCleared !== null) runtime.log.warn("holder-lock-cleared", { code: "sealed-holder-lock-cleared", pid: state.lockCleared.pid });
+    // The fresh state's event was spooled where the state was made (`openState`, `reset-state`); this sends it.
+    await notifier.flush();
+    const same = await hostOnThisMachine(channelAddress(config).host);
+    if (same === null) runtime.log.warn("holder-self-check-unresolved", {});
+    if (same === true) await send(loop, [{ code: "sealed-holder-same-machine" }]);
+    // A call, not the property: SIGTERM may come during the poll, and the check after it must read it anew.
+    const ended = (): boolean => signal.aborted;
+    while (!ended()) {
+      await poll(loop, signal);
+      if (ended()) break;
+      await notifier.flush();
+      await notifier.digestIfDue();
+      roundAt = Date.now();
+      await pause(POLL_MS, signal);
+    }
+  } finally {
+    // No send at the end: unsent events stay in the spool for the next run, so the lock goes before launchd's SIGKILL.
+    stopWatching();
+    heartbeat.stop();
+    await endRun({ end, notifier, state });
+    runtime.log.info("holder-stopped", {});
+  }
+}
+
+/**
+ * `keyholder first-use`: the bootstrap of `scope` after the person compared it with `--expect` (`compare` throws
+ * `sealed-first-use-mismatch`), then the epochs after it as `run` pins them. Takes the lock, so `run` is stopped.
+ */
+export async function firstUse(runtime: HolderRuntime, scope: string, compare: (set: RecipientSet) => void): Promise<PinReport> {
+  const { config } = runtime;
+  const ctx = { keygen: keygenOf(config), instance: config.instance };
+  const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid, host: holderHost(runtime.signEnv.HOME, runtime.uid) });
+  try {
+    const client = new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now });
+    const answer = await fetchChains(client);
+    const own = answer.scopes.filter((entry) => entry.scope === scope);
+    if (own.length === 0) throw new HolderError("sealed-first-use-mismatch", `the host serves no chain of ${scope} that names this holder`);
+    return requireBootstrap(await applyChains({ ctx, holder: config.holder, state, answer: { scopes: own }, firstUse: { scope, compare } }), scope);
+  } finally {
+    await state.writer.run(() => undefined);
+    state.release();
+  }
+}

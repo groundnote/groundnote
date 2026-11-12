@@ -297,6 +297,36 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "Writes the key-holder channel's TLS key (ECDSA P-256) and its self-signed certificate into <GROUNDNOTE_KEY_DIR>/channel/ (0700, files 0600), without the service, which only reads them; prints the SHA-256 of the certificate's public key, the pin every holder's file names. An existing pair stays (sealed-channel-tls-exists) unless --force, since a new key means a new pin on every holder. Restart the service to open the channel.",
     examples: ["groundnote keyholder channel init"],
   },
+  "keyholder run": {
+    usage: ["groundnote keyholder run --config <groundnote-holder.json>"],
+    about:
+      "Runs the always-on holder on its own machine, as the holder user: holds the lock of state_dir (sealed-holder-state-busy while another run holds it), checks its rights (sealed-holder-state-permissions), starts fresh in an empty state_dir and refuses a corrupt one (sealed-holder-state-corrupt), pins the host's channel key (sealed-channel-key-mismatch), says hello, pins its chains, watches stop.d/, sends notifier events and the heartbeat. Releases nothing before 4i. Ends on SIGTERM.",
+    examples: ["groundnote keyholder run --config ~/holder/groundnote-holder.json"],
+  },
+  "keyholder first-use": {
+    usage: ["groundnote keyholder first-use --config <file> --scope <s> --expect <file> [--json]"],
+    about:
+      "Bootstraps a scope's strict chain on the holder after the comparison with the expectation file of sealed chain export (groundnote-sealed-expect/1), then pins what follows as run does. A mismatch is sealed-first-use-mismatch (exit 3) and pins nothing. Takes the lock: stop the service first.",
+    examples: ["groundnote keyholder first-use --config ~/holder/groundnote-holder.json --scope acme --expect acme.expect.json"],
+  },
+  "keyholder stop": {
+    usage: ["groundnote keyholder stop --config <file> --reason <text> [--json]"],
+    about:
+      "Sets the holder stop: adds a file to state_dir/stop.d/, whether or not run holds the lock, and never answers sealed-holder-state-busy. The running holder sees it at its next gate and releases and re-seals nothing until resume. Run it as the holder user: a stop written as root stops too, but the holder then refuses to start until root removes it.",
+    examples: ["groundnote keyholder stop --config ~/holder/groundnote-holder.json --reason \"host looks changed\""],
+  },
+  "keyholder resume": {
+    usage: ["groundnote keyholder resume --config <file> [--json]"],
+    about:
+      "Lifts the holder stop and the fresh state, only while the service is stopped (sealed-holder-state-busy otherwise): removes exactly the stop files it read, so a stop added meanwhile stays. Out of a fresh state it refuses while a served scope has no SealedRevocationList for the current state id (sealed-holder-fresh-unlisted).",
+    examples: ["groundnote keyholder resume --config ~/holder/groundnote-holder.json"],
+  },
+  "keyholder reset-state": {
+    usage: ["groundnote keyholder reset-state --config <file> [--json]"],
+    about:
+      "After every restore of state_dir: keeps the files and writes a new state id, created_at now and fresh true, so the rules of the fresh state apply. Takes the lock: stop the service first.",
+    examples: ["groundnote keyholder reset-state --config ~/holder/groundnote-holder.json"],
+  },
   restore: {
     usage: ["groundnote restore --to <path> --scope <s> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]", "groundnote restore --ops --to <path> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]"],
     about: "Restores a scope from its backup into a new file, with checks and the journal's tombstones; needs no service. Without a journal newer than the restored state it refuses, unless --accept-lost-tombstones. --ops brings ops.sqlite back the same way, with its schema compared.",

@@ -115,3 +115,29 @@ export async function verifySshSignature(input: {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/** Why `ssh-keygen -Y sign` gave no signature: not started, or its exit code and its stderr (shown made visible). */
+export type SshSignResult = { ok: true; signature: string } | { ok: false; started: false } | { ok: false; started: true; exit: number | null; stderr: string };
+
+/**
+ * `ssh-keygen -Y sign` over `bytes` from stdin with `keyFile` (what `-f` takes: a key file, or the `.pub` of a key in
+ * the agent at `SSH_AUTH_SOCK`); the armored signature from stdout. The child gets only `HOME` and `SSH_AUTH_SOCK`.
+ * Shared by the signer tool (4c) and the holder's channel messages (16.14 4d-2).
+ */
+export function sshSign(input: { keygen: string; keyFile: string; namespace: SshNamespace; bytes: Uint8Array; env: { HOME: string; SSH_AUTH_SOCK?: string }; timeoutMs: number }): Promise<SshSignResult> {
+  return new Promise((done) => {
+    const child = spawn(input.keygen, ["-Y", "sign", "-q", "-f", input.keyFile, "-n", input.namespace], { shell: false, stdio: ["pipe", "pipe", "pipe"], timeout: input.timeoutMs, env: input.env });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    child.on("error", () => {
+      done({ ok: false, started: false });
+    });
+    child.on("close", (exit) => {
+      if (exit === 0) done({ ok: true, signature: Buffer.concat(out).toString("utf8") });
+      else done({ ok: false, started: true, exit, stderr: Buffer.concat(err).toString("utf8").trim() });
+    });
+    child.stdin.end(input.bytes);
+  });
+}
