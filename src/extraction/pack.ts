@@ -86,6 +86,27 @@ async function resolveParticipant(identity: IdentityPort, scope: string, partici
   return null;
 }
 
+/** Characters of mail text a window of an attachment carries as `mail_context` (D436). */
+export const MAIL_CONTEXT_MAX_CHARS = 4_000;
+
+/**
+ * The start of the mail an attachment came with (D436): its sender and the first segments of its text up to
+ * `MAIL_CONTEXT_MAX_CHARS`, the last of them shortened to fit. Only for a window of an attachment of a mail.
+ */
+function mailContextOf(version: SourceVersion, segments: readonly NumberedSegment[], inWindow: readonly NumberedSegment[]): ContextPack["mail_context"] {
+  if (version.kind !== "mail" || inWindow[0]?.attachment === undefined) return undefined;
+  const context: { n: number; text: string }[] = [];
+  let room = MAIL_CONTEXT_MAX_CHARS;
+  for (const s of segments) {
+    if (s.attachment !== undefined || room <= 0) break;
+    const text = s.text.slice(0, room);
+    context.push({ n: s.n, text });
+    room -= text.length;
+  }
+  if (context.length === 0 && version.sender === null) return undefined;
+  return { sender: version.sender, segments: context };
+}
+
 /** Segments whose text differs from the version before, by number. */
 function changedSegments(current: readonly NumberedSegment[], before: readonly NumberedSegment[]): number[] {
   return current.filter((segment) => before.find((b) => b.n === segment.n)?.text !== segment.text).map((segment) => segment.n);
@@ -113,11 +134,13 @@ export async function buildPacks(
     const inWindow = segmentsIn(segments, bounds);
     const text = inWindow.map((s) => s.text).join("\n");
     const candidates = (await deps.entries.candidates(scope, text, MAX_CANDIDATES)).slice(0, MAX_CANDIDATES);
+    const mailContext = mailContextOf(version, segments, inWindow);
     const pack: ContextPack = {
       scope,
       source: { id: version.id, version: version.version, kind: version.kind, title: version.title, occurred_at: occurred },
       window: { index: bounds.index, count: bounds.count, first: bounds.first, last: bounds.last },
       segments: inWindow.map((s) => ({ n: s.n, speaker: s.speaker, text: s.text, ...(s.attachment === undefined ? {} : { attachment: { ...s.attachment } }) })),
+      ...(mailContext === undefined ? {} : { mail_context: mailContext }),
       participants: participants.slice(0, 100),
       candidates: [...candidates],
       previous,

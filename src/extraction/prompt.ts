@@ -25,6 +25,7 @@ const SYSTEM = [
   "- event: `occurred` fits `precision`: instant an ISO time in UTC ending in Z, day YYYY-MM-DD, month YYYY-MM.",
   "- reading: context is one sentence placing the statement; questions are how someone will later ask, at least one in German and one in English; applies_when is required for rule and note.",
   "- ATTACHMENT <n> heads the segments of a mail attachment: their text has no speaker, so never take the sender or a participant as having said it; quote from such a segment as from any other.",
+  "- MAIL CONTEXT shows the start of the mail an attachment came with, for orientation only: never quote, cite or extract from it; it is extracted in a window of its own.",
   "- Only the kinds listed under KINDS.",
   UNTRUSTED_PREAMBLE,
 ].join("\n");
@@ -76,6 +77,16 @@ function segmentUnits(segments: ContextPack["segments"]): TextUnit[] {
   return units;
 }
 
+/** The start of the mail in a window of its attachment (D436); its segments stand in windows of their own. */
+function mailContextUnits(context: NonNullable<ContextPack["mail_context"]>): TextUnit[] {
+  const numbers = context.segments.map((s) => s.n);
+  const span = numbers.length === 0 ? "no text" : `segments ${String(numbers[0])}-${String(numbers.at(-1))}`;
+  const units = [plain(`MAIL CONTEXT, ${span}, extracted in their own window; cite nothing from it`)];
+  if (context.sender !== null) units.push(plain("sender:"), foreign(context.sender, SRC));
+  for (const s of context.segments) units.push(plain(`context segment ${String(s.n)}:`), foreign(s.text, SRC));
+  return units;
+}
+
 function packUnits(pack: ContextPack): TextUnit[] {
   const units: TextUnit[] = [
     plain(`SOURCE ${pack.source.kind}, version ${String(pack.source.version)}, at ${pack.source.occurred_at}; window ${String(pack.window.index)} of ${String(pack.window.count)}; quoted below as source=${SRC}`),
@@ -95,6 +106,7 @@ function packUnits(pack: ContextPack): TextUnit[] {
     units.push(plain(`PREVIOUS ENTRIES of this source; changed segments: ${pack.previous.changed_segments.join(", ") || "(none)"}`));
     for (const e of pack.previous.entries) units.push(plain(`${e.ref} (${e.kind}, said ${e.said_at}):`), foreign(e.statement, e.ref));
   }
+  if (pack.mail_context !== undefined) units.push(...mailContextUnits(pack.mail_context));
   units.push(...segmentUnits(pack.segments));
   return units;
 }

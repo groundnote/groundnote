@@ -178,6 +178,18 @@ export const ContextPack = z
       .object({ index: z.number().int().min(1), count: z.number().int().min(1), first: z.number().int().min(1), last: z.number().int().min(1) })
       .strict(),
     segments: z.array(PackSegment).min(1),
+    /**
+     * In a window of a mail attachment only (D436): the sender and the first segments of the mail text, up to
+     * `MAIL_CONTEXT_MAX_CHARS`. Orientation, never content: they are extracted in their own windows, and an entry
+     * citing one is `segment-outside-window`.
+     */
+    mail_context: z
+      .object({
+        sender: z.string().min(1).max(500).nullable(),
+        segments: z.array(z.object({ n: z.number().int().min(1), text: z.string().min(1).max(10_000) }).strict()).max(100),
+      })
+      .strict()
+      .optional(),
     participants: z.array(Participant).max(100),
     /** Up to `MAX_CANDIDATES` entries from search a+b: what may be superseded, corroborated or answered. */
     candidates: z.array(PackEntry).max(MAX_CANDIDATES),

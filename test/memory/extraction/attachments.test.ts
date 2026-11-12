@@ -406,6 +406,31 @@ describe("a job with large attachments (D436)", () => {
   });
 });
 
+describe("the mail context of an attachment window (D436)", () => {
+  it("carries sender and the start of the mail text in every attachment window, and an entry citing it is outside the window", async () => {
+    const w = world();
+    worlds.push(w);
+    const raw = mailRequest({ text: "Guten Tag,\n\nanbei die Jahresabrechnung der Beispiel Energie GmbH.", attachments: [file(paragraphs(6), "text-layer")] });
+    const stored = storeSource(w.db, SourceRequest.parse(raw), { feeder: "service:1", now: NOW });
+    if (!stored.ok) throw new Error(stored.conflict);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: MAIL, version: 1, extract: true });
+    const [claimed] = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
+    const job = ClaimedJob.parse(claimed);
+    const [text, ...attachmentWindows] = job.windows;
+    expect(text?.pack.mail_context).toBeUndefined();
+    expect(attachmentWindows.length).toBeGreaterThan(0);
+    for (const window of attachmentWindows) {
+      expect(window.pack.mail_context?.segments.map((s) => s.n)).toEqual([1, 2]);
+      expect(window.prompt.user).toContain("MAIL CONTEXT, segments 1-2, extracted in their own window; cite nothing from it");
+    }
+    const quoting = result([commitment({ kind: "fact", segment: 2, quote: "anbei die Jahresabrechnung der Beispiel Energie GmbH", statement: "Die Jahresabrechnung liegt bei.", details: { subject: "new:1", key: null, value: null } })], [{ handle: "new:1", type: "organisation", name: "Beispiel Energie GmbH", aliases: [], participant: null }]);
+    const outputs = job.windows.map((window) => ({ index: window.pack.window.index, output: window === attachmentWindows[0] ? quoting : JSON.stringify({ nothing_found: true }) }));
+    const answer = await w.service.deliver(job.job, { lease: job.lease, windows: outputs, usage: { input_tokens: 1, output_tokens: 1, cost_usd: null } });
+    expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "rejected_output" }, retry: { windows: [attachmentWindows[0]?.pack.window.index] } } });
+    expect(JSON.stringify(answer)).toContain("segment-outside-window");
+  });
+});
+
 describe("a mail over its job limit (D436)", () => {
   const LIMITS = { jamie: 400_000, mail: 50_000, chat: 400_000, notion: 400_000 };
 
