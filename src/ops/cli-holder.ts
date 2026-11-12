@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { ScopeName } from "../config/scope-name.js";
 import { HolderError, loadHolderConfig, type HolderConfig } from "../holder/config.js";
 import { httpsTransport } from "../holder/https.js";
+import { holderHost } from "../holder/lock.js";
 import { firstUse, runHolder, type HolderRuntime } from "../holder/run.js";
 import { addStop, resetState, resume } from "../holder/stop.js";
 import { jsonLogger } from "../log.js";
@@ -103,7 +104,7 @@ function stop(args: string[], io: CommandIo): Promise<number> {
 async function resumeCommand(args: string[], io: CommandIo): Promise<number> {
   const { values } = parseArgs({ args, strict: true, options: { ...JSON_FLAG, config: { type: "string" } } });
   const config = configOf(io, values.config, "resume");
-  const result = await resume({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: new Date(), uid: uid() });
+  const result = await resume({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: new Date(), uid: uid(), host: holderHost(io.home, uid()) });
   emit(io, values.json, result, () => {
     io.stderr(`removed ${String(result.removed.length)} stops${result.fresh_lifted ? "; fresh state lifted" : ""}\n`);
   });
@@ -113,7 +114,7 @@ async function resumeCommand(args: string[], io: CommandIo): Promise<number> {
 async function resetStateCommand(args: string[], io: CommandIo): Promise<number> {
   const { values } = parseArgs({ args, strict: true, options: { ...JSON_FLAG, config: { type: "string" } } });
   const config = configOf(io, values.config, "reset-state");
-  const result = await resetState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: new Date(), uid: uid() });
+  const result = await resetState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: new Date(), uid: uid(), host: holderHost(io.home, uid()) });
   emit(io, values.json, result, () => {
     io.stderr(`new state ${result.state_id}, fresh; nothing is released until keyholder resume\n`);
   });

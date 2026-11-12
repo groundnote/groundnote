@@ -17,6 +17,8 @@ import { tempDir } from "../support/db.js";
 // nothing leaves the machine; holder, key and state are invented.
 
 const CLI = ["--import", "tsx", join(ROOT, "src/ops/cli.ts")];
+// The holder's local id lands in HOME (`localIdPath`): the processes get a home in this file's tmpdir, never the real one.
+const ENV = { ...process.env, HOME: tempDir("holder-run-home-") };
 let running: ChildProcessWithoutNullStreams | undefined;
 
 afterEach(() => {
@@ -49,7 +51,7 @@ function holderFile(host: { url: string; pin: string } = { url: "https://127.0.0
 }
 
 function cli(args: string[]): { status: number | null; stderr: string } {
-  const result = spawnSync(process.execPath, [...CLI, ...args], { cwd: ROOT, encoding: "utf8", timeout: 60_000 });
+  const result = spawnSync(process.execPath, [...CLI, ...args], { cwd: ROOT, env: ENV, encoding: "utf8", timeout: 60_000 });
   return { status: result.status, stderr: result.stderr };
 }
 
@@ -85,7 +87,7 @@ describe("the pause between two polls (R1)", () => {
 describe("keyholder run, stop and resume as processes (T1)", () => {
   it("a second process sets the stop while run holds the lock, and run sees it without a restart", async () => {
     const { config, stateDir } = holderFile();
-    const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
     running = child;
     const started = await waitForLine(child, "holder-started");
     expect(started).toContain('"fresh":true');
@@ -120,7 +122,7 @@ describe("keyholder run, stop and resume as processes (T1)", () => {
     await new Promise<void>((done) => hanging.listen(0, "127.0.0.1", done));
     try {
       const { config, stateDir } = holderFile({ url: `https://127.0.0.1:${String((hanging.address() as AddressInfo).port)}`, pin: tls.spki_sha256 });
-      const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
       running = child;
       await waitForLine(child, "holder-started");
       const until = Date.now() + 20_000;

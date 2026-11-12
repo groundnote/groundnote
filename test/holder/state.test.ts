@@ -1,9 +1,9 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HolderError } from "../../src/holder/config.js";
 import { SPOOL_FILE } from "../../src/holder/event-schema.js";
-import { bootId, readMachineId, type Host } from "../../src/holder/lock.js";
+import { bootId, localHostId, localIdPath, readMachineId, type Host } from "../../src/holder/lock.js";
 import { CORE_FILES, openState, readSpool, SerialWriter, STOP_DIR, type OpenStateInput } from "../../src/holder/state.js";
 import { addStop, liftStops, readStops, resetState, resume, StopWatch } from "../../src/holder/stop.js";
 import { tempDir } from "../support/db.js";
@@ -13,8 +13,10 @@ import { tempDir } from "../support/db.js";
 const UID = process.getuid?.() ?? -1;
 const NOW = new Date("2026-11-12T10:00:00.000Z");
 
+const LOCAL = "a".repeat(64);
+
 function input(dir: string, overrides: Partial<OpenStateInput> = {}): OpenStateInput {
-  return { dir, instance: "inst-a", holder: "h-abcd1234", now: NOW, uid: UID, ...overrides };
+  return { dir, instance: "inst-a", holder: "h-abcd1234", now: NOW, uid: UID, host: { machine: "machine-a", boot: "boot-now", local: LOCAL }, ...overrides };
 }
 
 function spooledCodes(dir: string): string[] {
@@ -42,15 +44,16 @@ describe("the lock names its process and boot (coordinator 2026-11-12, variant B
     writeFileSync(join(dir, "lock"), content, { mode: 0o600 });
   }
 
-  const now = (machine: string | null = "machine-a", boot: string | null = "boot-now") => (): Host => ({ machine, boot });
-  const stale = '{"v":1,"pid":4242,"machine":"machine-a","boot":"boot-before"}\n';
+  const now = (machine: string | null = "machine-a", boot: string | null = "boot-now", local: string | null = LOCAL): Host => ({ machine, boot, local });
+  const lockText = (machine: string | null, boot: string, local: string | null = LOCAL): string => `${JSON.stringify({ v: 1, pid: 4242, machine, boot, local })}\n`;
+  const stale = lockText("machine-a", "boot-before");
 
   it("a lock of this machine's earlier boot is cleared at the start and reported as sealed-holder-lock-cleared", () => {
     const dir = stateDir();
     lockOf(dir, stale);
     const state = openState(input(dir, { host: now() }));
-    expect(state.lockCleared).toEqual({ v: 1, pid: 4242, machine: "machine-a", boot: "boot-before" });
-    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ v: 1, pid: process.pid, machine: "machine-a", boot: "boot-now" });
+    expect(state.lockCleared).toEqual({ v: 1, pid: 4242, machine: "machine-a", boot: "boot-before", local: LOCAL });
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ v: 1, pid: process.pid, machine: "machine-a", boot: "boot-now", local: LOCAL });
     state.release();
     expect(spooledCodes(dir)).toEqual(["sealed-holder-fresh", "sealed-holder-lock-cleared"]);
     expect(readdirSync(dir).filter((name) => name.startsWith("lock") || name.startsWith(".lock"))).toEqual([]);
@@ -58,19 +61,38 @@ describe("the lock names its process and boot (coordinator 2026-11-12, variant B
 
   it("a lock of the same boot stays busy (a crash in this boot needs a person)", () => {
     const dir = stateDir();
-    lockOf(dir, '{"v":1,"pid":4242,"machine":"machine-a","boot":"boot-now"}\n');
+    lockOf(dir, lockText("machine-a", "boot-now"));
     expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
     expect(readFileSync(join(dir, "lock"), "utf8")).toContain("4242");
   });
 
   it("a lock of another or an unknown machine stays busy, also with another boot (S7)", () => {
     const dir = stateDir();
-    lockOf(dir, '{"v":1,"pid":4242,"machine":"machine-b","boot":"boot-before"}\n');
+    lockOf(dir, lockText("machine-b", "boot-before"));
     expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
-    writeFileSync(join(dir, "lock"), '{"v":1,"pid":4242,"machine":null,"boot":"boot-before"}\n', { mode: 0o600 });
+    writeFileSync(join(dir, "lock"), lockText(null, "boot-before"), { mode: 0o600 });
     expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
     writeFileSync(join(dir, "lock"), stale, { mode: 0o600 });
     expect(codeOf(() => openState(input(dir, { host: now(null) })))).toBe("sealed-holder-state-busy");
+    expect(readFileSync(join(dir, "lock"), "utf8")).toBe(stale);
+  });
+
+  it("a placeholder machine id names no machine: the lock stays busy (commit review)", () => {
+    for (const placeholder of ["uninitialized", "00000000000000000000000000000000", "00000000-0000-0000-0000-000000000000", "ffffffffffffffffffffffffffffffff"]) {
+      const dir = stateDir();
+      lockOf(dir, lockText(placeholder, "boot-before"));
+      expect(codeOf(() => openState(input(dir, { host: now(placeholder) })))).toBe("sealed-holder-state-busy");
+    }
+  });
+
+  it("a lock with the same machine id but another or no local id stays busy, as on a cloned machine (commit review)", () => {
+    const dir = stateDir();
+    lockOf(dir, lockText("machine-a", "boot-before", "b".repeat(64)));
+    expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
+    writeFileSync(join(dir, "lock"), lockText("machine-a", "boot-before", null), { mode: 0o600 });
+    expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
+    writeFileSync(join(dir, "lock"), stale, { mode: 0o600 });
+    expect(codeOf(() => openState(input(dir, { host: now("machine-a", "boot-now", null) })))).toBe("sealed-holder-state-busy");
     expect(readFileSync(join(dir, "lock"), "utf8")).toBe(stale);
   });
 
@@ -86,9 +108,21 @@ describe("the lock names its process and boot (coordinator 2026-11-12, variant B
   it("while another start clears (lock.clear), a start does not touch the lock (S6)", () => {
     const dir = stateDir();
     lockOf(dir, stale);
-    writeFileSync(join(dir, "lock.clear"), '{"v":1,"pid":4343,"machine":"machine-a","boot":"boot-now"}\n', { mode: 0o600 });
+    writeFileSync(join(dir, "lock.clear"), lockText("machine-a", "boot-now"), { mode: 0o600 });
     expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
     expect(readFileSync(join(dir, "lock"), "utf8")).toBe(stale);
+  });
+
+  it("the holder's local id is made once, 0600 in a directory 0700 of the holder user, and refused with wider rights", () => {
+    const home = tempDir("holder-home-");
+    const first = localHostId(home, UID);
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect(localHostId(home, UID)).toBe(first);
+    expect(statSync(localIdPath(home)).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(localIdPath(home))).mode & 0o777).toBe(0o700);
+    chmodSync(localIdPath(home), 0o644);
+    expect(localHostId(home, UID)).toBeNull();
+    expect(localHostId(home, UID + 1000)).toBeNull();
   });
 
   it("this machine's boot id and machine id are readable here", () => {

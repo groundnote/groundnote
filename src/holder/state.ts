@@ -10,11 +10,7 @@ import { N, Sha256, Sid, StateId } from "../sealed/statements.js";
 import { ScopeName } from "../config/scope-name.js";
 import { HolderError } from "./config.js";
 import { holderEvent, SPOOL_FILE } from "./event-schema.js";
-import { bootId, readMachineId, takeStateLock, type Host, type StateLock } from "./lock.js";
-
-function thisHost(): Host {
-  return { machine: readMachineId(), boot: bootId() };
-}
+import { takeStateLock, type Host, type StateLock } from "./lock.js";
 
 /**
  * The durable state of the always-on holder in `state_dir` (docs/architecture.md §16.14 4d-2, B2, U1, U5, V2). Core
@@ -285,8 +281,8 @@ export interface OpenStateInput extends RightsCheck {
   /** The holder id, for the event of a fresh state. */
   holder: string;
   now: Date;
-  /** `bootId` and `readMachineId` of `lock.ts`; a test names boot and machine itself. */
-  host?: () => Host;
+  /** This machine as the lock names it, `holderHost` of `lock.ts`; a test names an invented one. */
+  host: Host;
 }
 
 /**
@@ -298,7 +294,7 @@ export function openState(input: OpenStateInput): OpenedState {
   checkParent(input.dir, input);
   if (statOrNull(input.dir, lstatSync) === null) mkdirSync(input.dir, { mode: 0o700 });
   checkStateRights(input.dir, input);
-  const lock = takeStateLock(join(input.dir, LOCK_FILE), (input.host ?? thisHost)());
+  const lock = takeStateLock(join(input.dir, LOCK_FILE), input.host);
   const release = lock.release;
   try {
     if (lock.cleared !== null) spoolEvent(input.dir, "sealed-holder-lock-cleared", input);

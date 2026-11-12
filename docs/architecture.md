@@ -4016,20 +4016,26 @@ review):
     revocation (4h) or a pin, passes one queue in `state.ts`, so no two writes of `hash-pins.json` or any other file
     interleave. An exclusive lock on `lock` lets one `run` use the directory (`sealed-holder-state-busy`); it covers
     everything but `stop.d/`. **The lock names its process, machine and boot** (decided by the coordinator 2026-11-12,
-    variant B; the machine after S7 of the review): `{v, pid, machine, boot}`, `machine` the value of `machineId()`
-    (`/etc/machine-id`, macOS platform UUID), `boot` the system's id of the boot (Linux
-    `/proc/sys/kernel/random/boot_id`, macOS `sysctl kern.bootsessionuuid`; not the boot time, which macOS moves with a
-    stepped clock). A lock of this machine and another boot is left from before a restart or a power loss; the start
-    clears it and reports it (event and log code `sealed-holder-lock-cleared`). Clearing (S6 of the review) runs under
-    the guard file `lock.clear`, created exclusively, so only one start clears at a time: the lock is moved aside and
-    compared with what was judged stale (another content is linked back, or left beside the lock when the place is
-    taken), and the own lock is put in place only by `link` from an own temporary file; where the place is taken
-    meanwhile, the start stays `sealed-holder-state-busy`, removes its own temporary file and never a lock it did not
-    judge. A lock of the same boot, of another machine or none, one that does not parse, an existing `lock.clear`, or
-    any lock while the own machine or boot id is unreadable stays `sealed-holder-state-busy` (fail-closed); a crash
-    within one boot needs a person, as the guide says. A start that crashed while clearing leaves `lock.clear`, and a
-    moved lock that could not be linked back stays as `lock.stale-<hex>`; nothing removes either by itself, a person
-    does with the service stopped (guide, "Files a cleared lock can leave").
+    variant B; the machine after S7 of the review, the local id after the commit review): `{v, pid, machine, boot,
+    local}`, `machine` the value of `machineId()` (`/etc/machine-id`, macOS platform UUID), `boot` the system's id of
+    the boot (Linux `/proc/sys/kernel/random/boot_id`, macOS `sysctl kern.bootsessionuuid`; not the boot time, which
+    macOS moves with a stepped clock), `local` 32 random bytes in hex the holder makes once in
+    `~/.local/state/groundnote/holder-host-id` of the holder user (0600 in a directory 0700, owned by that user, else
+    null): outside `state_dir`, so a `state_dir` copied or shared with another machine does not carry it, and a cloned
+    machine id alone does not match. A lock with this machine id, this local id and another boot is left from before a
+    restart or a power loss; the start clears it and reports it (event and log code `sealed-holder-lock-cleared`).
+    Clearing (S6 and the commit review) runs under the guard file `lock.clear`, created exclusively, so only one start
+    clears at a time; under it the lock is read again and must still be the text judged stale, and only then the own
+    lock, written to an own temporary file, replaces it by one `rename`. The lock's place is never empty, so a start
+    that creates the lock exclusively (`O_EXCL`, the way when no lock exists) cannot take it meanwhile, and a lock
+    another start put in place before the guard is never replaced. A lock of the same boot, of another machine or
+    local id or none, a placeholder machine id (`uninitialized`, zeros, all `f`), one that does not parse, an existing
+    `lock.clear`, or any lock while the own machine, boot or local id is unreadable stays `sealed-holder-state-busy`
+    (fail-closed); a crash within one boot needs a person, as the guide says. A start that crashed while clearing
+    leaves `lock.clear`; nothing removes it by itself, a person does with the service stopped (guide, "Files a cleared
+    lock can leave"). Remaining risk: a cloned machine that keeps the copied local id and shares `state_dir` with the
+    original clears the original's lock after its own reboot, and a person who removes a stale lock by hand in the
+    instant between the second read and the `rename`, while a third start creates one, loses that start's lock.
   - **What counts as fresh** (U5): a `state_dir` with none of the core files, or one a fresh start left before
     `state.json` was in place, where `state.json` is missing and every other core file present is in its empty form
     (decided by the coordinator 2026-11-12: a crash at the first start stays fresh; nothing is lost, since every file is

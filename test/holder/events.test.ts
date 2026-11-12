@@ -60,7 +60,7 @@ function waitFor(count: number): Promise<void> {
 }
 
 function stateOf(prefix: string): OpenedState {
-  return openState({ dir: join(tempDir(prefix), "state"), instance: "inst-a", holder: "h-abcd1234", now: new Date(), uid: process.getuid?.() ?? -1 });
+  return openState({ dir: join(tempDir(prefix), "state"), instance: "inst-a", holder: "h-abcd1234", now: new Date(), uid: process.getuid?.() ?? -1, host: { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) } });
 }
 
 const alive = (): boolean => true;

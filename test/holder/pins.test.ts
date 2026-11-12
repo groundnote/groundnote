@@ -16,6 +16,7 @@ import { chainKeys, standardSet, strictSet, type ChainKeys } from "../support/se
 
 const NOW = new Date("2026-11-12T10:00:00.000Z");
 const UID = process.getuid?.() ?? -1;
+const HOST = { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) };
 const CTX = { keygen: KEYGEN, instance: "inst-a" };
 let keys: ChainKeys;
 let holder: string;
@@ -26,7 +27,7 @@ beforeAll(async () => {
 });
 
 function open(): OpenedState {
-  return openState({ dir: join(tempDir("holder-pins-"), "state"), instance: "inst-a", holder, now: NOW, uid: UID });
+  return openState({ dir: join(tempDir("holder-pins-"), "state"), instance: "inst-a", holder, now: NOW, uid: UID, host: HOST });
 }
 
 function epochOf(set: RecipientSet, signer: SshTestKey, confirmed = false): ChannelEpoch {
@@ -160,8 +161,8 @@ describe("pins of the always-on holder (P4)", () => {
   it("out of a fresh state with a served scope, resume refuses with sealed-holder-fresh-unlisted (lists arrive with 4h)", async () => {
     const state = await bootstrapped();
     state.release();
-    await expect(resume({ dir: state.dir, instance: "inst-a", holder, now: NOW, uid: UID })).rejects.toThrow("sealed-holder-fresh-unlisted");
-    const again = openState({ dir: state.dir, instance: "inst-a", holder, now: NOW, uid: UID });
+    await expect(resume({ dir: state.dir, instance: "inst-a", holder, now: NOW, uid: UID, host: HOST })).rejects.toThrow("sealed-holder-fresh-unlisted");
+    const again = openState({ dir: state.dir, instance: "inst-a", holder, now: NOW, uid: UID, host: HOST });
     expect(again.current().fresh).toBe(true);
     expect(again.servedScopes()).toEqual(["acme"]);
     again.release();

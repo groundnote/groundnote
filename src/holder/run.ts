@@ -9,7 +9,7 @@ import { channelAddress, HolderError, type HolderConfig } from "./config.js";
 import type { EventInput } from "./event-schema.js";
 import { alarmEvents, BoundedOnce, Notifier } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
-import { readMachineId } from "./lock.js";
+import { holderHost, readMachineId } from "./lock.js";
 import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
 import { openState, type OpenedState } from "./state.js";
@@ -146,7 +146,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   const { config } = runtime;
   const ctx = { keygen: keygenOf(config), instance: config.instance };
   const machine = machineId();
-  const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid });
+  const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid, host: holderHost(runtime.signEnv.HOME, runtime.uid) });
   let roundAt = Date.now();
   let stopCheckAt = Date.now();
   const heartbeat = startHeartbeat({ url: config.heartbeat.deadman_url, transport: runtime.transport, log: runtime.log, alive: () => Date.now() - roundAt <= ROUND_ALIVE_MS && Date.now() - stopCheckAt <= STOP_ALIVE_MS });
@@ -190,7 +190,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
 export async function firstUse(runtime: HolderRuntime, scope: string, compare: (set: RecipientSet) => void): Promise<PinReport> {
   const { config } = runtime;
   const ctx = { keygen: keygenOf(config), instance: config.instance };
-  const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid });
+  const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid, host: holderHost(runtime.signEnv.HOME, runtime.uid) });
   try {
     const client = new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now });
     const answer = await fetchChains(client);
