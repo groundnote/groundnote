@@ -166,7 +166,13 @@ function tlsSocket(port: number, host = "127.0.0.1"): Promise<TLSSocket> {
   });
 }
 
+/**
+ * Whether the server ends `socket` within `ms`. The socket reads what comes: a socket nobody reads sees the server's
+ * FIN only once its buffered data is consumed, and then no close ever comes. Without reading, 5 of 6 runs of 80 silent
+ * sockets each had one that the server had destroyed after 300 ms and that still looked open 3 s later.
+ */
 function closedWithin(socket: TLSSocket, ms: number): Promise<boolean> {
+  socket.resume();
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       resolve(false);
