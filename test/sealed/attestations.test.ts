@@ -153,6 +153,27 @@ describe("submitAttestation (16.14 4e-1)", () => {
     expect(checks(s.db)).toBe(0);
   });
 
+  it("checks the holder before any scope is resolved and looks up standard blobs only (S4, S5)", async () => {
+    const s = await scope();
+    const asked: string[] = [];
+    const spawns: string[][] = [];
+    const counting: AttestContext = {
+      ...ctx(s.db, spawns),
+      scopeDb: (name) => {
+        asked.push(name);
+        return name === "acme" ? s.db : undefined;
+      },
+    };
+    const foreignHolder = signStatement(alwaysOnKey, ATTEST, attestation(s.standard, { holder: keys.interactive.holder, scope: "gamma" }));
+    expect(await submitAttestation(counting, alwaysOn, foreignHolder, NOW)).toEqual({ ok: false, code: "sealed-attest-holder" });
+    expect(asked).toEqual([]);
+    // The interactive holder is named by the strict chain, but a strict blob is no candidate before PR 6.
+    const strictOwn = signStatement(keys.interactiveKey, ATTEST, attestation(s.strict, { holder: keys.interactive.holder }));
+    expect(await submitAttestation(counting, keys.interactive.holder, strictOwn, NOW)).toEqual({ ok: false, code: "sealed-attest-unknown" });
+    expect(spawns).toEqual([]);
+    expect(checks(s.db)).toBe(0);
+  });
+
   it("stores a failed verification, which leaves verified at none and is reported", async () => {
     const s = await scope();
     const result = await submitAttestation(ctx(s.db), alwaysOn, signStatement(alwaysOnKey, ATTEST, attestation(s.standard, { ok: false })), NOW);
@@ -316,7 +337,7 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
     expect(await query.json()).toEqual({ error: "validation-failed" });
   });
 
-  it("passes over a locked scope in verify and answers 503 scope-locked for its attestation, never 500", async () => {
+  it("passes over a locked scope in verify and answers its attestation as an unknown blob, never 500", async () => {
     const s = await scope();
     const locking = (name: string): Db | undefined => {
       if (name === "other") throw new ScopeLockedError("other", "quick-check-failed");
@@ -328,8 +349,11 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
     expect(VerifyTask.parse(await next.json()).scope).toBe("acme");
     const foreign = signStatement(alwaysOnKey, ATTEST, attestation(s.standard, { scope: "other" }));
     const locked = await post(channel, { statement: Buffer.from(foreign.bytes).toString("utf8"), signature: foreign.signature });
-    expect(locked.status).toBe(503);
-    expect(await locked.json()).toEqual({ error: "scope-locked" });
+    const outside = signStatement(alwaysOnKey, ATTEST, attestation(s.standard, { scope: "gamma" }));
+    const unknown = await post(channel, { statement: Buffer.from(outside.bytes).toString("utf8"), signature: outside.signature });
+    expect(locked.status).toBe(400);
+    expect(await locked.text()).toBe(await unknown.text());
+    expect(unknown.status).toBe(400);
   });
 
   it("the doctor report hangs on the ops socket only: the public app and the channel never answer it", async () => {

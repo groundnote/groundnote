@@ -25,8 +25,7 @@ export type AttestCode =
   | "sealed-attest-holder"
   | "sealed-attest-unknown"
   | "sealed-blob-mismatch"
-  | "sealed-attest-exists"
-  | "scope-locked";
+  | "sealed-attest-exists";
 
 export interface AttestContext {
   instance: string;
@@ -160,16 +159,16 @@ export async function submitAttestation(ctx: AttestContext, holder: string, sign
   if (!parsed.ok) return parsed;
   const attest = parsed.statement;
   if (attest.instance !== ctx.instance) return { ok: false, code: "sealed-wrong-instance" };
-  const db = ctx.scopeDb(attest.scope);
-  if (db === undefined) return { ok: false, code: "sealed-attest-unknown" };
-  if (db === "scope-locked") return { ok: false, code: "scope-locked" };
   if (attest.holder !== holder) return { ok: false, code: "sealed-attest-holder" };
+  // A locked or uncreated scope answers as one outside `sealed.scopes`: either way nothing of it is known here.
+  const db = ctx.scopeDb(attest.scope);
+  if (db === undefined || db === "scope-locked") return { ok: false, code: "sealed-attest-unknown" };
   const entryId = `${attest.scope}-${attest.sid}`;
-  // Scope before existence: only the current blobs of the holder's own chains are looked up, so a blob of another chain or
-  // scope answers exactly as one that does not exist.
+  // Scope before existence: only the current `standard` blobs of the holder's own chains are looked up (`strict` from PR 6),
+  // so a blob of another chain or scope answers exactly as one that does not exist.
   const keys = holderKeys(db, holder);
   const blob = db
-    .prepare(`SELECT b.gen, b.tier, b.epoch FROM sealed_blob b WHERE b.entry_id = ? AND b.n = ? AND ${CURRENT_GEN}
+    .prepare(`SELECT b.gen, b.tier, b.epoch FROM sealed_blob b WHERE b.tier = 'standard' AND b.entry_id = ? AND b.n = ? AND ${CURRENT_GEN}
                 AND b.tier || ':' || b.epoch IN (SELECT value FROM json_each(?))`)
     .get(entryId, attest.n, JSON.stringify([...keys.keys()])) as BlobRow | undefined;
   const signingKey = blob === undefined ? undefined : keys.get(`${blob.tier}:${String(blob.epoch)}`);

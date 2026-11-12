@@ -172,7 +172,6 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
       const result = await submitAttestation(ctx, holder, signed, deps.gate.now());
       if (result.ok) return c.json(result.answer, result.answer.stored ? 201 : 200);
       if (result.code === "sealed-attest-exists") return Response.json({ error: result.code }, { status: 409 });
-      if (result.code === "scope-locked") return Response.json({ error: result.code }, { status: 503 });
       if (SIGNATURE_CODES.has(result.code)) return Response.json({ error: result.code }, { status: 400 });
       return Response.json({ error: "sealed-attest-invalid", reason: result.code }, { status: 400 });
     } finally {
