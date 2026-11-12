@@ -2377,6 +2377,8 @@ const RecipientSet = z.discriminatedUnion("tier", [                     // -set;
 const SealedConfirm = z.object({ ...Signed, sid: Sid, n: N, blob_sha256: Sha256, subject: Subject,     // -confirm, by a signer
   subject_label: z.string().min(1).max(200).optional(), at: Instant }).strict()
   .superRefine(labelOnlyForEntity); // subject and label: what the person confirmed; the label is host data (16.6); the operation's signed label must equal the newest one's (16.8)
+  // proposed, PR 6: carries valid_until and document_date as the person saw them in `display`, so a version the host
+  // sealed gets its days bound (decided by the coordinator on 2026-11-12, 16.14 4e-1b)
 const SealedAttest = z.object({ ...Signed, sid: Sid, n: N, blob_sha256: Sha256, holder: HolderId,         // -attest, by a holder
   verify_kind: z.enum(["structural", "full"]), ok: z.boolean(), at: Instant }).strict();
   // proof of verification only: the DMS scrub waits for a full one (16.6); never a reason to release
@@ -2978,7 +2980,11 @@ is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spi
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
 ID, S3 key form, S5 one prompt per file (16.5). **Open spike points:** S2b from another macOS user, S3 reboot,
 S6 plaintext lifetime in Node, S7 document round trip and MCP blobs (cap in 16.10), S8 Secretive signing
-from the signed bytes (16.5). **Proven on the MacBook:** enrollment of an `age1tag1…` holder with `age-plugin-se` (16.9, D425), run by the operator on 2026-11-10 at 22:47 UTC with `enroll-macbook.sh` (hq): passed, 12 of 12 steps, 30 s, one Touch ID; Groundnote `main` at `c54e04b`, age 1.3.2, age-plugin-se 0.2.1, macOS 27.2. **Open contract points:** Q16 how a
+from the signed bytes (16.5). **Proven on the MacBook:** enrollment of an `age1tag1…` holder with `age-plugin-se` (16.9, D425), run by the operator on 2026-11-10 at 22:47 UTC with `enroll-macbook.sh` (hq): passed, 12 of 12 steps, 30 s, one Touch ID; Groundnote `main` at `c54e04b`, age 1.3.2, age-plugin-se 0.2.1, macOS 27.2. **Open manual proof 4c and 4e-1b**
+(16.14): on the MacBook, an operation signed with the Secretive signer key and Touch ID after `sealed op` showed the
+signed bytes (S8), and in the same run one `sealed create` with a day whose `SealedDates` is signed the same way and
+taken by the test host; 4e-1b has no proof of its own and counts as proven when this one is recorded here (time in UTC,
+commit, macOS and Secretive versions). **Open contract points:** Q16 how a
 tombstone of an entity reaches the copies of its name in signed operations and confirmations (16.4; PR 8;
 proposed: a tombstone of target kind `entity` takes in the operations naming it, which then release
 nothing more).
@@ -3500,7 +3506,7 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - The CLI encrypts only to its own pin, never to a set the host sends.
   - The host cannot see an envelope. A client may seal another scope, sid or kind into it; this is caught only
     by the holder (`envelope-mismatch`). **Binding for PR 4:** full verification compares the envelope with
-    `sealed_entry`, `sealed_version` and row `seq` 1, field by field: `v`, `scope`, `sid`, `version`, `kind`, `form`, `subject` (against row `seq` 1), `media_type`, `valid_until`, `document_date` and the pad: the length of the padded plaintext equals `size_bucket`. `media_type` is needed because the host stores the client's claim unseen and a release hands the document out under `sealed_version.media_type`; an envelope with another type would be shown or opened as something it is not (a PDF declared, HTML inside).
+    `sealed_entry`, `sealed_version` and row `seq` 1, field by field: `v`, `scope`, `sid`, `version`, `kind`, `form`, `subject` (against row `seq` 1), `media_type` and the pad: the length of the padded plaintext equals `size_bucket`. The envelope holds neither `valid_until` nor `document_date`; both are bound by a signer's `SealedDates` instead (16.14 4e-1b). `media_type` is needed because the host stores the client's claim unseen and a release hands the document out under `sealed_version.media_type`; an envelope with another type would be shown or opened as something it is not (a PDF declared, HTML inside).
   - `next` shows a `sealed-write` grant the number of entries of the scope.
 
 - **Built** (branch `feat/sealed-cli-create`, 2026-11-11).
@@ -3545,7 +3551,7 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - **Binding for PR 4** (security review of the cut): the host cannot see the envelope of a client blob, so a client
     may seal another scope, sid, kind or subject into it; only the holder catches that (`envelope-mismatch`). The full
     verification of PR 4 compares the envelope with `sealed_entry`, `sealed_version` and row `seq` 1, field by field:
-    `v`, `scope`, `sid`, `version`, `kind`, `form`, `subject` (against row `seq` 1), `media_type`, `valid_until`, `document_date` and the pad: the length of the padded plaintext equals `size_bucket`. `media_type` is needed because the host stores the client's claim unseen and a release hands the document out under `sealed_version.media_type`; an envelope with another type would be shown or opened as something it is not (a PDF declared, HTML inside).
+    `v`, `scope`, `sid`, `version`, `kind`, `form`, `subject` (against row `seq` 1), `media_type` and the pad: the length of the padded plaintext equals `size_bucket`. The envelope holds neither `valid_until` nor `document_date`; both are bound by a signer's `SealedDates` instead (16.14 4e-1b). `media_type` is needed because the host stores the client's claim unseen and a release hands the document out under `sealed_version.media_type`; an envelope with another type would be shown or opened as something it is not (a PDF declared, HTML inside).
   - **To check in PR 4** (S6 of the 3e security review): a client can wrap single stanzas with a wrong file key, which
     `checkBlobStructure` cannot see. PR 4 reports an entry that only some holders can open.
   - `next` shows a grant with `sealed-write` the number of entries of the scope (the sid); accepted in the cut.
@@ -3734,7 +3740,8 @@ below (F4 and F5 by the operator).
 **Order and dependencies.** 4a first. Then two lines that may run in parallel: the operations line 4b → 4c and the
 holder line 4d-1 → 4d-2 → 4e-1 → 4e-1b → 4e-2 → 4e-3; 4e-1b also needs 4c (its signing path). The holder stop and the notifier events come with 4d-2, before the manifest (R2). 4f-1
 (manifest) needs 4c (signing) and 4d-2 (stop, events, report path); 4f-2 (root-session push, setup check) needs 4c;
-4g (release on the host) needs 4b and 4d-1; 4h (direct path, receipts) needs 4c and 4d-2 and comes before the holder
+4g (release on the host) needs 4b, 4d-1 and 4e-1b (its message carries `dates`, and scope 0048 must land before its
+0049); 4h (direct path, receipts) needs 4c and 4d-2 and comes before the holder
 releases anything (S3); 4i (release on the holder) needs 4e-2, 4f-1, 4g and 4h, and its
 manual proof runs only after 4e-3 has passed; 4j (re-seal) needs 4i. Writing sub-PRs
 never touch the same files at the same time.
@@ -3752,7 +3759,7 @@ never touch the same files at the same time.
 | 4e-3 operator proof of 4d-2 and 4e | 4e-2 | – | – | always-on holder's machine: one run, `--nach-neustart` at the next due reboot |
 | 4f-1 integrity manifest | 4c, 4d-2 | ops 0044 | – | MacBook, Touch ID |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
-| 4g release on the host | 4b, 4d-1 | scope 0049 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
+| 4g release on the host | 4b, 4d-1, 4e-1b | scope 0049 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
 | 4i release on the holder | 4e-2, 4f-1, 4g, 4h | – | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
 | 4j re-seal of `standard` | 4i | scope 0050 | – | always-on holder's machine |
@@ -4230,8 +4237,10 @@ envelope inside the payload.
   an undated create needs no Touch ID.
 - Storage: `sealed_version_dates` (16.4), at most one row per version, the version must exist, append-only by trigger
   as in 0046; its only writer is `commitSeal`, in the version's transaction. `sealed_version.valid_until` and
-  `document_date` stay the columns everything reads; the statement must equal them. The rows leave in `history.jsonl`
-  with the other sealed tables (O6, 16.4; no value in them).
+  `document_date` stay the columns everything reads; the statement must equal them. Export (R7): the table joins
+  `EXPORTED_TABLES` of `src/export/export.ts` with every column, `statement` and `signature` included, since the
+  statement holds no label, subject or value (unlike `sealed_operation.statement`, which stays out until PR 8); the
+  format stays `groundnote-export/4`, as it did when 4b added its tables.
 - Migration: scope `0048-sealed-version-dates` (4g and 4j move to 0049 and 0050, see "Migrations" above). No
   backfill: the host cannot sign, and a row copied from `sealed_version` would be its word again. Versions sealed
   before 4e-1b stay unbound; production holds none, since `sealed` is absent there until PR 8.
@@ -4241,7 +4250,8 @@ envelope inside the payload.
   signing start of 4c moved out of `src/ops/cli-sealed-op.ts`, behaviour and codes unchanged, used by both commands);
   `src/ops/cli-sealed-create.ts`; `src/http/routes/sealed.ts` and `src/sealed/store.ts` (`prepareClientSeal`,
   `commitSeal`); `src/sealed/channel.ts` and `src/http/keyholder-channel.ts`: the `verify` answer of 4e-1 gains
-  `dates`, `{statement, signature}` or null; the verification report of 4e-1 and `src/ops/doctor/` for the finding below.
+  `dates`, `{statement, signature}` or null; `src/export/export.ts`; the verification report of 4e-1 and
+  `src/ops/doctor/` for the finding below.
 - CLI: `groundnote sealed create … [--valid-until <day>] [--document-date <day>] [--key <file.pub>] [--ssh-keygen
   <path>]`; `--key` exactly when a day is given (a usage error otherwise). After encrypting, the CLI builds the
   statement, prints one line rendered from the signed bytes (scope, sid, version, the days, strict epoch; S8) and signs;
@@ -4250,54 +4260,89 @@ envelope inside the payload.
   `dates_signature` beside the blob, in JSON and multipart alike.
 - Host (`prepareClientSeal`, origin `client`), every cheap check before `ssh-keygen` is spawned: a day without a
   statement `400 sealed-dates-unsigned`, a statement without a day `400 validation-failed`; canonical bytes
-  (`sealed-statement-not-canonical`, `sealed-statement-invalid`); `instance`, `scope`, `sid`, `n` 1, `blob_sha256` of
-  the received blob and both days equal to the request, otherwise `400 sealed-dates-mismatch`; `at` by `notInFuture`
-  (`400 sealed-statement-future`); `strict_epoch` a stored strict epoch of the scope that no rebase voided (`400
-  sealed-dates-epoch`, proposed); then the signature by a signer of that epoch (`400` with `sealed-not-a-signer`,
-  `sealed-signature-invalid` or `sealed-signature-malformed`). A path of another origin refuses a statement (`400
-  validation-failed`).
+  (`sealed-statement-not-canonical`, `sealed-statement-invalid`); `instance`, `scope`, `sid`, `n` 1 (a create makes
+  version 1 only), `blob_sha256` of the received blob and both days equal to the request, otherwise `400
+  sealed-dates-mismatch`; `at` by `notInFuture` (`400 sealed-statement-future`); `strict_epoch` a stored strict epoch
+  of the scope that no rebase voided (`409 sealed-dates-epoch`, proposed) and not below the strict epoch of the blob's
+  set (S5: the blob's own epoch for `strict`, the set's `strict_epoch` for `standard`; `400 sealed-dates-mismatch`);
+  then the signature by a signer of that epoch (`400` with `sealed-not-a-signer`, `sealed-signature-invalid` or
+  `sealed-signature-malformed`). **Spawn budget** (R6, S3): the signature check takes a place of a `SpawnBudget` as in
+  4d-1 (`src/sealed/channel.ts`), a budget of its own beside the channel's: one per grant at a time and 4 per instance
+  (proposed, the value of `CHANNEL_SPAWN_LIMIT`), taken only after every cheap check, on the JSON and the multipart
+  path alike; without a place `503 sealed-busy` with `Retry-After` (the code of 3d), nothing written. `commitSeal`
+  rereads in its write transaction that `strict_epoch` is still stored, not voided and not below the blob's strict
+  epoch, as `src/sealed/chain-store.ts` rereads the heads it checked against; otherwise `409 sealed-dates-epoch`
+  without writing. A path of another origin refuses a statement (`400 validation-failed`).
 - Holder (built in 4e-2, its contract here): with `dates` in the `verify` answer it checks, before the decryption as the
   floor of P8: canonical bytes, its own `instance` and the served `scope`, `sid`, `n` and `blob_sha256`, both days equal
-  to the served fields, `strict_epoch` an epoch of its own strict pin history of that scope (its pins of 4d-2) naming
-  the signer, then the signature; any failure is `full` with `ok: false` and the alarm `sealed-dates-mismatch`
-  (proposed). **Date pin** (decided by the coordinator on 2026-11-12): a statement that passed every check is pinned in
-  the holder's own state (`state_dir` of 4d-2, through its serial writer, durable before the attestation leaves) as
-  (scope, sid, `n`) → SHA-256 of its signed bytes. Wherever the holder is served a pinned version again (a later
-  `verify`, a new generation, the release of 4i and the re-seal of 4j, whose messages carry `dates` beside the fields),
-  a missing statement or one with other bytes is `ok: false` (in 4i a denial with `envelope-mismatch`) and the alarm
-  `sealed-dates-mismatch`, never only a doctor finding. Without `dates` and without a pin it checks the envelope as
-  before and the days stay stated by the host: unbound is only what the holder never saw bound. The statement counts
-  among the fields of `sealed-blob-fields-changed` (4e-2). After a re-seal (4j) the holder takes the statement through
-  its own `SealedResealMap` from the bound hash, as Q13 does for a confirmation.
+  to the served fields, `strict_epoch` not below the strict epoch of the blob's set (S5) and an epoch of its own strict
+  pin history of that scope naming the signer, then the signature; any failure is `full` with `ok: false` and the
+  alarm `sealed-dates-mismatch` (proposed). A `strict_epoch` above its newest strict pin is no failure: the holder
+  attests nothing for that blob yet and takes it again once its pin reached that epoch, without an alarm. A `full`
+  attestation of a version without a statement says nothing about its days; `SealedAttest` gains no field (S6).
+  **After `reset-state`** (checked against `src/holder/pins.ts`): the pins start empty and the walk pins every epoch
+  after the pin in order (`chainAfterPin`), strict epoch 1 by first use and every later one with its confirmation or
+  recovery signer, never a voided one; so the history again holds every counting strict epoch up to the head and an
+  older statement raises no false alarm. Only an epoch a rebase voided is absent, and a statement naming it is the
+  alarm.
+- **Date pin** (decided by the coordinator on 2026-11-12): a statement that passed every check is pinned in the
+  holder's own state as (scope, sid, `n`) → SHA-256 of its signed bytes, in a core file `date-pins.json` of the
+  `state_dir` layout (`CORE_FILES` and `JSON_CORE` of `src/holder/state.ts`, empty form `{v: 1, pins: []}`), through the
+  serial writer of 4d-2 and durable before the attestation leaves (S4). It is written empty only when a fresh state is
+  made; a missing or unparsable file is a corrupt state that the start refuses (fail-closed), and so is a `state_dir`
+  of the 4d-2 layout without it, which needs `keyholder reset-state` (no holder state outside tests exists before 4e-3,
+  which runs after 4e-2). Wherever the holder is served a pinned version again (a later `verify` or a new generation,
+  the release of 4i, the re-seal of 4j), the statement must have the pinned bytes and the served days must equal its
+  days; a missing statement, other bytes or other days are `ok: false` (4e-2), a denial (4i) or a skipped blob (4j),
+  each with the alarm `sealed-dates-mismatch`, never only a doctor finding. Without `dates` and without a pin the
+  holder checks the envelope as before and the days stay stated by the host: unbound is only what the holder never
+  saw bound. The statement counts among the fields of `sealed-blob-fields-changed` (4e-2). For a blob of a later
+  generation the statement still names the hash of generation 1; the holder takes it through the chain of
+  `SealedResealMap`s from that hash to the served one (4j, Q13).
 - Doctor: `sealed-dates-unbound` (warn, proposed) per current version of origin `client` with a day and no row in
   `sealed_version_dates` (sealed before 4e-1b, or a row the host lost); the report counts versions of other origins
   with a day as stated by the host, which is no finding. Remedy on a test instance: seal the value again.
-- Codes: `400 sealed-dates-unsigned`, `400 sealed-dates-mismatch`, `400 sealed-dates-epoch` (proposed), the signature
-  codes and `sealed-statement-future`; holder alarm `sealed-dates-mismatch`; doctor `sealed-dates-unbound`; the CLI
-  reuses `sealed-pin-behind`, `sealed-operation-signer`, `sealed-op-forwarded-agent` and `sealed-op-sign-failed`.
+- Codes: `400 sealed-dates-unsigned`, `400 sealed-dates-mismatch`, `409 sealed-dates-epoch` (proposed), `503
+  sealed-busy` (3d), the signature codes and `sealed-statement-future`; holder alarm `sealed-dates-mismatch`; doctor
+  `sealed-dates-unbound`; the CLI reuses `sealed-pin-behind`, `sealed-operation-signer`, `sealed-op-forwarded-agent`
+  and `sealed-op-sign-failed`.
 - Tests: `test/sealed/dates.test.ts`: the schema with its refinement, the comparison for each field.
-  `test/ops/sealed-create.test.ts` with an ed25519 test signer: a dated create stored with its row; an undated one
-  without key and without row; `--key` missing, a key outside the pinned strict epoch and an SSH session refused before
-  the host is asked; a broken signature caught before the `POST`. Route tests: each host code; a statement of another
-  blob, sid, scope or instance; a voided strict epoch; `ssh-keygen` not spawned when a cheap check fails. Migration:
-  one row per version, append-only, an unknown version refused. `verify` with and without `dates`. Doctor: a `client`
-  version without row warns, a host version is no finding, a bound one is green. The holder's tests join
-  `test/holder/verify.test.ts` in 4e-2: a matching statement `ok: true` and pinned; each field changed, a foreign
-  signer and an epoch outside its pins `ok: false` with the alarm, none decrypted and none pinned; a pinned version
-  served again without its statement, or with another validly signed one, `ok: false` with the alarm; the pin still
-  there after a restart and written before the attestation is sent.
-- Proof: the tests; the MacBook proof of 4c (Secretive, Touch ID) signs one dated create as well.
+  `test/ops/sealed-create.test.ts` with an ed25519 test signer: a dated create stored with its row, by JSON and by
+  multipart; an undated one without key and without row; `--key` missing, a key outside the pinned strict epoch and an
+  SSH session refused before the host is asked; a broken signature caught before the `POST`. Route tests: each host
+  code; a statement on the host's value and document paths refused; `n` other than 1; a statement of another blob,
+  sid, scope or instance; `strict_epoch` voided or below the blob's; a rebase that voids `strict_epoch` between the
+  signature check and `commitSeal` gives `409 sealed-dates-epoch` and writes nothing; `ssh-keygen` not spawned when a
+  cheap check fails; two dated `POST`s of one grant at once give one spawn and one `503 sealed-busy`, and the instance
+  limit holds across grants. Migration: one row per version, append-only, an unknown version refused. Export:
+  `test/export/export-sealed.test.ts` with a row of `sealed_version_dates`, `statement` and `signature` included.
+  `verify` with and without `dates`. Doctor: a `client` version without row warns, a host version is no finding, a
+  bound one is green. The holder's tests join `test/holder/verify.test.ts` in 4e-2: a matching statement `ok: true`
+  and pinned; each field changed, a foreign signer, an epoch outside its pins and one below the blob's `ok: false` with
+  the alarm, none decrypted and none pinned; an epoch above its newest pin skipped without alarm and checked after the
+  pin moved; a pinned version served again without its statement, with another validly signed one or with a changed
+  day `ok: false` with the alarm; the pin still there after a restart and written before the attestation is sent;
+  `date-pins.json` missing or unparsable, and a 4d-2 layout without it, a corrupt state at start; after
+  `reset-state` and a new walk an old statement verifies without alarm.
+- Proof: the tests. No manual proof of its own: it rides on the open MacBook proof of 4c (Secretive, Touch ID), which
+  signs one dated create as well; both are recorded in 16.12 (R8).
 - Security review: the key is a signer's, never one the host holds, and the holder checks it against its own pin;
-  every field is set on the operator's side; the host spawns `ssh-keygen` only after the cheap checks, at most once
-  per `POST`, under the body budget of 3d (to be confirmed in the build); no value in the statement; the CLI renders
-  from signed bytes, signs outside an SSH session and checks before it sends; the holder's date pin keeps the host from
-  dropping or swapping a binding the holder has seen. Residuals: (a) a statement the host removes before the holder's
-  first look, so the version is served without it from the start, stays unbound and looks like one the host sealed,
-  while doctor runs on the host; the same holds after a fresh or reset state of 4d-2, which starts with empty pins;
-  (b) versions the host sealed have no signer at creation: their days are the host's word until PR 6, where
-  `SealedConfirm` carries both days (decided by the coordinator on 2026-11-12) and the person binds them in `display`;
-  (c) a signer key a later strict epoch dropped can still sign days that name its old epoch; (d) no decision reads the
-  days today (no release, cap or expiry): a PR that lets one do so needs bound days or names the residual.
+  every field is set on the operator's side; the host spawns `ssh-keygen` only after the cheap checks and within its
+  spawn budget; no value in the statement; the CLI renders from signed bytes, signs outside an SSH session and checks
+  before it sends; the holder's date pin makes a binding it has seen fail closed at its next look at that version.
+  Residuals: (a) a statement the host removes before the holder's first look, so the version is served without it
+  from the start, stays unbound and looks like one the host sealed, while doctor runs on the host; the same holds after
+  a fresh or reset state of 4d-2, which starts with empty pins; (b) versions the host sealed have no signer at
+  creation: their days are the host's word until PR 6, where `SealedConfirm` carries both days (decided by the
+  coordinator on 2026-11-12) and the person binds them in `display`; (c) a signer key a later strict epoch dropped can
+  still sign days that name its old epoch, bounded below by the blob's strict epoch (S5); (d) no decision reads the
+  days today (no release, cap or expiry): a PR that lets one do so needs bound days or names the residual; (e) the
+  holder checks only when it is served a version: after the first `full` attestation `verify` does not serve it
+  again, so until a release (4i) or a re-seal (4j) of that version the host can change the columns of a bound version
+  or add a day to an undated one, and every reader (`SealedMeta`, the MCP tools, the approval page, the export) sees
+  the host's columns; the alarm comes only at 4i or 4j, and a day added to a version the holder saw undated is caught
+  by neither, since nothing is pinned for it (S1). Proposed follow-up, not in this cut: a reader-side CLI that checks
+  the statement against its own pin.
 
 **4e-2 Verification on the always-on holder.**
 
@@ -4319,7 +4364,7 @@ envelope inside the payload.
   `decryptBuffer` of `src/keys/age.ts`, not typage directly: AT-S3 keeps `src/keys/**` out of the import closure of
   `src/holder/`, so the adapter stays outside `src/` and `src/holder/` holds no X25519 path. `src/holder/verify.ts`:
   `checkBlobStructure`, the floor of P8 before the decryption, the own unwrap above, `parseEnvelope`, the comparison
-  of P6; it signs `full` with `ok` true or false and zeroes the plaintext. P6 for `valid_until` and `document_date`: bound through signed data in a cut of its own before 4e-2 (decided by the coordinator on 2026-11-12; the envelope holds neither): `verify.ts` checks the `SealedDates` of 4e-1b and keeps its date pin in `state_dir` beside the hash pins of 4d-2.
+  of P6; it signs `full` with `ok` true or false and zeroes the plaintext. P6 for `valid_until` and `document_date`: bound through signed data in a cut of its own before 4e-2 (decided by the coordinator on 2026-11-12; the envelope holds neither): `verify.ts` checks the `SealedDates` of 4e-1b and keeps its date pin in the core file `date-pins.json` of `state_dir`, which `src/holder/state.ts` adds to `CORE_FILES` and `JSON_CORE` (4e-1b, S4).
 - Poll (`run.ts`): verification joins the poll of 4d-2 and goes on while a stop stands (4d-2); one blob at a time.
   A blob hash is decrypted once per process (proposed), so a host cannot have one blob decrypted again and again
   against other fields: for a hash already checked with the same fields the holder sends its signed attestation
@@ -4429,7 +4474,9 @@ envelope inside the payload.
   /v1/sealed/releases/:rid?scope=&wait=30`, `GET /v1/sealed/releases?scope=&from=&to=` (approval, `decide`); channel
   sub-paths `GET /keyholder/v1/requests` (long poll: release id, ref with version, sink, the signed operation verbatim,
   the signer's `SealedConfirm` with the greatest `at`, the scope's signed revocations verbatim, the requester as
-  asserted by the host, blob and epoch; 16.9) and `POST /keyholder/v1/outcomes` and `/deliveries`.
+  asserted by the host, blob and epoch, and `dates`: the version's `SealedDates` verbatim from `sealed_version_dates`
+  or null, with its two columns `valid_until` and `document_date`, and for a blob of a later generation the chain of
+  `SealedResealMap`s of 4j; 16.9, 4e-1b) and `POST /keyholder/v1/outcomes` and `/deliveries`.
 - Order: 16.8, then the entry and version state: `409 sealed-pending` and `409 sealed-unconfirmed` (16.6, from PR 5,
   F1) and P12; entry-level codes only for a grant with `read`, otherwise `release-denied`. Host cap per grant: a fixed
   default per grant and 24 hours (proposed: 20), `release-denied` reason `cap`.
@@ -4458,7 +4505,8 @@ envelope inside the payload.
   `delivery_ttl_s` (a heap snapshot searched for the invented value's bytes; spike S6) and in no log, request log,
   `search_log` or Zod issue, nor in the stored outcome statement or `holder_sig`; the answer carries `no-store`; an outcome signed by holder A but sent over B's channel
   refused; exhausted after `max_releases` outcomes; archived and merged-away subject; a fake holder over the channel;
-  off and scope off; the audit only with `decide`.
+  off and scope off; the audit only with `decide`; the request carries the stored `SealedDates` verbatim with the
+  version's two columns, `dates` null without a row (4e-1b).
 - Proof: the tests above.
 - Security review: order without existence leak; plaintext only as a zeroed `Buffer`, delivered once to one grant;
   outcomes and deliveries only signed by the authenticated holder; requester host-asserted; long poll bounded per
@@ -4529,15 +4577,19 @@ envelope inside the payload.
   lock of 4d-2 admits. Replay, its own counts per operation and the caps are derived from `journal.jsonl` at start and
   kept in that queue; the re-seal of 4j runs its blobs in the same queue, and every state write passes the serial
   writer of 4d-2 (R13). A release leaves the holder (into a sink or beside an outcome) only after its journal line is
-  synced; the state changes of the release (hash pin, highest `n`, greatest confirmation `at`) are synced before as
-  well.
+  synced; the state changes of the release (hash pin, date pin, highest `n`, greatest confirmation `at`) are synced
+  before as well.
 - Files: `src/holder/release.ts`, in this order, first failure answers: replay (release id in the journal) →
   revocations of `revocations.jsonl` (P14) → operation signature, scope binding, lifetime (4a) and `created_at` not before the state's plus 5 minutes (U2, V3) → ref, requester,
   sink → own count below `max_releases` → caps → holder stop and `fresh` (read fresh, 4d-2) → a stored list of the ref's scope for the current `state_id` (V1) → integrity gate (4f-1) → tier (`standard` only;
   `restore` always refused) → **kind floor before the decryption** (R1: a `standard` blob whose signed ref names a
   kind the pinned strict epoch floors is refused, `blobTierAllowed`) → for every sink but `display` a signer's
   `SealedConfirm` (`unconfirmed`), its label against the ref's (`label-mismatch`), the greatest `at` seen and `at` no
-  later than its clock plus 5 minutes → hash pin and rollback (16.6) → blob structure → **revocations and stop read
+  later than its clock plus 5 minutes → hash pin and rollback (16.6) → **date pin** (4e-1b: a pinned version needs
+  the pinned `SealedDates` bytes in `dates` and both columns equal to its days; an unpinned one with a statement is
+  checked as in 4e-1b, `ssh-keygen` included, and pinned with the release's state changes; an unpinned one without a
+  statement passes unbound; a failure is reason `envelope-mismatch` with the alarm `sealed-dates-mismatch`) → blob
+  structure → **revocations and stop read
   again from disk** (T3: a revocation receipted, or a stop set, while this release waited still binds it) → journal
   line, synced → decrypt → envelope against the signed ref entry and `op.scope` (`envelope-mismatch`, 16.8) → sink.
   `src/holder/journal.ts`: hash-chained JSON lines (previous line's SHA-256, release id, op, ref, version, sink,
@@ -4547,14 +4599,17 @@ envelope inside the payload.
   proposal §5.7 through `events.ts` (first release per entry and requester, every denial by cap or check).
 - Caps: per entry 3 and per scope 20 in 24 hours, per operation `max_releases` (proposal §5.7), set in the holder file
   only; the host cannot raise them.
-- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped` (also for `sealed-holder-fresh-unlisted`, V1), `pre-check`, `envelope-mismatch`,
+- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped` (also for `sealed-holder-fresh-unlisted`, V1), `pre-check`, `envelope-mismatch` (also for `sealed-dates-mismatch`, which the journal and the event name, 4e-1b),
   `label-mismatch`, `blob-mismatch`, `unconfirmed`, `replay`, `operation` (also for `sealed-operation-lifetime` and `sealed-operation-before-state`, which
   the journal and the event name); holder alarm `sealed-blob-floor`.
 - Tests against a fake host that approves everything (proposal §17 PR 4): no signed operation; ref, requester or sink
   outside it; beyond `max_releases`; after `not_after`; a journaled release id; each refused. **Concurrency** (B1):
   N requests at once for one operation with `max_releases` 2 give exactly 2 releases; the same release id twice at
   once gives exactly one. **Floor** (R1): a `standard` blob of a floored kind is refused and the decrypt port is never
-  called. **Restart** (B2): after a restart the journal, counts, hash pins, highest `n`, confirmation `at` and stop
+  called. **Date pin** (4e-1b): a pinned version requested without its statement, with other bytes or with a changed
+  column, and an unpinned one with a broken statement, each refused with `envelope-mismatch` and the alarm before the
+  journal line and without a call of the decrypt port; an unpinned one with a valid statement released and pinned.
+  **Restart** (B2): after a restart the journal, counts, hash pins, date pins, highest `n`, confirmation `at` and stop
   hold, and a revocation the fake host now withholds still binds. **Stop without a restart** (T1):
   `keyholder stop` from a second process while `run` holds the lock, and the next release is refused with `stopped`.
   **Late revocation** (T3): a revocation receipted on the direct path, or a stop set, while a release waits before
@@ -4585,21 +4640,33 @@ envelope inside the payload.
 - Files, host: `src/sealed/reseal.ts`, the only writer of both tables and of `sealed_blob` generation > 1; it takes a
   holder upload only to the recipients of the chain's sealing head (`checkBlobStructure`, trigger 0044), with a valid
   `SealedResealMap` of the authenticated holder; sub-paths `POST /keyholder/v1/reseal/{start,blob,end}`; a release
-  reads the newest generation.
+  reads the newest generation. It keeps every map it accepts as signed (statement and signature; proposed: a table of
+  0050 beside the run tables) and serves, with every blob of a later generation (in `verify` of 4e-1, the request of
+  4g and the items of a re-seal), the version's `dates` as in 4g together with the chain of maps from the hash its
+  `SealedDates` names (generation 1) to the served one (4e-1b).
 - Files, holder: `src/holder/reseal.ts`: starts only on a newly pinned standard epoch, decrypts, encrypts to its own
   pin, signs per blob `SealedResealMap` (old → new hash, Q13), and start and end; its hash pin follows the map
   (16.6), through the serial writer of 4d-2 and synced before the upload; its blobs run in the decision queue of 4i,
   one per item (R13). **It runs only while no holder stop is set, `fresh` is false and the integrity check of 4f-1
   passes; it reads `stop.d/` and `fresh` before every blob and halts at once when any of them changes** (S5); the end report counts what was
-  done. `strict` is re-sealed
+  done. **Date pin** (4e-1b), before it decrypts a blob: a pinned version needs the pinned statement bytes and both
+  columns equal to its days, otherwise the blob is skipped, not re-sealed, with the alarm `sealed-dates-mismatch`; an
+  unpinned one with a statement is checked as in 4e-1b and pinned. The new generation keeps the statement, which still
+  names the hash of generation 1; the holder takes it through the chain of maps, its own from its state and, after
+  `reset-state` (which renews `state_dir`, not the holder's `signing_key`), the chain the host serves, each map checked
+  with the `signing_key` of the always-on holder of a pinned standard epoch that signed it (Q13); a broken chain is the
+  same alarm. `strict` is re-sealed
   from PR 6 and PR 7.
 - Codes (proposed): `sealed-reseal-not-pinned`, `sealed-reseal-map-invalid`, `sealed-reseal-run-ended`,
-  `sealed-reseal-halted`.
+  `sealed-reseal-halted`; the holder alarm `sealed-dates-mismatch` of 4e-1b for a skipped blob.
 - Tests: no re-seal before the pin; the map checked with the `signing_key`, never the `auth_key`; a confirmation
   carries over only through the map; the hash pin follows; an upload to another set is refused; a stop and an
   integrity deviation each halt a running re-seal at its next blob, the stop set by `keyholder stop` as a second
   process while `run` holds the lock; a release and a re-seal of the same blob at once leave `hash-pins.json` with the
-  old or the new hash and its map, never a mix (R13); the end report's count.
+  old or the new hash and its map, never a mix (R13); the end report's count. Date pin (4e-1b): a pinned version
+  offered without its statement or with a changed column is skipped with the alarm and not re-sealed; a bound version
+  re-sealed keeps its date pin, and its generation 2 verifies through the map, also after `reset-state` with the maps
+  the host serves; a chain with a missing or foreign map is the alarm.
 - Proof: the tests; manual on the always-on holder's machine with the Secure Enclave key.
 - Security review: Q13; plaintext lifetime; generations; nothing re-sealed to an epoch without pin evidence, while
   stopped, or with a failed integrity check.
