@@ -1,4 +1,4 @@
-import { ClaimResponse, ResultResponse, type ClaimedJob, type ExtractionError, type Usage } from "../contracts/extraction.js";
+import { ClaimResponse, ResultResponse, type ClaimedJob, type ExtractionError, type ResultWindow, type Usage } from "../contracts/extraction.js";
 import type { JobSource } from "./runner.js";
 import type { DeliverAnswer } from "./service.js";
 
@@ -29,7 +29,7 @@ export class HttpJobSource implements JobSource {
     return ClaimResponse.parse(json).jobs;
   }
 
-  async deliver(job: string, request: { lease: string; windows: { index: number; output: unknown }[]; usage: Usage }): Promise<DeliverAnswer> {
+  async deliver(job: string, request: { lease: string; windows: ResultWindow[]; usage: Usage }): Promise<DeliverAnswer> {
     const { status, json } = await this.post(`/v1/extraction/jobs/${encodeURIComponent(job)}/result`, request);
     if (status === 200) return { ok: true, response: ResultResponse.parse(json) };
     const code = (json as { error?: unknown } | null)?.error;

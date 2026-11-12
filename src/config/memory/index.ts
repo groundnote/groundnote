@@ -71,10 +71,10 @@ export const ExtractionConfig = z
       .default([...ENTRY_KINDS])
       .meta({ description: "Entry kinds the extraction may propose; unique." }),
     /**
-     * jamie 400 000: practice test 3, Q14 (100 000 ended 13 of 22 meetings, the largest took 235 000). mail 100 000:
-     * M1 in docs/practice-findings.md (about 8 600 per mail measured; about 22 000 per call with 40 000 characters of
-     * attachments, about 45 000 with the retry: 100 000 is twice that and more). chat and notion 400 000, the limit
-     * so far, not measured.
+     * jamie 400 000: practice test 3, Q14 (100 000 ended 13 of 22 meetings, the largest took 235 000). mail 1 000 000
+     * (D436, coordinator 2026-11-12): attachments are read whole, so completeness comes before the limit; a claim
+     * reserves the measured need of its job, not this limit, and the monthly budgets are the brake on cost. A mail
+     * above it waits as job-limit. chat and notion 400 000, the limit so far, not measured.
      */
     max_tokens_per_job: z
       .union([
@@ -82,7 +82,7 @@ export const ExtractionConfig = z
         z
           .object({
             jamie: JobTokens.default(400_000).meta({ description: "Token limit of a job for a Jamie meeting." }),
-            mail: JobTokens.default(100_000).meta({ description: "Token limit of a job for a mail, attachments included." }),
+            mail: JobTokens.default(1_000_000).meta({ description: "Token limit of a job for a mail, attachments read whole." }),
             chat: JobTokens.default(400_000).meta({ description: "Token limit of a job for a chat day." }),
             notion: JobTokens.default(400_000).meta({ description: "Token limit of a job for a Notion page." }),
           })
@@ -91,7 +91,7 @@ export const ExtractionConfig = z
       .prefault({})
       .meta({
         description:
-          "Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job reaching it ends as `failed(token-limit:<limit>)`.",
+          "Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job measured above it, or over 200 windows, waits in `budget` as `job-limit` without a call and runs once the limit allows its need; `failed(token-limit:<limit>)` is only the emergency brake for an estimate that fell short.",
       }),
     claim_seconds: z.number().int().min(60).max(3600).default(900).meta({
       description: "Seconds a runner holds a claimed job; must cover every window of a long source, else the job fails with `lease-expired`.",

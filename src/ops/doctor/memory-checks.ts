@@ -21,6 +21,7 @@ export const MEMORY_CHECKS = [
   "extraction-overdue",
   "extraction-failed",
   "extraction-token-limit",
+  "extraction-job-limit",
   "extraction-cap",
   "extraction-batch",
   "quality",
@@ -118,10 +119,36 @@ function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding 
     return warn(
       "extraction-token-limit",
       ended.join("; "),
-      "raise memory.extraction.max_tokens_per_job.<kind> above the largest source's need; the jobs ended so far stay failed, the line turns ok",
+      "raise memory.extraction.max_tokens_per_job.<kind> above the largest source's need; since jobs are measured before their first call, a job ending here means the estimate fell short (EXTRACTION_CHARS_PER_TOKEN in src/extraction/estimate.ts, log line extraction-estimate); the jobs ended so far stay failed, the line turns ok",
     );
   }
   return ok("extraction-token-limit", "no job ended at the token limit");
+}
+
+/**
+ * Jobs measured before their first call as larger than `max_tokens_per_job` of their kind, or over 200 windows, wait
+ * in `budget` as `job-limit` (D436): nothing is dropped and nothing fails, so the cost cap per source has to be loud.
+ * They run on their own once the limit allows their need.
+ */
+function checkJobLimit(statuses: readonly ExtractionStatus[] | null): Finding {
+  if (statuses === null) return skip("extraction-job-limit", NOT_ANSWERED);
+  const waiting = statuses.flatMap((s) =>
+    Object.entries(s.source_kinds).flatMap(([kind, k]) => {
+      const needs = Object.entries(k.job_limit);
+      const n = needs.reduce((sum, [, count]) => sum + count, 0);
+      if (n === 0) return [];
+      const most = Math.max(...needs.map(([need]) => Number(need)));
+      return [`${s.scope}: ${String(n)} ${kind} job(s) need up to ${String(most)} tokens, over max_tokens_per_job.${kind} ${String(k.max_tokens_per_job)} or 200 windows`];
+    }),
+  );
+  if (waiting.length > 0) {
+    return warn(
+      "extraction-job-limit",
+      waiting.join("; "),
+      "raise memory.extraction.max_tokens_per_job.<kind> to the need; the jobs run on their own. A source over 200 windows waits until a claim in parts exists",
+    );
+  }
+  return ok("extraction-job-limit", "no job waits for its token limit");
 }
 
 /**
@@ -202,5 +229,5 @@ function checkVerification(answer: NotionVerification | null): Finding {
 
 export function checkMemory(facts: MemoryFacts): Finding[] {
   if (!facts.asked) return MEMORY_CHECKS.map((id) => skip(id, NOT_ANSWERED));
-  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkCap(facts.extraction), checkBatches(facts.extraction, facts.now), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
+  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkJobLimit(facts.extraction), checkCap(facts.extraction), checkBatches(facts.extraction, facts.now), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
 }

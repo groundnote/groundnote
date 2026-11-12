@@ -243,18 +243,26 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   into `budget`: availability only, nothing is adopted or read beyond what the grant claims anyway. The other way,
   a runner that reports a cost of 0 or no tokens passes both the monthly cap and `max_tokens_per_job`: the cap
   bounds what an honest runner spends, it does not police the runner, whose model calls it pays itself.
-- The reservation of a claim (`max_tokens_per_job` at the dearest rate, mostly output) is far above what a job
-  usually costs, since most of its tokens are input. With the default cap of 10 USD a mail (100 000 tokens) reserves
-  1 USD with `claude-sonnet-5-5`, 2 USD with `claude-opus-5-5` and 5 USD with `claude-fable-5-1`; a meeting, chat or
-  Notion page (400 000 tokens) 4, 8 and 20 USD. So a scope runs five Opus mails at a time, but one Opus meeting only
-  while at most 2 USD are booked and no Fable meeting at all; such a scope needs a higher cap or a lower
-  `max_tokens_per_job.jamie`, which the `doctor` line `extraction-cap` names while such a job waits.
+- A claim reserves the tokens it grants its job, the measured need with one retry, at most `max_tokens_per_job` of
+  its kind, at the dearest rate, mostly output (D436). That is still above what a job usually costs, since most of its
+  tokens are input: a short mail with one small attachment (two windows) needs about 39 000 tokens and reserves about 0.39 USD with
+  `claude-sonnet-5-5`. A job not measured yet (its version cannot be read) reserves its whole limit; with the mail
+  default of 1 000 000 that is 10 USD with `claude-sonnet-5-5`, and the `doctor` line `extraction-cap` names a kind
+  whose limit no longer fits a scope's cap.
   Claims go in the order of the jobs: one whose reservation does not fit beside the reservations of the jobs running
   now holds the jobs behind it, of any kind, until it starts, so a meeting is not overtaken by mails for as long as
-  they keep coming. Booked cost alone does not hold across kinds: a kind it leaves no room for waits in `budget`.
-  A job held for its retry keeps its full reservation beside the cost its first output booked. The reservation bounds
-  an honest runner only as far as the token limit does: a model call's input is not capped by `max_tokens`, so the
-  last call of a job may pass the limit by its input before the delivery ends the job as `failed(token-limit:<limit>)`.
+  they keep coming. Booked cost and open batches hold each job on its own: a job they leave no room for waits in
+  `budget` and holds no other.
+  A job held for its retry keeps its full reservation beside the cost its first output booked. The claim estimates the
+  need from the text (`claimNeed`, 9 500 tokens fixed part per window), `prepare` measures the rendered prompts; a job
+  whose measured need is larger and no longer fits goes back to `budget` (log line `extraction-cap-held`).
+  The runner spends at most the grant, over every window and the retry: a call gets what is left after its estimated
+  input, a window whose input no longer fits is not called and goes out as `not_called`, and the delivery ends the job as
+  `failed(token-limit:<limit>)`. The delivery checks booked tokens against the limit of the kind, not the grant: the
+  internal and the batch runner hold the grant, an external runner reports its usage itself. A model call's input is not capped by `max_tokens`, so a job whose estimate fell
+  short may pass its grant by one call before that; the log line `extraction-estimate` shows need and booked tokens.
+- The correction run of the batch lane repeats the whole job, not only the refused windows as the live runner does
+  (D436): a batch request knows no held outputs.
 - `max_tokens_per_job` (per kind of source; meetings 400 000) counts cached input in full, so a long meeting reaches it sooner than its
   text suggests: one window took about 22 000 tokens, the largest meeting of practice test 3 235 000. A job ended
   at the limit stays `failed(token-limit:<limit>)`; `extraction backfill` does not queue it again, since the tokens

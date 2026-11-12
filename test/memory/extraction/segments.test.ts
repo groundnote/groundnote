@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SourceVersion } from "../../../src/domain/source-read.js";
-import { SEGMENT_MAX_CHARS, segmentsOf, WINDOW_OVERLAP, windowsOf } from "../../../src/extraction/segments.js";
+import { SEGMENT_MAX_CHARS, segmentsOf, WINDOW_OVERLAP, WINDOW_OVERLAP_MAX_CHARS, windowsOf } from "../../../src/extraction/segments.js";
 
 const base: SourceVersion = {
   id: "mail:<m1@example.org>",
@@ -55,6 +55,20 @@ describe("windowsOf", () => {
     expect(windows[0]).toEqual({ index: 1, count: windows.length, first: 1, last: 4 });
     expect(windows[1]?.first).toBe(5 - WINDOW_OVERLAP);
     expect(windows.at(-1)?.last).toBe(10);
+  });
+
+  it("repeats at most WINDOW_OVERLAP_MAX_CHARS, so a long segment is not read twice (D436)", () => {
+    const mid = Array.from({ length: 8 }, (_, i) => ({ n: i + 1, speaker: null, start_s: i, timed: true, text: "z".repeat(1500) }));
+    expect(windowsOf(mid, 6000).map((w) => [w.first, w.last])).toEqual([
+      [1, 4],
+      [4, 7],
+      [7, 8],
+    ]);
+    const long = Array.from({ length: 4 }, (_, i) => ({ n: i + 1, speaker: null, start_s: i, timed: true, text: "z".repeat(WINDOW_OVERLAP_MAX_CHARS + 1) }));
+    expect(windowsOf(long, 2 * (WINDOW_OVERLAP_MAX_CHARS + 1)).map((w) => [w.first, w.last])).toEqual([
+      [1, 2],
+      [3, 4],
+    ]);
   });
 
   it("still advances when one segment is longer than a window", () => {
