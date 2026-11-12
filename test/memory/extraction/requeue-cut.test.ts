@@ -240,13 +240,14 @@ describe("what --dry-run counts is what the call queues and its claims would gra
     expect(atBatch?.max_usd).toBeCloseTo((atLive?.max_usd ?? 0) * BATCH_PRICE_FACTOR, 9);
   });
 
-  it("keeps nothing when the call throws halfway", () => {
+  it("keeps nothing and shows the cause when SQLite rolls back on its own halfway", () => {
     const w = world();
     worlds.push(w);
     seedRest(w.db, hashes(w));
     const before = rows(w.db);
-    const broken = { ...w.settings, memory: { ...w.settings.memory, extraction: { ...w.settings.memory.extraction, max_tokens_per_job: undefined } } } as unknown as typeof w.settings;
-    expect(() => extractionBackfill(w.db, "acme", broken, w.now.at, { dry_run: true })).toThrow();
+    // Fires in `measureOpen`, after the call queued its jobs; RAISE(ROLLBACK) ends the transaction as an I/O error would.
+    w.db.exec("CREATE TRIGGER boom BEFORE UPDATE OF need_tokens ON extraction_job BEGIN SELECT RAISE(ROLLBACK, 'boom'); END");
+    expect(() => extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true })).toThrow("boom");
     expect(rows(w.db)).toEqual(before);
     expect(w.db.inTransaction).toBe(false);
   });
