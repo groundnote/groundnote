@@ -15,6 +15,7 @@ import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { proposedOf } from "./details.js";
 import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
 import { readStoredReading } from "./reading.js";
+import { statementKey } from "./same-statement.js";
 import { supportWindow, type WindowQuery } from "./support-window.js";
 
 /**
@@ -224,7 +225,28 @@ function replace(db: Db, ruleId: string, version: number, by: string | null, sou
   );
   if (sourceVersion !== null) db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(ruleId);
   if (by === null) db.prepare("DELETE FROM proposal_key WHERE rule_id = ?").run(ruleId);
+  // The further evidence of the same statement (D437) goes with the key to the successor.
+  else db.prepare("UPDATE proposal_key SET rule_id = ? WHERE rule_id = ?").run(by, ruleId);
   endLinksFrom(db, `rule/${ruleId}`, at);
+}
+
+/**
+ * D437: the head that `proposal_key` holds for `sourceId` and the kind (any version, any quote) whose `statementKey` equals
+ * the proposal's, first filed first. Nothing leaves the scope file; no search, no model call. A proposal that sets
+ * `supersedes` or misses a part of its key matches nothing. Only the same `speaker` as stored matches: in an untrusted
+ * transcript a second speaker repeating a claim is no evidence that the first one made it.
+ */
+function sameStatementHead(db: Db, scope: string, sourceId: string, request: ProposalRequest): string | undefined {
+  if (request.supersedes !== null) return undefined;
+  const wanted = statementKey(request.kind, request);
+  if (wanted === null) return undefined;
+  const heads = db
+    .prepare(
+      `SELECT c.* FROM current_version c JOIN rule r ON r.id = c.rule_id
+        WHERE c.rule_id IN (SELECT rule_id FROM proposal_key WHERE source_id = ? AND kind = ?) AND c.speaker IS ? ORDER BY r.seq`,
+    )
+    .all(sourceId, request.kind, request.speaker) as StoredRow[];
+  return heads.find((row) => statementKey(row.kind, requestOf(scope, row)) === wanted)?.rule_id;
 }
 
 /** What `take` commits, and the links it filed, for the log line after the commit. */
@@ -255,14 +277,20 @@ export class KindsProposalPort implements ProposalPort {
       // Screened first: a duplicate answers from the store, so it must not show a source the caller may not see.
       const screened = screenProposal(db, input, context);
       if (!screened.ok) return { answer: refusedOf(screened), filed: null };
-      const known = db.prepare("SELECT rule_id FROM proposal_key WHERE source_id = ? AND quote_sha256 = ? AND kind = ?").pluck().get(...key) as string | undefined;
+      const byQuote = db.prepare("SELECT rule_id FROM proposal_key WHERE source_id = ? AND quote_sha256 = ? AND kind = ?").pluck().get(...key) as string | undefined;
+      // The same statement under another quote of the same source takes the path of a quote hit (D437).
+      const byStatement = byQuote === undefined && proposal.origin.by === "extraction" ? sameStatementHead(db, proposal.scope, sourceId, screened.request) : undefined;
+      const known = byQuote ?? byStatement;
       const expired = known !== undefined && isExpired(db, known);
       // The same quote extracted from a newer own version takes the key over (D410); the outdated one is replaced.
       const outdated = !expired && known !== undefined && this.outdatedBy(db, known, proposal, context.grantId);
       // An expired proposal (D393) no longer answers for its quote: the new one takes the key over.
       if (known !== undefined && !expired && !outdated) {
         const version = db.prepare("SELECT max(version) FROM rule_version WHERE rule_id = ?").pluck().get(known) as number;
-        return { answer: { outcome: "duplicate", ref: ruleRef(known, version) }, filed: null };
+        if (byStatement === undefined) return { answer: { outcome: "duplicate", ref: ruleRef(known, version) }, filed: null };
+        // The new quote is a further piece of evidence of the head: its next run answers from `proposal_key` at once.
+        db.prepare("INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?)").run(...key, known);
+        return { answer: { outcome: "duplicate", ref: ruleRef(known, version), match: "statement" }, filed: null };
       }
       // Taking over the key of an expired or outdated proposal is what the source limit lets past (D393, D410).
       const filing = known === undefined ? context : expired ? { ...context, takesOverExpired: known } : { ...context, takesOverOutdated: known };
@@ -293,6 +321,11 @@ export class KindsProposalPort implements ProposalPort {
     if (filed !== null && filed.tally.dropped + filed.tally.cut > 0) {
       const { tally } = filed;
       context.log.warn("proposal-links", { scope: proposal.scope, rule: filed.ruleId, filed: tally.filed, dropped: tally.dropped, causes: causesOf(tally), cut: tally.cut });
+    }
+    // How often the extraction met a statement of its own source again (D437). No text and no source id: a mail's id is
+    // its Message-ID, which the sender chooses (D119).
+    if (answer.outcome === "duplicate" && answer.match === "statement" && proposal.origin.by === "extraction") {
+      context.log.info("proposal-same-statement", { ref: answer.ref, job: proposal.origin.job });
     }
     return answer;
   }

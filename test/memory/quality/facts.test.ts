@@ -37,7 +37,7 @@ describe("scopeFacts over a scope file", () => {
     insert(db, "rule_version", version({ rule_id: "acme-0003", version: 2, status: "confirmed", changed_at: AT }));
     insert(db, "rule_version", version({ rule_id: "acme-0003", version: 3, status: "superseded", valid_until: "2026-03-12", changed_at: AT }));
 
-    const facts = scopeFacts(db);
+    const facts = scopeFacts(db, "service:extraction");
     expect(facts.proposals()).toBe(3);
     expect(facts.adoption()).toEqual([{ kind: "rule", adopted: 2, retracted: 1 }]);
     expect([...facts.superseded()].sort()).toEqual(["rule/acme-0002", "rule/acme-0003"]);

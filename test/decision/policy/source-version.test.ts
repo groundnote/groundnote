@@ -4,6 +4,8 @@ import { EntryProposalBody } from "../../../src/contracts/kinds.js";
 import type { EntryProposal } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
 import { decide } from "../../../src/decision/decide.js";
+import { expireProposals, restoreProposal } from "../../../src/decision/policy/expire.js";
+import { rulePage } from "../../../src/approval/queries.js";
 import { storeAndRefresh } from "../../../src/decision/policy/source-refresh.js";
 import { hasNewerOwnVersion, readSourceVersion } from "../../../src/domain/source-read.js";
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
@@ -38,17 +40,18 @@ function scope(opened: Stores[], supportOn = false, trusted = false) {
   const stored = storeSource(db, (trusted ? trustedMail : mail)(`${KEPT} ${DROPPED} ${AGENT}`), { feeder: FEEDER, now: NOW });
   if (!stored.ok) throw new Error(stored.conflict);
   const port = kindsPort({ db, judge: { judge: () => new Promise(() => undefined) }, supportOn });
-  const base = (quote: string, saidAt: string): Omit<EntryProposal, "origin" | "source"> & { source: EntryProposal["source"] } => ({
+  const base = (quote: string, saidAt: string, statement = `Die Mail sagt: ${quote}`): Omit<EntryProposal, "origin" | "source"> & { source: EntryProposal["source"] } => ({
     scope: "acme",
-    body: { ...validFixture("proposals", "rule", EntryProposalBody), said_at: saidAt },
+    // Each quote says its own statement unless a test names one: one wording for all of them would be the same statement of the mail (D437).
+    body: { ...validFixture("proposals", "rule", EntryProposalBody), statement, said_at: saidAt },
     source: { id: MAIL, version: null, quote, timestamp_s: null, link: null },
     corroborates: [],
     answers: [],
     motivated_by: [],
     fulfils: [],
   });
-  const extracted = async (quote: string, version: number, saidAt = "2026-01-05T09:00:00Z") => {
-    const p = base(quote, saidAt);
+  const extracted = async (quote: string, version: number, saidAt = "2026-01-05T09:00:00Z", statement?: string) => {
+    const p = base(quote, saidAt, statement);
     return port.propose({ ...p, source: { ...p.source, version }, origin: { by: "extraction", job: `acme-j000${String(version)}`, profile_hash: "p1" } });
   };
   const byAgent = async (quote: string) => port.propose({ ...base(quote, "2026-01-05T09:00:00Z"), origin: { by: "agent", grant: "grant-1", can_read: true } });
@@ -302,6 +305,65 @@ describe("retiring proposals of an older source version (D410)", () => {
       expect(s.replaced(keptId)).toEqual({ version: 1, by_rule_id: null, cause: "source-version", source_version: 2 });
       expect(s.open(keptId)).toBe(false);
       expect(s.confirm(keptId)).toMatchObject({ ok: false, error: { status: 409, code: "source-version-replaced" } });
+    } finally {
+      closeAll(opened);
+    }
+  });
+});
+
+describe("the same statement of the same source with an expired or outdated head (D437 with D393, D410)", () => {
+  const STATEMENT = "Die Lieferzeit der Paletten wird bis Montag abgefragt.";
+  const NEW = "Neu dazu: die Paletten kommen ab Mai auf Rechnung.";
+  const DAY_MS = 86_400_000;
+
+  it("an expired head gives way to the same statement under another quote; restoring it answers proposed-again", async () => {
+    const opened: Stores[] = [];
+    try {
+      const s = scope(opened);
+      const head = await s.extracted(KEPT, 1, undefined, STATEMENT);
+      const headId = idOf("ref" in head ? head.ref : "");
+      expect(expireProposals(s.db, ApprovalConfig.parse({ mode: "autonomous" }), new Date(NOW.getTime() + 15 * DAY_MS))).toBe(1);
+      const fresh = await s.extracted(DROPPED, 1, undefined, STATEMENT);
+      expect(fresh).toMatchObject({ outcome: "created" });
+      const freshId = idOf("ref" in fresh ? fresh.ref : "");
+      expect(s.replaced(headId)).toMatchObject({ by_rule_id: freshId, cause: "expired" });
+      expect(restoreProposal(s.db, headId, 1, { grantId: "person:1", identity: "anna@example.org" }, NOW)).toEqual({ ok: false, code: "proposed-again", current: { id: freshId, version: 1 } });
+    } finally {
+      closeAll(opened);
+    }
+  });
+
+  it("a head of version 1 is replaced by the same statement under a new quote of version 2; the successor holds every quote", async () => {
+    const opened: Stores[] = [];
+    try {
+      const s = scope(opened);
+      const head = await s.extracted(KEPT, 1, undefined, STATEMENT);
+      const headId = idOf("ref" in head ? head.ref : "");
+      s.refresh(`${KEPT} ${DROPPED} ${AGENT} ${NEW}`);
+      const fresh = await s.extracted(NEW, 2, undefined, STATEMENT);
+      expect(fresh).toMatchObject({ outcome: "created" });
+      const freshId = idOf("ref" in fresh ? fresh.ref : "");
+      expect(s.replaced(headId)).toEqual({ version: 1, by_rule_id: freshId, cause: "source-version", source_version: 2 });
+      expect(s.db.prepare("SELECT rule_id FROM proposal_key WHERE source_id = ?").pluck().all(MAIL)).toEqual([freshId, freshId]);
+      // The old quote, extracted again from version 2, answers with the successor, not with the replaced head.
+      expect(await s.extracted(KEPT, 2, undefined, STATEMENT)).toEqual({ outcome: "duplicate", ref: `rule/${freshId}@1` });
+      expect(rulePage(s.db, "acme", freshId, SETTINGS, NOW)?.furtherEvidence).toBe(1);
+    } finally {
+      closeAll(opened);
+    }
+  });
+
+  it("a confirmed head keeps the same statement of version 2 away as further evidence", async () => {
+    const opened: Stores[] = [];
+    try {
+      const s = scope(opened);
+      const head = await s.extracted(KEPT, 1, undefined, STATEMENT);
+      const headId = idOf("ref" in head ? head.ref : "");
+      expect(s.confirm(headId).ok).toBe(true);
+      s.refresh(`${KEPT} ${DROPPED} ${AGENT} ${NEW}`);
+      const version = s.db.prepare("SELECT max(version) FROM rule_version WHERE rule_id = ?").pluck().get(headId) as number;
+      expect(await s.extracted(NEW, 2, undefined, STATEMENT)).toEqual({ outcome: "duplicate", ref: `rule/${headId}@${String(version)}`, match: "statement" });
+      expect(s.replaced(headId)).toBeUndefined();
     } finally {
       closeAll(opened);
     }

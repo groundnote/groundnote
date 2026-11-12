@@ -26,6 +26,8 @@ Pure renames are listed only here. Changes in substance are in
 | Bezug | relation | |
 | Zitat / Zitatprüfung | quote / quote check | |
 | Dublette | duplicate | |
+| Dublette gegen den Bestand | `duplicates_against_store` (`same_source`, `other_source`) | reported number of the nightly run, D437 |
+| gleiche Aussage | `statementKey`, `match: "statement"` | D437 |
 | Abruf | search | |
 | Stufe a / b / c | stage a / b / c | b = semantic, c = reranker |
 | Prüfer | reranker | |

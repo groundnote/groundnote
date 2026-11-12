@@ -63,6 +63,8 @@ function reportedRows(reported: ReportedNumbers): { metric: string; numerator: n
     { metric: "forbidden_in_top_5", ...reported.forbidden_in_top_5 },
     { metric: "page_recall", ...reported.page_recall },
     { metric: "open_recall", ...reported.open_recall },
+    { metric: "duplicates_against_store_same_source", ...reported.duplicates_against_store.same_source },
+    { metric: "duplicates_against_store_other_source", ...reported.duplicates_against_store.other_source },
   ];
 }
 

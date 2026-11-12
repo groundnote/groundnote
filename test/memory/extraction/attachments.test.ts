@@ -317,7 +317,9 @@ describe("a quote from an attachment outside intake (D414)", () => {
     const waiting = await port.propose(extracted);
     if (waiting.outcome !== "waiting") throw new Error(waiting.outcome);
     expect(await port.settle(waiting.ref, 0)).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
-    const fromText = await port.propose({ ...extracted, body: { ...body, statement: "Die Lieferliste folgt im Anhang." }, source: { ...extracted.source, quote: TEXT_QUOTE } });
+    // Another value of the fact's key: the same key and value of the same mail would be the same statement (D437).
+    const textBody = EntryProposalBody.parse({ ...body, statement: "Die Lieferliste folgt im Anhang.", details: { ...(body.details as object), value: "Lieferliste im Anhang" } });
+    const fromText = await port.propose({ ...extracted, body: textBody, source: { ...extracted.source, quote: TEXT_QUOTE } });
     expect(fromText).toMatchObject({ outcome: "created", status: "confirmed" });
     const agent = intakeForSurface(db, proposal({ source: { kind: "mail", id: MAIL, quote: QUOTE, link: null }, statement: "Graue Haken kommen erst im Mai." }), { ...intakeContext("agent:1", true, undefined), hold: false }, true);
     if (!agent.ok) throw new Error(agent.refusal);

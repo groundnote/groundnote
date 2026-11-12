@@ -15,7 +15,9 @@ shows every suite with invented data from the contract fixtures.
 | `open.json` | open | days `from`–`until` → open commitments and questions | recall reported only |
 
 `auto_adoption_retract_rate` and the reported `autonomy_rate` come from the copy of the scope file
-itself, not from a case.
+itself, not from a case. So does the reported `duplicates_against_store` (D437, "Dublette gegen den
+Bestand"): the share of extraction proposals that replace nothing whose `statementKey` equals a proposal filed before them (definition in `docs/memory/quality.md`), as
+`duplicates_against_store_same_source` and `duplicates_against_store_other_source`. It has no target.
 
 Rules that keep the measure honest:
 
