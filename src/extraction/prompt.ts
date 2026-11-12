@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { ExtractionResult, type ContextPack, type RenderedPrompt } from "../contracts/extraction.js";
 import { newBoundary, renderForModel, UNTRUSTED_PREAMBLE, type TextUnit } from "../security/untrusted.js";
-import { ATTACHMENT_MAX_CHARS_PER_MAIL } from "./segments.js";
 
 /**
  * The frame around a pack (invariant 11): server text as is, every foreign text inside a block with a
@@ -26,7 +25,6 @@ const SYSTEM = [
   "- event: `occurred` fits `precision`: instant an ISO time in UTC ending in Z, day YYYY-MM-DD, month YYYY-MM.",
   "- reading: context is one sentence placing the statement; questions are how someone will later ask, at least one in German and one in English; applies_when is required for rule and note.",
   "- ATTACHMENT <n> heads the segments of a mail attachment: their text has no speaker, so never take the sender or a participant as having said it; quote from such a segment as from any other.",
-  "- ATTACHMENTS NOT READ IN FULL names attachments you saw in part or not at all: claim nothing about what they hold.",
   "- Only the kinds listed under KINDS.",
   UNTRUSTED_PREAMBLE,
 ].join("\n");
@@ -98,10 +96,6 @@ function packUnits(pack: ContextPack): TextUnit[] {
     for (const e of pack.previous.entries) units.push(plain(`${e.ref} (${e.kind}, said ${e.said_at}):`), foreign(e.statement, e.ref));
   }
   units.push(...segmentUnits(pack.segments));
-  if (pack.attachments_not_read !== undefined) {
-    const numbers = pack.attachments_not_read.join(", ");
-    units.push(plain(`ATTACHMENTS NOT READ IN FULL: ${numbers}; over the limit of ${String(ATTACHMENT_MAX_CHARS_PER_MAIL)} characters of attachment text per mail`));
-  }
   return units;
 }
 

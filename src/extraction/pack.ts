@@ -6,7 +6,7 @@ import type { EntityRef, EntryKind } from "../contracts/kinds.js";
 import type { IdentityPort } from "../contracts/ports.js";
 import type { SourceVersion } from "../domain/source-read.js";
 import type { ExtractionSettings } from "./profile.js";
-import { segmentsIn, segmentsOf, sourceSegments, windowsOf, type NumberedSegment, type WindowBounds } from "./segments.js";
+import { segmentsIn, segmentsOf, windowsOf, type NumberedSegment, type WindowBounds } from "./segments.js";
 
 /**
  * The context pack of each window (docs/memory.md §2): built by code, never by the model. It holds the
@@ -69,8 +69,6 @@ export interface BuiltWindow {
 
 export interface BuiltPacks {
   segments: NumberedSegment[];
-  /** Attachments over `ATTACHMENT_MAX_CHARS_PER_MAIL` not read in full (D414). */
-  notRead: number[];
   participants: readonly PackParticipant[];
   windows: BuiltWindow[];
 }
@@ -100,7 +98,7 @@ export async function buildPacks(
   before: SourceVersion | undefined,
   kinds: readonly EntryKind[],
 ): Promise<BuiltPacks> {
-  const { segments, notRead } = sourceSegments(version);
+  const segments = segmentsOf(version);
   const participantsRead = deps.sightings(version);
   const participants = await Promise.all(
     participantsRead.map(async (p) => ({ n: p.n, name: p.name, entity: await resolveParticipant(deps.identity, scope, p) })),
@@ -120,7 +118,6 @@ export async function buildPacks(
       source: { id: version.id, version: version.version, kind: version.kind, title: version.title, occurred_at: occurred },
       window: { index: bounds.index, count: bounds.count, first: bounds.first, last: bounds.last },
       segments: inWindow.map((s) => ({ n: s.n, speaker: s.speaker, text: s.text, ...(s.attachment === undefined ? {} : { attachment: { ...s.attachment } }) })),
-      ...(bounds.index === bounds.count && notRead.length > 0 ? { attachments_not_read: [...notRead] } : {}),
       participants: participants.slice(0, 100),
       candidates: [...candidates],
       previous,
@@ -131,5 +128,5 @@ export async function buildPacks(
     };
     windows.push({ pack, bounds });
   }
-  return { segments, notRead, participants: participantsRead, windows };
+  return { segments, participants: participantsRead, windows };
 }

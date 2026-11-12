@@ -43,7 +43,7 @@ import { buildPacks, participantSightings, type PackEntrySource, type SightingRe
 import { currentProfileHash, profileOf, providerAllowed, type ExtractionSettings } from "./profile.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
 import { prepareProposal, resolveHandles, type HandleMap } from "./proposals.js";
-import { ATTACHMENT_MAX_CHARS_PER_MAIL, sourceSegments, type NumberedSegment } from "./segments.js";
+import { segmentsOf, type NumberedSegment } from "./segments.js";
 
 /**
  * One job interface for both runners (docs/memory.md §2): `claim` hands out windows with a
@@ -181,10 +181,6 @@ export class ExtractionService {
       if (finish(db, row.id, { state: "empty" }, now)) this.retire(scope, row);
       return null;
     }
-    // Named, never cut silently (D414): the prompt says so too, and the outcome of the job keeps the numbers.
-    if (built.notRead.length > 0) {
-      this.deps.log.warn("extraction-attachments-cut", { scope, job: row.id, version: row.source_version, not_read: built.notRead.join(", "), limit: ATTACHMENT_MAX_CHARS_PER_MAIL });
-    }
     if (built.windows.length > MAX_WINDOWS) {
       finish(db, row.id, { state: "failed", error: "too-many-windows" }, now);
       return null;
@@ -265,13 +261,12 @@ export class ExtractionService {
     // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
     if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
     const profile = profileOf(this.deps.settings);
-    const { segments, notRead } = sourceSegments(version);
-    const cut = notRead.length === 0 ? {} : { attachments_not_read: notRead };
+    const segments = segmentsOf(version);
     const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), request.windows.find((w) => w.index === frame.window_index)?.output));
     const issues = checks.flatMap((c) => (c.ok ? [] : c.issues));
     if (issues.length > 0) return this.refuse(d, issues, "invalid-output");
     const entries = dedupeAcrossWindows(checks.flatMap((c) => (c.ok ? c.entries : [])));
-    if (entries.length === 0) return this.ended(d, { state: "empty", ...cut });
+    if (entries.length === 0) return this.ended(d, { state: "empty" });
     if (entries.length > MAX_ENTRIES_HARD) return this.refuse(d, [`entries: ${String(entries.length)} over the hard limit of ${String(MAX_ENTRIES_HARD)}`], "over-hard-limit");
     const overVolume = entries.length > MAX_ENTRIES_PER_SOURCE;
     if (overVolume) this.deps.log.warn("extraction-volume", { scope, job: jobId, entries: entries.length });
@@ -291,7 +286,7 @@ export class ExtractionService {
     // The links of its proposals that fell away (D416); the log line `proposal-links` names their causes.
     const linksDropped = proposed.reduce((sum, p) => sum + ("linksDropped" in p ? p.linksDropped : 0), 0);
     const dropped = linksDropped > 0 ? { links_dropped: linksDropped } : {};
-    if (accepted > 0) return this.ended(d, { state: "done", entries: accepted, ...cut, ...dropped }, overVolume);
+    if (accepted > 0) return this.ended(d, { state: "done", entries: accepted, ...dropped }, overVolume);
     const codes = [...new Set(proposed.map((p) => ("code" in p ? p.code : p.outcome)))];
     const refusals = codes.map((code) => `entries: refused by intake (${code})`);
     // Who someone is cannot be fixed by the model: a second attempt would change nothing.

@@ -35,12 +35,15 @@ export const RESULT_STATES: readonly JobState[] = ["done", "empty", "skipped", "
 export const SKIP_REASONS = ["provider-not-allowed", "kind-disabled", "source-redacted", "connector-extract-off", "version-replaced"] as const;
 export const SkipReason = z.enum(SKIP_REASONS);
 
-/** Attachments of a mail over `ATTACHMENT_MAX_CHARS_PER_MAIL` the extraction did not read in full, by `n` (D414). */
+/**
+ * Attachments of a mail the extraction did not read in full, by `n` (D414). Only jobs that ended before D436 carry it:
+ * since then every attachment is read whole, and nothing writes it again.
+ */
 const AttachmentsNotRead = z.array(z.number().int().min(1)).min(1).max(200);
 
 /**
- * The single result of a source version per profile; `done` and `skipped` say how many or why. A result that
- * read the source names the attachments it did not read in full (D414); absent when it read all. `done` names how many
+ * The single result of a source version per profile; `done` and `skipped` say how many or why. A result from
+ * before D436 may name the attachments it did not read in full (D414). `done` names how many
  * links of its proposals fell away (D416); absent when none did.
  */
 export const ExtractionOutcome = z.discriminatedUnion("state", [
@@ -174,8 +177,6 @@ export const ContextPack = z
       .object({ index: z.number().int().min(1), count: z.number().int().min(1), first: z.number().int().min(1), last: z.number().int().min(1) })
       .strict(),
     segments: z.array(PackSegment).min(1),
-    /** In the last window only: attachments over `ATTACHMENT_MAX_CHARS_PER_MAIL` not read in full (D414). */
-    attachments_not_read: AttachmentsNotRead.optional(),
     participants: z.array(Participant).max(100),
     /** Up to `MAX_CANDIDATES` entries from search a+b: what may be superseded, corroborated or answered. */
     candidates: z.array(PackEntry).max(MAX_CANDIDATES),

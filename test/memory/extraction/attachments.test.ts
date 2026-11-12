@@ -14,7 +14,7 @@ import { storeSource } from "../../../src/domain/sources.js";
 import { quoteStartsIn } from "../../../src/extraction/check.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { renderPrompt } from "../../../src/extraction/prompt.js";
-import { ATTACHMENT_MAX_CHARS_PER_MAIL, sourceSegments } from "../../../src/extraction/segments.js";
+import { segmentsIn, segmentsOf, WINDOW_OVERLAP_MAX_CHARS, windowsOf } from "../../../src/extraction/segments.js";
 import { QuoteSupportJudge } from "../../../src/extraction/support.js";
 import { jsonLogger } from "../../../src/log.js";
 import { parseRendered } from "../../../src/security/untrusted.js";
@@ -66,6 +66,8 @@ const VERSION: SourceVersion = {
 /** A paragraph of 4,999 characters. */
 const PARAGRAPH = "wort ".repeat(1000).trim();
 const paragraphs = (count: number): string => Array.from({ length: count }, () => PARAGRAPH).join("\n\n");
+/** 60,000 characters of an invented invoice without a blank line, as a PDF text layer gives it. */
+const LARGE = (n: number): string => `Rechnung ${String(n)} der Beispiel Energie GmbH, Abschlag Strom ${"Position Arbeitspreis netto 12,34 EUR ".repeat(1600)}`.slice(0, 60_000).trim();
 
 describe("segments of a mail with attachments", () => {
   it("numbers the attachments with wording after the mail text, in order of n, without speaker; none and description stay unread", () => {
@@ -73,46 +75,68 @@ describe("segments of a mail with attachments", () => {
       ...VERSION,
       attachments: [att(4, "Ein Foto eines grauen Hakens.", "description"), att(2, "Gescannt.", "ocr", "scan.png"), att(3, null, "none"), att(1, "Seite eins.\n\nSeite zwei.", "text-layer")],
     };
-    expect(sourceSegments(version)).toEqual({
-      segments: [
+    expect(segmentsOf(version)).toEqual([
         { n: 1, speaker: "carla@example.org", start_s: 0, timed: false, text: "Hallo Anna," },
         { n: 2, speaker: "carla@example.org", start_s: 0, timed: false, text: "anbei das Angebot." },
         { n: 3, speaker: null, start_s: 0, timed: false, text: "Seite eins.", attachment: { n: 1, filename: "anhang-1.pdf", origin: "text-layer", part: 1 } },
         { n: 4, speaker: null, start_s: 0, timed: false, text: "Seite zwei.", attachment: { n: 1, filename: "anhang-1.pdf", origin: "text-layer", part: 2 } },
         { n: 5, speaker: null, start_s: 0, timed: false, text: "Gescannt.", attachment: { n: 2, filename: "scan.png", origin: "ocr", part: 1 } },
-      ],
-      notRead: [],
-    });
+    ]);
   });
 
   it("reads a mail with attachment text only", () => {
-    const { segments } = sourceSegments({ ...VERSION, excerpt: null, attachments: [att(1, "Nur im Anhang.", "text-layer")] });
+    const segments = segmentsOf({ ...VERSION, excerpt: null, attachments: [att(1, "Nur im Anhang.", "text-layer")] });
     expect(segments.map((s) => [s.n, s.speaker, s.text])).toEqual([[1, null, "Nur im Anhang."]]);
   });
 
   it("leaves a Notion page with a text-layer attachment as it was", () => {
-    const { segments } = sourceSegments({ ...VERSION, kind: "notion", attachments: [att(1, "Anhangstext.", "text-layer")] });
+    const segments = segmentsOf({ ...VERSION, kind: "notion", attachments: [att(1, "Anhangstext.", "text-layer")] });
     expect(segments.map((s) => s.text)).toEqual(["Hallo Anna,", "anbei das Angebot."]);
     expect(segments.every((s) => s.attachment === undefined)).toBe(true);
   });
 
-  it("reads an attachment that ends exactly at the limit, and cuts one character more", () => {
-    const exact = `${paragraphs(8)}\n\n${"x".repeat(ATTACHMENT_MAX_CHARS_PER_MAIL - 8 * PARAGRAPH.length)}`;
-    const read = sourceSegments({ ...VERSION, attachments: [att(1, exact, "text-layer")] });
-    expect(read.segments.filter((s) => s.attachment !== undefined)).toHaveLength(9);
-    expect(read.notRead).toEqual([]);
-    expect(sourceSegments({ ...VERSION, attachments: [att(1, `${exact}x`, "text-layer")] }).notRead).toEqual([1]);
+  it("reads three large attachments without blank lines whole, every character in a segment (D436)", () => {
+    const attachments = [1, 2, 3].map((n) => att(n, LARGE(n), "text-layer"));
+    const segments = segmentsOf({ ...VERSION, attachments });
+    for (const n of [1, 2, 3]) {
+      const read = segments.filter((s) => s.attachment?.n === n);
+      expect(read.length).toBeGreaterThanOrEqual(6);
+      expect(read.map((s) => s.text).join(" ")).toBe(LARGE(n));
+    }
   });
 
-  it("reads whole attachments up to the limit, the first over it to a segment boundary, and names it and every later one", () => {
-    const version = { ...VERSION, attachments: [att(1, paragraphs(6), "text-layer"), att(2, paragraphs(3), "ocr"), att(3, "Klein.", "text-layer")] };
-    const { segments, notRead } = sourceSegments(version);
-    const read = segments.filter((s) => s.attachment !== undefined);
-    expect(read.filter((s) => s.attachment?.n === 1)).toHaveLength(6);
-    expect(read.filter((s) => s.attachment?.n === 2)).toHaveLength(2);
-    expect(read.some((s) => s.attachment?.n === 3)).toBe(false);
-    expect(read.reduce((sum, s) => sum + s.text.length, 0)).toBeLessThanOrEqual(ATTACHMENT_MAX_CHARS_PER_MAIL);
-    expect(notRead).toEqual([2, 3]);
+  it("cuts windows per part, never across the mail text and an attachment or two attachments, each chunk read once (D436)", () => {
+    const segments = segmentsOf({ ...VERSION, attachments: [1, 2, 3].map((n) => att(n, LARGE(n), "text-layer")) });
+    const windows = windowsOf(segments);
+    const seen = new Map<number, number>();
+    for (const w of windows) {
+      const inside = segmentsIn(segments, w);
+      expect(new Set(inside.map((s) => s.attachment?.n ?? 0)).size).toBe(1);
+      for (const s of inside) seen.set(s.n, (seen.get(s.n) ?? 0) + 1);
+    }
+    expect([...seen.keys()].sort((x, y) => x - y)).toEqual(segments.map((s) => s.n));
+    expect(segments.filter((s) => s.attachment !== undefined).every((s) => seen.get(s.n) === 1)).toBe(true);
+    windows.slice(1).forEach((w, i) => {
+      const before = windows[i];
+      if (before === undefined || w.first > before.last) return;
+      const repeated = segmentsIn(segments, { first: w.first, last: before.last });
+      expect(repeated.reduce((sum, s) => sum + s.text.length, 0)).toBeLessThanOrEqual(WINDOW_OVERLAP_MAX_CHARS);
+    });
+  });
+
+  it("keeps the numbers of what the cut of D414 read: the mail text and the first 40,000 characters of attachments", () => {
+    const segments = segmentsOf({ ...VERSION, attachments: [att(1, paragraphs(6), "text-layer"), att(2, paragraphs(3), "ocr"), att(3, "Klein.", "text-layer")] });
+    expect(segments.slice(0, 10).map((s) => [s.n, s.attachment?.n ?? 0, s.attachment?.part ?? 0])).toEqual([
+      [1, 0, 0],
+      [2, 0, 0],
+      ...[1, 2, 3, 4, 5, 6].map((part, i) => [3 + i, 1, part]),
+      [9, 2, 1],
+      [10, 2, 2],
+    ]);
+    expect(segments.slice(10).map((s) => [s.n, s.attachment?.n])).toEqual([
+      [11, 2],
+      [12, 3],
+    ]);
   });
 });
 
@@ -131,7 +155,7 @@ const fromSpeaker = (user: string): string[] => {
 };
 
 describe("the frame of attachment segments", () => {
-  it("heads each attachment with a server line and its file name in a block, and names what was not read", () => {
+  it("heads each attachment with a server line and its file name in a block", () => {
     const pack = packOf(
       [
         { n: 1, speaker: "Carla Beispiel", text: "Anbei das Angebot." },
@@ -139,7 +163,6 @@ describe("the frame of attachment segments", () => {
         { n: 3, speaker: null, text: "Seite zwei.", attachment: { ...PDF, part: 2 } },
         { n: 4, speaker: null, text: "Gescannt.", attachment: { n: 2, filename: "scan.png", origin: "ocr", part: 1 } },
       ],
-      { attachments_not_read: [3] },
     );
     expect(fromSpeaker(renderPrompt(pack, B).user)).toEqual([
       "SPEAKER of every segment outside an attachment:",
@@ -157,14 +180,13 @@ describe("the frame of attachment segments", () => {
       untrusted("scan.png"),
       "segment 4:",
       untrusted("Gescannt."),
-      `ATTACHMENTS NOT READ IN FULL: 3; over the limit of ${String(ATTACHMENT_MAX_CHARS_PER_MAIL)} characters of attachment text per mail`,
     ]);
   });
 
-  it("explains both attachment lines in the system prompt", () => {
+  it("explains the attachment line in the system prompt and names no unread attachment", () => {
     const { system } = renderPrompt(packOf([{ n: 1, speaker: "Carla Beispiel", text: "Anbei." }]), B);
     expect(system).toMatch(/^- ATTACHMENT <n> heads the segments of a mail attachment: their text has no speaker/mu);
-    expect(system).toMatch(/^- ATTACHMENTS NOT READ IN FULL names attachments you saw in part or not at all: claim nothing/mu);
+    expect(system).not.toContain("NOT READ IN FULL");
   });
 
   it("says continued where a window starts inside an attachment", () => {
@@ -237,10 +259,10 @@ describe("a quote from an attachment", () => {
   });
 
   it("starts in its segment of the window only inside the same attachment", () => {
-    const { segments } = sourceSegments({ ...VERSION, excerpt: "Bitte beachten Sie unbedingt:", attachments: [att(1, "die grauen Haken kommen später.", "text-layer")] });
+    const segments = segmentsOf({ ...VERSION, excerpt: "Bitte beachten Sie unbedingt:", attachments: [att(1, "die grauen Haken kommen später.", "text-layer")] });
     expect(quoteStartsIn(segments, 2, "die grauen Haken kommen später")).toBe(true);
     expect(quoteStartsIn(segments, 1, "Bitte beachten Sie unbedingt: die grauen Haken kommen später")).toBe(false);
-    const two = sourceSegments({ ...VERSION, excerpt: "Kurz.", attachments: [att(1, "Bitte beachten Sie unbedingt:", "text-layer"), att(2, "die grauen Haken kommen später.", "ocr")] }).segments;
+    const two = segmentsOf({ ...VERSION, excerpt: "Kurz.", attachments: [att(1, "Bitte beachten Sie unbedingt:", "text-layer"), att(2, "die grauen Haken kommen später.", "ocr")] });
     expect(quoteStartsIn(two, 3, "die grauen Haken kommen später")).toBe(true);
     expect(quoteStartsIn(two, 2, "Bitte beachten Sie unbedingt: die grauen Haken kommen später")).toBe(false);
   });
@@ -341,8 +363,8 @@ describe("a quote from an attachment outside intake (D414)", () => {
   });
 });
 
-describe("a job over the attachment limit", () => {
-  it("marks the last window, logs the cut without a file name and keeps the numbers in the outcome", async () => {
+describe("a job with large attachments (D436)", () => {
+  it("claims every attachment whole, in windows of one part each, logs no cut and names nothing in the outcome", async () => {
     const w = world();
     worlds.push(w);
     const raw = mailRequest({ text: "Anbei die Unterlagen.", attachments: [file(paragraphs(6), "text-layer"), file(paragraphs(3), "ocr"), { ...file("Klein.", "text-layer"), filename: "geheim-name.pdf" }] });
@@ -351,22 +373,20 @@ describe("a job over the attachment limit", () => {
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: MAIL, version: 1, extract: true });
     const [claimed] = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
     const job = ClaimedJob.parse(claimed);
-    const last = job.windows.at(-1);
-    expect(last?.pack.attachments_not_read).toEqual([2, 3]);
-    expect(job.windows.slice(0, -1).every((window) => window.pack.attachments_not_read === undefined)).toBe(true);
-    expect(last?.prompt.user).toContain("ATTACHMENTS NOT READ IN FULL: 2, 3;");
-    const cut = w.logs.filter((line) => line.includes("extraction-attachments-cut"));
-    expect(cut).toHaveLength(1);
-    expect(cut[0]).toContain('"not_read":"2, 3"');
-    expect(cut[0]).not.toContain("geheim-name");
+    const read = job.windows.flatMap((window) => window.pack.segments.filter((s) => s.attachment !== undefined));
+    expect(new Set(read.filter((s) => s.attachment?.n === 2).map((s) => s.n)).size).toBe(3);
+    expect(read.some((s) => s.attachment?.n === 3)).toBe(true);
+    expect(job.windows.every((window) => new Set(window.pack.segments.map((s) => s.attachment?.n ?? 0)).size === 1)).toBe(true);
+    expect(job.windows.some((window) => window.prompt.user.includes("NOT READ IN FULL"))).toBe(false);
+    expect(w.logs.some((line) => line.includes("extraction-attachments-cut"))).toBe(false);
     const output = JSON.stringify({ nothing_found: true });
     const answer = await w.service.deliver(job.job, { lease: job.lease, windows: job.windows.map((_, i) => ({ index: i + 1, output })), usage: { input_tokens: 1, output_tokens: 1, cost_usd: null } });
-    expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "empty", attachments_not_read: [2, 3] } } });
+    expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "empty" } } });
     const outcome = ExtractionOutcome.parse(JSON.parse(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get() as string));
-    expect(outcome).toEqual({ state: "empty", attachments_not_read: [2, 3] });
+    expect(outcome).toEqual({ state: "empty" });
   });
 
-  it("keeps the numbers in a done outcome too", async () => {
+  it("names no unread attachment in a done outcome either", async () => {
     const w = world();
     worlds.push(w);
     const raw = mailRequest({ text: "Anbei die Unterlagen, die Preisliste geht bis Freitag an den Einkauf raus.", attachments: [file(paragraphs(6), "text-layer"), file(paragraphs(3), "ocr")] });
@@ -378,7 +398,9 @@ describe("a job over the attachment limit", () => {
     const fact = result([commitment({ kind: "fact", segment: 1, statement: "Die Preisliste geht bis Freitag an den Einkauf.", details: { subject: "new:1", key: null, value: null } })], [{ handle: "new:1", type: "person", name: "Bernd Muster", aliases: [], participant: null }]);
     const outputs = job.windows.map((_, i) => ({ index: i + 1, output: i === 0 ? fact : JSON.stringify({ nothing_found: true }) }));
     const answer = await w.service.deliver(job.job, { lease: job.lease, windows: outputs, usage: { input_tokens: 1, output_tokens: 1, cost_usd: null } });
-    expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "done", attachments_not_read: [2] } } });
+    expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1 } } });
+    const outcome = ExtractionOutcome.parse(JSON.parse(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get() as string));
+    expect(outcome).not.toHaveProperty("attachments_not_read");
   });
 });
 
