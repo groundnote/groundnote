@@ -495,7 +495,7 @@ refresh token never reaches the CLI.
 
 ```
 groundnote extraction status <scope> [--json]
-groundnote extraction backfill <scope> [--expired] [--cut] [--json]
+groundnote extraction backfill <scope> [--expired | --cut] [--dry-run] [--json]
 ```
 
 `status` prints the extraction jobs of the scope by state, overdue and over-volume jobs, the failed jobs of the
@@ -506,16 +506,22 @@ every stored version without one under the current profile, and again the profil
 `profile-replaced` or by a fault of the service (`deliver-failed:*`), and the jobs a secret scan of another or an
 unknown ruleset rejected (`rejected_code` `secret-detected`, D411; the first claim after a start does this too). `--expired` also queues the jobs whose lease ran
 out after the last retry (`lease-expired`), e.g. after a subscription runner was at its limit; attempts, invalid
-attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. `--cut` also queues, under the current profile, the
-versions a job read only in part (D438): jobs ended as `failed(token-limit:<n>)`, of the current profile and of a
+attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. `--cut` queues only, under the current profile, the
+versions a job read in part (D438), and none of the plain backfill above, so it goes without `--expired`: jobs ended as `failed(token-limit:<n>)`, of the current profile and of a
 prompt version it supersedes, and results of a superseded prompt version that name `attachments_not_read` (the current
 one never writes it). A `token-limit` job stays failed while `max_tokens_per_job` of its kind is no higher than `<n>`,
 as `doctor` judges it. The old job of a superseded version stays as its history and the version gets a new job; a
 `token-limit` job of the current profile runs again in place, its entries go, its usage stays and no longer counts
 against its grant (a new pass, scope migration 0047). A version that has a job of the current profile already gets none, so a second
-call queues nothing. The body is `{expired?: boolean, cut?: boolean}`; the answer is `{scope, created}`, where `created`
-counts new and requeued jobs, and with `--cut` also `cut: {token_limit, attachments_not_read, token_limit_held}`: the part of
-`created` the switch queued per reason, and the token-limit jobs it held back ([memory/extraction.md](memory/extraction.md), "Known limits").
+call queues nothing. `--dry-run` runs the same call in a transaction it rolls back and keeps nothing: the answer shows
+what would be queued, with `dry_run: {versions_without_job, queued_again, over_limit, need_tokens, max_usd}`, the jobs a
+version without a job would get, the ended jobs that would run again, the jobs that would wait as `job-limit`, the tokens
+the claims of the others would grant by the estimate from the text, and those tokens at the dearest rate of the price
+(at the batch price on the batch lane, as the claim reserves them; null without a price), an upper bound of the cost. The body is `{expired?: boolean, cut?: boolean, dry_run?: boolean}`,
+`cut` with `expired` is refused (`400 validation-failed`); the answer is `{scope, created}`, where `created` counts new
+and requeued jobs (with `--dry-run`: would queue), and with `--cut` also `cut: {token_limit, attachments_not_read,
+token_limit_held}`: the jobs the switch queued per reason, and the token-limit jobs it held back
+([memory/extraction.md](memory/extraction.md), "Known limits").
 
 ### `restore`
 

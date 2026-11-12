@@ -637,8 +637,9 @@ function registerMemoryOps(app: Hono, deps: OpsDeps): void {
     if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
     const expired = parsed.data.expired === true;
     const cut = parsed.data.cut === true;
-    const answer = BackfillAnswer.parse(deps.memory.extractionBackfill(scope, { expired, cut }));
-    deps.log.info("extraction-backfill", { scope, created: answer.created, expired, cut, ...(answer.cut === undefined ? {} : { cut_queued: answer.cut }) });
+    const dryRun = parsed.data.dry_run === true;
+    const answer = BackfillAnswer.parse(deps.memory.extractionBackfill(scope, { expired, cut, dry_run: dryRun }));
+    deps.log.info("extraction-backfill", { scope, created: answer.created, expired, cut, dry_run: dryRun, ...(answer.cut === undefined ? {} : { cut_queued: answer.cut }) });
     return c.json(answer, 200);
   });
   app.post("/ops/eval/run", async (c) => {

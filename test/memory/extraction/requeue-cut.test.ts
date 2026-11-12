@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ClaimedJob, profileHash } from "../../../src/contracts/extraction.js";
 import type { Db } from "../../../src/db/connection.js";
-import { needTokens, requeueSecretRejected, spentUsd, tokensUsed } from "../../../src/extraction/jobs.js";
+import { BATCH_PRICE_FACTOR, maxCostUsd, priceOf } from "../../../src/config/memory/index.js";
+import { grantedTokens, measureOpen, needTokens, requeueSecretRejected, spentUsd, tokensUsed } from "../../../src/extraction/jobs.js";
 import { extractionBackfill } from "../../../src/extraction/ops.js";
+import { BackfillRequest } from "../../../src/extraction/ops-schemas.js";
 import { currentProfileHash, profileOf } from "../../../src/extraction/profile.js";
 import { insert } from "../../support/db.js";
-import { seedMeeting, settingsWith, world, type World } from "./setup.js";
+import { MODEL, seedMeeting, settingsWith, world, type World } from "./setup.js";
 
 const worlds: World[] = [];
 afterEach(() => {
@@ -146,5 +148,107 @@ describe("extraction backfill --cut: lane and empty results (D438)", () => {
       { source_id: "jamie:cut3", state: "queued", lane: "batch" },
       { source_id: "jamie:empty", state: "queued", lane: "batch" },
     ]);
+  });
+});
+
+describe("extraction backfill --cut queues nothing but the versions read in part, and --dry-run keeps nothing (D438)", () => {
+  /** Beside the cut versions: a version without any job and a p4 job a fault of the service ended, both of the plain backfill. */
+  function seedRest(db: Db, h: { p3: string; p4: string }): void {
+    seed(db, h);
+    seedMeeting(db, "jamie:new");
+    job(db, 8, "jamie:fault", h.p4, { state: "failed", error: "deliver-failed:TypeError" });
+  }
+
+  const everything = (db: Db): unknown[] => [rows(db), db.prepare("SELECT * FROM extraction_entry ORDER BY job_id").all(), db.prepare("SELECT id, need_tokens, windows, tokens_before_pass FROM extraction_job ORDER BY seq").all()];
+
+  it("--cut leaves the version without a job and the job a fault ended to the plain backfill", () => {
+    const w = world();
+    worlds.push(w);
+    seedRest(w.db, hashes(w));
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true })).toEqual({ scope: "acme", created: 3, cut: { token_limit: 2, attachments_not_read: 1, token_limit_held: 2 } });
+    expect(w.db.prepare("SELECT count(*) FROM extraction_job WHERE source_id = 'jamie:new'").pluck().get()).toBe(0);
+    expect(w.db.prepare("SELECT state FROM extraction_job WHERE id = 'acme-j0008'").pluck().get()).toBe("failed");
+  });
+
+  it("--cut --dry-run answers the counts of --cut, measures what it would queue and keeps nothing", () => {
+    const w = world();
+    worlds.push(w);
+    seedRest(w.db, hashes(w));
+    const before = everything(w.db);
+    const answer = extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true, dry_run: true });
+    expect(answer).toMatchObject({ scope: "acme", created: 3, cut: { token_limit: 2, attachments_not_read: 1, token_limit_held: 2 } });
+    expect(answer.dry_run).toMatchObject({ versions_without_job: 2, queued_again: 1, over_limit: 0 });
+    expect(answer.dry_run?.need_tokens).toBeGreaterThan(0);
+    expect(answer.dry_run?.max_usd).toBeGreaterThan(0);
+    expect(everything(w.db)).toEqual(before);
+    expect(w.db.inTransaction).toBe(false);
+  });
+
+  it("--dry-run of the plain backfill counts the version without a job and the job a fault ended, and keeps nothing", () => {
+    const w = world();
+    worlds.push(w);
+    seedRest(w.db, hashes(w));
+    const before = everything(w.db);
+    const answer = extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true });
+    expect(answer).toMatchObject({ scope: "acme", created: 2, dry_run: { versions_without_job: 1, queued_again: 1, over_limit: 0 } });
+    expect(everything(w.db)).toEqual(before);
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at)).toEqual({ scope: "acme", created: 2 });
+  });
+
+  it("refuses --cut together with --expired", () => {
+    expect(BackfillRequest.safeParse({ cut: true, expired: true }).success).toBe(false);
+    expect(BackfillRequest.safeParse({ cut: true, dry_run: true }).success).toBe(true);
+  });
+});
+
+describe("what --dry-run counts is what the call queues and its claims would grant (D438)", () => {
+  function seedRest(db: Db, h: { p3: string; p4: string }): void {
+    seed(db, h);
+    seedMeeting(db, "jamie:new");
+  }
+  const queuedIds = (db: Db): string[] => db.prepare("SELECT id FROM extraction_job WHERE state IN ('queued','retry_wait','budget') ORDER BY id").pluck().all() as string[];
+
+  it("counts exactly the tokens the queued jobs are granted once measured", () => {
+    const w = world();
+    worlds.push(w);
+    seedRest(w.db, hashes(w));
+    const preview = extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true }).dry_run;
+    extractionBackfill(w.db, "acme", w.settings, w.now.at);
+    measureOpen(w.db);
+    const limit = w.settings.memory.extraction.max_tokens_per_job.jamie;
+    const granted = queuedIds(w.db).reduce((sum, id) => sum + grantedTokens(needTokens(w.db, id), limit), 0);
+    expect(preview?.need_tokens).toBe(granted);
+    expect(preview?.max_usd).toBeCloseTo(maxCostUsd(granted, priceOf(w.settings.memory.extraction) ?? { input_usd_per_mtok: 0, output_usd_per_mtok: 0 }), 9);
+  });
+
+  it("counts a job over its limit apart and grants it nothing", () => {
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: { jamie: 1_000 } } }));
+    worlds.push(w);
+    seedRest(w.db, hashes(w));
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true }).dry_run).toEqual({ versions_without_job: 1, queued_again: 0, over_limit: 1, need_tokens: 0, max_usd: 0 });
+  });
+
+  it("prices a job of the batch lane at the batch price, as its claim reserves it", () => {
+    const live = world();
+    const batch = world(settingsWith({ scopes: { acme: { trait_keys: ["contact.preferred_channel"], extraction_batch: true } } }));
+    worlds.push(live, batch);
+    seedRest(live.db, hashes(live));
+    seedRest(batch.db, hashes(batch));
+    const atLive = extractionBackfill(live.db, "acme", live.settings, live.now.at, { dry_run: true }).dry_run;
+    const atBatch = extractionBackfill(batch.db, "acme", batch.settings, batch.now.at, { dry_run: true }).dry_run;
+    expect(atBatch?.need_tokens).toBe(atLive?.need_tokens);
+    expect(atBatch?.max_usd).toBeCloseTo((atLive?.max_usd ?? 0) * BATCH_PRICE_FACTOR, 9);
+  });
+
+  it("keeps nothing and shows the cause when SQLite rolls back on its own halfway", () => {
+    const w = world();
+    worlds.push(w);
+    seedRest(w.db, hashes(w));
+    const before = rows(w.db);
+    // Fires in `measureOpen`, after the call queued its jobs; RAISE(ROLLBACK) ends the transaction as an I/O error would.
+    w.db.exec("CREATE TRIGGER boom BEFORE UPDATE OF need_tokens ON extraction_job BEGIN SELECT RAISE(ROLLBACK, 'boom'); END");
+    expect(() => extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true })).toThrow("boom");
+    expect(rows(w.db)).toEqual(before);
+    expect(w.db.inTransaction).toBe(false);
   });
 });
