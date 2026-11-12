@@ -50,7 +50,8 @@ export type ProposalResult =
   /** Written and not adopted: the judge has yet to answer, and package 1 goes on through `settle`. */
   | { outcome: "waiting"; ref: EntryRef; links_dropped?: number }
   /** Same source, same normalized quote, same kind: nothing was written. */
-  | { outcome: "duplicate"; ref: EntryRef }
+  /** `match: "statement"`: the same statement of the same source under another quote, kept as evidence of `ref` (D437); absent for the same quote. */
+  | { outcome: "duplicate"; ref: EntryRef; match?: "statement" }
   | { outcome: "refused"; code: string; remedy: string };
 
 /** Package 1 implements it on `intake()`; package 3 and any agent surface write through it. */

@@ -32,6 +32,8 @@ export interface ReportedNumbers {
   forbidden_in_top_5: Fraction;
   page_recall: Fraction;
   open_recall: Fraction;
+  /** D437: proposals repeating a statement filed before them, from the same source and from another source only. */
+  duplicates_against_store: { same_source: Fraction; other_source: Fraction };
 }
 
 const TOP = 5;
@@ -180,5 +182,5 @@ export async function measure(scope: string, set: EvalSet, suites: QualitySuites
   const page = await measurePage(scope, set.page, suites, tally);
   const open = await measureOpen(scope, set.open, today, suites.knowledge);
   const autonomy = measureAdoption(suites.facts, tally);
-  return { tally, reported: { autonomy, forbidden_in_top_5: forbidden, page_recall: page, open_recall: open } };
+  return { tally, reported: { autonomy, forbidden_in_top_5: forbidden, page_recall: page, open_recall: open, duplicates_against_store: suites.facts.repeats() } };
 }

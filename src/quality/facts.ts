@@ -1,6 +1,7 @@
 import type { Db } from "../db/connection.js";
 import type { EntryKind } from "../contracts/kinds.js";
 import { EntryKind as EntryKindSchema } from "../contracts/kinds.js";
+import { statementKey } from "../domain/kinds/same-statement.js";
 
 /** What the nightly run reads from the copy of a scope file itself; counts and refs, no text. */
 export interface AdoptionRow {
@@ -19,6 +20,43 @@ export interface ScopeFacts {
   adoption(): readonly AdoptionRow[];
   /** Entries that started as a proposal: the base of `autonomy_rate`. */
   proposals(): number;
+  /**
+   * `duplicates_against_store` (D437): of the proposals, those whose `statementKey` equals one filed before them, from the
+   * same source or only from another source. Reported only, no target.
+   */
+  repeats(): { same_source: Count; other_source: Count };
+}
+
+interface Count {
+  numerator: number;
+  denominator: number;
+}
+
+interface FiledRow {
+  rule_id: string;
+  kind: string;
+  statement: string;
+  source_id: string;
+  relations: string;
+  details: string | null;
+  expires_on: string | null;
+}
+
+function repeatsOf(rows: readonly FiledRow[]): { same_source: Count; other_source: Count } {
+  const sources = new Map<string, Set<string>>();
+  let same = 0;
+  let other = 0;
+  for (const row of rows) {
+    const kind = EntryKindSchema.parse(row.kind);
+    const key = statementKey(kind, { statement: row.statement, relations: JSON.parse(row.relations), details: row.details === null ? null : JSON.parse(row.details), expires_on: row.expires_on });
+    if (key === null) continue;
+    const seen = sources.get(key) ?? new Set<string>();
+    if (seen.has(row.source_id)) same += 1;
+    else if (seen.size > 0) other += 1;
+    seen.add(row.source_id);
+    sources.set(key, seen);
+  }
+  return { same_source: { numerator: same, denominator: rows.length }, other_source: { numerator: other, denominator: rows.length } };
 }
 
 interface Row {
@@ -55,6 +93,16 @@ export function scopeFacts(db: Db): ScopeFacts {
     },
     proposals() {
       return db.prepare<[], { n: number }>("SELECT count(*) AS n FROM rule_version WHERE version = 1 AND status = 'proposed'").get()?.n ?? 0;
+    },
+    repeats() {
+      const rows = db
+        .prepare<[], FiledRow>(
+          `SELECT v.rule_id, v.kind, v.statement, v.source_id, v.relations, v.details, v.expires_on
+           FROM rule r JOIN rule_version v ON v.rule_id = r.id AND v.version = 1
+           WHERE v.status = 'proposed' ORDER BY r.seq`,
+        )
+        .all();
+      return repeatsOf(rows);
     },
   };
 }

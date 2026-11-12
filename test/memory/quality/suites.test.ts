@@ -4,7 +4,7 @@ import { KnowledgePage, OpenItems, Timeline } from "../../../src/contracts/outpu
 import type { EvalSet } from "../../../src/quality/eval-set.js";
 import { measure } from "../../../src/quality/suites.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
-import { COMMITMENT, PACK, QUOTE, suites } from "./support.js";
+import { facts, COMMITMENT, PACK, QUOTE, suites } from "./support.js";
 
 const EMPTY: EvalSet = { search: [], capture: [], resolution: [], page: [], open: [] };
 const TODAY = "2026-11-07";
@@ -87,12 +87,12 @@ describe("the suites of the nightly run", () => {
 
   it("turns the retract rate of auto-adopted entries red for that kind and reports the autonomy rate", async () => {
     const { byMetric, reported } = await verdict({}, {
-      facts: { superseded: () => new Set(), adoption: () => [{ kind: "note", adopted: 10, retracted: 1 }, { kind: "rule", adopted: 30, retracted: 0 }], proposals: () => 80 },
+      facts: facts({ superseded: () => new Set(), adoption: () => [{ kind: "note", adopted: 10, retracted: 1 }, { kind: "rule", adopted: 30, retracted: 0 }], proposals: () => 80 }),
     });
     // 1 of 40 passes in total, but note alone is at 10 %: that kind is red on its own number.
     expect(byMetric.get("auto_adoption_retract_rate")).toMatchObject({ status: "red", numerator: 1, denominator: 40, kinds: ["note"] });
     expect(reported.autonomy).toEqual({ proposals: 80, adopted: 40, retained: 39 });
-    const red = await verdict({}, { facts: { superseded: () => new Set(), adoption: () => [{ kind: "note", adopted: 4, retracted: 2 }, { kind: "rule", adopted: 4, retracted: 0 }], proposals: () => 8 } });
+    const red = await verdict({}, { facts: facts({ superseded: () => new Set(), adoption: () => [{ kind: "note", adopted: 4, retracted: 2 }, { kind: "rule", adopted: 4, retracted: 0 }], proposals: () => 8 }) });
     expect(red.byMetric.get("auto_adoption_retract_rate")).toMatchObject({ status: "red", kinds: ["note"] });
   });
 });
