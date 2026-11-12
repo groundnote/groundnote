@@ -321,8 +321,11 @@ export class KindsProposalPort implements ProposalPort {
       const { tally } = filed;
       context.log.warn("proposal-links", { scope: proposal.scope, rule: filed.ruleId, filed: tally.filed, dropped: tally.dropped, causes: causesOf(tally), cut: tally.cut });
     }
-    // Ids only, no text: how often the extraction met a statement of its own source again (D437).
-    if (answer.outcome === "duplicate" && answer.match === "statement") context.log.info("proposal-same-statement", { scope: proposal.scope, ref: answer.ref, source: sourceId });
+    // How often the extraction met a statement of its own source again (D437). No text and no source id: a mail's id is
+    // its Message-ID, which the sender chooses (D119).
+    if (answer.outcome === "duplicate" && answer.match === "statement" && proposal.origin.by === "extraction") {
+      context.log.info("proposal-same-statement", { ref: answer.ref, job: proposal.origin.job });
+    }
     return answer;
   }
 

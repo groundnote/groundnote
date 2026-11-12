@@ -68,7 +68,12 @@ describe("KindsProposalPort: the same statement from the same source (D437)", ()
     const again = await port.propose(note(id, second, "der Abschlag wird per Lastschrift eingezogen"));
     expect(again).toEqual({ outcome: "duplicate", ref: head.outcome === "created" ? head.ref : "", match: "statement" });
     expect(db.prepare("SELECT count(*) FROM proposal_key WHERE source_id = ?").pluck().get(id)).toBe(2);
-    expect(logs.filter((line) => line.includes('"proposal-same-statement"'))).toHaveLength(1);
+    const lines = logs.filter((line) => line.includes('"proposal-same-statement"'));
+    expect(lines).toHaveLength(1);
+    // The source id of a mail is its Message-ID, which the sender chooses (D119): ref and job only.
+    expect(lines[0]).toContain('"job":"acme-j0001"');
+    expect(lines[0]).toContain(head.outcome === "created" ? head.ref : "");
+    expect(logs.join("\n")).not.toContain("energie-1");
     expect(logs.join("\n")).not.toContain("Lastschrift");
     expect(await port.propose(note(id, second, "Der Abschlag wird per Lastschrift eingezogen."))).toMatchObject({ outcome: "duplicate" });
     expect(await port.propose(note(id, second, "Der Abschlag wird per Lastschrift eingezogen."))).not.toHaveProperty("match");
