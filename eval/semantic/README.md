@@ -13,7 +13,7 @@ pnpm eval:semantic -- --model <id>          # any id of src/search/semantic/mode
 pnpm eval:semantic -- --out <name>          # results/<name>.md and .json, default latest
 pnpm eval:semantic -- --no-answer-extra     # plus the 26 no-answer queries of no-answer-extra.json
 pnpm eval:semantic -- --sweep 0.3,0.4,0.5,0.6,0.7 --no-answer-extra   # stage c threshold sweep (JEV)
-pnpm eval:semantic -- --judge gemini-relevance --sweep 0.5,0.6,0.7,0.8,0.9 --no-answer-extra   # the same with Gemini Decision 1
+pnpm eval:semantic -- --judge gemini-relevance --sweep 0.3,0.4,0.5,0.6,0.7,0.8,0.9 --no-answer-extra   # the same with Gemini Decision 1
 ```
 
 - **Judge:** `--judge jev` (default) or `gemini-relevance`, `gemini-answers`, `gemini-score`

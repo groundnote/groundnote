@@ -2,7 +2,8 @@
 
 Google hat am 11.11.2026 `gemini-decision-1` mit der Decisions API veröffentlicht. `decisions.ts` ist
 ein Adapter mit derselben Schnittstelle wie der JEV-Client (`JevClient`/`JevAsker`), so läuft Stufe c
-durch das echte `search()` und `RerankStage`, und der Vorfilter nutzt Frage und Metriken von `jev.ts`.
+durch das echte `search()` und `RerankStage`, und der Vorfilter nutzt Frage und Mails aus `eval/prefilter/items.ts` und die Metriken aus
+`eval/prefilter/metrics.ts`, wie `jev.ts`.
 API-Form aus https://aistudio.google.com/docs/decisions-api (abgerufen 11.11.2026): `POST
 /v1beta/decisions`, Header `x-goog-api-key`, gemeinsamer `input`, bis 1.000 `questions`, `noul` in
 0,01–0,99, nur Eingabe-Token kosten (0,10 USD je Mio.).
@@ -46,19 +47,23 @@ pnpm eval:prefilter-gemini        # und pnpm eval:prefilter für JEV
 | Gemini `answers` | 0,7 | 0,59 | 0,74 | 1/42 | 549 | 1260 | | |
 
 Alle Schwellen 0,3–0,9 je Richter: `eval/semantic/results/{jev,gemini-relevance,gemini-answers,gemini-score}-sweep.md`.
-JEV lag am 12.11. bei 0,7 mit 9/42 Fehlalarmen, der frühere Lauf nannte 12/42 bei gleichem Hit@5 0,98;
-die Antworten von JEV schwanken also zwischen Läufen um einige Anfragen.
+JEV lag am 12.11. bei 0,7 mit 9/42 Fehlalarmen. Der Auftrag nannte aus einem früheren Lauf 12/42 bei
+gleichem Hit@5 0,98; dieser Lauf ist nicht im Repo abgelegt. Nimmt man die Angabe beim Wort, schwankt
+JEV zwischen Läufen um etwa drei Anfragen ohne Antwort.
 
-- **Güte**: Bei gleichem R@5 hat Gemini `relevance` etwa halb so viele Fehlalarme (R@5 0,87: 5 statt 9;
-  R@5 0,84: 3 statt 6). Hit@5 bleibt bei beiden bis 0,8 bei 0,97–0,98. Sprachübergreifend gleich
+- **Güte**: Bei gleichem R@5 hatte Gemini `relevance` in diesem einen Lauf weniger Fehlalarme (R@5
+  0,87: 5 statt 9; R@5 0,84: 3 statt 6 von 42). Der Abstand von 3–4 Anfragen liegt in der Größenordnung
+  der Streuung zwischen zwei JEV-Läufen; ein Vorsprung ist damit angedeutet, nicht belegt. Hit@5 bleibt bei beiden bis 0,8 bei 0,97–0,98. Sprachübergreifend gleich
   (Hit@5 1,00), Umschreibungen bei JEV etwas besser (Hit@5 0,88 gegen 0,81 bei 0,5).
 - **`answers`** ist zu streng: wenig Fehlalarme, aber Hit@5 fällt schon bei 0,5 auf 0,85.
 - **`score`** gleicht `relevance` bei 0,5, kippt aber ab 0,7 steil (Hit@5 0,84); die Schwelle wäre
   empfindlich.
-- **Latenz**: Gemini ist in der Gratisstufe gut doppelt so langsam; p95 von `search()` (a+b+c) liegt über der
-  Vorgabe `timeout_ms` 1000 für Stufe c allein; mit der Vorgabe fiele Stufe c bei einem Teil der
-  Anfragen aus (nicht eigens gezählt). Ob die bezahlte
-  Stufe schneller ist, ist nicht gemessen.
+- **Latenz** (`search()` gesamt, a+b+c, Gratisstufe): p50 550 gegen 291 ms (1,9-fach), p95 je
+  Variante 1192 (`relevance`), 1260 (`answers`) und 973 ms (`score`) gegen 410 ms bei JEV (2,4- bis
+  3,1-fach). Gemessen ist nicht Stufe c allein und nicht mit `timeout_ms` 1000; ob Stufe c mit der
+  Vorgabe ausfiele, ist nicht gezählt. Bei `relevance` und `answers` liegt schon p95 der ganzen Suche
+  über 1000 ms, was Ausfälle mit der Vorgabe nahelegt. Ob die bezahlte Stufe schneller ist, ist nicht
+  gemessen.
 - **Kosten**: Gemini braucht ähnlich viele Token, kostet aber 0,10 statt 0,042 USD je Mio.: etwa das
   2,5-Fache je Anfrage. Gemessen in der Gratisstufe (0 USD); die Spalte nennt den Listenpreis.
 - **Stabilität**: `answers` bekam zweimal 429 (2 von 206 Anfragen ohne Stufe c); die anderen Läufe
@@ -83,11 +88,11 @@ Gemini: 3,23 Mio. Token, 0,32 USD zum Listenpreis, tatsächlich 0 USD (Gratisstu
 
 - **Nicht wechseln**: Die Gratisstufe darf mit Eingaben trainieren, kommt also für echte Bereiche nicht
   in Frage; die bezahlte Stufe braucht eine eigene Anbieterentscheidung (Provider-Eintrag neben
-  `typesafe`, Auftragsverarbeitung, Datenort). Dazu reißt die Latenz die Vorgabe von 1000 ms, und eine
-  Anfrage kostet das 2,5-Fache.
+  `typesafe`, Auftragsverarbeitung, Datenort). Dazu kostet eine Anfrage das 2,5-Fache, und die
+  Latenz (p95 der Suche 973–1260 ms gegen 410 ms) passt schlecht zur Vorgabe `timeout_ms` 1000.
 - **Vorfilter**: kein Grund zu ergänzen, beide sind auf dem synthetischen Satz gleich.
-- **Stufe c weiter messen**: Gemini `relevance` hat bei gleichem Recall etwa halb so viele Fehlalarme.
-  Das lohnt eine zweite Messung mit bezahltem Schlüssel (Latenz, ohne Training) und mit größerem
+- **Stufe c weiter messen**: Gemini `relevance` hatte bei gleichem Recall weniger Fehlalarme, innerhalb
+  der Streuung eines Laufs. Das lohnt eine zweite Messung mit mehreren Läufen je Richter, mit bezahltem Schlüssel (Latenz, ohne Training) und mit größerem
   Satz ohne Antwort, bevor über eine Ergänzung entschieden wird, z. B. als Richter des
   Abdeckungsurteils (`COVERAGE_QUESTION`), wo die Latenz weniger zählt.
 
@@ -99,4 +104,7 @@ Gemini: 3,23 Mio. Token, 0,32 USD zum Listenpreis, tatsächlich 0 USD (Gratisstu
 - Dass nur synthetische Daten gehen, sichern die beiden Runner, nicht das Modul: ein künftiger Harness,
   der `geminiClient` an `stageC` gibt, ginge an der Provider-Prüfung vorbei. Für echte Daten braucht
   Gemini einen eigenen Provider-Namen in `stage-c.ts`.
-- Ein Lauf je Richter; die JEV-Abweichung zwischen zwei Läufen (9 gegen 12 von 42) zeigt die Streuung.
+- Ein Lauf je Richter; die Streuung schätzt nur der Abstand zum früheren, nicht abgelegten JEV-Lauf
+  (9 gegen 12 von 42).
+- Die zwei 429 trotz Drosselung sind nicht geklärt; vermutlich zählt Google Token anders als die
+  gemeldeten Eingabe-Token, die der `Pacer` bucht.
