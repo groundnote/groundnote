@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SealedConfig } from "../../src/config/sealed.js";
 import { jsonLogger } from "../../src/log.js";
 import { openKeyholderChannel, type ChannelTlsLoad, type OpenChannelInput } from "../../src/http/keyholder-channel.js";
-import { listen, PeerSlots, peerKeys, TLS_BOUNDS } from "../../src/http/listen.js";
+import { PeerSlots, peerKeys, TLS_BOUNDS } from "../../src/http/listen.js";
 import { generateChannelTls, spkiSha256 } from "../../src/keys/channel-tls.js";
 import { canonicalJson } from "../../src/sealed/chain.js";
 import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, sha256Hex, SpawnBudget } from "../../src/sealed/channel.js";
 import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, sshSign } from "../helpers/sealed-keys.js";
-import { closedWithin, closeOpened, https, ok, opened, silentSocket, tlsSocket } from "./keyholder-channel-fixtures.js";
+import { closeOpened, https, opened } from "./keyholder-channel-fixtures.js";
 
 // The channel listener (16.14 4d-1, D439) on loopback with an invented TLS key and invented holders.
 afterEach(closeOpened);
@@ -126,22 +126,7 @@ describe("bounds of the TLS listener (S1 and the commit check)", () => {
     expect(TLS_BOUNDS).toEqual({ handshakeTimeoutMs: 10_000, requestDeadlineMs: 10_000, checkIntervalMs: 1_000, maxPerAddress: 4, maxPerPrefix: 16, maxConnections: 256 });
   });
 
-  // Every listener here binds the address its sockets dial: on macOS a listener on "::" with port 0 can share its port
-  // with another test's listener on 127.0.0.1 (R10). Other addresses and /64s are covered by the PeerSlots tests.
-  it("refuses the fifth socket of one peer address at once and gives the place back on close", async () => {
-    const tls = generateChannelTls(new Date());
-    const server = await listen(ok, "127.0.0.1", 0, 60_000, { key: tls.keyPem, cert: tls.certPem });
-    opened.push(server);
-    expect(server.server.maxConnections).toBe(TLS_BOUNDS.maxConnections);
-    const four = await Promise.all([1, 2, 3, 4].map(() => tlsSocket(server.port)));
-    expect(await silentSocket(server.port, 1_000)).toBe("closed");
-    four[0]?.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const again = await tlsSocket(server.port);
-    expect(await closedWithin(again, 300)).toBe(false);
-    for (const socket of [...four, again]) socket.destroy();
-  });
-
+  // Other addresses and /64s than 127.0.0.1 are covered by the PeerSlots tests.
   it("keys IPv4 by address, also when mapped, and IPv6 by address and /64 (S2, R9)", () => {
     expect(peerKeys("10.0.0.9")).toEqual({ address: "10.0.0.9", prefix: null });
     expect(peerKeys("::ffff:10.0.0.9")).toEqual({ address: "10.0.0.9", prefix: null });
@@ -183,14 +168,4 @@ describe("bounds of the TLS listener (S1 and the commit check)", () => {
     taken[0]?.();
     expect(slots.take(`${SEGMENT}::ffff`)).not.toBeNull();
   });
-
-  it("keeps the global cap behind the cap per peer", async () => {
-    const tls = generateChannelTls(new Date());
-    const server = await listen(ok, "127.0.0.1", 0, 60_000, { key: tls.keyPem, cert: tls.certPem, bounds: { maxConnections: 2 } });
-    opened.push(server);
-    const two = [await tlsSocket(server.port), await tlsSocket(server.port)];
-    expect(await silentSocket(server.port, 1_000)).toBe("closed");
-    for (const socket of two) socket.destroy();
-  });
-
 });

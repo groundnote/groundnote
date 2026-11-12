@@ -11,7 +11,6 @@ export async function closeOpened(): Promise<void> {
   for (const listener of opened.splice(0)) await listener.close();
 }
 
-
 export function https(port: number, path: string, method: string, headers: Record<string, string>, body = ""): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port, path, method, headers, rejectUnauthorized: false }, (res) => {
@@ -25,7 +24,6 @@ export function https(port: number, path: string, method: string, headers: Recor
     req.end(body);
   });
 }
-
 
 /** Resolves "closed" when the server ends a raw TCP socket that never starts a handshake, "open" if it is still up after `waitMs`. */
 export function silentSocket(port: number, waitMs: number): Promise<"closed" | "open"> {
@@ -45,7 +43,6 @@ export function silentSocket(port: number, waitMs: number): Promise<"closed" | "
   });
 }
 
-
 export function tlsSocket(port: number, host = "127.0.0.1"): Promise<TLSSocket> {
   return new Promise((resolve, reject) => {
     const socket = connect({ host, port, rejectUnauthorized: false }, () => {
@@ -54,7 +51,6 @@ export function tlsSocket(port: number, host = "127.0.0.1"): Promise<TLSSocket> 
     socket.once("error", reject);
   });
 }
-
 
 /**
  * Whether the server ends `socket` within `ms`. The socket reads what comes: a socket nobody reads sees the server's
@@ -73,7 +69,6 @@ export function closedWithin(socket: TLSSocket, ms: number): Promise<boolean> {
     });
   });
 }
-
 
 export const ok = (): Response => new Response(null, { status: 204 });
 
