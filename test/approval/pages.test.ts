@@ -557,8 +557,8 @@ describe("further evidence of the same statement (D437)", () => {
     evidence(s, id, 0);
     expect(await shown()).toBeUndefined();
     evidence(s, id, 1);
-    expect(await shown()).toBe("The extraction assigned one more quote of this source, earlier versions included, to this statement. It was not checked on its own.");
+    expect(await shown()).toBe("The extraction assigned one more quote of this source, earlier versions included, to this statement. It stands in the source; no person checked it.");
     evidence(s, id, 3);
-    expect(await shown()).toBe("The extraction assigned 3 more quotes of this source, earlier versions included, to this statement. They were not checked one by one.");
+    expect(await shown()).toBe("The extraction assigned 3 more quotes of this source, earlier versions included, to this statement. Each stands in the source; no person checked them.");
   });
 });

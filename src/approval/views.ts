@@ -468,7 +468,7 @@ function duplicates(page: RulePage, zone: string): Html {
 
 /**
  * D437: quotes the extraction assigned to this statement; only the count is kept, the quote above is the first. Told as
- * what the extraction did: no person and no quote check looked at those quotes one by one.
+ * what the extraction did: each stands in its source (S15 checks it when it is attached), but no person looked at it.
  */
 function furtherEvidence(page: RulePage): Html {
   const n = page.furtherEvidence;
@@ -476,8 +476,8 @@ function furtherEvidence(page: RulePage): Html {
   // A successor of a replaced head (D393, D410) holds the predecessor's keys too, so a quote may stand in an older version.
   const told =
     n === 1
-      ? "one more quote of this source, earlier versions included, to this statement. It was not checked on its own"
-      : `${String(n)} more quotes of this source, earlier versions included, to this statement. They were not checked one by one`;
+      ? "one more quote of this source, earlier versions included, to this statement. It stands in the source; no person checked it"
+      : `${String(n)} more quotes of this source, earlier versions included, to this statement. Each stands in the source; no person checked them`;
   return html`<p class="meta" id="further-evidence">The extraction assigned ${told}.</p>`;
 }
 

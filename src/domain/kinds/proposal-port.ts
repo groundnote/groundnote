@@ -11,7 +11,7 @@ import { parseRuleRef, ruleRef } from "../ids.js";
 import { RULE_NOT_REDACTED } from "../redacted.js";
 import { hasNewerOwnVersion } from "../source-read.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
-import { ensureReadings, quoteFromAttachment, quoteKey } from "../quote-check.js";
+import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { quoteRefusal } from "../proposals.js";
 import { proposedOf } from "./details.js";
 import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
@@ -290,9 +290,9 @@ export class KindsProposalPort implements ProposalPort {
         const version = db.prepare("SELECT max(version) FROM rule_version WHERE rule_id = ?").pluck().get(known) as number;
         if (byStatement === undefined) return { answer: { outcome: "duplicate", ref: ruleRef(known, version) }, filed: null };
         // The approval page counts it: a further quote must stand in its source like the quote of a filed proposal (S15).
-        ensureReadings(db, sourceId);
         const refused = quoteRefusal(db, screened.request.source, context.rights);
         if (refused !== null) {
+          if (refused.diagnosis?.cause === "dense-window") context.log.warn("quote-window-too-dense", { scope: proposal.scope, source: input.source.kind });
           if (refused.refusal === "quote-not-found") context.onQuoteNotFound?.();
           return { answer: refusedOf(refused), filed: null };
         }
