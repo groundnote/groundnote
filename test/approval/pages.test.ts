@@ -553,7 +553,7 @@ describe("further evidence of the same statement (D437)", () => {
   it("shows the number of further quotes only when there is one", async () => {
     const s = await setup();
     const id = await s.propose();
-    const shown = async (): Promise<string | undefined> => (await (await s.get(`/approval/rules/${id}`)).text()).match(/<p class="meta" id="further-evidence">([^<]*)<\/p>/)?.[1];
+    const shown = async (): Promise<string | undefined> => /<p class="meta" id="further-evidence">([^<]*)<\/p>/.exec(await (await s.get(`/approval/rules/${id}`)).text())?.[1];
     evidence(s, id, 0);
     expect(await shown()).toBeUndefined();
     evidence(s, id, 1);
