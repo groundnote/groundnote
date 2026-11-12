@@ -74,7 +74,7 @@ export class Notifier {
   private readonly queue = new SerialWriter();
 
   constructor(
-    private readonly deps: { url: string; instance: string; holder: string; transport: HttpsTransport; state: OpenedState; now: () => Date },
+    private readonly deps: { url: string; instance: string; holder: string; transport: HttpsTransport; state: OpenedState; now: () => Date; signal?: AbortSignal },
   ) {
     this.since = deps.now();
   }
@@ -94,11 +94,16 @@ export class Notifier {
     return this.queue.run(() => this.send());
   }
 
+  /** Waits for every task queued so far; with `signal` aborted, a send in flight ends at once (S9/R7). */
+  drain(): Promise<void> {
+    return this.queue.run(() => undefined);
+  }
+
   private async send(): Promise<void> {
     const lines = readSpool(this.deps.state.dir, SPOOL_FILE);
     let sent = 0;
     for (const line of lines) {
-      const result = await this.deps.transport({ method: "POST", url: this.deps.url, body: line });
+      const result = await this.deps.transport({ method: "POST", url: this.deps.url, body: line, ...(this.deps.signal === undefined ? {} : { signal: this.deps.signal }) });
       if (!result.ok) break;
       sent += 1;
     }

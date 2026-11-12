@@ -18,6 +18,7 @@ export type HolderCode =
   | "sealed-holder-state-busy"
   | "sealed-holder-state-corrupt"
   | "sealed-holder-state-permissions"
+  | "sealed-holder-state-released"
   | "sealed-holder-fresh-unlisted"
   | "sealed-first-use-mismatch"
   | "sealed-first-use-no-bootstrap"

@@ -153,8 +153,8 @@ keeps its state, watches its stop and sends events and a heartbeat.
    `state_dir/lock`. A lock of another machine (a copied `state_dir`) is never cleared by itself. Clearing can leave
    `lock.clear` behind (below). A crash during the very first start stays a fresh state; the next start completes it.
 
-   Do not clone the holder's machine with its home directory and run both on one shared `state_dir`: the clone keeps
-   the same local id, and after its reboot it would clear the lock of the running original. Give a cloned machine a
+   Remaining risk: a cloned machine or VM with a copied home directory (`$HOME`, so the same local id) on a shared
+   `state_dir` would, after its reboot, clear the lock of the running original. Do not run a clone that way. Give a cloned machine a
    new local id (remove `holder-host-id` before its first start) and its own `state_dir`.
 
    ```sh

@@ -9,6 +9,7 @@ import { alarmEvents, BoundedOnce, MAX_ALARM_EVENTS, Notifier } from "../../src/
 import { hostOnThisMachine, startHeartbeat } from "../../src/holder/heartbeat.js";
 import { httpsTransport, type HttpsResult, type HttpsTransport } from "../../src/holder/https.js";
 import type { PinAlarm } from "../../src/holder/pins.js";
+import { endRun } from "../../src/holder/run.js";
 import { openState, readSpool, type OpenedState } from "../../src/holder/state.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
@@ -139,6 +140,37 @@ function counted(): { transport: HttpsTransport; calls: () => number; settled: (
     },
   };
 }
+
+describe("the end of a run (S9/R7 of the 4d-2 review)", () => {
+  it("cuts a send that hangs, frees the lock at once, and nothing writes into state_dir after release", async () => {
+    const state = stateOf("holder-end-");
+    const end = new AbortController();
+    let posts = 0;
+    // A notifier that never answers until the request is cut, and then claims success: the worst case for the spool.
+    const hanging: HttpsTransport = (input) =>
+      new Promise((done) => {
+        posts += 1;
+        if (input.signal?.aborted === true) done({ ok: true, status: 200 });
+        input.signal?.addEventListener(
+          "abort",
+          () => {
+            done({ ok: true, status: 200 });
+          },
+          { once: true },
+        );
+      });
+    const notifier = new Notifier({ url: `${base}/events`, instance: "inst-a", holder: "h-abcd1234", transport: hanging, state, now: () => new Date(), signal: end.signal });
+    const emitted = notifier.emit({ code: "sealed-holder-stop", reason: "set" });
+    while (posts === 0) await new Promise((done) => setTimeout(done, 5));
+    // Without the signal at the transport the end would wait for ever; the bound only tells the two apart.
+    const ended = await Promise.race([endRun({ end, notifier, state }).then(() => "ended"), new Promise((done) => setTimeout(() => { done("hangs"); }, 5_000))]);
+    expect(ended).toBe("ended");
+    await emitted;
+    openState({ dir: state.dir, instance: "inst-a", holder: "h-abcd1234", now: new Date(), uid: process.getuid?.() ?? -1, host: { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) } }).release();
+    await expect(state.appendSpool(SPOOL_FILE, "{}")).rejects.toThrow("sealed-holder-state-released");
+    await expect(state.rewriteSpool(SPOOL_FILE, [])).rejects.toThrow("sealed-holder-state-released");
+  });
+});
 
 describe("notifier events (proposal §5.7)", () => {
   it("an event carries code, instance, scope, holder, op, ref, reason, count and time, and no other field", async () => {

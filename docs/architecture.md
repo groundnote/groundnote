@@ -3960,7 +3960,10 @@ review):
 - The lock is `lock.ts`, variant B as described above; `run` removes it at its end, also on SIGTERM, and logs a
   cleared lock as `holder-lock-cleared` with the code `sealed-holder-lock-cleared`. SIGTERM aborts the run's signal,
   which cuts a request in flight (`AbortSignal.any` with the request's deadline) and stops the pins between two steps
-  (R2 of the review); the end sends nothing, unsent events stay in the spool, so the lock goes at once. The pause
+  (R2 of the review); the end sends nothing, unsent events stay in the spool, so the lock goes at once. The signal
+  also reaches the notifier's transport, so a send in flight ends at once; the end drains the notifier's queue and the
+  serial writer while it holds the lock, and `release` closes the writer before it frees the lock, so a send that
+  finishes later never writes `spool/events.jsonl` without it (`sealed-holder-state-released`; S9/R7). The pause
   between two polls is `setTimeout` of `node:timers/promises` with the signal, which leaves no listener behind (R1).
 - A poll checks at most one confirmation of each interactive holder of the confirming set and drops the others
   unread (R4 of the review), so a host cannot spend an `ssh-keygen` per invented confirmation.
@@ -4108,7 +4111,8 @@ review):
   never a value), `sealed-holder-channel-failed` (no answer within the deadline, another status or another form;
   logged and retried at the next poll), `sealed-holder-machine-unknown` (neither `/etc/machine-id` nor the macOS
   platform UUID readable; the start refuses), `sealed-first-use-no-bootstrap` (`first-use` pinned no bootstrap of its
-  scope; R5 of the review), events `sealed-holder-same-machine`, `sealed-holder-lock-cleared`,
+  scope; R5 of the review), `sealed-holder-state-released` (a write after `release`, refused; S9/R7 of the review),
+  events `sealed-holder-same-machine`, `sealed-holder-lock-cleared`,
   `sealed-holder-fresh`, `sealed-holder-stop`, `sealed-epoch-pinned`, `sealed-holder-alarms`, `sealed-holder-digest`
   (codes confirmed by the coordinator 2026-11-12).
 - Tests: `test/holder/pins.test.ts`, `test/holder/state.test.ts`: an online signer's epoch pinned only with a

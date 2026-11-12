@@ -113,15 +113,28 @@ export function checkStateRights(dir: string, rights: RightsCheck): void {
 /** One queue for every write of the state (R13): a task starts when the one before it ended, whatever its outcome. */
 export class SerialWriter {
   private tail: Promise<void> = Promise.resolve();
+  private closed = false;
 
+  /**
+   * Every task queued, also one queued before `close`, runs only while the writer is open: after `release` nothing
+   * writes into `state_dir` without the lock (S9/R7 of the 4d-2 review), a late task fails with
+   * `sealed-holder-state-released`.
+   */
   run<T>(task: () => T | Promise<T>): Promise<T> {
-    const next = this.tail.then(task);
+    const next = this.tail.then(() => {
+      if (this.closed) throw new HolderError("sealed-holder-state-released", "the state was released; nothing is written without its lock");
+      return task();
+    });
     // The queue goes on after a failed task; the failure itself reaches the caller through `next`.
     this.tail = next.then(
       () => undefined,
       () => undefined,
     );
     return next;
+  }
+
+  close(): void {
+    this.closed = true;
   }
 }
 
@@ -272,6 +285,7 @@ export interface OpenedState {
   appendSpool(name: string, line: string): Promise<void>;
   /** Replaces `spool/<name>` through the serial writer. */
   rewriteSpool(name: string, lines: readonly string[]): Promise<void>;
+  /** Closes the serial writer, then frees the lock; a write queued later fails with `sealed-holder-state-released`. */
   release(): void;
 }
 
@@ -340,7 +354,10 @@ export function openState(input: OpenStateInput): OpenedState {
           ensureSpool();
           writeAtomically(spoolDir, name, lines.map((line) => `${line}\n`).join(""));
         }),
-      release,
+      release: () => {
+        writer.close();
+        release();
+      },
     };
   } catch (error) {
     release();

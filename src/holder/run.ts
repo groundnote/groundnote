@@ -141,6 +141,18 @@ function watchStops(loop: Pick<Loop, "notifier" | "runtime">, onCheck: () => voi
   };
 }
 
+/**
+ * The end of a run (S9/R7 of the 4d-2 review): `end` cuts every send in flight, the notifier's queue and the state's
+ * writer are drained while the lock is held, then `release` closes the writer and frees the lock, so no send that
+ * finishes later writes the spool without it.
+ */
+export async function endRun(input: { end: AbortController; notifier: Pick<Notifier, "drain">; state: OpenedState }): Promise<void> {
+  input.end.abort();
+  await input.notifier.drain();
+  await input.state.writer.run(() => undefined);
+  input.state.release();
+}
+
 /** Runs until `signal` aborts; the lock of `state_dir` is held throughout and released at the end. */
 export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Promise<void> {
   const { config } = runtime;
@@ -150,7 +162,9 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   let roundAt = Date.now();
   let stopCheckAt = Date.now();
   const heartbeat = startHeartbeat({ url: config.heartbeat.deadman_url, transport: runtime.transport, log: runtime.log, alive: () => Date.now() - roundAt <= ROUND_ALIVE_MS && Date.now() - stopCheckAt <= STOP_ALIVE_MS });
-  const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now });
+  // SIGTERM cuts a send at once; `end` also where the run ends by an error.
+  const end = new AbortController();
+  const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now, signal: AbortSignal.any([signal, end.signal]) });
   const loop: Loop = { runtime, state, notifier, ctx, machine, process: randomBytes(16).toString("hex"), alarmed: new BoundedOnce(), client: new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now }) };
   const stopWatching = watchStops(loop, () => {
     stopCheckAt = Date.now();
@@ -177,8 +191,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     // No send at the end: unsent events stay in the spool for the next run, so the lock goes before launchd's SIGKILL.
     stopWatching();
     heartbeat.stop();
-    await state.writer.run(() => undefined);
-    state.release();
+    await endRun({ end, notifier, state });
     runtime.log.info("holder-stopped", {});
   }
 }
