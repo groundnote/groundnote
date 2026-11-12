@@ -8,7 +8,7 @@ import type { RecipientSet, SealedOperation } from "../../src/sealed/statements.
 import { seedEntity } from "../graph/support.js";
 import { signStatement, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
 import { NOW, tempDir } from "../support/db.js";
-import { chainKeys, pinEpoch, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { run, stdinOf, URL_BASE } from "./support/cli-harness.js";
 
@@ -48,8 +48,8 @@ interface Host {
   edit: { fn: Edit | null };
 }
 
-async function host(): Promise<Host> {
-  const f = await accessApp(["acme"], { config: { instance: "inst-a", sealed: SEALED }, now: () => new Date() });
+async function host(tier: "standard" | "strict" = "standard"): Promise<Host> {
+  const f = await accessApp(["acme"], { config: { instance: "inst-a", sealed: { ...SEALED, scopes: { acme: { tier } } } }, now: () => new Date() });
   f.person(ANNA, ["acme"], ["read", "sealed-write", "sealed-release"]);
   open.push(f);
   const db = f.stores.scopes.open("acme");
@@ -73,7 +73,10 @@ function pinStore(sets: RecipientSet[]): string {
   const root = tempDir("groundnote-pins-");
   const dir = join(root, "inst-a", "acme");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (sets.length > 0) writeFileSync(join(dir, "strict.jsonl"), sets.map((set) => `${JSON.stringify({ tier: "strict", epoch: set.epoch, sha256: epochSha256(canonicalJson(set)), set })}\n`).join(""), { mode: 0o600 });
+  for (const tier of ["strict", "standard"] as const) {
+    const own = sets.filter((set) => set.tier === tier);
+    if (own.length > 0) writeFileSync(join(dir, `${tier}.jsonl`), own.map((set) => `${JSON.stringify({ tier, epoch: set.epoch, sha256: epochSha256(canonicalJson(set)), set })}\n`).join(""), { mode: 0o600 });
+  }
   return root;
 }
 
@@ -83,7 +86,7 @@ function fetchOf(h: Host): typeof fetch {
     if (init?.method === "POST") h.posts.push(url.pathname);
     const response = await h.f.app.request(`${url.pathname}${url.search}`, init);
     const edit = h.edit.fn;
-    if (init?.method !== "GET" || edit === null || response.status !== 200) return response;
+    if (init?.method !== "GET" || edit === null || response.status !== 200 || !url.pathname.startsWith("/v1/sealed/operations/")) return response;
     const answer = (await response.json()) as { statement: string };
     return Response.json({ ...answer, statement: canonicalJson(edit(JSON.parse(answer.statement) as SealedOperation)) });
   };
@@ -111,6 +114,28 @@ describe("groundnote sealed op sign", () => {
     expect(r.err).toMatch(/max_releases: 2 per holder; at most 2 over the 1 releasing holders of the pinned chains/);
     expect(r.err).toMatch(/not_after: \S+Z = \d\d\.\d\d\.\d{4}, \d\d:\d\d:\d\d MEZ \(Europe\/Berlin\)/);
     expect(signedRow(h)).toEqual({ n: 1 });
+  });
+
+  it("shows the bound over the releasing holders of the scope's chain: strict its interactive holder, standard also the always-on one", async () => {
+    const strict = await host("strict");
+    const r1 = await cli(strict, signArgs(strict, "sign"), "nein");
+    expect(r1.err).toContain("max_releases: 2 per holder; at most 2 over the 1 releasing holders of the pinned chains");
+    const standard = await host("standard");
+    standard.pins = pinStore([strictSet(keys, 1, { "tax-id": "strict" }), standardSet(keys, 1, 1)]);
+    const r2 = await cli(standard, signArgs(standard, "sign"), "nein");
+    expect(r2.err).toContain("max_releases: 2 per holder; at most 4 over the 2 releasing holders of the pinned chains");
+  });
+
+  it("raises sealed-host-behind-pin and sealed-chain-fork with exit 3 against the host's sealing head, and signs nothing", async () => {
+    const behind = await host();
+    behind.pins = pinStore([strictSet(keys, 1, { "tax-id": "strict" }), strictSet(keys, 2, { "tax-id": "strict" })]);
+    const fork = await host();
+    fork.pins = pinStore([strictSet(keys, 1)]);
+    for (const [h, alarm] of [[behind, "sealed-host-behind-pin"], [fork, "sealed-chain-fork"]] as const) {
+      const r = await cli(h, signArgs(h, "sign"));
+      expect([r.code, r.err.split(":")[0]]).toEqual([3, `ALARM ${alarm}`]);
+      expect([h.posts, signedRow(h)]).toEqual([[], { n: 0 }]);
+    }
   });
 
   it("signs nothing without ja", async () => {

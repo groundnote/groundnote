@@ -15,6 +15,7 @@ import { IMAGE_SSH_KEYGEN } from "../sealed/ssh-signature.js";
 import { OpId, SealedScopeName, SealedSid, SshPublicKey, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import { isInvisible } from "../security/untrusted.js";
 import { JSON_FLAG } from "./cli-args.js";
+import { comparePin, NextAnswer } from "./cli-sealed-create.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
 import { CommandError, CommandUsageError, emit, EXIT, isRecord, renderHuman, type CommandIo } from "./cli-io.js";
@@ -176,8 +177,9 @@ interface Signer {
   op: string;
   keyFile: string;
   strict: StrictRecipientSet;
-  /** Holders of the pinned chains with a `signing_key`: they release, and each owes a receipt for a revocation. */
+  /** Holders of the pinned chains with a `signing_key`: each owes a receipt for a revocation (P14). */
   holders: string[];
+  store: PinStore;
   dir: string;
 }
 
@@ -185,6 +187,17 @@ function holdersOf(store: PinStore): string[] {
   const { strict, standard } = store.pinned();
   const all = [...(strict?.set.recipients ?? []), ...(standard?.set.recipients ?? [])];
   return [...new Set(all.flatMap((r) => (r.kind === "recovery" ? [] : [r.holder])))].sort();
+}
+
+/**
+ * The holders that release under the scope's chain (16.8): its interactive holders and, in a `standard` scope, its
+ * always-on holder. Only a `standard` scope has a standard chain, so a pinned one is that chain; without it the strict
+ * chain counts, which lists no always-on holder, and a ref sealed in `standard` stops at the head check before.
+ */
+export function releasingHolders(store: PinStore): number {
+  const { strict, standard } = store.pinned();
+  const chain = standard ?? strict;
+  return chain === undefined ? 0 : chain.set.recipients.filter((r) => r.kind !== "recovery").length;
 }
 
 /**
@@ -212,7 +225,7 @@ function signerOf(args: string[], io: CommandIo, command: string): { signer: Sig
     throw new CommandError("sealed-operation-signer", `the key is no signer of the pinned strict epoch ${String(pinned.set.epoch)} of ${scope.data}`);
   }
   const ctx = { keygen: keygen.path, instance: instance.data, scope: scope.data };
-  return { signer: { ctx, op: op.data, keyFile, strict: pinned.set, holders: holdersOf(store), dir: signerDir(io, instance.data, scope.data) }, json: values.json === true };
+  return { signer: { ctx, op: op.data, keyFile, strict: pinned.set, holders: holdersOf(store), store, dir: signerDir(io, instance.data, scope.data) }, json: values.json === true };
 }
 
 function readPublicKey(path: string): string {
@@ -226,6 +239,22 @@ function readPublicKey(path: string): string {
 class Alarm extends Error {
   constructor(readonly code: string, readonly detail: string) {
     super(detail);
+  }
+}
+
+/**
+ * The host's sealing head for every kind the operation names (`GET /v1/sealed/:scope/next`, as in 3e) against the own
+ * pin with `comparePin` of `sealed create`: signed only where each head equals the pinned epoch; a host ahead of the pin
+ * is `sealed-pin-behind`, a host behind it or a fork an alarm.
+ */
+async function checkHeads(io: CommandIo, s: Signer, op: SealedOperation): Promise<void> {
+  for (const kind of new Set(op.refs.map((entry) => entry.kind))) {
+    const reply = await callApi(io, apiCredential(io), "sealedNext", { params: { scope: s.ctx.scope }, query: { kind } });
+    const next = NextAnswer.safeParse(reply.body);
+    if (!next.success) throw new CommandError("unexpected-response", "next answer has an unknown shape");
+    const check = fromStore(() => comparePin(s.store, kind, next.data));
+    if (!check.ok && "alarm" in check) throw new Alarm(check.alarm, check.message);
+    if (!check.ok) throw new CommandError(check.code, check.message);
   }
 }
 
@@ -254,13 +283,14 @@ async function sign(args: string[], io: CommandIo): Promise<number> {
   let draft: { bytes: Buffer; statement: SealedOperation };
   try {
     draft = await fetchDraft(io, s, new Date());
+    await checkHeads(io, s, draft.statement);
   } catch (error) {
     if (!(error instanceof Alarm)) throw error;
     io.stderr(`ALARM ${error.code}: ${error.detail}; nothing signed\n`);
     if (json) io.stdout(`${JSON.stringify({ error: error.code, message: error.detail })}\n`);
     return EXIT.verifyFailed;
   }
-  for (const line of renderOperation(draft.statement, s.holders.length)) io.stderr(`${line}\n`);
+  for (const line of renderOperation(draft.statement, releasingHolders(s.store))) io.stderr(`${line}\n`);
   if ((await io.stdin.readLine("sign exactly this operation? type ja: ")).trim() !== "ja") throw new CommandError("sealed-op-declined", "no ja typed; nothing signed");
   const signature = await sshSignWith(s.ctx.keygen, s.keyFile, OP_NAMESPACE, draft.bytes, io);
   const checked = await verifyOperation(s.ctx, s.strict, { bytes: draft.bytes, signature });
