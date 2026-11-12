@@ -153,6 +153,7 @@ async function doctor(args: string[], env: Record<string, string>, cwd: string, 
       evalStatus: () => remote.evalStatus?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       notionVerification: () => remote.notionVerification?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       sealedChain: (scope) => remote.sealedChain?.(scope) ?? Promise.reject(new CommandError("ops-unreachable", "none")),
+      sealedVerification: (scope) => remote.sealedVerification?.(scope) ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       keyholders: () => remote.keyholders?.() ?? Promise.resolve({ holders: [], channel: { state: "off" } }),
       grants: () => (asked.push("grants"), remote.grants?.() ?? Promise.resolve({ grants: [] })),
       health: (c) => (asked.push("health"), remote.health?.(c) ?? Promise.resolve({ ok: true, service: "groundnote", instance: "example", version: "0.1.0" })),
@@ -220,6 +221,9 @@ describe("groundnote doctor", () => {
       "sealed-channel": "skip",
       "sealed-holder-same-machine": "skip",
       "sealed-holder-duplicate": "skip",
+      "sealed-unverified": "skip",
+      "sealed-verify-failed": "skip",
+      "sealed-blob-partly-readable": "skip",
       "agent-grants": "ok",
     });
     expect(report.checks.find((f) => f.id === "stage-b-model")?.message).toBe("stage b is disabled");

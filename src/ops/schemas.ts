@@ -197,6 +197,9 @@ export const CHECK_IDS = [
   "sealed-channel",
   "sealed-holder-same-machine",
   "sealed-holder-duplicate",
+  "sealed-unverified",
+  "sealed-verify-failed",
+  "sealed-blob-partly-readable",
   "agent-grants",
 ] as const;
 export const CheckId = z.enum(CHECK_IDS);

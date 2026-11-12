@@ -1,9 +1,10 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { SealedConfig } from "../config/sealed.js";
-import type { ScopeStore } from "../db/scope-store.js";
+import { ScopeLockedError, ScopeNotCreatedError, type ScopeStore } from "../db/scope-store.js";
 import { capIssues } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
+import { verificationReport } from "../sealed/attestations.js";
 import type { SealedContext } from "../sealed/chain.js";
 import { draftEpoch, DraftRequest, listEpochs, sealingHead, submitEpoch, submitPinConfirm, type EpochOut } from "../sealed/chain-store.js";
 
@@ -73,6 +74,18 @@ export function registerSealed(app: Hono, deps: SealedRouteDeps): void {
     const sealing = { strict: head.strict?.set.epoch ?? null, standard: head.standard?.set.epoch ?? null };
     const answer: ChainAnswer = { instance: resolved.sealed.instance, scope: resolved.scope, tier: resolved.tier, epochs: listEpochs(db), sealing_head: sealing };
     return c.json(answer, 200);
+  });
+
+  // What doctor reads for `sealed-unverified`, `sealed-verify-failed` and `sealed-blob-partly-readable` (16.14 4e-1).
+  app.get("/ops/sealed/:scope/verification", (c) => {
+    const resolved = resolveScope(deps, c.req.param("scope"));
+    if (!resolved.ok) return resolved.response;
+    try {
+      return c.json({ scope: resolved.scope, ...verificationReport(deps.scopes.open(resolved.scope), resolved.scope) }, 200);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
   });
 
   app.post("/ops/sealed/:scope/chain/draft", async (c) => {

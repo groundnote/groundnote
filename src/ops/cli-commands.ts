@@ -180,6 +180,7 @@ function doctorRemote(io: CommandIo, ops: () => OpsCall): DoctorRemote {
     evalStatus: () => callOps(ops, "evalStatus"),
     notionVerification: () => callOps(ops, "notionVerification"),
     sealedChain: (scope) => callOps(ops, "sealedChain", { params: { scope } }),
+    sealedVerification: (scope) => callOps(ops, "sealedVerification", { params: { scope } }),
     keyholders: () => callOps(ops, "keyholderList"),
     grants: () => callOps(ops, "grantsList"),
     health: async (credential) => (await callApi(io, credential, "health")).body,

@@ -43,6 +43,7 @@ function input(listen: OpenChannelInput["listen"], tls: () => ChannelTlsLoad, pr
       presence,
       scopes: [],
       epochs: () => [],
+      scopeDb: () => undefined,
       log: jsonLogger(() => undefined),
     },
   };
