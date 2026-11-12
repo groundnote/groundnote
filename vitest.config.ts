@@ -1,8 +1,14 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+/**
+ * Times a search behind 600 quote probes against a fixed limit. Next to the other files on four
+ * workers, single searches took 541–771 ms in full runs against the 500 ms limit; on their own all
+ * 17 tests passed. So this file runs in a group of its own after every other file, one at a time.
+ */
+const LOAD_PROBES = "test/http/load-probes.test.ts";
 
 export default defineConfig({
   test: {
-    include: ["test/**/*.test.ts"],
     globalSetup: ["test/setup/tmp-root.ts"],
     setupFiles: ["test/setup/tmp-per-file.ts", "test/setup/no-network.ts"],
     environment: "node",
@@ -16,5 +22,16 @@ export default defineConfig({
     // tens of seconds; work is bounded by counters instead (test/support/work-counters.ts).
     testTimeout: 60_000,
     hookTimeout: 60_000,
+    projects: [
+      {
+        extends: true,
+        test: { name: "unit", include: ["test/**/*.test.ts"], exclude: [...configDefaults.exclude, LOAD_PROBES] },
+      },
+      {
+        extends: true,
+        // A higher group order starts only once the unit group has finished.
+        test: { name: "load-probes", include: [LOAD_PROBES], fileParallelism: false, sequence: { groupOrder: 1 } },
+      },
+    ],
   },
 });
