@@ -41,6 +41,8 @@ export const ExtractionStatus = z
           reserve_usd_job: z.number().min(0).nullable(),
           open: z.number().int().min(0),
           token_limit: z.record(z.string().regex(/^\d{1,9}$/), z.number().int().min(0)),
+          /** Jobs waiting as `job-limit` (D436), by the tokens they need with one retry. */
+          job_limit: z.record(z.string().regex(/^\d{1,12}$/), z.number().int().min(0)),
         })
         .strict(),
     ),

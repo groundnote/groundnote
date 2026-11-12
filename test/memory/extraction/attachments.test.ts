@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryConfig } from "../../../src/config/memory/index.js";
 import { ClaimedJob, ContextPack, ExtractionOutcome } from "../../../src/contracts/extraction.js";
 import { EntryProposalBody } from "../../../src/contracts/kinds.js";
@@ -12,7 +12,9 @@ import type { SourceVersion, VersionAttachment } from "../../../src/domain/sourc
 import { checkSourceContent, SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { quoteStartsIn } from "../../../src/extraction/check.js";
+import { kindHealth, releaseJobLimit } from "../../../src/extraction/jobs.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
+import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { renderPrompt } from "../../../src/extraction/prompt.js";
 import { segmentsIn, segmentsOf, WINDOW_OVERLAP_MAX_CHARS, windowsOf } from "../../../src/extraction/segments.js";
 import { QuoteSupportJudge } from "../../../src/extraction/support.js";
@@ -23,7 +25,7 @@ import { mailRequest } from "../../domain/sources-fixtures.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
 import { insert, NOW, ruleRow, version, type Stores } from "../../support/db.js";
 import { closeAll, intakeContext, kindsPort, kindsScope, SETTINGS } from "../kinds/fixture.js";
-import { commitment, READING, result, world, type World } from "./setup.js";
+import { commitment, MODEL, READING, result, settingsWith, world, type World } from "./setup.js";
 
 /* D414 (lifts D313): the extraction reads the wording of a mail's attachments, and a quote from one passes the check. */
 
@@ -401,6 +403,58 @@ describe("a job with large attachments (D436)", () => {
     expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "done", entries: 1 } } });
     const outcome = ExtractionOutcome.parse(JSON.parse(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get() as string));
     expect(outcome).not.toHaveProperty("attachments_not_read");
+  });
+});
+
+describe("a mail over its job limit (D436)", () => {
+  const LIMITS = { jamie: 400_000, mail: 50_000, chat: 400_000, notion: 400_000 };
+
+  function storeMail(w: World, attachments: Omit<VersionAttachment, "n">[]): void {
+    const stored = storeSource(w.db, SourceRequest.parse(mailRequest({ text: "Anbei die Abrechnung der Beispiel Energie GmbH.", attachments })), { feeder: "service:1", now: NOW });
+    if (!stored.ok) throw new Error(stored.conflict);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: MAIL, version: 1, extract: true });
+  }
+
+  it("waits in budget as job-limit with its need, without a call, a search for candidates or a booking, and runs once the limit allows it", async () => {
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: LIMITS } }));
+    worlds.push(w);
+    storeMail(w, [file(LARGE(1).repeat(3), "text-layer")]);
+    const candidates = vi.spyOn(w.entries, "candidates");
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(candidates).not.toHaveBeenCalled();
+    const row = w.db.prepare("SELECT state, outcome, need_tokens, windows FROM extraction_job").get() as { state: string; outcome: string; need_tokens: number; windows: number };
+    const outcome = ExtractionOutcome.parse(JSON.parse(row.outcome));
+    expect(outcome).toMatchObject({ state: "budget", reason: "job-limit" });
+    const need = "need" in outcome ? (outcome.need ?? 0) : 0;
+    expect(need).toBeGreaterThan(LIMITS.mail);
+    expect([row.state, row.windows > 1, row.need_tokens > 0]).toEqual(["budget", true, true]);
+    expect(w.db.prepare("SELECT count(*) FROM extraction_usage").pluck().get()).toBe(0);
+    expect(w.db.prepare("SELECT count(*) FROM extraction_claim").pluck().get()).toBe(0);
+    expect(kindHealth(w.db, currentProfileHash(w.settings)).mail.job_limit).toEqual({ [String(need)]: 1 });
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(releaseJobLimit(w.db, LIMITS, w.now.at)).toBe(0);
+    expect(releaseJobLimit(w.db, { ...LIMITS, mail: need }, w.now.at)).toBe(1);
+    expect(w.db.prepare("SELECT state, outcome FROM extraction_job").get()).toEqual({ state: "queued", outcome: null });
+  });
+
+  it("measures a giant mail from its segments alone: over 200 windows it waits without building a pack (security finding segments.ts)", async () => {
+    const w = world();
+    worlds.push(w);
+    storeMail(w, [1, 2, 3].map(() => file(LARGE(2).repeat(25), "text-layer")));
+    const candidates = vi.spyOn(w.entries, "candidates");
+    expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+    expect(candidates).not.toHaveBeenCalled();
+    const row = w.db.prepare("SELECT state, json_extract(outcome, '$.reason') AS reason, windows FROM extraction_job").get() as { state: string; reason: string; windows: number };
+    expect(row.state).toBe("budget");
+    expect(row.reason).toBe("job-limit");
+    expect(row.windows).toBeGreaterThan(200);
+  });
+
+  it("keeps need_tokens and windows NULL for a job never claimed (scope 0045)", () => {
+    const w = world();
+    worlds.push(w);
+    storeMail(w, []);
+    expect(w.db.prepare("SELECT need_tokens, windows FROM extraction_job").get()).toEqual({ need_tokens: null, windows: null });
   });
 });
 

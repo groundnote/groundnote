@@ -136,11 +136,11 @@ describe("deliver", () => {
     expect(await w.service.deliver("acme-j9999", { lease: job.lease, windows: [{ index: 1, output: "{}" }], usage: USAGE })).toEqual({ ok: false, error: "job-not-found" });
   });
 
-  it("ends a job above max_tokens_per_job as failed(token-limit)", async () => {
-    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 1000 } }));
+  it("ends a job whose usage passed max_tokens_per_job as failed(token-limit), the backstop behind the estimate (D436)", async () => {
+    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 50_000 } }));
     const job = await claimOne(w);
-    expect(await deliver(w, job, result())).toEqual({ ok: true, response: { outcome: { state: "failed", error: "token-limit:1000" }, retry: null } });
-    expect(extractionStatus(w.db, "acme", w.settings, w.now.at)).toMatchObject({ failed: { "token-limit:1000": 1 }, max_tokens_per_job: 1000 });
+    expect(await deliver(w, job, result(), { input_tokens: 50_000, output_tokens: 200, cost_usd: null })).toEqual({ ok: true, response: { outcome: { state: "failed", error: "token-limit:50000" }, retry: null } });
+    expect(extractionStatus(w.db, "acme", w.settings, w.now.at)).toMatchObject({ failed: { "token-limit:50000": 1 }, max_tokens_per_job: 50_000 });
   });
 
   it("flags more than MAX_ENTRIES_PER_SOURCE entries and still proposes them for intake to count", async () => {
@@ -283,7 +283,7 @@ describe("acceptance §2", () => {
   });
 
   it("a reached cap holds jobs in budget and a raised cap releases them", async () => {
-    const capped = settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 1000 }, budgets: { extraction_usd_month: 1 } });
+    const capped = settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 50_000 }, budgets: { extraction_usd_month: 1 } });
     const w = setup(capped);
     insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 1, output_tokens: 1, cost_usd: 1.5, at: "2026-03-12T11:00:00Z" });
     expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
@@ -311,17 +311,17 @@ describe("acceptance §2", () => {
       expect(kinds.filter((k) => k !== "manual").sort()).toEqual([...EXTRACTION_SOURCE_KINDS].sort());
     });
 
-    it("hands out and holds the limit of the job's kind: the chat job ends at token-limit:1000, the meeting with the same usage does not", async () => {
-      const w = withChat({ chat: 1000 });
+    it("hands out and holds the limit of the job's kind: the chat job ends at token-limit:50000, the meeting with the same usage does not", async () => {
+      const w = withChat({ chat: 50_000 });
       const jobs = (await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 2 })).map((j) => ClaimedJob.parse(j));
       const meeting = jobs.find((j) => j.windows[0]?.pack.source.id === SOURCE);
       const chat = jobs.find((j) => j.windows[0]?.pack.source.id === CHAT);
       if (meeting === undefined || chat === undefined) throw new Error("both jobs expected");
-      expect([meeting.max_tokens, chat.max_tokens]).toEqual([400_000, 1000]);
-      expect(await deliver(w, chat, result())).toMatchObject({ ok: true, response: { outcome: { state: "failed", error: "token-limit:1000" } } });
-      expect(await deliver(w, meeting, result())).toMatchObject({ ok: true, response: { outcome: { state: "done" } } });
+      expect([meeting.max_tokens, chat.max_tokens]).toEqual([400_000, 50_000]);
+      expect(await deliver(w, chat, result(), { input_tokens: 50_000, output_tokens: 200, cost_usd: null })).toMatchObject({ ok: true, response: { outcome: { state: "failed", error: "token-limit:50000" } } });
+      expect(await deliver(w, meeting, result(), { input_tokens: 50_000, output_tokens: 200, cost_usd: null })).toMatchObject({ ok: true, response: { outcome: { state: "done" } } });
       const status = extractionStatus(w.db, "acme", w.settings, w.now.at);
-      expect(status.source_kinds.chat).toEqual({ max_tokens_per_job: 1000, reserve_usd_job: 0.01, open: 0, token_limit: { "1000": 1 } });
+      expect(status.source_kinds.chat).toEqual({ max_tokens_per_job: 50_000, reserve_usd_job: 0.5, open: 0, token_limit: { "50000": 1 }, job_limit: {} });
       expect(status.source_kinds.jamie.token_limit).toEqual({});
     });
 
@@ -348,10 +348,10 @@ describe("acceptance §2", () => {
       ]);
       expect(status).toMatchObject({ scope: "acme", enabled: true, states: { queued: 2 }, overdue: 0, over_volume: 0, failed: {}, spent_usd_month: 0, cap_usd_month: 10, max_tokens_per_job: 400_000, reserve_usd_job: 4 });
       expect(status.source_kinds).toEqual({
-        jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 1, token_limit: {} },
-        mail: { max_tokens_per_job: 100_000, reserve_usd_job: 1, open: 0, token_limit: {} },
-        chat: { max_tokens_per_job: 50_000, reserve_usd_job: 0.5, open: 1, token_limit: {} },
-        notion: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 0, token_limit: {} },
+        jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 1, token_limit: {}, job_limit: {} },
+        mail: { max_tokens_per_job: 100_000, reserve_usd_job: 1, open: 0, token_limit: {}, job_limit: {} },
+        chat: { max_tokens_per_job: 50_000, reserve_usd_job: 0.5, open: 1, token_limit: {}, job_limit: {} },
+        notion: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 0, token_limit: {}, job_limit: {} },
       });
     });
   });
@@ -414,8 +414,8 @@ describe("acceptance §2", () => {
   });
 
   it("books the list cost of a subscription result with cost null, so the cap holds for that runner too (Q15)", async () => {
-    // Each claim reserves 3000 tokens at the output rate, 0.03 USD: the third finds 0.012 booked and no room left.
-    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 3000 }, budgets: { extraction_usd_month: 0.04 } }));
+    // Each claim reserves 50 000 tokens at the output rate, 0.5 USD: the third finds 0.012 booked and no room left.
+    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 50_000 }, budgets: { extraction_usd_month: 0.51 } }));
     await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: null });
     // claude-sonnet-5-5 at its list price: 1000 × 2 + 200 × 10 USD per million tokens.
     expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).spent_usd_month).toBeCloseTo(0.004, 10);

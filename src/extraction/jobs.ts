@@ -15,6 +15,7 @@ import {
 import { BATCH_PRICE_FACTOR, EXTRACTION_SOURCE_KINDS, extractionBatchOn, type ExtractionSourceKind } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
+import { MAX_WINDOWS, type JobNeed } from "./estimate.js";
 import { ExtractionListener } from "./listener.js";
 import { LEASE_EXPIRED } from "./ops-schemas.js";
 import { currentProfileHash, profileOf, type ExtractionSettings } from "./profile.js";
@@ -203,12 +204,48 @@ export function applyBudget(db: Db, cap: ClaimCap, now: Date, batchOn = false): 
     `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ?
      WHERE (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?)) AND ${KIND_OF_JOB} IN ${heldOf}`,
   ).run(iso(now), iso(now), JSON.stringify(batch), JSON.stringify(live));
-  db.prepare(`UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ? WHERE state = 'budget' AND ${KIND_OF_JOB} NOT IN ${heldOf}`).run(
+  db.prepare(
+    `UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ?
+     WHERE state = 'budget' AND json_extract(outcome, '$.reason') IS NOT 'job-limit' AND ${KIND_OF_JOB} NOT IN ${heldOf}`,
+  ).run(
     iso(now),
     JSON.stringify(batch),
     JSON.stringify(live),
   );
   return live.length === EXTRACTION_SOURCE_KINDS.length && batch.length === EXTRACTION_SOURCE_KINDS.length;
+}
+
+/** The need of a job measured at its claim (D436, scope 0045); written only by `ExtractionService.prepare`. */
+export function recordNeed(db: Db, id: string, need: JobNeed): void {
+  db.prepare("UPDATE extraction_job SET need_tokens = ?, windows = ? WHERE id = ?").run(need.tokens, need.windows, id);
+}
+
+export function needTokens(db: Db, id: string): number | null {
+  return (db.prepare("SELECT need_tokens FROM extraction_job WHERE id = ?").pluck().get(id) as number | null | undefined) ?? null;
+}
+
+/**
+ * A claimed job its kind's `max_tokens_per_job` cannot carry, or one over `MAX_WINDOWS`, waits in `budget` without a
+ * call (D436); its lease and claim frames go, and `releaseJobLimit` lets it run once the limit allows `need`.
+ */
+export function holdForJobLimit(db: Db, id: string, need: number, now: Date): void {
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE extraction_job SET state = 'budget', outcome = ?, lease_sha256 = NULL, lease_until = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?`,
+    ).run(JSON.stringify({ state: "budget", reason: "job-limit", need }), iso(now), id);
+    db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(id);
+  })();
+}
+
+/** Queues again the jobs waiting as `job-limit` whose need the limit of their kind now allows and that fit one claim. */
+export function releaseJobLimit(db: Db, limits: Readonly<Record<ExtractionSourceKind, number>>, now: Date): number {
+  return db
+    .prepare(
+      `UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ?
+       WHERE state = 'budget' AND json_extract(outcome, '$.reason') = 'job-limit' AND coalesce(windows, 0) <= ?
+         AND json_extract(outcome, '$.need') <= (SELECT value FROM json_each(?) WHERE key = ${KIND_OF_JOB})`,
+    )
+    .run(iso(now), MAX_WINDOWS, JSON.stringify(limits)).changes;
 }
 
 /**
@@ -555,12 +592,20 @@ export function rehashProfiles(db: Db, settings: ExtractionSettings): Rehash | n
   })();
 }
 
-/** Per kind of source: jobs waiting for or holding a claim (a `batched` job belongs to its batch), and failed jobs of `hash` by the token limit they ran into. */
-export function kindHealth(db: Db, hash: string | null): Record<ExtractionSourceKind, { open: number; token_limit: Record<string, number> }> {
-  const out = Object.fromEntries(EXTRACTION_SOURCE_KINDS.map((k) => [k, { open: 0, token_limit: {} }])) as Record<
-    ExtractionSourceKind,
-    { open: number; token_limit: Record<string, number> }
-  >;
+/** What `kindHealth` reports of one kind of source. */
+export interface KindHealth {
+  open: number;
+  token_limit: Record<string, number>;
+  /** Jobs of the current profile waiting as `job-limit` (D436), by the need they wait with. */
+  job_limit: Record<string, number>;
+}
+
+/**
+ * Per kind of source: jobs waiting for or holding a claim (a `batched` job belongs to its batch), failed jobs of `hash`
+ * by the token limit they ran into, and jobs of `hash` waiting as `job-limit` by their need.
+ */
+export function kindHealth(db: Db, hash: string | null): Record<ExtractionSourceKind, KindHealth> {
+  const out = Object.fromEntries(EXTRACTION_SOURCE_KINDS.map((k) => [k, { open: 0, token_limit: {}, job_limit: {} }])) as Record<ExtractionSourceKind, KindHealth>;
   const open = db
     .prepare(`SELECT ${KIND_OF_JOB} AS kind, count(*) AS n FROM extraction_job WHERE state IN ('queued','claimed','retry_wait','budget') GROUP BY 1`)
     .all() as { kind: string | null; n: number }[];
@@ -573,6 +618,13 @@ export function kindHealth(db: Db, hash: string | null): Record<ExtractionSource
     )
     .all(TOKEN_LIMIT.length + 2, hash, `${TOKEN_LIMIT}:[0-9]*`) as { kind: string | null; tokens: string; n: number }[];
   for (const e of ended) out[extractionKindOf(e.kind, "failed")].token_limit[e.tokens] = e.n;
+  const waiting = db
+    .prepare(
+      `SELECT ${KIND_OF_JOB} AS kind, json_extract(outcome, '$.need') AS need, count(*) AS n FROM extraction_job
+       WHERE state = 'budget' AND profile_hash = ? AND json_extract(outcome, '$.reason') = 'job-limit' GROUP BY 1, 2`,
+    )
+    .all(hash) as { kind: string | null; need: number; n: number }[];
+  for (const j of waiting) out[extractionKindOf(j.kind, "budget")].job_limit[String(j.need)] = j.n;
   return out;
 }
 

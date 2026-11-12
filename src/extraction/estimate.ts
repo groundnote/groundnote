@@ -1,0 +1,48 @@
+import type { RenderedPrompt } from "../contracts/extraction.js";
+import { segmentsIn, windowsOf, type NumberedSegment } from "./segments.js";
+
+/**
+ * What a job needs before its first call (D436): measured from the segments and the rendered prompts, without a
+ * provider call, so a job its `max_tokens_per_job` cannot carry waits in `budget` instead of failing after the
+ * spending. The log line `extraction-estimate` sets need beside booked tokens and calibrates the factor.
+ */
+
+/** Characters per input token: German and the digits of invoices tokenize worse than the 4 of stage c. */
+export const EXTRACTION_CHARS_PER_TOKEN = 3;
+/** Output tokens expected per call; `MAX_OUTPUT_TOKENS` stays the cap of a call. */
+export const OUTPUT_TOKENS_EXPECTED = 4_000;
+/** A claim holds at most this many windows (`ClaimedJob.windows`); a longer source waits as `job-limit` (D436). */
+export const MAX_WINDOWS = 200;
+
+export interface JobNeed {
+  /** Every window once. */
+  tokens: number;
+  /** The largest window: one retry of it. */
+  largest: number;
+  windows: number;
+}
+
+function needOf(each: readonly number[]): JobNeed {
+  return { tokens: each.reduce((sum, t) => sum + t, 0), largest: Math.max(0, ...each), windows: each.length };
+}
+
+const tokensOf = (chars: number): number => Math.ceil(chars / EXTRACTION_CHARS_PER_TOKEN) + OUTPUT_TOKENS_EXPECTED;
+
+/**
+ * A lower bound from the segment text alone, before any pack is built: a source of hundreds of millions of characters
+ * is measured without a search for candidates (D436). The rendered prompt only adds to it.
+ */
+export function textNeed(segments: readonly NumberedSegment[]): JobNeed {
+  return needOf(windowsOf(segments).map((bounds) => tokensOf(segmentsIn(segments, bounds).reduce((sum, s) => sum + s.text.length, 0))));
+}
+
+/** The need of the rendered windows: system, user and output schema of every call. */
+export function promptNeed(prompts: readonly RenderedPrompt[], schema: unknown): JobNeed {
+  const schemaChars = JSON.stringify(schema).length;
+  return needOf(prompts.map((p) => tokensOf(p.system.length + p.user.length + schemaChars)));
+}
+
+/** Tokens the limit must allow: every window once and the largest again, for one retry. */
+export function neededWithRetry(need: JobNeed): number {
+  return need.tokens + need.largest;
+}

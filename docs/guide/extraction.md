@@ -280,25 +280,29 @@ per scope:
       "max_tokens_per_job": 100000,
       "reserve_usd_job": 0.3,
       "open": 3,
-      "token_limit": {}
+      "token_limit": {},
+      "job_limit": {}
     },
     "jamie": {
       "max_tokens_per_job": 400000,
       "reserve_usd_job": 1.2,
       "open": 0,
-      "token_limit": {}
+      "token_limit": {},
+      "job_limit": {}
     },
     "chat": {
       "max_tokens_per_job": 400000,
       "reserve_usd_job": 1.2,
       "open": 0,
-      "token_limit": {}
+      "token_limit": {},
+      "job_limit": {}
     },
     "notion": {
       "max_tokens_per_job": 400000,
       "reserve_usd_job": 1.2,
       "open": 0,
-      "token_limit": {}
+      "token_limit": {},
+      "job_limit": {}
     }
   }
 }

@@ -51,7 +51,8 @@ export const ExtractionOutcome = z.discriminatedUnion("state", [
   z.object({ state: z.literal("empty"), attachments_not_read: AttachmentsNotRead.optional() }).strict(),
   z.object({ state: z.literal("skipped"), reason: SkipReason }).strict(),
   z.object({ state: z.literal("failed"), error: z.string().min(1).max(200) }).strict(),
-  z.object({ state: z.literal("budget") }).strict(),
+  /** `job-limit` (D436): the job needs `need` tokens with one retry, more than `max_tokens_per_job` of its kind or over 200 windows; it waits without a call. */
+  z.object({ state: z.literal("budget"), reason: z.literal("job-limit").optional(), need: z.number().int().min(1).optional() }).strict(),
   z.object({ state: z.literal("rejected_output"), issues: z.array(z.string().min(1).max(500)).min(1).max(50) }).strict(),
 ]);
 export type ExtractionOutcome = z.infer<typeof ExtractionOutcome>;

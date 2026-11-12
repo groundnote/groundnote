@@ -35,10 +35,10 @@ async function run(argv: string[], body: unknown): Promise<Result> {
 }
 
 const QUIET_KINDS = {
-  jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 1, token_limit: { "100000": 13 } },
-  mail: { max_tokens_per_job: 100_000, reserve_usd_job: 2, open: 0, token_limit: {} },
-  chat: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {} },
-  notion: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {} },
+  jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 1, token_limit: { "100000": 13 }, job_limit: {} },
+  mail: { max_tokens_per_job: 100_000, reserve_usd_job: 2, open: 0, token_limit: {}, job_limit: {} },
+  chat: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {}, job_limit: {} },
+  notion: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {}, job_limit: {} },
 };
 const STATUS = {
   scope: "acme",
@@ -54,7 +54,7 @@ const STATUS = {
   cap_usd_month: 20,
   max_tokens_per_job: 400_000,
   reserve_usd_job: 8,
-  source_kinds: { ...QUIET_KINDS, jamie: { ...QUIET_KINDS.jamie, token_limit: { "400000": 2, "100000": 13 } } },
+  source_kinds: { ...QUIET_KINDS, jamie: { ...QUIET_KINDS.jamie, token_limit: { "400000": 2, "100000": 13 }, job_limit: {} } },
 };
 const FP = "b".repeat(64);
 const TOKEN = "secret_verification_token_value";
@@ -129,7 +129,7 @@ describe("doctor lines of the memory phase", () => {
   });
 
   it("warns on extraction-token-limit per kind: a mail failure at 100000 warns, a meeting's at 100000 stays quiet under 400000", () => {
-    const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, token_limit: { "100000": 3 } } };
+    const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, token_limit: { "100000": 3 }, job_limit: {} } };
     const f = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, source_kinds: kinds }] })));
     expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 3 mail job(s) ended at max_tokens_per_job.mail 100000" });
   });

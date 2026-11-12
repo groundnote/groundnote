@@ -27,11 +27,15 @@ import {
   claimDue,
   errorClass,
   finish,
+  holdForJobLimit,
   holdForRetry,
   jobById,
   leaseMatches,
   mayExtract,
+  needTokens,
   recordJobUsage,
+  recordNeed,
+  releaseJobLimit,
   sweep,
   tokensUsed,
   transientFailure,
@@ -39,6 +43,7 @@ import {
   type LaneFilter,
   type Rejection,
 } from "./jobs.js";
+import { MAX_WINDOWS, neededWithRetry, promptNeed, textNeed } from "./estimate.js";
 import { buildPacks, participantSightings, type PackEntrySource, type SightingReader } from "./pack.js";
 import { currentProfileHash, profileOf, providerAllowed, type ExtractionSettings } from "./profile.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
@@ -62,9 +67,6 @@ export interface ExtractionServiceDeps {
   log: Logger;
   now: () => Date;
 }
-
-/** A claim holds at most this many windows (`ClaimedJob.windows`); a longer source ends as failed. */
-const MAX_WINDOWS = 200;
 
 export type DeliverAnswer = { ok: true; response: ResultResponse } | { ok: false; error: ExtractionError };
 
@@ -137,6 +139,7 @@ export class ExtractionService {
       this.backfilled.add(`${scope} ${hash}`);
     }
     const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, zone: this.deps.settings.zone };
+    releaseJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
     if (applyBudget(db, cap, now, extractionBatchOn(this.deps.settings.memory, scope))) return [];
     const claimed: ClaimedJob[] = [];
     for (const { row, token } of claimDue(db, hash, runner, limit, cap, this.leaseSeconds, now, lane)) {
@@ -168,6 +171,15 @@ export class ExtractionService {
       finish(db, row.id, { state: "skipped", reason: "connector-extract-off" }, now);
       return null;
     }
+    const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
+    // Size first (D436): a mail may carry hundreds of millions of characters, so candidates are searched and packs
+    // built only for a job its limit can carry; its text is never cut.
+    const early = textNeed(segmentsOf(version));
+    if (early.windows > MAX_WINDOWS || neededWithRetry(early) > limit) {
+      recordNeed(db, row.id, early);
+      holdForJobLimit(db, row.id, neededWithRetry(early), now);
+      return null;
+    }
     let built;
     try {
       const before = row.source_version > 1 ? readSourceVersion(db, row.source_id, row.source_version - 1) : undefined;
@@ -181,8 +193,15 @@ export class ExtractionService {
       if (finish(db, row.id, { state: "empty" }, now)) this.retire(scope, row);
       return null;
     }
-    if (built.windows.length > MAX_WINDOWS) {
-      finish(db, row.id, { state: "failed", error: "too-many-windows" }, now);
+    const rendered = built.windows.map(({ pack }) => ({ pack, prompt: renderPrompt(pack) }));
+    const schema = outputSchema();
+    const need = promptNeed(
+      rendered.map((w) => w.prompt),
+      schema,
+    );
+    recordNeed(db, row.id, need);
+    if (neededWithRetry(need) > limit) {
+      holdForJobLimit(db, row.id, neededWithRetry(need), now);
       return null;
     }
     const insert = db.prepare(
@@ -195,18 +214,15 @@ export class ExtractionService {
         insert.run(row.id, row.source_id, bounds.index, bounds.count, bounds.first, bounds.last, JSON.stringify(refs), JSON.stringify(pack.participants.map((p) => ({ n: p.n, entity: p.entity }))));
       }
     })();
-    const maxTokens = Math.max(1, this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind] - tokensUsed(db, row.id));
+    const maxTokens = Math.max(1, limit - tokensUsed(db, row.id));
     return {
       job: row.id,
       lease: token,
       lease_until: row.lease_until ?? now.toISOString(),
       max_tokens: maxTokens,
       model,
-      windows: built.windows.map(({ pack }) => {
-        const prompt = renderPrompt(pack);
-        return { pack, prompt: row.remedy === null ? prompt : withRemedy(prompt, row.remedy) };
-      }),
-      output_schema: outputSchema(),
+      windows: rendered.map(({ pack, prompt }) => ({ pack, prompt: row.remedy === null ? prompt : withRemedy(prompt, row.remedy) })),
+      output_schema: schema,
     };
   }
 
@@ -253,6 +269,7 @@ export class ExtractionService {
     const { db, row, now } = d;
     const jobId = row.id;
     recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings.zone, now);
+    this.deps.log.info("extraction-estimate", { scope, job: jobId, need: needTokens(db, jobId), booked: tokensUsed(db, jobId) });
     const version = this.readable(db, row);
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });
     // Checked again at delivery: a newer own version may have arrived while the runner worked (D410).

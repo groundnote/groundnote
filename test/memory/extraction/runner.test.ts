@@ -105,14 +105,14 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
   });
 
   it("delivers at the token limit, so the server books the usage and ends the job as failed(token-limit)", async () => {
-    const base = settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 1000 } });
+    const base = settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 50_000 } });
     const w = world(base);
     worlds.push(w);
     seedMeeting(w.db);
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
-    const model = { complete: () => Promise.resolve({ text: result(), usage: { input_tokens: 900, output_tokens: 200, cost_usd: 0.01 } }) };
+    const model = { complete: () => Promise.resolve({ text: result(), usage: { input_tokens: 49_900, output_tokens: 200, cost_usd: 0.01 } }) };
     expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
-    expect(w.db.prepare("SELECT state, outcome FROM extraction_job").get()).toEqual({ state: "failed", outcome: '{"state":"failed","error":"token-limit:1000"}' });
+    expect(w.db.prepare("SELECT state, outcome FROM extraction_job").get()).toEqual({ state: "failed", outcome: '{"state":"failed","error":"token-limit:50000"}' });
     expect(w.db.prepare("SELECT sum(cost_usd) AS usd FROM extraction_usage").get()).toEqual({ usd: 0.01 });
   });
 
