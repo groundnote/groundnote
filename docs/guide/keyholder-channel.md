@@ -148,9 +148,9 @@ keeps its state, watches its stop and sends events and a heartbeat.
    restart or a power loss the next start on the same machine clears a lock of the earlier boot itself and reports it
    (`sealed-holder-lock-cleared`). A crash without a restart leaves the lock of the same boot, and the next start
    answers `sealed-holder-state-busy`: check that no `run` is left (`pgrep -fl "keyholder run"`), then remove
-   `state_dir/lock`. A lock of another machine (a copied `state_dir`) is never cleared by itself. A `lock.clear` left
-   by a start that crashed while clearing also answers `sealed-holder-state-busy`; remove it the same way. A crash
-   during the very first start stays a fresh state; the next start completes it.
+   `state_dir/lock`. A lock of another machine (a copied `state_dir`) is never cleared by itself. Clearing can leave
+   two files behind, `lock.clear` and `lock.stale-<hex>` (below). A crash during the very first start stays a fresh
+   state; the next start completes it.
 
    ```sh
    groundnote keyholder run --config ~/.groundnote/groundnote-holder.json
@@ -162,6 +162,32 @@ keeps its state, watches its stop and sends events and a heartbeat.
    (`sealed-holder-state-corrupt`) and never starts fresh over it. Wider rights or another owner refuse the start
    (`sealed-holder-state-permissions`). A host that shows another channel key than the pin is
    `sealed-channel-key-mismatch`: the holder sends nothing to it.
+
+### Files a cleared lock can leave
+
+A start clears a lock of an earlier boot under the guard file `lock.clear` and moves the old lock aside as
+`lock.stale-<hex>` while it compares it. Two cases leave files in `state_dir`:
+
+- **`lock.clear`** stays when a start crashed while clearing. While a lock of an earlier boot is still in place,
+  every start then answers `sealed-holder-state-busy` with the message `another start clears it, or one crashed while
+  clearing (then remove lock.clear)`, and it stays that way until the file is removed; nothing clears it by itself.
+  Without a lock beside it the next start runs, but the next clearing after a restart would be busy again.
+- **`lock.stale-<hex>`** holds a moved lock. It stays when another start took the place while this one cleared (the
+  start answers `sealed-holder-state-busy` with `it changed while it was cleared`), or when a start crashed right
+  after moving the lock aside. It never blocks a start; it is kept so a person can see which process held the lock.
+
+Remove either only with the service stopped and no holder process left. Stop the service of the holder user, then
+check as that user:
+
+```sh
+pgrep -fl "keyholder (run|first-use|resume|reset-state)"   # no output: no holder process runs
+ls -l /Users/holder/.groundnote/state/                     # your state_dir: lock, lock.clear, lock.stale-*
+```
+
+With no output from `pgrep`, remove `lock.clear` and every `lock.stale-*` (and a `lock` of the same boot, as above),
+then start the service again. `keyholder run` starts and logs `holder-started`, and on the host
+`groundnote keyholder list` shows the holder's next hello. `groundnote doctor` runs on the host and does not read
+`state_dir`, so it has no check for these files; the holder's start is the check.
 
 ### Stop and resume
 

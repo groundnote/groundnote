@@ -4027,7 +4027,9 @@ review):
     meanwhile, the start stays `sealed-holder-state-busy`, removes its own temporary file and never a lock it did not
     judge. A lock of the same boot, of another machine or none, one that does not parse, an existing `lock.clear`, or
     any lock while the own machine or boot id is unreadable stays `sealed-holder-state-busy` (fail-closed); a crash
-    within one boot needs a person, as the guide says.
+    within one boot needs a person, as the guide says. A start that crashed while clearing leaves `lock.clear`, and a
+    moved lock that could not be linked back stays as `lock.stale-<hex>`; nothing removes either by itself, a person
+    does with the service stopped (guide, "Files a cleared lock can leave").
   - **What counts as fresh** (U5): a `state_dir` with none of the core files, or one a fresh start left before
     `state.json` was in place, where `state.json` is missing and every other core file present is in its empty form
     (decided by the coordinator 2026-11-12: a crash at the first start stays fresh; nothing is lost, since every file is
