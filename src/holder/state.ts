@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, type Stats } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, type Stats } from "node:fs";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { Instant } from "../domain/schemas.js";
 import { appendSynced, FileLockBusy, takeLock, writeAtomically } from "../sealed/atomic-file.js";
@@ -9,6 +9,7 @@ import { openPinStore, PinStoreError, type PinStore } from "../sealed/pin-store.
 import { N, Sha256, Sid, StateId } from "../sealed/statements.js";
 import { ScopeName } from "../config/scope-name.js";
 import { HolderError } from "./config.js";
+import { holderEvent, SPOOL_FILE } from "./event-schema.js";
 
 /**
  * The durable state of the always-on holder in `state_dir` (docs/architecture.md §16.14 4d-2, B2, U1, U5, V2). Core
@@ -58,6 +59,21 @@ export interface RightsCheck {
   uid: number;
   /** `lstatSync`; a test passes one that reports another owner, since a test cannot chown to root. */
   statOf?: (path: string) => Stats;
+  /** `statSync` for the parent of `state_dir`, which may be reached through a symlink; a test passes another owner. */
+  parentStatOf?: (path: string) => Stats;
+}
+
+/**
+ * The parent of `state_dir`: a directory of the holder user or of root, not writable by group or others unless the
+ * sticky bit keeps them from renaming or removing `state_dir` (as `/tmp`). Otherwise another user could swap the
+ * directory between two starts (review of 4d-2).
+ */
+export function checkParent(dir: string, rights: RightsCheck): void {
+  const parent = dirname(dir);
+  const stat = (rights.parentStatOf ?? statSync)(parent);
+  if (!stat.isDirectory()) throw new HolderError("sealed-holder-state-permissions", `${parent} is no directory`);
+  if (stat.uid !== rights.uid && stat.uid !== 0) throw new HolderError("sealed-holder-state-permissions", `${parent} is owned by another user (uid ${String(stat.uid)})`);
+  if ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0) throw new HolderError("sealed-holder-state-permissions", `${parent} is writable by group or others without the sticky bit (chmod go-w)`);
 }
 
 /**
@@ -170,12 +186,27 @@ export function newStateFile(now: Date): StateFile {
   return { v: 1, state_id: randomBytes(16).toString("hex"), created_at: now.toISOString(), fresh: true, layout: [...CORE_FILES] };
 }
 
-/** A fresh start (V2): every core file empty, `state.json` last, each synced, so a second start finds the whole layout. */
-function writeFresh(dir: string, now: Date): StateFile {
+/**
+ * Spools the event `sealed-holder-fresh` in the step that makes a fresh state (a fresh start, `reset-state`), so it is
+ * as durable as the state and `run` sends it, whichever command made the state (S3 of the 4d-2 review).
+ */
+export function spoolFresh(dir: string, from: { instance: string; holder: string; now: Date }): void {
+  const spool = join(dir, SPOOL_DIR);
+  if (statOrNull(spool, lstatSync) === null) mkdirSync(spool, { mode: 0o700 });
+  appendSynced(spool, SPOOL_FILE, JSON.stringify(holderEvent({ code: "sealed-holder-fresh" }, { instance: from.instance, holder: from.holder, at: from.now })));
+}
+
+/**
+ * A fresh start (V2): every core file empty, then the event, `state.json` last, each synced, so a second start finds
+ * the whole layout and every fresh state has its event.
+ */
+function writeFresh(input: OpenStateInput): StateFile {
+  const dir = input.dir;
   for (const file of CORE_DIRS) mkdirSync(join(dir, file), { mode: 0o700 });
   for (const [file, { empty }] of Object.entries(JSON_CORE)) writeAtomically(dir, file, `${JSON.stringify(empty)}\n`, { exclusive: true });
   writeAtomically(dir, "revocations.jsonl", "", { exclusive: true });
-  const state = newStateFile(now);
+  spoolFresh(dir, input);
+  const state = newStateFile(input.now);
   writeAtomically(dir, STATE_FILE, `${JSON.stringify(state)}\n`, { exclusive: true });
   return state;
 }
@@ -202,6 +233,8 @@ export interface OpenedState {
 export interface OpenStateInput extends RightsCheck {
   dir: string;
   instance: string;
+  /** The holder id, for the event of a fresh state. */
+  holder: string;
   now: Date;
 }
 
@@ -211,6 +244,7 @@ export interface OpenStateInput extends RightsCheck {
  * (0700), its parent must exist.
  */
 export function openState(input: OpenStateInput): OpenedState {
+  checkParent(input.dir, input);
   if (statOrNull(input.dir, lstatSync) === null) mkdirSync(input.dir, { mode: 0o700 });
   checkStateRights(input.dir, input);
   let release: () => void;
@@ -223,7 +257,7 @@ export function openState(input: OpenStateInput): OpenedState {
   try {
     const present = CORE_FILES.filter((file) => statOrNull(join(input.dir, file), lstatSync) !== null);
     const started = present.length === 0 ? "fresh" : "existing";
-    let state = started === "fresh" ? writeFresh(input.dir, input.now) : checkLayout(input.dir, input.instance);
+    let state = started === "fresh" ? writeFresh(input) : checkLayout(input.dir, input.instance);
     const writer = new SerialWriter();
     const pinRoot = join(input.dir, "pins");
     const spoolDir = join(input.dir, SPOOL_DIR);

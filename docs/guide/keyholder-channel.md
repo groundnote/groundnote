@@ -122,9 +122,11 @@ keeps its state, watches its stop and sends events and a heartbeat.
    }
    ```
 
-   `state_dir` holds the holder's durable state (0700, files 0600). Its parent must exist; the first start makes it.
-   The dead-man check raises its alarm after 15 minutes without a ping; the holder pings every 5 minutes with a plain
-   GET and nothing else.
+   `state_dir` holds the holder's durable state (0700, files 0600). Its parent must exist, belong to the holder user
+   (or root) and must not be writable by others unless its sticky bit is set; the first start makes `state_dir`.
+   `instance` is the instance name of `groundnote.json`. The dead-man check raises its alarm after 15 minutes without
+   a ping; the holder pings every 5 minutes with a plain GET and nothing else, and only while its own loop keeps
+   working: a holder that hangs falls silent.
 
 2. Bootstrap each scope once, on this machine, with an expectation file (`groundnote-sealed-expect/1`, 0600) of the
    values a person compared over a second channel, the same file `sealed chain pin --expect` takes:
@@ -145,7 +147,8 @@ keeps its state, watches its stop and sends events and a heartbeat.
    ```
 
    The first start in an empty `state_dir` is a **fresh state**: a new state id, every core file written, and the
-   event `sealed-holder-fresh`. A `state_dir` with a core file missing or unreadable does not start
+   event `sealed-holder-fresh`, which `run` sends also when `first-use` or `reset-state` made the state. The holder
+   reads only the scopes it serves; a new scope starts with `first-use`. A `state_dir` with a core file missing or unreadable does not start
    (`sealed-holder-state-corrupt`) and never starts fresh over it. Wider rights or another owner refuse the start
    (`sealed-holder-state-permissions`). A host that shows another channel key than the pin is
    `sealed-channel-key-mismatch`: the holder sends nothing to it.

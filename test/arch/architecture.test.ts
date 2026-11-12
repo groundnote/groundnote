@@ -197,11 +197,11 @@ describe("architecture", () => {
     expect([...closure(graph, sealed)].filter(inDir("src/keys"))).toEqual([]);
   });
 
-  it("AT-S3: the holder's closure holds no src/db/**, no src/http/** and no src/sealed/store.ts; only the CLI imports it (§16.14 4d-2)", () => {
+  it("AT-S3: the holder's closure holds no src/db/**, src/http/**, src/keys/** and no src/sealed/store.ts; only the CLI imports it (§16.14 4d-2)", () => {
     const holder = files.filter(inDir("src/holder"));
     expect(holder).toContain("src/holder/state.ts");
     const reached = [...closure(graph, holder)];
-    expect(reached.filter((file) => inDir("src/db")(file) || inDir("src/http")(file) || file === "src/sealed/store.ts")).toEqual([]);
+    expect(reached.filter((file) => inDir("src/db")(file) || inDir("src/http")(file) || inDir("src/keys")(file) || file === "src/sealed/store.ts")).toEqual([]);
     const importers = files.filter((file) => !inDir("src/holder")(file) && (graph.get(file) ?? []).some(inDir("src/holder")));
     expect(importers).toEqual(["src/ops/cli-holder.ts"]);
   });

@@ -1,7 +1,13 @@
+import { createServer } from "node:https";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HolderClient, pinnedConnect } from "../../src/holder/client.js";
 import { HolderError, type HolderConfig } from "../../src/holder/config.js";
+import { SPOOL_FILE } from "../../src/holder/event-schema.js";
+import { httpsTransport } from "../../src/holder/https.js";
+import { firstUse } from "../../src/holder/run.js";
+import { readSpool } from "../../src/holder/state.js";
 import { createKeyholderChannelApp } from "../../src/http/keyholder-channel.js";
 import { IDLE_TIMEOUT_MS, listen, type Listener } from "../../src/http/listen.js";
 import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.js";
@@ -97,6 +103,34 @@ describe("the holder's channel client (16.14 4d-2)", () => {
     expect(failure).toBeInstanceOf(HolderError);
     expect((failure as HolderError).code).toBe("sealed-channel-key-mismatch");
     expect(reached).toBe(before);
+  });
+
+  it("a host that drips its answer one byte at a time is cut at the request's deadline (S2)", async () => {
+    const drip = generateChannelTls(new Date());
+    const timers: NodeJS.Timeout[] = [];
+    const slow = createServer({ key: drip.keyPem, cert: drip.certPem }, (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      timers.push(setInterval(() => res.write(" "), 50));
+    });
+    await new Promise<void>((done) => slow.listen(0, "127.0.0.1", done));
+    const port = (slow.address() as AddressInfo).port;
+    const dripping = new HolderClient({ config: { ...config(drip.spki_sha256), host: { url: `https://127.0.0.1:${String(port)}`, channel_spki_sha256: drip.spki_sha256 } }, keygen: KEYGEN, signEnv: { HOME: tempDir("holder-home-") }, now: () => new Date(), deadlineMs: 800 });
+    const started = Date.now();
+    try {
+      await expect(dripping.request("GET", "/keyholder/v1/chains")).rejects.toThrow(/sealed-holder-channel-failed: no complete answer from the host within 800 ms/);
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      for (const timer of timers) clearInterval(timer);
+      slow.closeAllConnections();
+      await new Promise((done) => slow.close(done));
+    }
+  });
+
+  it("first use in a new state_dir spools the event of the fresh state, also when it fails after (S3)", async () => {
+    const own = config(tls.spki_sha256);
+    const runtime = { config: own, signEnv: { HOME: tempDir("holder-home-") }, log: jsonLogger(() => undefined), transport: httpsTransport(), now: () => new Date(), uid: process.getuid?.() ?? -1 };
+    await expect(firstUse(runtime, "acme", () => undefined)).rejects.toThrow("sealed-first-use-mismatch");
+    expect(readSpool(own.state_dir, SPOOL_FILE).map((line) => (JSON.parse(line) as { code: string }).code)).toEqual(["sealed-holder-fresh"]);
   });
 
   it("the pin is the SHA-256 of the SPKI DER that keyholder channel init prints", async () => {

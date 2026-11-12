@@ -3963,13 +3963,30 @@ built so, open for the review:
   until a person removed it, as for the pin store's lock (residual, named in the guide).
 - `resume` out of a fresh state: the lists and their check arrive with 4h, so until then every served scope counts as
   unlisted and `resume` lifts the fresh state only while no scope is served (`sealed-holder-fresh-unlisted`).
-- `run` reads `stop.d/` every second and polls hello and chains every 60 seconds; a new stop is the event
-  `sealed-holder-stop` (reason `set` or `unreadable`), a pinned epoch `sealed-epoch-pinned` (reason the ground of
-  `pinDecision`), an alarm its own code once per process, a fresh start `sealed-holder-fresh`. The daily digest
-  `sealed-holder-digest` counts the events per code since the last one, in memory, so a restart starts a new day.
+- `run` reads `stop.d/` every second on a timer of its own, apart from the poll, so a host that holds a request open
+  never delays a stop; it polls hello and chains every 60 seconds, each request within 45 seconds in all
+  (`REQUEST_DEADLINE_MS`: the 30 s of the long poll of 4g and 15 s for signature, handshake and answer), so a host that
+  drips its answer is cut. The heartbeat goes out only while a poll round ended within 5 minutes and the stop timer ran
+  within 30 seconds; a process that hangs falls silent and the dead-man check raises its alarm.
+- A poll reads only the scopes the holder serves (a pin in `state_dir`) and, for `first-use`, its scope; other scopes
+  and repeats of a scope are skipped unread (`holder-scopes-ignored`), so a host cannot turn invented scopes into
+  alarms. An alarm is sent once per process for its code, scope and tier (not its epoch, which the host chooses), at
+  most 1024 such keys remembered; several alarms of one code in a poll are one event with `count`, and beyond 8 codes
+  the rest is one `sealed-holder-alarms` event with its count. The event form gains `count` (null for a single event).
+- Events: a new stop is `sealed-holder-stop` (reason `set` or `unreadable`), a pinned epoch `sealed-epoch-pinned`
+  (reason the ground of `pinDecision`), a fresh state `sealed-holder-fresh`. That event is spooled in the step that
+  makes the fresh state (a fresh start in `openState`, also under `first-use` or `resume`, and `reset-state`), before
+  `state.json`, so every fresh state has it and the next `run` sends it. The daily digest `sealed-holder-digest`
+  counts the events per code since the last one, in memory, so a restart starts a new day. The self-check of S7 is a
+  warning only: a host name that does not resolve at the start is logged (`holder-self-check-unresolved`), never a
+  stop.
+- The parent of `state_dir` belongs to the holder user or root and is not writable by group or others unless its
+  sticky bit is set (`sealed-holder-state-permissions`); `instance` takes the instance name of `groundnote.json`
+  (`ScopeName`), since it names a directory under `pins/`.
 - Shared instead of rebuilt: `sshSign` in `src/sealed/ssh-signature.ts` (the signer tool's `ssh-keygen -Y sign`, now
   also the holder's channel messages) and `chainKeys` moved from `src/sealed/channel.ts` to `src/sealed/chain-store.ts`,
-  so the holder imports the message form of the channel without the chain store and its database types (AT-S3).
+  so the holder imports the message form of the channel without the chain store and its database types (AT-S3,
+  which also keeps `src/keys/**` out of the holder's closure).
 
 - Condition from the 4d-1 review: the holder forms the pin of the host over the SPKI DER of the certificate it was
   shown, `getPeerX509Certificate().publicKey.export({type: 'spki', format: 'der'})`, SHA-256 in lower-case hex as

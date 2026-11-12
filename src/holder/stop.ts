@@ -5,7 +5,7 @@ import { z } from "zod";
 import { Instant } from "../domain/schemas.js";
 import { writeAtomically } from "../sealed/atomic-file.js";
 import { HolderError } from "./config.js";
-import { openState, STOP_DIR, type RightsCheck } from "./state.js";
+import { openState, spoolFresh, STOP_DIR, type OpenStateInput } from "./state.js";
 
 /**
  * The holder stop (docs/architecture.md §16.14 4d-2, P15, T1, U3, U5, U7): one file per stop in `stop.d/`, outside the
@@ -111,11 +111,7 @@ export function liftStops(stateDir: string, read: StopRead): string[] {
   return names;
 }
 
-export interface ResumeInput extends RightsCheck {
-  dir: string;
-  instance: string;
-  now: Date;
-}
+export type ResumeInput = OpenStateInput;
 
 export interface ResumeResult {
   removed: string[];
@@ -153,6 +149,9 @@ export async function resetState(input: ResumeInput): Promise<{ state_id: string
   const state = openState(input);
   try {
     const next = { ...state.current(), state_id: randomBytes(16).toString("hex"), created_at: input.now.toISOString(), fresh: true };
+    await state.writer.run(() => {
+      spoolFresh(input.dir, input);
+    });
     await state.setState(next);
     return { state_id: next.state_id };
   } finally {

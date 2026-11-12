@@ -7,8 +7,9 @@ import { trustedSshKeygen } from "../sealed/keygen-path.js";
 import type { RecipientSet } from "../sealed/statements.js";
 import { HolderClient } from "./client.js";
 import { channelAddress, HolderError, type HolderConfig } from "./config.js";
-import { Notifier } from "./events.js";
-import { hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
+import type { EventInput } from "./event-schema.js";
+import { alarmEvents, BoundedOnce, Notifier } from "./events.js";
+import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
 import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
 import { openState, type OpenedState } from "./state.js";
@@ -16,13 +17,20 @@ import { StopWatch } from "./stop.js";
 
 /**
  * `groundnote keyholder run` and `first-use` (docs/architecture.md §16.14 4d-2): the always-on holder's process. It
- * holds the lock of `state_dir`, says hello with its `state_id`, polls its chains and pins, watches `stop.d/`, sends
- * events and its heartbeat. It releases and re-seals nothing in 4d-2: those gates come with 4i and 4j, and while
- * `fresh` is true or a stop stands they stay shut.
+ * holds the lock of `state_dir`, says hello with its `state_id`, polls its chains and pins, watches `stop.d/` on a
+ * timer of its own, sends events and its heartbeat. It releases and re-seals nothing in 4d-2: those gates come with 4i
+ * and 4j, and while `fresh` is true or a stop stands they stay shut.
  */
 
 export const POLL_MS = 60_000;
+/** `stop.d/` is read on its own timer, so a poll the host holds up never delays a stop (S2 of the 4d-2 review). */
 export const STOP_CHECK_MS = 1_000;
+/**
+ * The heartbeat goes out only while a poll round ended within this span (and the stop timer ran within
+ * `STOP_ALIVE_MS`): a round is at most two requests of `REQUEST_DEADLINE_MS`, the pins and `POLL_MS` of rest.
+ */
+export const ROUND_ALIVE_MS = HEARTBEAT_INTERVAL_MS;
+export const STOP_ALIVE_MS = 30 * STOP_CHECK_MS;
 
 export interface HolderRuntime {
   config: HolderConfig;
@@ -63,17 +71,6 @@ async function fetchChains(client: HolderClient): Promise<ChainsAnswer> {
   return parsed.data;
 }
 
-async function reportPins(notifier: Notifier, report: PinReport, alarmed: Set<string>): Promise<void> {
-  for (const pin of report.pinned) await notifier.emit({ code: "sealed-epoch-pinned", scope: pin.scope, reason: pin.ground });
-  for (const alarm of report.alarms) {
-    // One event per alarm and process: a fork stays a fork at every poll.
-    const key = `${alarm.code} ${alarm.scope} ${alarm.tier ?? ""} ${String(alarm.epoch ?? "")}`;
-    if (alarmed.has(key)) continue;
-    alarmed.add(key);
-    await notifier.emit({ code: alarm.code, scope: alarm.scope });
-  }
-}
-
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((done) => {
     if (signal.aborted) {
@@ -100,7 +97,16 @@ interface Loop {
   ctx: Omit<SealedContext, "scope">;
   process: string;
   machine: string;
-  alarmed: Set<string>;
+  alarmed: BoundedOnce;
+}
+
+/** Spools and sends events without holding up the caller; a failure to spool is logged by its class, never lost silently. */
+function send(loop: Pick<Loop, "notifier" | "runtime">, events: readonly EventInput[]): Promise<void> {
+  return events
+    .reduce((previous, event) => previous.then(() => loop.notifier.emit(event)), Promise.resolve())
+    .catch((error: unknown) => {
+      loop.runtime.log.error("holder-event-spool-failed", { name: error instanceof Error ? error.name : "unknown" });
+    });
 }
 
 /** One poll: hello with the current `state_id`, the chains, the pins; a channel failure is logged by code and retried. */
@@ -110,15 +116,33 @@ async function poll(loop: Loop): Promise<void> {
     const hello = await loop.client.request("POST", "/keyholder/v1/hello", { machine: loop.machine, process: loop.process, state_id: loop.state.current().state_id });
     if (hello.status !== 204) throw new HolderError("sealed-holder-channel-failed", `hello answered ${String(hello.status)}`);
     const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client) });
-    await reportPins(loop.notifier, report, loop.alarmed);
+    if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });
+    await send(loop, [...report.pinned.map((pin): EventInput => ({ code: "sealed-epoch-pinned", scope: pin.scope, reason: pin.ground })), ...alarmEvents(report.alarms, loop.alarmed)]);
   } catch (error) {
     if (!(error instanceof HolderError)) throw error;
     runtime.log.warn("holder-channel", { code: error.code });
-    if (error.code === "sealed-channel-key-mismatch" && !loop.alarmed.has(error.code)) {
-      loop.alarmed.add(error.code);
-      await loop.notifier.emit({ code: error.code });
-    }
+    if (error.code === "sealed-channel-key-mismatch" && loop.alarmed.first(error.code)) await send(loop, [{ code: error.code }]);
   }
+}
+
+/** The stop timer: reads `stop.d/` every `STOP_CHECK_MS`, whatever the poll does, and reports each new stop. */
+function watchStops(loop: Pick<Loop, "notifier" | "runtime">, onCheck: () => void): () => void {
+  const stops = new StopWatch(loop.runtime.config.state_dir);
+  const check = (): void => {
+    const seen = stops.check();
+    onCheck();
+    if (seen.added.length === 0) return;
+    loop.runtime.log.warn("holder-stop-seen", { added: seen.added.length });
+    void send(
+      loop,
+      seen.added.map((added) => ({ code: "sealed-holder-stop", reason: added === ".unreadable" ? "unreadable" : "set" })),
+    );
+  };
+  check();
+  const timer = setInterval(check, STOP_CHECK_MS);
+  return () => {
+    clearInterval(timer);
+  };
 }
 
 /** Runs until `signal` aborts; the lock of `state_dir` is held throughout and released at the end. */
@@ -126,32 +150,35 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   const { config } = runtime;
   const ctx = { keygen: keygenOf(config), instance: config.instance };
   const machine = machineId();
-  const state = openState({ dir: config.state_dir, instance: config.instance, now: runtime.now(), uid: runtime.uid });
-  const heartbeat = startHeartbeat({ url: config.heartbeat.deadman_url, transport: runtime.transport, log: runtime.log });
+  const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid });
+  let roundAt = Date.now();
+  let stopCheckAt = Date.now();
+  const heartbeat = startHeartbeat({ url: config.heartbeat.deadman_url, transport: runtime.transport, log: runtime.log, alive: () => Date.now() - roundAt <= ROUND_ALIVE_MS && Date.now() - stopCheckAt <= STOP_ALIVE_MS });
+  const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now });
+  const loop: Loop = { runtime, state, notifier, ctx, machine, process: randomBytes(16).toString("hex"), alarmed: new BoundedOnce(), client: new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now }) };
+  const stopWatching = watchStops(loop, () => {
+    stopCheckAt = Date.now();
+  });
   try {
-    const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now });
     runtime.log.info("holder-started", { state_id: state.current().state_id, fresh: state.current().fresh, start: state.started });
-    if (state.started === "fresh") await notifier.emit({ code: "sealed-holder-fresh" });
-    if (await hostOnThisMachine(channelAddress(config).host)) await notifier.emit({ code: "sealed-holder-same-machine" });
-    const loop: Loop = { runtime, state, notifier, ctx, machine, process: randomBytes(16).toString("hex"), alarmed: new Set(), client: new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now }) };
-    const stops = new StopWatch(config.state_dir);
-    let nextPoll = 0;
+    // The fresh state's event was spooled where the state was made (`openState`, `reset-state`); this sends it.
+    await notifier.flush();
+    const same = await hostOnThisMachine(channelAddress(config).host);
+    if (same === null) runtime.log.warn("holder-self-check-unresolved", {});
+    if (same === true) await send(loop, [{ code: "sealed-holder-same-machine" }]);
     while (!signal.aborted) {
-      const seen = stops.check();
-      if (seen.added.length > 0) {
-        runtime.log.warn("holder-stop-seen", { added: seen.added.length });
-        for (const added of seen.added) await notifier.emit({ code: "sealed-holder-stop", reason: added === ".unreadable" ? "unreadable" : "set" });
-      }
-      if (Date.now() >= nextPoll) {
-        await poll(loop);
-        await notifier.flush();
-        await notifier.digestIfDue();
-        nextPoll = Date.now() + POLL_MS;
-      }
-      await sleep(STOP_CHECK_MS, signal);
+      await poll(loop);
+      await notifier.flush();
+      await notifier.digestIfDue();
+      roundAt = Date.now();
+      await sleep(POLL_MS, signal);
     }
   } finally {
+    stopWatching();
     heartbeat.stop();
+    await notifier.flush().catch((error: unknown) => {
+      runtime.log.error("holder-event-spool-failed", { name: error instanceof Error ? error.name : "unknown" });
+    });
     await state.writer.run(() => undefined);
     state.release();
     runtime.log.info("holder-stopped", {});
@@ -165,7 +192,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
 export async function firstUse(runtime: HolderRuntime, scope: string, compare: (set: RecipientSet) => void): Promise<PinReport> {
   const { config } = runtime;
   const ctx = { keygen: keygenOf(config), instance: config.instance };
-  const state = openState({ dir: config.state_dir, instance: config.instance, now: runtime.now(), uid: runtime.uid });
+  const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid });
   try {
     const client = new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now });
     const answer = await fetchChains(client);

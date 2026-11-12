@@ -17,16 +17,31 @@ import { channelAddress, HolderError, type HolderConfig } from "./config.js";
 
 const CONNECT_TIMEOUT_MS = 15_000;
 const SIGN_TIMEOUT_MS = 15_000;
+/**
+ * The whole of one request, from the signature to the last byte of the answer (S2 of the 4d-2 review): the long poll
+ * of 4g waits up to 30 s for a request, and 15 s more cover signature, handshake and answer. Without it a host that
+ * sends one byte at a time would hold the poll as long as it likes.
+ */
+export const REQUEST_DEADLINE_MS = 45_000;
 /** The answer of `chains` for every scope of a holder stays far below this. */
 const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
 
+function deadlineError(ms: number): HolderError {
+  return new HolderError("sealed-holder-channel-failed", `no complete answer from the host within ${String(ms)} ms`);
+}
+
 /** Opens TLS 1.3 to the host and resolves only when the certificate's SPKI pin equals `pin`. */
-export function pinnedConnect(input: { host: string; port: number; pin: string; timeoutMs?: number }): Promise<TLSSocket> {
+export function pinnedConnect(input: { host: string; port: number; pin: string; timeoutMs?: number; signal?: AbortSignal }): Promise<TLSSocket> {
   return new Promise((done, fail) => {
     const socket = connect({ host: input.host, port: input.port, ...(isIP(input.host) === 0 ? { servername: input.host } : {}), rejectUnauthorized: false, minVersion: "TLSv1.3" });
     socket.setTimeout(input.timeoutMs ?? CONNECT_TIMEOUT_MS, () => {
       socket.destroy(new HolderError("sealed-holder-channel-failed", "the host did not complete the TLS handshake in time"));
     });
+    const onAbort = (): void => {
+      socket.destroy(input.signal?.reason instanceof HolderError ? input.signal.reason : new HolderError("sealed-holder-channel-failed", "the request was cut"));
+    };
+    input.signal?.addEventListener("abort", onAbort, { once: true });
+    socket.once("close", () => input.signal?.removeEventListener("abort", onAbort));
     socket.once("error", (error: Error) => {
       fail(error instanceof HolderError ? error : new HolderError("sealed-holder-channel-failed", `no TLS connection to the host (${"code" in error ? String(error.code) : error.name})`));
     });
@@ -39,6 +54,7 @@ export function pinnedConnect(input: { host: string; port: number; pin: string; 
         return;
       }
       socket.setTimeout(0);
+      input.signal?.removeEventListener("abort", onAbort);
       done(socket);
     });
   });
@@ -56,6 +72,8 @@ export interface HolderClientDeps {
   /** What `ssh-keygen -Y sign` gets: `HOME` and the agent socket, nothing else. */
   signEnv: { HOME: string; SSH_AUTH_SOCK?: string };
   now: () => Date;
+  /** `REQUEST_DEADLINE_MS`; a test shortens it. */
+  deadlineMs?: number;
 }
 
 function bodyOf(raw: Buffer): unknown {
@@ -89,11 +107,26 @@ export class HolderClient {
     return { message: text, signature: signed.signature };
   }
 
+  /** One request within `REQUEST_DEADLINE_MS` in all; past it the socket goes and the request fails. */
   async request(method: "GET" | "POST", path: string, body?: unknown): Promise<ChannelAnswer> {
+    const ms = this.deps.deadlineMs ?? REQUEST_DEADLINE_MS;
+    const cut = new AbortController();
+    const timer = setTimeout(() => {
+      cut.abort(deadlineError(ms));
+    }, ms);
+    try {
+      return await this.exchange(method, path, body, cut.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async exchange(method: "GET" | "POST", path: string, body: unknown, signal: AbortSignal): Promise<ChannelAnswer> {
     const bytes = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body), "utf8");
     const { message, signature } = await this.signed(method, path, bytes);
+    if (signal.aborted) throw signal.reason;
     const address = channelAddress(this.deps.config);
-    const socket = await pinnedConnect({ ...address, pin: this.deps.config.host.channel_spki_sha256 });
+    const socket = await pinnedConnect({ ...address, pin: this.deps.config.host.channel_spki_sha256, signal });
     return new Promise((done, fail) => {
       const headers: Record<string, string> = {
         [CHANNEL_MESSAGE_HEADER]: Buffer.from(message, "utf8").toString("base64"),
@@ -113,6 +146,17 @@ export class HolderClient {
           socket.end();
           done({ status: res.statusCode ?? 0, body: bodyOf(Buffer.concat(chunks)) });
         });
+      });
+      // An idle timeout alone lets a host that drips one byte at a time hold the request; the deadline cuts it whole.
+      const onAbort = (): void => {
+        const reason = signal.reason instanceof HolderError ? signal.reason : new HolderError("sealed-holder-channel-failed", "the request was cut");
+        req.destroy(reason);
+        socket.destroy(reason);
+        fail(reason);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      socket.once("close", () => {
+        signal.removeEventListener("abort", onAbort);
       });
       req.on("timeout", () => req.destroy(new HolderError("sealed-holder-channel-failed", "the host did not answer in time")));
       req.on("error", (error) => {

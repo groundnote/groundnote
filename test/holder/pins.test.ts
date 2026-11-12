@@ -25,7 +25,7 @@ beforeAll(async () => {
 });
 
 function open(): OpenedState {
-  return openState({ dir: join(tempDir("holder-pins-"), "state"), instance: "inst-a", now: NOW, uid: UID });
+  return openState({ dir: join(tempDir("holder-pins-"), "state"), instance: "inst-a", holder, now: NOW, uid: UID });
 }
 
 function epochOf(set: RecipientSet, signer: SshTestKey, confirmed = false): ChannelEpoch {
@@ -53,11 +53,30 @@ async function bootstrapped(): Promise<OpenedState> {
 }
 
 describe("pins of the always-on holder (P4)", () => {
-  it("a bootstrap is pinned only through first use; run alone reports it and pins nothing", async () => {
+  it("a bootstrap is pinned only through first use; run alone skips a scope it does not serve and pins nothing", async () => {
     const state = open();
     const report = await applyChains({ ctx: CTX, holder, state, answer: answer([epochOf(strictSet(keys, 1), keys.online)]) });
-    expect(report).toEqual({ pinned: [], alarms: [], first_use: ["acme"] });
+    expect(report).toEqual({ pinned: [], alarms: [], first_use: [], ignored: 1 });
     expect(state.servedScopes()).toEqual([]);
+    state.release();
+  });
+
+  it("first use pins the bootstrap and the epochs after it in one run, without an alarm (S4)", async () => {
+    const state = open();
+    const chain = [epochOf(strictSet(keys, 1), keys.online), epochOf(strictSet(keys, 2), keys.recovery), epochOf(standardSet(keys, 1, 2), keys.online, true)];
+    const report = await applyChains({ ctx: CTX, holder, state, answer: answer(chain), firstUse: { scope: "acme", compare: agree } });
+    expect(report.alarms).toEqual([]);
+    expect(report.pinned.map((pin) => `${pin.tier} ${String(pin.epoch)} ${pin.ground}`)).toEqual(["strict 1 first-use-confirmed", "strict 2 recovery-signer", "standard 1 holder-confirmed"]);
+    state.release();
+  });
+
+  it("invented scopes and repeats of a served scope are skipped unread, so a host cannot turn them into alarms (S1)", async () => {
+    const state = await bootstrapped();
+    const garbage = { tier: "strict" as const, epoch: 1, statement: "{}", signature: "invented", received_at: "2026-11-10T10:01:00Z", voided_by: null, confirmations: [] };
+    const invented = Array.from({ length: 40 }, (_, i) => ({ scope: `invented-${String(i)}`, epochs: [garbage] }));
+    const report = await applyChains({ ctx: CTX, holder, state, answer: { scopes: [{ scope: "acme", epochs: [epochOf(strictSet(keys, 1), keys.online)] }, ...invented, { scope: "acme", epochs: [garbage] }] } });
+    expect(report.alarms).toEqual([]);
+    expect(report.ignored).toBe(41);
     state.release();
   });
 
@@ -109,8 +128,8 @@ describe("pins of the always-on holder (P4)", () => {
   it("out of a fresh state with a served scope, resume refuses with sealed-holder-fresh-unlisted (lists arrive with 4h)", async () => {
     const state = await bootstrapped();
     state.release();
-    await expect(resume({ dir: state.dir, instance: "inst-a", now: NOW, uid: UID })).rejects.toThrow("sealed-holder-fresh-unlisted");
-    const again = openState({ dir: state.dir, instance: "inst-a", now: NOW, uid: UID });
+    await expect(resume({ dir: state.dir, instance: "inst-a", holder, now: NOW, uid: UID })).rejects.toThrow("sealed-holder-fresh-unlisted");
+    const again = openState({ dir: state.dir, instance: "inst-a", holder, now: NOW, uid: UID });
     expect(again.current().fresh).toBe(true);
     expect(again.servedScopes()).toEqual(["acme"]);
     again.release();

@@ -2,7 +2,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HolderError } from "../../src/holder/config.js";
-import { CORE_FILES, openState, SerialWriter, STOP_DIR, type OpenStateInput } from "../../src/holder/state.js";
+import { SPOOL_FILE } from "../../src/holder/event-schema.js";
+import { CORE_FILES, openState, readSpool, SerialWriter, STOP_DIR, type OpenStateInput } from "../../src/holder/state.js";
 import { addStop, liftStops, readStops, resetState, resume, StopWatch } from "../../src/holder/stop.js";
 import { tempDir } from "../support/db.js";
 
@@ -12,8 +13,41 @@ const UID = process.getuid?.() ?? -1;
 const NOW = new Date("2026-11-12T10:00:00.000Z");
 
 function input(dir: string, overrides: Partial<OpenStateInput> = {}): OpenStateInput {
-  return { dir, instance: "inst-a", now: NOW, uid: UID, ...overrides };
+  return { dir, instance: "inst-a", holder: "h-abcd1234", now: NOW, uid: UID, ...overrides };
 }
+
+function spooledCodes(dir: string): string[] {
+  return readSpool(dir, SPOOL_FILE).map((line) => (JSON.parse(line) as { code: string }).code);
+}
+
+describe("the event of a fresh state is spooled where the state is made (S3)", () => {
+  it("a fresh start, a resume that finds an empty state_dir and reset-state each spool sealed-holder-fresh", async () => {
+    const dir = stateDir();
+    openState(input(dir)).release();
+    expect(spooledCodes(dir)).toEqual(["sealed-holder-fresh"]);
+    openState(input(dir)).release();
+    expect(spooledCodes(dir)).toEqual(["sealed-holder-fresh"]);
+    await resetState(input(dir));
+    expect(spooledCodes(dir)).toEqual(["sealed-holder-fresh", "sealed-holder-fresh"]);
+    const other = stateDir();
+    await resume(input(other));
+    expect(spooledCodes(other)).toEqual(["sealed-holder-fresh"]);
+  });
+});
+
+describe("the parent of state_dir (review of 4d-2)", () => {
+  it("refuses a parent writable by others without the sticky bit, or owned by another user; takes one with the sticky bit", () => {
+    const parent = tempDir("holder-parent-");
+    chmodSync(parent, 0o777);
+    expect(codeOf(() => openState(input(join(parent, "state"))))).toBe("sealed-holder-state-permissions");
+    expect(existsSync(join(parent, "state"))).toBe(false);
+    chmodSync(parent, 0o1777);
+    openState(input(join(parent, "state"))).release();
+    chmodSync(parent, 0o700);
+    const foreign = (path: string): Stats => Object.assign(Object.create(Object.getPrototypeOf(lstatSync(path)) as object) as Stats, lstatSync(path), { uid: UID + 1000 });
+    expect(codeOf(() => openState(input(join(parent, "state"), { parentStatOf: foreign })))).toBe("sealed-holder-state-permissions");
+  });
+});
 
 function stateDir(): string {
   return join(tempDir("holder-state-"), "state");

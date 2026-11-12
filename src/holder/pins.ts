@@ -40,8 +40,13 @@ export interface PinAlarm {
 export interface PinReport {
   pinned: { scope: string; tier: RecipientSet["tier"]; epoch: number; ground: string }[];
   alarms: PinAlarm[];
-  /** Strict epoch 1 of a scope nobody bootstrapped here: `keyholder first-use` decides it. */
+  /** A bootstrap (a strict rebase on base 0) in a served scope: `keyholder first-use` decides it. */
   first_use: string[];
+  /**
+   * Scopes of the answer the holder does not serve, and repeats of a scope: skipped unread, so a host cannot turn
+   * invented scopes into alarms (S1 of the 4d-2 review). A new scope starts with `keyholder first-use`.
+   */
+  ignored: number;
 }
 
 interface Candidate {
@@ -92,7 +97,8 @@ interface Walk {
   holder: HolderId;
   scope: string;
   state: OpenedState;
-  store: PinStore;
+  /** Opened anew at every look: a store opened before its directory existed would never see the first pin. */
+  store: () => PinStore;
   report: PinReport;
   /**
    * Only `keyholder first-use` passes it: the comparison of a bootstrap with `--expect` (16.14 4d-2, as 2c-1), which
@@ -103,7 +109,7 @@ interface Walk {
 
 async function step(walk: Walk, candidate: Candidate): Promise<Step> {
   const at = { scope: walk.scope, tier: candidate.set.tier, epoch: candidate.set.epoch };
-  const verified = await verifyNextEpoch(walk.ctx, walk.store.pinned(), { bytes: candidate.bytes, signature: candidate.raw.signature });
+  const verified = await verifyNextEpoch(walk.ctx, walk.store().pinned(), { bytes: candidate.bytes, signature: candidate.raw.signature });
   if (!verified.ok) throw new Alarm({ code: verified.code, ...at });
   const epoch = verified.epoch;
   const confirm = await confirmOf(walk.ctx, epoch, candidate.raw);
@@ -133,17 +139,17 @@ const strictEpochOf = (candidate: Candidate): number => (candidate.set.tier === 
  * holds strict too, a strict one that waits lets standard go on for the pinned strict epoch.
  */
 async function walkScope(walk: Walk, candidates: readonly Candidate[]): Promise<void> {
-  const strict = chainAfterPin(walk.scope, walk.store, "strict", candidates);
-  const standard = chainAfterPin(walk.scope, walk.store, "standard", candidates);
+  const strict = chainAfterPin(walk.scope, walk.store(), "strict", candidates);
+  const standard = chainAfterPin(walk.scope, walk.store(), "standard", candidates);
   for (;;) {
     const nextStandard = standard[0];
-    const useStandard = nextStandard !== undefined && (strict.length === 0 || strictEpochOf(nextStandard) === walk.store.pinned().strict?.set.epoch);
+    const useStandard = nextStandard !== undefined && (strict.length === 0 || strictEpochOf(nextStandard) === walk.store().pinned().strict?.set.epoch);
     const next = useStandard ? standard.shift() : strict.shift();
     if (next === undefined) return;
     if ((await step(walk, next)) === "next") continue;
     if (next.set.tier === "standard") return;
     for (const candidate of standard) {
-      if (strictEpochOf(candidate) > (walk.store.pinned().strict?.set.epoch ?? 0)) return;
+      if (strictEpochOf(candidate) > (walk.store().pinned().strict?.set.epoch ?? 0)) return;
       if ((await step(walk, candidate)) !== "next") return;
     }
     return;
@@ -158,10 +164,16 @@ export async function applyChains(input: {
   answer: ChainsAnswer;
   firstUse?: { scope: string; compare: (set: RecipientSet) => void };
 }): Promise<PinReport> {
-  const report: PinReport = { pinned: [], alarms: [], first_use: [] };
+  const report: PinReport = { pinned: [], alarms: [], first_use: [], ignored: 0 };
+  const open = new Set(input.state.servedScopes());
+  if (input.firstUse !== undefined) open.add(input.firstUse.scope);
   for (const { scope, epochs } of input.answer.scopes) {
+    if (!open.delete(scope)) {
+      report.ignored += 1;
+      continue;
+    }
     const firstUse = input.firstUse?.scope === scope ? input.firstUse.compare : undefined;
-    const walk: Walk = { ctx: { ...input.ctx, scope }, holder: input.holder, scope, state: input.state, store: input.state.pinStore(scope), report, firstUse };
+    const walk: Walk = { ctx: { ...input.ctx, scope }, holder: input.holder, scope, state: input.state, store: () => input.state.pinStore(scope), report, firstUse };
     try {
       await walkScope(walk, candidatesOf(scope, epochs));
     } catch (error) {

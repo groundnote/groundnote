@@ -1,9 +1,12 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:https";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ROOT } from "../arch/graph.js";
 import { STOP_DIR } from "../../src/holder/state.js";
+import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { holderId, KEYGEN, sshKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 
@@ -19,7 +22,7 @@ afterEach(() => {
   running = undefined;
 });
 
-function holderFile(): { config: string; stateDir: string } {
+function holderFile(host: { url: string; pin: string } = { url: "https://127.0.0.1:9", pin: "0".repeat(64) }): { config: string; stateDir: string } {
   const dir = tempDir("holder-run-");
   const stateDir = join(dir, "state");
   const config = join(dir, "groundnote-holder.json");
@@ -30,7 +33,7 @@ function holderFile(): { config: string; stateDir: string } {
       instance: "inst-a",
       holder: holderId(),
       kind: "always-on",
-      host: { url: "https://127.0.0.1:9", channel_spki_sha256: "0".repeat(64) },
+      host: { url: host.url, channel_spki_sha256: host.pin },
       auth_key: key.path,
       signing_key: key.path,
       ssh_keygen: KEYGEN,
@@ -91,5 +94,30 @@ describe("keyholder run, stop and resume as processes (T1)", () => {
     const resumed = cli(["keyholder", "resume", "--config", config, "--json"]);
     expect(resumed.status).toBe(0);
     expect(readdirSync(join(stateDir, STOP_DIR))).toEqual([]);
+  }, 90_000);
+
+  it("a stop takes hold while a host holds the poll open (S2)", async () => {
+    const tls = generateChannelTls(new Date());
+    let reached = 0;
+    // Takes the request and never answers: without its own timer the stop would wait for the request's deadline.
+    const hanging = createServer({ key: tls.keyPem, cert: tls.certPem }, () => {
+      reached += 1;
+    });
+    await new Promise<void>((done) => hanging.listen(0, "127.0.0.1", done));
+    try {
+      const { config } = holderFile({ url: `https://127.0.0.1:${String((hanging.address() as AddressInfo).port)}`, pin: tls.spki_sha256 });
+      const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
+      running = child;
+      await waitForLine(child, "holder-started");
+      const until = Date.now() + 20_000;
+      while (reached === 0 && Date.now() < until) await new Promise((done) => setTimeout(done, 50));
+      expect(reached).toBe(1);
+      const seen = waitForLine(child, "holder-stop-seen", 10_000);
+      expect(cli(["keyholder", "stop", "--config", config, "--reason", "invented reason"]).status).toBe(0);
+      expect(await seen).toContain('"added":1');
+    } finally {
+      hanging.closeAllConnections();
+      await new Promise((done) => hanging.close(done));
+    }
   }, 90_000);
 });

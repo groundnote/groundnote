@@ -4,10 +4,12 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadHolderConfig } from "../../src/holder/config.js";
-import { HolderEvent, Notifier, SPOOL_FILE } from "../../src/holder/events.js";
+import { HolderEvent, SPOOL_FILE } from "../../src/holder/event-schema.js";
+import { alarmEvents, BoundedOnce, MAX_ALARM_EVENTS, Notifier } from "../../src/holder/events.js";
 import { hostOnThisMachine, startHeartbeat } from "../../src/holder/heartbeat.js";
 import { httpsTransport, type HttpsResult, type HttpsTransport } from "../../src/holder/https.js";
-import { openState, readSpool } from "../../src/holder/state.js";
+import type { PinAlarm } from "../../src/holder/pins.js";
+import { openState, readSpool, type OpenedState } from "../../src/holder/state.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
 import { tempDir } from "../support/db.js";
@@ -35,7 +37,6 @@ beforeAll(async () => {
     req.on("end", () => {
       seen.push({ method: req.method ?? "", url: req.url ?? "", headers: req.headers, body: Buffer.concat(chunks).toString("utf8") });
       if (req.url === "/moved") res.writeHead(302, { location: "/elsewhere" }).end();
-      else if (req.url === "/down") res.writeHead(503).end();
       else res.writeHead(200).end("ok");
     });
   });
@@ -58,10 +59,16 @@ function waitFor(count: number): Promise<void> {
   });
 }
 
+function stateOf(prefix: string): OpenedState {
+  return openState({ dir: join(tempDir(prefix), "state"), instance: "inst-a", holder: "h-abcd1234", now: new Date(), uid: process.getuid?.() ?? -1 });
+}
+
+const alive = (): boolean => true;
+
 describe("heartbeat (P18, F4, V5)", () => {
   it("is a plain GET of the URL as configured: no body, no header of its own, no User-Agent", async () => {
     seen.length = 0;
-    const beat = startHeartbeat({ url: `${base}/ping/invented-check`, transport, log: jsonLogger(() => undefined), intervalMs: 60_000 });
+    const beat = startHeartbeat({ url: `${base}/ping/invented-check`, transport, log: jsonLogger(() => undefined), alive, intervalMs: 60_000 });
     await waitFor(1);
     beat.stop();
     expect(seen).toHaveLength(1);
@@ -74,7 +81,7 @@ describe("heartbeat (P18, F4, V5)", () => {
   it("does not follow a redirect and counts it as a failed ping; it stops with the process", async () => {
     seen.length = 0;
     const lines: string[] = [];
-    const beat = startHeartbeat({ url: `${base}/moved`, transport, log: jsonLogger((line) => lines.push(line)), intervalMs: 30 });
+    const beat = startHeartbeat({ url: `${base}/moved`, transport, log: jsonLogger((line) => lines.push(line)), alive, intervalMs: 30 });
     await waitFor(2);
     beat.stop();
     const count = seen.length;
@@ -84,35 +91,72 @@ describe("heartbeat (P18, F4, V5)", () => {
     expect(lines.some((line) => line.includes('"holder-heartbeat-failed"') && line.includes('"status":302'))).toBe(true);
     expect(lines.join("")).not.toContain("moved");
   });
+
+  it("is withheld while the holder's loop did not finish a round in its time (S2)", async () => {
+    seen.length = 0;
+    const lines: string[] = [];
+    let healthy = false;
+    const beat = startHeartbeat({ url: `${base}/ping/withheld`, transport, log: jsonLogger((line) => lines.push(line)), alive: () => healthy, intervalMs: 20 });
+    await new Promise((done) => setTimeout(done, 100));
+    expect(seen).toEqual([]);
+    expect(lines.some((line) => line.includes('"holder-heartbeat-withheld"'))).toBe(true);
+    healthy = true;
+    await waitFor(1);
+    beat.stop();
+    expect(seen[0]?.url).toBe("/ping/withheld");
+  });
 });
 
 describe("notifier events (proposal §5.7)", () => {
-  it("an event carries code, instance, scope, holder, op, ref, reason and time, and no other field", async () => {
+  it("an event carries code, instance, scope, holder, op, ref, reason, count and time, and no other field", async () => {
     seen.length = 0;
-    const state = openState({ dir: join(tempDir("holder-events-"), "state"), instance: "inst-a", now: new Date(), uid: process.getuid?.() ?? -1 });
+    const state = stateOf("holder-events-");
+    await state.rewriteSpool(SPOOL_FILE, []);
     const notifier = new Notifier({ url: `${base}/events`, instance: "inst-a", holder: "h-abcd1234", transport, state, now: () => new Date("2026-11-12T10:00:00.000Z") });
     await notifier.emit({ code: "sealed-holder-stop", scope: "acme" });
     state.release();
     expect(seen).toHaveLength(1);
-    expect(JSON.parse(seen[0]?.body ?? "")).toEqual({ v: 1, code: "sealed-holder-stop", instance: "inst-a", holder: "h-abcd1234", scope: "acme", op: null, ref: null, reason: null, at: "2026-11-12T10:00:00.000Z" });
+    expect(JSON.parse(seen[0]?.body ?? "")).toEqual({ v: 1, code: "sealed-holder-stop", instance: "inst-a", holder: "h-abcd1234", scope: "acme", op: null, ref: null, reason: null, count: null, at: "2026-11-12T10:00:00.000Z" });
     expect(HolderEvent.safeParse({ ...JSON.parse(seen[0]?.body ?? ""), label: "Invented Name" }).success).toBe(false);
     expect(readSpool(state.dir, SPOOL_FILE)).toEqual([]);
   });
 
-  it("is spooled while the notifier is down and sent in order once it is back", async () => {
+  it("is spooled while the notifier is down and sent in order once it is back; the fresh start's event goes first", async () => {
     seen.length = 0;
-    const state = openState({ dir: join(tempDir("holder-spool-"), "state"), instance: "inst-a", now: new Date(), uid: process.getuid?.() ?? -1 });
+    const state = stateOf("holder-spool-");
     let up = false;
     const flaky: HttpsTransport = async (request): Promise<HttpsResult> => (up ? transport(request) : { ok: false, status: null });
     const notifier = new Notifier({ url: `${base}/events`, instance: "inst-a", holder: "h-abcd1234", transport: flaky, state, now: () => new Date() });
-    await notifier.emit({ code: "sealed-holder-fresh" });
+    await notifier.emit({ code: "sealed-epoch-pinned" });
     await notifier.emit({ code: "sealed-holder-stop" });
-    expect(readSpool(state.dir, SPOOL_FILE).map((line) => (JSON.parse(line) as { code: string }).code)).toEqual(["sealed-holder-fresh", "sealed-holder-stop"]);
+    const codes = (lines: readonly string[]): string[] => lines.map((line) => (JSON.parse(line) as { code: string }).code);
+    expect(codes(readSpool(state.dir, SPOOL_FILE))).toEqual(["sealed-holder-fresh", "sealed-epoch-pinned", "sealed-holder-stop"]);
     up = true;
-    await notifier.flush();
+    await Promise.all([notifier.flush(), notifier.flush()]);
     state.release();
-    expect(seen.map((request) => (JSON.parse(request.body) as { code: string }).code)).toEqual(["sealed-holder-fresh", "sealed-holder-stop"]);
+    expect(codes(seen.map((request) => request.body))).toEqual(["sealed-holder-fresh", "sealed-epoch-pinned", "sealed-holder-stop"]);
     expect(readSpool(state.dir, SPOOL_FILE)).toEqual([]);
+  });
+});
+
+describe("alarms of a poll (S1)", () => {
+  const alarm = (code: string, scope: string, epoch = 1): PinAlarm => ({ code, scope, tier: "strict", epoch });
+
+  it("several alarms of one code become one event with their count, and a repeat in the process is not sent again", () => {
+    const once = new BoundedOnce();
+    const first = alarmEvents([alarm("sealed-chain-fork", "acme"), alarm("sealed-chain-fork", "beta"), alarm("sealed-signature-invalid", "acme")], once);
+    expect(first).toEqual([{ code: "sealed-chain-fork", count: 2 }, { code: "sealed-signature-invalid", scope: "acme" }]);
+    expect(alarmEvents([alarm("sealed-chain-fork", "acme", 7)], once)).toEqual([]);
+  });
+
+  it("beyond the cap of codes the rest is one event, and the memory of alarms stays bounded", () => {
+    const many = Array.from({ length: MAX_ALARM_EVENTS + 5 }, (_, i) => alarm(`sealed-invented-${String(i)}`, "acme"));
+    const events = alarmEvents(many, new BoundedOnce());
+    expect(events).toHaveLength(MAX_ALARM_EVENTS + 1);
+    expect(events.at(-1)).toEqual({ code: "sealed-holder-alarms", count: 5 });
+    const bounded = new BoundedOnce(3);
+    for (let i = 0; i < 50; i += 1) bounded.first(`key-${String(i)}`);
+    expect(bounded.size).toBe(3);
   });
 });
 
@@ -152,9 +196,17 @@ describe("the holder's file and the self-check", () => {
     expect(load({ ...valid, host: { ...valid.host, url: "https://10.0.0.2:8443/path" } })).toContain("host.url");
   });
 
-  it("warns when the host resolves to loopback or to an own address (S7)", async () => {
+  it("takes only an instance name of groundnote.json: no slash, no dots", () => {
+    expect(load({ ...valid, instance: "../other" })).toContain("instance");
+    expect(load({ ...valid, instance: "a/b" })).toContain("instance");
+    expect(load({ ...valid, instance: ".." })).toContain("instance");
+  });
+
+  it("warns when the host resolves to loopback or to an own address (S7); a name that does not resolve is unknown, never a stop (S5)", async () => {
     expect(await hostOnThisMachine("127.0.0.1")).toBe(true);
     expect(await hostOnThisMachine("10.9.9.9", () => Promise.resolve(["10.9.9.9"]), () => ["10.9.9.9"])).toBe(true);
     expect(await hostOnThisMachine("10.9.9.9", () => Promise.resolve(["10.9.9.9"]), () => ["10.0.0.5"])).toBe(false);
+    const unresolved = (): Promise<string[]> => Promise.reject(Object.assign(new Error("invented"), { code: "ENOTFOUND" }));
+    expect(await hostOnThisMachine("10.9.9.9", unresolved)).toBeNull();
   });
 });

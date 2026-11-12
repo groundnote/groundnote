@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
+import { ScopeName } from "../config/scope-name.js";
 import { HolderId, Sha256 } from "../sealed/statements.js";
 
 /**
@@ -60,7 +61,8 @@ const HostUrl = HttpsUrl.refine((value) => {
 
 export const HolderConfig = z
   .object({
-    instance: z.string().min(1).max(128),
+    // The instance name of groundnote.json: it names a directory under `pins/`, so no `/` and no `..`.
+    instance: ScopeName,
     holder: HolderId,
     kind: z.literal("always-on"),
     host: z.object({ url: HostUrl, channel_spki_sha256: Sha256 }).strict(),
