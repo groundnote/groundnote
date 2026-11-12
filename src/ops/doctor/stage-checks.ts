@@ -44,8 +44,8 @@ export interface RerankerScope {
 
 /**
  * `stage-c-budget`: providers allowed where the reranker is on, neither the instance's nor a grant's monthly cap
- * nearly used up, and the agents' cap (D435) not reached. `agentsUsd` is null from a service before D435; the
- * agents' line names only sum and cap, never a grant.
+ * nearly used up, and the agents' cap (D435) not reached; both lines appear together. An agents' cap of 0 is a note,
+ * not a warning. `agentsUsd` is null from a service before D435; the agents' line names only sum and cap, never a grant.
  */
 export function checkStageCBudget(input: {
   reranker: RerankerStage;
@@ -68,18 +68,21 @@ export function checkStageCBudget(input: {
   if (input.spentUsd >= 0.8 * cap) {
     return warn("stage-c-budget", `${used}; stage c answers budget when the cap is reached; stage a still answers`, "raise search.reranker.monthly_cap_usd or accept stage a only until the month ends");
   }
+  const notes = [used];
+  const remedies: string[] = [];
   const agentsCap = reranker.monthly_cap_usd_agents;
-  if (input.agentsUsd !== null && input.agentsUsd >= agentsCap) {
-    return warn(
-      "stage-c-budget",
-      `${used}; agent grants spent ${input.agentsUsd.toFixed(2)} of ${agentsCap.toFixed(2)} USD together; agent searches answer budget until the month ends, persons and services still rerank`,
-      "raise search.reranker.monthly_cap_usd_agents or reduce the searches of agent grants",
-    );
+  // a cap of 0 switches stage c off for agents on purpose: a note, never a warning
+  if (agentsCap === 0) notes.push("stage c is off for agent grants (monthly_cap_usd_agents is 0)");
+  else if (input.agentsUsd !== null && input.agentsUsd >= agentsCap) {
+    notes.push(`agent grants spent ${input.agentsUsd.toFixed(2)} of ${agentsCap.toFixed(2)} USD together; agent searches answer budget until the month ends, persons and services still rerank`);
+    remedies.push("raise search.reranker.monthly_cap_usd_agents or reduce the searches of agent grants");
   }
   const grantCap = reranker.monthly_cap_usd_per_grant;
   const near = input.grantsUsd.filter((g) => g.usd >= 0.8 * grantCap).map((g) => `${g.grant_id}: ${g.usd.toFixed(2)} of ${grantCap.toFixed(2)} USD`);
   if (near.length > 0) {
-    return warn("stage-c-budget", `${used}; near the cap per grant: ${near.join(", ")}; such a grant falls back to a+b at the cap`, "raise search.reranker.monthly_cap_usd_per_grant or accept a+b for that grant until the month ends");
+    notes.push(`near the cap per grant: ${near.join(", ")}; such a grant falls back to a+b at the cap`);
+    remedies.push("raise search.reranker.monthly_cap_usd_per_grant or accept a+b for that grant until the month ends");
   }
-  return ok("stage-c-budget", used);
+  const message = notes.join("; ");
+  return remedies.length === 0 ? ok("stage-c-budget", message) : warn("stage-c-budget", message, remedies.join("; "));
 }

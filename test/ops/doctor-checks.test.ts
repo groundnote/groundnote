@@ -398,4 +398,31 @@ describe("doctor checks: stages b and c", () => {
     // a service from before D435 reports no agents' sum: nothing to say about it
     expect(checkStageCBudget({ reranker, scopes, spentUsd: 1.2, grantsUsd, agentsUsd: null })).toMatchObject({ status: "ok" });
   });
+
+  it("stage-c-budget: an agents' cap of 0 switches stage c off for agents on purpose, a note and no warning (D435)", () => {
+    const reranker = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 0 } as const;
+    const scopes = [{ name: "acme", providers_allowed: ["typesafe"], reranker: true }];
+    const off = checkStageCBudget({ reranker, scopes, spentUsd: 0, grantsUsd: [], agentsUsd: 0 });
+    expect(off).toMatchObject({ status: "ok" });
+    expect(off.message).toContain("stage c is off for agent grants (monthly_cap_usd_agents is 0)");
+    // a grant near its own cap still warns, and the note on the agents stays beside it
+    const near = checkStageCBudget({ reranker, scopes, spentUsd: 1, grantsUsd: [{ grant_id: "person:1", usd: 0.9 }], agentsUsd: 0 });
+    expect(near).toMatchObject({ status: "warn" });
+    expect(near.message).toContain("person:1: 0.90 of 1.00 USD");
+    expect(near.message).toContain("stage c is off for agent grants");
+    expect(near.remedy).toContain("monthly_cap_usd_per_grant");
+    expect(near.remedy).not.toContain("monthly_cap_usd_agents");
+  });
+
+  it("stage-c-budget names the agents' cap reached and a grant near its own cap together (D435)", () => {
+    const reranker = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1 } as const;
+    const scopes = [{ name: "acme", providers_allowed: ["typesafe"], reranker: true }];
+    const both = checkStageCBudget({ reranker, scopes, spentUsd: 2, grantsUsd: [{ grant_id: "person:1", usd: 0.9 }, { grant_id: "agent:3", usd: 0.6 }], agentsUsd: 1.1 });
+    expect(both).toMatchObject({ status: "warn" });
+    expect(both.message).toContain("agent grants spent 1.10 of 1.00 USD together");
+    expect(both.message).toContain("near the cap per grant: person:1: 0.90 of 1.00 USD");
+    expect(both.message).not.toContain("agent:3");
+    expect(both.remedy).toContain("monthly_cap_usd_agents");
+    expect(both.remedy).toContain("monthly_cap_usd_per_grant");
+  });
 });

@@ -36,7 +36,9 @@ All notable changes to this project are documented here. The format follows
   1. Once the agent grants have spent it in the month, an agent's search answers `stages.c: budget` with the reason
   "monthly cap of N USD for agent grants reached", while persons and services still rerank. Agents' spending still
   counts for `monthly_cap_usd` and `monthly_cap_usd_per_grant`. `GET /ops/status` reports the sum as
-  `usage.reranker_month_usd_agents`, and doctor's `stage-c-budget` warns once the cap is reached, with sum and cap only.
+  `usage.reranker_month_usd_agents`, and doctor's `stage-c-budget` warns once a cap above 0 is reached, with sum and cap
+  only, beside the warning on grants near their own cap; a cap of 0 (stage c off for agents) is a note. Stage c takes
+  the kind from the grant id alone (`agent:<n>`; any id but `person:…` and `service:…` counts as an agent's).
 - Optional agent application on the MCP channel (architecture.md §5.1, D431): `access.aud_mcp_agent` with
   `access.agent_emails` (both or neither). A JWT valid for that audience is accepted on `/mcp` only and only for a
   listed e-mail, else 401, also when a person grant exists for the e-mail or the token names `aud_mcp` as well;
