@@ -4203,8 +4203,9 @@ never put into an event, an attestation or an answer, and not kept: it is zeroed
   memory, never through `-o` or a temporary file; stderr is reduced to a code. The child is killed after a time limit
   (proposed: 60 s) or as soon as stdout passes `size_bucket` bytes, the padded plaintext being exactly that long (P6;
   code `sealed-blob-decrypt-bound`, proposed). Core dumps stay off for the child: Node cannot set `RLIMIT_CORE` for a
-  spawned process, so the holder's launchd job sets `HardResourceLimits` `Core` to 0, which the child inherits; the
-  guide names it and 4e-3 checks it. The X25519 adapter of the tests lies under `test/holder/` and uses the existing
+  spawned process, so the holder's launchd job sets `HardResourceLimits` `Core` to 0, which the child inherits: no
+  core dump under the launchd job; a hand start inherits the shell's limit (residual). The guide names both and 4e-3
+  checks the job. The X25519 adapter of the tests lies under `test/holder/` and uses the existing
   `decryptBuffer` of `src/keys/age.ts`, not typage directly: AT-S3 keeps `src/keys/**` out of the import closure of
   `src/holder/`, so the adapter stays outside `src/` and `src/holder/` holds no X25519 path. `src/holder/verify.ts`:
   `checkBlobStructure`, the floor of P8 before the decryption, the own unwrap above, `parseEnvelope`, the comparison
@@ -4230,10 +4231,11 @@ never put into an event, an attestation or an answer, and not kept: it is zeroed
 - Guide: `docs/guide/keyholder-channel.md` names `identity`, `age` and `HardResourceLimits` `Core` 0 in the
   launchd job. The check refuses Homebrew's copies, which belong to the admin user, so the guide installs `age` and
   `age-plugin-se` into a directory every level of which is owned by root (proposed: `/usr/local/libexec/groundnote/`).
+  A hand start sets the limit first, in a subshell: `(ulimit -c 0; exec groundnote keyholder run --config <file>)`.
 - Proof: the tests; the manual proof is 4e-3.
 - Security review: plaintext lifetime (it passes the `age` process and a pipe; Node zeroes its own buffers, a copy
-  the runtime made stays out of reach; swap, encrypted on macOS, and a core dump where the limit is missing are the
-  residuals to spike S6 until it is closed); binary paths, `PATH` and the child's environment fixed; a match against
+  the runtime made stays out of reach; swap, encrypted on macOS, and a core dump of a hand start, which inherits the
+  shell's limit, are the residuals to spike S6 until it is closed); binary paths, `PATH` and the child's environment fixed; a match against
   host metadata proves only what the host stored, a mismatch is the alarm; the residual of P7 named.
 
 **4e-3 Operator proof of 4d-2 and 4e** (decided by the coordinator on 2026-11-12).
