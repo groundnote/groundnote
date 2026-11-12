@@ -1355,7 +1355,9 @@ Body `ErrorBody`. Codes are stable API.
 | 400 | `sealed-blob-padding` · `sealed-blob-header` · `sealed-blob-stanza-type` · `sealed-blob-stanza-shape` · `sealed-blob-stanza-count` · `sealed-blob-recipient-types` · `sealed-blob-unknown-tag` · `sealed-blob-tag-twice` | `POST /v1/sealed` with a blob the client sealed: the plaintext length from the age payload is no multiple of the form's bucket, or the header does not match the sealing head's set (16.5, 16.13 3e) |
 | 409 | `sealed-epoch-not-head` | `POST /v1/sealed` with a client blob sealed to another epoch than the chain's sealing head (16.13 3e); `GET /v1/sealed/:scope/next` names the head |
 | 409 | `name-unconfirmed` | bulk confirm or move request of an entity in a scope under `sealed.scopes` whose name or aliases differ from its confirmed ones; with `current` (16.4, 16.13 3a) |
-| 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place; header `Retry-After` and `retry_after_s` (16.13 3d) |
+| 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place (`Retry-After: 90`, 16.13 3d), or the spawn budget of signed days, one place per grant and 4 per instance, has none (`Retry-After: 10`, 16.14 4e-1b); header `Retry-After` and `retry_after_s`; logged with outcome 503, nothing written |
+| 400 | `sealed-dates-unsigned` · `sealed-dates-mismatch` · `sealed-statement-not-canonical` · `sealed-statement-invalid` · `sealed-statement-future` · `sealed-not-a-signer` · `sealed-signature-invalid` · `sealed-signature-malformed` | `POST /v1/sealed` with a client blob: a day without `dates_statement`; a `SealedDates` that is not canonical, not valid, names another instance, scope, sid, `n`, blob or day, or a strict epoch below the blob's, is dated beyond the clock plus 5 minutes, or is not signed by a signer of the strict epoch it names (16.14 4e-1b) |
+| 409 | `sealed-dates-epoch` | `POST /v1/sealed`: the `SealedDates` names a strict epoch that is not stored or that a rebase voided, at intake or when `commitSeal` reads it again (16.14 4e-1b) |
 | 400 · 404 · 409 · 422 | `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-unknown`, `version-unknown`, `sealed-operation-unknown` · `sealed-purpose-not-allowed`, `sealed-subject-archived`, `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `purpose-sensitive`, `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid` | the operation routes `/v1/sealed/operations` (16.14 4b); a grant without `read` gets `404 sealed-unknown` for `version-unknown` and `sealed-subject-archived`; `sealed-head-moved`: a strict epoch was pinned while the signature was checked |
 | 403 | `sealed-operation-signer` | `POST /v1/sealed/operations/:op/{signature,revoke}`: the key is no signer of the strict sealing head of the scope (16.14 4a, 4b) |
 | 503 | `source-busy` | `POST /v1/sources`: the grant's or the instance's read budget has no place for the body (6.2, D429); header `Retry-After` and `retry_after_s` in seconds |
@@ -2505,7 +2507,8 @@ left out, since a sid is named per scope and the holder keeps one revocation fil
   `SshFingerprint`) and recipients (holder, kind, fingerprint), and exports the chain as signed
   (`groundnote-sealed-chain/1`: per epoch `tier`, `epoch`, `statement`, `signature`). Without the block every route
   answers `409 sealed-off`, a scope outside `sealed.scopes` `409 sealed-scope-off`. `POST /v1/sealed` answers
-  `503 sealed-busy` with `Retry-After` while its read budget has no place for the body (16.13 3d).
+  `503 sealed-busy` with `Retry-After` while its read budget has no place for the body (16.13 3d), and with
+  `Retry-After: 10` while the spawn budget of signed days has no place for the signature check (16.14 4e-1b).
 - **Rebase** (PR 2c-0, D423). An epoch with `supersedes` builds on `base` and voids the epochs `base+1 … epoch−1` of its
   chain, whose set hashes `voided` lists in this order. The voided rows stay stored (append-only, no gap); they are never
   pinned, confirmed or used for sealing. A rebase is checked exactly as the next epoch after `base`: strict against the
@@ -2914,7 +2917,7 @@ announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
 
 | Route | Channel, right | Does | PR |
 |---|---|---|---|
-| `POST /v1/sealed` | api, `sealed-write` | create `{scope, kind, subject, value}`, a multipart document (file limit `max_document_bytes`, the body 16 KiB more, only multipart on this route and the next), or `{…, blob, epoch}` sealed by the client → 201 `SealedMeta` | 3 |
+| `POST /v1/sealed` | api, `sealed-write` | create `{scope, kind, subject, value}`, a multipart document (file limit `max_document_bytes`, the body 16 KiB more, only multipart on this route and the next), or `{…, blob, epoch}` sealed by the client, with a day only beside `dates_statement` and `dates_signature` (a signer's `SealedDates`, 16.14 4e-1b) → 201 `SealedMeta` | 3, 4 |
 | `POST /v1/sealed/:scope/:sid/versions` | api, `sealed-write` | new content version; same bodies and body limit as `POST /v1/sealed` (a subject is resolved by an appended `sealed_version_subject` row, not here, 16.4) | 8 |
 | `GET /v1/sealed?scope=&subject=&kind=` · `GET /v1/sealed/resolve?ref=` | api, `read` | metadata, 50 per page · of one ref | 5 |
 | `POST /v1/sealed/operations` · `GET /v1/sealed/operations/:op?scope=` | api, `sealed-release` · `read` | draft → 201 with `op`, refs with kind and subject only for `read` (the signer tool reads the signed bytes) · the operation and its remaining releases | 4 |
@@ -4222,9 +4225,11 @@ document keeps its 90 s. In multipart the armored `dates_signature` arrives with
 a text field), which the host turns back into LF before the check. `SealedDates` without a day is refused by its
 schema with the issue `sealed-dates-empty`. The CLI prints `signing the days of <scope>/<sid>@<n> (instance <i>):
 valid_until <day|none>, document_date <day|none>, strict epoch <e>` on stderr. `GET /ops/sealed/:scope/verification`
-gains `dates_unbound` (refs) and `dates_stated` (a count). The CLI's own check after signing cannot be driven red with
-the real `ssh-keygen`, which refuses a key file whose halves differ; that test asserts `sealed-op-sign-failed` before
-the `POST`. Both days of a version lie in plaintext on the host (`sealed_version`, 16.4) and the envelope holds neither
+gains `dates_unbound` (refs) and `dates_stated` (a count). The CLI's own check after signing is tested with an
+exchangeable signing function (`sealedCreate`'s third argument), since the real `ssh-keygen` refuses a key file whose
+halves differ (`sealed-op-sign-failed`, also before the `POST`). `--ssh-keygen` without `--key` is a usage error;
+`prepareClientSeal` refuses a client day without a statement itself (`sealed-dates-unsigned`); a `503 sealed-busy` of the
+spawn budget is logged with outcome 503. Both days of a version lie in plaintext on the host (`sealed_version`, 16.4) and the envelope holds neither
 (16.5), so until now they are the host's word and P6 cannot compare them. They stay unencrypted and are bound against
 a change by the host through signed data: a signer signs them on the operator's machine when `sealed create` seals,
 the host stores the signature beside the version, and the holder checks signature and fields in 4e-2. No second
@@ -4358,7 +4363,9 @@ envelope inside the payload.
   or add a day to an undated one, and every reader (`SealedMeta`, the MCP tools, the approval page, the export) sees
   the host's columns; the alarm comes only at 4i or 4j, and a day added to a version the holder saw undated is caught
   by neither, since nothing is pinned for it (S1). Proposed follow-up, not in this cut: a reader-side CLI that checks
-  the statement against its own pin.
+  the statement against its own pin. (f) For PR 8 (an obligation): `sealed_version_dates` is append-only, its trigger
+  refuses every DELETE, so the deletion of sealed entries in PR 8 must cover this table too, as it covers the other
+  sealed tables, or its rows outlive the version they bind.
 
 **4e-2 Verification on the always-on holder.**
 
