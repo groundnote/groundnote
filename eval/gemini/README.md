@@ -81,7 +81,7 @@ queries without stage c in run 3, not from the judge.
 | Gemini `answers` | 0.3 | 0.77 | 0.93 | 2/42 | 549 | 1260 | 1.06 M | 0.00052 |
 | Gemini `answers` | 0.7 | 0.59 | 0.74 | 1/42 | 549 | 1260 | | |
 
-All thresholds 0.3–0.9 per judge: `eval/semantic/results/{jev,gemini-relevance,gemini-answers,gemini-score}-sweep.md`.
+All thresholds 0.3–0.9 per judge: `eval/semantic/results/{jev,gemini-relevance,gemini-answers,gemini-score}-sweep.md`. They were written before #156, so their "Per category" table and RSS line are empty; the JSON beside each (`sweep`) holds the per-category numbers.
 
 - **`answers`** is too strict: few false alarms, but Hit@5 drops to 0.85 at 0.5 already.
 - **`score`** matches `relevance` at 0.5 but falls steeply from 0.7 (Hit@5 0.84); its threshold
