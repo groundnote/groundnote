@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryConfig } from "../../../src/config/memory/index.js";
-import { ClaimedJob, ContextPack, ExtractionOutcome } from "../../../src/contracts/extraction.js";
+import { ClaimedJob, ContextPack, ExtractionOutcome, type ModelLimits, type RenderedPrompt } from "../../../src/contracts/extraction.js";
 import { EntryProposalBody } from "../../../src/contracts/kinds.js";
 import type { EntryProposal } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
@@ -8,7 +8,7 @@ import { intakeForSurface } from "../../../src/domain/kinds/proposal-port.js";
 import { KindsEntryStatePort } from "../../../src/domain/kinds/state-port.js";
 import { supportWindow } from "../../../src/domain/kinds/support-window.js";
 import { attachmentHolding, checkQuote } from "../../../src/domain/quote-check.js";
-import type { SourceVersion, VersionAttachment } from "../../../src/domain/source-read.js";
+import { readSourceVersion, type SourceVersion, type VersionAttachment } from "../../../src/domain/source-read.js";
 import { checkSourceContent, SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { quoteStartsIn } from "../../../src/extraction/check.js";
@@ -19,6 +19,7 @@ import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { renderPrompt } from "../../../src/extraction/prompt.js";
 import { segmentsIn, segmentsOf, WINDOW_OVERLAP_MAX_CHARS, windowsOf } from "../../../src/extraction/segments.js";
 import { QuoteSupportJudge } from "../../../src/extraction/support.js";
+import { ModelExtractionProbe, ModelRunner, type JobSource } from "../../../src/extraction/runner.js";
 import { jsonLogger } from "../../../src/log.js";
 import { parseRendered } from "../../../src/security/untrusted.js";
 import { proposal } from "../../decision/policy/refresh-fixture.js";
@@ -552,5 +553,66 @@ describe("a mail with attachment text only (D412)", () => {
     expect(claimed).toEqual([]);
     expect(outcomeOf(w)).toEqual({ state: "empty" });
     expect(checkQuote(w.db, { kind: "mail", id: MAIL, quote: QUOTE })).toBe("not-found");
+  });
+});
+
+describe("the mail limit and the shape of the 18 failed mail jobs (D436)", () => {
+  function storeMailOf(w: World, text: string, attachments: Omit<VersionAttachment, "n">[]): void {
+    const stored = storeSource(w.db, SourceRequest.parse(mailRequest({ text, attachments })), { feeder: "service:1", now: NOW });
+    if (!stored.ok) throw new Error(stored.conflict);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: MAIL, version: 1, extract: true });
+  }
+
+  it("takes max_tokens_per_job.mail on one path: config, the claim's grant, the error code, the probe and the status", async () => {
+    const LIMIT = 70_000;
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: { mail: LIMIT } } }));
+    worlds.push(w);
+    const limits = w.settings.memory.extraction.max_tokens_per_job;
+    expect(limits).toEqual({ jamie: 400_000, mail: LIMIT, chat: 400_000, notion: 400_000 });
+    storeMailOf(w, "Anbei der Abschlag der Beispiel Energie GmbH.", [file("Abschlag Strom März: 84,00 EUR.", "text-layer")]);
+    const job = ClaimedJob.parse((await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 }))[0]);
+    expect(job.max_tokens).toBeLessThanOrEqual(LIMIT);
+    const first = job.windows[0];
+    if (first === undefined) throw new Error("a window expected");
+    const calls: number[] = [];
+    const model = { complete: (_: RenderedPrompt, l: ModelLimits) => (calls.push(l.maxTokens), Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: { input_tokens: 1, output_tokens: 1, cost_usd: null } })) };
+    await new ModelExtractionProbe(model, limits).extract(first.pack);
+    expect(calls).toEqual([LIMIT]);
+    const status = extractionStatus(w.db, "acme", w.settings, w.now.at);
+    expect(status.source_kinds.mail.max_tokens_per_job).toBe(LIMIT);
+    // The head of the status is the largest over the kinds; what holds for a mail is source_kinds.mail.
+    expect(status.max_tokens_per_job).toBe(400_000);
+    const output = JSON.stringify({ nothing_found: true });
+    const answer = await w.service.deliver(job.job, { lease: job.lease, windows: job.windows.map((_, i) => ({ index: i + 1, output })), usage: { input_tokens: LIMIT, output_tokens: 1, cost_usd: null } });
+    expect(answer).toMatchObject({ ok: true, response: { outcome: { state: "failed", error: `token-limit:${String(LIMIT)}` } } });
+  });
+
+  it("reads a short mail with three attachments of 40,000 characters whole in windows of one part each, within the default limit and without token-limit", async () => {
+    const w = world();
+    worlds.push(w);
+    storeMailOf(w, "Guten Tag, anbei die Abrechnungen der Beispiel Energie GmbH.", [1, 2, 3].map((n) => ({ ...file(LARGE(n).slice(0, 40_000), "text-layer"), filename: `rechnung-${String(n)}.pdf` })));
+    const claimed: ClaimedJob[] = [];
+    const jobs: JobSource = {
+      claim: async (request) => {
+        const answer = (await w.service.claim(request)).map((j) => ClaimedJob.parse(j));
+        claimed.push(...answer);
+        return answer;
+      },
+      deliver: (job, request) => w.service.deliver(job, request),
+    };
+    // A model that bills by characters, at the 3 characters per token of the estimate.
+    const model = { complete: (prompt: RenderedPrompt) => Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: { input_tokens: Math.ceil((prompt.system.length + prompt.user.length) / 3), output_tokens: 300, cost_usd: null } }) };
+    expect(await new ModelRunner({ jobs, model, scopes: ["acme"], name: "internal", log: jsonLogger(() => undefined, () => w.now.at) }).tick(1)).toBe(1);
+    const [job] = claimed;
+    if (job === undefined) throw new Error("a claim expected");
+    const version = readSourceVersion(w.db, MAIL, 1);
+    if (version === undefined) throw new Error("the mail expected");
+    const read = new Set(job.windows.flatMap((window) => window.pack.segments.map((s) => s.n)));
+    expect([...read].sort((a, b) => a - b)).toEqual(segmentsOf(version).map((s) => s.n));
+    expect(job.windows.every((window) => new Set(window.pack.segments.map((s) => s.attachment?.n ?? 0)).size === 1)).toBe(true);
+    expect(new Set(job.windows.flatMap((window) => window.pack.segments.map((s) => s.attachment?.n ?? 0)))).toEqual(new Set([0, 1, 2, 3]));
+    const row = w.db.prepare("SELECT state, outcome, need_tokens AS need FROM extraction_job").get() as { state: string; outcome: string; need: number };
+    expect(row.need).toBeLessThan(1_000_000);
+    expect(row).toMatchObject({ state: "empty", outcome: '{"state":"empty"}' });
   });
 });

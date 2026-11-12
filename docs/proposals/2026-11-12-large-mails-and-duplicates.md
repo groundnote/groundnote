@@ -1,12 +1,13 @@
-# Large mails read whole, and repeats from the same source (proposal, not built)
+# Large mails read whole, and repeats from the same source (PR 1 built, PR 2 proposed)
 
-Status: proposal, not built. Basis: `origin/main` at 0481146 (2026-11-12), checked again at b498257 (same day):
+Status: PR 1 (D436) built on branch `feat/large-mail-budget`, D436 recorded in `docs/abweichungen.md`; PR 2 (D437)
+is a proposal, not built. Basis: `origin/main` at 0481146 (2026-11-12), checked again at b498257 (same day):
 two pull requests, each with its own decision record: **D436** (PR 1) and **D437** (PR 2), the next free numbers on
 that base; check them against `main` again before the merge. Scope migration of PR 1: **0045**, the next free scope
 number.
 
-Decided by the coordinator (2026-11-12), see §4: no full re-extraction (Q1, the way to it is open, §2.5); default
-`max_tokens_per_job.mail` 1 000 000 (Q2); no claim in parts, a mail above 200 windows waits loudly (Q3); runner and
+Decided by the coordinator (2026-11-12), see §4: no full re-extraction, by option C of §2.5 (Q1); default
+`max_tokens_per_job.mail` 1 000 000 and a claim reserves the need of its job (Q2); no claim in parts, a mail above 200 windows waits loudly (Q3); runner and
 server ship together, no versioned route, a breaking change recorded in D436 (Q6). The requeue of the mails cut so
 far is a follow-up PR, not part of PR 1.
 
@@ -120,8 +121,14 @@ batch size (`src/extraction/batch.ts:94-97`).
   far more than any limit, so it waits as `job-limit` like any other. Decided (Q3): no claim in parts; such a mail
   waits and `extraction-job-limit` names it, a claim in parts comes only once doctor shows one.
 - **Default.** Decided (Q2): `max_tokens_per_job.mail` defaults to 1 000 000. Completeness comes before the limit,
-  the monthly budgets are the brake on cost; the description in `src/config/memory/index.ts:74-85` and
-  `docs/configuration.md` says so. Reserving a claim by `need_tokens` instead of the limit is a follow-up PR.
+  the monthly budgets are the brake on cost; the description in `src/config/memory/index.ts` and the configuration
+  reference say so.
+- **Reservation (built in PR 1).** A claim grants its job `grantedTokens` = min(`need_tokens`, limit), the need with
+  one retry, and reserves exactly that; `max_tokens` of the claim is the grant less what earlier attempts booked, so
+  no job spends more of the cap than it holds. Before the claim the need is estimated from the text (`claimNeed`,
+  9 500 tokens fixed part per window); `prepare` measures the rendered prompts, and a larger need that no longer fits
+  the cap sends the job back to `budget` (`extraction-cap-held`). A job that passes its grant anyway ends
+  `failed(token-limit:<limit>)`, at most one call over its grant.
 - **Lease.** Windows run one after another (`runner.ts:67-79`) and the lease is `claim_seconds` (default 900,
   `src/config/memory/index.ts:96`). A claim holds `claim_seconds × ceil(windows / 10)`, so a job of 25 windows does
   not lose its lease halfway.
@@ -153,8 +160,8 @@ and profile), proven by `test/memory/extraction/service.test.ts:571`. `p4` also 
 (`src/memory/ops.ts:67`, D347): the profile goes live only after a green quality run of `p4`, which is a quality run,
 not a re-extraction.
 
-Decided (Q1): no full re-extraction. Every way to it changes that contract, so it needs a decision of the
-maintainers (open, no code yet):
+Decided (Q1): no full re-extraction, by option C (coordinator, 2026-11-12; built in 01a8fc3, recorded in D436 and
+`docs/memory.md` §2). The options were:
 
 - **A. Keep `p3` although the prompt changes.** Refused: `PROMPT_VERSION` would no longer name the prompt, the
   provenance of every new job would be wrong and the quality gate would not measure the new prompt.
@@ -216,15 +223,13 @@ the result response; CHANGELOG.
 
 ### 2.9 Risks
 
-- Until the way of §2.5 is decided, `p4` would re-extract the whole store on the first claim; PR 1 does not merge
-  before that decision.
-- With a default of 1 000 000 every mail claim reserves the price of 1 000 000 tokens (M1), so a scope with a small
-  monthly budget holds mail claims earlier; reserving by `need_tokens` is the follow-up of Q2.
+- `p4` changes the quality fingerprint: it goes live only after a green quality run of `p4`.
+- A job not measured yet (its version cannot be read) still reserves its whole limit, 10 USD for a mail at the
+  default with `claude-sonnet-5-5`.
 - Whole attachments send more personal data to the provider (identity cards, contracts); bounded only by
   `providers_allowed` until the sealed vault exists, as D414 says.
 - A factor of 3 holds jobs that would fit, or lets one through the backstop; `extraction-estimate` shows which.
-- The reservation follows `max_tokens_per_job`: raising the mail limit for rare large mails raises the reservation
-  of every mail claim (M1).
+- The batch correction run repeats the whole job, not only the refused windows.
 
 ## 3. PR 2: the same statement from the same source files no proposal (D437)
 
@@ -292,11 +297,11 @@ part of PR 2.
 1. `p4` re-extracts every stored version. Accept, over the batch lane, or first only the mails whose outcome holds
    `attachments_not_read`? A partial run would need a new requeue path; the prompt rule allows no exception.
    **Decided (coordinator, 2026-11-12):** no full re-extraction; the requeue of the mails cut so far is a follow-up
-   PR. **Still open:** the way, option B or C of §2.5; both change `docs/memory.md` §2.
+   PR. The way: option C of §2.5 (coordinator, 2026-11-12).
 2. Default of `max_tokens_per_job.mail`: keep 100 000 (a contract of about 100 pages waits loudly) or set it from the
    needs of the 18 failed mails after a dry measurement? A higher value raises the reservation of every mail claim
    (M1); reserving by `need_tokens` is a possible follow-up. **Decided (coordinator, 2026-11-12):** 1 000 000;
-   the reservation by `need_tokens` is a follow-up PR.
+   a claim reserves `need_tokens`, at most the limit; both built in PR 1.
 3. Mails above 200 windows: claim one job in parts now (stored window outputs, scope data under redaction), or only
    once `extraction-job-limit` shows one? **Decided (coordinator, 2026-11-12):** no claim in parts; such a mail
    waits loudly (doctor).

@@ -53,12 +53,15 @@ with its quote; the current amount comes from the CRM at answer time (§7).
 Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an operator sets `enabled`.
 
 - **Trigger.** A feeder, a connector or `POST /v1/sources` that stores a source or source version creates the
-  `extraction_job` in the same write. A changed `profileHash()` means a new job for every source version it covers.
+  `extraction_job` in the same write. A changed `profileHash()` means a new job for every source version it covers,
+  except where the new prompt version names the old one as superseded without re-extraction (`p4` supersedes `p3`,
+  D436): an ended job of the superseded hash stays the result of its version, an open one moves to the new hash.
 - **Context pack.** Built by code: the framed source (invariant 11), participants with their resolved entities (§4), up to
   `MAX_CANDIDATES` entries from search a+b over the source text, from version 2 the entries of this source and the changed
   segments, and the scope's `trait_keys`. A long source is cut into overlapping windows; a quote is checked inside its window.
-  A mail's attachments with wording (`text-layer`, `ocr`) follow its paragraphs as segments without speaker, up to
-  40,000 characters per mail, the rest named in the prompt, the log and the job's outcome (D414).
+  A mail's attachments with wording (`text-layer`, `ocr`) follow its paragraphs as segments without speaker, each read
+  whole (D414, D436). The windows of a mail are cut per part, mail text and each attachment apart, and an attachment
+  window carries the sender and the start of the mail text as `mail_context`, not to be cited.
 - **Output.** `ExtractionModel` has no parameter for tools. A model returns `ExtractionResult`, with `nothing_found: true`
   when there is nothing; silence is no result. `supersedes`, `corroborates` and `answers` come only from the pack; `said_at`,
   the timestamp and the speaker from the cited segment. A new entity is a `new:<n>` handle declared in `new_entities`; `ensure` keys it
@@ -77,18 +80,22 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
 - **Provider.** `memory.extraction.provider` must be in `providers_allowed`, else the job ends as `skipped(provider-not-allowed)`.
 - **Cost.** A monthly cap per scope (`extraction_usd_month`, default in `memory.budgets`, per scope in
   `memory.scopes.<s>.budgets`) and `max_tokens_per_job`. At the cap a job waits in `budget` and is released later, never
-  dropped. A claim reserves the most a job can be booked at, `max_tokens_per_job` at the dearest rate of the price
-  (`maxCostUsd`), and is refused while booked cost, the reservations of the jobs claimed now and its own would pass the
-  cap; a reservation goes with the lease (delivered, failed, retry, lease run out), and the cap counts as reached once
-  booked cost leaves no room for one reservation; `extraction status` names it (`reserve_usd_job`), and the `doctor`
+  dropped. A claim grants its job the tokens of its measured need with one retry, at most `max_tokens_per_job`, and
+  reserves exactly these at the dearest rate of the price (D436); the runner may spend no more (`max_tokens`). The need
+  is estimated from the text before the claim and measured on the rendered prompts in `prepare`; a larger measured need
+  that no longer fits sends the job back to `budget`. A claim is refused while booked cost, the reservations of the
+  jobs claimed now and its own would pass the cap; a reservation goes with the lease (delivered, failed, retry, lease
+  run out), and the cap counts as reached for a kind once booked cost leaves no room for its smallest open job;
+  `extraction status` names the largest reservation of an open job per kind (`reserve_usd_job`), and the `doctor`
   line `extraction-cap` fails while it is above a scope's cap other than 0, since no job would start. An open Message Batch (D415, switch per scope, docs/memory/extraction.md) holds half of its jobs' reservations until collected. `cost_usd: null` on a subscription is booked at `memory.extraction.price`, else at the model's list price
   (`src/config/memory/prices.ts`), cache reads and writes in the usage at their own rates, the rest of the input at the
   input price; an enabled extraction whose model has neither
   is refused (`extraction-needs-price`, practice test 3, Q15). `max_tokens_per_job` counts input, cached input included,
-  and output of every call of a job, per kind of source (`source.kind`): `jamie` 400 000 (Q14), `mail` 100 000 (M1),
-  `chat` and `notion` 400 000; a number holds for every kind. The reservation of a claim follows the kind of its job. A
-  job at its limit ends as `failed(token-limit:<limit>)`, which `extraction status` (`source_kinds.<kind>.token_limit`)
-  and the `doctor` line `extraction-token-limit` show per kind.
+  and output of every call of a job, per kind of source (`source.kind`): `jamie` 400 000 (Q14), `mail` 1 000 000
+  (D436), `chat` and `notion` 400 000; a number holds for every kind. A job whose measured need passes it makes no call
+  and waits in `budget` as `job-limit` until the limit allows it (`doctor` line `extraction-job-limit`). A job that
+  reaches its grant or limit anyway (the estimate fell short) ends as `failed(token-limit:<limit>)`, which `extraction
+  status` (`source_kinds.<kind>.token_limit`) and the `doctor` line `extraction-token-limit` show per kind.
 - **Retry.** Transient failures follow `RETRY_DELAYS_S`, then `failed`. An invalid output gets `INVALID_OUTPUT_RETRIES`
   further attempt with the remedy of the check (P5), then `rejected_output`.
 - **Completeness.** Every stored source version has exactly one result per profile (`RESULT_STATES`). A source version without
