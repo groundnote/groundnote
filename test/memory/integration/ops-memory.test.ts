@@ -55,6 +55,10 @@ describe("the memory routes of the ops socket (docs/memory/extraction.md §6, do
       insert(db, "extraction_job", { seq: 1, id: "j-0001", source_id: "jamie:cut", source_version: 1, profile_hash: hash, state: "failed", outcome: JSON.stringify({ state: "failed", error: "token-limit:300000" }), created_at: at, updated_at: at });
     }
     const states = (): unknown[] => files.map((db) => db.prepare("SELECT state FROM extraction_job").pluck().get());
+    const preview = await (await s.ops("/ops/extraction/acme/backfill", { cut: true, dry_run: true })).json();
+    expect(preview).toMatchObject({ scope: "acme", created: 1, cut: { token_limit: 1 }, dry_run: { versions_without_job: 0, queued_again: 1 } });
+    expect(states()).toEqual(["failed", "failed"]);
+    expect((await s.ops("/ops/extraction/acme/backfill", { cut: true, expired: true })).status).toBe(400);
     expect(await (await s.ops("/ops/extraction/acme/backfill", { cut: true })).json()).toEqual({ scope: "acme", created: 1, cut: { token_limit: 1, attachments_not_read: 0, token_limit_held: 0 } });
     expect(states()).toEqual(["queued", "failed"]);
     expect(await (await s.ops("/ops/extraction/acme/backfill", { cut: true })).json()).toEqual({ scope: "acme", created: 0, cut: { token_limit: 0, attachments_not_read: 0, token_limit_held: 0 } });

@@ -49,10 +49,10 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `propose` | `POST /v1/proposals` | api | propose |
 | `rule retract` | `POST /v1/rules/:id/retract` | api | propose, only auto-adopted versions |
 | — (no command yet, PR 5) | `POST /v1/sealed` `{scope, kind, subject, value, valid_until?}` → 201 `SealedMeta`, `pending` (architecture.md §16.10, §16.13 3b); `409 sealed-off` without the `sealed` block, `409 sealed-scope-off` outside `sealed.scopes`, `409 sealed-no-sealing-head` without a sealing head of the chain; no answer and no error holds the value. A document as `multipart/form-data` with the fields `scope`, `kind`, `subject` (JSON), `valid_until?`, `document_date?` and exactly one part `file`, whose own `content-type` is the media type (`400 sealed-media-type` outside `type/subtype` in lower case) and whose file name is dropped (§16.13 3d); the file may hold `sealed.max_document_bytes` (default and ceiling 20 MiB) and the multipart body 16 KiB more, a JSON value 256 KiB, picked by the `content-type` before the body is read (`413 payload-too-large`); the document limit only for a grant with `sealed-write` and a scope under `sealed.scopes`; before a byte is read `403 channel-not-allowed` without `sealed-write` and `503 sealed-busy` with `Retry-After` while other documents are read and sealed; a body has 90 s to arrive (`408 read-timeout`) | api | sealed-write |
-| — (no command yet, 4c) | `POST /v1/sealed/operations` `{scope, purpose: {code, note}, refs: [{ref}], requesters, sinks, max_releases, not_after}` → 201 `{op, scope, refs, not_after, created_at}`, refs with kind, subject and labels only for `read`; the host sets them from the store (architecture.md §16.14 4b) | api | sealed-release |
-| — (no command yet, 4c) | `GET /v1/sealed/operations/:op?scope=` → `{op, scope, statement, remaining_releases, signed, revoked}`, `statement` the exact bytes `sealed op sign` signs | api | read |
-| — (no command yet, 4c) | `POST /v1/sealed/operations/:op/signature?scope=` `{signature}` over the stored bytes, checked against the strict sealing head | api | sealed-release |
-| — (no command yet, 4c) | `POST /v1/sealed/operations/:op/revoke?scope=` `{statement, signature}`, a signed `SealedRevoke` `revoke-op` for this operation, stored once | api | sealed-release |
+| `sealed op new --scope <s> --purpose <code> [--note <text>] --ref <ref>… --requester <grant>… --sink <sink>… --max-releases <n> --not-after <instant>` | `POST /v1/sealed/operations` `{scope, purpose: {code, note}, refs: [{ref}], requesters, sinks, max_releases, not_after}` → 201 `{op, scope, refs, not_after, created_at}`, refs with kind, subject and labels only for `read`; the host sets them from the store (architecture.md §16.14 4b) | api | sealed-release |
+| `sealed op show <op> --scope <s>` (and the first step of `sign`) | `GET /v1/sealed/operations/:op?scope=` → `{op, scope, statement, remaining_releases, signed, revoked}`, `statement` the exact bytes `sealed op sign` signs; the CLI shows only its signed values, control and bidi characters as `[U+XXXX]` | api | read |
+| `sealed op sign <op> --scope <s> --instance <name> --key <file> [--pin-dir <dir>] [--ssh-keygen <path>]` | `POST /v1/sealed/operations/:op/signature?scope=` `{signature}` over the stored bytes, checked against the strict sealing head; the CLI checks the draft against its own pin and revocations and the sealing head of every kind from `GET /v1/sealed/:scope/next` against its pin as `sealed create` does (`sealed-host-behind-pin`, `sealed-chain-fork`, `sealed-host-below-floor`: exit 3; the grant needs `sealed-write` too), asks `ja`, signs with `ssh-keygen -Y sign -n groundnote-sealed-op` outside any SSH session (read from `SSH_CONNECTION` and `SSH_CLIENT`: a guard against a slip, no boundary) and checks the signature against the pinned strict epoch before it sends it (architecture.md §16.14 4c); another instance is the alarm `sealed-instance-mismatch`, exit 3 | api | sealed-release |
+| `sealed op revoke <op> --scope <s> --instance <name> --key <file> [--pin-dir <dir>] [--ssh-keygen <path>]` | `POST /v1/sealed/operations/:op/revoke?scope=` `{statement, signature}`, a signed `SealedRevoke` `revoke-op` for this operation, stored once | api | sealed-release |
 | `entity resolve` | `GET /v1/entities/resolve` | api | read |
 | `entity list` | `GET /v1/entities?scope=&page=` | api | read |
 | `entity tree` | `GET /v1/entities/:id/tree` | api | read |
@@ -496,7 +496,7 @@ refresh token never reaches the CLI.
 
 ```
 groundnote extraction status <scope> [--json]
-groundnote extraction backfill <scope> [--expired] [--cut] [--json]
+groundnote extraction backfill <scope> [--expired | --cut] [--dry-run] [--json]
 ```
 
 `status` prints the extraction jobs of the scope by state, overdue and over-volume jobs, the failed jobs of the
@@ -507,16 +507,22 @@ every stored version without one under the current profile, and again the profil
 `profile-replaced` or by a fault of the service (`deliver-failed:*`), and the jobs a secret scan of another or an
 unknown ruleset rejected (`rejected_code` `secret-detected`, D411; the first claim after a start does this too). `--expired` also queues the jobs whose lease ran
 out after the last retry (`lease-expired`), e.g. after a subscription runner was at its limit; attempts, invalid
-attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. `--cut` also queues, under the current profile, the
-versions a job read only in part (D438): jobs ended as `failed(token-limit:<n>)`, of the current profile and of a
+attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. `--cut` queues only, under the current profile, the
+versions a job read in part (D438), and none of the plain backfill above, so it goes without `--expired`: jobs ended as `failed(token-limit:<n>)`, of the current profile and of a
 prompt version it supersedes, and results of a superseded prompt version that name `attachments_not_read` (the current
 one never writes it). A `token-limit` job stays failed while `max_tokens_per_job` of its kind is no higher than `<n>`,
 as `doctor` judges it. The old job of a superseded version stays as its history and the version gets a new job; a
 `token-limit` job of the current profile runs again in place, its entries go, its usage stays and no longer counts
 against its grant (a new pass, scope migration 0047). A version that has a job of the current profile already gets none, so a second
-call queues nothing. The body is `{expired?: boolean, cut?: boolean}`; the answer is `{scope, created}`, where `created`
-counts new and requeued jobs, and with `--cut` also `cut: {token_limit, attachments_not_read, token_limit_held}`: the part of
-`created` the switch queued per reason, and the token-limit jobs it held back ([memory/extraction.md](memory/extraction.md), "Known limits").
+call queues nothing. `--dry-run` runs the same call in a transaction it rolls back and keeps nothing: the answer shows
+what would be queued, with `dry_run: {versions_without_job, queued_again, over_limit, need_tokens, max_usd}`, the jobs a
+version without a job would get, the ended jobs that would run again, the jobs that would wait as `job-limit`, the tokens
+the claims of the others would grant by the estimate from the text, and those tokens at the dearest rate of the price
+(at the batch price on the batch lane, as the claim reserves them; null without a price), an upper bound of the cost. The body is `{expired?: boolean, cut?: boolean, dry_run?: boolean}`,
+`cut` with `expired` is refused (`400 validation-failed`); the answer is `{scope, created}`, where `created` counts new
+and requeued jobs (with `--dry-run`: would queue), and with `--cut` also `cut: {token_limit, attachments_not_read,
+token_limit_held}`: the jobs the switch queued per reason, and the token-limit jobs it held back
+([memory/extraction.md](memory/extraction.md), "Known limits").
 
 ### `restore`
 

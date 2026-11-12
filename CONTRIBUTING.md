@@ -60,6 +60,11 @@ pnpm test
 Run all three before opening a pull request. Do not disable lint rules or use `any` to silence
 the type checker.
 
+`pnpm test` runs two Vitest projects: `unit` with all other test files on four workers, then
+`load-probes` (`test/http/load-probes.test.ts`) once `unit` has finished, on one worker, because it times a
+search against a fixed limit and the other files would slow it down. `pnpm test --project
+load-probes` runs only the timed probes.
+
 Other checks, for when you touch the matching area:
 
 | Command | What it covers |

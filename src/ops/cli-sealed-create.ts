@@ -22,7 +22,7 @@ import { CommandError, CommandUsageError, emit, EXIT, isRecord, renderHuman, typ
  * padding; whether the envelope inside names this scope, sid, kind and subject only a holder checks (PR 4).
  */
 
-const NextAnswer = z.object({ sid: Sid, tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1), set_sha256: Sha256 }).strict();
+export const NextAnswer = z.object({ sid: Sid, tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1), set_sha256: Sha256 }).strict();
 type NextAnswer = z.infer<typeof NextAnswer>;
 
 /** How the host's sealing head compares with the own pin: sealable, the pin behind (exit 1) or an alarm (exit 3). */

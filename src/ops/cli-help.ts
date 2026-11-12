@@ -167,10 +167,16 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     examples: ["groundnote extraction status acme"],
   },
   "extraction backfill": {
-    usage: ["groundnote extraction backfill <scope> [--expired] [--cut] [--json]"],
+    usage: ["groundnote extraction backfill <scope> [--expired | --cut] [--dry-run] [--json]"],
     about:
-      "Queues an extraction job for every current source version of the scope that has none for the current profile, and again the jobs a fault of the service ended (ops socket). --expired also queues the jobs whose lease ran out after the last retry (failed lease-expired). --cut also queues, under the current profile, the versions a job read only in part: failed token-limit:<n>, also of a superseded prompt version, and old results that name attachments_not_read; the old jobs stay as their history (D438).",
-    examples: ["groundnote extraction backfill acme", "groundnote extraction backfill acme --expired", "groundnote extraction backfill acme --cut"],
+      "Queues an extraction job for every current source version of the scope that has none for the current profile, and again the jobs a fault of the service ended (ops socket). --expired also queues the jobs whose lease ran out after the last retry (failed lease-expired). --cut queues only, under the current profile, the versions a job read in part: failed token-limit:<n>, also of a superseded prompt version, and old results that name attachments_not_read; nothing else, and the old jobs stay as their history (D438). --dry-run counts what the call would queue and the tokens and cost at most of it, and queues nothing.",
+    examples: [
+      "groundnote extraction backfill acme --dry-run",
+      "groundnote extraction backfill acme",
+      "groundnote extraction backfill acme --expired",
+      "groundnote extraction backfill acme --cut --dry-run",
+      "groundnote extraction backfill acme --cut",
+    ],
   },
   "eval run": {
     usage: ["groundnote eval run [--scope <s>] [--json]"],
@@ -248,6 +254,17 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     about:
       "Seals a value or a document on this machine with an api grant that holds sealed-write: the value comes on stdin (typed without echo at a terminal), never as an argument. Asks the host for the next sid and its sealing head and compares them with the own pin store: a host ahead of the pin is sealed-pin-behind (run sealed chain pin), a host behind the pin is the alarm sealed-host-behind-pin and another hash under a pinned epoch the alarm sealed-chain-fork, standard offered for a kind the pinned strict epoch floors the alarm sealed-host-below-floor, each exit 3 with nothing sealed. Encrypts only to the pinned set, never to one the host sends.",
     examples: ["printf '%s' \"$VALUE\" | groundnote sealed create --scope acme --kind tax-id --subject entity/acme-e0042 --instance home"],
+  },
+  "sealed op": {
+    usage: [
+      "groundnote sealed op new --scope <s> --purpose <code> [--note <text>] --ref <ref> [--ref …] --requester <grant> [--requester …] --sink <sink> [--sink …] --max-releases <n> --not-after <instant> [--json]",
+      "groundnote sealed op show <op> --scope <s> [--json]",
+      "groundnote sealed op sign <op> --scope <s> --instance <name> --key <file> [--pin-dir <dir>] [--ssh-keygen <path>] [--json]",
+      "groundnote sealed op revoke <op> --scope <s> --instance <name> --key <file> [--pin-dir <dir>] [--ssh-keygen <path>] [--json]",
+    ],
+    about:
+      "The signer tool for operations, on the signer's own machine with an api grant that holds sealed-release. new drafts through the host, which sets kind, subject and labels; show prints the stored statement as the host stores it. sign fetches the draft and refuses bytes that are not canonical, a ref outside the scope, a not_after more than 7 days after this clock or created_at and a created_at in the future (sealed-operation-lifetime), the redaction marker as label (sealed-op-label-redacted), a sid you locked or deleted (sealed-op-sid-revoked), a scope without a pinned strict epoch (sealed-pin-behind) and a key outside it (sealed-operation-signer); another instance is the alarm sealed-instance-mismatch with exit 3. Like sealed create it asks the host's sealing head for every kind of the operation (the grant needs sealed-write too) and signs only where it equals the pin: a host ahead is sealed-pin-behind, a host behind the pin sealed-host-behind-pin, another hash sealed-chain-fork and standard offered for a kind the pinned strict epoch floors sealed-host-below-floor, each an alarm with exit 3. It then shows only the signed values, control and bidi characters made visible as [U+XXXX], requesters as stated by the host, the bound over the releasing holders of the pinned chains and not_after in UTC and Europe/Berlin, asks ja and signs with ssh-keygen -Y sign -n groundnote-sealed-op (--key: the .pub of a key in the local agent such as Secretive, or a key file), never in an SSH session (read from SSH_CONNECTION and SSH_CLIENT: a guard against a slip, no boundary). revoke signs a revoke-op, keeps it under sealed-signer/<instance>/<scope>/ beside the pins and warns until every holder has sent a receipt.",
+    examples: ["groundnote sealed op sign op-abcdef123456 --scope acme --instance home --key ~/.ssh/signer.pub"],
   },
   "keyholder enroll": {
     usage: [

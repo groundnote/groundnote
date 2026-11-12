@@ -93,11 +93,15 @@ function readPins(dir: string, tier: Tier): PinnedEpoch[] {
   return parseLines(path, tier, readFileSync(path, "utf8"));
 }
 
-function withLock<T>(dir: string, name: string, run: () => T): T {
+/**
+ * The lock of the shared writer (`atomic-file.ts`) with the pin store's code: the pin store and the signer tool's
+ * local state (4c) both take it, so a busy lock is `sealed-pin-store-busy` for either.
+ */
+export function withLock<T>(dir: string, name: string, run: () => T): T {
   try {
     return withFileLock(dir, name, run);
   } catch (error) {
-    if (error instanceof FileLockBusy) throw new PinStoreError("sealed-pin-store-busy", `${error.lock} exists: another pin runs, or one crashed (then remove the file)`);
+    if (error instanceof FileLockBusy) throw new PinStoreError("sealed-pin-store-busy", `${error.lock} exists: another run holds it, or one crashed (then remove the file)`);
     throw error;
   }
 }

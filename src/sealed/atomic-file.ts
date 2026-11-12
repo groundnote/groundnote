@@ -3,9 +3,9 @@ import { closeSync, fsyncSync, linkSync, openSync, renameSync, rmSync, writeSync
 import { join } from "node:path";
 
 /**
- * The one writer of small local files of the sealed store (pin store, the channel's TLS key): a temporary file with a
- * unique name created exclusively (0600), synced, moved into place and the directory synced, so a crash leaves the old
- * file or the new one, never a part. Shared since the 4d-1 review (R4).
+ * The one writer of small local files of the sealed store (pin store, the signer tool's state of 4c, the channel's TLS
+ * key): a temporary file with a unique name created exclusively (0600), synced, moved into place and the directory
+ * synced, so a crash leaves the old file or the new one, never a part. Shared since the 4d-1 review (R4).
  */
 
 /** The target exists and the write was `exclusive`. */

@@ -10,11 +10,20 @@ All notable changes to this project are documented here. The format follows
 
 - `groundnote extraction backfill <scope> --cut` (D438) queues again, under the current profile, the mails a job read
   only in part: jobs ended as `failed(token-limit:<n>)` and `p3` results that name `attachments_not_read`, nothing
-  else. The old `p3` job stays as the history of its version; a second call queues nothing. A token-limit job stays failed while the
+  else: it no longer runs the plain backfill beside (versions without a job, jobs a fault ended), and it goes without
+  `--expired`. `--dry-run` answers what a call would queue, the tokens its claims would grant by the estimate and their
+  cost at most (`dry_run`), and keeps nothing. The old `p3` job stays as the history of its version; a second call queues nothing. A token-limit job stays failed while the
   limit of its kind is no higher than the one it ran into (`cut.token_limit_held`). A job queued again in place, also
   the rerun of a `secret-detected` rejection and a job `backfill` revives, starts a new token pass (scope migration 0047): its earlier usage no
   longer counts against its grant. The answer counts the queued jobs per reason under `cut`; the `doctor` remedy of `extraction-token-limit` names the switch. Run it once
   per scope after the update, after raising the limit if `extraction-token-limit` warns ([extraction guide](docs/guide/extraction.md#queue-again-the-mails-read-in-part)).
+- Signer tool `groundnote sealed op new|show|sign|revoke` (architecture.md §16.14 4c, D434) on the signer's own machine:
+  `sign` checks the draft against the local pin store and the own revocations (canonical bytes, instance with the alarm
+  `sealed-instance-mismatch` and exit 3, refs in scope, the lifetime of 7 days against its own clock, the redaction
+  marker, a locked or deleted sid, the signer in the pinned strict epoch), shows only the signed values with control and
+  bidi characters made visible and `not_after` in UTC and Europe/Berlin, asks `ja`, signs with `ssh-keygen -Y sign -n
+  groundnote-sealed-op`, never in an SSH session, and checks the signature locally before it is sent; `revoke` keeps
+  every `revoke-op` under `sealed-signer/<instance>/<scope>/` and warns until every holder has sent a receipt (4h).
 - Sealed operations on the host (architecture.md §16.14 4b, D434), off without the `sealed` block: the right
   `sealed-release` on `mcp` and `api`, the config keys `sealed.purposes` and `sealed.release.operation_max_days` (1 to 7,
   default 7), scope migration 0046 (`sealed_operation`, `sealed_operation_signature`, `sealed_operation_revoke`,

@@ -3632,8 +3632,8 @@ below (F4 and F5 by the operator).
   is a manual proof named per sub-PR: on the MacBook for a signer with Secretive and Touch ID; on the always-on
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
-- **Migrations.** Ops and scope count separately. Reserved (D434): scope 0046 4b, scope 0047 4g, scope 0048 4j, ops 0044
-  4f-1 (scope 0045 is taken by the extraction need, D436; ops 0043 by the agent grants, D433). Before every push against `main` the numbers are checked against
+- **Migrations.** Ops and scope count separately. Reserved (D434): scope 0046 4b, scope 0048 4g, scope 0049 4j, ops 0044
+  4f-1 (scope 0045 is taken by the extraction need, D436, scope 0047 by the extraction pass, D438; ops 0043 by the agent grants, D433). Before every push against `main` the numbers are checked against
   `origin/main`.
 - **Authentication.** 4b (right `sealed-release`), 4d-1 (channel), 4g (release audit on `approval`) and 4h (the direct
   path, which takes signed statements from the network) touch authentication and the approval channel; issue #82
@@ -3730,10 +3730,10 @@ never touch the same files at the same time.
 | 4e full verification | 4d-2 | – | holder file: `identity`, `age` | always-on holder's machine |
 | 4f-1 integrity manifest | 4c, 4d-2 | ops 0044 | – | MacBook, Touch ID |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
-| 4g release on the host | 4b, 4d-1 | scope 0047 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
+| 4g release on the host | 4b, 4d-1 | scope 0048 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
 | 4i release on the holder | 4e, 4f-1, 4g, 4h | – | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
-| 4j re-seal of `standard` | 4i | scope 0048 | – | always-on holder's machine |
+| 4j re-seal of `standard` | 4i | scope 0049 | – | always-on holder's machine |
 
 **4a Contract: statements, pure checks** (built 2026-11-11; the schemas in 16.5 and 16.8, the functions below 16.5).
 No route, no migration, no process, no config key. Proposed and built so, open for the review: the ids `ReleaseId`
@@ -3817,7 +3817,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
   `ssh-keygen`; the signature route decides by the signed statement alone (16.10); no existence leak; personal data in
   `statement` classified; no MCP path.
 
-**4c Signer tool `groundnote sealed op`.** Runs on the operator's machine, like `sealed create` (3e).
+**4c Signer tool `groundnote sealed op`** (built 2026-11-12, D434; the manual proof with Secretive and Touch ID is open). Runs on the operator's machine, like `sealed create` (3e). Proposed and built so, open for the review: `sign` and `revoke` take the pinned strict epoch of `--scope` from the local pin store; none pinned is `sealed-pin-behind` (exit 1, as in 3e), a key outside it `sealed-operation-signer`, both before the host is asked, and every signature is checked locally with `verifyOperation` (or `verifyScopeStatement` for the `revoke-op`) against that epoch before it is sent. The read answer of 4b names no sealing head, so `sign` asks `GET /v1/sealed/:scope/next?kind=` for every kind of the operation, as 3e does (the grant needs `sealed-write` besides `sealed-release`), and compares each head with `comparePin` of `sealed create`: it signs only where the head equals the pinned epoch; a host ahead of the pin is `sealed-pin-behind`, a host behind it `sealed-host-behind-pin`, another hash `sealed-chain-fork`, both alarms with exit 3. `--key <file>` is what `ssh-keygen -Y sign -f` takes: the `.pub` of a key in the local agent (Secretive) or a key file, its public key read from the `.pub`. "Never through a forwarded agent": `sign` and `revoke` refuse to run in an SSH session (`SSH_CONNECTION` or `SSH_CLIENT` set, `sealed-op-forwarded-agent`) and pass `ssh-keygen` only `HOME` and `SSH_AUTH_SOCK`. Further CLI codes: `sealed-op-declined` (no `ja`), `sealed-op-sign-failed`, `sealed-signer-state-corrupt`. The label check against the own newest confirmation is built with an empty list until PR 6 fills it. The bound shown (Q9) is `max_releases` × the releasing holders of the pinned chains, counted as distinct ids as an upper bound: the interactive holders of the strict chain, those of the standard chain where it is pinned, and its always-on holder only where it is pinned and a ref's kind is not floored by the pinned strict epoch. The SSH session check reads environment variables: it guards against a slip, it is no boundary. Shown host texts are made visible, cut to 30 combining marks with `[+n marks]` where a run was cut, and JSON-quoted. The `revoke-op` warning names every holder with a `signing_key` of the pinned chains (P14) and the holder stop as the remedy until 4h brings receipts.
 
 - Files: `src/ops/cli-sealed-op.ts`: `sealed op new` (draft through the API, prints the op), `sealed op show <op>`,
   `sealed op sign <op> --scope <s> --instance <name> --key <file.pub>`, `sealed op revoke <op> --scope <s> --instance
@@ -3832,15 +3832,18 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 - Local state: `$XDG_CONFIG_HOME/groundnote/sealed-signer/<instance>/<scope>/` beside the pin store (0700, files
   0600, written by rename under a lock): every revocation it signed; receipts join with 4h.
 - Migrations: none. Codes (CLI): `sealed-operation-lifetime` (4a), `sealed-op-label-redacted`,
-  `sealed-op-label-mismatch`, `sealed-op-sid-revoked`, `sealed-statement-not-canonical`; alarm with exit 3:
-  `sealed-instance-mismatch` (D424).
+  `sealed-op-label-mismatch`, `sealed-op-sid-revoked`, `sealed-statement-not-canonical`, and as built
+  `sealed-op-declined`, `sealed-op-forwarded-agent`, `sealed-op-sign-failed`, `sealed-signer-state-corrupt`, with
+  `sealed-pin-behind` and `sealed-operation-signer` reused; alarms with exit 3: `sealed-instance-mismatch` (D424),
+  `sealed-host-behind-pin`, `sealed-chain-fork` and `sealed-host-below-floor` (3e, through `comparePin`).
 - Tests: `test/ops/sealed-op.test.ts` against the in-process host with an ed25519 test signer: new → sign → stored;
   the host changes the draft between `show` and `sign`; another instance; 7 days + 1 ms; a future `created_at`; the
-  redaction marker; a sid in an invented lock list; the output holds only signed values and the marked requester.
+  redaction marker; a sid in an invented lock list; the output holds only signed values and the marked requester;
+  `new` with its arguments, `--max-releases` 1 to 50 and the body the route takes.
 - Proof: manual on the MacBook: an operation signed with the Secretive signer key and Touch ID after the tool showed
   the signed bytes (open spike S8, 16.12), accepted by the test host.
-- Condition from the 4a review (S5): before anything is shown, control and bidi characters are removed from
-  `purpose.note`, `named.by`, `subject_label` and `sealed_label`, on the pattern of `printable` in
+- Condition from the 4a review (S5): before anything is shown, control and bidi characters in `purpose.note`,
+  `named.by`, `subject_label` and `sealed_label` are made visible as `[U+XXXX]`, on the pattern of `printable` in
   `src/ops/cli-sealed-pin.ts` and `isInvisible` in `src/security/untrusted.ts`.
 - Security review: rendering from signed bytes only (S8); no forwarded agent; the `ssh-keygen` path trusted; the bound
   held locally; a draft the host changed is caught.
@@ -4133,7 +4136,7 @@ Body limit 64 KiB (`413 payload-too-large`), before the message is read.
 **4g Release on the host.**
 
 - Config (R11): `release.auto_wait_s` (default 20) and `release.delivery_ttl_s` (at most 120, default 30), read here.
-- Migration scope `0047-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
+- Migration scope `0048-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
   (16.4), and `sealed_event` in the shape of 16.4 (F1, decided: the confirmation moves here from PR 5); append-only,
   classified.
 - Files: `src/sealed/releases.ts`, the only writer of the three release tables; `src/sealed/events.ts` reads
@@ -4294,7 +4297,7 @@ Body limit 64 KiB (`413 payload-too-large`), before the message is read.
 
 **4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
 
-- Migration scope `0048-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` (16.4).
+- Migration scope `0049-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` (16.4).
 - Files, host: `src/sealed/reseal.ts`, the only writer of both tables and of `sealed_blob` generation > 1; it takes a
   holder upload only to the recipients of the chain's sealing head (`checkBlobStructure`, trigger 0044), with a valid
   `SealedResealMap` of the authenticated holder; sub-paths `POST /keyholder/v1/reseal/{start,blob,end}`; a release
