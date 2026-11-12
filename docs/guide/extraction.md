@@ -377,8 +377,9 @@ an operating check; the code does not enforce it.
    ```
 
    `dry_run.need_tokens` and `dry_run.max_usd` are the tokens the claims would grant by the estimate and their upper
-   bound in USD. The plain `extraction backfill sales --dry-run` shows the same for the versions without a job of the
-   current profile and the jobs a fault ended; `--cut` never queues those.
+   bound in USD (at the batch price for jobs of the batch lane). With `--cut`, `dry_run.versions_without_job` counts only
+   the new jobs of the versions read in part. The plain `extraction backfill sales --dry-run` shows the same for every
+   version without a job of the current profile and the jobs a fault ended; `--cut` never queues those.
 3. Queue them, once per scope:
 
    ```sh

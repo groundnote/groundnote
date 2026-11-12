@@ -1,9 +1,9 @@
-import { EXTRACTION_SOURCE_KINDS, extractionBudgetUsd, maxCostUsd, priceOf, reservationsUsd } from "../config/memory/index.js";
+import { BATCH_PRICE_FACTOR, EXTRACTION_SOURCE_KINDS, extractionBatchOn, extractionBudgetUsd, maxCostUsd, priceOf, reservationsUsd } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import type { Logger } from "../log.js";
 import { batchHealth } from "./batch.js";
 import { MAX_WINDOWS } from "./estimate.js";
-import { backfill, grantedTokens, health, KIND_OF_JOB, kindHealth, measureOpen, openReservationsUsd, rehashProfiles, requeueCut } from "./jobs.js";
+import { backfill, extractionKindOf, grantedTokens, health, KIND_OF_JOB, kindHealth, measureOpen, openReservationsUsd, rehashProfiles, requeueCut } from "./jobs.js";
 import type { BackfillAnswer, BackfillRequest, ExtractionStatus } from "./ops-schemas.js";
 import { currentProfileHash, supersededHashes, type ExtractionSettings } from "./profile.js";
 
@@ -69,23 +69,31 @@ function dryRun(db: Db, scope: string, settings: ExtractionSettings, now: Date, 
     const answer = queue(db, scope, settings, now, requeue);
     const queued = [...states()].filter(([id, state]) => OPEN.has(state) && before.get(id) !== state);
     measureOpen(db);
-    return { ...answer, dry_run: previewOf(db, settings, queued, before) };
+    return { ...answer, dry_run: previewOf(db, scope, settings, queued, before) };
   } finally {
-    db.exec("ROLLBACK");
+    // SQLite may have rolled back on its own after an I/O or full-disk error; a second ROLLBACK would hide that error.
+    if (db.inTransaction) db.exec("ROLLBACK");
   }
 }
 
-function previewOf(db: Db, settings: ExtractionSettings, queued: readonly [string, string][], before: ReadonlyMap<string, string>): NonNullable<BackfillAnswer["dry_run"]> {
+/** Prices a job as its claim reserves it: its granted tokens at the dearest rate, at the batch price on the batch lane (D415). */
+function previewOf(
+  db: Db,
+  scope: string,
+  settings: ExtractionSettings,
+  queued: readonly [string, string][],
+  before: ReadonlyMap<string, string>,
+): NonNullable<BackfillAnswer["dry_run"]> {
   const extraction = settings.memory.extraction;
   const price = priceOf(extraction);
-  const need = db.prepare(`SELECT need_tokens AS need, windows, ${KIND_OF_JOB} AS kind FROM extraction_job WHERE id = ?`);
+  const batchOn = extractionBatchOn(settings.memory, scope);
+  const need = db.prepare(`SELECT need_tokens AS need, windows, lane, ${KIND_OF_JOB} AS kind FROM extraction_job WHERE id = ?`);
   const out = { versions_without_job: 0, queued_again: 0, over_limit: 0, need_tokens: 0, max_usd: price === undefined ? null : 0 };
   for (const [id] of queued) {
     if (before.has(id)) out.queued_again += 1;
     else out.versions_without_job += 1;
-    const row = need.get(id) as { need: number | null; windows: number | null; kind: string | null };
-    const kind = EXTRACTION_SOURCE_KINDS.find((k) => k === row.kind);
-    if (kind === undefined) continue;
+    const row = need.get(id) as { need: number | null; windows: number | null; lane: string; kind: string | null };
+    const kind = extractionKindOf(row.kind, id);
     const limit = extraction.max_tokens_per_job[kind];
     if ((row.windows ?? 0) > MAX_WINDOWS || (row.need ?? 0) > limit) {
       out.over_limit += 1;
@@ -93,7 +101,8 @@ function previewOf(db: Db, settings: ExtractionSettings, queued: readonly [strin
     }
     const granted = grantedTokens(row.need, limit);
     out.need_tokens += granted;
-    if (price !== undefined && out.max_usd !== null) out.max_usd += maxCostUsd(granted, price);
+    const factor = batchOn && row.lane === "batch" ? BATCH_PRICE_FACTOR : 1;
+    if (price !== undefined && out.max_usd !== null) out.max_usd += maxCostUsd(granted, price) * factor;
   }
   return out;
 }

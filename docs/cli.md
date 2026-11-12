@@ -517,7 +517,7 @@ call queues nothing. `--dry-run` runs the same call in a transaction it rolls ba
 what would be queued, with `dry_run: {versions_without_job, queued_again, over_limit, need_tokens, max_usd}`, the jobs a
 version without a job would get, the ended jobs that would run again, the jobs that would wait as `job-limit`, the tokens
 the claims of the others would grant by the estimate from the text, and those tokens at the dearest rate of the price
-(null without one), an upper bound of the cost. The body is `{expired?: boolean, cut?: boolean, dry_run?: boolean}`,
+(at the batch price on the batch lane, as the claim reserves them; null without a price), an upper bound of the cost. The body is `{expired?: boolean, cut?: boolean, dry_run?: boolean}`,
 `cut` with `expired` is refused (`400 validation-failed`); the answer is `{scope, created}`, where `created` counts new
 and requeued jobs (with `--dry-run`: would queue), and with `--cut` also `cut: {token_limit, attachments_not_read,
 token_limit_held}`: the jobs the switch queued per reason, and the token-limit jobs it held back
