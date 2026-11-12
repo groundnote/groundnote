@@ -121,6 +121,18 @@ describe("KindsProposalPort: the same statement from the same source (D437)", ()
     expect(await port.propose(spoken("Wie gewohnt gilt: Ihr Abschlag wird per Lastschrift", "Sprecher 1"))).toEqual({ outcome: "duplicate", ref: head.outcome === "created" ? head.ref : "", match: "statement" });
   });
 
+  it("matches the same statement of an attachment, whose speaker is null", async () => {
+    const { port } = setup();
+    const [id, first, second] = MAILS[0];
+    const unspoken = (quote: string): EntryProposal => {
+      const p = note(id, quote, "Der Abschlag wird per Lastschrift eingezogen.");
+      return { ...p, body: { ...p.body, speaker: null } };
+    };
+    const head = await port.propose(unspoken(first));
+    expect(head).toMatchObject({ outcome: "created" });
+    expect(await port.propose(unspoken(second))).toEqual({ outcome: "duplicate", ref: head.outcome === "created" ? head.ref : "", match: "statement" });
+  });
+
   it("files an agent's proposal of the same statement (D351)", async () => {
     const { port } = setup();
     const [id, first, second] = MAILS[2];
