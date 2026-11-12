@@ -12,7 +12,7 @@ import { reindexRule } from "../../src/db/fts.js";
 import type { OpsStore } from "../../src/db/ops-store.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { jsonLogger, type Logger } from "../../src/log.js";
-import { jevClient } from "../../src/search/rerank/jev-client.js";
+import { jevClient, type JevClient } from "../../src/search/rerank/jev-client.js";
 import { RerankStage } from "../../src/search/rerank/stage-c.js";
 import { SearchRequest } from "../../src/search/schemas.js";
 import { NO_STAGES, search, type SearchRunSettings, type SearchStages } from "../../src/search/search.js";
@@ -153,7 +153,7 @@ export async function embedAll(db: Db, embedder: Embedder, now: Date): Promise<n
 // ---------- configuration and stages ----------
 
 /** A `groundnote.json` with stage b (and c when asked) on for every scope, parsed by the real parser. */
-export function evalConfig(scopes: readonly string[], modelDir: string, reranker: boolean, model: ModelId = "bge-m3", threshold?: number): Config {
+export function evalConfig(scopes: readonly string[], modelDir: string, reranker: boolean, model: ModelId = "bge-m3", threshold?: number, timeoutMs?: number): Config {
   return parseConfig({
     instance: "eval",
     zone: "Europe/Berlin",
@@ -162,7 +162,7 @@ export function evalConfig(scopes: readonly string[], modelDir: string, reranker
     access: { team_domain: "https://example.cloudflareaccess.com", aud_mcp: "aud-mcp", aud_approval: "aud-approval", aud_api: "aud-api" },
     search: {
       semantic: { enabled: true, model, model_dir: modelDir },
-      reranker: reranker ? { enabled: true, monthly_cap_usd: 0.5, ...(threshold === undefined ? {} : { threshold }) } : { enabled: false },
+      reranker: reranker ? { enabled: true, monthly_cap_usd: 0.5, ...(threshold === undefined ? {} : { threshold }), ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }) } : { enabled: false },
     },
     backup: { kind: "litestream", target: "s3://bucket/groundnote", prefix: "eval", deadman_url: "https://hc.example.org/ping/abc", retention_days: 30 },
     at_rest: { kind: "volume" },
@@ -196,10 +196,21 @@ export function stageB(handle: EmbedderHandle, log: Logger): SemanticStage {
   return new SemanticStage({ handle, allowed: () => true, monotonic: () => performance.now(), log });
 }
 
-export function stageC(config: Config, apiKey: string, ops: OpsStore, log: Logger): RerankStage {
+/** The JEV client of the evaluation config. */
+export function jevStageClient(config: Config, apiKey: string): JevClient {
   const reranker = config.search.reranker;
   if (!reranker.enabled) throw new Error("reranker off in the evaluation config");
-  const client = jevClient({ apiKey, model: reranker.model, fetch: (input, init) => fetch(input, init), now: () => performance.now() });
+  return jevClient({ apiKey, model: reranker.model, fetch: (input, init) => fetch(input, init), now: () => performance.now() });
+}
+
+/**
+ * Stage c with `client`: JEV, or another judge behind the same interface (eval/gemini). The stage
+ * books usage at the JEV price of `reranker.model`, so for another judge only the token counts of
+ * `usage()` hold; its cost is the runner's to compute.
+ */
+export function stageC(config: Config, client: JevClient, ops: OpsStore, log: Logger): RerankStage {
+  const reranker = config.search.reranker;
+  if (!reranker.enabled) throw new Error("reranker off in the evaluation config");
   return new RerankStage({ reranker, scopes: config.scopes, client, ops, zone: config.zone, now: () => new Date(), log });
 }
 
@@ -253,12 +264,14 @@ function headId(ref: string): string {
 /** Stage errors of a run go to stderr, next to the progress lines. */
 const STAGE_ERRORS = jsonLogger((line) => process.stderr.write(line));
 
-export async function runVariant(built: Built, settings: SearchRunSettings, stages: SearchStages, queries: readonly EvalQuery[], limit = 10): Promise<QueryResult[]> {
+/** `before` runs ahead of each query outside the timed part, e.g. to pace a rate-limited judge. */
+export async function runVariant(built: Built, settings: SearchRunSettings, stages: SearchStages, queries: readonly EvalQuery[], limit = 10, before?: () => Promise<void>): Promise<QueryResult[]> {
   const out: QueryResult[] = [];
   for (const q of queries) {
+    await before?.();
     const request = SearchRequest.parse({ scopes: q.scopes, cross_scope: q.scopes.length > 1, text: q.text.slice(0, 20000), limit });
     const t0 = performance.now();
-    const res = await search({ scopes: built.stores.scopes, settings, stages, now: () => new Date(q.at), log: STAGE_ERRORS }, { grantId: "eval", channel: "api" }, request);
+    const res = await search({ scopes: built.stores.scopes, settings, stages, now: () => new Date(q.at), log: STAGE_ERRORS }, { grantId: "service:eval", kind: "service", channel: "api" }, request);
     const ms = performance.now() - t0;
     out.push({
       q,

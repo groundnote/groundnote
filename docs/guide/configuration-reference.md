@@ -49,7 +49,7 @@ keys you choose (a scope name, a status name).
 | `access.aud_mcp` | string | yes |  | at least 1 character | Audience tag of the Access application in front of `/mcp`. |
 | `access.aud_approval` | string | yes |  | at least 1 character | Audience tag of the Access application in front of `/approval`; must differ from every other `aud_*`. |
 | `access.aud_api` | string | yes |  | at least 1 character | Audience tag of the Access application in front of the rest of `/v1`; must differ from every other `aud_*`. |
-| `access.aud_mcp_agent` | string | no |  | at least 1 character | Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails`, never for anyone else's grant. Needs `agent_emails`; must differ from the other three. |
+| `access.aud_mcp_agent` | string | no |  | at least 1 character | Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails` or for a Cloudflare service token with an agent grant (D433), never for anyone else's grant. Needs `agent_emails`; must differ from the other three. |
 | `access.agent_emails` | array of string | no |  | 1 to 20 items | The only e-mails a JWT with `aud_mcp_agent` may carry; lowercase. Each still needs its own person grant. Needs `aud_mcp_agent`. |
 
 ## search
@@ -119,6 +119,7 @@ keys you choose (a scope name, a status name).
 | `search.reranker.model` | string | no | `"jev-1.14.0"` | one of `"jev-1.14.0"` | Pinned reranker model; a new model is a code change with a new measurement. |
 | `search.reranker.monthly_cap_usd` | number | no | `5` | 0 to 1000 | Monthly spending cap in USD for stage c over the whole instance; once reached, searches skip stage c. |
 | `search.reranker.monthly_cap_usd_per_grant` | number | no | `1` | 0 to 1000 | Monthly spending cap in USD for stage c per grant; once reached, that grant's searches skip stage c. |
+| `search.reranker.monthly_cap_usd_agents` | number | no | `1` | 0 to 1000 | Monthly spending cap in USD for stage c over all agent grants together; once reached, agent searches skip stage c. |
 | `search.reranker.timeout_ms` | integer | no | `1000` | 100 to 5000 | Time in milliseconds stage c may take before a search answers without it. |
 | `search.reranker.threshold` | number | no | `0.3` | 0 to 1 | Relevance score a hit must reach for a person looking something up; tuned for recall. |
 | `search.reranker.threshold_proactive` | number | no | `0.5` | 0 to 1 | Relevance score a hit must reach for a message nobody asked about; tuned for few false alarms (docs/providers.md). |
@@ -358,9 +359,9 @@ keys you choose (a scope name, a status name).
 | `memory.extraction.price.cache_read_usd_per_mtok` | number | no |  | 0 to 1000 | USD per million cached input tokens read; default: the model's list rate, else the input price. |
 | `memory.extraction.price.cache_write_usd_per_mtok` | number | no |  | 0 to 1000 | USD per million input tokens written to the cache; default: the model's list rate, else twice the input price. |
 | `memory.extraction.kinds` | array of string | no | `"rule"`, `"note"`, `"fact"`, `"resolution"`, `"commitment"`, `"question"`, `"trait"`, `"event"` | at least 1 item, each: one of `"rule"`, `"note"`, `"fact"`, `"resolution"`, `"commitment"`, `"question"`, `"trait"`, `"event"` | Entry kinds the extraction may propose; unique. |
-| `memory.extraction.max_tokens_per_job` | integer or object | no | `{}` | 1000 to 2000000 | Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job reaching it ends as `failed(token-limit:<limit>)`. |
+| `memory.extraction.max_tokens_per_job` | integer or object | no | `{}` | 1000 to 2000000 | Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job measured above it, or over 200 windows, waits in `budget` as `job-limit` without a call and runs once the limit allows its need; `failed(token-limit:<limit>)` is only the emergency brake for an estimate that fell short. |
 | `memory.extraction.max_tokens_per_job.jamie` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a Jamie meeting. |
-| `memory.extraction.max_tokens_per_job.mail` | integer | no | `100000` | 1000 to 2000000 | Token limit of a job for a mail, attachments included. |
+| `memory.extraction.max_tokens_per_job.mail` | integer | no | `1000000` | 1000 to 2000000 | Token limit of a job for a mail, attachments read whole. |
 | `memory.extraction.max_tokens_per_job.chat` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a chat day. |
 | `memory.extraction.max_tokens_per_job.notion` | integer | no | `400000` | 1000 to 2000000 | Token limit of a job for a Notion page. |
 | `memory.extraction.claim_seconds` | integer | no | `900` | 60 to 3600 | Seconds a runner holds a claimed job; must cover every window of a long source, else the job fails with `lease-expired`. |

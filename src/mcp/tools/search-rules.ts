@@ -42,7 +42,7 @@ export function registerSearchRules(server: McpServer, ctx: ToolContext): void {
         checkAccess(ctx.caller, { operation: "search", scopes: request.scopes, crossScope: request.cross_scope }, ctx);
         const full = await search(
           { scopes: ctx.scopes, settings: searchSettings(ctx.config), stages: ctx.stages, now: ctx.now, log: ctx.log, output: ctx.memory.searchOutput },
-          { grantId: ctx.caller.grant.id, channel: ctx.caller.channel },
+          { grantId: ctx.caller.grant.id, kind: ctx.caller.grant.kind, channel: ctx.caller.channel },
           request,
         );
         return detail === "full" ? cappedFull(full, answerChars) : compactResponse(full, answerChars);

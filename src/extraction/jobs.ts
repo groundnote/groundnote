@@ -15,9 +15,12 @@ import {
 import { BATCH_PRICE_FACTOR, EXTRACTION_SOURCE_KINDS, extractionBatchOn, type ExtractionSourceKind } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
+import { claimNeed, MAX_WINDOWS, neededWithRetry, type JobNeed } from "./estimate.js";
+import { segmentsOf } from "./segments.js";
+import { readSourceVersion } from "../domain/source-read.js";
 import { ExtractionListener } from "./listener.js";
 import { LEASE_EXPIRED } from "./ops-schemas.js";
-import { currentProfileHash, profileOf, type ExtractionSettings } from "./profile.js";
+import { currentProfileHash, profileOf, supersededHashes, type ExtractionSettings } from "./profile.js";
 
 /** The rows of `extraction_job` and what changes them; every write names the state it expects. */
 
@@ -37,9 +40,11 @@ export interface JobRow {
   created_at: string;
   /** `source.kind`, written once at intake; it picks the token limit and the reservation of the job. */
   source_kind: ExtractionSourceKind;
+  /** Scope 0045: what the job needs with one retry, NULL before it is measured (D436). */
+  need_tokens: number | null;
 }
 
-const COLUMNS = `id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at,
+const COLUMNS = `id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at, need_tokens,
   (SELECT kind FROM source WHERE id = extraction_job.source_id) AS source_kind`;
 
 /** The kind of a stored source; a job of a missing source or of `manual` breaks an invariant of intake. */
@@ -155,14 +160,34 @@ export function transientFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, e
 }
 
 /**
- * Leases that ran out are transient failures; open jobs of a replaced profile end as `failed`. A `batched` job has no
- * lease and is not open here: it stays with its batch until the batch runner collects or cancels it (D415).
+ * The open jobs of a superseded prompt version (D436) take the current hash: they have not run, so their hash names
+ * no extraction yet, as with the rehash of D411. A version that already has a job of the current hash keeps both
+ * rows apart; the sweep then ends the old one. `sweep` runs it between the leases that ran out and the end of replaced
+ * jobs, so a job claimed at the switch is carried over too instead of ending as `profile-replaced`.
  */
-export function sweep(db: Db, currentHash: string, now: Date): void {
+export function carryOver(db: Db, hash: string, superseded: readonly string[], now: Date): number {
+  if (superseded.length === 0) return 0;
+  return db
+    .prepare(
+      `UPDATE extraction_job SET profile_hash = ?, updated_at = ?
+       WHERE profile_hash IN (SELECT value FROM json_each(?)) AND state IN ('queued','retry_wait','budget')
+         AND NOT EXISTS (SELECT 1 FROM extraction_job o WHERE o.source_id = extraction_job.source_id AND o.source_version = extraction_job.source_version
+           AND o.profile_hash = ?)`,
+    )
+    .run(hash, iso(now), JSON.stringify(superseded), hash).changes;
+}
+
+/**
+ * Leases that ran out are transient failures; open jobs of a `superseded` prompt version then take the current hash
+ * (`carryOver`), the remaining open jobs of a replaced profile end as `failed`. A `batched` job has no lease and is not
+ * open here: it stays with its batch until the batch runner collects or cancels it (D415).
+ */
+export function sweep(db: Db, currentHash: string, now: Date, superseded: readonly string[] = []): void {
   const expired = db
     .prepare("SELECT id, attempts FROM extraction_job WHERE state = 'claimed' AND lease_until <= ?")
     .all(iso(now)) as Pick<JobRow, "id" | "attempts">[];
   for (const row of expired) transientFailure(db, row, LEASE_EXPIRED, now);
+  carryOver(db, currentHash, superseded, now);
   const replaced = db
     .prepare("SELECT id FROM extraction_job WHERE state IN ('queued','retry_wait','budget') AND profile_hash <> ?")
     .all(currentHash) as { id: string }[];
@@ -175,40 +200,177 @@ export function spentUsd(db: Db, zone: string, now: Date): number {
 }
 
 /**
- * The monthly cap of a scope and what each claimed job holds of it until it ends: the most a job of its kind can
- * be booked at (`maxCostUsd`), so jobs leased at the same time cannot pass the cap together.
+ * The monthly cap of a scope and what each claimed job holds of it until it ends: the tokens its claim grants
+ * (`grantedTokens`) at the dearest rate, so jobs leased at the same time cannot pass the cap together (D436).
  */
 export interface ClaimCap {
   usd: number;
+  /** Per kind, the reservation of its `max_tokens_per_job` (`maxCostUsd`): the most one job reserves. */
   reserveUsd: Readonly<Record<ExtractionSourceKind, number>>;
+  /** `max_tokens_per_job` per kind: a measured job reserves its need's share of `reserveUsd` (D436). */
+  limits: Readonly<Record<ExtractionSourceKind, number>>;
   zone: string;
 }
 
 const KIND_OF_JOB = "(SELECT kind FROM source WHERE id = extraction_job.source_id)";
 
 /**
- * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). The cap counts as
- * reached for a kind once the booked cost leaves no room for one reservation of it, so a meeting that no longer fits
- * this month holds no mail. While batch is on for the scope (`batchOn`) a job of the `batch` lane is measured at the
- * batch price it will be booked at (D415). Answers whether every kind of both lanes is held. A cap of 0 holds every
- * job, which is how an operator pauses a scope without losing a version.
+ * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). Each job is held on
+ * its own (D436) once the booked cost and the open batches leave no room for its own reservation, so a large mail that
+ * no longer fits this month holds neither a small mail nor a meeting. While batch is on for the scope (`batchOn`) a
+ * job of the `batch` lane is measured at the batch price it will be booked at (D415). Answers whether every due job
+ * is held. A cap of 0 holds every job, which is how an operator pauses a scope without losing a version.
  */
 export function applyBudget(db: Db, cap: ClaimCap, now: Date, batchOn = false): boolean {
   const spent = spentUsd(db, cap.zone, now);
-  const heldAt = (factor: number): string[] => EXTRACTION_SOURCE_KINDS.filter((k) => spent >= cap.usd || spent + cap.reserveUsd[k] * factor > cap.usd);
-  const live = heldAt(1);
-  const batch = batchOn ? heldAt(BATCH_PRICE_FACTOR) : live;
-  const heldOf = `(SELECT value FROM json_each(CASE WHEN lane = 'batch' THEN ? ELSE ? END))`;
-  db.prepare(
-    `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ?
-     WHERE (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?)) AND ${KIND_OF_JOB} IN ${heldOf}`,
-  ).run(iso(now), iso(now), JSON.stringify(batch), JSON.stringify(live));
-  db.prepare(`UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ? WHERE state = 'budget' AND ${KIND_OF_JOB} NOT IN ${heldOf}`).run(
-    iso(now),
-    JSON.stringify(batch),
-    JSON.stringify(live),
+  const fixed = spent + batchReservedUsd(db);
+  const open = db
+    .prepare(
+      `SELECT id, state, need_tokens AS need, lane, ${KIND_OF_JOB} AS kind FROM extraction_job
+       WHERE state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?) OR (state = 'budget' AND json_extract(outcome, '$.reason') IS NOT 'job-limit')`,
+    )
+    .all(iso(now)) as { id: string; state: JobState; need: number | null; lane: Lane; kind: string | null }[];
+  const hold = db.prepare(
+    `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ? WHERE id = ? AND state IN ('queued','retry_wait')`,
   );
-  return live.length === EXTRACTION_SOURCE_KINDS.length && batch.length === EXTRACTION_SOURCE_KINDS.length;
+  const release = db.prepare("UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ? WHERE id = ? AND state = 'budget'");
+  let free = 0;
+  db.transaction(() => {
+    for (const job of open) {
+      const factor = batchOn && job.lane === "batch" ? BATCH_PRICE_FACTOR : 1;
+      const held = spent >= cap.usd || fixed + reservationOf(cap, extractionKindOf(job.kind, job.id), job.need) * factor > cap.usd;
+      if (!held) free += 1;
+      if (held && job.state !== "budget") hold.run(iso(now), job.id);
+      if (!held && job.state === "budget") release.run(iso(now), job.id);
+    }
+  })();
+  return free === 0;
+}
+
+/**
+ * A measured open job its kind's `max_tokens_per_job` cannot carry, or one over `MAX_WINDOWS`, waits in `budget` as
+ * `job-limit` before any claim (D436): it would otherwise reserve the whole limit and stand in the order of every
+ * claim; `releaseJobLimit` queues it again once the limit allows its need.
+ */
+export function holdOverJobLimit(db: Db, limits: Readonly<Record<ExtractionSourceKind, number>>, now: Date): number {
+  return db
+    .prepare(
+      `UPDATE extraction_job SET state = 'budget', outcome = json_object('state', 'budget', 'reason', 'job-limit', 'need', need_tokens),
+         next_attempt_at = NULL, updated_at = ?
+       WHERE state IN ('queued','retry_wait','budget') AND json_extract(outcome, '$.reason') IS NOT 'job-limit' AND need_tokens IS NOT NULL
+         AND (coalesce(windows, 0) > ? OR need_tokens > (SELECT value FROM json_each(?) WHERE key = ${KIND_OF_JOB}))`,
+    )
+    .run(iso(now), MAX_WINDOWS, JSON.stringify(limits)).changes;
+}
+
+/**
+ * The need of a job (D436, scope 0045): estimated from the text by `measureOpen`, measured on the prompts by
+ * `ExtractionService.prepare`, which names its lease so a claim that lost the job leaves the new claim's need alone.
+ */
+export function recordNeed(db: Db, id: string, need: JobNeed, mark: string | null = null): void {
+  db.prepare("UPDATE extraction_job SET need_tokens = ?, windows = ? WHERE id = ? AND (? IS NULL OR (state = 'claimed' AND lease_sha256 = ?))").run(
+    neededWithRetry(need),
+    need.windows,
+    id,
+    mark,
+    mark,
+  );
+}
+
+/**
+ * Measures the open jobs not measured yet from their text (`claimNeed`), so a claim reserves by need and not by the
+ * limit (D436). Counts characters only, once per job; a version that can no longer be read stays unmeasured and
+ * reserves the limit until `prepare` ends it.
+ */
+export function measureOpen(db: Db): number {
+  const rows = db
+    .prepare("SELECT id, source_id, source_version FROM extraction_job WHERE need_tokens IS NULL AND state IN ('queued','retry_wait','budget')")
+    .all() as { id: string; source_id: string; source_version: number }[];
+  let measured = 0;
+  for (const row of rows) {
+    const version = readSourceVersion(db, row.source_id, row.source_version);
+    if (version === undefined) continue;
+    recordNeed(db, row.id, claimNeed(segmentsOf(version)));
+    measured += 1;
+  }
+  return measured;
+}
+
+/**
+ * The tokens a claim grants its job (D436): its need with one retry, at most `limit`; `limit` while it is not measured.
+ * The one value the reservation of the claim and the `max_tokens` the runner may spend both come from, so no job can
+ * spend more of the cap than it holds (security finding jobs.ts).
+ */
+export function grantedTokens(need: number | null, limit: number): number {
+  return need === null ? limit : Math.min(need, limit);
+}
+
+/** What one job reserves of the cap (D436): the tokens its claim grants, at the price of its kind's reservation. */
+export function reservationOf(cap: Pick<ClaimCap, "reserveUsd" | "limits">, kind: ExtractionSourceKind, need: number | null): number {
+  return cap.reserveUsd[kind] * (grantedTokens(need, cap.limits[kind]) / cap.limits[kind]);
+}
+
+/** Per kind, the largest reservation an open job holds or will hold; the limit's while one is unmeasured or none is open. */
+export function openReservationsUsd(db: Db, cap: Pick<ClaimCap, "reserveUsd" | "limits">): Record<ExtractionSourceKind, number> {
+  const rows = db
+    .prepare(
+      `SELECT ${KIND_OF_JOB} AS kind, max(need_tokens) AS need, sum(need_tokens IS NULL) AS unmeasured FROM extraction_job
+       WHERE state IN ('queued','claimed','retry_wait','budget') GROUP BY 1`,
+    )
+    .all() as { kind: string | null; need: number | null; unmeasured: number }[];
+  const out = { ...cap.reserveUsd };
+  for (const r of rows) {
+    const kind = extractionKindOf(r.kind, "open");
+    if (r.unmeasured === 0) out[kind] = reservationOf(cap, kind, r.need);
+  }
+  return out;
+}
+
+export function needTokens(db: Db, id: string): number | null {
+  return (db.prepare("SELECT need_tokens FROM extraction_job WHERE id = ?").pluck().get(id) as number | null | undefined) ?? null;
+}
+
+/**
+ * A claimed job its kind's `max_tokens_per_job` cannot carry, or one over `MAX_WINDOWS`, waits in `budget` without a
+ * call (D436); its lease and claim frames go, and `releaseJobLimit` lets it run once the limit allows `need`.
+ */
+export function holdForJobLimit(db: Db, id: string, lease: string, need: number, now: Date): void {
+  holdClaimed(db, id, lease, { state: "budget", reason: "job-limit", need }, now);
+}
+
+/**
+ * A claimed job whose exact need no longer fits the cap waits in `budget` without a call (D436); `applyBudget` queues
+ * it again once the cap has room for that need.
+ */
+export function holdForCap(db: Db, id: string, lease: string, now: Date): void {
+  holdClaimed(db, id, lease, { state: "budget" }, now);
+}
+
+/**
+ * Only the claim holding `lease` (its sha256) moves the job: `prepare` writes after awaiting its packs, and in between
+ * the lease may have run out and another runner may hold the job.
+ */
+function holdClaimed(db: Db, id: string, lease: string, outcome: Record<string, unknown>, now: Date): void {
+  db.transaction(() => {
+    const changed = db
+      .prepare(
+        `UPDATE extraction_job SET state = 'budget', outcome = ?, lease_sha256 = NULL, lease_until = NULL, next_attempt_at = NULL, updated_at = ?
+         WHERE id = ? AND state = 'claimed' AND lease_sha256 = ?`,
+      )
+      .run(JSON.stringify(outcome), iso(now), id, lease).changes;
+    if (changed === 1) db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(id);
+  })();
+}
+
+/** Queues again the jobs waiting as `job-limit` whose need the limit of their kind now allows and that fit one claim. */
+export function releaseJobLimit(db: Db, limits: Readonly<Record<ExtractionSourceKind, number>>, now: Date): number {
+  return db
+    .prepare(
+      `UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ?
+       WHERE state = 'budget' AND json_extract(outcome, '$.reason') = 'job-limit' AND coalesce(windows, 0) <= ?
+         AND json_extract(outcome, '$.need') <= (SELECT value FROM json_each(?) WHERE key = ${KIND_OF_JOB})`,
+    )
+    .run(iso(now), MAX_WINDOWS, JSON.stringify(limits)).changes;
 }
 
 /**
@@ -219,23 +381,33 @@ export function applyBudget(db: Db, cap: ClaimCap, now: Date, batchOn = false): 
  * batch reserves at `factor` (D415).
  */
 function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date, factor: number): JobRow[] {
-  const claimed = db
-    .prepare(`SELECT ${KIND_OF_JOB} AS kind, count(*) AS n FROM extraction_job WHERE state = 'claimed' GROUP BY 1`)
-    .all() as { kind: string | null; n: number }[];
-  let held =
-    spentUsd(db, cap.zone, now) +
-    batchReservedUsd(db) +
-    claimed.reduce((sum, c) => sum + c.n * cap.reserveUsd[extractionKindOf(c.kind, "claimed")], 0);
+  let held = heldUsd(db, cap, now, null);
   const taken: JobRow[] = [];
   for (const row of due) {
-    const reserve = cap.reserveUsd[row.source_kind] * factor;
+    const reserve = reservationOf(cap, row.source_kind, row.need_tokens) * factor;
     // Stop rather than skip: smaller jobs behind would overtake a large one for as long as they keep coming. Only the
-    // reservations of running jobs block it, and they go with their leases; booked cost holds a kind in `budget` instead.
+    // reservations of running jobs block it, and they go with their leases; booked cost holds the job in `budget` instead.
     if (held + reserve > cap.usd) break;
     held += reserve;
     taken.push(row);
   }
   return taken;
+}
+
+/** What the cap holds now: booked cost, open batches and the reservation of every claimed job but `except`. */
+function heldUsd(db: Db, cap: ClaimCap, now: Date, except: string | null): number {
+  const claimed = db
+    .prepare(`SELECT ${KIND_OF_JOB} AS kind, need_tokens AS need FROM extraction_job WHERE state = 'claimed' AND id IS NOT ?`)
+    .all(except) as { kind: string | null; need: number | null }[];
+  return spentUsd(db, cap.zone, now) + batchReservedUsd(db) + claimed.reduce((sum, c) => sum + reservationOf(cap, extractionKindOf(c.kind, "claimed"), c.need), 0);
+}
+
+/**
+ * Whether a claimed job still fits the cap at the exact need `prepare` measured (D436). Its claim reserved the
+ * estimate from the text; a larger need must fit next to all else the cap holds, at the price of its lane (`factor`).
+ */
+export function fitsCap(db: Db, cap: ClaimCap, job: Pick<JobRow, "id" | "source_kind">, need: number, factor: number, now: Date): boolean {
+  return heldUsd(db, cap, now, job.id) + reservationOf(cap, job.source_kind, need) * factor <= cap.usd;
 }
 
 /** The reservation every open batch of the scope holds of the cap until it is collected or given up (D415). */
@@ -307,6 +479,26 @@ export function recordJobUsage(db: Db, id: string, usage: Usage, zone: string, n
     usage.cost_usd,
     iso(now),
   );
+}
+
+/** Windows one lease of `claim_seconds` covers: windows run one after another, so a long job holds a longer lease (D436). */
+export const WINDOWS_PER_LEASE = 10;
+
+/** The lease of a claim or retry of `windows` windows. */
+export function leaseSecondsFor(claimSeconds: number, windows: number): number {
+  return claimSeconds * Math.max(1, Math.ceil(windows / WINDOWS_PER_LEASE));
+}
+
+/**
+ * Lengthens the lease of a claimed job once its windows are known; answers the new end, or null when `lease` (its
+ * sha256) no longer holds the job or ran out, as after a long `buildPacks`.
+ */
+export function extendLease(db: Db, id: string, lease: string, seconds: number, now: Date): string | null {
+  const until = iso(plusSeconds(now, seconds));
+  const changed = db
+    .prepare("UPDATE extraction_job SET lease_until = ?, updated_at = ? WHERE id = ? AND state = 'claimed' AND lease_sha256 = ? AND lease_until > ?")
+    .run(until, iso(now), id, lease, iso(now)).changes;
+  return changed === 1 ? until : null;
 }
 
 /** A refused first output gives the runner its lease back for the one more attempt, carrying the remedy. */
@@ -458,7 +650,17 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
   const before = (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n;
   const listener = new ExtractionListener(settings, () => now);
   const lane: Lane = extractionBatchOn(settings.memory, scope) ? "batch" : "live";
+  const superseded = supersededHashes(settings);
   return db.transaction(() => {
+    carryOver(db, hash, superseded, now);
+    // A version with a job of a superseded prompt version keeps it as its result (D436): no new job.
+    const kept = new Set(
+      (
+        db
+          .prepare("SELECT DISTINCT source_id, source_version FROM extraction_job WHERE profile_hash IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify(superseded)) as { source_id: string; source_version: number }[]
+      ).map((r) => JSON.stringify([r.source_id, r.source_version])),
+    );
     // A profile that comes back (A, B, A) finds its own jobs ended by the sweep: they run again.
     const revived = db
       .prepare(
@@ -471,7 +673,7 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
       )
       .run(lane, iso(now), hash, requeue.faults === true ? 1 : 0, requeue.expired === true ? 1 : 0).changes;
     const secret = requeueSecretRejected(db, hash, settings.ruleset, now, lane);
-    for (const v of versions) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) }, lane);
+    for (const v of versions.filter((x) => !kept.has(JSON.stringify([x.source_id, x.version])))) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) }, lane);
     return revived + secret + (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n - before;
   })();
 }
@@ -555,12 +757,20 @@ export function rehashProfiles(db: Db, settings: ExtractionSettings): Rehash | n
   })();
 }
 
-/** Per kind of source: jobs waiting for or holding a claim (a `batched` job belongs to its batch), and failed jobs of `hash` by the token limit they ran into. */
-export function kindHealth(db: Db, hash: string | null): Record<ExtractionSourceKind, { open: number; token_limit: Record<string, number> }> {
-  const out = Object.fromEntries(EXTRACTION_SOURCE_KINDS.map((k) => [k, { open: 0, token_limit: {} }])) as Record<
-    ExtractionSourceKind,
-    { open: number; token_limit: Record<string, number> }
-  >;
+/** What `kindHealth` reports of one kind of source. */
+export interface KindHealth {
+  open: number;
+  token_limit: Record<string, number>;
+  /** Jobs of the current profile waiting as `job-limit` (D436), by the need they wait with. */
+  job_limit: Record<string, number>;
+}
+
+/**
+ * Per kind of source: jobs waiting for or holding a claim (a `batched` job belongs to its batch), failed jobs of `hash`
+ * by the token limit they ran into, and jobs of `hash` waiting as `job-limit` by their need.
+ */
+export function kindHealth(db: Db, hash: string | null): Record<ExtractionSourceKind, KindHealth> {
+  const out = Object.fromEntries(EXTRACTION_SOURCE_KINDS.map((k) => [k, { open: 0, token_limit: {}, job_limit: {} }])) as Record<ExtractionSourceKind, KindHealth>;
   const open = db
     .prepare(`SELECT ${KIND_OF_JOB} AS kind, count(*) AS n FROM extraction_job WHERE state IN ('queued','claimed','retry_wait','budget') GROUP BY 1`)
     .all() as { kind: string | null; n: number }[];
@@ -573,6 +783,13 @@ export function kindHealth(db: Db, hash: string | null): Record<ExtractionSource
     )
     .all(TOKEN_LIMIT.length + 2, hash, `${TOKEN_LIMIT}:[0-9]*`) as { kind: string | null; tokens: string; n: number }[];
   for (const e of ended) out[extractionKindOf(e.kind, "failed")].token_limit[e.tokens] = e.n;
+  const waiting = db
+    .prepare(
+      `SELECT ${KIND_OF_JOB} AS kind, json_extract(outcome, '$.need') AS need, count(*) AS n FROM extraction_job
+       WHERE state = 'budget' AND profile_hash = ? AND json_extract(outcome, '$.reason') = 'job-limit' GROUP BY 1, 2`,
+    )
+    .all(hash) as { kind: string | null; need: number; n: number }[];
+  for (const j of waiting) out[extractionKindOf(j.kind, "budget")].job_limit[String(j.need)] = j.n;
   return out;
 }
 
@@ -589,20 +806,22 @@ const RESULT_STATES = "('done','empty','skipped','failed','budget','rejected_out
  * and with a result of the current profile. A profile change makes every stored version due again at once; that is
  * progress to report, not a deadline missed.
  */
-function versionHealth(db: Db, hash: string, cutoff: string): { first: number; open: number; done: number } {
+function versionHealth(db: Db, hash: string, superseded: readonly string[], cutoff: string): { first: number; open: number; done: number } {
+  const current = JSON.stringify([hash, ...superseded]);
   return db
     .prepare(
       `SELECT coalesce(sum(NOT reextraction AND NOT ended AND fetched_at <= ?), 0) AS first, coalesce(sum(reextraction AND NOT ended), 0) AS open,
          coalesce(sum(reextraction AND ended), 0) AS done
        FROM (
          SELECT v.fetched_at,
-           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash <> ?) AS reextraction,
-           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version AND j.profile_hash = ?
-             AND j.state IN ${RESULT_STATES}) AS ended
+           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version
+             AND j.profile_hash NOT IN (SELECT value FROM json_each(?))) AS reextraction,
+           EXISTS (SELECT 1 FROM extraction_job j WHERE j.source_id = v.source_id AND j.source_version = v.version
+             AND j.profile_hash IN (SELECT value FROM json_each(?)) AND j.state IN ${RESULT_STATES}) AS ended
          FROM (SELECT id AS source_id, 1 AS version, fetched_at FROM source WHERE kind <> 'manual'
                UNION ALL SELECT source_id, version, fetched_at FROM source_version) v)`,
     )
-    .get(cutoff, hash, hash) as { first: number; open: number; done: number };
+    .get(cutoff, current, current) as { first: number; open: number; done: number };
 }
 
 /**
@@ -636,12 +855,13 @@ export interface ExtractionHealth {
   spent_usd_month: number;
 }
 
-export function health(db: Db, hash: string | null, zone: string, now: Date): ExtractionHealth {
+/** `superseded`: hashes whose ended jobs count as results of the current profile (D436). */
+export function health(db: Db, hash: string | null, zone: string, now: Date, superseded: readonly string[] = []): ExtractionHealth {
   const states = Object.fromEntries(
     (db.prepare("SELECT state, count(*) AS n FROM extraction_job GROUP BY state").all() as { state: JobState; n: number }[]).map((r) => [r.state, r.n]),
   ) as Partial<Record<JobState, number>>;
   const cutoff = iso(new Date(now.getTime() - RESULT_DEADLINE_HOURS * 3_600_000));
-  const versions = hash === null ? { first: 0, open: 0, done: 0 } : versionHealth(db, hash, cutoff);
+  const versions = hash === null ? { first: 0, open: 0, done: 0 } : versionHealth(db, hash, superseded, cutoff);
   const overdue = versions.first + (hash !== null && versions.open > 0 && reextractionStalled(db, hash, now) ? versions.open : 0);
   const overVolume = (db.prepare("SELECT count(*) AS n FROM extraction_job WHERE over_volume = 1").get() as { n: number }).n;
   const failed =

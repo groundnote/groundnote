@@ -142,6 +142,7 @@ const Semantic  = z.discriminatedUnion("enabled", [Off, z.object({    // stage b
 const Reranker  = z.discriminatedUnion("enabled", [Off, z.object({    // stage c; key TYPESAFE_API_KEY from the environment
   enabled: z.literal(true), provider: z.literal("typesafe").default("typesafe"),
   model: z.enum(["jev-1.14.0"]).default("jev-1.14.0"), monthly_cap_usd: z.number().min(0).max(1000).default(5), monthly_cap_usd_per_grant: z.number().min(0).max(1000).default(1),
+  monthly_cap_usd_agents: z.number().min(0).max(1000).default(1),   // all agent grants together (D435)
   timeout_ms: z.number().int().min(100).max(5000).default(1000), threshold: z.number().min(0).max(1).default(0.3), threshold_proactive: z.number().min(0).max(1).default(0.5) }).strict()]);
 
 const Config = z.object({
@@ -283,7 +284,7 @@ limit → `429 rate-limited` with `Retry-After` in whole seconds (6.6).
 | `GROUNDNOTE_HOST` / `GROUNDNOTE_PORT` | `127.0.0.1` / `8794` | public listener |
 | `GROUNDNOTE_OPS_TOKEN` | — | required, ≥ 32 chars |
 | `GROUNDNOTE_SESSION_SECRET` | — | required, ≥ 32 chars (CSRF, dev session) |
-| `GROUNDNOTE_DEV_MCP_TOKEN`, `GROUNDNOTE_DEV_APPROVAL_TOKEN` | — | dev-token mode only; ≥ 32 chars, different; the MCP token never in the format of a service bearer (`gn_…`) or an agent bearer (`gna_…`), else refuse start with `dev-token-format` (D433, not built) |
+| `GROUNDNOTE_DEV_MCP_TOKEN`, `GROUNDNOTE_DEV_APPROVAL_TOKEN` | — | dev-token mode only; ≥ 32 chars, different; the MCP token never in the format of a service bearer (`gn_…`) or an agent bearer (`gna_…`), else refuse start with `dev-token-format` (D433, slice G3) |
 | `GROUNDNOTE_DEV_IDENTITY` | — | dev-token mode only; email of the dev person |
 | `GROUNDNOTE_DEV_ALLOW_NON_LOOPBACK` | `false` | dev-token mode: allow non-loopback `HOST` (container; publish only `-p 127.0.0.1:…`) |
 | `GROUNDNOTE_URL`, `GROUNDNOTE_API_TOKEN`, `GROUNDNOTE_API_ACCESS_JWT`, `GROUNDNOTE_ACCESS_JWT` | — | CLI only, never read by the service: api url, service bearer, person JWT for `aud_api`, person JWT for `aud_approval` (export); or `cli.json` ([cli.md](cli.md) §3) |
@@ -579,8 +580,8 @@ row with `kind = 'run'` whose `result.ops.ok` is true (`ops_backup_at` in `GET /
 **Feeder tables** (`migrations/ops/0005-feeders.ts`, feeders.md §5.7; writer `src/feeders/ops-tables.ts`): `feeder_job`,
 `feeder_subscription`, `feeder_watch`, `feeder_cursor`. Ids and codes only, never content; operational state, not append-only.
 
-**Agent grants** (D433, specified, not built; section 5.4, slice G1): the ops migration `0045-agent-grants` (the
-next free number when it is built) rebuilds `grant`, because SQLite cannot change a table CHECK in place:
+**Agent grants** (D433; section 5.4, slice G1 built): the ops migration `0043-agent-grants` rebuilds `grant`,
+because SQLite cannot change a table CHECK in place:
 `grant_new` with the columns and CHECKs below, every row copied unchanged with `expires_at` NULL, `DROP TABLE grant`
 (its implicit delete fires no trigger), `ALTER TABLE grant_new RENAME TO grant`, then the index
 `grant_active_identity` and the three triggers of `grant` created again: `grant_disable_only` and `grant_no_delete`
@@ -588,7 +589,7 @@ of 0001 and `grant_redact_person_only` of 0005, which the drop takes with it as 
 `REFERENCES grant` in `src/db/migrations/`); `search_log.grant_id` and `ai_usage.grant_id` hold the id as text.
 
 ```sql
--- 0045-agent-grants: differences to 0001; every other column, CHECK, the index, grant_no_delete and
+-- 0043-agent-grants: differences to 0001; every other column, CHECK, the index, grant_no_delete and
 -- grant_redact_person_only (0005) as before; expires_at is the last column
   id TEXT NOT NULL UNIQUE,                         -- <kind>:<seq>, e.g. person:2, service:3, agent:4
   kind TEXT NOT NULL CHECK (kind IN ('person','service','agent')),
@@ -597,12 +598,19 @@ of 0001 and `grant_redact_person_only` of 0005, which the drop takes with it as 
   expires_at TEXT CHECK (expires_at IS NULL OR expires_at GLOB '????-??-??T??:??:??*Z'),   -- UTC instant; agents only
   CHECK ((kind = 'agent') = (auth IN ('access-agent','agent-bearer'))),
   CHECK ((kind = 'agent') = (expires_at IS NOT NULL)),
-  CHECK (kind <> 'agent' OR (rights = '["read"]' AND julianday(expires_at) > julianday(created_at))),
+  CHECK (auth NOT IN ('bearer','agent-bearer') OR (length(identity) = 64 AND identity NOT GLOB '*[^0-9a-f]*')),
+  CHECK (kind <> 'agent' OR (rights = '["read"]' AND coalesce(
+    strftime('%Y-%m-%dT%H:%M:%fZ', created_at) = created_at AND strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) = expires_at
+    AND julianday(expires_at) > julianday(created_at), 0))),
 -- grant_disable_only: the same trigger plus `AND NEW.expires_at IS OLD.expires_at`
 ```
 
 `(kind = 'person') = (auth = 'email')`, the `decide` CHECK and `grant_redact_person_only` stay, so person and service
-rows mean what they meant and a service with `redact` is still refused. The store, not its caller, sets
+rows mean what they meant and a service with `redact` is still refused. A bearer identity, of a service or an agent,
+is 64 lowercase hex, the only form `bearerIdentity` stores, so a token in plaintext is refused; every stored service
+bearer row already has it, and a row that had not would stop the migration with nothing changed. `julianday()` and
+`strftime()` are NULL for a value that is no date and a CHECK lets NULL pass, so the agent CHECK coalesces to 0, and
+the `strftime` round trip admits only the `toISOString` form (a day SQLite would roll over, such as `11-31`, is refused). The store, not its caller, sets
 `expires_at`: from `expiresInDays` (5.4) as `created_at` plus n × 24 h, both from one reading of its clock. An agent grant expires in place: it stays `active = 1` until `grants disable`, and the scope check refuses
 it from `expires_at` on (section 5.2 step 1). The unique index therefore refuses a second active agent grant for
 the same common name (`409 grant-exists`) until the first is disabled; a common name may hold one active service
@@ -652,14 +660,14 @@ normalized (CRLF, CR, NEL, U+2028, U+2029 → LF) and its Markdown/HTML characte
 
 | Channel | Paths | cloudflare-access mode | dev-token mode | Kinds | Max rights |
 |---|---|---|---|---|---|
-| `mcp` | `/mcp` | `Cf-Access-Jwt-Assertion`, aud `aud_mcp`, or aud `aud_mcp_agent` for an e-mail in `agent_emails`; agent (D433, not built): only the same JWT of a service token (`common_name`, no `email`) from either audience, no bearer | `Authorization: Bearer $GROUNDNOTE_DEV_MCP_TOKEN` → `GROUNDNOTE_DEV_IDENTITY`; agent (D433, not built): `Authorization: Bearer gna_…` | person, agent (D433) | read, propose; agent: read |
+| `mcp` | `/mcp` | `Cf-Access-Jwt-Assertion`, aud `aud_mcp`, or aud `aud_mcp_agent` for an e-mail in `agent_emails`; agent (D433): only the same JWT of a service token (`common_name`, no `email`) from either audience, no bearer | `Authorization: Bearer $GROUNDNOTE_DEV_MCP_TOKEN` → `GROUNDNOTE_DEV_IDENTITY`; agent (D433): `Authorization: Bearer gna_…` | person, agent (D433) | read, propose; agent: read |
 | `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
 | `api` | other `/v1/*` | JWT, aud `aud_api` (person or Access service token) **or** service bearer | service bearer | person, service | read, propose |
 
 `redact` is a separate right, for persons only: not everyone who decides may erase, and a service grant
 with it is refused ([redaction.md](redaction.md) 5.1).
 
-An agent grant (D433, specified, not built; section 5.4) is a program's own read-only identity on `mcp`. Only the
+An agent grant (D433, section 5.4) is a program's own read-only identity on `mcp`. Only the
 `mcp` reader produces agent credentials; `approval` and `api` never accept them, and a service grant never applies
 on `mcp`.
 
@@ -674,16 +682,16 @@ JWT check (`jose`): `createRemoteJWKSet(<team_domain>/cdn-cgi/access/certs)`, `j
 The key set has explicit fetch limits: `cooldownDuration` 60 s (no refetch for an unknown `kid`
 sooner), `cacheMaxAge` 10 min, `timeoutDuration` 5 s. Identity: string `email` → person
 (printable ASCII only, else 401; lowercased, auth `email`); no `email` but `common_name` → service (auth `access-service`) on `approval`
-and `api`, agent (auth `access-agent`) on `mcp` (D433, not built; until then a service on `mcp` too, refused in section 5.2 step 1); else 401.
+and `api`, agent (auth `access-agent`) on `mcp` (D433), never a service there; else 401.
 Agent application (optional, `access.aud_mcp_agent` with `access.agent_emails`, D431): on `mcp` only, a JWT is
 verified once against both `aud_mcp_agent` and `aud_mcp`; if its verified `aud` names `aud_mcp_agent`, it is
-accepted only with an `email` in `agent_emails` or (D433, not built) with a `common_name` and no `email` as an
+accepted only with an `email` in `agent_emails` or (D433) with a `common_name` and no `email` as an
 agent credential, else 401, even if it also names `aud_mcp` and even if a grant
 exists for that e-mail. The listed e-mail still needs its own active person grant. `approval` and `api` never
 accept `aud_mcp_agent`, and an e-mail in `agent_emails` is refused on `approval` with any AUD (§5.2 step 1).
 Without the two keys the channel accepts `aud_mcp` alone, as before.
 Service bearer: `Authorization: Bearer gn_<43 base64url chars>`, looked up by SHA-256 hex (auth
-`bearer`). Agent bearer (D433, not built): `Authorization: Bearer gna_<43 base64url chars>`, on `mcp` only and only
+`bearer`). Agent bearer (D433): `Authorization: Bearer gna_<43 base64url chars>`, on `mcp` only and only
 in dev-token mode, looked up by SHA-256 hex (auth `agent-bearer`); in cloudflare-access mode `mcp` reads no bearer.
 The two formats are disjoint (they differ in the third character and in length, 46 and 47 characters),
 a `gn_` bearer on `mcp` and a `gna_` bearer on `api` → 401, and a bearer in agent format is never compared with the
@@ -695,12 +703,15 @@ dev token. Both a JWT header and a bearer on one request → 401. Dev tokens are
 1. **Identity → active grant** (`grant` row with matching `auth`+`identity`, `active = 1`). Else
    **401** `unauthorized`; on `/mcp` and `/v1/*` with header
    `WWW-Authenticate: Bearer resource_metadata="<public_url>/.well-known/oauth-protected-resource"`.
-   Wrong identity kind for the channel (service on `mcp`/`approval`) → **403 channel-not-allowed**;
-   so is an e-mail in `access.agent_emails` on `approval` (D431).
-   Agent (D433, not built): an agent credential finds only an agent grant, since only agent grants carry the auth
-   kinds `access-agent` and `agent-bearer` (4.2); an agent grant on any channel but `mcp` → **403
-   channel-not-allowed**; an agent grant whose `expires_at` is not after now (app clock) → **401** `unauthorized`,
-   process log `access-denied` with the grant id and `reason: "grant-expired"`.
+   Wrong identity kind for the channel → **403 channel-not-allowed**: `mcp` admits persons and agents, `approval`
+   persons, `api` persons and services; so is an e-mail in `access.agent_emails` on `approval` (D431). Since D433 a
+   service never arrives on `mcp` (its reader makes a `common_name` an agent and reads no `gn_` bearer, 5.1), so a
+   service token there whose common name has no agent grant is **401**, and the 403 for a service on `mcp`, like the
+   one for an agent on `approval` or `api`, is only the guard behind the readers.
+   Agent (D433): an agent credential finds only an agent grant, since only agent grants carry the auth
+   kinds `access-agent` and `agent-bearer` (4.2); an agent grant whose `expires_at` is not after now (app clock), or
+   cannot be read as an instant, → **401** `unauthorized`, process log `access-denied` with the grant id and
+   `reason: "grant-expired"`.
 2. Parse the body/query (Zod; **400 validation-failed**). Every requested scope — from parameters
    **and** from the id of every ref — must be in `grant.scopes`. Else **403 scope-not-allowed**,
    identical whether the scope exists or not.
@@ -711,7 +722,7 @@ dev token. Both a JWT header and a bearer on one request → 401. Dev tokens are
 4. The operation's right (read: search/read/list/provenance/status/feedback; propose:
    propose/store_source; decide: decide) must be in the channel's max rights **and** in
    `grant.rights`. Else **403 channel-not-allowed**. For an agent the operation must also be in
-   `AGENT_OPERATIONS` (5.4), else **403 channel-not-allowed** (D433, not built).
+   `AGENT_OPERATIONS` (5.4), else **403 channel-not-allowed** (D433).
 5. Open every touched scope (4.3; **503 scope-locked**). Execute.
 6. Log one `search_log` row in **every** touched scope (same `id` for all), including outcomes
    404/409/422. Denials in steps 1–4 go to the process log only (grant id, channel, code).
@@ -732,7 +743,7 @@ dev token. Both a JWT header and a bearer on one request → 401. Dev tokens are
   frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`. All output is
   escaped (`hono/html`).
 
-### 5.4 Agent grants (D433, specified, not built; slices G1–G5 in 15.6)
+### 5.4 Agent grants (D433, built: slices G1–G5 in 15.6)
 
 An agent grant lets a program read on `mcp` in its own name, without a person who signs in. It has a grant kind of
 its own (`agent`, id `agent:<seq>`), two auth kinds of its own and its own list of operations. It never reaches a
@@ -750,7 +761,7 @@ Behind Access the service token is the only way: in `cloudflare-access` mode `mc
 bearer there is 401. The operator's own agent passes Access anyway, with the service token; a second way that does
 not need Access would only enlarge the attack surface. `POST /ops/grants` therefore refuses `agent-bearer` in
 `cloudflare-access` mode (`400 agent-bearer-needs-dev-token`, slice G2); one left from an earlier `dev-token` run is
-never reached, and `groundnote doctor` names it (slice G5).
+never reached, and `groundnote doctor` names it (check `agent-grants`, slice G5, built).
 
 **Separation.** (1) Only the reader of `mcp` produces agent credentials; `approval` and `api` read a `common_name`
 as `access-service` and accept only `gn_` bearers, so an agent grant is never found there, and a service grant is
@@ -791,10 +802,11 @@ const AgentBase = { kind: z.literal("agent"), scopes: Scopes, label: Label,
 const AgentBearerGrant = z.object({ ...AgentBase, auth: z.literal("agent-bearer") }).strict();
 const AccessAgentGrant = z.object({ ...AgentBase, auth: z.literal("access-agent"),
   common_name: z.string().min(1).max(200) }).strict();
-// 201 {id, expires_at} plus `token` once for agent-bearer; 400 validation-failed, 400 scope-unknown, 409 grant-exists
+// 201 {id, expires_at} plus `token` once for agent-bearer; 400 validation-failed, 400 scope-unknown, 409 grant-exists;
+// 400 agent-bearer-needs-dev-token when OpsDeps.authMode (env.authMode, passed in by src/main.ts) is cloudflare-access
 
 // src/ops/schemas.ts, GrantOut (GET /ops/grants): kind and auth take the new values, plus
-//   expires_at: Instant.nullable(), expired: z.boolean()     // expired: expires_at ≤ now of the ops listener
+//   expires_at: Instant.nullable(), expired: z.boolean()     // expired: expires_at ≤ now of the ops listener, or unreadable (grantExpired, 5.2)
 ```
 
 The body has no `rights`: the route sets `["read"]`, and a body that names rights fails `.strict()`. Renewal is a
@@ -818,64 +830,99 @@ request (the grant is looked up per request, nothing is cached).
 operation added later stays closed to agents until it is listed here. Every call writes its `search_log` row
 (5.2 step 6); that is the audit, not a side effect to avoid. Beyond it **an agent writes nothing but spend booked to
 its own capped grant**; a read that writes shared state or starts a model call booked to no grant takes a read-only
-path for an agent.
+path for an agent. Each such path is fail closed: it writes or calls out only for the kinds named (`entity_knowledge`
+writes for a person only, the check before quoting runs for a person or a service only, and the tool list is whole for a person only), so a kind added later reads.
 
 | MCP tool | Operation | Writes besides `search_log` | Agent |
 |---|---|---|---|
 | `scopes` | `list_scopes` | — | yes |
-| `search_rules` | `search` | stage c spend in `ai_usage` under the caller's grant, capped by `monthly_cap_usd_per_grant`; stages b and c send the query to the providers the scope allows, as for every caller | yes |
+| `search_rules` | `search` | stage c spend in `ai_usage` under the caller's grant, capped by `monthly_cap_usd_per_grant` and, for an agent, by `monthly_cap_usd_agents` over all agents (D435); stages b and c send the query to the providers the scope allows, as for every caller; for persons and services also the check before quoting (D408: `peek` with the connector's shared token, its shared budget of 60 a minute, `memory_pending` rows in the ops DB for a page that changed or went away); **for an agent no check**: its passage heads are `unchecked: off`, `stages.check` is `off` (reason `only for a person or a service`) | yes (no check since G4) |
 | `read_rule`, `provenance` | `read_rule`, `provenance` | — (`src/domain/rules.ts` writes nothing) | yes |
 | `open_proposals` | `list_proposals` | — | yes, read only |
 | `entity_resolve`, `entity_tree`, `entity_path` | `resolve_entity`, `read_entity` | — | yes |
 | `link_list` | `list_links` | — | yes |
-| `entity_knowledge` | `read_knowledge` | for persons: the page cache, `knowledge_page` and `knowledge_page_ref` (insert, and delete of a stale row; `src/knowledge/service.ts` `cached`, `remember`), and with `memory.knowledge_page.summary` a model call in the background booked to no grant (not wired today: `new KnowledgeService` in `src/memory/runtime.ts` and `src/memory/ops.ts` passes no summary writer); **for an agent: nothing**, the read-only path below | yes, from G4 |
+| `entity_knowledge` | `read_knowledge` | for persons: the page cache, `knowledge_page` and `knowledge_page_ref` (insert, and delete of a stale row; `src/knowledge/service.ts` `cached`, `remember`), and with `memory.knowledge_page.summary` a model call in the background booked to no grant (not wired today: `new KnowledgeService` in `src/memory/runtime.ts` and `src/memory/ops.ts` passes no summary writer); **for an agent: nothing**, the read-only path below | yes (G4) |
 | `timeline`, `open_items` | `read_timeline`, `read_open` | — (`timeline` and `open` in `src/knowledge/service.ts` write nothing) | yes |
 | `propose_rule`, `rule_retract`, `entity_create`, `entity_move`, `entity_update`, `link_propose`; the `sealed_*` tools (16.10) | `propose`, `retract`, `create_entity`, `move_entity`, `update_entity`, `propose_link`; `sealed-*` | proposals, entities, links, sealed values | no: right |
 | — (`POST /v1/feedback`, `api`) | `feedback` | a `feedback` row: a verdict on search results in the grant's name | no: right `read`, but it writes a judgment |
 | — (`GET /v1/sources/:id`, `api`) | `read_source` | its access row | no: right `propose` (D92) |
 
-**Read-only knowledge page** (R2, slice G4; owner `src/knowledge/service.ts`): `page(scope, entity, cache)` with
-`cache: "write" | "read"`; `entity_knowledge` passes `"read"` for an agent grant and `"write"` for every other. With
+**Read-only knowledge page** (R2, slice G4, built; owner `src/knowledge/service.ts`): `page(scope, entity, cache)` with
+`cache: "write" | "read"` (`KnowledgeCache`), a required parameter of `KnowledgeReadPort.page` in
+`src/contracts/ports.ts` and of `readPage` in `src/knowledge/read.ts`, so every caller chooses; `entity_knowledge`
+passes `"write"` for a person grant only and `"read"` for every other kind (`knowledgeCacheOf`), and the person-only and service reads (the approval
+page, `GET /v1/entities/:id/knowledge` on `api`, the quality suites) pass `"write"` as before. With
 `"read"` the page is built exactly as before (it is computed in full before the cache is consulted), a cached
 summary is shown when its `input_hash` matches, a stale row is ignored, not deleted, and neither `remember` nor a
 summary runs. Chosen over booking the summary to the agent's grant because the cache and its summary are shared:
 whichever grant reads first would pay for every later reader, and the summary has no per-grant cap to book to. A
 read-only path also keeps an agent from settling the cache row with `summary: null` for the persons who read after
-it. Until G4, `AGENT_OPERATIONS` leaves `read_knowledge` out, so G3 opens no write.
+it. `read_knowledge` joined `AGENT_OPERATIONS` with this path in G4; G3 had left it out, so G3 opened no write.
+
+**No check before quoting for an agent** (slice G4, built; owner `src/search/search.ts` `runCheck`): `SearchCaller`
+carries the grant's `kind` beside `grantId` and `channel`, set by `search_rules` and `POST /v1/search` from the
+caller's grant, and the check of D408 runs only for `person` and `service`; any other kind gets every passage head
+`unchecked: off` and `stages.check` `{state: "off", reason: "only for a person or a service"}`, after the `off` of a
+missing port or `heads: 0` and before `skipped` for a message. The port is not called, so no `peek` reaches Notion, the
+connector's budget of `CHECKS_PER_MINUTE` is not spent and no `memory_pending` row is written. Chosen over booking the
+check to the agent because token, budget and queue belong to the connector, not to a grant: an agent's searches would
+spend the persons' budget, so their checks would answer `budget`, and would queue full reads for the runner with the
+shared token; the stored read is quoted as it is, marked unchecked, as for a search without a port.
 
 The MCP server of an agent registers only the tools of the list and only the prompts whose text names no other tool
 (a test over the prompt texts), so the model does not plan with tools it cannot call; a call to another tool name is
 an unknown tool. Step 4 of the scope check stays the guard. Nothing an agent does is a proposal, a decision or a
-change of structure, so nothing it does appears as a person's act.
+change of structure, so nothing it does appears as a person's act. Built in G4: `src/mcp/server.ts` names every tool
+with its operation (`TOOL_OPERATION`) and registers every registrar for a person only, for every other kind only the
+registrars whose tools all run an operation of `AGENT_OPERATIONS` (`servedTo`, `test/mcp/served-kinds.test.ts`), which are the twelve tools `scopes`, `search_rules`, `read_rule`, `provenance`,
+`open_proposals`, `entity_resolve`, `entity_tree`, `entity_path`, `link_list`, `entity_knowledge`, `timeline`,
+`open_items` (`link_propose` and `link_list` therefore have registrars of their own). `src/mcp/prompts.ts` names the
+tools of every prompt text (`PROMPT_TOOLS`) and registers a prompt only with all of them, so an agent is offered
+`prepare_reply` only; the texts are not changed. Another tool name answers the SDK's tool error `MCP error -32602:
+Tool <name> not found` (`isError`, no `structuredContent`) before any scope check, so it writes no `search_log` row.
+Not covered: the server `instructions` (`src/mcp/instructions.ts`), the description of `entity_resolve` and the `next`
+steps of graph answers are the same for every caller and still name tools an agent lacks, such as `entity_create`.
 
 **Limits.** Per grant, as for every grant, with no new key: `limits.grant_requests_per_minute` and its handshake
 bucket on `/mcp`, the places of `OpenAnswers` (D432, 4 open answers of 1 MiB or more per grant; MCP answers stay far
 below that through `MCP_ANSWER_MAX_CHARS` and the search schema, so the bound only binds if that changes) and
-`monthly_cap_usd_per_grant` for stage c. Each agent has buckets of its own because it has a grant of its own.
+`monthly_cap_usd_per_grant` for stage c. Each agent has buckets of its own because it has a grant of its own. On top,
+`search.reranker.monthly_cap_usd_agents` (default 1 USD, D435) caps the stage c spending of all agent grants together in
+the month: once reached, an agent's search answers `stages.c: budget` ("monthly cap of N USD for agent grants reached
+(…)") while persons and services go on; agents' spending still counts for `monthly_cap_usd` and the grant's own cap, and
+calls in flight count with their reservation. Stage c reads the kind from the prefix of the grant id alone
+(`cappedAsAgent`), the same test that attributes the spending: any id but `person:…` and `service:…` is an agent's, also
+one without a colon or an empty one (fail closed), so no caller can name a kind that differs from the id. Booked
+spending is an agent's by the same prefix of `ai_usage.grant_id`; there `''` is usage from before ops migration 0007.
 
 **Revocation, expiry, audit.** `grants disable` as for every grant. `expires_at` is checked in step 1 with the app
 clock (5.2). Creation and disabling stay in the append-only `grant` row and in the process log (`grant-created`,
 `grant-disabled`); every call is a `search_log` row with `grant_id = agent:<n>` and `channel = mcp`; every refusal is
 an `access-denied` line. `groundnote doctor` warns for an active agent grant that expires within 7 days, has
 expired, or is an `agent-bearer` grant in `cloudflare-access` mode (check `agent-grants`, naming `grants add` and
-`grants disable`; slice G5).
+`grants disable`; slice G5, built: `src/ops/doctor/grant-checks.ts` over `GET /ops/grants`, the mode as the
+service reports it in `auth_mode` of `GET /ops/status`, never from the environment doctor runs in; a service
+that reports no mode gives a warning for every `agent-bearer` grant, cli.md §6).
 
 **Error cases.**
 
-| Case | Answer |
-|---|---|
-| Unknown or disabled agent token or common name | `401 unauthorized` with `WWW-Authenticate` (5.2 step 1) |
-| Expired agent grant | `401 unauthorized`; process log `reason: "grant-expired"` |
-| JWT and bearer on one request | `401` |
-| `gna_` bearer on `api` or `approval`, `gn_` bearer on `mcp`, `gna_` bearer in `cloudflare-access` mode | `401` (none is read there) |
-| Service token on `/mcp` whose common name has only a service grant | `401 unauthorized` (until now `403 channel-not-allowed`) |
-| Agent calls a tool outside `AGENT_OPERATIONS` (one another grant has) | the client gets the MCP error for an unknown tool on `tools/call`, since the tool is not registered (G4); `403 channel-not-allowed` from step 4 is only the guard behind it |
-| Scope not in the grant | `403 scope-not-allowed` |
-| Over the request rate | `429 rate-limited` with `Retry-After` |
-| `POST /ops/grants` with `rights`, `expires_in_days` outside 1–90, or an unknown key | `400 validation-failed` (the CLI exits 2 first) |
-| Second active agent grant for the same common name | `409 grant-exists` |
-| `POST /ops/grants` with `auth: agent-bearer` in `cloudflare-access` mode | `400 agent-bearer-needs-dev-token` |
-| `GROUNDNOTE_DEV_MCP_TOKEN` in `gn_` or `gna_` format | refuse start, `dev-token-format` |
+Each row names the slice that builds it and the mode it holds in; the G3 rows are the proof of slice G3, the G4 row
+part of the proof of slice G4 (15.6).
+
+| Case | Answer | Slice, mode |
+|---|---|---|
+| Unknown or disabled agent token or common name | `401 unauthorized` with `WWW-Authenticate` (5.2 step 1) | G3, both (token: `dev-token`, common name: `cloudflare-access`) |
+| Expired agent grant | `401 unauthorized`; process log `reason: "grant-expired"` | G3, both |
+| JWT and bearer on one request | `401` | G3, both |
+| `gna_` bearer on `api` or `approval`, `gn_` bearer on `mcp`, `gna_` bearer in `cloudflare-access` mode | `401` (none is read there) | G3, both (the last case `cloudflare-access`) |
+| Service token on `/mcp` whose common name has only a service grant | `401 unauthorized` (until G3 `403 channel-not-allowed`) | G3, `cloudflare-access` |
+| Agent calls a tool outside `AGENT_OPERATIONS` (one another grant has) | the client gets the MCP error for an unknown tool on `tools/call` (`MCP error -32602: Tool <name> not found`), since the tool is not registered (G4); `403 channel-not-allowed` from step 4 is only the guard behind it, proven on `authorizeScopes` (G3 had answered it as the tool error) | G3 (guard) and G4, both |
+| Scope not in the grant | `403 scope-not-allowed` | G3, both |
+| Over the request rate | `429 rate-limited` with `Retry-After` | G3, both |
+| `POST /ops/grants` with `rights`, `expires_in_days` outside 1–90, or an unknown key | `400 validation-failed` (the CLI exits 2 first) | G2, both |
+| Second active agent grant for the same common name | `409 grant-exists` | G2, both |
+| `POST /ops/grants` with `auth: agent-bearer` in `cloudflare-access` mode | `400 agent-bearer-needs-dev-token` | G2, `cloudflare-access` |
+| `GROUNDNOTE_DEV_MCP_TOKEN` in `gn_` or `gna_` format | refuse start, `dev-token-format` | G3, `dev-token` |
 
 **Variants considered** (price: scope, risk).
 
@@ -1209,8 +1256,8 @@ const FeedbackRequest = z.object({
 
 `stages` is in every response; b or c not running is never an error (200). `check` is the check before
 quoting of the first passage heads against Notion (D408): `ran` when at least one head got an answer, `skipped`
-for a search serving a message or without a passage head, `off` without a port or with
-`search.passage_check.heads: 0`, `failed`/`budget` with the most frequent code when every asked head failed. Per head,
+for a search serving a message or without a passage head, `off` without a port, with
+`search.passage_check.heads: 0` or for a caller that is neither a person nor a service (an agent, 5.4), `failed`/`budget` with the most frequent code when every asked head failed. Per head,
 `freshness` is `checked`, `stale` (Notion names a newer edit than the stored read), `unchecked` with `settling` (Notion
 names no newer edit, but the read came within two minutes of the edit, D322; queued and counted as an answer), with
 `off`, `beyond-limit` or `proactive` when not asked, or `failed` with a code. An empty `bundles` is
@@ -1316,7 +1363,7 @@ Body `ErrorBody`. Codes are stable API.
 | 503 | `answers-busy` | any route with a caller: the unsent answers of 1 MiB or more of the instance hold its budget of 256 MiB (section 6, D432); header `Retry-After` and `retry_after_s` in seconds |
 | 503 | `export-running` | `GET /v1/export/:scope`: another export of the instance is being built (D432); header `Retry-After` and `retry_after_s` in seconds |
 | 500 | `internal` | logged with a request id, no details in the body |
-| ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |
+| ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `agent-bearer-needs-dev-token` (400) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |
 | ops | `sealed-off` (409) · `sealed-scope-off` (409) · `sealed-epoch-unknown` (404) · every other refusal of an epoch or a pin confirmation (409, codes of 16.5) | `sealed chain …` (16.5) |
 
 `issues`, on every code of every route of the public and the ops listener (JSON and the approval pages, the structure
@@ -1483,7 +1530,7 @@ names are foreign text. The CLI prints through the same renderer.
 | `rule_retract` | propose | `{ref: "rule/<id>@<n>", reason}` | as `POST /v1/rules/:id/retract`; only auto-adopted rules (approval-modes.md §8) |
 
 That is **15 tools** (14 before slice A); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
-An agent grant (D433, not built) is served only the tools and prompts of `AGENT_OPERATIONS` (section 5.4).
+An agent grant (D433, slice G4) is served only the twelve tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
 The sealed store adds seven `sealed_*` tools (section 16.10, not built), none matching AT4.
 `search_rules` description, verbatim six sentences: "Cite every bundle with its date and source.
 Ask the person \"still valid?\" only if a head carries `recheck`, and read
@@ -1528,13 +1575,13 @@ owns the data directory can connect, and the public listener has no ops routes.
 | Route | Body → result |
 |---|---|
 | `POST /ops/scopes` | `{name}` → 201; name not in config → 400 `scope-not-configured`; file exists → 409 `scope-exists`. Creates the file, runs migrations, writes `meta`, inserts `backup_state` (count 0) |
-| `POST /ops/grants` | `{kind: "person", email, scopes, rights, label?}` · `{kind: "service", auth: "bearer", scopes, rights, label?}` · `{kind: "service", auth: "access-service", common_name, scopes, rights, label?}` → 201 `{id, token?}`; bearer plaintext (`gn_` + 32 random bytes base64url) is returned once, only its SHA-256 is stored; `decide` for service → 400 `validation-failed`; a scope without file → 400 `scope-unknown`; the same auth + identity with an active grant → 409 `grant-exists` |
+| `POST /ops/grants` | `{kind: "person", email, scopes, rights, label?}` · `{kind: "service", auth: "bearer", scopes, rights, label?}` · `{kind: "service", auth: "access-service", common_name, scopes, rights, label?}` · `{kind: "agent", auth: "agent-bearer", scopes, expires_in_days, label?}` · `{kind: "agent", auth: "access-agent", common_name, scopes, expires_in_days, label?}` (5.4) → 201 `{id, token?}`, for an agent `{id, token?, expires_at}`; bearer plaintext (`gn_`, for an agent `gna_`, + 32 random bytes base64url) is returned once, only its SHA-256 is stored; `decide` for service, `rights` for an agent, or `expires_in_days` not an integer from 1 to 90 → 400 `validation-failed`; `agent-bearer` in `cloudflare-access` mode → 400 `agent-bearer-needs-dev-token`; a scope without file → 400 `scope-unknown`; the same auth + identity with an active grant → 409 `grant-exists` |
 | `POST /ops/grants/:id/disable` | → 200; unknown → 404. Grants are never re-enabled |
 | `POST /ops/vector-index/:scope/rebuild` | → 202 `{scope, model, queued}`; scope without file → 400 `scope-unknown`; stage b unavailable → 409 `semantic-unavailable`. Re-embeds every current version in place |
 | `GET /ops/vector-index` | → 200 `[{scope, model, total, embedded, other_model, running, last_error}]` |
 | `POST /ops/backup/verify` | `{scope?}` → 200 `{ok, scopes: [{scope, ok, checked_at, sources: [{source, ok, checks: [{check, ok, detail?}], counts}], exceptions}]}`; a named scope without file → 400 `scope-unknown`; no scope → every created scope |
 | `GET /ops/status` | → 200 `OpsStatus` (below): the service's own facts for `groundnote doctor`; no verdicts except what only the service can compute |
-| `GET /ops/grants?scope=&all=` | → 200 `{grants: GrantOut[]}` in `seq` order; default active only, `all=true` includes disabled; `scope` filters to grants that hold it |
+| `GET /ops/grants?scope=&all=` | → 200 `{grants: GrantOut[]}` in `seq` order; default active only, `all=true` includes disabled; `scope` filters to grants that hold it; `expires_at` (null but for agents) and `expired` (`expires_at` ≤ the listener's clock or unreadable, the rule of the auth path) on every grant (5.4) |
 | `POST /ops/backup/run` | `{}` → 200 `RunAnswer` (11.1); `409 backup-running`, `409 backup-directory-invalid` |
 | `POST /ops/backup/probe` | `{scope?}` → 200 `ProbeAnswer` (11.2); a named scope without file → 400 `scope-unknown`; `409 backup-running`, `409 backup-directory-invalid`, `409 export-directory-invalid`; `409` with the code of a `RestoreRefused` |
 | `POST /ops/backup/reseeded` | `{scope}` → 200 `{scope, purged}`: compacts the file, every `litestream` state of the scope becomes `purged` ([redaction.md](redaction.md) 4.5); a reader in the way → `409 litestream-running`; `409 backup-running`; a scope without file → 400 `scope-unknown` |
@@ -1573,13 +1620,17 @@ const OpsStatus = z.object({
   storage: z.object({ handles: z.array(z.object({ file: z.string(), secure_delete: z.number().int(), temp_store: z.number().int() })) }).optional(),
   keys: z.array(z.object({ scope: z.string(), key_id: z.string(), recipient: z.string(), created_at: Instant,
     rotated_at: Instant.nullable(), discarded_at: Instant.nullable(), rotation_requested: z.boolean() })).optional(),   // never an identity
+  auth_mode: z.enum(["cloudflare-access", "dev-token"]).optional(),   // GROUNDNOTE_AUTH_MODE of the service (OpsDeps.authMode), for doctor's agent-grants (5.4); absent from a service before G5
 });
-const GrantOut = z.object({ id: z.string(), kind: z.enum(["person", "service"]),
-  auth: z.enum(["email", "access-service", "bearer"]),
-  identity: z.string().nullable(),                    // e-mail or Access common name; null for bearer
-  fingerprint: z.string().nullable(),                 // bearer only: "sha256:" + first 12 hex of the stored hash
-  scopes: z.array(ScopeName), rights: z.array(z.enum(["read", "propose", "decide"])),
-  label: z.string().nullable(), active: z.boolean(), created_at: Instant, disabled_at: Instant.nullable() });
+const GrantOut = z.object({ id: z.string(), kind: z.enum(["person", "service", "agent"]),
+  auth: z.enum(["email", "access-service", "bearer", "access-agent", "agent-bearer"]),
+  identity: z.string().nullable(),                    // e-mail or Access common name; null for bearer and agent-bearer
+  fingerprint: z.string().nullable(),                 // bearer and agent-bearer only: "sha256:" + first 12 hex of the stored hash
+  scopes: z.array(ScopeName),
+  rights: z.array(z.enum(["read", "propose", "decide", "redact", "extract", "handoff", "sealed-write"])),
+  label: z.string().nullable(), active: z.boolean(), created_at: Instant, disabled_at: Instant.nullable(),
+  expires_at: Instant.nullable(),                     // agent grants only (5.4)
+  expired: z.boolean() });                            // grantExpired of the auth path at the ops listener's clock
 ```
 
 ### 11.1 Backup run (`src/backup/run.ts`, `POST /ops/backup/run`)
@@ -1953,21 +2004,21 @@ scope migration 0009, D135–D140. Search stage c has one threshold per use sinc
 | Bulk confirm of a structure | Built per source, with adoption in modes A and B and move requests | [structure-adoption.md](structure-adoption.md) |
 | Relevance threshold re-measure | Measure `coverage` / `matched_terms` cut-offs on real data before any default for `search.min_coverage` | D67, search/lexical.md |
 
-### 15.6 Agent grants on `mcp` (specified: section 5.4, D433; slices G1–G5, not built)
+### 15.6 Agent grants on `mcp` (section 5.4, D433; G1–G5 built)
 
 **Scope.** A read-only grant kind `agent` with required expiry, reached by a Cloudflare service token behind Access
 and by a `gna_` bearer only without Access (`dev-token`), on `mcp` only. **Order.** G1 to G3 in sequence; G4 and G5 after G3, in either order. Until G3
-no request can reach an agent grant, so G1 and G2 change no answer. G3 touches authentication and goes through a
+no request could reach an agent grant, so G1 and G2 changed no answer. G3 touches authentication and goes through a
 security review before its merge. Each slice changes the contract first (this file, then `abweichungen.md`, D433
 marked built in part), then the code.
 
 | Slice | Files | Proof |
 |---|---|---|
-| **G1** storage | `src/db/migrations/ops/0045-agent-grants.ts` (next free number), `src/db/migrations/ops/index.ts`, `src/db/ops-store.ts` (kinds, auth kinds, `expiresAt` on `Grant`, `expiresInDays` on `NewGrant`: the store sets `expires_at = created_at + n × 24 h` from one reading of its clock), section 4.2 | migration test: an ops file with person and service grants, active and disabled, migrates with row count and every column unchanged; `grant_disable_only`, `grant_no_delete` and `grant_redact_person_only` still refuse, so a service with `redact` is still refused; the CHECKs refuse an agent without `expires_at`, with `expires_at` not after `created_at`, with rights other than `["read"]`, with auth `bearer`, a service with `agent-bearer` and a person with `expires_at`; the store creates (with `expiresInDays` 1 and 90; 0, 91 and 1.5 throw; `expires_at` is exactly n × 24 h after `created_at` under a fixed clock), finds, lists and disables an agent grant |
-| **G2** ops route and CLI | `src/ops/app.ts`, `src/ops/schemas.ts`, `src/ops/cli-grants.ts` (`grantLine` shows the fingerprint for `agent-bearer` as for `bearer`; today only `auth === "bearer"` gets it, `src/ops/cli-grants.ts:100`), `src/ops/cli-help.ts`, `docs/cli.md` §1 (stdout rule b) and §5 | `test/ops/`: the token is printed once and only its hash is stored, `expires_at` is creation plus n days in UTC, `--rights` and `--expires-in 0` or `91` exit 2, a body with `rights` or an unknown key is `400`, `agent-bearer` in `cloudflare-access` mode is `400 agent-bearer-needs-dev-token`, a second active grant for one common name is `409`, `grants list` shows `expires_at`, `expired` and the fingerprint of an `agent-bearer` grant, never its identity hash, `grants disable agent:<n>` |
-| **G3** authentication | `src/auth/identity.ts` (`credentialKind` answers `"agent"` for `access-agent` and `agent-bearer`; today it answers `"service"` for every auth but `email`, `src/auth/identity.ts:12`), `src/auth/credentials.ts`, `src/auth/service-bearer.ts` (agent format), `src/auth/scope-check.ts` (`identifyCaller` with the clock, `AGENT_OPERATIONS` without `read_knowledge`), `src/http/app.ts`, `src/config/env.ts` (`dev-token-format`); the D431 names of 5.4 "Names" | `test/auth/agent-grant.test.ts`: every row of the error table of 5.4 in both modes; a `gna_` bearer in `cloudflare-access` mode is `401`; an agent never reaches a person grant or a service grant with the same identity string; a service grant's token on `mcp` is `401`; expiry at the exact instant; disable takes effect on the next request; `test/auth/agent-audience.test.ts` (D431) green with only the renamed identifiers changed |
-| **G4** MCP surface | `src/mcp/server.ts`, `src/mcp/prompts.ts`, `src/knowledge/service.ts` (`page(…, cache)`), `src/mcp/tools/entity-knowledge.ts`, `src/auth/scope-check.ts` (`read_knowledge` joins `AGENT_OPERATIONS`) | `test/mcp/`: `tools/list` of an agent equals the tools of `AGENT_OPERATIONS`; `tools/call` of `propose_rule` is an unknown tool; the prompt texts of an agent name only its tools; a search writes `search_log` with `agent:<n>` and stage c spend under that grant; an agent's request bucket is separate from a person's; `test/knowledge/`: an agent's `entity_knowledge` leaves `knowledge_page` and `knowledge_page_ref` unchanged, also with a stale row, and starts no summary with a writer injected and `memory.knowledge_page.summary` on, while a person's read still writes the cache |
-| **G5** doctor and guides | `src/ops/doctor/` (`agent-grants`), `docs/cli.md` §6, `docs/guide/mcp-clients.md`, `docs/guide/security.md`, `docs/agents.md` | doctor test (ok, warn within 7 days, warn when expired, warn for an `agent-bearer` grant in `cloudflare-access` mode); a guide step for each mode with command, expected output, check and way back (behind Access: Cloudflare service token, Service Auth policy, `grants add --kind agent --access-common-name`, client headers `CF-Access-Client-Id` and `CF-Access-Client-Secret`; without Access: `grants add --kind agent` and `Authorization: Bearer`); the guides no longer say that a service token works on `/mcp` |
+| **G1** storage | `src/db/migrations/ops/0043-agent-grants.ts` (the next free ops number; `migrate` refuses an ops number added later below one already applied with `MigrationGapError`, so the manifest migration of §16.14, planned as ops 0043 before, takes 0044), `src/db/migrations/ops/index.ts`, `src/db/ops-store.ts` (kinds, auth kinds, `expiresAt` on `Grant`, `expiresInDays` on `NewGrant`: the store sets `expires_at = created_at + n × 24 h` from one reading of its clock), section 4.2; because `grantOut` maps every grant: `kind` and `auth` of `GrantOut` in `src/ops/schemas.ts` take the new values and an `agent-bearer` grant shows only its fingerprint (`src/ops/app.ts`); `expires_at` and `expired` stay G2. **Built** | migration test: an ops file with person and service grants, active and disabled, migrates with row count and every column unchanged; `grant_disable_only`, `grant_no_delete` and `grant_redact_person_only` still refuse, so a service with `redact` is still refused; the CHECKs refuse an agent without `expires_at`, with `expires_at` not after `created_at`, with rights other than `["read"]`, with auth `bearer`, a service with `agent-bearer` and a person with `expires_at`; the store creates (with `expiresInDays` 1 and 90; 0, 91 and 1.5 throw; `expires_at` is exactly n × 24 h after `created_at` under a fixed clock), finds, lists and disables an agent grant |
+| **G2** ops route and CLI | `src/ops/app.ts`, `src/ops/schemas.ts`, `src/ops/cli-grants.ts` (`grantLine` shows the fingerprint for `agent-bearer` as for `bearer`, and `expires`/`expired` with `expires_at`), `src/ops/cli-help.ts`, `docs/cli.md` §1 (stdout rule b) and §5; because the ops app did not know the auth mode, `OpsDeps.authMode` (`src/ops/app.ts`), set from `env.authMode` in `src/main.ts` (and in the test stacks), so the route refuses `agent-bearer` in `cloudflare-access` mode without deriving the mode itself. **Built** | `test/ops/`: the token is printed once and only its hash is stored, `expires_at` is creation plus n days in UTC, `--rights` and `--expires-in 0` or `91` exit 2, a body with `rights` or an unknown key is `400`, `agent-bearer` in `cloudflare-access` mode is `400 agent-bearer-needs-dev-token`, a second active grant for one common name is `409`, `grants list` shows `expires_at`, `expired` and the fingerprint of an `agent-bearer` grant, never its identity hash, `grants disable agent:<n>` |
+| **G3** authentication | `src/auth/identity.ts` (`isAgentAuth`; `credentialKind` answers `"agent"` for `access-agent` and `agent-bearer`, until G3 `"service"` for every auth but `email`), `src/auth/credentials.ts` (on `mcp` a `common_name` is `access-agent`, a `gna_` bearer `agent-bearer` in `dev-token` mode only), `src/auth/service-bearer.ts` (agent format), `src/auth/scope-check.ts` (`identifyCaller` with the clock and the kinds of each channel, `grantExpired`, `AGENT_OPERATIONS` without `read_knowledge`), `src/http/app.ts`, `src/config/env.ts` and `src/config/errors.ts` (`dev-token-format`), `src/config/bearer-format.ts` (both bearer formats, outside `src/auth/` because the CLI reads the environment and its closure holds nothing of `auth`, AT6); the D431 names of 5.4 "Names"; because they named every grant but a person a service: the sealed `origin` (`src/http/routes/sealed.ts`, which `sealed_entry` already allows as `agent`) and the grant label of the approval pages (`src/approval/routes.ts`). **Built** | `test/auth/agent-grant.test.ts`: every G3 row of the error table of 5.4 in the mode it names (unknown and disabled agent in both modes, expired in both modes at the exact instant with `grant-expired` in the log, JWT with bearer, `gna_` on `api` and `approval`, `gn_` on `mcp`, `gna_` in `cloudflare-access` mode with an `agent-bearer` row present, a service grant's token on `mcp` `401` on both audiences, a tool outside `AGENT_OPERATIONS` `403`, scope outside the grant, request rate and open answers of D432 per agent grant, `dev-token-format` for both formats); an agent never reaches a person grant or a service grant with the same identity string; disable takes effect on the next request; an unreadable `expires_at` counts as expired; `test/mcp/mcp.test.ts` with the changed answer `403` → `401`; `test/auth/agent-audience.test.ts` (D431) green unchanged |
+| **G4** MCP surface | `src/mcp/server.ts`, `src/mcp/prompts.ts`, `src/knowledge/service.ts` (`page(…, cache)`), `src/mcp/tools/entity-knowledge.ts`, `src/auth/scope-check.ts` (`read_knowledge` joins `AGENT_OPERATIONS`); also `src/contracts/ports.ts` (`KnowledgeCache`, the port's `page` takes it), `src/knowledge/read.ts` (`readPage` passes it on), `src/mcp/tools/link-tools.ts` (`registerLinkPropose` and `registerLinkList` apart), and `"write"` in the person and service reads (`src/approval/knowledge/routes.ts`, `src/http/routes/knowledge.ts`, `src/quality/suites.ts`); `src/search/search.ts` (`SearchCaller.kind`, no check before quoting but for a person or a service) with the callers `src/mcp/tools/search-rules.ts`, `src/http/routes/search.ts`, `src/memory/ops.ts`. **Built**: `test/mcp/agent-surface.test.ts` (with `knowledgeCacheOf`: only a person writes, an agent, a service and an unknown kind read), `test/knowledge/service.test.ts` (cache `read`), `test/auth/agent-grant.test.ts` (an agent lists `prepare_reply` only, `read_knowledge` in the list), `test/search/passage-answer.test.ts` (an agent's search and one of an unknown kind with the real check and a fake Notion: no request to Notion, the port not called, so its budget untouched, no `memory_pending` row, heads `unchecked: off`; a person's search after it checks and queues as before); `test/mcp/served-kinds.test.ts` (a person is served every tool, a service the agent tools), `test/mcp/agent-search-check.test.ts` (an agent's `search_rules` writes `search_log` under `agent:<n>` with `check: off` and asks the port nothing, a service over `POST /v1/search` still checks); stage c spend under the agent grant is the per-grant booking every grant has (`test/search/rerank/stage-c.test.ts`) | `test/mcp/`: `tools/list` of an agent equals the tools of `AGENT_OPERATIONS`; `tools/call` of `propose_rule` is an unknown tool; the prompt texts of an agent name only its tools; a search writes `search_log` with `agent:<n>`, and stage c spend is booked per grant (`test/search/rerank/stage-c.test.ts`); an agent's request bucket is separate from a person's; `test/knowledge/`: an agent's `entity_knowledge` leaves `knowledge_page` and `knowledge_page_ref` unchanged, also with a stale row, and starts no summary with a writer injected and `memory.knowledge_page.summary` on, while a person's read still writes the cache |
+| **G5** doctor and guides | `src/ops/doctor/` (`agent-grants`: `grant-checks.ts`, `gather.ts` with `DoctorRemote.grants` over `GET /ops/grants`, wired in `src/ops/cli-commands.ts`; the id in `CHECK_IDS` of `src/ops/schemas.ts`), the optional field `auth_mode` of `OpsStatus` (`src/ops/schemas.ts`, filled from `OpsDeps.authMode` in `src/ops/app.ts`; G5 first left `OpsStatus` unchanged and read `GROUNDNOTE_AUTH_MODE` of doctor's own environment, but `cli.env` on bare metal does not carry it, so a leftover `agent-bearer` grant there was never named: only the service knows its mode; optional, so that doctor still diagnoses an older service), `docs/cli.md` §6, `docs/guide/mcp-clients.md`, `docs/guide/security.md`, `docs/agents.md`; because it still said that only an e-mail passes `aud_mcp_agent`: the description of `access.aud_mcp_agent` (`src/config/file.ts`, `docs/guide/configuration-reference.md`). **Built**: `test/ops/doctor-agent-grants.test.ts`, `test/ops/doctor-run.test.ts` (wired, the mode from `auth_mode` without `GROUNDNOTE_AUTH_MODE` in doctor's environment, no bearer finding in `dev-token` mode), `test/ops/app.test.ts` (`auth_mode` in both modes) | doctor test (ok, warn within 7 days, warn when expired, warn for an `agent-bearer` grant in `cloudflare-access` mode and when the service reports no mode, never a silent ok); a guide step for each mode with command, expected output, check and way back (behind Access: Cloudflare service token, Service Auth policy, `grants add --kind agent --access-common-name`, client headers `CF-Access-Client-Id` and `CF-Access-Client-Secret`; without Access: `grants add --kind agent` and `Authorization: Bearer`); the guides no longer say that a service token works on `/mcp` |
 
 **Later, not part of G1–G5.** Replacing D431 (variant E of 5.4: the agent application admits only service tokens,
 `access.agent_emails` goes, a config break) and `propose` for agent grants with an origin of their own, so that an
@@ -3581,8 +3632,8 @@ below (F4 and F5 by the operator).
   is a manual proof named per sub-PR: on the MacBook for a signer with Secretive and Touch ID; on the always-on
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
-- **Migrations.** Ops and scope count separately. Reserved (D434): scope 0045 4b, scope 0046 4g, scope 0047 4j, ops 0044
-  4f-1 (ops 0043 goes to the agent grants, #135). Before every push against `main` the numbers are checked against
+- **Migrations.** Ops and scope count separately. Reserved (D434): scope 0046 4b, scope 0047 4g, scope 0048 4j, ops 0044
+  4f-1 (scope 0045 is taken by the extraction need, D436; ops 0043 by the agent grants, D433). Before every push against `main` the numbers are checked against
   `origin/main`.
 - **Authentication.** 4b (right `sealed-release`), 4d-1 (channel), 4g (release audit on `approval`) and 4h (the direct
   path, which takes signed statements from the network) touch authentication and the approval channel; issue #82
@@ -3672,17 +3723,17 @@ never touch the same files at the same time.
 | Sub-PR | Needs | Migration | Config keys admitted | Manual proof |
 |---|---|---|---|---|
 | 4a contract | – | – | – | – |
-| 4b host operations | 4a | scope 0045 | `purposes`, `release.operation_max_days` | – |
+| 4b host operations | 4a | scope 0046 | `purposes`, `release.operation_max_days` | – |
 | 4c signer tool | 4a, 4b | – | – | MacBook, Secretive, Touch ID |
 | 4d-1 channel on the host | 4a | – | `sealed.channel.listen` | – |
 | 4d-2 holder process | 4d-1 | – | holder file: base keys, `state_dir`, `heartbeat.deadman_url`, `notifier_url` | always-on holder's machine, reboot |
 | 4e full verification | 4d-2 | – | holder file: `identity`, `age` | always-on holder's machine |
 | 4f-1 integrity manifest | 4c, 4d-2 | ops 0044 | – | MacBook, Touch ID |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
-| 4g release on the host | 4b, 4d-1 | scope 0046 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
+| 4g release on the host | 4b, 4d-1 | scope 0047 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
 | 4i release on the holder | 4e, 4f-1, 4g, 4h | – | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
-| 4j re-seal of `standard` | 4i | scope 0047 | – | always-on holder's machine |
+| 4j re-seal of `standard` | 4i | scope 0048 | – | always-on holder's machine |
 
 **4a Contract: statements, pure checks** (built 2026-11-11; the schemas in 16.5 and 16.8, the functions below 16.5).
 No route, no migration, no process, no config key. Proposed and built so, open for the review: the ids `ReleaseId`
@@ -3734,7 +3785,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 - Config (R11): `sealed.purposes` (16.3) and `sealed.release` with `operation_max_days` only (integer 1 to 7, default
   7), both read here.
 - Rights (`src/auth/`): `sealed-release` in the maxima of `mcp` and `api` (16.7). MCP gets no tool before PR 5.
-- Migration scope `0045-sealed-operations`: `sealed_operation`, `sealed_operation_signature` (at most one row per
+- Migration scope `0046-sealed-operations`: `sealed_operation`, `sealed_operation_signature` (at most one row per
   `op`), `sealed_operation_revoke`; append-only triggers; CHECK that `statement` is a JSON object whose `$.op` equals
   `op`. Every column classified in `test/db/redaction-schema.test.ts`; `statement` holds labels, so it is personal
   data, and how an entity tombstone reaches it stays Q16 (PR 8).
@@ -4034,7 +4085,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 **4g Release on the host.**
 
 - Config (R11): `release.auto_wait_s` (default 20) and `release.delivery_ttl_s` (at most 120, default 30), read here.
-- Migration scope `0046-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
+- Migration scope `0047-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
   (16.4), and `sealed_event` in the shape of 16.4 (F1, decided: the confirmation moves here from PR 5); append-only,
   classified.
 - Files: `src/sealed/releases.ts`, the only writer of the three release tables; `src/sealed/events.ts` reads
@@ -4195,7 +4246,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 
 **4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
 
-- Migration scope `0047-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` (16.4).
+- Migration scope `0048-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` (16.4).
 - Files, host: `src/sealed/reseal.ts`, the only writer of both tables and of `sealed_blob` generation > 1; it takes a
   holder upload only to the recipients of the chain's sealing head (`checkBlobStructure`, trigger 0044), with a valid
   `SealedResealMap` of the authenticated holder; sub-paths `POST /keyholder/v1/reseal/{start,blob,end}`; a release

@@ -7,8 +7,11 @@ import { opsMigrations } from "./migrations/ops/index.js";
 
 export const RIGHTS = ["read", "propose", "decide", "redact", "extract", "handoff", "sealed-write", "sealed-release"] as const;
 export type Right = (typeof RIGHTS)[number];
-export type GrantKind = "person" | "service";
-export type GrantAuth = "email" | "access-service" | "bearer";
+export type GrantKind = "person" | "service" | "agent";
+export type GrantAuth = "email" | "access-service" | "bearer" | "access-agent" | "agent-bearer";
+
+/** Longest lifetime of an agent grant in days of 24 h (D433); the shortest is one day. */
+export const AGENT_MAX_DAYS = 90;
 
 export interface Grant {
   id: string;
@@ -21,6 +24,8 @@ export interface Grant {
   active: boolean;
   createdAt: string;
   disabledAt: string | null;
+  /** UTC instant from which an agent grant is refused while it stays active (§5.4); null for person and service. */
+  expiresAt: string | null;
 }
 
 export type NewGrant =
@@ -32,6 +37,16 @@ export type NewGrant =
       scopes: string[];
       rights: Right[];
       label: string | null;
+    }
+  | {
+      kind: "agent";
+      auth: "access-agent" | "agent-bearer";
+      identity: string;
+      scopes: string[];
+      rights: ["read"];
+      label: string | null;
+      /** Integer from 1 to {@link AGENT_MAX_DAYS}; the store sets `expires_at = created_at + n × 24 h`. */
+      expiresInDays: number;
     };
 
 export interface BackupState {
@@ -145,6 +160,7 @@ interface GrantRow {
   active: number;
   created_at: string;
   disabled_at: string | null;
+  expires_at: string | null;
 }
 
 interface BackupStateRow {
@@ -225,7 +241,21 @@ function toGrant(row: GrantRow): Grant {
     active: row.active === 1,
     createdAt: row.created_at,
     disabledAt: row.disabled_at,
+    expiresAt: row.expires_at,
   };
+}
+
+/**
+ * The `expires_at` of a new grant from the same instant as its `created_at`, so the two cannot drift apart (R7):
+ * `createdAt` plus n × 24 h for an agent, or a RangeError when n is not an integer from 1 to {@link AGENT_MAX_DAYS}.
+ */
+function grantExpiry(input: NewGrant, createdAt: Date): string | null {
+  if (input.kind !== "agent") return null;
+  const days = input.expiresInDays;
+  if (!Number.isInteger(days) || days < 1 || days > AGENT_MAX_DAYS) {
+    throw new RangeError(`agent grant expiresInDays is not an integer from 1 to ${String(AGENT_MAX_DAYS)}`);
+  }
+  return new Date(createdAt.getTime() + days * 86_400_000).toISOString();
 }
 
 const OPS_FILE = "ops.sqlite";
@@ -323,16 +353,19 @@ export class OpsStore {
     this.db.close();
   }
 
+  /** A second active grant for the same `(auth, identity)` throws `SQLITE_CONSTRAINT_UNIQUE` (`409 grant-exists`). */
   createGrant(input: NewGrant): Grant {
     const insert = this.db.transaction((): Grant => {
+      const createdAt = this.now();
+      const expiresAt = grantExpiry(input, createdAt);
       const next = this.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS seq FROM grant").get() as {
         seq: number;
       };
       const id = `${input.kind}:${String(next.seq)}`;
       this.db
         .prepare(
-          `INSERT INTO grant (seq, id, kind, auth, identity, scopes, rights, label, active, created_at, disabled_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL)`,
+          `INSERT INTO grant (seq, id, kind, auth, identity, scopes, rights, label, active, created_at, disabled_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, ?)`,
         )
         .run(
           next.seq,
@@ -343,7 +376,8 @@ export class OpsStore {
           JSON.stringify([...new Set(input.scopes)].sort()),
           JSON.stringify(canonicalRights(input.rights)),
           input.label,
-          this.now().toISOString(),
+          createdAt.toISOString(),
+          expiresAt,
         );
       const created = this.getGrant(id);
       if (created === undefined) throw new Error(`grant ${id} vanished after insert`);

@@ -4,7 +4,7 @@ import type { Db } from "../../src/db/connection.js";
 import { OPERATION_MAX_DAYS } from "../../src/sealed/operation.js";
 import { closeStores, openStores, tempDir } from "../support/db.js";
 
-// Scope migration 0045 and the config of 4b (architecture.md §16.3, §16.4, §16.14 4b). The routes and the labels are
+// Scope migration 0046 and the config of 4b (architecture.md §16.3, §16.4, §16.14 4b). The routes and the labels are
 // tested in test/http/sealed-operations.test.ts; everything here is invented.
 
 const OP = "op-abcdef123456";
@@ -26,7 +26,7 @@ function draft(db: Db, op: string, statement: string): void {
   db.prepare("INSERT INTO sealed_operation (op, statement, drafted_by, drafted_at) VALUES (?, ?, 'person:1', ?)").run(op, statement, AT);
 }
 
-describe("scope migration 0045-sealed-operations", () => {
+describe("scope migration 0046-sealed-operations", () => {
   it("takes only a JSON object whose $.op equals op", () => {
     const db = scopeDb();
     for (const statement of ["not json", "[1]", JSON.stringify({ op: "op-zzzzzzzzzzzz" }), JSON.stringify({})]) expect(() => { draft(db, OP, statement); }, statement).toThrow(/CHECK/);

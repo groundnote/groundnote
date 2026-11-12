@@ -14,7 +14,7 @@ import { addRule, run, searchScopes, SETTINGS } from "./support.js";
 import { ruleHead } from "../support/heads.js";
 
 const THRESHOLDS = { relevance_conversation: 0.3, relevance_proactive: 0.5 };
-const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 600_000, threshold: 0.1, threshold_proactive: 0.1 };
+const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 600_000, threshold: 0.1, threshold_proactive: 0.1 };
 const SCOPES: RerankScope[] = [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }, { name: "beta", reranker: true, providers_allowed: ["local"] }];
 
 const verdict = (noul: number) => (): Reply => ({ kind: "json", body: { answers: { "0": { noul } }, usage: { input_tokens: 300, output_tokens: 1 } } });

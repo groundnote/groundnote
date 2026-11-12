@@ -69,9 +69,9 @@ const EXTERNAL: SourceFacts = { ...INTERNAL, sender: { kind: "mail", feeder: "se
 const facts = (statement: string, source: SourceFacts = INTERNAL) => classifyFacts(proposal({ statement }), source, [], APPROVAL);
 const patternsOf = (statement: string): string[] => facts(statement).patterns;
 
-describe("ruleset r13", () => {
+describe("ruleset r14", () => {
   it("RULESET_SHA256 is the hash of the canonical tables (bump the ruleset on any change)", () => {
-    expect(RULESET).toBe("r13");
+    expect(RULESET).toBe("r14");
     expect(createHash("sha256").update(rulesetCanonicalJson(), "utf8").digest("hex")).toBe(RULESET_SHA256);
   });
 
@@ -353,6 +353,7 @@ describe("secrets (§5.2)", () => {
     ["sec-github", "ghp_" + "a".repeat(36)],
     ["sec-github", "github_pat_" + "A1_".repeat(8)],
     ["sec-groundnote", "gn_" + "a".repeat(42) + "-"],
+    ["sec-groundnote", "gna_" + "a".repeat(42) + "-"],
     ["sec-slack", "xoxb-" + "1234567890-abc"],
     ["sec-stripe", "sk_live_" + "a1".repeat(8)],
     ["sec-google", "AIza" + "b".repeat(34) + "-"],
@@ -375,6 +376,16 @@ describe("secrets (§5.2)", () => {
     ["sec-google", "\u0386Iza" + "b".repeat(34) + "-"],
   ])("finds %s behind a composed look-alike that NFKC leaves composed", (id, text) => {
     expect(findSecrets([`Bitte notieren: ${text} danke`])).toEqual([id]);
+  });
+
+  it.each([
+    ["one character short", "gna_" + "a".repeat(42)],
+    ["one character long", "gna_" + "a".repeat(44)],
+    ["another prefix", "gnb_" + "a".repeat(43)],
+    ["glued to a word", "xgna_" + "a".repeat(43)],
+    ["a service bearer one character long", "gn_" + "a".repeat(44)],
+  ])("leaves a look-alike of a groundnote bearer alone (%s)", (_case, text) => {
+    expect(findSecrets([`Bitte notieren: ${text} danke`])).toEqual([]);
   });
 
   it.each([
@@ -1106,7 +1117,7 @@ describe("classify over the scope", () => {
   it("turns any error inside classify into classifier-error (uncertain)", () => {
     const broken = { prepare: () => { throw new TypeError("boom"); } } as unknown as Db;
     expect(classify(broken, proposal(), context())).toEqual({
-      ruleset: "r13",
+      ruleset: "r14",
       classes: [],
       exceptions: ["uncertain"],
       patterns: ["classifier-error"],

@@ -1,5 +1,5 @@
 /**
- * Ruleset `r13` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
+ * Ruleset `r14` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
  * the classification uses, the keyword normalizer and the version hash. A change to any table
  * changes `rulesetCanonicalJson()`; the hash test then fails until `RULESET` is bumped and
  * `RULESET_SHA256` updated. Imports only the folding tables of src/text/skeleton.ts, which it
@@ -13,10 +13,10 @@ export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, LOOKALIKE_SCRIPT_LE
 /** A letter the skeleton left outside ASCII: no Latin base, so the doubt `foreign-letter` (§5.1). */
 export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 
-export const RULESET = "r13";
+export const RULESET = "r14";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "33bfb78624fe3507797c3c5a93f05c0791b7036d4d7c7ad7a4ca1944ab465267";
+export const RULESET_SHA256 = "8653758b3e765b1071691405c0e15a21677ba0cb80db15b3781b4891e3cf5ed1";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -101,7 +101,7 @@ export const SECRET_PATTERNS: readonly { id: SecretPatternId; pattern: RegExp }[
   { id: "sec-pem", pattern: /-----BEGIN [A-Z0-9 ]+-----/ },
   { id: "sec-aws", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   { id: "sec-github", pattern: /\bgh[pousr]_[A-Za-z0-9]{36,255}\b|\bgithub_pat_[A-Za-z0-9_]{22,}/ },
-  { id: "sec-groundnote", pattern: /\bgn_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/ },
+  { id: "sec-groundnote", pattern: /\bgna?_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/ },
   { id: "sec-slack", pattern: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
   { id: "sec-stripe", pattern: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/ },
   { id: "sec-google", pattern: /\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/ },

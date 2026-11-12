@@ -77,7 +77,7 @@ function registerEntityPages(app: App, deps: KnowledgeDeps): void {
     const { ref, scope } = entityParam(c.req.param("id"));
     parsed(NoQuery, c.req.query());
     const db = scopeDb(caller, "read_knowledge", scope, deps);
-    const page = await deps.knowledge.page(scope, ref);
+    const page = await deps.knowledge.page(scope, ref, "write");
     const refs = page === null ? [ref] : [ref, ...Object.values(page.sections).flatMap((part) => part.items.map((line) => line.ref))];
     logAccess([db], { caller, operation: "read_knowledge", outcome: page === null ? 404 : 200, crossScope: false, refs, at: deps.now() });
     if (page === null) throw new ApiError(404, "not-found");

@@ -152,6 +152,7 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
   const app = createApp({ sealEncrypt: encryptToRecipients, env: startup.env, config: startup.config, ops, scopes, log, now, keys, version: "0.0.0-e2e", stages: NO_STAGES, backup: { lock, run }, feederSecrets: startup.feederSecrets, feederCounters, memory, sshKeygen: null });
   const listener: OpsListener = await startOpsListener(createOpsApp({
       token: startup.env.opsToken,
+      authMode: startup.env.authMode,
       lock,
       ops,
       scopes,

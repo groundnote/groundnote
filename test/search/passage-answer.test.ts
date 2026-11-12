@@ -14,6 +14,7 @@ import { notionConnector } from "../../src/connectors/notion/connector.js";
 import { passageCheck } from "../../src/connectors/runtime/check.js";
 import { pendingOf, saveItem } from "../../src/connectors/runtime/state.js";
 import type { IngestConnectorConfig } from "../../src/config/memory/connectors.js";
+import type { GrantKind } from "../../src/db/ops-store.js";
 import { FakeNotion, TOKEN } from "../memory/sources/fake-notion.js";
 import { annotateForeign, resultUnits } from "../../src/security/model-output.js";
 import { insert, NOW } from "../support/db.js";
@@ -120,7 +121,7 @@ describe("passage heads in the answer (D404)", () => {
   });
 });
 
-const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
+const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
 
 describe("passages in stage c (D405)", () => {
   it("scores passage heads in the same call as the entries and orders both by score; below the threshold a passage drops", async () => {
@@ -376,5 +377,47 @@ describe("the check before quoting (D408)", () => {
     expect(pendingOf(ops, "connector:acme-notion", 10)).toEqual([edited]);
     expect(fake.calls.every((c) => c.url.pathname.startsWith("/v1/pages/"))).toBe(true);
     expect(r.stages.check.state).toBe("ran");
+  });
+
+  it("an agent's search, or one of a kind it does not know, asks Notion nothing, queues nothing and leaves the budget; a person's still checks (§5.4)", async () => {
+    const w = searchScopes();
+    const [current, edited] = PAGES;
+    if (current === undefined || edited === undefined) throw new Error("pages");
+    storePage(w, current, "Aktuell", "Haken im Regal oben.");
+    storePage(w, edited, "Geändert", "Haken im Regal unten.");
+    const fake = new FakeNotion();
+    const config: IngestConnectorConfig = { id: "acme-notion", kind: "ingest", system: "notion", scope: "acme", roots: ["workspace"], extract: "off", poll_minutes: 60, token_env: "GROUNDNOTE_CONNECTOR_NOTION_ACME", mcp: null };
+    const connector = notionConnector(config, { fetch: fake.fetch, now: fake.now, token: TOKEN }, { sleep: fake.sleep });
+    const ops = w.stores.ops.db;
+    for (const uuid of [current, edited]) {
+      saveItem(ops, "connector:acme-notion", { external_id: uuid, scope: "acme", source_id: `notion:${uuid}`, state: "present", content_sha: null, edited_at: "2026-03-12T09:00:00.000Z" }, new Date(Date.parse("2026-03-12T09:30:00.000Z")));
+    }
+    fake.edit(edited, "2026-03-12T10:00:00.000Z");
+    const checker = passageCheck({ connectors: new Map([["acme-notion", { config, connector }]]), ops, now: fake.now, log });
+    // The budget of 60 a minute lives in the checker and counts only what `check` sends: not called, not spent.
+    let checks = 0;
+    const output = withCheck({ limit: 3, timeoutMs: 1000, check: (heads, signal) => {
+        checks += 1;
+        return checker.check(heads, signal);
+      },
+    });
+    const off = { state: "off", duration_ms: null, reason: "only for a person or a service" };
+    // "robot" stands for a kind added later or a value the type does not know
+    const kinds: readonly string[] = ["agent", "robot"];
+    for (const kind of kinds as readonly GrantKind[]) {
+      const r = await run(w.stores, { scopes: ["acme"], text: "Haken Regal" }, NOW, SETTINGS, undefined, { output, caller: { grantId: "agent:1", kind, channel: "mcp" } });
+      expect(passageHeads(r).map((h) => h.freshness), kind).toEqual([0, 1].map(() => ({ state: "unchecked", edited_at: EDITED, checked_at: null, reason: "off" })));
+      expect(r.stages.check, kind).toEqual(off);
+      expect(loggedCheck(w, r.search_id), kind).toEqual(off);
+    }
+    expect(checks).toBe(0);
+    expect(fake.calls).toEqual([]);
+    expect(pendingOf(ops, "connector:acme-notion", 10)).toEqual([]);
+    const person = await run(w.stores, { scopes: ["acme"], text: "Haken Regal" }, NOW, SETTINGS, undefined, { output, caller: { grantId: "person:1", kind: "person", channel: "mcp" } });
+    expect(new Map(passageHeads(person).map((h) => [h.source.id, h.freshness.state]))).toEqual(new Map([[`notion:${current}`, "checked"], [`notion:${edited}`, "stale"]]));
+    expect(checks).toBe(1);
+    expect(fake.calls).toHaveLength(2);
+    expect(pendingOf(ops, "connector:acme-notion", 10)).toEqual([edited]);
+    expect(person.stages.check.state).toBe("ran");
   });
 });

@@ -56,7 +56,7 @@ only types.
 | `src/search/semantic/indexer.ts` | `VectorIndexer`: background catch-up, rebuild, progress | (via vector-store) |
 | `src/search/semantic/stage-b.ts` | `SemanticStage implements SearchStage` | — |
 | `src/search/rerank/jev-client.ts` | **only** module that calls `api.typesafe.ai`; request, retry, answer parsing, price table | — |
-| `src/search/rerank/budget.ts` | `monthIn`, `spentThisMonthUsd`, `spentByGrantThisMonthUsd`, `spentPerGrantThisMonthUsd`, `recordUsage` | `ai_usage` (ops file) |
+| `src/search/rerank/budget.ts` | `monthIn`, `spentThisMonthUsd`, `spentByGrantThisMonthUsd`, `spentPerGrantThisMonthUsd`, `spentByAgentsThisMonthUsd`, `recordUsage` | `ai_usage` (ops file) |
 | `src/search/rerank/stage-c.ts` | `RerankStage implements SearchStage` | — |
 | `src/search/lexical/index.ts` | new `LexicalResult.explain(seqs)` so b-only hits get `coverage`, `matched_terms`, `found_via` | — |
 | `src/db/migrations/scope/0005-vectors.ts` | `vec_rule` (section 6.1) | — |
@@ -353,7 +353,7 @@ async search(deps, caller, request)
 - **All scopes or none.** The query says what it is about, whichever scope's heads travel with it, so a
   cross-scope search must not reach TypeSafe because of one allowed scope when it concerns one that is not. A
   scope with `reranker: false` blocks like one without `typesafe`.
-- Before the call: `spentThisMonthUsd(…) ≥ monthly_cap_usd`, or `spentByGrantThisMonthUsd(…) ≥ monthly_cap_usd_per_grant` (only this grant's search), → `budget`, no call. After it:
+- Before the call: `spentThisMonthUsd(…) ≥ monthly_cap_usd`, for a grant id other than `person:…` and `service:…` (`cappedAsAgent`, also an id without a colon or an empty one) `spentByAgentsThisMonthUsd(…) ≥ monthly_cap_usd_agents` (all agent grants together, D435), or `spentByGrantThisMonthUsd(…) ≥ monthly_cap_usd_per_grant` (only this grant's search), → `budget`, no call. After it:
   `recordUsage` (also for a failed call: `unmetered_calls + 1` when tokens are unknown).
 - **Cross-scope aggregation**: `stages.x.state` = `ran` if the stage
   ran in at least one scope, else `skipped` if a scope has it, else the state of the first scope; `duration_ms` = the longest;
@@ -387,6 +387,7 @@ const Reranker = z.discriminatedUnion("enabled", [
     model: z.enum(["jev-1.14.0"]).default("jev-1.14.0"),   // pinned; a new model is a code change with a re-measure
     monthly_cap_usd: z.number().min(0).max(1000).default(5),
     monthly_cap_usd_per_grant: z.number().min(0).max(1000).default(1),
+    monthly_cap_usd_agents: z.number().min(0).max(1000).default(1),   // all agent grants together (D435)
     timeout_ms: z.number().int().min(100).max(5000).default(1000),
     threshold: z.number().min(0).max(1).default(0.3),
     threshold_proactive: z.number().min(0).max(1).default(0.5),

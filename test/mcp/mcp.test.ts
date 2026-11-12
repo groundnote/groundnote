@@ -265,13 +265,13 @@ describe("MCP endpoint", () => {
     }
   });
 
-  it("rejects a service grant with 403 channel-not-allowed", async () => {
+  it("answers 401 for a service token whose common name has only a service grant (D433, until then 403)", async () => {
     const f = await access();
     f.service("svc.access");
     const jwt = await f.sign({ common_name: "svc.access" }, { aud: AUD.mcp });
     const response = await postRaw(f, { "cf-access-jwt-assertion": jwt });
-    expect(response.status).toBe(403);
-    expect(await body(response)).toEqual({ error: "channel-not-allowed" });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toBe(CHALLENGE);
   });
 
   it("answers GET and DELETE with 405", async () => {

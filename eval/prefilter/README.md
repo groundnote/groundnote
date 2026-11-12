@@ -10,12 +10,18 @@ measured scores themselves, so the saving is an upper bound until it is checked 
 pnpm eval:prefilter -- --dry-run                                        # tokens and cost, no key, no network
 pnpm eval:prefilter                                                     # synthetic mails.json → results/jev-synthetic.json
 pnpm eval:prefilter -- --input <jsonl> --scopes <scope>                # local labels, prints numbers only
+pnpm eval:prefilter-gemini                                              # Gemini Decision 1 → results/gemini-synthetic.json
 ```
 
 - **JEV** (`jev.ts`): one `noul` per mail with the fixed question `PREFILTER_QUESTION`; the mail
   text goes to TypeSafe AI in the USA. Only items of `--scopes` (default `synthetic`) are sent,
   `privat` is refused outright. Hard cap `--cap-usd` (default 0.05): a call whose estimate would
   pass it is not sent. Key from `TYPESAFE_API_KEY` or the keychain item `typesafe-api-key`.
+- **Gemini** (`gemini.ts`): the same question through `eval/gemini/decisions.ts`, Google, Gemini
+  Developer API v1beta. Synthetic set only and no `--input`: the free tier of the key may train on
+  what it receives. Key from `~/.config/groundnote/gemini-test.key` (mode 0600, never printed),
+  paced below the free tier, hard cap `--cap-usd` at list price. Comparison with JEV:
+  `eval/gemini/README.md`.
 - **Synthetic set** (`mails.json`): 40 invented mails, 20 useful and 20 empty, with hard cases on
   both sides (a one-line decision is useful, a polite reply with a date is not). Easier than real
   mail; a result here shows whether the question works, not what it saves in practice.

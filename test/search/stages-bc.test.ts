@@ -16,7 +16,7 @@ import { API_KEY, answerWith, FakeJev, type Reply } from "./rerank/fake-jev.js";
 import { FAKE_SPEC, FakeEmbedder, fakeHandle } from "./semantic/fake-embedder.js";
 import { addRule, run, searchScopes, SETTINGS } from "./support.js";
 
-const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
+const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
 const SCOPES = [{ name: "acme", reranker: true, providers_allowed: ["typesafe", "local"] }];
 const BODY = { scopes: ["acme"], text: "vehicle hooks", include_proposals: true, limit: 50 };
 const QUERY_TEXT = "vehicle";

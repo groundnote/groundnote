@@ -9,6 +9,7 @@
  *   pnpm eval:semantic -- --out <name>               # results/<name>.md and .json, default latest
  *   pnpm eval:semantic -- --no-answer-extra          # plus the no-answer queries of no-answer-extra.json
  *   pnpm eval:semantic -- --sweep 0.3,0.4,0.5        # abc once at threshold 0 and limit 50, then each threshold
+ *   pnpm eval:semantic -- --judge gemini-relevance   # stage c with Gemini Decision 1 (eval/gemini), paced to its free tier
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -19,6 +20,8 @@ import { searchSettings } from "../../src/domain/rules.js";
 import { textSha256 } from "../../src/search/semantic/text.js";
 import { missingVectors, nearest, writeVectors } from "../../src/search/semantic/vector-store.js";
 import type { ModelSpec } from "../../src/search/semantic/models.js";
+import type { JevClient } from "../../src/search/rerank/jev-client.js";
+import { geminiClient, geminiKey, JUDGES, Pacer, usdOf, type Judge } from "../gemini/decisions.js";
 import { insert, jamieSource, openStores, ruleRow, version } from "../../test/support/db.js";
 import {
   buildScopes,
@@ -37,6 +40,7 @@ import {
   specOf,
   stageB,
   stageC,
+  jevStageClient,
   atThreshold,
   stagesFor,
   typesafeKey,
@@ -191,6 +195,50 @@ function scale(spec: ModelSpec, n: number, queries = 40): ScaleRow {
   }
 }
 
+// ---------- judge of stage c ----------
+
+/** Stage-c time limit for Gemini: the most the config allows, so slow calls show in the latency, not as failures. */
+const GEMINI_TIMEOUT_MS = 5000;
+
+/** Tokens a Gemini request of 50 heads is expected to take before the first one reports its own. */
+const GEMINI_FIRST_ALLOWANCE = 12_000;
+
+type JudgeName = "jev" | `gemini-${Judge}`;
+
+function judgeOf(name: string | undefined): JudgeName {
+  const wanted = name ?? "jev";
+  const known: string[] = ["jev", ...JUDGES.map((j) => `gemini-${j}`)];
+  if (!known.includes(wanted)) throw new Error(`--judge takes one of ${known.join(", ")}`);
+  return wanted as JudgeName;
+}
+
+interface StageJudge {
+  client: JevClient;
+  before?: () => Promise<void>;
+  statuses: Record<string, number>;
+}
+
+/** Gemini behind the JEV interface; the pacer waits before each query for the largest request seen so far. */
+function geminiJudge(judge: Judge): StageJudge {
+  const pacer = new Pacer();
+  const statuses: Record<string, number> = {};
+  let allowance = GEMINI_FIRST_ALLOWANCE;
+  const client = geminiClient({
+    apiKey: geminiKey(),
+    judge,
+    fetch: (input, init) => fetch(input, init),
+    now: () => performance.now(),
+    onRequest: (tokens) => {
+      pacer.record(tokens);
+      allowance = Math.max(allowance, tokens);
+    },
+    onStatus: (status) => {
+      statuses[String(status)] = (statuses[String(status)] ?? 0) + 1;
+    },
+  });
+  return { client, before: () => pacer.before(allowance), statuses };
+}
+
 // ---------- main ----------
 
 async function main(): Promise<void> {
@@ -202,8 +250,20 @@ async function main(): Promise<void> {
   if (sweep.some((t) => !(t >= 0 && t <= 1))) throw new Error("--sweep takes thresholds between 0 and 1");
   const variants = sweep.length > 0 ? (["abc"] as Variant[]) : ((arg("--variants") ?? "a,ab,abc").split(",") as Variant[]);
   const scaleList = (arg("--scale") ?? "").split(",").filter((s) => s !== "").map(Number);
-  const report: Record<string, unknown> = { at: AT, model: SPEC.id, limit: 10 };
+  const judge = judgeOf(arg("--judge"));
+  const report: Record<string, unknown> = { at: AT, model: SPEC.id, limit: 10, judge };
   const lines: string[] = [];
+
+  // before the model, the temp directory and any network: a missing or open key file stops here
+  const gemini = judge === "jev" ? null : judge.slice("gemini-".length) as Judge;
+  let stageJudge: StageJudge | null = null;
+  try {
+    if (variants.includes("abc") && gemini !== null) stageJudge = geminiJudge(gemini);
+  } catch (error) {
+    // a missing or open key file: the message names the file, never a key
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 
   // scale first: it needs no model and no network, so a failure there costs no JEV call
   const scaleRows = scaleList.map((n) => scale(SPEC, n));
@@ -221,8 +281,9 @@ async function main(): Promise<void> {
 
   const dir = mkdtempSync(join(tmpdir(), "groundnote-semantic-"));
   try {
-    const key = variants.includes("abc") ? typesafeKey() : null;
-    const config = evalConfig([SCOPE], modelDir, key !== null, SPEC.id, sweep.length > 0 ? 0 : undefined);
+    const key = variants.includes("abc") && gemini === null ? typesafeKey() : null;
+    const reranked = key !== null || stageJudge !== null;
+    const config = evalConfig([SCOPE], modelDir, reranked, SPEC.id, sweep.length > 0 ? 0 : undefined, stageJudge === null ? undefined : GEMINI_TIMEOUT_MS);
     const settings = searchSettings(config);
     const built = buildScopes(dir, rules, config);
     const db = built.stores.scopes.open(SCOPE);
@@ -232,7 +293,9 @@ async function main(): Promise<void> {
     const embedSeconds = (performance.now() - t0) / 1000;
     const logs = sink();
     const b = stageB(handle, logs.log);
-    const c = key === null ? null : stageC(config, key, built.stores.ops, logs.log);
+    const client = stageJudge?.client ?? (key === null ? null : jevStageClient(config, key));
+    const c = client === null ? null : stageC(config, client, built.stores.ops, logs.log);
+    const before = stageJudge?.before;
 
     lines.push(`## Synthetic corpus: ${String(rules.length)} rules, ${String(queries.length)} queries, ${SPEC.id}, limit 10\n`);
     lines.push(`Embedded ${String(embedded)} current versions in ${embedSeconds.toFixed(1)} s. RSS after model load ${String(rssModel)} MB.\n`);
@@ -247,13 +310,19 @@ async function main(): Promise<void> {
       }
       const superseded = new Set(rules.filter((r) => r.status === "superseded").map((r) => r.id));
       if (sweep.length > 0) {
-        const all = await runVariant(built, settings, stagesFor(variant, b, c), queries, 50);
-        for (const t of sweep) rows.push({ name: `abc t=${String(t)}`, m: metrics(atThreshold(all, t), superseded) });
+        const all = await runVariant(built, settings, stagesFor(variant, b, c), queries, 50, before);
+        rss[variant] = rssMb();
+        const cats = [...new Set(queries.map((q) => q.category))].sort();
+        for (const t of sweep) {
+          const name = `abc t=${String(t)}`;
+          rows.push({ name, m: metrics(atThreshold(all, t), superseded) });
+          perCategory[name] = Object.fromEntries(cats.map((cat) => [cat, metrics(atThreshold(all.filter((r) => r.q.category === cat), t), superseded)]));
+        }
         jev = { ...usage(built.stores.ops), failed: all.filter((r) => r.c !== "ran").length };
-        report.sweep = Object.fromEntries(sweep.map((t) => [String(t), Object.fromEntries([...new Set(queries.map((q) => q.category))].sort().map((cat) => [cat, metrics(atThreshold(all.filter((r) => r.q.category === cat), t), superseded)]))]));
+        report.sweep = Object.fromEntries(sweep.map((t) => [String(t), perCategory[`abc t=${String(t)}`]]));
         continue;
       }
-      const res = await runVariant(built, settings, stagesFor(variant, b, c), queries);
+      const res = await runVariant(built, settings, stagesFor(variant, b, c), queries, 10, variant === "abc" ? before : undefined);
       const m = metrics(res, superseded);
       rows.push({ name: variant, m });
       rss[variant] = rssMb();
@@ -265,8 +334,14 @@ async function main(): Promise<void> {
     lines.push(`\nRSS after each variant (MB): ${Object.entries(rss).map(([k, v]) => `${k} ${String(v)}`).join(", ")}\n`);
     lines.push("Stage states per variant (queries):\n");
     for (const { name, m } of rows) lines.push(`- ${name}: b ${JSON.stringify(m.stageB)}; c ${JSON.stringify(m.stageC)}`);
-    if (jev !== null) {
+    if (jev !== null && stageJudge === null) {
       lines.push(`\nJEV (variant abc): ${String(jev.calls)} calls, ${String(jev.failed)} queries where stage c did not run, ${String(jev.unmetered)} unmetered, ${String(jev.inputTokens)} input tokens, ${String(jev.outputTokens)} output tokens, ${jev.costUsd.toFixed(4)} USD (cap 0.5 USD).`);
+    }
+    if (jev !== null && stageJudge !== null) {
+      // the stage booked these tokens at the JEV price; Gemini's list price applies instead
+      jev.costUsd = usdOf(jev.inputTokens);
+      report.geminiStatuses = stageJudge.statuses;
+      lines.push(`\n${judge} (variant abc, timeout ${String(GEMINI_TIMEOUT_MS)} ms): ${String(jev.calls)} calls, ${String(jev.failed)} queries where stage c did not run, ${String(jev.unmetered)} unmetered, HTTP errors ${JSON.stringify(stageJudge.statuses)}, ${String(jev.inputTokens)} input tokens, ${jev.costUsd.toFixed(4)} USD at list price (free tier: 0).`);
     }
     const names = rows.map((r) => r.name);
     lines.push(`\nPer category (R@5 / MRR / no-answer with hit), ${names.join(" → ")}:\n`);

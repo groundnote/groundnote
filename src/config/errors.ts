@@ -4,6 +4,7 @@ export type StartupRefusal =
   | "secret-missing"
   | "secret-too-short"
   | "secrets-equal"
+  | "dev-token-format"
   | "invalid-env"
   | "dev-variable-in-access-mode"
   | "non-loopback-host"

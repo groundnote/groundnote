@@ -182,7 +182,7 @@ export function emptyScope(): Db {
   return db;
 }
 
-/** The seed, the sealed rows of migration 0040, whose subject is `acme-e0001` of the seed, and an operation of 0045. */
+/** The seed, the sealed rows of migration 0040, whose subject is `acme-e0001` of the seed, and an operation of 0046. */
 export function redactionScope(): Db {
   const db = emptyScope();
   seed(db);

@@ -15,7 +15,7 @@ import {
 } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
-import { extractionBatchOn, extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
+import { BATCH_PRICE_FACTOR, extractionBatchOn, extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
@@ -26,24 +26,37 @@ import {
   beginDelivery,
   claimDue,
   errorClass,
+  extendLease,
   finish,
+  holdForJobLimit,
+  holdOverJobLimit,
   holdForRetry,
   jobById,
+  leaseSecondsFor,
   leaseMatches,
   mayExtract,
+  fitsCap,
+  grantedTokens,
+  holdForCap,
+  measureOpen,
+  needTokens,
   recordJobUsage,
+  recordNeed,
+  releaseJobLimit,
   sweep,
   tokensUsed,
   transientFailure,
+  type ClaimCap,
   type JobRow,
   type LaneFilter,
   type Rejection,
 } from "./jobs.js";
+import { MAX_WINDOWS, neededWithRetry, claimNeed, promptNeed } from "./estimate.js";
 import { buildPacks, participantSightings, type PackEntrySource, type SightingReader } from "./pack.js";
-import { currentProfileHash, profileOf, providerAllowed, type ExtractionSettings } from "./profile.js";
+import { currentProfileHash, profileOf, providerAllowed, supersededHashes, type ExtractionSettings } from "./profile.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
 import { prepareProposal, resolveHandles, type HandleMap } from "./proposals.js";
-import { ATTACHMENT_MAX_CHARS_PER_MAIL, sourceSegments, type NumberedSegment } from "./segments.js";
+import { segmentsOf, type NumberedSegment } from "./segments.js";
 
 /**
  * One job interface for both runners (docs/memory.md §2): `claim` hands out windows with a
@@ -63,9 +76,6 @@ export interface ExtractionServiceDeps {
   now: () => Date;
 }
 
-/** A claim holds at most this many windows (`ClaimedJob.windows`); a longer source ends as failed. */
-const MAX_WINDOWS = 200;
-
 export type DeliverAnswer = { ok: true; response: ResultResponse } | { ok: false; error: ExtractionError };
 
 /** The scope is the prefix of a job id (`<scope>-j0001`), so a result names its scope without asking. */
@@ -82,6 +92,14 @@ interface ClaimFrame {
   participants: string;
 }
 
+/** A job as `claimDue` handed it out, with the cap its reservation was taken from and the price factor of its lane. */
+interface Claim {
+  row: JobRow;
+  token: string;
+  cap: ClaimCap;
+  factor: number;
+}
+
 /** One delivery holding its mark (`beginDelivery`). */
 interface Delivery {
   db: Db;
@@ -92,6 +110,12 @@ interface Delivery {
 }
 
 type Proposed = { outcome: "created" | "waiting" | "duplicate"; ref: string; linksDropped: number } | { outcome: "refused" | "held"; code: string };
+
+/** The output delivered for a window; `deliver` has ended a job with a window `not_called` before it reads one. */
+function outputOf(request: ResultRequest, index: number): unknown {
+  const window = request.windows.find((w) => w.index === index);
+  return window !== undefined && "output" in window ? window.output : undefined;
+}
 
 export class ExtractionService {
   private readonly sightings: SightingReader;
@@ -130,24 +154,32 @@ export class ExtractionService {
     if (hash === null || profile === null || reserveUsd === undefined) return [];
     const db = this.deps.scopes.open(scope);
     const now = this.deps.now();
-    sweep(db, hash, now);
+    sweep(db, hash, now, supersededHashes(this.deps.settings));
     if (!this.backfilled.has(`${scope} ${hash}`)) {
       const created = backfill(db, scope, this.deps.settings, now);
       if (created > 0) this.deps.log.info("extraction-backfill", { scope, jobs: created });
       this.backfilled.add(`${scope} ${hash}`);
     }
-    const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, zone: this.deps.settings.zone };
+    const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, limits: this.deps.settings.memory.extraction.max_tokens_per_job, zone: this.deps.settings.zone };
+    measureOpen(db);
+    holdOverJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
+    releaseJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
     if (applyBudget(db, cap, now, extractionBatchOn(this.deps.settings.memory, scope))) return [];
     const claimed: ClaimedJob[] = [];
     for (const { row, token } of claimDue(db, hash, runner, limit, cap, this.leaseSeconds, now, lane)) {
-      const job = await this.prepare(db, scope, row, token, profile.model, profile.kinds);
+      const job = await this.prepare(db, scope, { row, token, cap, factor: lane === "batch" ? BATCH_PRICE_FACTOR : 1 }, profile.model, profile.kinds);
       if (job !== null) claimed.push(job);
     }
     return claimed;
   }
 
   /** The windows of a claimed job, or null when it ended at once (skipped, empty) or failed transiently. */
-  private async prepare(db: Db, scope: string, row: JobRow, token: string, model: string, kinds: ClaimedJob["windows"][number]["pack"]["kinds"]): Promise<ClaimedJob | null> {
+  private async prepare(db: Db, scope: string, claim: Claim, model: string, kinds: ClaimedJob["windows"][number]["pack"]["kinds"]): Promise<ClaimedJob | null> {
+    const { row, token } = claim;
+    // Every write after `buildPacks` names this lease: while the packs are awaited it may run out and another runner may
+    // hold the job, which this claim must then leave alone.
+    const lease = row.lease_sha256;
+    if (lease === null) throw new TypeError(`claimed job ${row.id} holds no lease`);
     const now = this.deps.now();
     const version = this.readable(db, row);
     if (version === undefined) {
@@ -168,49 +200,75 @@ export class ExtractionService {
       finish(db, row.id, { state: "skipped", reason: "connector-extract-off" }, now);
       return null;
     }
+    const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
+    // Size first (D436): a mail may carry hundreds of millions of characters, so candidates are searched and packs
+    // built only for a job its limit can carry; its text is never cut.
+    const early = claimNeed(segmentsOf(version));
+    if (early.windows > MAX_WINDOWS || neededWithRetry(early) > limit) {
+      recordNeed(db, row.id, early, lease);
+      holdForJobLimit(db, row.id, lease, neededWithRetry(early), now);
+      return null;
+    }
     let built;
     try {
       const before = row.source_version > 1 ? readSourceVersion(db, row.source_id, row.source_version - 1) : undefined;
       built = await buildPacks({ settings: this.deps.settings, identity: this.deps.identity, entries: this.deps.entries, sightings: this.sightings }, scope, version, before, kinds);
     } catch (error) {
       this.deps.log.warn("extraction-pack-failed", { scope, job: row.id, error: error instanceof Error ? error.name : "unknown" });
-      transientFailure(db, row, "pack-failed", now);
+      transientFailure(db, row, "pack-failed", this.deps.now(), lease);
       return null;
     }
     if (built.windows.length === 0) {
-      if (finish(db, row.id, { state: "empty" }, now)) this.retire(scope, row);
+      if (finish(db, row.id, { state: "empty" }, this.deps.now(), false, lease)) this.retire(scope, row);
       return null;
     }
-    // Named, never cut silently (D414): the prompt says so too, and the outcome of the job keeps the numbers.
-    if (built.notRead.length > 0) {
-      this.deps.log.warn("extraction-attachments-cut", { scope, job: row.id, version: row.source_version, not_read: built.notRead.join(", "), limit: ATTACHMENT_MAX_CHARS_PER_MAIL });
+    const rendered = built.windows.map(({ pack }) => ({ pack, prompt: renderPrompt(pack) }));
+    const schema = outputSchema();
+    const need = promptNeed(
+      rendered.map((w) => w.prompt),
+      schema,
+    );
+    const exact = neededWithRetry(need);
+    recordNeed(db, row.id, need, lease);
+    if (exact > limit) {
+      holdForJobLimit(db, row.id, lease, exact, now);
+      return null;
     }
-    if (built.windows.length > MAX_WINDOWS) {
-      finish(db, row.id, { state: "failed", error: "too-many-windows" }, now);
+    // The claim reserved the estimate from the text (D436): a larger exact need must still fit the cap, else the job
+    // waits in budget instead of running on a reservation too small for what it may spend.
+    if (exact > (row.need_tokens ?? limit) && !fitsCap(db, claim.cap, row, exact, claim.factor, now)) {
+      holdForCap(db, row.id, lease, now);
+      this.deps.log.info("extraction-cap-held", { scope, job: row.id, need: exact });
       return null;
     }
     const insert = db.prepare(
       "INSERT OR REPLACE INTO extraction_claim (job_id, source_id, window_index, window_count, first_segment, last_segment, refs, participants) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
-    db.transaction(() => {
+    // The frames go in only while this claim still holds the job; the lease, lengthened by the windows, checks it.
+    const leaseUntil = db.transaction(() => {
+      const until = extendLease(db, row.id, lease, leaseSecondsFor(this.leaseSeconds, rendered.length), this.deps.now());
+      if (until === null) return null;
       db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(row.id);
       for (const { pack, bounds } of built.windows) {
         const refs = [...pack.candidates.map((c) => c.ref), ...(pack.previous?.entries.map((e) => e.ref) ?? [])];
         insert.run(row.id, row.source_id, bounds.index, bounds.count, bounds.first, bounds.last, JSON.stringify(refs), JSON.stringify(pack.participants.map((p) => ({ n: p.n, entity: p.entity }))));
       }
+      return until;
     })();
-    const maxTokens = Math.max(1, this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind] - tokensUsed(db, row.id));
+    if (leaseUntil === null) {
+      this.deps.log.info("extraction-lease-lost", { scope, job: row.id });
+      return null;
+    }
+    // Exactly what the claim reserves (`grantedTokens`), less what earlier attempts of the job booked.
+    const maxTokens = Math.max(1, grantedTokens(exact, limit - tokensUsed(db, row.id)));
     return {
       job: row.id,
       lease: token,
-      lease_until: row.lease_until ?? now.toISOString(),
+      lease_until: leaseUntil,
       max_tokens: maxTokens,
       model,
-      windows: built.windows.map(({ pack }) => {
-        const prompt = renderPrompt(pack);
-        return { pack, prompt: row.remedy === null ? prompt : withRemedy(prompt, row.remedy) };
-      }),
-      output_schema: outputSchema(),
+      windows: rendered.map(({ pack, prompt }) => ({ pack, prompt: row.remedy === null ? prompt : withRemedy(prompt, row.remedy) })),
+      output_schema: schema,
     };
   }
 
@@ -257,21 +315,25 @@ export class ExtractionService {
     const { db, row, now } = d;
     const jobId = row.id;
     recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings.zone, now);
+    this.deps.log.info("extraction-estimate", { scope, job: jobId, need: needTokens(db, jobId), booked: tokensUsed(db, jobId) });
     const version = this.readable(db, row);
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });
     // Checked again at delivery: a newer own version may have arrived while the runner worked (D410).
     if (hasNewerOwnVersion(db, row.source_id, row.source_version)) return this.ended(d, { state: "skipped", reason: "version-replaced" });
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
-    if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+    // A window the runner did not call because the rest of its grant could not carry it says so (`not_called`); an
+    // empty output is an invalid output like any other and takes the retry path.
+    if (tokensUsed(db, jobId) >= limit || request.windows.some((w) => "not_called" in w)) {
+      return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+    }
     const profile = profileOf(this.deps.settings);
-    const { segments, notRead } = sourceSegments(version);
-    const cut = notRead.length === 0 ? {} : { attachments_not_read: notRead };
-    const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), request.windows.find((w) => w.index === frame.window_index)?.output));
+    const segments = segmentsOf(version);
+    const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), outputOf(request, frame.window_index)));
     const issues = checks.flatMap((c) => (c.ok ? [] : c.issues));
-    if (issues.length > 0) return this.refuse(d, issues, "invalid-output");
+    if (issues.length > 0) return this.refuse(d, issues, "invalid-output", frames.filter((_, i) => checks[i]?.ok === false).map((f) => f.window_index));
     const entries = dedupeAcrossWindows(checks.flatMap((c) => (c.ok ? c.entries : [])));
-    if (entries.length === 0) return this.ended(d, { state: "empty", ...cut });
+    if (entries.length === 0) return this.ended(d, { state: "empty" });
     if (entries.length > MAX_ENTRIES_HARD) return this.refuse(d, [`entries: ${String(entries.length)} over the hard limit of ${String(MAX_ENTRIES_HARD)}`], "over-hard-limit");
     const overVolume = entries.length > MAX_ENTRIES_PER_SOURCE;
     if (overVolume) this.deps.log.warn("extraction-volume", { scope, job: jobId, entries: entries.length });
@@ -291,7 +353,7 @@ export class ExtractionService {
     // The links of its proposals that fell away (D416); the log line `proposal-links` names their causes.
     const linksDropped = proposed.reduce((sum, p) => sum + ("linksDropped" in p ? p.linksDropped : 0), 0);
     const dropped = linksDropped > 0 ? { links_dropped: linksDropped } : {};
-    if (accepted > 0) return this.ended(d, { state: "done", entries: accepted, ...cut, ...dropped }, overVolume);
+    if (accepted > 0) return this.ended(d, { state: "done", entries: accepted, ...dropped }, overVolume);
     const codes = [...new Set(proposed.map((p) => ("code" in p ? p.code : p.outcome)))];
     const refusals = codes.map((code) => `entries: refused by intake (${code})`);
     // Who someone is cannot be fixed by the model: a second attempt would change nothing.
@@ -356,16 +418,24 @@ export class ExtractionService {
     })();
   }
 
-  /** One more attempt with the remedy (P5), then `rejected_output` with `code`. */
-  private refuse(d: Delivery, issues: readonly string[], code: RejectCode): DeliverAnswer {
+  /**
+   * One more attempt with the remedy (P5), then `rejected_output` with `code`. `windows` names what the runner calls
+   * again (D436): the invalid windows, or every window for a refusal of the whole job; the lease covers those.
+   */
+  private refuse(d: Delivery, issues: readonly string[], code: RejectCode, windows?: readonly number[]): DeliverAnswer {
     const list = issues.slice(0, 50).map((i) => i.slice(0, 500));
     const outcome: ExtractionOutcome = { state: "rejected_output", issues: list };
     if (d.row.invalid_attempts < INVALID_OUTPUT_RETRIES) {
       const remedy = remedyOf(list);
-      const until = holdForRetry(d.db, d.row.id, d.mark, d.token, remedy, this.leaseSeconds, d.now);
-      return { ok: true, response: { outcome, retry: { remedy, lease_until: until } } };
+      const again = windows ?? this.windowsOf(d.db, d.row.id);
+      const until = holdForRetry(d.db, d.row.id, d.mark, d.token, remedy, leaseSecondsFor(this.leaseSeconds, again.length), d.now);
+      return { ok: true, response: { outcome, retry: { remedy, lease_until: until, windows: [...again] } } };
     }
     return this.ended(d, outcome, false, this.rejection(code));
+  }
+
+  private windowsOf(db: Db, job: string): number[] {
+    return db.prepare("SELECT window_index FROM extraction_claim WHERE job_id = ? ORDER BY window_index").pluck().all(job) as number[];
   }
 
   /** A rejection under the active ruleset, the one a later ruleset compares against (D411). */

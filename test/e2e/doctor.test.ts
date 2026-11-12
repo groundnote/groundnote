@@ -42,6 +42,7 @@ describe("groundnote doctor against the real ops listener", () => {
         notionVerification: async () => (await stack.opsGet("/ops/notion/verification")).json(),
         sealedChain: async (scope) => (await stack.opsGet(`/ops/sealed/${scope}/chain`)).json(),
         keyholders: async () => (await stack.opsGet("/ops/keyholders")).json(),
+        grants: async () => (await stack.opsGet("/ops/grants")).json(),
         health: () => Promise.reject(new CommandError("not-used", "no api credential in this test")),
         apiStatus: () => Promise.reject(new CommandError("not-used", "no api credential in this test")),
       },
@@ -62,6 +63,7 @@ describe("groundnote doctor against the real ops listener", () => {
       "key-dir": "ok",
       "scope-keys": "ok",
       "backup-encrypted": "ok",
+      "agent-grants": "ok",
     });
   });
 });

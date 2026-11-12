@@ -1,7 +1,9 @@
 import { performance } from "node:perf_hooks";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RerankerConfig } from "../../../src/config/file.js";
+import type { GrantKind } from "../../../src/db/ops-store.js";
 import { jsonLogger } from "../../../src/log.js";
+import { RELATION_GRANT, SUPPORT_GRANT } from "../../../src/memory/runtime.js";
 import { recordUsage } from "../../../src/search/rerank/budget.js";
 import { estimatedInputTokens, jevClient } from "../../../src/search/rerank/jev-client.js";
 import { RERANK_CALLS_PER_GRANT, RERANK_CALLS_PER_INSTANCE, RERANK_CANDIDATES, RerankStage, type RerankScope } from "../../../src/search/rerank/stage-c.js";
@@ -11,7 +13,7 @@ import { addRule, run, searchScopes, SETTINGS } from "../support.js";
 import { API_KEY, answerWith, FakeJev, type Reply } from "./fake-jev.js";
 import { ruleHead } from "../../support/heads.js";
 
-const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
+const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
 const SCOPES: RerankScope[] = [
   { name: "acme", reranker: true, providers_allowed: ["typesafe"] },
   { name: "beta", reranker: true, providers_allowed: ["local"] },
@@ -247,7 +249,7 @@ describe("stage c in search() (stages-b-c.md §7–§9)", () => {
     const capped = await run(w.stores, BODY, NOW, SETTINGS, stages);
     expect(capped.stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0.04 USD per grant reached (2026-11, Europe/Berlin)" });
     expect(stable(capped)).toEqual(stable(plain));
-    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", channel: "api" } });
+    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", kind: "service", channel: "api" } });
     expect(other.stages.c.state).toBe("ran");
   });
 
@@ -255,7 +257,7 @@ describe("stage c in search() (stages-b-c.md §7–§9)", () => {
     const w = world();
     const stages = stagesWith(w, new FakeJev([SCORED, SCORED]));
     await run(w.stores, BODY, NOW, SETTINGS, stages);
-    await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", channel: "api" } });
+    await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", kind: "service", channel: "api" } });
     expect(w.stores.ops.db.prepare("SELECT grant_id, calls FROM ai_usage ORDER BY grant_id").all()).toEqual([{ grant_id: "service:1", calls: 1 }, { grant_id: "service:2", calls: 1 }]);
   });
 
@@ -274,7 +276,7 @@ describe("stage c in search() (stages-b-c.md §7–§9)", () => {
     await run(w.stores, BODY, NOW, SETTINGS, stages);
     const same = await run(w.stores, BODY, NOW, SETTINGS, stages);
     expect(same.stages.c.state).toBe("budget");
-    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", channel: "api" } });
+    const other = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:2", kind: "service", channel: "api" } });
     expect(other.stages.c.state).toBe("ran");
     expect(jev.calls).toHaveLength(2);
   });
@@ -367,6 +369,148 @@ describe("stage c in search() (stages-b-c.md §7–§9)", () => {
   });
 });
 
+describe("the agents' cap (D435)", () => {
+  const agent = (n: number) => ({ caller: { grantId: `agent:${String(n)}`, kind: "agent" as const, channel: "mcp" as const } });
+  const spend = (w: World, grantId: string, inputTokens: number): void => {
+    recordUsage(w.stores.ops, { now: NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId, calls: 1, unmeteredCalls: 0, inputTokens, outputTokens: 0 });
+  };
+
+  it("two agents reach it together: a third agent answers budget with a+b, a person and a service still rerank", async () => {
+    const w = world();
+    spend(w, "agent:1", 600_000);
+    spend(w, "agent:2", 600_000);
+    const jev = new FakeJev([SCORED, SCORED]);
+    const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd_agents: 0.05 });
+    const plain = await run(w.stores, BODY, NOW, SETTINGS, undefined, agent(3));
+    const third = await run(w.stores, BODY, NOW, SETTINGS, stages, agent(3));
+    expect(third.stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0.05 USD for agent grants reached (2026-11, Europe/Berlin)" });
+    expect(stable(third)).toEqual(stable(plain));
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "person:4", kind: "person", channel: "api" } })).stages.c.state).toBe("ran");
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages)).stages.c.state).toBe("ran");
+    expect(jev.calls).toHaveLength(2);
+    expect(stages.c?.readiness(["acme"], "agent:3")).toBe("budget");
+    expect(stages.c?.readiness(["acme"], "person:4")).toBe("on");
+  });
+
+  it("agents' spending still counts for the instance cap and for each grant's own", async () => {
+    const w = world();
+    spend(w, "agent:1", 1_000_000);
+    const loose = { ...ON, monthly_cap_usd_agents: 1000 };
+    const person = { caller: { grantId: "person:4", kind: "person" as const, channel: "api" as const } };
+    const instance = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, new FakeJev([SCORED]), { ...loose, monthly_cap_usd: 0.04 }), person);
+    expect(instance.stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0.04 USD reached (2026-11, Europe/Berlin)" });
+    const own = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, new FakeJev([SCORED]), { ...loose, monthly_cap_usd_per_grant: 0.04 }), agent(1));
+    expect(own.stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0.04 USD per grant reached (2026-11, Europe/Berlin)" });
+  });
+
+  it("an agent's call in flight and its unbooked usage count for the other agents", async () => {
+    const w = world();
+    const held: ((error: Error) => void)[] = [];
+    const fetch = (): Promise<Response> => new Promise((_resolve, reject) => held.push(reject));
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch, now: () => performance.now() });
+    const tight = { ...ON, monthly_cap_usd_agents: 0.000001 };
+    const c = new RerankStage({ reranker: tight, scopes: SCOPES, client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger((line) => w.lines.push(line)) });
+    const holder = run(w.stores, BODY, NOW, SETTINGS, { b: null, c }, agent(1));
+    await vi.waitFor(() => {
+      expect(held).toHaveLength(1);
+    });
+    // nothing is booked yet: only the reservation of the call in flight reaches the cap
+    expect(usageRows(w.stores)).toEqual([]);
+    expect((await run(w.stores, BODY, NOW, SETTINGS, { b: null, c }, agent(2))).stages.c).toMatchObject({ state: "budget", reason: expect.stringContaining("for agent grants") as unknown });
+    for (const fail of held) fail(new Error("released by the test"));
+    expect((await holder).stages.c.state).toBe("failed");
+
+    const busy = world();
+    busy.stores.ops.db.exec("CREATE TRIGGER usage_busy BEFORE INSERT ON ai_usage BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
+    const jev = new FakeJev([SCORED, SCORED]);
+    const stages = stagesWith(busy, jev, tight);
+    expect((await run(busy.stores, BODY, NOW, SETTINGS, stages, agent(1))).stages.c.state).toBe("ran");
+    expect(usageRows(busy.stores)).toEqual([]);
+    expect((await run(busy.stores, BODY, NOW, SETTINGS, stages, agent(2))).stages.c).toMatchObject({ state: "budget", reason: expect.stringContaining("for agent grants") as unknown });
+    expect((await run(busy.stores, BODY, NOW, SETTINGS, stages)).stages.c.state).toBe("ran");
+  });
+
+  it("answers budget with the cap reached exactly, and reranks just under it", async () => {
+    const reached = world();
+    spend(reached, "agent:1", 1_000_000);
+    const atCap = await run(reached.stores, BODY, NOW, SETTINGS, stagesWith(reached, new FakeJev([SCORED]), { ...ON, monthly_cap_usd_agents: 0.042 }), agent(2));
+    expect(atCap.stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0.042 USD for agent grants reached (2026-11, Europe/Berlin)" });
+
+    const under = world();
+    spend(under, "agent:1", 999_999);
+    const jev = new FakeJev([SCORED]);
+    expect((await run(under.stores, BODY, NOW, SETTINGS, stagesWith(under, jev, { ...ON, monthly_cap_usd_agents: 0.042 }), agent(2))).stages.c.state).toBe("ran");
+    expect(jev.calls).toHaveLength(1);
+  });
+
+  it("with a cap of 0 an agent never reranks, a person and a service do", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED, SCORED]);
+    const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd_agents: 0 });
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, agent(1))).stages.c).toMatchObject({ state: "budget", reason: "monthly cap of 0 USD for agent grants reached (2026-11, Europe/Berlin)" });
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "person:4", kind: "person", channel: "mcp" } })).stages.c.state).toBe("ran");
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:5", kind: "service", channel: "api" } })).stages.c.state).toBe("ran");
+    expect(jev.calls).toHaveLength(2);
+    expect(stages.c?.readiness(["acme"], "agent:1")).toBe("budget");
+    expect(stages.c?.readiness(["acme"], "person:4")).toBe("on");
+    expect(stages.c?.readiness(["acme"], "service:5")).toBe("on");
+  });
+
+  it("counts the month in the instance zone, not in UTC", () => {
+    const w = world();
+    const usage = (at: string, grantId: string): void => {
+      recordUsage(w.stores.ops, { now: new Date(at), zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId, calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
+    };
+    // 2026-11-01T00:30 CET: in Berlin a new month has begun, in UTC it is still October
+    const stage = (): RerankStage =>
+      new RerankStage({ reranker: { ...ON, monthly_cap_usd_agents: 0.04 }, scopes: SCOPES, client: jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: new FakeJev([]).fetch, now: () => performance.now() }), ops: w.stores.ops, zone: "Europe/Berlin", now: () => new Date("2026-10-31T23:30:00.000Z"), log: jsonLogger(() => undefined) });
+    // 23:30 CET on 31 October: last month's spending
+    usage("2026-10-31T22:30:00.000Z", "agent:1");
+    expect(stage().readiness(["acme"], "agent:2")).toBe("on");
+    // 00:10 CET on 1 November, still 31 October in UTC: this month's
+    usage("2026-10-31T23:10:00.000Z", "agent:1");
+    expect(stage().readiness(["acme"], "agent:2")).toBe("budget");
+  });
+
+  it("the service's own uses do not count for the agents' cap", async () => {
+    const w = world();
+    for (const grantId of ["service:quality", SUPPORT_GRANT, RELATION_GRANT]) spend(w, grantId, 1_000_000);
+    const jev = new FakeJev([SCORED]);
+    const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd_agents: 0.04 });
+    expect(stages.c?.readiness(["acme"], "agent:1")).toBe("on");
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, agent(1))).stages.c.state).toBe("ran");
+  });
+
+  it("a grant of an unknown kind is held to the agents' cap, and its usage counts for it", async () => {
+    const w = world();
+    const robot = "robot" as GrantKind;
+    const stages = stagesWith(w, new FakeJev([]), { ...ON, monthly_cap_usd_agents: 0 });
+    expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "robot:9", kind: robot, channel: "mcp" } })).stages.c).toMatchObject({ state: "budget", reason: expect.stringContaining("for agent grants") as unknown });
+
+    const spent = world();
+    spend(spent, "robot:9", 1_000_000);
+    expect(stagesWith(spent, new FakeJev([]), { ...ON, monthly_cap_usd_agents: 0.042 }).c?.readiness(["acme"], "agent:2")).toBe("budget");
+  });
+
+  it("reads the kind from the grant id alone: an agent's id is capped whatever kind its caller names, as are an id without a colon and an empty one", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED]);
+    const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd_agents: 0 });
+    // readiness took a kind of its own before, and readiness(["acme"], "agent:1", "person") answered on
+    for (const grantId of ["agent:1", "agent", ""]) expect(stages.c?.readiness(["acme"], grantId)).toBe("budget");
+    expect(stages.c?.readiness(["acme"], "person:1")).toBe("on");
+    const misnamed = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "agent:1", kind: "service", channel: "api" } });
+    expect(misnamed.stages.c).toMatchObject({ state: "budget", reason: expect.stringContaining("for agent grants") as unknown });
+    const asked: string[] = [];
+    const asker = { ask: () => (asked.push("ask"), Promise.reject(new Error("must not be asked"))) };
+    const c = new RerankStage({ reranker: { ...ON, monthly_cap_usd_agents: 0 }, scopes: SCOPES, client: jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() }), asker, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined) });
+    const question = { question: "q", criteria: { true: "yes", false: "no" }, state: {}, items: [{ statement: "s" }], deadline: performance.now() + 60_000, signal: new AbortController().signal };
+    expect(await c.ask("acme", "agent:1", question)).toMatchObject({ state: "stopped", outcome: { state: "budget", reason: expect.stringContaining("for agent grants") as unknown } });
+    expect(asked).toEqual([]);
+    expect(jev.calls).toHaveLength(0);
+  });
+});
+
 describe("stage c readiness for GET /v1/status", () => {
   it("is off when disabled, without a client or without a scope that may run it; budget once the cap is reached", () => {
     const w = world();
@@ -442,7 +586,7 @@ describe("stage c under parallel searches (D267)", () => {
     const jev = slowJev(5);
     const capUsd = 0.001;
     const stages = stageWith(w, jev.fetch, { ...ON, monthly_cap_usd: capUsd, monthly_cap_usd_per_grant: capUsd });
-    const results = await Promise.all(Array.from({ length: 100 }, (_, i) => run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: `service:${String(i % 25)}`, channel: "api" } })));
+    const results = await Promise.all(Array.from({ length: 100 }, (_, i) => run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: `service:${String(i % 25)}`, kind: "service", channel: "api" } })));
     const oneCall = Math.max(...(w.stores.ops.db.prepare("SELECT cost_nusd / calls AS n FROM ai_usage").all() as { n: number }[]).map((row) => row.n));
     expect(jev.seen.most).toBeLessThanOrEqual(RERANK_CALLS_PER_INSTANCE);
     expect(jev.seen.most).toBeGreaterThan(RERANK_CALLS_PER_GRANT);

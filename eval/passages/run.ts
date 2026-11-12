@@ -129,7 +129,7 @@ async function main(): Promise<void> {
   for (const question of questions) {
     const answer = await search(
       { scopes: { open: () => db }, settings: SETTINGS, stages, now: () => now, log },
-      { grantId: "eval", channel: "api" },
+      { grantId: "service:eval", kind: "service", channel: "api" },
       SearchRequest.parse({ scopes: [SCOPE], text: question.q, limit: TOP }),
     );
     const gold = new Set(question.gold.map((id) => `notion:${id}`));

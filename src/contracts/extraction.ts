@@ -35,12 +35,15 @@ export const RESULT_STATES: readonly JobState[] = ["done", "empty", "skipped", "
 export const SKIP_REASONS = ["provider-not-allowed", "kind-disabled", "source-redacted", "connector-extract-off", "version-replaced"] as const;
 export const SkipReason = z.enum(SKIP_REASONS);
 
-/** Attachments of a mail over `ATTACHMENT_MAX_CHARS_PER_MAIL` the extraction did not read in full, by `n` (D414). */
+/**
+ * Attachments of a mail the extraction did not read in full, by `n` (D414). Only jobs that ended before D436 carry it:
+ * since then every attachment is read whole, and nothing writes it again.
+ */
 const AttachmentsNotRead = z.array(z.number().int().min(1)).min(1).max(200);
 
 /**
- * The single result of a source version per profile; `done` and `skipped` say how many or why. A result that
- * read the source names the attachments it did not read in full (D414); absent when it read all. `done` names how many
+ * The single result of a source version per profile; `done` and `skipped` say how many or why. A result from
+ * before D436 may name the attachments it did not read in full (D414). `done` names how many
  * links of its proposals fell away (D416); absent when none did.
  */
 export const ExtractionOutcome = z.discriminatedUnion("state", [
@@ -48,7 +51,8 @@ export const ExtractionOutcome = z.discriminatedUnion("state", [
   z.object({ state: z.literal("empty"), attachments_not_read: AttachmentsNotRead.optional() }).strict(),
   z.object({ state: z.literal("skipped"), reason: SkipReason }).strict(),
   z.object({ state: z.literal("failed"), error: z.string().min(1).max(200) }).strict(),
-  z.object({ state: z.literal("budget") }).strict(),
+  /** `job-limit` (D436): the job needs `need` tokens with one retry, more than `max_tokens_per_job` of its kind or over 200 windows; it waits without a call. */
+  z.object({ state: z.literal("budget"), reason: z.literal("job-limit").optional(), need: z.number().int().min(1).optional() }).strict(),
   z.object({ state: z.literal("rejected_output"), issues: z.array(z.string().min(1).max(500)).min(1).max(50) }).strict(),
 ]);
 export type ExtractionOutcome = z.infer<typeof ExtractionOutcome>;
@@ -136,10 +140,18 @@ const Participant = z
   })
   .strict();
 
+/**
+ * The longest label a pack carries as speaker or sender: the bound of a stored sender (`source-schemas.ts`, 500), so
+ * every stored mail fits a pack; an empty one is null (`labelOf`).
+ */
+export const PACK_LABEL_MAX_CHARS = 500;
+/** Segments of mail text a `mail_context` carries at most (D436). */
+export const MAIL_CONTEXT_MAX_SEGMENTS = 100;
+
 const PackSegment = z
   .object({
     n: z.number().int().min(1),
-    speaker: z.string().min(1).max(200).nullable(),
+    speaker: z.string().min(1).max(PACK_LABEL_MAX_CHARS).nullable(),
     text: z.string().min(1).max(10_000),
     /**
      * Set on a segment read from a mail's attachment (D414), whose speaker is null. Context for the prompt only:
@@ -174,8 +186,18 @@ export const ContextPack = z
       .object({ index: z.number().int().min(1), count: z.number().int().min(1), first: z.number().int().min(1), last: z.number().int().min(1) })
       .strict(),
     segments: z.array(PackSegment).min(1),
-    /** In the last window only: attachments over `ATTACHMENT_MAX_CHARS_PER_MAIL` not read in full (D414). */
-    attachments_not_read: AttachmentsNotRead.optional(),
+    /**
+     * In a window of a mail attachment only (D436): the sender and the first segments of the mail text, up to
+     * `MAIL_CONTEXT_MAX_CHARS`. Orientation, never content: they are extracted in their own windows, and an entry
+     * citing one is `segment-outside-window`.
+     */
+    mail_context: z
+      .object({
+        sender: z.string().min(1).max(PACK_LABEL_MAX_CHARS).nullable(),
+        segments: z.array(z.object({ n: z.number().int().min(1), text: z.string().min(1).max(10_000) }).strict()).max(MAIL_CONTEXT_MAX_SEGMENTS),
+      })
+      .strict()
+      .optional(),
     participants: z.array(Participant).max(100),
     /** Up to `MAX_CANDIDATES` entries from search a+b: what may be superseded, corroborated or answered. */
     candidates: z.array(PackEntry).max(MAX_CANDIDATES),
@@ -339,11 +361,21 @@ export const Usage = z
   });
 export type Usage = z.infer<typeof Usage>;
 
-/** `POST /v1/extraction/jobs/:id/result`; `windows` holds one output per window of the claim. */
+/**
+ * One window of a result: the model's `output`, or `not_called: "token-limit"` for a window the runner did not call
+ * because the rest of `max_tokens` could not carry its input (D436). An empty output is an output, and an invalid one.
+ */
+export const ResultWindow = z.union([
+  z.object({ index: z.number().int().min(1), output: z.unknown() }).strict(),
+  z.object({ index: z.number().int().min(1), not_called: z.literal(TOKEN_LIMIT) }).strict(),
+]);
+export type ResultWindow = z.infer<typeof ResultWindow>;
+
+/** `POST /v1/extraction/jobs/:id/result`; `windows` holds one entry per window of the claim. */
 export const ResultRequest = z
   .object({
     lease: LeaseToken,
-    windows: z.array(z.object({ index: z.number().int().min(1), output: z.unknown() }).strict()).min(1).max(200),
+    windows: z.array(ResultWindow).min(1).max(200),
     usage: Usage,
   })
   .strict()
@@ -357,7 +389,14 @@ export const ResultResponse = z
   .object({
     outcome: ExtractionOutcome,
     /** Only with `rejected_output` left to retry: the remedy for the second attempt. */
-    retry: z.object({ remedy: z.string().min(1).max(4000), lease_until: Instant }).strict().nullable(),
+    /**
+     * `windows` (D436): the windows whose output was refused; a runner calls only those again with the remedy and
+     * delivers the outputs it holds for the others. A runner that calls every window again stays correct.
+     */
+    retry: z
+      .object({ remedy: z.string().min(1).max(4000), lease_until: Instant, windows: z.array(z.number().int().min(1)).min(1).max(200) })
+      .strict()
+      .nullable(),
   })
   .strict();
 export type ResultResponse = z.infer<typeof ResultResponse>;

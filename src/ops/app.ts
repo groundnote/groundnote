@@ -8,11 +8,13 @@ import Database from "better-sqlite3";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { grantExpired } from "../auth/scope-check.js";
+import type { AuthMode } from "../config/env.js";
 import { StartupError } from "../config/errors.js";
 import { ScopeName, type Config } from "../config/file.js";
 import { capIssues } from "../domain/schemas.js";
 import { storagePragmasOf, tryCompact } from "../db/connection.js";
-import { bearerIdentity, type BackupRun, type Grant, type NewGrant, type OpsStore } from "../db/ops-store.js";
+import { AGENT_MAX_DAYS, bearerIdentity, type BackupRun, type Grant, type NewGrant, type OpsStore } from "../db/ops-store.js";
 import { ScopeLockedError, ScopeNotCreatedError, type ScopeStore } from "../db/scope-store.js";
 import { BackupRefused } from "../backup/directory.js";
 import { RestoreRefused } from "../backup/restore.js";
@@ -26,7 +28,7 @@ import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer } from "./cli-eval.js"
 import { redactionFacts } from "../redaction/residue.js";
 import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
 import { LoginStarted, LoginState, NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
-import { spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
+import { spentByAgentsThisMonthUsd, spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
 import type { VectorIndexer } from "../search/semantic/indexer.js";
 import { registerKeyholders } from "./keyholder-app.js";
 import { registerSealed, type SealedOps } from "./sealed-app.js";
@@ -68,6 +70,8 @@ export interface OpsDeps {
   /** Shared with the public app: a redaction takes it too (docs/redaction.md 5.5). */
   lock: BackupLock;
   token: string;
+  /** `GROUNDNOTE_AUTH_MODE` of the service: `POST /ops/grants` refuses `agent-bearer` in `cloudflare-access` (§5.4), `GET /ops/status` reports it as `auth_mode`. */
+  authMode: AuthMode;
   ops: OpsStore;
   scopes: ScopeStore;
   log: Logger;
@@ -139,6 +143,20 @@ const CreateGrant = z.union([
       label: Label,
     })
     .strict(),
+  // No `rights`: an agent always holds exactly ["read"], so a body naming rights fails `.strict()` (§5.4).
+  z
+    .object({ kind: z.literal("agent"), auth: z.literal("agent-bearer"), scopes: Scopes, label: Label, expires_in_days: z.number().int().min(1).max(AGENT_MAX_DAYS) })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("agent"),
+      auth: z.literal("access-agent"),
+      common_name: z.string().min(1).max(200),
+      scopes: Scopes,
+      label: Label,
+      expires_in_days: z.number().int().min(1).max(AGENT_MAX_DAYS),
+    })
+    .strict(),
 ]);
 
 const KeyOwner = z.union([ScopeName, z.literal(INSTANCE_KEY)]);
@@ -171,9 +189,12 @@ function runOut(run: BackupRun | undefined): BackupRunOut | null {
   return { seq: run.seq, kind: run.kind, started_at: run.startedAt, finished_at: run.finishedAt, ok: run.ok };
 }
 
-/** A bearer grant shows a fingerprint of its stored hash, never the hash or a token (cli.md §5). */
-export function grantOut(grant: Grant): GrantOut {
-  const bearer = grant.auth === "bearer";
+/**
+ * A bearer grant shows a fingerprint of its stored hash, never the hash or a token (cli.md §5); `expired` is the
+ * rule of the auth path at the clock of the ops listener (§5.4), so the list never calls a grant usable that `/mcp` refuses.
+ */
+export function grantOut(grant: Grant, now: Date): GrantOut {
+  const bearer = grant.auth === "bearer" || grant.auth === "agent-bearer";
   return {
     id: grant.id,
     kind: grant.kind,
@@ -186,12 +207,19 @@ export function grantOut(grant: Grant): GrantOut {
     active: grant.active,
     created_at: grant.createdAt,
     disabled_at: grant.disabledAt,
+    expires_at: grant.expiresAt,
+    expired: grantExpired(grant, now),
   };
 }
 
 /** `gn_` + 32 random bytes as base64url (43 characters). */
 export function newServiceToken(): string {
   return `gn_${randomBytes(32).toString("base64url")}`;
+}
+
+/** `gna_` + 32 random bytes as base64url (43 characters), disjoint from `gn_` by its third character (§5.4). */
+export function newAgentToken(): string {
+  return `gna_${randomBytes(32).toString("base64url")}`;
 }
 
 /** Run, probe and verify share one in-process lock (section 11); a second call is `409 backup-running`. */
@@ -277,7 +305,12 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         last_probe: runOut(deps.ops.lastBackupRun("probe")),
       },
       scopes,
-      usage: { reranker_month_usd: spentThisMonthUsd(deps.ops, deps.now(), deps.facts.zone), reranker_month_usd_by_grant: spentPerGrantThisMonthUsd(deps.ops, deps.now(), deps.facts.zone) },
+      auth_mode: deps.authMode,
+      usage: {
+        reranker_month_usd: spentThisMonthUsd(deps.ops, deps.now(), deps.facts.zone),
+        reranker_month_usd_by_grant: spentPerGrantThisMonthUsd(deps.ops, deps.now(), deps.facts.zone),
+        reranker_month_usd_agents: spentByAgentsThisMonthUsd(deps.ops, deps.now(), deps.facts.zone),
+      },
       storage: { handles: [{ file: "ops.sqlite", ...storagePragmasOf(deps.ops.db) }, ...deps.scopes.storagePragmas()] },
       keys: deps.ops.listKeys(undefined).map((key) => ({
         scope: key.scope,
@@ -311,6 +344,28 @@ function registerScopes(app: Hono, deps: OpsDeps): void {
   });
 }
 
+/** The row of a validated `POST /ops/grants` body; a bearer token is made here and leaves only in the 201 answer. */
+function newGrantOf(input: z.infer<typeof CreateGrant>): { grant: NewGrant; token?: string } {
+  const label = input.label ?? null;
+  const { scopes } = input;
+  if (input.kind === "person") {
+    return { grant: { kind: "person", auth: "email", identity: input.email.toLowerCase(), scopes, rights: input.rights, label } };
+  }
+  if (input.kind === "service") {
+    if (input.auth === "access-service") {
+      return { grant: { kind: "service", auth: "access-service", identity: input.common_name, scopes, rights: input.rights, label } };
+    }
+    const token = newServiceToken();
+    return { grant: { kind: "service", auth: "bearer", identity: bearerIdentity(token), scopes, rights: input.rights, label }, token };
+  }
+  const expiresInDays = input.expires_in_days;
+  if (input.auth === "access-agent") {
+    return { grant: { kind: "agent", auth: "access-agent", identity: input.common_name, scopes, rights: ["read"], label, expiresInDays } };
+  }
+  const token = newAgentToken();
+  return { grant: { kind: "agent", auth: "agent-bearer", identity: bearerIdentity(token), scopes, rights: ["read"], label, expiresInDays }, token };
+}
+
 /** `POST /ops/grants`, `POST /ops/grants/:id/disable`, `GET /ops/grants`. */
 function registerGrants(app: Hono, deps: OpsDeps): void {
   app.post("/ops/grants", async (c) => {
@@ -320,24 +375,18 @@ function registerGrants(app: Hono, deps: OpsDeps): void {
       return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
     }
     const input = parsed.data;
+    // cloudflare-access mode never reads a bearer on `mcp`, so such a grant could never be reached (§5.4).
+    if (input.kind === "agent" && input.auth === "agent-bearer" && deps.authMode === "cloudflare-access") {
+      return fail(400, "agent-bearer-needs-dev-token");
+    }
     if (!input.scopes.every((s) => deps.scopes.exists(s))) return fail(400, "scope-unknown");
 
-    const label = input.label ?? null;
-    let token: string | undefined;
-    let grant: NewGrant;
-    if (input.kind === "person") {
-      grant = { kind: "person", auth: "email", identity: input.email.toLowerCase(), scopes: input.scopes, rights: input.rights, label };
-    } else if (input.auth === "bearer") {
-      token = newServiceToken();
-      grant = { kind: "service", auth: "bearer", identity: bearerIdentity(token), scopes: input.scopes, rights: input.rights, label };
-    } else {
-      grant = { kind: "service", auth: "access-service", identity: input.common_name, scopes: input.scopes, rights: input.rights, label };
-    }
-
+    const { grant, token } = newGrantOf(input);
     try {
       const created = deps.ops.createGrant(grant);
       deps.log.info("grant-created", { grant: created.id });
-      return c.json(token === undefined ? { id: created.id } : { id: created.id, token }, 201);
+      const expiry = created.expiresAt === null ? {} : { expires_at: created.expiresAt };
+      return c.json({ id: created.id, ...(token === undefined ? {} : { token }), ...expiry }, 201);
     } catch (error) {
       if (error instanceof Database.SqliteError && error.code === "SQLITE_CONSTRAINT_UNIQUE") {
         return fail(409, "grant-exists");
@@ -358,7 +407,8 @@ function registerGrants(app: Hono, deps: OpsDeps): void {
     const parsed = GrantsQuery.safeParse(c.req.query());
     if (!parsed.success) return fail(400, "validation-failed", { issues: parsed.error.issues });
     const grants = deps.ops.listGrants({ scope: parsed.data.scope, all: parsed.data.all === "true" });
-    return c.json({ grants: grants.map(grantOut) }, 200);
+    const now = deps.now();
+    return c.json({ grants: grants.map((g) => grantOut(g, now)) }, 200);
   });
 }
 

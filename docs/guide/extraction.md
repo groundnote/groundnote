@@ -62,7 +62,7 @@ All keys sit under `memory` in `groundnote.json`. Every key has a default.
 | `extraction.api_key_env` | none | Internal only, required there. Name of an environment variable; must start with `GROUNDNOTE_EXTRACTION_`. |
 | `extraction.price` | none | US dollars per million tokens: `input_usd_per_mtok` and `output_usd_per_mtok`; optional `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok` (default: the model's list rate, else the input price for reads and twice the input price for writes). Required for `internal`. |
 | `extraction.kinds` | all eight | Which entry kinds to extract: `rule`, `note`, `fact`, `resolution`, `commitment`, `question`, `trait`, `event`. |
-| `extraction.max_tokens_per_job` | per kind | Input (cached input included) plus output of all model calls of one job, per kind of source. Defaults: `jamie` 400000, `mail` 100000, `chat` 400000, `notion` 400000. `{"mail": 150000}` changes one kind, a single number sets all four. 1000 to 2000000 each. |
+| `extraction.max_tokens_per_job` | per kind | Input (cached input included) plus output of all model calls of one job, per kind of source. Defaults: `jamie` 400000, `mail` 1000000 (attachments are read whole), `chat` 400000, `notion` 400000. `{"mail": 150000}` changes one kind, a single number sets all four. 1000 to 2000000 each. |
 | `extraction.claim_seconds` | `900` | Lease of a claimed job; must cover all windows of the longest source. 60 to 3600. |
 | `budgets.extraction_usd_month` | `10` | Monthly cap in US dollars **per scope**. |
 | `scopes.<scope>.budgets.extraction_usd_month` | none | Overrides the cap for one scope. |
@@ -73,8 +73,9 @@ runner spends. It does not police a runner that reports a wrong cost
 ([extraction package report](../memory/extraction.md), "Known limits").
 
 > [!TIP]
-> A job that reaches `max_tokens_per_job` ends as `failed(token-limit:<limit>)`. `<limit>` stands for the limit that
-> was in force. Backfill does not queue such a job again, because it would spend the same tokens. Raise the limit for
+> A claim grants a job its measured need, at most `max_tokens_per_job`, and reserves exactly that against the cap; a
+> job whose need passes the limit waits as `job-limit` without a call. A job that reaches its grant or the limit
+> anyway ends as `failed(token-limit:<limit>)`. `<limit>` stands for the limit that was in force. Backfill does not queue such a job again, because it would spend the same tokens. Raise the limit for
 > versions stored afterwards.
 
 ### Per connector: `extract`
@@ -273,32 +274,36 @@ per scope:
   "failed": {},
   "spent_usd_month": 0.84,
   "cap_usd_month": 10,
-  "max_tokens_per_job": 400000,
+  "max_tokens_per_job": 1000000,
   "reserve_usd_job": 1.2,
   "source_kinds": {
     "mail": {
-      "max_tokens_per_job": 100000,
-      "reserve_usd_job": 0.3,
+      "max_tokens_per_job": 1000000,
+      "reserve_usd_job": 0.12,
       "open": 3,
-      "token_limit": {}
+      "token_limit": {},
+      "job_limit": {}
     },
     "jamie": {
       "max_tokens_per_job": 400000,
       "reserve_usd_job": 1.2,
       "open": 0,
-      "token_limit": {}
+      "token_limit": {},
+      "job_limit": {}
     },
     "chat": {
       "max_tokens_per_job": 400000,
       "reserve_usd_job": 1.2,
       "open": 0,
-      "token_limit": {}
+      "token_limit": {},
+      "job_limit": {}
     },
     "notion": {
       "max_tokens_per_job": 400000,
       "reserve_usd_job": 1.2,
       "open": 0,
-      "token_limit": {}
+      "token_limit": {},
+      "job_limit": {}
     }
   }
 }
@@ -308,8 +313,10 @@ per scope:
 - `states` counts jobs by state: `queued`, `claimed`, `retry_wait`, `budget`, `done`, `empty`, `skipped`,
   `failed`, `rejected_output`.
 - `spent_usd_month` and `cap_usd_month` show the month's spending against the cap.
-- `max_tokens_per_job` and `reserve_usd_job` are the largest limit and reservation over the kinds of source;
-  `source_kinds` shows them per kind, with open jobs and failed jobs by the token limit they ran into.
+- `max_tokens_per_job` and `reserve_usd_job` at the head are the largest over the kinds of source and hold for no job
+  in particular; what holds for a job is `source_kinds.<kind>`, with open jobs and failed jobs by the token limit they
+  ran into. `reserve_usd_job` of a kind is the largest reservation of an open job, its measured need (D436), or the
+  reservation of the whole limit while no job is open or one is not measured yet.
 - `reextraction` counts versions an older profile extracted, `batches` the scope's batches (see the batch section).
 - `groundnote extraction backfill sales --json` prints `{"scope":"sales","created":<number>}`.
 
@@ -338,7 +345,8 @@ per scope:
 | `extraction-overdue` (fail) | No runner is claiming, or it is slow. | Check the runner: schedule, token, usage limit. |
 | `extraction-failed`, code `lease-expired` | The runner let the lease run out once more after the last retry delay, for example at its subscription usage limit, or `claim_seconds` is too short. | Fix the runner, then `extraction backfill <scope> --expired`. |
 | `extraction-failed`, code `deliver-failed:<class>` | An unexpected error inside the service. `<class>` is the error class. | Read the service log line `extraction-deliver-failed`, fix the cause, then `extraction backfill <scope>`. |
-| `extraction-token-limit` | A job hit `max_tokens_per_job`. | Raise the limit; the old jobs stay failed and the line turns ok. |
+| `extraction-job-limit` | A job was measured before its first call as larger than `max_tokens_per_job` or over 200 windows, and waits. | Raise the limit to the need it names; the jobs run on their own. |
+| `extraction-token-limit` | A job hit `max_tokens_per_job` although its estimate fit. | Raise the limit; the old jobs stay failed and the line turns ok. |
 
 ```sh
 docker exec groundnote groundnote extraction backfill sales --expired

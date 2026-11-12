@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
-import { JSON_FLAG, none, one, required } from "./cli-args.js";
+import { AGENT_MAX_DAYS } from "../db/ops-store.js";
+import { intFlag, JSON_FLAG, none, one, required } from "./cli-args.js";
 import { failure } from "./cli-http.js";
 import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
 import { CLI_ROUTES, routeTarget, type RouteName, type RouteRequest } from "./cli-routes.js";
@@ -26,7 +27,7 @@ function scopeArg(value: string | undefined, flag: string): string {
   return parsed.data;
 }
 
-const Created = z.object({ id: z.string(), token: z.string().optional() });
+const Created = z.object({ id: z.string(), token: z.string().optional(), expires_at: z.iso.datetime().optional() });
 
 const scopeCreate: OpsHandler = async (args, io, ops) => {
   const { values, positionals: rest } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG } });
@@ -38,23 +39,43 @@ const scopeCreate: OpsHandler = async (args, io, ops) => {
   return EXIT.ok;
 };
 
-function grantBody(values: { kind?: string | undefined; email?: string | undefined; scope?: string[] | undefined; rights?: string | undefined; label?: string | undefined; "access-common-name"?: string | undefined }): Record<string, unknown> {
-  const rights = required(values.rights, "--rights");
-  const common = {
+interface GrantFlags {
+  kind?: string | undefined;
+  email?: string | undefined;
+  scope?: string[] | undefined;
+  rights?: string | undefined;
+  label?: string | undefined;
+  "access-common-name"?: string | undefined;
+  "expires-in"?: string | undefined;
+}
+
+/** An agent always holds exactly `read` and always expires (architecture.md §5.4): no `--rights`, `--expires-in` 1 to 90. */
+function agentBody(values: GrantFlags, base: Record<string, unknown>): Record<string, unknown> {
+  if (values.rights !== undefined) throw new CommandUsageError("--rights is not for agents: an agent grant always holds read");
+  if (values.email !== undefined) throw new CommandUsageError("--email is for persons");
+  const days = intFlag(required(values["expires-in"], "--expires-in (for --kind agent)"), "--expires-in");
+  if (days === undefined || days < 1 || days > AGENT_MAX_DAYS) throw new CommandUsageError(`--expires-in must be a whole number of days from 1 to ${String(AGENT_MAX_DAYS)}`);
+  const cn = values["access-common-name"];
+  return { kind: "agent", ...(cn === undefined ? { auth: "agent-bearer" } : { auth: "access-agent", common_name: cn }), ...base, expires_in_days: days };
+}
+
+function grantBody(values: GrantFlags): Record<string, unknown> {
+  const base = {
     scopes: (values.scope ?? []).map((s) => scopeArg(s, "--scope")),
-    rights: rights.split(",").map((r) => r.trim()),
     ...(values.label === undefined ? {} : { label: values.label }),
   };
+  if (values.kind === "agent") return agentBody(values, base);
+  if (values.kind !== "person" && values.kind !== "service") throw new CommandUsageError("--kind must be person, service or agent");
+  if (values["expires-in"] !== undefined) throw new CommandUsageError("--expires-in is for agents");
+  const rights = required(values.rights, "--rights");
+  const common = { ...base, rights: rights.split(",").map((r) => r.trim()) };
   if (values.kind === "person") {
     if (values["access-common-name"] !== undefined) throw new CommandUsageError("--access-common-name is for services");
     return { kind: "person", email: required(values.email, "--email (for --kind person)"), ...common };
   }
-  if (values.kind === "service") {
-    if (values.email !== undefined) throw new CommandUsageError("--email is for persons");
-    const cn = values["access-common-name"];
-    return { kind: "service", ...(cn === undefined ? { auth: "bearer" } : { auth: "access-service", common_name: cn }), ...common };
-  }
-  throw new CommandUsageError("--kind must be person or service");
+  if (values.email !== undefined) throw new CommandUsageError("--email is for persons");
+  const cn = values["access-common-name"];
+  return { kind: "service", ...(cn === undefined ? { auth: "bearer" } : { auth: "access-service", common_name: cn }), ...common };
 }
 
 const grantsAdd: OpsHandler = async (args, io, ops) => {
@@ -70,6 +91,7 @@ const grantsAdd: OpsHandler = async (args, io, ops) => {
       rights: { type: "string" },
       label: { type: "string" },
       "access-common-name": { type: "string" },
+      "expires-in": { type: "string" },
     },
   });
   none(rest);
@@ -80,8 +102,9 @@ const grantsAdd: OpsHandler = async (args, io, ops) => {
     io.stdout(`${JSON.stringify(answer)}\n`);
     return EXIT.ok;
   }
-  io.stderr(`created grant ${parsed.data.id}\n`);
-  // The bearer plaintext exists only in this answer: stdout, once, alone (cli.md §1).
+  const expiry = parsed.data.expires_at === undefined ? "" : `, expires ${parsed.data.expires_at}`;
+  io.stderr(`created grant ${parsed.data.id}${expiry}\n`);
+  // The bearer plaintext (`gn_` or `gna_`) exists only in this answer: stdout, once, alone (cli.md §1).
   if (parsed.data.token !== undefined) io.stdout(`${parsed.data.token}\n`);
   return EXIT.ok;
 };
@@ -97,10 +120,11 @@ const grantsDisable: OpsHandler = async (args, io, ops) => {
 };
 
 function grantLine(g: GrantOut): string {
-  const who = g.auth === "bearer" ? (g.fingerprint ?? "bearer") : (g.identity ?? "");
+  const who = g.auth === "bearer" || g.auth === "agent-bearer" ? (g.fingerprint ?? g.auth) : (g.identity ?? "");
   const dates = g.disabled_at === null ? `since ${g.created_at}` : `${g.created_at} – disabled ${g.disabled_at}`;
   const label = g.label === null ? "" : ` "${g.label}"`;
-  return `${g.active ? "active  " : "disabled"} ${g.id} ${g.auth} ${who} scopes=${g.scopes.join(",")} rights=${g.rights.join(",")}${label} ${dates}\n`;
+  const expiry = g.expires_at === null ? "" : g.expired ? ` expired ${g.expires_at}` : ` expires ${g.expires_at}`;
+  return `${g.active ? "active  " : "disabled"} ${g.id} ${g.auth} ${who} scopes=${g.scopes.join(",")} rights=${g.rights.join(",")}${label} ${dates}${expiry}\n`;
 }
 
 const grantsList: OpsHandler = async (args, io, ops) => {

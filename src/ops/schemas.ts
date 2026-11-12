@@ -72,7 +72,16 @@ export const OpsStatus = z.object({
     }),
   ),
   /** Stage c spending this calendar month in the instance zone (`spentThisMonthUsd`); absent from a service before stage c. */
-  usage: z.object({ reranker_month_usd: z.number(), reranker_month_usd_by_grant: z.array(z.object({ grant_id: z.string(), usd: z.number() })) }).optional(),
+  usage: z
+    .object({
+      reranker_month_usd: z.number(),
+      reranker_month_usd_by_grant: z.array(z.object({ grant_id: z.string(), usd: z.number() })),
+      /** All agent grants together (`spentByAgentsThisMonthUsd`, D435), a sum without grant ids; absent from a service before it. */
+      reranker_month_usd_agents: z.number().optional(),
+    })
+    .optional(),
+  /** `GROUNDNOTE_AUTH_MODE` of the service, for doctor's `agent-grants` (cli.env need not carry it); absent from a service before G5. */
+  auth_mode: z.enum(["cloudflare-access", "dev-token"]).optional(),
   /** Live pragmas of the service's handles; absent from a service before R6. */
   storage: z.object({ handles: z.array(z.object({ file: z.string(), secure_delete: z.number().int(), temp_store: z.number().int() })) }).optional(),
   /** Public facts of every registered key, never an identity; absent from a service before R6. */
@@ -94,8 +103,8 @@ export type OpsStatus = z.infer<typeof OpsStatus>;
 
 export const GrantOut = z.object({
   id: z.string(),
-  kind: z.enum(["person", "service"]),
-  auth: z.enum(["email", "access-service", "bearer"]),
+  kind: z.enum(["person", "service", "agent"]),
+  auth: z.enum(["email", "access-service", "bearer", "access-agent", "agent-bearer"]),
   identity: z.string().nullable(),
   fingerprint: z.string().nullable(),
   scopes: z.array(ScopeName),
@@ -104,6 +113,9 @@ export const GrantOut = z.object({
   active: z.boolean(),
   created_at: Instant,
   disabled_at: Instant.nullable(),
+  /** Set for an agent grant only (§5.4); `expired` is `grantExpired` of the auth path at the clock of the ops listener. */
+  expires_at: Instant.nullable(),
+  expired: z.boolean(),
 });
 export type GrantOut = z.infer<typeof GrantOut>;
 
@@ -176,11 +188,13 @@ export const CHECK_IDS = [
   "extraction-overdue",
   "extraction-failed",
   "extraction-token-limit",
+  "extraction-job-limit",
   "extraction-cap",
   "extraction-batch",
   "quality",
   "notion-verification",
   "sealed-recipients",
+  "agent-grants",
 ] as const;
 export const CheckId = z.enum(CHECK_IDS);
 export type CheckId = z.infer<typeof CheckId>;

@@ -5,7 +5,7 @@ import type { Db } from "../db/connection.js";
 import { hasTombstone } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
 import { BatchCallError, type BatchRequest, type BatchResult, type BatchStatus, type CollectedBatch, type ExtractionBatchClient } from "./anthropic-batch.js";
-import { messageParams } from "./anthropic.js";
+import { inputTokens } from "./estimate.js";
 import {
   batchFailure,
   errorClass,
@@ -19,6 +19,7 @@ import {
   replaceBatched,
   transientFailure,
   type JobRow,
+  reservationOf,
 } from "./jobs.js";
 import { currentProfileHash, type ExtractionSettings } from "./profile.js";
 import type { ExtractionService } from "./service.js";
@@ -91,9 +92,14 @@ export function customId(batch: string, job: string, window: number): string {
   return `${batch}_${job.slice(job.lastIndexOf("-j") + 1)}_w${String(window)}`;
 }
 
-/** Bytes of a request bound its input tokens from above, the output schema included. */
-function requestBytes(model: string, prompt: ClaimedJob["windows"][number]["prompt"]): number {
-  return Buffer.byteLength(JSON.stringify(messageParams(model, prompt, 1)));
+/**
+ * The output tokens each window of a job gets in a batch: windows run side by side, so each gets an even share of what
+ * the job has left after its input (the single runner passes the rest on). The input is counted on the yardstick of the
+ * grant (`inputTokens`, the estimate `prepare` measures by), so the share is not taken on a second scale (D436, R2).
+ */
+export function batchWindowTokens(job: Pick<ClaimedJob, "max_tokens" | "windows" | "output_schema">): number {
+  const input = job.windows.reduce((n, w) => n + inputTokens(w.prompt, job.output_schema), 0);
+  return Math.floor((job.max_tokens - input) / job.windows.length);
 }
 
 const OPEN = "('submitting','in_progress','canceling','ended','collected')";
@@ -542,9 +548,7 @@ export class BatchRunner {
     const taken: { id: string; token: string }[] = [];
     let reserved = 0;
     for (const job of claimed) {
-      const bytes = job.windows.reduce((n, w) => n + requestBytes(job.model, w.prompt), 0);
-      // Windows run side by side in a batch, so each gets an even share of what the job has left (the single runner passes the rest on).
-      const perWindow = Math.floor((job.max_tokens - bytes) / job.windows.length);
+      const perWindow = batchWindowTokens(job);
       if (perWindow < BATCH_MIN_WINDOW_TOKENS) {
         releaseClaim(db, job.job, job.lease, now, "live");
         this.deps.log.info("extraction-batch-fallback", { scope, job: job.job, reason: "too-large" });
@@ -558,7 +562,8 @@ export class BatchRunner {
       taken.push({ id: job.job, token: job.lease });
       const row = jobById(db, job.job);
       // The claim held the cap at this reservation (`claimDue` with the batch lane); the batch holds it on until collected.
-      reserved += (row === undefined ? Math.max(...Object.values(reserves)) : reserves[row.source_kind]) * BATCH_PRICE_FACTOR;
+      const cap = { reserveUsd: reserves, limits: this.deps.settings.memory.extraction.max_tokens_per_job };
+      reserved += (row === undefined ? Math.max(...Object.values(reserves)) : reservationOf(cap, row.source_kind, row.need_tokens)) * BATCH_PRICE_FACTOR;
     }
     if (taken.length === 0) return;
     // Written before the call: a crash after the provider made the batch leaves a row to find it again or give it up, never

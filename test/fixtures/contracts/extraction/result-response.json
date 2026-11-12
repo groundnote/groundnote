@@ -21,7 +21,10 @@
         },
         "retry": {
           "remedy": "Zitat wörtlich aus Segment 1 nehmen.",
-          "lease_until": "2026-03-12T09:00:00.000Z"
+          "lease_until": "2026-03-12T09:00:00.000Z",
+          "windows": [
+            1
+          ]
         }
       }
     }

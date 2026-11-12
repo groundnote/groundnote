@@ -162,7 +162,8 @@ function grantLabel(deps: RouteDeps, id: string): string {
   const grant = deps.ops.getGrant(id);
   if (grant === undefined) throw new Error(`grant ${id} is unknown`);
   if (grant.kind === "person") return grant.identity;
-  const name = grant.label ?? (grant.auth === "access-service" ? grant.identity : null);
+  const name = grant.label ?? (grant.auth === "access-service" || grant.auth === "access-agent" ? grant.identity : null);
+  if (grant.kind === "agent") return name === null ? "an agent token" : `the agent “${name}”`;
   return name === null ? "a service token" : `the service “${name}”`;
 }
 

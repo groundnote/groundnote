@@ -20,7 +20,7 @@ afterEach(() => {
 function caller(channel: Caller["channel"], rights: Right[]): Caller {
   const s = openStores(tempDir());
   stores.push(s);
-  const grant = s.ops.createGrant({ kind: "service", auth: "bearer", identity: "runner", scopes: ["acme"], rights, label: null });
+  const grant = s.ops.createGrant({ kind: "service", auth: "bearer", identity: "a".repeat(64), scopes: ["acme"], rights, label: null });
   return { ...mcpCaller(grant), channel };
 }
 

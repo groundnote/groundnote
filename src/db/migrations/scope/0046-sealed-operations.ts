@@ -11,7 +11,7 @@ const OP = (column: string): string => `${column} GLOB 'op-[a-z0-9][a-z0-9][a-z0
 const OBJECT_OF = (condition: string): string => `CASE WHEN json_valid(statement) THEN json_type(statement) = 'object' AND ${condition} ELSE 0 END`;
 
 export const migration: Migration = {
-  version: 45,
+  version: 46,
   sql: `
 CREATE TABLE sealed_operation (
   op TEXT PRIMARY KEY NOT NULL CHECK (${OP("op")}),

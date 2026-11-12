@@ -228,7 +228,7 @@ async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, r
       content: request.content,
       ...(request.validUntil === undefined ? {} : { validUntil: request.validUntil }),
       ...(request.documentDate === undefined ? {} : { documentDate: request.documentDate }),
-      origin: caller.grant.kind === "person" ? "person" : "service",
+      origin: caller.grant.kind,
       createdBy: caller.grant.id,
     };
     return prepareSeal(db, ctx, input, { encrypt: deps.sealEncrypt });

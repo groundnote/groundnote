@@ -267,6 +267,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     const opsApp = createOpsApp({
       expiring: (db) => dueToExpire(db, config.approval, now()),
       token: env.opsToken,
+      authMode: env.authMode,
       lock,
       ops,
       scopes,

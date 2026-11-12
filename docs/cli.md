@@ -15,12 +15,12 @@ that confirms, rejects, revokes, reviews, archives, reverts or redacts**, and th
 
 | Topic | Rule |
 |---|---|
-| stdout | Only (a) the `--json` answer, exactly one line; (b) a new service token, once (`grants add --kind service` without `--json`); (c) the bare value of `version`, `config path` and `approvals open`. Nothing else, ever. |
+| stdout | Only (a) the `--json` answer, exactly one line; (b) a new service or agent token, once (`grants add --kind service` or `--kind agent` without `--access-common-name` and without `--json`); (c) the bare value of `version`, `config path` and `approvals open`. Nothing else, ever. |
 | stderr | Human output, warnings, and every error as `<code>: <message>`. |
 | Foreign text | Human output of an answer that holds foreign text (quotes, excerpts, statements, titles, senders, entity names and aliases, link reasons) is rendered by `renderResultForModel` (`src/security/model-output.ts`): foreign values stay inside untrusted blocks with a random boundary, as on MCP (invariant 11). Agents that call the CLI should read this output, not `--json`. |
 | `--json` | Every command accepts it. Success: the server's JSON answer verbatim (re-serialized on one line), or the CLI's own documented shape for local commands. Failure: the error body on stdout (`ErrorBody`, or `{error, message}` for a CLI-side error) and `<code>: <message>` on stderr. `--json` output is not framed: it is for programs. |
 | Request bodies | `--body <file>` or `--body -` (stdin) reads a JSON object. Flags fill fields; a flag that sets a field already present in the body is a usage error (`flag-conflicts-with-body`, exit 2), never a silent override. The final body is checked client-side with the server's own Zod schema (section 7); a failure is exit 2 with the `issues` on stderr. |
-| Tokens | Never in argv, never on stdout except a new service token once, never in logs or error messages. Credentials come only from the environment or `cli.json` (section 3). |
+| Tokens | Never in argv, never on stdout except a new service or agent token once, never in logs or error messages. Credentials come only from the environment or `cli.json` (section 3). |
 | Redirects | Every HTTP call uses `redirect: "error"`, so a redirect cannot carry a credential to another origin. |
 | Help | `groundnote help`, `--help` or `-h` lists every command with one line and a few examples (stderr, exit 0; no argument at all is the same list with exit 2). `groundnote help <command>` and `<command> --help` show usage, description and examples. `--version` and `-V` are `version`. |
 
@@ -371,6 +371,7 @@ refusal as at service start) are exit 1 with that code; the token is not sent.
 groundnote grants list [--scope <s>] [--all] [--json]
 groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide,redact [--label <l>] [--json]
 groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose,extract,handoff [--label <l>] [--json]
+groundnote grants add --kind agent --scope <s>... --expires-in <days> [--access-common-name <cn>] [--label <l>] [--json]
 groundnote grants disable <grant-id> [--json]
 ```
 
@@ -380,10 +381,26 @@ disabled ones) with id, kind, auth, identity (e-mail or Access common name; a be
 fingerprint, never a token), scopes, rights, label and dates. Pass only the rights the grant needs: a person may hold `read`, `propose`, `decide` and `redact`; a service `read`, `propose`, `extract` (an external extraction runner) and `handoff`. `add --kind service` without
 `--access-common-name` prints the new bearer token on stdout once (`--json`: inside `{id, token}`).
 
+`add --kind agent` (architecture.md §5.4, D433) creates a grant that reads on `mcp` in its own name: it always
+holds exactly `read`, so `--rights` is a usage error (exit 2), and it always expires after `--expires-in` days, a
+whole number from 1 to 90 (anything else, or no `--expires-in`, is exit 2 before the request; `expires_at` is the
+creation instant plus n × 24 h, UTC). With `--access-common-name` it is the grant of a Cloudflare service token
+(auth `access-agent`); without, the new `gna_` bearer token goes to stdout once (`--json`: `{id, token,
+expires_at}`), which only `dev-token` mode accepts: in `cloudflare-access` mode the service answers
+`400 agent-bearer-needs-dev-token`. stderr names the new id and its `expires_at`. A second active agent grant for
+the same common name is `409 grant-exists`. Renewal is a new grant: with a new service token (new common name) or a
+new bearer, `grants add`, switch the client, then `grants disable` the old one; to keep the same common name, `grants
+disable` the old grant first, then `grants add` (the client is refused in between). `list`
+shows an agent grant with `expires <instant>`, or `expired <instant>` from that instant on by the service's clock
+(`--json`: `expires_at` and `expired` on every grant, `null` and `false` for persons and services); an
+`agent-bearer` grant shows its fingerprint as a service bearer does.
+
 ```sh
 groundnote grants add --kind service --scope acme --rights propose --label "mail feeder" > feeder.token
+groundnote grants add --kind agent --scope acme --expires-in 30 --access-common-name abc123.access
 groundnote grants list --scope acme
 groundnote grants disable service:3
+groundnote grants disable agent:4
 ```
 
 ### `key create`, `key rotate`, `key list`, `key discard`
@@ -508,7 +525,7 @@ groundnote doctor [--json]
 ```
 
 Checks the installation and prints one finding per check. It reads files read-only, asks the
-running service over the ops socket (`GET /ops/status`) and the API (`GET /health`, `GET
+running service over the ops socket (`GET /ops/status`, `GET /ops/grants` and the other status routes) and the API (`GET /health`, `GET
 /v1/status`). It never writes, never prints a token, and never sends the ops token to an
 untrusted socket. **Exit 0** without `fail`, **3** with any `fail`, **1** only if no report can be
 produced at all (an unexpected internal error), **2** wrong usage. A broken `groundnote.json` is a
@@ -551,7 +568,7 @@ same functions for the path-free `checks` of `/v1/status`.
 | `api-credentials` | a credential source exists, url https (http only loopback), `GET /health` answers `service: "groundnote"`, `GET /v1/status` with the api credential is 200; an `access_jwt` has an `exp` in the future (decoded, not verified) | `access_jwt` expired or expires within 1 h | url not https; `/health` unreachable; `credentials-ambiguous`; api credential rejected (401/403) | no credentials configured |
 | `version` | CLI version equals the service version (`/ops/status` or `/health`) | they differ (a service version outside `^[0-9A-Za-z.+-]{1,64}$` is shown as `unexpected value`) | — | neither reachable |
 | `stage-b-model` | every file of the configured model under `<model_dir>/<repo>/` has its shipped SHA-256 | — | no files of the model in `model_dir`; a file missing or with another checksum (remedy: `groundnote model fetch --model <id>`) | stage b disabled; no host; `groundnote.json` unreadable |
-| `stage-c-budget` | spent below 80 % of `monthly_cap_usd`, and every grant below 80 % of `monthly_cap_usd_per_grant` | no scope with `reranker: true`; spent ≥ 80 % of either cap | a scope with `reranker: true` without `typesafe` in `providers_allowed` | stage c disabled; service unreachable; `groundnote.json` unreadable |
+| `stage-c-budget` | spent below 80 % of `monthly_cap_usd`, every grant below 80 % of `monthly_cap_usd_per_grant`, and the agent grants together below `monthly_cap_usd_agents` (at 0 stage c is off for agents on purpose: a note, no warning) | no scope with `reranker: true`; spent ≥ 80 % of either cap; the agent grants together at `monthly_cap_usd_agents` above 0 (D435, sum and cap only, no grant; remedy: raise the cap or reduce the searches of agent grants); several of these in one message | a scope with `reranker: true` without `typesafe` in `providers_allowed` | stage c disabled; service unreachable; `groundnote.json` unreadable |
 | `secure-delete` | every handle the service reports has `secure_delete = 1` and `temp_store = 2`; every FTS5 table of every created scope has the option `secure-delete = 1` | — | anything else, or a locked scope | no host; service unreachable |
 | `redaction-journal` | every created scope: after opening, each journal entry has its tombstone in the file and the other way round | — | an entry on one side only, or a locked scope (`redaction-replay-failed` among others) | no host; service unreachable |
 | `redaction-purge` | no tombstone in state `journaled`, `pending` or `litestream`, and no search-log id of another scope's redaction waiting for over 1 h | `litestream` (remedy: reseed, [redaction.md](redaction.md) 4.5); `journaled` or `pending` younger than 1 h; a search-log id in `redaction_foreign_scrub` older than 1 h ([redaction.md](redaction.md) 4.4); a file in the export folder of a scope with tombstones that is named like an archive (remedy: check it by hand and delete it, [redaction.md](redaction.md) 4.4) | `journaled` or `pending` older than 1 h | no host; service unreachable |
@@ -583,29 +600,31 @@ would tell a `read` grant that something was erased. An identity never enters a 
 | `memory-runners` | every Gmail, IMAP or Notion runner has no failure code | — | a runner reports a failure code, named per owner | no such runner configured, or the service did not answer |
 | `extraction-overdue` | no overdue extraction job in any scope with `memory.extraction` on | — | a scope has overdue jobs | `memory.extraction` off, or the service did not answer |
 | `extraction-failed` | no job ended by a fault of the service (`deliver-failed:*`) or a lost lease (`lease-expired`) | such jobs exist; remedy: `groundnote extraction backfill <scope> --expired` | — | the service did not answer |
+| `extraction-job-limit` | no job waits as `job-limit` | jobs measured before their first call as larger than `max_tokens_per_job` of their kind or over 200 windows wait in `budget` (D436); remedy: raise the limit, they run on their own | — | the service did not answer |
 | `extraction-token-limit` | no job ended at the current `memory.extraction.max_tokens_per_job` | a job ended at that limit; remedy: raise the limit | — | the service did not answer |
 | `extraction-batch` | no Message Batch of any scope is open, undeleted or lost, or the open ones are younger than 25 h | a batch is open longer than 25 h, its DELETE failed or the provider lost it; remedy: see the service log (`extraction-batch-*`) | an open batch failed 10 steps or more in a row (scope, batch, count, last error); remedy: fix the cause from `extraction-batch-call-failed` | the service did not answer |
 | `quality` | the newest quality run of every scope is younger than 26 h and no metric is red | the run is older than 26 h or measured too little | a metric is red | no quality run yet, or the service did not answer |
 | `notion-verification` | no Notion verification token waits | a token waits for a connector; remedy: enter it in Notion, then set the connector's webhook secret | — | the service did not answer |
 | `sealed-recipients` | every scope of `sealed.scopes` matches its signed chains | a chain has no epoch with pin evidence (`sealing_head` null): nothing can be sealed to it; remedy: the interactive holder confirms the epoch in its window. A holder registered and not revoked (`GET /ops/keyholders`) that the epoch at the sealing head (`sealing_head`) of no chain of any scope names (a chain without one does not count here), checked once every scope gave a consistent chain, the first 20 by id and the rest counted; remedy: add it to the next epoch of its scope or `keyholder disable <h-id>`; also when the service gave no holder list (its code shown; `keyholder-answer-unknown`: the CLI of the service's version) | per scope: no strict chain that counts; `tier` strict with a standard epoch that counts; `tier` standard with no standard chain, or with one of which no epoch counts (fix: `sealed chain draft <scope> --tier standard --rebase 0`); the service runs the scope with another tier than the config (fix: restart); the kinds with `min_tier: strict` differ from `kind_floors` of the newest strict epoch that counts; an epoch that counts fails the check again from epoch 1 (`effectiveChain`, `verifyNextEpoch` bound to `instance` of groundnote.json; an epoch that does not count, voided or standard with a voided `strict_epoch`, is skipped); the service answers for another instance; the service gives no chain, with the fix by its code (`sealed-off`, `sealed-scope-off`: restart with this config; `scope-unknown`: `scope create`; `internal`: service log, then `restore`; `chain-answer-unknown`, an answer this CLI cannot read: the CLI of the service's version; `unexpected-response`, an error answer without an error body: the service log); `/usr/bin/ssh-keygen` missing or not executable. Each line names its fix (draft and submit an epoch; a rebase, or a restore from backup for an epoch a holder took, `sealed-void-pinned`; set the tier; restart). Guards against a wrong config or a damaged store only: a root host can forge it (D426) | no host, no readable config, no `sealed` block, or the service did not answer |
+| `agent-grants` | no active agent grant, or none of them expires within 7 days and none is an `agent-bearer` grant unless the service reports `auth_mode` `dev-token` (architecture.md §5.4, D433; active grants from `GET /ops/grants`, the mode from `auth_mode` of `GET /ops/status`, never from doctor's own environment, which on bare metal has no `GROUNDNOTE_AUTH_MODE`) | an active agent grant expires within 7 days (remedy: `grants add --kind agent …`, switch the client, then `grants disable <id>`); one has expired and is still active, by the service's `expired` (remedy: `grants disable <id>`, a new grant for a client that still needs access); an active `agent-bearer` grant while the service reports `auth_mode` `cloudflare-access`, which reads no `gna_` bearer (left from a `dev-token` run or brought back by a restore; remedy: `grants disable <id>`, behind Access a service token with `--access-common-name`); an active `agent-bearer` grant while an older service reports no `auth_mode` (remedy: update the service to the CLI's version, see `version`; in `cloudflare-access` mode `grants disable <id>`). The unknown mode is a warning, not a `skip`, so that the expiry findings stay, and not a silent `ok`, because doctor cannot tell whether such a grant is read. A grant is named by id and, for a bearer, by fingerprint, never by identity hash, label or common name; an id or fingerprint of another shape is `unexpected value`. In `dev-token` mode there is no bearer finding. A grant list doctor cannot read is a warning with its own code, `grant-answer-unknown` (remedy: the CLI of the service's version), not a `skip`, because the service did answer | — | no host, or the service did not answer |
 
 **Stage checks** (keys of [search/stages-b-c.md](search/stages-b-c.md) §8, snake_case in
 `groundnote.json`): `search.semantic = {enabled, model: "bge-m3" | "qwen3-embedding-0.6b" |
 "granite-embedding-311m-multilingual-r2" | "granite-embedding-97m-multilingual-r2", model_dir}` (`model_dir` relative to the data dir, default `models`), `search.reranker = {enabled,
-provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 1000, threshold: 0.3, threshold_proactive: 0.5}`,
+provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 1000, threshold: 0.3, threshold_proactive: 0.5}`,
 per scope `scopes[].reranker` (default `false`). Spending comes from `ai_usage` in `ops.sqlite`
 through `spentThisMonthUsd(ops, now, zone)` (`src/search/rerank/budget.ts`), which the service
-reports as `usage.reranker_month_usd` in `GET /ops/status`, per grant as `usage.reranker_month_usd_by_grant` (`spentPerGrantThisMonthUsd`, the most first, without usage from before ops migration 0007); doctor never opens `ops.sqlite`
+reports as `usage.reranker_month_usd` in `GET /ops/status`, per grant as `usage.reranker_month_usd_by_grant` (`spentPerGrantThisMonthUsd`, the most first, without usage from before ops migration 0007), for all agent grants together as `usage.reranker_month_usd_agents` (`spentByAgentsThisMonthUsd`, D435; absent from an older service); doctor never opens `ops.sqlite`
 itself. The model files are hashed on the host (`DoctorSystem.sha256`, read in chunks) against the
 pinned table of `src/search/semantic/models.ts`.
 
 - `checkStageBModel({semantic, files, expected})`: disabled → `skip`; no files of the model in
   `model_dir` or a file's SHA-256 differs from the pinned checksum → `fail`; else `ok`.
-- `checkStageCBudget({reranker, scopes, spentUsd})`: disabled → `skip`; a scope with
+- `checkStageCBudget({reranker, scopes, spentUsd, grantsUsd, agentsUsd})`: disabled → `skip`; a scope with
   `reranker: true` whose `providers_allowed` lacks the provider → `fail`; enabled but no scope with
   `reranker: true` → `warn`; spent ≥ 80 % of `monthly_cap_usd` → `warn` ("stage c answers
-  `budget` when the cap is reached; stage a still answers"); a grant at ≥ 80 % of `monthly_cap_usd_per_grant` → `warn`, naming it; else `ok`. `spentUsd` and `grantsUsd` come from
-  `GET /ops/status` (the service owns `ops.sqlite`); service unreachable → `skip`.
+  `budget` when the cap is reached; stage a still answers"); the agent grants together at ≥ `monthly_cap_usd_agents` > 0 → `warn` with sum and cap, no grant id ("agent searches answer budget until the month ends, persons and services still rerank"); `monthly_cap_usd_agents` 0 switches stage c off for agents on purpose → a note in the message ("stage c is off for agent grants"), no warning; a grant at ≥ 80 % of `monthly_cap_usd_per_grant` → `warn`, naming it; both warnings and the note appear together, the remedies joined; else `ok`. `spentUsd`, `grantsUsd` and `agentsUsd` come from
+  `GET /ops/status` (the service owns `ops.sqlite`); service unreachable → `skip`; `agentsUsd` absent (a service from before D435) → no agents' line.
 
 ```sh
 groundnote doctor

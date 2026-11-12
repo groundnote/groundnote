@@ -95,7 +95,7 @@ export function seedSealed(db: Db): void {
   sealedInsert(db, "sealed_blob_check", blobCheck("acme-s0001", 1, 1, sha256(value)));
 }
 
-/** Scope migration 0045 (4b, D434): one operation naming the label of `seedSealed`, its signature and its revoke-op. */
+/** Scope migration 0046 (4b, D434): one operation naming the label of `seedSealed`, its signature and its revoke-op. */
 export function seedOperations(db: Db): void {
   const op = "op-abcdef123456";
   sealedInsert(db, "sealed_operation", { op, statement: JSON.stringify({ op, refs: [{ ref: "groundnote:sealed/acme/s0001@1", subject_label: "Name acme-e0001" }] }), drafted_by: "person:1", drafted_at: "2026-11-02T10:00:00Z" });
