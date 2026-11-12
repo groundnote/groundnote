@@ -17,6 +17,13 @@ All notable changes to this project are documented here. The format follows
   the rerun of a `secret-detected` rejection and a job `backfill` revives, starts a new token pass (scope migration 0047): its earlier usage no
   longer counts against its grant. The answer counts the queued jobs per reason under `cut`; the `doctor` remedy of `extraction-token-limit` names the switch. Run it once
   per scope after the update, after raising the limit if `extraction-token-limit` warns ([extraction guide](docs/guide/extraction.md#queue-again-the-mails-read-in-part)).
+- Signer tool `groundnote sealed op new|show|sign|revoke` (architecture.md §16.14 4c, D434) on the signer's own machine:
+  `sign` checks the draft against the local pin store and the own revocations (canonical bytes, instance with the alarm
+  `sealed-instance-mismatch` and exit 3, refs in scope, the lifetime of 7 days against its own clock, the redaction
+  marker, a locked or deleted sid, the signer in the pinned strict epoch), shows only the signed values with control and
+  bidi characters made visible and `not_after` in UTC and Europe/Berlin, asks `ja`, signs with `ssh-keygen -Y sign -n
+  groundnote-sealed-op`, never in an SSH session, and checks the signature locally before it is sent; `revoke` keeps
+  every `revoke-op` under `sealed-signer/<instance>/<scope>/` and warns until every holder has sent a receipt (4h).
 - Sealed operations on the host (architecture.md §16.14 4b, D434), off without the `sealed` block: the right
   `sealed-release` on `mcp` and `api`, the config keys `sealed.purposes` and `sealed.release.operation_max_days` (1 to 7,
   default 7), scope migration 0046 (`sealed_operation`, `sealed_operation_signature`, `sealed_operation_revoke`,

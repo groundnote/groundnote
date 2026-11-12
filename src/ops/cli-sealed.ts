@@ -10,6 +10,7 @@ import type { RecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { sealedCreate } from "./cli-sealed-create.js";
+import { sealedOp } from "./cli-sealed-op.js";
 import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "./cli-sealed-pin.js";
 import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
 
@@ -222,4 +223,5 @@ export const SEALED_COMMANDS: Readonly<Record<string, OpsHandler>> = {
     return run(rest, io, ops);
   },
   "sealed create": (args, io) => sealedCreate(args, io),
+  "sealed op": (args, io) => sealedOp(args, io),
 };
