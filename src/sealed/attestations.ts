@@ -25,7 +25,6 @@ export type AttestCode =
   | "sealed-attest-holder"
   | "sealed-attest-unknown"
   | "sealed-blob-mismatch"
-  | "sealed-attest-not-in-chain"
   | "sealed-attest-exists"
   | "scope-locked";
 
@@ -150,10 +149,11 @@ function existing(db: Db, entryId: string, n: number, gen: number, holder: strin
 
 /**
  * Checks a holder's `SealedAttest` and stores it as a `sealed_blob_check` row. `holder` is the one the channel
- * authenticated. Every check that needs no process comes before `ssh-keygen` is spawned: canonical bytes, instance,
- * scope, the holder named, the current blob of that version, the holder's entry in the set that blob was sealed to, and
- * only then the blob's stored hash, the clock. The same bytes again store nothing and answer `stored: false`, so a holder whose answer
- * was lost may send them again; another attestation of the same holder, kind and blob is `sealed-attest-exists`.
+ * authenticated. Every check that needs no process comes before `ssh-keygen` is spawned: canonical bytes, instance, the
+ * holder named, the current blob of that version among the holder's own chains (a scope outside `sealed.scopes`, an
+ * unknown version and a blob of another chain are one answer, `sealed-attest-unknown`), only then the stored hash, the
+ * clock. The same bytes again store nothing and answer `stored: false`, so a holder whose answer was lost may send them
+ * again; another attestation of the same holder, kind and blob is `sealed-attest-exists`.
  */
 export async function submitAttestation(ctx: AttestContext, holder: string, signed: SignedBytes, now: Date): Promise<{ ok: true; answer: AttestationAnswer } | Failure<AttestCode>> {
   const parsed = parseSignedStatement(ATTEST, signed.bytes);
@@ -161,16 +161,19 @@ export async function submitAttestation(ctx: AttestContext, holder: string, sign
   const attest = parsed.statement;
   if (attest.instance !== ctx.instance) return { ok: false, code: "sealed-wrong-instance" };
   const db = ctx.scopeDb(attest.scope);
-  if (db === undefined) return { ok: false, code: "sealed-wrong-scope" };
+  if (db === undefined) return { ok: false, code: "sealed-attest-unknown" };
   if (db === "scope-locked") return { ok: false, code: "scope-locked" };
   if (attest.holder !== holder) return { ok: false, code: "sealed-attest-holder" };
   const entryId = `${attest.scope}-${attest.sid}`;
+  // Scope before existence: only the current blobs of the holder's own chains are looked up, so a blob of another chain or
+  // scope answers exactly as one that does not exist.
+  const keys = holderKeys(db, holder);
   const blob = db
-    .prepare(`SELECT b.gen, b.tier, b.epoch FROM sealed_blob b WHERE b.entry_id = ? AND b.n = ? AND ${CURRENT_GEN}`)
-    .get(entryId, attest.n) as BlobRow | undefined;
-  if (blob === undefined) return { ok: false, code: "sealed-attest-unknown" };
-  const signingKey = holderKeys(db, holder).get(`${blob.tier}:${String(blob.epoch)}`);
-  if (signingKey === undefined) return { ok: false, code: "sealed-attest-not-in-chain" };
+    .prepare(`SELECT b.gen, b.tier, b.epoch FROM sealed_blob b WHERE b.entry_id = ? AND b.n = ? AND ${CURRENT_GEN}
+                AND b.tier || ':' || b.epoch IN (SELECT value FROM json_each(?))`)
+    .get(entryId, attest.n, JSON.stringify([...keys.keys()])) as BlobRow | undefined;
+  const signingKey = blob === undefined ? undefined : keys.get(`${blob.tier}:${String(blob.epoch)}`);
+  if (blob === undefined || signingKey === undefined) return { ok: false, code: "sealed-attest-unknown" };
   const current = db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = ? AND gen = ?").get(entryId, attest.n, blob.gen) as { blob_sha256: string };
   if (current.blob_sha256 !== attest.blob_sha256) return { ok: false, code: "sealed-blob-mismatch" };
   const future = notInFuture(attest.at, now);

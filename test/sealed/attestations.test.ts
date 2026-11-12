@@ -7,7 +7,8 @@ import { createKeyholderChannelApp, openKeyholderChannel } from "../../src/http/
 import { encryptToRecipients } from "../../src/keys/age.js";
 import { jsonLogger } from "../../src/log.js";
 import { nextVerifyTask, submitAttestation, verificationReport, type AttestContext } from "../../src/sealed/attestations.js";
-import { canonicalJson } from "../../src/sealed/chain.js";
+import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
+import { submitEpoch, submitPinConfirm } from "../../src/sealed/chain-store.js";
 import {
   AttestationAnswer,
   CHANNEL_MESSAGE_HEADER,
@@ -26,7 +27,7 @@ import { graphFixture, seedEntity, type GraphFixture } from "../graph/support.js
 import { devApp, devEnv } from "../http/fixture.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { closeStores } from "../support/db.js";
-import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { CHAIN_CTX, chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 
 // Verification on the host (architecture.md §16.14 4e-1). Invented holders, keys and values only (AGENTS.md); X25519
 // and ed25519/ECDSA test keys, never a Secure Enclave key.
@@ -64,11 +65,11 @@ interface Blob {
   sha256: string;
 }
 
-async function seal(db: Db, person: string, kind: string, at: Date): Promise<Blob> {
+async function seal(db: Db, person: string, kind: string, at: Date, context: SealContext = SEAL): Promise<Blob> {
   const input: SealInput = { kind, subject: { type: "entity", ref: `entity/${person}` }, content: { form: "value", value: "ERFUNDEN-0042" }, origin: "person", createdBy: "person:7", ...(kind === "id-card-no" ? { validUntil: "2030-01-31" } : {}) };
-  const prepared = await prepareSeal(db, SEAL, input, { encrypt: encryptToRecipients });
+  const prepared = await prepareSeal(db, context, input, { encrypt: encryptToRecipients });
   if (!prepared.ok) throw new Error(prepared.code);
-  const committed = db.transaction(() => commitSeal(db, SEAL, prepared.prepared, at))();
+  const committed = db.transaction(() => commitSeal(db, context, prepared.prepared, at))();
   if (!committed.ok) throw new Error(committed.code);
   const row = db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = ?").get(committed.sealed.entryId) as { blob_sha256: string };
   return { sid: committed.sealed.sid, entryId: committed.sealed.entryId, sha256: row.blob_sha256 };
@@ -135,9 +136,9 @@ describe("submitAttestation (16.14 4e-1)", () => {
     const cases: [Record<string, unknown>, Blob, string, string][] = [
       [{ holder: keys.interactive.holder }, s.standard, alwaysOn, "sealed-attest-holder"],
       [{ blob_sha256: "f".repeat(64) }, s.standard, alwaysOn, "sealed-blob-mismatch"],
-      [{}, s.strict, alwaysOn, "sealed-attest-not-in-chain"],
+      [{}, s.strict, alwaysOn, "sealed-attest-unknown"],
       [{ sid: "s9999" }, s.standard, alwaysOn, "sealed-attest-unknown"],
-      [{ scope: "beta" }, s.standard, alwaysOn, "sealed-wrong-scope"],
+      [{ scope: "beta" }, s.standard, alwaysOn, "sealed-attest-unknown"],
       [{ instance: "inst-b" }, s.standard, alwaysOn, "sealed-wrong-instance"],
       [{ at: "2026-11-11T10:06:00.000Z" }, s.standard, alwaysOn, "sealed-statement-future"],
     ];
@@ -264,7 +265,7 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
     const foreign = signStatement(alwaysOnKey, ATTEST, attestation(s.strict));
     const refused = await post(channel, { statement: Buffer.from(foreign.bytes).toString("utf8"), signature: foreign.signature });
     expect(refused.status).toBe(400);
-    expect(await refused.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-attest-not-in-chain" });
+    expect(await refused.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-attest-unknown" });
     const byAuth = signStatement(authKey, ATTEST, attestation(s.standard));
     const signature = await post(channel, { statement: Buffer.from(byAuth.bytes).toString("utf8"), signature: byAuth.signature });
     expect(signature.status).toBe(400);
@@ -276,7 +277,7 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
     expect((await off.request("/keyholder/v1/verify", { headers: headers("GET", "/keyholder/v1/verify") })).status).toBe(204);
     const offAttest = signStatement(alwaysOnKey, ATTEST, attestation(s.standard));
     const offAnswer = await post(off, { statement: Buffer.from(offAttest.bytes).toString("utf8"), signature: offAttest.signature });
-    expect(await offAnswer.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-wrong-scope" });
+    expect(await offAnswer.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-attest-unknown" });
     expect(checks(s.db)).toBe(0);
   });
 
@@ -361,5 +362,74 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
     });
     expect(channel).toEqual({ status: { state: "off" }, listener: null, detail: null });
     expect(read).toBe(0);
+  });
+});
+
+describe("scope before existence (16.14 4e-1, S1)", () => {
+  const PIN_NOW = new Date("2026-11-10T10:01:00Z");
+  const BOTH = SealedConfig.parse({ scopes: { acme: { tier: "standard" }, beta: { tier: "standard" } }, kinds: { "tax-id": { form: "value", min_tier: "strict" }, "id-card-no": { form: "value", valid_until: true } } });
+
+  /** Scope `beta` with its own chains, whose always-on holder is another invented one. */
+  async function foreignScope(beta: Db): Promise<void> {
+    const ctx = { ...CHAIN_CTX, scope: "beta" };
+    const other = recipientEntry("always-on", tagRecipient(), sshKey("ed25519").publicKey);
+    for (const set of [{ ...strictSet(keys, 1), scope: "beta" }, { ...standardSet(keys, 1, 1), scope: "beta", recipients: [keys.interactive, other, keys.recoveryHolder] }]) {
+      expect((await submitEpoch({ db: beta, ctx, scopeTier: "standard", signed: signStatement(keys.online, "groundnote-sealed-set", set), now: PIN_NOW })).ok).toBe(true);
+      const confirm = { v: 1, instance: "inst-a", scope: "beta", tier: set.tier, epoch: set.epoch, set_sha256: epochSha256(canonicalJson(set)), holder: keys.interactive.holder, at: "2026-11-10T10:00:00Z" };
+      expect((await submitPinConfirm({ db: beta, ctx, tier: set.tier, epoch: set.epoch, signed: signStatement(keys.interactiveKey, "groundnote-sealed-pin", confirm), now: PIN_NOW })).ok).toBe(true);
+    }
+  }
+
+  it("answers a foreign scope, a scope outside sealed.scopes, an unknown version, a foreign chain and a holder without a chain byte for byte alike, without ssh-keygen", async () => {
+    const f = graphFixture();
+    fixtures.push(f);
+    await pinEpoch(f.db, keys, strictSet(keys, 1, { "tax-id": "strict" }));
+    await pinEpoch(f.db, keys, standardSet(keys, 1, 1));
+    const strict = await seal(f.db, seedEntity(f.db, { name: "Erika Beispiel", type: "person", status: "active" }), "tax-id", new Date("2026-11-10T07:00:00.000Z"));
+    const beta = f.stores.scopes.open("beta");
+    await foreignScope(beta);
+    const betaSeal: SealContext = { scope: "beta", scopeTier: "standard", config: BOTH };
+    const foreign = await seal(beta, seedEntity(beta, { name: "Max Muster", type: "person", status: "active" }, "beta"), "id-card-no", new Date("2026-11-10T08:00:00.000Z"), betaSeal);
+
+    const lonely = holderId();
+    const lonelyAuth = sshKey("ed25519");
+    const attestSpawns: unknown[] = [];
+    const gate: ChannelGate = {
+      instance: "inst-a",
+      keygen: KEYGEN,
+      holder: (id) => (id === alwaysOn ? { auth_key: authKey.publicKey, revoked: false } : id === lonely ? { auth_key: lonelyAuth.publicKey, revoked: false } : undefined),
+      nonces: new NonceWindow(),
+      budget: new SpawnBudget(),
+      verify: (input) => {
+        if (input.namespace === ATTEST) attestSpawns.push(input.signers);
+        return verifySshSignature(input);
+      },
+      now: () => NOW,
+      startedAt: new Date(NOW.getTime() - 60 * 60_000),
+      chainKeys: () => new Set(),
+    };
+    const scopeDb = (name: string): Db | undefined => (name === "acme" ? f.db : name === "beta" ? beta : undefined);
+    const channel = createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes: ["acme", "beta"], epochs: () => [], scopeDb, peer: () => "10.0.0.7", log: jsonLogger(() => undefined) });
+
+    async function send(holder: string, auth: SshTestKey, statement: Record<string, unknown>): Promise<{ status: number; text: string }> {
+      const signed = signStatement(alwaysOnKey, ATTEST, statement);
+      const body = Buffer.from(JSON.stringify({ statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature }), "utf8");
+      const path = "/keyholder/v1/attestations";
+      const message = Buffer.from(canonicalJson({ v: 1, instance: "inst-a", holder, method: "POST", path, body_sha256: sha256Hex(body), at: NOW.toISOString(), nonce: randomBytes(32).toString("hex") }), "utf8");
+      const signature = Buffer.from(sshSign(auth, SEALED_CHANNEL_NAMESPACE, message), "utf8").toString("base64");
+      const response = await channel.request(path, { method: "POST", body, headers: { [CHANNEL_MESSAGE_HEADER]: message.toString("base64"), [CHANNEL_SIGNATURE_HEADER]: signature } });
+      return { status: response.status, text: await response.text() };
+    }
+
+    const answers = [
+      await send(alwaysOn, authKey, attestation(foreign, { scope: "beta" })),
+      await send(alwaysOn, authKey, attestation(foreign, { scope: "gamma" })),
+      await send(alwaysOn, authKey, attestation(strict, { sid: "s9999" })),
+      await send(alwaysOn, authKey, attestation(strict)),
+      await send(lonely, lonelyAuth, attestation(strict, { holder: lonely })),
+    ];
+    expect(answers).toEqual(Array.from({ length: 5 }, () => ({ status: 400, text: JSON.stringify({ error: "sealed-attest-invalid", reason: "sealed-attest-unknown" }) })));
+    expect(attestSpawns).toEqual([]);
+    expect(checks(f.db) + checks(beta)).toBe(0);
   });
 });
