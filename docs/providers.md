@@ -157,6 +157,7 @@ Both stages are off unless you switch them on in `groundnote.json`. Shown with e
       "model": "jev-1.14.0",        // pinned; a new model is a code change with a new measurement
       "monthly_cap_usd": 5,         // 0 to 1000, the whole instance
       "monthly_cap_usd_per_grant": 1, // 0 to 1000, each grant
+      "monthly_cap_usd_agents": 1,  // 0 to 1000, all agent grants together
       "timeout_ms": 1000,           // 100 to 5000
       "threshold": 0.3,             // heads below it are dropped where c ran
       "threshold_proactive": 0.5    // the same for a search that serves a message
@@ -179,6 +180,7 @@ Both stages are off unless you switch them on in `groundnote.json`. Shown with e
 | `threshold`, `threshold_proactive` | Where c ran in a scope, it replaces `search.min_coverage` there. An empty result then says `abstained.reason: "below-reranker-threshold"`. `threshold_proactive` applies to a request with `purpose: "message"`, which the prompts `prepare_reply` and `file_incoming_mail` ask for, and to the `proactive` channel; `threshold` to everything else. |
 | `monthly_cap_usd` | Counted per calendar month in the instance `zone`; once reached, `stages.c` is `budget` until the month ends. |
 | `monthly_cap_usd_per_grant` | The same per grant, default 1. Over it only that grant falls back to a+b with `stages.c: budget`; other grants still rerank, up to `monthly_cap_usd`. |
+| `monthly_cap_usd_agents` | All agent grants together, default 1. Over it every agent falls back to a+b with `stages.c: budget`; persons and services still rerank. Agents' spending counts for the two caps above as well. |
 | Several scopes in one search | c runs only when every scope of the search may run it. Otherwise nothing goes to TypeSafe, because the query can be about the scope that forbids it; a scope that would have run it says `skipped`, and so does `stages.c`. |
 
 **Recommendation:** switch stage c on for the scope that serves proactive mail matching (the

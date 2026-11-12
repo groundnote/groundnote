@@ -142,6 +142,7 @@ const Semantic  = z.discriminatedUnion("enabled", [Off, z.object({    // stage b
 const Reranker  = z.discriminatedUnion("enabled", [Off, z.object({    // stage c; key TYPESAFE_API_KEY from the environment
   enabled: z.literal(true), provider: z.literal("typesafe").default("typesafe"),
   model: z.enum(["jev-1.14.0"]).default("jev-1.14.0"), monthly_cap_usd: z.number().min(0).max(1000).default(5), monthly_cap_usd_per_grant: z.number().min(0).max(1000).default(1),
+  monthly_cap_usd_agents: z.number().min(0).max(1000).default(1),   // all agent grants together (D435)
   timeout_ms: z.number().int().min(100).max(5000).default(1000), threshold: z.number().min(0).max(1).default(0.3), threshold_proactive: z.number().min(0).max(1).default(0.5) }).strict()]);
 
 const Config = z.object({
@@ -835,7 +836,7 @@ writes for a person only, the check before quoting runs for a person or a servic
 | MCP tool | Operation | Writes besides `search_log` | Agent |
 |---|---|---|---|
 | `scopes` | `list_scopes` | — | yes |
-| `search_rules` | `search` | stage c spend in `ai_usage` under the caller's grant, capped by `monthly_cap_usd_per_grant`; stages b and c send the query to the providers the scope allows, as for every caller; for persons and services also the check before quoting (D408: `peek` with the connector's shared token, its shared budget of 60 a minute, `memory_pending` rows in the ops DB for a page that changed or went away); **for an agent no check**: its passage heads are `unchecked: off`, `stages.check` is `off` (reason `only for a person or a service`) | yes (no check since G4) |
+| `search_rules` | `search` | stage c spend in `ai_usage` under the caller's grant, capped by `monthly_cap_usd_per_grant` and, for an agent, by `monthly_cap_usd_agents` over all agents (D435); stages b and c send the query to the providers the scope allows, as for every caller; for persons and services also the check before quoting (D408: `peek` with the connector's shared token, its shared budget of 60 a minute, `memory_pending` rows in the ops DB for a page that changed or went away); **for an agent no check**: its passage heads are `unchecked: off`, `stages.check` is `off` (reason `only for a person or a service`) | yes (no check since G4) |
 | `read_rule`, `provenance` | `read_rule`, `provenance` | — (`src/domain/rules.ts` writes nothing) | yes |
 | `open_proposals` | `list_proposals` | — | yes, read only |
 | `entity_resolve`, `entity_tree`, `entity_path` | `resolve_entity`, `read_entity` | — | yes |
@@ -885,7 +886,14 @@ steps of graph answers are the same for every caller and still name tools an age
 **Limits.** Per grant, as for every grant, with no new key: `limits.grant_requests_per_minute` and its handshake
 bucket on `/mcp`, the places of `OpenAnswers` (D432, 4 open answers of 1 MiB or more per grant; MCP answers stay far
 below that through `MCP_ANSWER_MAX_CHARS` and the search schema, so the bound only binds if that changes) and
-`monthly_cap_usd_per_grant` for stage c. Each agent has buckets of its own because it has a grant of its own.
+`monthly_cap_usd_per_grant` for stage c. Each agent has buckets of its own because it has a grant of its own. On top,
+`search.reranker.monthly_cap_usd_agents` (default 1 USD, D435) caps the stage c spending of all agent grants together in
+the month: once reached, an agent's search answers `stages.c: budget` ("monthly cap of N USD for agent grants reached
+(…)") while persons and services go on; agents' spending still counts for `monthly_cap_usd` and the grant's own cap, and
+calls in flight count with their reservation. Stage c reads the kind from the prefix of the grant id alone
+(`cappedAsAgent`), the same test that attributes the spending: any id but `person:…` and `service:…` is an agent's, also
+one without a colon or an empty one (fail closed), so no caller can name a kind that differs from the id. Booked
+spending is an agent's by the same prefix of `ai_usage.grant_id`; there `''` is usage from before ops migration 0007.
 
 **Revocation, expiry, audit.** `grants disable` as for every grant. `expires_at` is checked in step 1 with the app
 clock (5.2). Creation and disabling stay in the append-only `grant` row and in the process log (`grant-created`,

@@ -161,6 +161,7 @@ const Reranker = z.discriminatedUnion("enabled", [
       model: z.enum(["jev-1.14.0"]).default("jev-1.14.0").meta({ description: "Pinned reranker model; a new model is a code change with a new measurement." }),
       monthly_cap_usd: z.number().min(0).max(1000).default(5).meta({ description: "Monthly spending cap in USD for stage c over the whole instance; once reached, searches skip stage c." }),
       monthly_cap_usd_per_grant: z.number().min(0).max(1000).default(1).meta({ description: "Monthly spending cap in USD for stage c per grant; once reached, that grant's searches skip stage c." }),
+      monthly_cap_usd_agents: z.number().min(0).max(1000).default(1).meta({ description: "Monthly spending cap in USD for stage c over all agent grants together; once reached, agent searches skip stage c." }),
       timeout_ms: z.number().int().min(100).max(5000).default(1000).meta({ description: "Time in milliseconds stage c may take before a search answers without it." }),
       /** Real data: Hit@5 0.85 at 0.3. */
       threshold: z.number().min(0).max(1).default(0.3).meta({ description: "Relevance score a hit must reach for a person looking something up; tuned for recall." }),

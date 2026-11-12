@@ -759,7 +759,7 @@ describe("bundles and searches (docs/redaction.md 5.6)", () => {
         return Promise.resolve({ ok: true, scores: input.statements.map(() => 1), usage: { calls: 1, unmeteredCalls: 0, inputTokens: 1, outputTokens: 1 } });
       },
     };
-    const reranker = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 1000, threshold: 0.5, threshold_proactive: 0.5 } as const;
+    const reranker = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 1000, threshold: 0.5, threshold_proactive: 0.5 } as const;
     const stage = new RerankStage({ reranker, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: s.f.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined, () => NOW) });
     const candidates = [RULE, CITING].map((ruleId, i) => ({ scope: "acme", ruleId, seq: i + 1, version: 2, score: 1 }));
     expect((await s.redact(`rule/${RULE}`)).status).toBe(200);
