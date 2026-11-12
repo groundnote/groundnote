@@ -388,8 +388,8 @@ describe("the agents' cap (D435)", () => {
     expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "person:4", kind: "person", channel: "api" } })).stages.c.state).toBe("ran");
     expect((await run(w.stores, BODY, NOW, SETTINGS, stages)).stages.c.state).toBe("ran");
     expect(jev.calls).toHaveLength(2);
-    expect(stages.c?.readiness(["acme"], "agent:3", "agent")).toBe("budget");
-    expect(stages.c?.readiness(["acme"], "person:4", "person")).toBe("on");
+    expect(stages.c?.readiness(["acme"], "agent:3")).toBe("budget");
+    expect(stages.c?.readiness(["acme"], "person:4")).toBe("on");
   });
 
   it("agents' spending still counts for the instance cap and for each grant's own", async () => {
@@ -451,9 +451,9 @@ describe("the agents' cap (D435)", () => {
     expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "person:4", kind: "person", channel: "mcp" } })).stages.c.state).toBe("ran");
     expect((await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "service:5", kind: "service", channel: "api" } })).stages.c.state).toBe("ran");
     expect(jev.calls).toHaveLength(2);
-    expect(stages.c?.readiness(["acme"], "agent:1", "agent")).toBe("budget");
-    expect(stages.c?.readiness(["acme"], "person:4", "person")).toBe("on");
-    expect(stages.c?.readiness(["acme"], "service:5", "service")).toBe("on");
+    expect(stages.c?.readiness(["acme"], "agent:1")).toBe("budget");
+    expect(stages.c?.readiness(["acme"], "person:4")).toBe("on");
+    expect(stages.c?.readiness(["acme"], "service:5")).toBe("on");
   });
 
   it("counts the month in the instance zone, not in UTC", () => {
@@ -466,10 +466,10 @@ describe("the agents' cap (D435)", () => {
       new RerankStage({ reranker: { ...ON, monthly_cap_usd_agents: 0.04 }, scopes: SCOPES, client: jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: new FakeJev([]).fetch, now: () => performance.now() }), ops: w.stores.ops, zone: "Europe/Berlin", now: () => new Date("2026-10-31T23:30:00.000Z"), log: jsonLogger(() => undefined) });
     // 23:30 CET on 31 October: last month's spending
     usage("2026-10-31T22:30:00.000Z", "agent:1");
-    expect(stage().readiness(["acme"], "agent:2", "agent")).toBe("on");
+    expect(stage().readiness(["acme"], "agent:2")).toBe("on");
     // 00:10 CET on 1 November, still 31 October in UTC: this month's
     usage("2026-10-31T23:10:00.000Z", "agent:1");
-    expect(stage().readiness(["acme"], "agent:2", "agent")).toBe("budget");
+    expect(stage().readiness(["acme"], "agent:2")).toBe("budget");
   });
 
   it("the service's own uses do not count for the agents' cap", async () => {
@@ -477,7 +477,7 @@ describe("the agents' cap (D435)", () => {
     for (const grantId of ["service:quality", SUPPORT_GRANT, RELATION_GRANT]) spend(w, grantId, 1_000_000);
     const jev = new FakeJev([SCORED]);
     const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd_agents: 0.04 });
-    expect(stages.c?.readiness(["acme"], "agent:1", "agent")).toBe("on");
+    expect(stages.c?.readiness(["acme"], "agent:1")).toBe("on");
     expect((await run(w.stores, BODY, NOW, SETTINGS, stages, agent(1))).stages.c.state).toBe("ran");
   });
 
@@ -489,7 +489,25 @@ describe("the agents' cap (D435)", () => {
 
     const spent = world();
     spend(spent, "robot:9", 1_000_000);
-    expect(stagesWith(spent, new FakeJev([]), { ...ON, monthly_cap_usd_agents: 0.042 }).c?.readiness(["acme"], "agent:2", "agent")).toBe("budget");
+    expect(stagesWith(spent, new FakeJev([]), { ...ON, monthly_cap_usd_agents: 0.042 }).c?.readiness(["acme"], "agent:2")).toBe("budget");
+  });
+
+  it("reads the kind from the grant id alone: an agent's id is capped whatever kind its caller names, as are an id without a colon and an empty one", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED]);
+    const stages = stagesWith(w, jev, { ...ON, monthly_cap_usd_agents: 0 });
+    // readiness took a kind of its own before, and readiness(["acme"], "agent:1", "person") answered on
+    for (const grantId of ["agent:1", "agent", ""]) expect(stages.c?.readiness(["acme"], grantId)).toBe("budget");
+    expect(stages.c?.readiness(["acme"], "person:1")).toBe("on");
+    const misnamed = await run(w.stores, BODY, NOW, SETTINGS, stages, { caller: { grantId: "agent:1", kind: "service", channel: "api" } });
+    expect(misnamed.stages.c).toMatchObject({ state: "budget", reason: expect.stringContaining("for agent grants") as unknown });
+    const asked: string[] = [];
+    const asker = { ask: () => (asked.push("ask"), Promise.reject(new Error("must not be asked"))) };
+    const c = new RerankStage({ reranker: { ...ON, monthly_cap_usd_agents: 0 }, scopes: SCOPES, client: jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() }), asker, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined) });
+    const question = { question: "q", criteria: { true: "yes", false: "no" }, state: {}, items: [{ statement: "s" }], deadline: performance.now() + 60_000, signal: new AbortController().signal };
+    expect(await c.ask("acme", "agent:1", question)).toMatchObject({ state: "stopped", outcome: { state: "budget", reason: expect.stringContaining("for agent grants") as unknown } });
+    expect(asked).toEqual([]);
+    expect(jev.calls).toHaveLength(0);
   });
 });
 
@@ -497,26 +515,26 @@ describe("stage c readiness for GET /v1/status", () => {
   it("is off when disabled, without a client or without a scope that may run it; budget once the cap is reached", () => {
     const w = world();
     const c = (jev: FakeJev | null, reranker: RerankerConfig = ON) => stagesWith(w, jev, reranker).c;
-    expect(c(new FakeJev([SCORED]))?.readiness(["acme"], "service:1", "service")).toBe("on");
-    expect(c(new FakeJev([SCORED]))?.readiness(["beta"], "service:1", "service")).toBe("off");
-    expect(c(null)?.readiness(["acme"], "service:1", "service")).toBe("off");
-    expect(c(new FakeJev([SCORED]), { enabled: false })?.readiness(["acme"], "service:1", "service")).toBe("off");
+    expect(c(new FakeJev([SCORED]))?.readiness(["acme"], "service:1")).toBe("on");
+    expect(c(new FakeJev([SCORED]))?.readiness(["beta"], "service:1")).toBe("off");
+    expect(c(null)?.readiness(["acme"], "service:1")).toBe("off");
+    expect(c(new FakeJev([SCORED]), { enabled: false })?.readiness(["acme"], "service:1")).toBe("off");
     recordUsage(w.stores.ops, { now: NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
-    expect(c(new FakeJev([SCORED]), { ...ON, monthly_cap_usd: 0.04 })?.readiness(["acme"], "service:1", "service")).toBe("budget");
-    expect(c(new FakeJev([SCORED]))?.readiness(["acme"], "service:1", "service")).toBe("on");
+    expect(c(new FakeJev([SCORED]), { ...ON, monthly_cap_usd: 0.04 })?.readiness(["acme"], "service:1")).toBe("budget");
+    expect(c(new FakeJev([SCORED]))?.readiness(["acme"], "service:1")).toBe("on");
   });
 
   it("stays on for a grant with an allowed and a forbidden scope: a search of the allowed one alone runs", () => {
     const w = world();
-    expect(stagesWith(w, new FakeJev([SCORED])).c?.readiness(["acme", "beta"], "service:1", "service")).toBe("on");
+    expect(stagesWith(w, new FakeJev([SCORED])).c?.readiness(["acme", "beta"], "service:1")).toBe("on");
   });
 
   it("budget for the grant over its own cap, on for another", () => {
     const w = world();
     recordUsage(w.stores.ops, { now: NOW, zone: "Europe/Berlin", provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 1, unmeteredCalls: 0, inputTokens: 1_000_000, outputTokens: 0 });
     const c = stagesWith(w, new FakeJev([SCORED]), { ...ON, monthly_cap_usd_per_grant: 0.04 }).c;
-    expect(c?.readiness(["acme"], "service:1", "service")).toBe("budget");
-    expect(c?.readiness(["acme"], "service:2", "service")).toBe("on");
+    expect(c?.readiness(["acme"], "service:1")).toBe("budget");
+    expect(c?.readiness(["acme"], "service:2")).toBe("on");
   });
 });
 

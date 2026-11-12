@@ -56,7 +56,7 @@ function stageC(w: World, jev: FakeJev, seen: Candidate[][] = [], reranker: Rera
     name: "c",
     timeoutMs: real.timeoutMs,
     availability: (scope) => real.availability(scope),
-    readiness: (scopes, grantId, kind) => real.readiness(scopes, grantId, kind),
+    readiness: (scopes, grantId) => real.readiness(scopes, grantId),
     start: (input) => {
       const request = real.start(input);
       return {

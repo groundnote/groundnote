@@ -763,7 +763,7 @@ describe("bundles and searches (docs/redaction.md 5.6)", () => {
     const stage = new RerankStage({ reranker, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: s.f.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined, () => NOW) });
     const candidates = [RULE, CITING].map((ruleId, i) => ({ scope: "acme", ruleId, seq: i + 1, version: 2, score: 1 }));
     expect((await s.redact(`rule/${RULE}`)).status).toBe(200);
-    const request = stage.start({ query: { text: "lieferzeit", terms: ["lieferzeit"], variants: {}, includeProposals: false, proactive: false }, grantId: "service:1", kind: "service", deadline: Number.MAX_SAFE_INTEGER, signal: new AbortController().signal });
+    const request = stage.start({ query: { text: "lieferzeit", terms: ["lieferzeit"], variants: {}, includeProposals: false, proactive: false }, grantId: "service:1", deadline: Number.MAX_SAFE_INTEGER, signal: new AbortController().signal });
     const outcome = await request.run({ scope: "acme", db: s.db, candidates });
     expect(outcome.state).toBe("ran");
     expect(sent).toHaveLength(1);

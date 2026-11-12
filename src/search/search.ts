@@ -53,7 +53,7 @@ export interface ScopeOpener {
 export interface RerankSearchStage extends SearchStage {
   readonly timeoutMs: number;
   /** The coverage verdict over the kept heads of one scope; null when none was given. */
-  cover?(input: { query: StageQuery; grantId: string; kind: GrantKind; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null>;
+  cover?(input: { query: StageQuery; grantId: string; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null>;
 }
 
 export interface SearchStages {
@@ -130,7 +130,7 @@ export type Channel = "mcp" | "api" | "approval" | "proactive" | "task";
 /** Who searches; the scope-check pipeline (section 5.2) has already admitted every scope. */
 export interface SearchCaller {
   grantId: string;
-  /** Only a person or a service starts the check before quoting; any other kind leaves the foreign system alone (§5.4) and is held to the agents' stage c cap (D435). */
+  /** Only a person or a service starts the check before quoting; any other kind leaves the foreign system alone (§5.4). Stage c reads the agents' cap (D435) from `grantId`, not from here. */
   kind: GrantKind;
   channel: Channel;
 }
@@ -495,7 +495,6 @@ async function runStageC(
   const cRequest = stageC.start({
     query: stageQuery(request, caller.channel),
     grantId: caller.grantId,
-    kind: caller.kind,
     deadline: started + stageC.timeoutMs,
     signal: controller.signal,
   });
@@ -533,7 +532,7 @@ async function coverageVerdict(deps: SearchDeps, monotonic: () => number, reques
     const verdicts = await Promise.all(
       kept.map(async ({ scope, db, candidates }) => {
         try {
-          return (await stageC.cover?.({ query, grantId: caller.grantId, kind: caller.kind, scope, db, candidates, deadline, signal: controller.signal })) ?? null;
+          return (await stageC.cover?.({ query, grantId: caller.grantId, scope, db, candidates, deadline, signal: controller.signal })) ?? null;
         } catch (error) {
           deps.log.error("search-stage-error", { stage: "c", scope, ...errorFields(error) });
           return null;
@@ -649,7 +648,6 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
       : stageB.start({
           query: stageQuery(request, caller.channel),
           grantId: caller.grantId,
-          kind: caller.kind,
           deadline: bStarted + SEMANTIC_DEADLINE_MS,
           signal: controller.signal,
         });

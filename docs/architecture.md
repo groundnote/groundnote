@@ -890,9 +890,10 @@ below that through `MCP_ANSWER_MAX_CHARS` and the search schema, so the bound on
 `search.reranker.monthly_cap_usd_agents` (default 1 USD, D435) caps the stage c spending of all agent grants together in
 the month: once reached, an agent's search answers `stages.c: budget` ("monthly cap of N USD for agent grants reached
 (…)") while persons and services go on; agents' spending still counts for `monthly_cap_usd` and the grant's own cap, and
-calls in flight count with their reservation. Stage c learns the kind from `SearchCaller.kind`; any kind but person and
-service counts as an agent. Booked spending is an agent's by the `agent:` prefix of `ai_usage.grant_id` (any prefix but
-`person:` and `service:`).
+calls in flight count with their reservation. Stage c reads the kind from the prefix of the grant id alone
+(`cappedAsAgent`), the same test that attributes the spending: any id but `person:…` and `service:…` is an agent's, also
+one without a colon or an empty one (fail closed), so no caller can name a kind that differs from the id. Booked
+spending is an agent's by the same prefix of `ai_usage.grant_id`; there `''` is usage from before ops migration 0007.
 
 **Revocation, expiry, audit.** `grants disable` as for every grant. `expires_at` is checked in step 1 with the app
 clock (5.2). Creation and disabling stay in the append-only `grant` row and in the process log (`grant-created`,

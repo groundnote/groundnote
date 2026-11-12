@@ -1,4 +1,4 @@
-import type { GrantKind, OpsStore } from "../../db/ops-store.js";
+import type { OpsStore } from "../../db/ops-store.js";
 import { JEV_MODELS, type JevModel } from "./jev-client.js";
 
 /**
@@ -31,24 +31,22 @@ export function spentByGrantThisMonthUsd(ops: OpsStore, now: Date, zone: string,
 }
 
 /**
- * Whether stage c holds a search of `kind` to `monthly_cap_usd_agents` (D435): every kind but person and
- * service, so a kind added later is capped like an agent until it is decided otherwise (fail closed, as G4).
+ * Whether stage c holds a search of `grantId` to `monthly_cap_usd_agents` and counts its usage there (D435); the
+ * one source of both, so no caller can name a kind that differs from the id. An id is `<kind>:<seq>`
+ * (`OpsStore.createGrant`; id and kind of a grant never change), as are the ids of the service's own JEV uses
+ * (`service:quality`): the prefix is the kind. Any id but `person:…` and `service:…` is an agent's, also an
+ * empty one or one without a colon, so a kind added later is capped like an agent until it is decided
+ * otherwise (fail closed, as G4).
  */
-export function cappedAsAgent(kind: GrantKind): boolean {
-  return kind !== "person" && kind !== "service";
+export function cappedAsAgent(grantId: string): boolean {
+  return !grantId.startsWith("person:") && !grantId.startsWith("service:");
 }
 
 /**
- * Whether usage under `grantId` counts for the agents' cap. `ai_usage` keeps only the id, and an id is
- * `<kind>:<seq>` (`OpsStore.createGrant`; id and kind of a grant never change), as are the ids of the
- * service's own JEV uses (`service:quality`): the prefix is the kind. Any prefix but `person:` and
- * `service:` counts, as {@link cappedAsAgent}; `''` (usage from before ops migration 0007) is no grant.
+ * Spent this month by all agent grants together, {@link cappedAsAgent} in SQL; read by stage c and by
+ * `GET /ops/status` for `doctor`. Booked `''` is usage from before ops migration 0007 and belongs to no grant;
+ * no search reaches stage c with an empty id, so it is never an agent's.
  */
-export function agentUsage(grantId: string): boolean {
-  return grantId !== "" && !grantId.startsWith("person:") && !grantId.startsWith("service:");
-}
-
-/** Spent this month by all agent grants together ({@link agentUsage}); read by stage c and by `GET /ops/status` for `doctor`. */
 export function spentByAgentsThisMonthUsd(ops: OpsStore, now: Date, zone: string): number {
   const row = ops.db
     .prepare("SELECT coalesce(sum(cost_nusd), 0) AS nusd FROM ai_usage WHERE month = ? AND grant_id <> '' AND grant_id NOT GLOB 'person:*' AND grant_id NOT GLOB 'service:*'")

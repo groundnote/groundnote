@@ -353,7 +353,7 @@ async search(deps, caller, request)
 - **All scopes or none.** The query says what it is about, whichever scope's heads travel with it, so a
   cross-scope search must not reach TypeSafe because of one allowed scope when it concerns one that is not. A
   scope with `reranker: false` blocks like one without `typesafe`.
-- Before the call: `spentThisMonthUsd(…) ≥ monthly_cap_usd`, for a caller of a kind other than person and service `spentByAgentsThisMonthUsd(…) ≥ monthly_cap_usd_agents` (all agent grants together, D435), or `spentByGrantThisMonthUsd(…) ≥ monthly_cap_usd_per_grant` (only this grant's search), → `budget`, no call. After it:
+- Before the call: `spentThisMonthUsd(…) ≥ monthly_cap_usd`, for a grant id other than `person:…` and `service:…` (`cappedAsAgent`, also an id without a colon or an empty one) `spentByAgentsThisMonthUsd(…) ≥ monthly_cap_usd_agents` (all agent grants together, D435), or `spentByGrantThisMonthUsd(…) ≥ monthly_cap_usd_per_grant` (only this grant's search), → `budget`, no call. After it:
   `recordUsage` (also for a failed call: `unmetered_calls + 1` when tokens are unknown).
 - **Cross-scope aggregation**: `stages.x.state` = `ran` if the stage
   ran in at least one scope, else `skipped` if a scope has it, else the state of the first scope; `duration_ms` = the longest;

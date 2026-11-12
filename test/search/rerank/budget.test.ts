@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GrantKind } from "../../../src/db/ops-store.js";
-import { agentUsage, cappedAsAgent, monthIn, recordUsage, spentByAgentsThisMonthUsd, spentByGrantThisMonthUsd, spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../../../src/search/rerank/budget.js";
+import { cappedAsAgent, monthIn, recordUsage, spentByAgentsThisMonthUsd, spentByGrantThisMonthUsd, spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../../../src/search/rerank/budget.js";
 import { closeStores, openStores, tempDir } from "../../support/db.js";
 
 const ZONE = "Europe/Berlin";
@@ -80,9 +79,12 @@ describe("recordUsage and spentThisMonthUsd", () => {
     recordUsage(stores.ops, entry(now, 32000, "acme", ""));
     recordUsage(stores.ops, entry(new Date("2026-10-05T12:00:00Z"), 64000, "acme", "agent:3"));
     expect(spentByAgentsThisMonthUsd(stores.ops, now, ZONE)).toBe((7000 * 42) / 1e9);
-    expect(["agent:3", "robot:5", "person:1", "service:2", ""].map(agentUsage)).toEqual([true, true, false, false, false]);
-    expect((["agent", "robot" as GrantKind, "person", "service"] as GrantKind[]).map(cappedAsAgent)).toEqual([true, true, false, false]);
     closeStores(stores);
+  });
+
+  it("caps every grant id as an agent's but person:… and service:…, also one without a colon or an empty one (fail closed, D435)", () => {
+    const ids = ["agent:3", "robot:5", "person:1", "service:2", "service:quality", "person", "service", "agent", "", "Person:1", " person:1"];
+    expect(ids.map(cappedAsAgent)).toEqual([true, true, false, false, false, true, true, true, true, true, true]);
   });
 
   it("usage from before the grant column belongs to no grant in the list", () => {
