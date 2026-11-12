@@ -3610,7 +3610,7 @@ host hardening of proposal §3.1: signed integrity manifest, root-session push a
 16.5–16.9, D425, D427 and the build notes of 16.13 bind to PR 4, is cut into fourteen sub-PRs: 4a–4c, 4d-1, 4d-2,
 4e-1–4e-3, 4f-1, 4f-2, 4g–4j. Each ends like a sub-PR of 16.13: `pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs (this
 section, cli.md, glossary, the operator guide where named) and a security review before the code review. The deviation is
-D434. Revised three times after the security review and the coordinator's review of 2026-11-11; 4e cut into
+D434. Revised four times after the security review and the coordinator's review of 2026-11-11; 4e cut into
 4e-1–4e-3 and the holder's own unwrap made exact by the coordinator on 2026-11-12. Finding ids: B1, B2,
 R1–R11 and S3–S8 of the first round; T1–T5 of the second round's security review (T1 the holder stop outside the
 lock, T2 the fresh state, T3 revocations and stop read again before the journal line, T4 a `caller` value beside the
@@ -4143,7 +4143,8 @@ review):
   ends with exit 0 and reaches the notifier (a release then refused with `stopped` is the manual proof of 4i); after a
   reboot with FileVault and no automatic login it stays offline until a person logs in, and the dead-man check
   raises its alarm after its grace of 15 minutes (F4; spike S3 reboot, open in 16.12). All of it is run
-  by the operator proof of 4e-3: the reboot simulated there, the real one checked by its mode `--nach-neustart`.
+  by the operator proof of 4e-3: the reboot simulated there with a foreign boot id and the dead-man alarm with a local
+  stub; the real reboot and the real alarm in its mode `--nach-neustart`, the alarm confirmed once by the operator.
 - Security review: durable state, atomic writes with unique temporary names, one serial writer, one `run` per state; a
   stop that anyone with the holder user's rights (or root) sets at once (R21), read fresh, never lost to `resume`, that
   the host cannot lift; a fresh or reset state releases nothing until the holder itself holds the signed list for its
@@ -4158,8 +4159,8 @@ file; it cannot unpack one stanza on its own. So the holder decrypts the whole b
 through the port of 4e-2. That this succeeds proves that a stanza addressed to it yields the file key, since `age`
 checks the header MAC and every payload chunk with it. The holder checks in memory only: the SHA-256 of the blob it
 decrypted against `blob_sha256`, the length of the padded plaintext against `size_bucket`, and the envelope field by
-field (P6, the kind included). The plaintext never reaches a disk, a log, an event, an attestation or an answer, and
-is zeroed after the check. It proves the holder's own stanza and nothing about another holder's (P7).
+field (P6, the kind included). The plaintext is never written to a file (no `-o`, no temporary file), never logged,
+never put into an event, an attestation or an answer, and not kept: it is zeroed after the check. It proves the holder's own stanza and nothing about another holder's (P7).
 
 **4e-1 Verification on the host.**
 
@@ -4191,32 +4192,49 @@ is zeroed after the check. It proves the holder's own stanza and nothing about a
 **4e-2 Verification on the always-on holder.**
 
 - Config (R11): holder file `identity` (the absolute path of the holder's `age-plugin-se` identity file) and `age`
-  (proposed: `{bin, plugin}`, the absolute paths of `age` and `age-plugin-se`), read here.
-- Files: `src/holder/decrypt.ts`, the port (proposed: `decrypt(blob)` answering the plaintext in memory). In
-  production it spawns `age -d -i <identity>` by absolute path with an environment whose `PATH` holds only the
-  directory of the checked `age-plugin-se`, since `age` finds its plugin by name; both binaries are checked like
-  `trustedSshKeygen`; the blob goes to stdin and the plaintext comes from stdout into memory, never through `-o` or a
-  temporary file; stderr is reduced to a code. The X25519 adapter of the tests lies under `test/holder/` and decrypts
-  through `src/keys/age.ts`: AT8 keeps `age-encryption` in that file and AT-S3 keeps `src/keys/**` out of the
-  holder's closure, so `src/holder/` holds no X25519 path. `src/holder/verify.ts`: `checkBlobStructure`, the floor of
-  P8 before the decryption, the own unwrap above, `parseEnvelope`, the comparison of P6; it signs `full` with `ok`
-  true or false and zeroes the plaintext.
-- Poll (`run.ts`): verification joins the poll of 4d-2 and goes on while a stop stands (4d-2); one blob at a time; a
-  blob hash already checked is not decrypted again in the same process (proposed), so a host cannot have one blob
-  decrypted again and again against other fields; a failure raises the alarm and its event at once.
-- Codes: holder alarms `envelope-mismatch`, `sealed-blob-floor`, `sealed-blob-unwrap`;
-  `sealed-holder-config-invalid` for `identity` and `age`.
+  (proposed: `{bin, plugin}`, the absolute paths of `age` and `age-plugin-se`), read here. Both pass the check of
+  `trustedSshKeygen` (resolved with `realpath`; the file and every parent owned by root or the holder user and
+  writable by neither group nor others; codes proposed: `sealed-age-missing`, `sealed-age-untrusted`), and the
+  resolved plugin must be named `age-plugin-se`.
+- Files: `src/holder/decrypt.ts`, the port (proposed: `decrypt(blob, sizeBucket)` answering the plaintext in memory).
+  In production it spawns the resolved `age` with `-d -i <identity>` and an environment of exactly one variable,
+  `PATH`, set to the directory of the plugin's resolved path (never that of a symlink), since `age` finds its plugin
+  by name; nothing is inherited, `AGEDEBUG` among it. The blob goes to stdin and the plaintext comes from stdout into
+  memory, never through `-o` or a temporary file; stderr is reduced to a code. The child is killed after a time limit
+  (proposed: 60 s) or as soon as stdout passes `size_bucket` bytes, the padded plaintext being exactly that long (P6;
+  code `sealed-blob-decrypt-bound`, proposed). Core dumps stay off for the child: Node cannot set `RLIMIT_CORE` for a
+  spawned process, so the holder's launchd job sets `HardResourceLimits` `Core` to 0, which the child inherits; the
+  guide names it and 4e-3 checks it. The X25519 adapter of the tests lies under `test/holder/` and uses the existing
+  `decryptBuffer` of `src/keys/age.ts`, not typage directly: AT-S3 keeps `src/keys/**` out of the import closure of
+  `src/holder/`, so the adapter stays outside `src/` and `src/holder/` holds no X25519 path. `src/holder/verify.ts`:
+  `checkBlobStructure`, the floor of P8 before the decryption, the own unwrap above, `parseEnvelope`, the comparison
+  of P6; it signs `full` with `ok` true or false and zeroes the plaintext.
+- Poll (`run.ts`): verification joins the poll of 4d-2 and goes on while a stop stands (4d-2); one blob at a time.
+  A blob hash is decrypted once per process (proposed), so a host cannot have one blob decrypted again and again
+  against other fields: for a hash already checked with the same fields the holder sends its signed attestation
+  again, since a lost `POST` must not hold the oldest-first answer of `verify` until a restart; the same hash with
+  other fields raises the alarm (`sealed-blob-fields-changed`, proposed) without a decryption. A failure raises the
+  alarm and its event at once.
+- Codes: holder alarms `envelope-mismatch`, `sealed-blob-floor`, `sealed-blob-unwrap`, and proposed
+  `sealed-blob-decrypt-bound` and `sealed-blob-fields-changed`; `sealed-holder-config-invalid` for `identity` and
+  `age`; `sealed-age-missing` and `sealed-age-untrusted` (proposed) for the binaries.
 - Tests: `test/holder/verify.test.ts` with the adapter: client blobs (3e) with another scope, sid, version, kind,
   form, subject, `media_type` (a PDF declared, HTML inside), `valid_until`, `document_date`, or a pad that does not
   match `size_bucket`, each `ok: false` with the alarm; a stanza wrapped with a wrong file key; a blob whose hash
   differs from `blob_sha256`; a `standard` blob of a floored kind refused without a call of the port; the value in no
-  log, event, attestation, answer or file of `state_dir`. `test/holder/decrypt.test.ts`: the production adapter
-  against a fake `age` that records its arguments and environment; a relative or untrusted path refused.
-- Guide: `docs/guide/keyholder-channel.md` names `identity` and `age`.
+  log, event, attestation, answer or file of `state_dir`; a checked hash sent again as the same attestation, with
+  other fields as the alarm, neither decrypted again. `test/holder/decrypt.test.ts`: the production adapter against
+  a fake `age` that records its arguments and its environment, which must be exactly `PATH` with the directory of
+  the plugin's resolved path; a plugin reached through a symlink gives the directory of its target; a relative,
+  untrusted or misnamed path refused; a child past the time limit or the bound of stdout killed with its code.
+- Guide: `docs/guide/keyholder-channel.md` names `identity`, `age` and `HardResourceLimits` `Core` 0 in the
+  launchd job. The check refuses Homebrew's copies, which belong to the admin user, so the guide installs `age` and
+  `age-plugin-se` into a directory every level of which is owned by root (proposed: `/usr/local/libexec/groundnote/`).
 - Proof: the tests; the manual proof is 4e-3.
 - Security review: plaintext lifetime (it passes the `age` process and a pipe; Node zeroes its own buffers, a copy
-  the runtime made stays out of reach: spike S6, a residual until it is closed); binary paths and `PATH` fixed; a
-  match against host metadata proves only what the host stored, a mismatch is the alarm; the residual of P7 named.
+  the runtime made stays out of reach; swap, encrypted on macOS, and a core dump where the limit is missing are the
+  residuals to spike S6 until it is closed); binary paths, `PATH` and the child's environment fixed; a match against
+  host metadata proves only what the host stored, a mismatch is the alarm; the residual of P7 named.
 
 **4e-3 Operator proof of 4d-2 and 4e** (decided by the coordinator on 2026-11-12).
 
@@ -4226,14 +4244,17 @@ is zeroed after the check. It proves the holder's own stanza and nothing about a
 - Steps: `keyholder run` as the holder user under launchd connects to the test host and pins after first use;
   `keyholder stop` as a second process while that service runs ends with exit 0 and reaches the notifier, `resume`
   lifts it; a **simulated reboot**: with the service stopped, a lock naming this machine and a foreign boot id, which
-  the next start clears (`sealed-holder-lock-cleared`) before it runs; the heartbeat held back beyond the grace of 15
-  minutes raises the dead-man check's alarm; a test blob sealed to the holder is decrypted with the Secure Enclave
+  the next start clears (`sealed-holder-lock-cleared`) before it runs; the heartbeat sent to a local stub of the
+  dead-man check in place of the real service and held back beyond the grace of 15 minutes raises the stub's alarm;
+  the launchd job's core limit is 0; a test blob sealed to the holder is decrypted with the Secure Enclave
   key without a prompt through the stock plugin, its `full` attestation with `ok` is stored on the test host and
   `verified` is `full`; a blob with another kind in its envelope gives `ok: false` and the alarm; the invented value
   is in no file of `state_dir`, in no log of the holder and in no temporary directory of the holder user.
 - Mode `--nach-neustart`: run once after the next reboot that is due anyway; no reboot is made for the proof. It
   shows the real case: the lock of the earlier boot cleared, the holder running under launchd, the heartbeat back,
-  and none sent before the first login (FileVault, no automatic login; spike S3 reboot).
+  none sent before the first login (FileVault, no automatic login; spike S3 reboot), and the real dead-man check's
+  alarm over the gap (the script holds the heartbeat back past the grace where the gap was shorter), which the
+  operator confirms once in the run: the one step the script cannot check itself.
 - In this repository 4e-3 is a docs-only PR: the result in 16.12 like the enrollment proof (time in UTC, commit,
   versions of age, age-plugin-se and macOS, the steps passed) and the open manual proofs of 4d-2 and 4e marked done.
 
@@ -4490,8 +4511,9 @@ is zeroed after the check. It proves the holder's own stanza and nothing about a
 namespaces (4a); `src/sealed/operation.ts` shared by signer tool, host and holder; `sealed.channel.listen`, the channel
 message form and its pre-checks (4d-1); doctor `sealed-holder-duplicate` (4d-1); `src/holder/` with AT-S3, the files of `state_dir` with `state.json`, the stop files in `stop.d/`
 outside the lock, the fresh state and `keyholder reset-state` (4d-2); `SealedHolderState`, `SealedRevocationList` and
-the `state_id` in the receipt (4a); `sealed revocations status` with its probe and `sealed revocations resend` (4h); the decrypt port
-(4e-2), the answer of `GET /keyholder/v1/verify` (4e-1); the ops table of the manifest and the reporter's form (4f-1); the host cap of 20 per grant and 24 hours and `404
+the `state_id` in the receipt (4a); `sealed revocations status` with its probe and `sealed revocations resend` (4h); the decrypt port,
+`age` as `{bin, plugin}`, one decryption per blob hash and process, the child's time limit and bound of stdout (4e-2),
+the answer of `GET /keyholder/v1/verify` (4e-1); the ops table of the manifest and the reporter's form (4f-1); the host cap of 20 per grant and 24 hours and `404
 release-unknown` (4g); holder addresses from the operator's file (4h); the endpoint body and the event content (4d-2,
 4i); the sub-paths of `/keyholder/v1/*`; every code marked proposed.
 
