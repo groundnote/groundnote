@@ -2,8 +2,8 @@ import { EXTRACTION_SOURCE_KINDS, extractionBudgetUsd, reservationsUsd } from ".
 import type { Db } from "../db/connection.js";
 import type { Logger } from "../log.js";
 import { batchHealth } from "./batch.js";
-import { backfill, health, kindHealth, openReservationsUsd, rehashProfiles } from "./jobs.js";
-import type { BackfillAnswer, ExtractionStatus } from "./ops-schemas.js";
+import { backfill, health, kindHealth, openReservationsUsd, rehashProfiles, requeueCut } from "./jobs.js";
+import type { BackfillAnswer, BackfillRequest, ExtractionStatus } from "./ops-schemas.js";
 import { currentProfileHash, supersededHashes, type ExtractionSettings } from "./profile.js";
 
 /** What the ops routes `GET /ops/extraction/:scope` and `POST /ops/extraction/:scope/backfill` answer. */
@@ -36,10 +36,15 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
 
 /**
  * After a profile change: one job per stored version that has none under the current profile, and the
- * jobs a fault of the service ended. `expired` also queues the jobs whose lease ran out after the last retry.
+ * jobs a fault of the service ended. `expired` also queues the jobs whose lease ran out after the last retry; `cut` also
+ * the versions a job read only in part (D438), counted per reason and within `created`.
  */
-export function extractionBackfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, expired = false): BackfillAnswer {
-  return { scope, created: currentProfileHash(settings) === null ? 0 : backfill(db, scope, settings, now, { faults: true, expired }) };
+export function extractionBackfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: BackfillRequest = {}): BackfillAnswer {
+  return db.transaction(() => {
+    const cut = requeue.cut === true ? requeueCut(db, scope, settings, now) : null;
+    const created = backfill(db, scope, settings, now, { faults: true, expired: requeue.expired === true });
+    return cut === null ? { scope, created } : { scope, created: created + cut.token_limit + cut.attachments_not_read, cut };
+  })();
 }
 
 /**

@@ -53,9 +53,19 @@ export type ExtractionStatus = z.infer<typeof ExtractionStatus>;
 /** The code of a job whose lease ran out once more after the last retry delay; `doctor` warns on it. */
 export const LEASE_EXPIRED = "lease-expired";
 
-/** The body of the backfill route; `expired` also queues the jobs that ended as `failed(lease-expired)`. */
-export const BackfillRequest = z.object({ expired: z.boolean().optional() }).strict();
+/**
+ * The body of the backfill route; `expired` also queues the jobs that ended as `failed(lease-expired)`, `cut` the
+ * versions a job read only in part (D438).
+ */
+export const BackfillRequest = z.object({ expired: z.boolean().optional(), cut: z.boolean().optional() }).strict();
 export type BackfillRequest = z.infer<typeof BackfillRequest>;
 
-export const BackfillAnswer = z.object({ scope: z.string(), created: z.number().int().min(0) }).strict();
+/** `created` counts every job queued; `cut`, present only with the switch, the part `cut` queued, per reason. */
+export const BackfillAnswer = z
+  .object({
+    scope: z.string(),
+    created: z.number().int().min(0),
+    cut: z.object({ token_limit: z.number().int().min(0), attachments_not_read: z.number().int().min(0) }).strict().optional(),
+  })
+  .strict();
 export type BackfillAnswer = z.infer<typeof BackfillAnswer>;
