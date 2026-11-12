@@ -6,13 +6,14 @@ import { z } from "zod";
 import type { RawEnv } from "../config/env.js";
 import { ScopeName } from "../config/scope-name.js";
 import { REDACTED_TEXT } from "../db/redaction-columns.js";
-import { canonicalJson, parseSignedStatement, verifyScopeStatement, type SealedContext, type SignedBytes } from "../sealed/chain.js";
+import { blobTierAllowed, canonicalJson, parseSignedStatement, verifyScopeStatement, type SealedContext, type SignedBytes } from "../sealed/chain.js";
 import { trustedSshKeygen } from "../sealed/keygen-path.js";
 import { operationLifetime, revocationState, verifyOperation } from "../sealed/operation.js";
 import { checkPrivate, openPinStore, PinStoreError, withLock, writeAtomically, type PinStore } from "../sealed/pin-store.js";
 import { SEALED_REF } from "../sealed/ref.js";
 import { IMAGE_SSH_KEYGEN } from "../sealed/ssh-signature.js";
 import { OpId, SealedScopeName, SealedSid, SshPublicKey, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
+import { boundCombining } from "../security/combining.js";
 import { isInvisible } from "../security/untrusted.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { comparePin, NextAnswer } from "./cli-sealed-create.js";
@@ -43,14 +44,23 @@ const StoredRevocation = z.object({ statement: z.string(), signature: z.string()
 /**
  * Host text made safe to show (S5 of the 4a review): every control, bidi, zero-width or other invisible code point,
  * tab and line break included, becomes a visible `[U+XXXX]`, so a label can neither reorder nor hide what is signed.
+ * So does every space other than U+0020 and every U+0020 of a run of two or more, so blanks cannot push text aside, and
+ * a run of combining marks is cut to 30 (`boundCombining`), so marks cannot pile over the line.
  */
 export function visible(text: string): string {
-  let out = "";
-  for (const ch of text) {
+  // Code points, not graphemes: each invisible one must be shown on its own, even inside an emoji sequence.
+  const chars = Array.from(boundCombining(text));
+  return chars.map((ch, at) => {
     const cp = ch.codePointAt(0) ?? 0;
-    out += isInvisible(cp) || cp === 0x09 || cp === 0x0a ? `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]` : ch;
-  }
-  return out;
+    const spaceRun = cp === 0x20 && (chars[at - 1] === " " || chars[at + 1] === " ");
+    const odd = isInvisible(cp) || cp === 0x09 || cp === 0x0a || (/\p{Zs}/u.test(ch) && cp !== 0x20) || spaceRun;
+    return odd ? `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]` : ch;
+  }).join("");
+}
+
+/** A free host text, made visible and JSON-quoted, so its end is unambiguous and no part of it reads as a line of its own. */
+function quoted(text: string): string {
+  return JSON.stringify(visible(text));
 }
 
 const BERLIN = new Intl.DateTimeFormat("de-DE", {
@@ -72,12 +82,12 @@ function subjectText(subject: SealedOperation["refs"][number]["subject"]): strin
  * `releasing` is the number of holders of the pinned chains that release; without it (`show`) the bound is left out.
  */
 export function renderOperation(op: SealedOperation, releasing?: number): string[] {
-  const lines = [`operation ${op.op} of scope ${op.scope}, instance ${op.instance}`, `purpose: ${op.purpose.code}`, `note: "${visible(op.purpose.note)}"`];
+  const lines = [`operation ${op.op} of scope ${op.scope}, instance ${op.instance}`, `purpose: ${op.purpose.code}`, `note: ${quoted(op.purpose.note)}`];
   for (const entry of op.refs) {
-    lines.push(`ref ${entry.ref}: kind ${entry.kind}, subject ${visible(subjectText(entry.subject))}`);
-    if (entry.subject_label !== undefined) lines.push(`  label (from the host): "${visible(entry.subject_label)}"`);
-    if (entry.sealed_label !== undefined) lines.push(`  ! SEALED LABEL, differs from the current one: "${visible(entry.sealed_label)}"`);
-    if (entry.named !== undefined) lines.push(`  named by "${visible(entry.named.by)}" at ${bothZones(entry.named.at)}`);
+    lines.push(`ref ${entry.ref}: kind ${entry.kind}, subject ${quoted(subjectText(entry.subject))}`);
+    if (entry.subject_label !== undefined) lines.push(`  label (from the host): ${quoted(entry.subject_label)}`);
+    if (entry.sealed_label !== undefined) lines.push(`  ! SEALED LABEL, differs from the current one: ${quoted(entry.sealed_label)}`);
+    if (entry.named !== undefined) lines.push(`  named by ${quoted(entry.named.by)} at ${bothZones(entry.named.at)}`);
   }
   lines.push(`requesters (stated by the host): ${op.requesters.join(", ")}`, `sinks: ${op.sinks.join(", ")}`);
   const bound = releasing === undefined ? "" : `; at most ${String(op.max_releases * releasing)} over the ${String(releasing)} releasing holders of the pinned chains`;
@@ -121,15 +131,30 @@ function signerDir(io: CommandIo, instance: string, scope: string): string {
 }
 
 /** Every revocation this signer signed for the scope, each parsed again as signed; one that does not parse stops the tool. */
+/** `sealed-signer`, `<instance>` and `<scope>`, each 0700 and the own user's, as `openPinStore` checks its levels. */
+function checkLevels(dir: string): void {
+  fromStore(() => {
+    for (const level of [dirname(dirname(dir)), dirname(dir), dir]) checkPrivate(level, "dir");
+  });
+}
+
+function jsonLine(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+}
+
 export function readRevocations(dir: string): Revocation[] {
   const path = join(dir, REVOCATIONS);
   if (!existsSync(path)) return [];
+  checkLevels(dir);
   fromStore(() => {
-    checkPrivate(dir, "dir");
     checkPrivate(path, "file");
   });
   return readFileSync(path, "utf8").split("\n").filter((line) => line !== "").map((line) => {
-    const stored = StoredRevocation.safeParse(JSON.parse(line));
+    const stored = StoredRevocation.safeParse(jsonLine(line));
     const parsed = stored.success ? parseSignedStatement(REVOKE_NAMESPACE, Buffer.from(stored.data.statement, "utf8")) : null;
     if (parsed?.ok !== true) throw new CommandError("sealed-signer-state-corrupt", `${path} holds a line that is no signed revocation`);
     return parsed.statement;
@@ -139,8 +164,8 @@ export function readRevocations(dir: string): Revocation[] {
 /** Appended by rename under a lock (0700, 0600), before the revocation leaves the machine. */
 function keepRevocation(dir: string, signed: { statement: string; signature: string }): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  checkLevels(dir);
   fromStore(() => {
-    checkPrivate(dir, "dir");
     withLock(dir, "revocations", () => {
       const path = join(dir, REVOCATIONS);
       const before = existsSync(path) ? readFileSync(path, "utf8") : "";
@@ -190,14 +215,18 @@ function holdersOf(store: PinStore): string[] {
 }
 
 /**
- * The holders that release under the scope's chain (16.8): its interactive holders and, in a `standard` scope, its
- * always-on holder. Only a `standard` scope has a standard chain, so a pinned one is that chain; without it the strict
- * chain counts, which lists no always-on holder, and a ref sealed in `standard` stops at the head check before.
+ * The releasing holders of the pinned chains (16.8, Q9), counted as an upper bound: the interactive holders of the
+ * strict chain always (a kind without a floor may still lie in `strict` from an older version), those of the standard
+ * chain where it is pinned, and its always-on holder only where it is pinned and a ref's kind is not floored by the
+ * pinned strict epoch. The interactive holders of the two chains need not be the same, so distinct ids count.
  */
-export function releasingHolders(store: PinStore): number {
-  const { strict, standard } = store.pinned();
-  const chain = standard ?? strict;
-  return chain === undefined ? 0 : chain.set.recipients.filter((r) => r.kind !== "recovery").length;
+export function releasingHolders(store: PinStore, strict: StrictRecipientSet, kinds: readonly string[]): number {
+  const standard = store.pinned().standard?.set;
+  const ids = new Set<string>();
+  for (const r of [...strict.recipients, ...(standard?.recipients ?? [])]) if (r.kind === "interactive") ids.add(r.holder);
+  const unfloored = kinds.some((kind) => blobTierAllowed(strict, kind, "standard").ok);
+  if (standard !== undefined && unfloored) for (const r of standard.recipients) if (r.kind === "always-on") ids.add(r.holder);
+  return ids.size;
 }
 
 /**
@@ -290,7 +319,8 @@ async function sign(args: string[], io: CommandIo): Promise<number> {
     if (json) io.stdout(`${JSON.stringify({ error: error.code, message: error.detail })}\n`);
     return EXIT.verifyFailed;
   }
-  for (const line of renderOperation(draft.statement, releasingHolders(s.store))) io.stderr(`${line}\n`);
+  const releasing = releasingHolders(s.store, s.strict, draft.statement.refs.map((entry) => entry.kind));
+  for (const line of renderOperation(draft.statement, releasing)) io.stderr(`${line}\n`);
   if ((await io.stdin.readLine("sign exactly this operation? type ja: ")).trim() !== "ja") throw new CommandError("sealed-op-declined", "no ja typed; nothing signed");
   const signature = await sshSignWith(s.ctx.keygen, s.keyFile, OP_NAMESPACE, draft.bytes, io);
   const checked = await verifyOperation(s.ctx, s.strict, { bytes: draft.bytes, signature });

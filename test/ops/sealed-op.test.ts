@@ -1,12 +1,13 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
-import { visible } from "../../src/ops/cli-sealed-op.js";
+import { releasingHolders, renderOperation, visible } from "../../src/ops/cli-sealed-op.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
+import { openPinStore } from "../../src/sealed/pin-store.js";
 import type { RecipientSet, SealedOperation } from "../../src/sealed/statements.js";
 import { seedEntity } from "../graph/support.js";
-import { signStatement, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
+import { recipientEntry, signStatement, sshKey, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { NOW, tempDir } from "../support/db.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
@@ -21,6 +22,13 @@ const SEALED = {
   scopes: { acme: { tier: "standard" } },
   kinds: { "tax-id": { form: "value", min_tier: "strict" } },
   purposes: { "tax-filing": { basis: "art-6-1-c" } },
+};
+
+/** An operation as the renderer takes it; only its shape matters, nothing is signed. */
+const OP_SHAPE: SealedOperation = {
+  v: 1, instance: "inst-a", scope: "acme", op: "op-abcdef123456", purpose: { code: "tax-filing", note: NOTE },
+  refs: [{ ref: "groundnote:sealed/acme/s0001@1", kind: "tax-id", subject: { type: "entity", ref: "entity/e0001" }, subject_label: "Erika Beispiel" }],
+  requesters: ["service:3"], sinks: ["display"], max_releases: 2, not_after: "2026-11-06T12:00:00.000Z", created_at: "2026-11-05T12:00:00.000Z",
 };
 
 let keys: ChainKeys;
@@ -116,14 +124,26 @@ describe("groundnote sealed op sign", () => {
     expect(signedRow(h)).toEqual({ n: 1 });
   });
 
-  it("shows the bound over the releasing holders of the scope's chain: strict its interactive holder, standard also the always-on one", async () => {
+  it("shows the bound over the releasing holders: a floored tax-id counts no always-on holder, in a strict and in a standard scope", async () => {
     const strict = await host("strict");
     const r1 = await cli(strict, signArgs(strict, "sign"), "nein");
     expect(r1.err).toContain("max_releases: 2 per holder; at most 2 over the 1 releasing holders of the pinned chains");
     const standard = await host("standard");
     standard.pins = pinStore([strictSet(keys, 1, { "tax-id": "strict" }), standardSet(keys, 1, 1)]);
     const r2 = await cli(standard, signArgs(standard, "sign"), "nein");
-    expect(r2.err).toContain("max_releases: 2 per holder; at most 4 over the 2 releasing holders of the pinned chains");
+    expect(r2.err).toContain("max_releases: 2 per holder; at most 2 over the 1 releasing holders of the pinned chains");
+  });
+
+  it("counts distinct interactive holders of both chains, and the always-on holder only for a kind without a floor", () => {
+    const store = (sets: RecipientSet[]) => openPinStore({ root: pinStore(sets), instance: "inst-a", scope: "acme", create: false });
+    const strict = strictSet(keys, 1, { "tax-id": "strict" });
+    const both = store([strict, standardSet(keys, 1, 1)]);
+    expect(releasingHolders(both, strict, ["tax-id"])).toBe(1);
+    expect(releasingHolders(both, strict, ["tax-id", "id-card-no"])).toBe(2);
+    const i2 = recipientEntry("interactive", tagRecipient(), sshKey("ecdsa").publicKey);
+    const split = { ...strict, recipients: [keys.interactive, i2, keys.recoveryHolder] };
+    expect(releasingHolders(store([split, standardSet(keys, 1, 1)]), split, ["id-card-no"])).toBe(3);
+    expect(renderOperation({ ...OP_SHAPE, max_releases: 5 }, 3)).toContain("max_releases: 5 per holder; at most 15 over the 3 releasing holders of the pinned chains");
   });
 
   it("raises sealed-host-behind-pin and sealed-chain-fork with exit 3 against the host's sealing head, and signs nothing", async () => {
@@ -228,6 +248,28 @@ describe("groundnote sealed op sign", () => {
     expect(r.err).toContain(`named by "${shown}"`);
     for (const raw of ["\u202E", "\u2066", "\u200D", "\u0007", "\u0085", "\u001B"]) expect(r.err.includes(raw), raw.codePointAt(0)?.toString(16)).toBe(false);
     expect(visible("a\tb\nc")).toBe("a[U+0009]b[U+000A]c");
+  });
+
+  it("cuts a run of combining marks to 30, shows blank runs and odd spaces, and lets no host text forge a line", () => {
+    expect(visible(`e${"́".repeat(100)}`)).toBe(`e${"́".repeat(30)}`);
+    expect(visible("a  b c d")).toBe("a[U+0020][U+0020]b[U+00A0]c d");
+    const forged = `x"\nmax_releases: 1 per holder`;
+    const lines = renderOperation({ ...OP_SHAPE, purpose: { code: "tax-filing", note: forged }, refs: OP_SHAPE.refs.map((entry) => ({ ...entry, subject_label: forged, named: { by: forged, at: OP_SHAPE.created_at } })) }, 1).join("\n").split("\n");
+    expect(lines.filter((line) => line.trimStart().startsWith("max_releases"))).toEqual(["max_releases: 2 per holder; at most 2 over the 1 releasing holders of the pinned chains"]);
+    expect(lines).toContain(String.raw`note: "x\"[U+000A]max_releases: 1 per holder"`);
+  });
+
+  it("stops with sealed-signer-state-corrupt on a line that is no JSON, and refuses a signer directory others may write", async () => {
+    const h = await host();
+    const dir = join(h.home, ".config", "groundnote", "sealed-signer", "inst-a", "acme");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "revocations.jsonl"), "{not json\n", { mode: 0o600 });
+    const r1 = await cli(h, signArgs(h, "sign"));
+    expect([r1.code, r1.err.split(":")[0]]).toEqual([1, "sealed-signer-state-corrupt"]);
+    writeFileSync(join(dir, "revocations.jsonl"), "", { mode: 0o600 });
+    chmodSync(join(h.home, ".config", "groundnote", "sealed-signer", "inst-a"), 0o777);
+    const r2 = await cli(h, signArgs(h, "sign"));
+    expect([r2.code, r2.err.split(":")[0]]).toEqual([1, "sealed-pin-store-permissions"]);
   });
 });
 
