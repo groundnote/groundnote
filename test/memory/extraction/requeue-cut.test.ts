@@ -5,7 +5,7 @@ import { needTokens, requeueSecretRejected, spentUsd, tokensUsed } from "../../.
 import { extractionBackfill } from "../../../src/extraction/ops.js";
 import { currentProfileHash, profileOf } from "../../../src/extraction/profile.js";
 import { insert } from "../../support/db.js";
-import { seedMeeting, world, type World } from "./setup.js";
+import { seedMeeting, settingsWith, world, type World } from "./setup.js";
 
 const worlds: World[] = [];
 afterEach(() => {
@@ -120,5 +120,20 @@ describe("a job queued again in place starts a new pass (D438)", () => {
     expect(tokensUsed(w.db, "acme-j0001")).toBe(0);
     insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 700, output_tokens: 50, cost_usd: 0.001, at: AT });
     expect(tokensUsed(w.db, "acme-j0001")).toBe(750);
+  });
+});
+
+describe("extraction backfill --cut: lane and empty results (D438)", () => {
+  it("queues on the batch lane while batch is on for the scope, also an empty p3 result that names attachments_not_read", () => {
+    const w = world(settingsWith({ scopes: { acme: { extraction_batch: true } } }));
+    worlds.push(w);
+    const h = hashes(w);
+    job(w.db, 1, "jamie:empty", h.p3, { state: "empty", attachments_not_read: [1, 3] });
+    job(w.db, 2, "jamie:cut3", h.p4, { state: "failed", error: "token-limit:300000" });
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true }).cut).toEqual({ token_limit: 1, attachments_not_read: 1, token_limit_held: 0 });
+    expect(w.db.prepare("SELECT source_id, state, lane FROM extraction_job WHERE profile_hash = ? ORDER BY source_id").all(h.p4)).toEqual([
+      { source_id: "jamie:cut3", state: "queued", lane: "batch" },
+      { source_id: "jamie:empty", state: "queued", lane: "batch" },
+    ]);
   });
 });
