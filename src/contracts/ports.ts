@@ -49,8 +49,10 @@ export type ProposalResult =
   | { outcome: "created"; ref: EntryRef; status: "proposed" | "confirmed"; exception: string | null; links_dropped?: number }
   /** Written and not adopted: the judge has yet to answer, and package 1 goes on through `settle`. */
   | { outcome: "waiting"; ref: EntryRef; links_dropped?: number }
-  /** Same source, same normalized quote, same kind: nothing was written. */
-  /** `match: "statement"`: the same statement of the same source under another quote, kept as evidence of `ref` (D437); absent for the same quote. */
+  /**
+   * Nothing was written. Without `match`: same source, same normalized quote, same kind. `match: "statement"`: the same
+   * statement of the same source under another quote, kept as a further `proposal_key` row of `ref` (D437).
+   */
   | { outcome: "duplicate"; ref: EntryRef; match?: "statement" }
   | { outcome: "refused"; code: string; remedy: string };
 
