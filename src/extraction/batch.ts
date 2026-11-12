@@ -19,6 +19,7 @@ import {
   replaceBatched,
   transientFailure,
   type JobRow,
+  reservationOf,
 } from "./jobs.js";
 import { currentProfileHash, type ExtractionSettings } from "./profile.js";
 import type { ExtractionService } from "./service.js";
@@ -558,7 +559,8 @@ export class BatchRunner {
       taken.push({ id: job.job, token: job.lease });
       const row = jobById(db, job.job);
       // The claim held the cap at this reservation (`claimDue` with the batch lane); the batch holds it on until collected.
-      reserved += (row === undefined ? Math.max(...Object.values(reserves)) : reserves[row.source_kind]) * BATCH_PRICE_FACTOR;
+      const cap = { reserveUsd: reserves, limits: this.deps.settings.memory.extraction.max_tokens_per_job };
+      reserved += (row === undefined ? Math.max(...Object.values(reserves)) : reservationOf(cap, row.source_kind, row.need_tokens)) * BATCH_PRICE_FACTOR;
     }
     if (taken.length === 0) return;
     // Written before the call: a crash after the provider made the batch leaves a row to find it again or give it up, never

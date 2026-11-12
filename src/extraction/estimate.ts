@@ -36,6 +36,22 @@ export function textNeed(segments: readonly NumberedSegment[]): JobNeed {
   return needOf(windowsOf(segments).map((bounds) => tokensOf(segmentsIn(segments, bounds).reduce((sum, s) => sum + s.text.length, 0))));
 }
 
+/**
+ * The fixed part of every call before its pack is built: M1 measured about 7 100 input tokens for a mail of one window
+ * (docs/practice-findings.md, M1) whose text was a few hundred; system prompt, output schema, candidates and frame are
+ * about 6 000 of them.
+ */
+export const PROMPT_FIXED_TOKENS = 6_000;
+
+/**
+ * The estimate a claim reserves by before any pack exists (D436): characters of the segments in their windows plus the
+ * fixed part of each call; no search, no rendering. `prepare` replaces it with the measured need.
+ */
+export function claimNeed(segments: readonly NumberedSegment[]): JobNeed {
+  const text = textNeed(segments);
+  return { tokens: text.tokens + text.windows * PROMPT_FIXED_TOKENS, largest: text.windows === 0 ? 0 : text.largest + PROMPT_FIXED_TOKENS, windows: text.windows };
+}
+
 /** The need of the rendered windows: system, user and output schema of every call. */
 export function promptNeed(prompts: readonly RenderedPrompt[], schema: unknown): JobNeed {
   const schemaChars = JSON.stringify(schema).length;

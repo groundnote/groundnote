@@ -15,7 +15,9 @@ import {
 import { BATCH_PRICE_FACTOR, EXTRACTION_SOURCE_KINDS, extractionBatchOn, type ExtractionSourceKind } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
-import { MAX_WINDOWS, type JobNeed } from "./estimate.js";
+import { claimNeed, MAX_WINDOWS, neededWithRetry, type JobNeed } from "./estimate.js";
+import { segmentsOf } from "./segments.js";
+import { readSourceVersion } from "../domain/source-read.js";
 import { ExtractionListener } from "./listener.js";
 import { LEASE_EXPIRED } from "./ops-schemas.js";
 import { currentProfileHash, profileOf, supersededHashes, type ExtractionSettings } from "./profile.js";
@@ -38,9 +40,11 @@ export interface JobRow {
   created_at: string;
   /** `source.kind`, written once at intake; it picks the token limit and the reservation of the job. */
   source_kind: ExtractionSourceKind;
+  /** Scope 0045: what the job needs with one retry, NULL before it is measured (D436). */
+  need_tokens: number | null;
 }
 
-const COLUMNS = `id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at,
+const COLUMNS = `id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at, need_tokens,
   (SELECT kind FROM source WHERE id = extraction_job.source_id) AS source_kind`;
 
 /** The kind of a stored source; a job of a missing source or of `manual` breaks an invariant of intake. */
@@ -198,7 +202,10 @@ export function spentUsd(db: Db, zone: string, now: Date): number {
  */
 export interface ClaimCap {
   usd: number;
+  /** Per kind, the reservation of its `max_tokens_per_job` (`maxCostUsd`): the most one job reserves. */
   reserveUsd: Readonly<Record<ExtractionSourceKind, number>>;
+  /** `max_tokens_per_job` per kind: a measured job reserves its need's share of `reserveUsd` (D436). */
+  limits: Readonly<Record<ExtractionSourceKind, number>>;
   zone: string;
 }
 
@@ -213,7 +220,16 @@ const KIND_OF_JOB = "(SELECT kind FROM source WHERE id = extraction_job.source_i
  */
 export function applyBudget(db: Db, cap: ClaimCap, now: Date, batchOn = false): boolean {
   const spent = spentUsd(db, cap.zone, now);
-  const heldAt = (factor: number): string[] => EXTRACTION_SOURCE_KINDS.filter((k) => spent >= cap.usd || spent + cap.reserveUsd[k] * factor > cap.usd);
+  // A kind is held once not even its smallest open job fits (D436): reservations follow the need of each job.
+  const smallest = new Map(
+    (
+      db
+        .prepare(`SELECT ${KIND_OF_JOB} AS kind, min(need_tokens) AS need FROM extraction_job WHERE state IN ('queued','retry_wait','budget') GROUP BY 1`)
+        .all() as { kind: string | null; need: number | null }[]
+    ).map((r) => [r.kind, r.need]),
+  );
+  const reserveOf = (k: ExtractionSourceKind): number => reservationOf(cap, k, smallest.get(k) ?? null);
+  const heldAt = (factor: number): string[] => EXTRACTION_SOURCE_KINDS.filter((k) => spent >= cap.usd || spent + reserveOf(k) * factor > cap.usd);
   const live = heldAt(1);
   const batch = batchOn ? heldAt(BATCH_PRICE_FACTOR) : live;
   const heldOf = `(SELECT value FROM json_each(CASE WHEN lane = 'batch' THEN ? ELSE ? END))`;
@@ -234,7 +250,50 @@ export function applyBudget(db: Db, cap: ClaimCap, now: Date, batchOn = false): 
 
 /** The need of a job measured at its claim (D436, scope 0045); written only by `ExtractionService.prepare`. */
 export function recordNeed(db: Db, id: string, need: JobNeed): void {
-  db.prepare("UPDATE extraction_job SET need_tokens = ?, windows = ? WHERE id = ?").run(need.tokens, need.windows, id);
+  db.prepare("UPDATE extraction_job SET need_tokens = ?, windows = ? WHERE id = ?").run(neededWithRetry(need), need.windows, id);
+}
+
+/**
+ * Measures the open jobs not measured yet from their text (`claimNeed`), so a claim reserves by need and not by the
+ * limit (D436). Counts characters only, once per job; a version that can no longer be read stays unmeasured and
+ * reserves the limit until `prepare` ends it.
+ */
+export function measureOpen(db: Db): number {
+  const rows = db
+    .prepare("SELECT id, source_id, source_version FROM extraction_job WHERE need_tokens IS NULL AND state IN ('queued','retry_wait','budget')")
+    .all() as { id: string; source_id: string; source_version: number }[];
+  let measured = 0;
+  for (const row of rows) {
+    const version = readSourceVersion(db, row.source_id, row.source_version);
+    if (version === undefined) continue;
+    recordNeed(db, row.id, claimNeed(segmentsOf(version)));
+    measured += 1;
+  }
+  return measured;
+}
+
+/**
+ * What one job reserves of the cap (D436): its need at the price of its kind's reservation, at most the reservation of
+ * its kind's `max_tokens_per_job`; a job not measured yet reserves that limit.
+ */
+export function reservationOf(cap: Pick<ClaimCap, "reserveUsd" | "limits">, kind: ExtractionSourceKind, need: number | null): number {
+  return need === null ? cap.reserveUsd[kind] : cap.reserveUsd[kind] * Math.min(1, need / cap.limits[kind]);
+}
+
+/** Per kind, the largest reservation an open job holds or will hold; the limit's while one is unmeasured or none is open. */
+export function openReservationsUsd(db: Db, cap: Pick<ClaimCap, "reserveUsd" | "limits">): Record<ExtractionSourceKind, number> {
+  const rows = db
+    .prepare(
+      `SELECT ${KIND_OF_JOB} AS kind, max(need_tokens) AS need, sum(need_tokens IS NULL) AS unmeasured FROM extraction_job
+       WHERE state IN ('queued','claimed','retry_wait','budget') GROUP BY 1`,
+    )
+    .all() as { kind: string | null; need: number | null; unmeasured: number }[];
+  const out = { ...cap.reserveUsd };
+  for (const r of rows) {
+    const kind = extractionKindOf(r.kind, "open");
+    if (r.unmeasured === 0) out[kind] = reservationOf(cap, kind, r.need);
+  }
+  return out;
 }
 
 export function needTokens(db: Db, id: string): number | null {
@@ -274,15 +333,15 @@ export function releaseJobLimit(db: Db, limits: Readonly<Record<ExtractionSource
  */
 function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date, factor: number): JobRow[] {
   const claimed = db
-    .prepare(`SELECT ${KIND_OF_JOB} AS kind, count(*) AS n FROM extraction_job WHERE state = 'claimed' GROUP BY 1`)
-    .all() as { kind: string | null; n: number }[];
+    .prepare(`SELECT ${KIND_OF_JOB} AS kind, need_tokens AS need FROM extraction_job WHERE state = 'claimed'`)
+    .all() as { kind: string | null; need: number | null }[];
   let held =
     spentUsd(db, cap.zone, now) +
     batchReservedUsd(db) +
-    claimed.reduce((sum, c) => sum + c.n * cap.reserveUsd[extractionKindOf(c.kind, "claimed")], 0);
+    claimed.reduce((sum, c) => sum + reservationOf(cap, extractionKindOf(c.kind, "claimed"), c.need), 0);
   const taken: JobRow[] = [];
   for (const row of due) {
-    const reserve = cap.reserveUsd[row.source_kind] * factor;
+    const reserve = reservationOf(cap, row.source_kind, row.need_tokens) * factor;
     // Stop rather than skip: smaller jobs behind would overtake a large one for as long as they keep coming. Only the
     // reservations of running jobs block it, and they go with their leases; booked cost holds a kind in `budget` instead.
     if (held + reserve > cap.usd) break;

@@ -1,9 +1,10 @@
 import type { Migration } from "../../migrate.js";
 
 /**
- * What a job needs, measured at its claim before the first call (D436): the estimated tokens of all its windows and
- * their count. Written only by `ExtractionService.prepare` (`recordNeed`); NULL for a job before 0045 or never
- * claimed: unknown, not 0. The booked cost stays in `extraction_usage`.
+ * What a job needs, measured before its first call (D436): the estimated tokens of all its windows with one retry of the
+ * largest, and their count. Written only through `recordNeed`, by the claim's estimate from the text and by
+ * `ExtractionService.prepare` from the rendered prompts; NULL for a job not measured yet: unknown, not 0. A claim
+ * reserves by it. The booked cost stays in `extraction_usage`.
  */
 export const migration: Migration = {
   version: 45,

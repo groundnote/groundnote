@@ -2,7 +2,7 @@ import { EXTRACTION_SOURCE_KINDS, extractionBudgetUsd, reservationsUsd } from ".
 import type { Db } from "../db/connection.js";
 import type { Logger } from "../log.js";
 import { batchHealth } from "./batch.js";
-import { backfill, health, kindHealth, rehashProfiles } from "./jobs.js";
+import { backfill, health, kindHealth, openReservationsUsd, rehashProfiles } from "./jobs.js";
 import type { BackfillAnswer, ExtractionStatus } from "./ops-schemas.js";
 import { currentProfileHash, supersededHashes, type ExtractionSettings } from "./profile.js";
 
@@ -11,7 +11,8 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
   const hash = currentProfileHash(settings);
   const h = health(db, hash, settings.zone, now, supersededHashes(settings));
   const limits = settings.memory.extraction.max_tokens_per_job;
-  const reserves = reservationsUsd(settings.memory.extraction);
+  const limit = reservationsUsd(settings.memory.extraction);
+  const reserves = limit === undefined ? undefined : openReservationsUsd(db, { reserveUsd: limit, limits });
   const kinds = kindHealth(db, hash);
   return {
     scope,

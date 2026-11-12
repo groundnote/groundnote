@@ -35,6 +35,7 @@ import {
   leaseSecondsFor,
   leaseMatches,
   mayExtract,
+  measureOpen,
   needTokens,
   recordJobUsage,
   recordNeed,
@@ -142,7 +143,8 @@ export class ExtractionService {
       if (created > 0) this.deps.log.info("extraction-backfill", { scope, jobs: created });
       this.backfilled.add(`${scope} ${hash}`);
     }
-    const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, zone: this.deps.settings.zone };
+    const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, limits: this.deps.settings.memory.extraction.max_tokens_per_job, zone: this.deps.settings.zone };
+    measureOpen(db);
     releaseJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
     if (applyBudget(db, cap, now, extractionBatchOn(this.deps.settings.memory, scope))) return [];
     const claimed: ClaimedJob[] = [];

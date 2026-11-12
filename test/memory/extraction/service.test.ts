@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaimedJob, MAX_ENTRIES_PER_SOURCE, RETRY_DELAYS_S, type Usage } from "../../../src/contracts/extraction.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { extractionBackfill, extractionStatus } from "../../../src/extraction/ops.js";
-import { backfill, health, jobById, sweep, transientFailure } from "../../../src/extraction/jobs.js";
+import { backfill, health, jobById, measureOpen, reservationOf, sweep, transientFailure } from "../../../src/extraction/jobs.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
-import { EXTRACTION_SOURCE_KINDS } from "../../../src/config/memory/index.js";
+import { EXTRACTION_SOURCE_KINDS, reservationsUsd, type ExtractionSourceKind } from "../../../src/config/memory/index.js";
 import { insert, jamieSource } from "../../support/db.js";
 import { BERND, commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
 
@@ -31,6 +31,22 @@ async function claimOne(w: World): Promise<ClaimedJob> {
 
 function deliver(w: World, job: ClaimedJob, output: unknown, usage: Usage = USAGE) {
   return w.service.deliver(job.job, { lease: job.lease, windows: [{ index: 1, output }], usage });
+}
+
+/** What the open job of `source` reserves at its claim (D436): its need measured from the text, at the price of its kind. */
+function reservation(w: World, source = SOURCE): number {
+  measureOpen(w.db);
+  const row = w.db
+    .prepare("SELECT need_tokens AS need, (SELECT kind FROM source WHERE id = extraction_job.source_id) AS kind FROM extraction_job WHERE source_id = ?")
+    .get(source) as { need: number; kind: ExtractionSourceKind };
+  const reserveUsd = reservationsUsd(w.settings.memory.extraction);
+  if (reserveUsd === undefined) throw new Error("a model with a price expected");
+  return reservationOf({ reserveUsd, limits: w.settings.memory.extraction.max_tokens_per_job }, row.kind, row.need);
+}
+
+/** The monthly cap of extraction; set after `reservation`, which needs the world first. */
+function capAt(w: World, usd: number): void {
+  w.settings.memory.budgets.extraction_usd_month = usd;
 }
 
 function jobState(w: World): { state: string; outcome: string | null } {
@@ -326,16 +342,21 @@ describe("acceptance §2", () => {
     });
 
     it("holds a meeting in budget while a chat job whose reservation fits runs", async () => {
-      // claude-sonnet-5-5 at 10 USD per million tokens: the meeting reserves 2 USD, the chat 0.5 USD, the cap is 1.5 USD.
-      const w = withChat({ jamie: 200_000, chat: 50_000 }, 1.5);
+      // A job reserves its need (D436); the meeting needs more than the chat, and the cap lies between the two.
+      const w = withChat({ jamie: 200_000, chat: 50_000 });
+      const [meeting, chat] = [reservation(w, SOURCE), reservation(w, CHAT)];
+      expect(meeting).toBeGreaterThan(chat);
+      capAt(w, (meeting + chat) / 2);
       expect((await claimOne(w)).windows[0]?.pack.source.id).toBe(CHAT);
       expect(w.db.prepare("SELECT state FROM extraction_job WHERE source_id = ?").get(SOURCE)).toEqual({ state: "budget" });
     });
 
     it("sums the reservations of claims of different kinds", async () => {
-      const w = withChat({ jamie: 100_000, chat: 50_000 }, 1.5);
+      const w = withChat({ jamie: 100_000, chat: 50_000 });
       seedMeeting(w.db, "jamie:m2");
       new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: "jamie:m2", version: 1, extract: true });
+      // Room for one meeting and the chat together, not for the second meeting as well.
+      capAt(w, reservation(w, SOURCE) + reservation(w, CHAT) + reservation(w, "jamie:m2") / 2);
       expect((await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 3 })).map((j) => j.windows[0]?.pack.source.id)).toEqual([SOURCE, CHAT]);
       expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
     });
@@ -357,13 +378,16 @@ describe("acceptance §2", () => {
   });
 
   describe("reservation at the claim", () => {
-    // claude-sonnet-5-5: its dearest rate is output at 10 USD per million tokens, so a job of 100 000 tokens reserves 1 USD.
-    const reserving = (cap: number) => settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 }, budgets: { extraction_usd_month: cap } });
-
-    function setupTwo(cap: number): World {
-      const w = setup(reserving(cap));
+    // A claim reserves its job's need at the dearest rate of the model (D436), at most the reservation of the limit; both
+    // meetings need the same, so the cap is counted in reservations of one meeting.
+    function setupTwo(reservations: number): World {
+      const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } }));
       seedMeeting(w.db, "jamie:m2");
       new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: "jamie:m2", version: 1, extract: true });
+      const one = reservation(w);
+      expect(reservation(w, "jamie:m2")).toBe(one);
+      expect(one).toBeLessThan(1);
+      capAt(w, reservations * one);
       return w;
     }
 
@@ -376,10 +400,10 @@ describe("acceptance §2", () => {
 
     it("counts the booked cost instead of the reservation once the job is delivered", async () => {
       const w = setupTwo(1.5);
-      await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: 0.4 });
+      await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: 0.4 * reservation(w, "jamie:m2") });
       expect((await claimOne(w)).windows[0]?.pack.source.id).toBe("jamie:m2");
       const third = setupTwo(1.5);
-      await deliver(third, await claimOne(third), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: 0.6 });
+      await deliver(third, await claimOne(third), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: 0.6 * reservation(third, "jamie:m2") });
       expect(await third.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
       expect(third.db.prepare("SELECT state FROM extraction_job WHERE source_id = 'jamie:m2'").get()).toEqual({ state: "budget" });
     });
@@ -414,8 +438,10 @@ describe("acceptance §2", () => {
   });
 
   it("books the list cost of a subscription result with cost null, so the cap holds for that runner too (Q15)", async () => {
-    // Each claim reserves 50 000 tokens at the output rate, 0.5 USD: the third finds 0.012 booked and no room left.
-    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 50_000 }, budgets: { extraction_usd_month: 0.51 } }));
+    // Each claim reserves the need of its meeting at the output rate (D436); the cap leaves 0.005 USD beyond one
+    // reservation: the third finds 0.012 booked and no room left.
+    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 50_000 } }));
+    capAt(w, reservation(w) + 0.005);
     await deliver(w, await claimOne(w), result(), { input_tokens: 1000, output_tokens: 200, cost_usd: null });
     // claude-sonnet-5-5 at its list price: 1000 × 2 + 200 × 10 USD per million tokens.
     expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).spent_usd_month).toBeCloseTo(0.004, 10);

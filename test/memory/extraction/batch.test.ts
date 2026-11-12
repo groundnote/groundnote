@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { listCostUsd, priceOf } from "../../../src/config/memory/index.js";
+import { BATCH_PRICE_FACTOR, listCostUsd, priceOf, reservationsUsd } from "../../../src/config/memory/index.js";
 import type { Db } from "../../../src/db/connection.js";
+import { readSourceVersion } from "../../../src/domain/source-read.js";
 import { ANTHROPIC_BATCHES_URL, anthropicBatchClient } from "../../../src/extraction/anthropic-batch.js";
 import { BatchRunner, batchHealth } from "../../../src/extraction/batch.js";
-import { backfill, batchReservedUsd, requeueSecretRejected } from "../../../src/extraction/jobs.js";
+import { claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
+import { backfill, batchReservedUsd, requeueSecretRejected, reservationOf } from "../../../src/extraction/jobs.js";
+import { segmentsOf } from "../../../src/extraction/segments.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { currentProfileHash, type ExtractionSettings } from "../../../src/extraction/profile.js";
 import { ExtractionService } from "../../../src/extraction/service.js";
@@ -183,6 +186,19 @@ const jobOf = (db: Db, source = "jamie:m1"): Record<string, unknown> =>
 const batchRow = (db: Db): Record<string, unknown> | undefined => db.prepare("SELECT provider_id, state, requests, reserved_usd FROM extraction_batch ORDER BY submitted_at DESC, rowid DESC").get() as Record<string, unknown> | undefined;
 const usageOf = (db: Db, source = "jamie:m1"): { n: number; usd: number } =>
   db.prepare("SELECT count(*) AS n, coalesce(sum(cost_usd), 0) AS usd FROM extraction_usage WHERE job_id = (SELECT id FROM extraction_job WHERE source_id = ?)").get(source) as { n: number; usd: number };
+/** What the first batch reserved: a batch given up unread books it whole. */
+const reservedOf = (db: Db): number => db.prepare("SELECT reserved_usd FROM extraction_batch ORDER BY submitted_at, rowid LIMIT 1").pluck().get() as number;
+const needOf = (source: string): number => w.db.prepare("SELECT need_tokens FROM extraction_job WHERE source_id = ?").pluck().get(source) as number;
+
+/** What the job of a meeting reserves at the batch price (D436): `need`, else its need measured from the text as the claim does. */
+function batchReservationOf(source: string, need?: number): number {
+  const version = readSourceVersion(w.db, source, 1);
+  if (version === undefined) throw new Error("source expected");
+  const reserveUsd = reservationsUsd(w.settings.memory.extraction);
+  if (reserveUsd === undefined) throw new Error("a model with a price expected");
+  const limits = w.settings.memory.extraction.max_tokens_per_job;
+  return reservationOf({ reserveUsd, limits }, "jamie", need ?? neededWithRetry(claimNeed(segmentsOf(version)))) * BATCH_PRICE_FACTOR;
+}
 const later = (minutes: number): void => {
   w.now.at = new Date(w.now.at.getTime() + minutes * 60_000);
 };
@@ -256,7 +272,7 @@ describe("the batch runner (D415)", () => {
     expect(api.count("GET results")).toBe(0);
     expect(w.db.prepare("SELECT state FROM extraction_batch").pluck().get()).toBe("deleted");
     expect(jobOf(w.db)).toMatchObject({ state: "queued", lane: "live", batch_id: null, attempts: 0 });
-    expect(usageOf(w.db).usd).toBe(3);
+    expect(usageOf(w.db).usd).toBe(reservedOf(w.db));
     expect(w.logs.some((l) => l.includes("extraction-batch-given-up") && l.includes("SqliteError:SQLITE_CONSTRAINT_TRIGGER"))).toBe(true);
     // A later run of the single claim extracts the source after all.
     const [job] = await w.service.claim({ runner: "internal", scopes: ["acme"], limit: 5 });
@@ -288,7 +304,7 @@ describe("the batch runner (D415)", () => {
     await runner.tick();
     // The provider no longer knows the batch: the row is lost, its reservation booked, its job in the next batch.
     expect(w.db.prepare("SELECT state FROM extraction_batch WHERE provider_id = 'msgbatch_1'").pluck().get()).toBe("lost");
-    expect(usageOf(w.db).usd).toBe(3);
+    expect(usageOf(w.db).usd).toBe(reservedOf(w.db));
     expect(jobOf(w.db)).toMatchObject({ state: "batched", attempts: 0 });
     api.end();
     await runner.tick();
@@ -401,7 +417,7 @@ describe("the batch runner (D415)", () => {
     await runner.tick();
     expect(jobOf(w.db)).toMatchObject({ state: "retry_wait", attempts: 1, batch_id: null });
     expect(batchRow(w.db)).toMatchObject({ state: "lost" });
-    expect(usageOf(w.db).usd).toBe(3);
+    expect(usageOf(w.db).usd).toBe(reservedOf(w.db));
   });
 
   it("finds the batch of a lost submit answer by its custom_ids once it has ended, takes it over and delivers", async () => {
@@ -476,7 +492,7 @@ describe("the batch runner (D415)", () => {
     await runner.tick();
     api.end();
     for (let i = 0; i < 3; i += 1) await runner.tick();
-    expect(usageOf(w.db).usd).toBe(3);
+    expect(usageOf(w.db).usd).toBe(reservedOf(w.db));
     expect(jobOf(w.db)).toMatchObject({ state: "retry_wait", attempts: 1 });
     expect(api.count("DELETE batch")).toBe(1);
   });
@@ -561,18 +577,27 @@ describe("the batch runner (D415)", () => {
   });
 
   it("reserves a batch at the batch price under the cap and frees the reservation once collected", async () => {
-    // A meeting reserves 400 000 tokens at 15 USD/MTok, 6 USD, or 3 USD at the batch price: one fits under 4 USD, two do not.
-    const api = setup(batchSettings({ budget: 4 }), ["jamie:m1", M2]);
+    // A meeting reserves its need at 15 USD/MTok, half of it at the batch price, far below the 3 USD of its limit (D436):
+    // the cap holds one and a half of these reservations, so one fits and two do not.
+    const api = setup(batchSettings({ budget: 1 }), ["jamie:m1", M2]);
+    const atClaim = batchReservationOf("jamie:m1");
+    expect(batchReservationOf(M2)).toBe(atClaim);
+    expect(atClaim).toBeLessThan(3);
+    const scope = w.settings.memory.scopes.acme;
+    if (scope === undefined) throw new Error("scope acme expected");
+    scope.budgets.extraction_usd_month = 1.5 * atClaim;
     const runner = runnerOf(api);
     await runner.tick();
-    expect(batchRow(w.db)).toMatchObject({ requests: 1, reserved_usd: 3 });
+    // The batch holds the need `prepare` measured from the rendered prompts.
+    const held = batchReservationOf("jamie:m1", needOf("jamie:m1"));
+    expect(batchRow(w.db)).toMatchObject({ requests: 1, reserved_usd: held });
     expect(jobOf(w.db, M2)).toMatchObject({ state: "queued" });
-    expect(batchReservedUsd(w.db)).toBe(3);
+    expect(batchReservedUsd(w.db)).toBe(held);
     expect(await w.service.claim({ runner: "internal", scopes: ["acme"], limit: 5 })).toEqual([]);
     api.end();
     await runner.tick();
     expect(batchRow(w.db)).toMatchObject({ requests: 1 });
-    expect(batchReservedUsd(w.db)).toBe(3);
+    expect(batchReservedUsd(w.db)).toBe(batchReservationOf(M2, needOf(M2)));
     expect(jobOf(w.db)).toMatchObject({ state: "done" });
     expect(jobOf(w.db, M2)).toMatchObject({ state: "batched" });
   });
@@ -615,11 +640,11 @@ describe("the batch runner (D415)", () => {
     api.batches.clear();
     await runner.tick();
     // Back in the queue without an attempt counted, and in the next batch of the same tick; what ran is unknown, so
-    // the whole reservation of 3 USD counts as spent.
+    // the whole reservation of the batch counts as spent.
     expect(jobOf(w.db)).toMatchObject({ state: "batched", attempts: 0 });
     expect(api.count("POST batches")).toBe(2);
     expect(batchHealth(w.db, w.now.at)).toMatchObject({ open: 1, lost: 1 });
-    expect(usageOf(w.db).usd).toBe(3);
+    expect(usageOf(w.db).usd).toBe(reservedOf(w.db));
     // Past the provider's 29 days a lost batch holds nothing any more and no longer warns.
     expect(batchHealth(w.db, new Date(w.now.at.getTime() + 30 * 86_400_000))).toMatchObject({ lost: 0 });
   });

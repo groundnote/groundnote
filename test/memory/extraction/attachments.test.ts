@@ -14,6 +14,7 @@ import { storeSource } from "../../../src/domain/sources.js";
 import { quoteStartsIn } from "../../../src/extraction/check.js";
 import { kindHealth, releaseJobLimit } from "../../../src/extraction/jobs.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
+import { extractionStatus } from "../../../src/extraction/ops.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { renderPrompt } from "../../../src/extraction/prompt.js";
 import { segmentsIn, segmentsOf, WINDOW_OVERLAP_MAX_CHARS, windowsOf } from "../../../src/extraction/segments.js";
@@ -498,6 +499,18 @@ describe("a mail over its job limit (D436)", () => {
     expect(row.state).toBe("budget");
     expect(row.reason).toBe("job-limit");
     expect(row.windows).toBeGreaterThan(200);
+  });
+
+  it("claims an ordinary mail in a scope with 0.50 USD left: it reserves its need, not its limit of 1 000 000 tokens (D436)", async () => {
+    // claude-sonnet-5-5 at 10 USD per million tokens: the limit would reserve 10 USD, the need of this mail a few cents.
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: { mail: 1_000_000 } }, budgets: { extraction_usd_month: 0.5 } }));
+    worlds.push(w);
+    storeMail(w, [file("Abschlag Strom März: 84,00 EUR, fällig am 15.04.2026.", "text-layer")]);
+    const [claimed] = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
+    expect(ClaimedJob.parse(claimed).max_tokens).toBe(1_000_000);
+    const status = extractionStatus(w.db, "acme", w.settings, w.now.at);
+    expect(status.source_kinds.mail.reserve_usd_job).toBeGreaterThan(0);
+    expect(status.source_kinds.mail.reserve_usd_job).toBeLessThan(0.5);
   });
 
   it("keeps need_tokens and windows NULL for a job never claimed (scope 0045)", () => {
