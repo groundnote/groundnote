@@ -9,6 +9,10 @@ header `x-goog-api-key`, one shared `input`, up to 1,000 `questions`, `noul` in 
 input tokens are billed (0.10 USD per million).
 
 ```sh
+# run 1, full sweep (also with --judge gemini-answers and gemini-score)
+pnpm eval:semantic -- --judge gemini-relevance --sweep 0.3,0.4,0.5,0.6,0.7,0.8,0.9 --no-answer-extra --out gemini-relevance-sweep
+pnpm eval:semantic -- --judge jev --sweep 0.3,0.4,0.5,0.6,0.7,0.8,0.9 --no-answer-extra --out jev-sweep
+# runs 2 and 3 (-run3 alike)
 pnpm eval:semantic -- --judge gemini-relevance --sweep 0.5,0.6,0.7 --no-answer-extra --out gemini-relevance-sweep-run2
 pnpm eval:semantic -- --judge jev --sweep 0.5,0.6,0.7 --no-answer-extra --out jev-sweep-run2
 pnpm eval:prefilter-gemini        # and pnpm eval:prefilter for JEV
@@ -32,7 +36,7 @@ pnpm eval:prefilter-gemini        # and pnpm eval:prefilter for JEV
 
 ## Stage c over three runs: JEV against Gemini `relevance`
 
-Three runs per judge on 2026-11-12, same corpus, same code path; run 1 is the full sweep of
+Three runs per judge on 2026-11-11/12 (Gemini run 1 on the evening of the 11th, the rest on the 12th), same corpus, same code path; run 1 is the full sweep of
 `*-sweep.md`, runs 2 and 3 are `*-sweep-run2.md` and `*-sweep-run3.md`. Mean and range (min–max)
 over the three runs.
 
@@ -47,10 +51,13 @@ over the three runs.
 
 p95 of `search()` per run: JEV 410, 493, 486 ms; Gemini 1192, 957, 947 ms. Gemini run 3 got three
 429s (3 of 206 queries without stage c); its false alarms and Hit@5 equal those of runs 1 and 2.
+Gemini runs 1 and 2 are identical to the last digit; the R@5 range of Gemini comes only from the three
+queries without stage c in run 3, not from the judge.
 
 - **False alarms**: Gemini keeps 5 to 8 fewer no-answer queries with a hit at the same threshold (7.7 at 0.5, 5.0 at 0.6, 5.7 at 0.7),
   and the gap is far outside the spread of either judge (JEV moves by at most one query between
-  runs, Gemini not at all). On this set the advantage is reproducible, not noise.
+  runs, Gemini not at all). On this set the advantage is reproducible, not run-to-run noise; whether
+  it holds beyond these 42 queries is a question of the sample, not of the runs.
 - **Hits**: Hit@5 is 0.976 for Gemini against 0.978–0.982 for JEV, one answerable query of 164. R@5
   is lower with Gemini at every threshold (0.84–0.87 against 0.87–0.90): it drops some second
   relevant rules from the top 5. At about equal R@5 the gap in false alarms stays: Gemini 0.5
@@ -81,8 +88,9 @@ All thresholds 0.3–0.9 per judge: `eval/semantic/results/{jev,gemini-relevance
   would be fragile.
 - **Cross-lingual** queries the same for both (Hit@5 1.00); paraphrases slightly better with JEV
   (Hit@5 0.88 against 0.81 at 0.5).
-- **Latency** (`search()` as a whole, a+b+c, free tier): p50 550 against 291 ms (1.9×); p95 of
-  Gemini 947–1260 ms over all runs and variants against 410–493 ms for JEV (about 2× to 3×). This is
+- **Latency** (`search()` as a whole, a+b+c, free tier): p50 504–550 against 291–302 ms over
+  the three runs (1.7× to 1.9×); p95 of Gemini 947–1260 ms over all runs and variants
+  against 410–493 ms for JEV (about 2× to 3×). This is
   not stage c alone and not with `timeout_ms` 1000; whether stage c would fail under the default is
   not counted. The p95 of the whole search close to or past 1000 ms suggests failures under the
   default. Whether the paid tier is faster is not measured.
@@ -104,7 +112,7 @@ Numbers: `eval/prefilter/results/{jev,gemini}-synthetic.json`.
 
 ## Cost of the measurements
 
-Gemini: 5.45 M tokens, 0.54 USD at list price, 0 USD paid (free tier). JEV: 0.13 USD.
+Gemini: 5.45 M tokens, 0.55 USD at list price, 0 USD paid (free tier). JEV: 0.13 USD.
 
 ## Recommendation: do not switch now; Gemini `relevance` is the candidate for stage c
 
@@ -114,7 +122,7 @@ Gemini: 5.45 M tokens, 0.54 USD at list price, 0 USD paid (free tier). JEV: 0.13
 - **Why not switch now**: the free tier may train on its input and is out of the question for real
   scopes; the paid tier needs a provider decision of its own (a provider entry beside `typesafe`,
   data processing agreement, data location). A query costs about 2.5× as much, and the latency (p95
-  of the search 947–1260 ms against 410–493 ms) fits the `timeout_ms` default of 1000 badly.
+  of the search 947–1192 ms for `relevance` against 410–493 ms) fits the `timeout_ms` default of 1000 badly.
 - **Next step**: measure Gemini `relevance` with a paid key (latency, no training) and with stage c
   alone under `timeout_ms` 1000, then decide on the provider. If latency holds, switching stage c is
   the better choice on this evidence; a run on a larger set of real-like no-answer queries should
