@@ -40,7 +40,8 @@ function scope(opened: Stores[], supportOn = false, trusted = false) {
   const port = kindsPort({ db, judge: { judge: () => new Promise(() => undefined) }, supportOn });
   const base = (quote: string, saidAt: string): Omit<EntryProposal, "origin" | "source"> & { source: EntryProposal["source"] } => ({
     scope: "acme",
-    body: { ...validFixture("proposals", "rule", EntryProposalBody), said_at: saidAt },
+    // Each quote says its own statement: one wording for all of them would be the same statement of the mail (D437).
+    body: { ...validFixture("proposals", "rule", EntryProposalBody), statement: `Die Mail sagt: ${quote}`, said_at: saidAt },
     source: { id: MAIL, version: null, quote, timestamp_s: null, link: null },
     corroborates: [],
     answers: [],
