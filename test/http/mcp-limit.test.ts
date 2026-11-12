@@ -1,27 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { McpLimiter } from "../../src/http/mcp-limit.js";
-import { RateLimiter } from "../../src/http/rate-limit.js";
 import { mcpClient } from "../e2e/stack.js";
 import { NOW } from "../support/db.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 import { postProposal, proposalBody, serviceBearer, storeSources } from "./proposal-fixtures.js";
+import { closeGrants, grant, limiter, posting } from "./mcp-limit-fixtures.js";
 
 const message = (method: string): string => JSON.stringify({ jsonrpc: "2.0", id: 1, method });
 const toolCall = (name: string, id = 1): Record<string, unknown> => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
 const CALL = message("tools/call");
 const PROPOSE = JSON.stringify(toolCall("propose_rule"));
 const SCOPES = JSON.stringify(toolCall("scopes"));
-
-function limiter(grant = 100, probes = 100): { limit: { take(id: string, body: string): number }; full: McpLimiter; advance(ms: number): void } {
-  let at = NOW.getTime();
-  const now = (): Date => new Date(at);
-  const full = new McpLimiter({ grant_requests_per_minute: grant }, new RateLimiter(probes, now), new RateLimiter(1000, now), now);
-  return {
-    limit: { take: (id, body) => full.take(id, body)?.retryAfter ?? 0 },
-    full,
-    advance: (ms) => (at += ms),
-  };
-}
 
 describe("McpLimiter", () => {
   it("keeps the handshake and the list methods out of the call budget, up to twice its size", () => {
@@ -122,14 +110,6 @@ describe("McpLimiter over a batch", () => {
     expect(limit.take("g", CALL)).toBeGreaterThan(0);
   });
 
-  it("stays cheap on the largest body of entries the route lets through", () => {
-    const { full } = limiter(600);
-    const body = `[${Array.from({ length: 131_000 }, () => "0").join(",")}]`;
-    const started = performance.now();
-    expect(full.take("g", body)).toMatchObject({ bucket: "batch-size" });
-    expect(performance.now() - started).toBeLessThan(250);
-  });
-
   it("takes the token of a batch before it parses: an empty bucket reads nothing", () => {
     const { limit } = limiter(1);
     expect(limit.take("g", CALL)).toBe(0);
@@ -193,17 +173,7 @@ describe("McpLimiter over a batch", () => {
 });
 
 describe("POST /mcp under load", () => {
-  const fixtures: AppFixture[] = [];
-  afterEach(() => {
-    for (const f of fixtures.splice(0)) f.close();
-  });
-
-  async function grant(limits: Record<string, number>): Promise<{ f: AppFixture; headers: Record<string, string> }> {
-    const f = await accessApp(["acme"], { config: { limits } });
-    fixtures.push(f);
-    f.person("anna@example.org", ["acme"], ["read", "propose"]);
-    return { f, headers: { "cf-access-jwt-assertion": await f.sign({ email: "anna@example.org" }, { aud: AUD.mcp }) } };
-  }
+  afterEach(closeGrants);
 
   const JSON_RPC = { "content-type": "application/json", accept: "application/json, text/event-stream" };
 
@@ -281,8 +251,6 @@ describe("POST /mcp under load", () => {
     expect((await post(4)).status).toBe(429);
   });
 
-  const posting = (f: AppFixture, headers: Record<string, string>) => (payload: string) =>
-    f.app.request("/mcp", { method: "POST", headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: payload });
   const scopesCall = (id: number): Record<string, unknown> => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "scopes", arguments: {} } });
 
   it("advises by what ran out: a single message is not told to split a batch", async () => {
@@ -297,16 +265,6 @@ describe("POST /mcp under load", () => {
     const batch = await posting(batched.f, batched.headers)(JSON.stringify([scopesCall(1), scopesCall(2)]));
     expect(batch.status).toBe(429);
     expect(String((await body(batch)).remedy)).toContain("split");
-  });
-
-  it("refuses the largest body of entries the route lets through cheaply, and tells why", async () => {
-    const { f, headers } = await grant({ grant_requests_per_minute: 600 });
-    const payload = `[${Array.from({ length: 131_000 }, () => "0").join(",")}]`;
-    const started = performance.now();
-    const answer = await posting(f, headers)(payload);
-    expect(performance.now() - started).toBeLessThan(500);
-    expect(answer.status).toBe(429);
-    expect(String((await body(answer)).remedy)).toContain("100 messages");
   });
 
   it("refuses the eleventh propose_rule of a POST before any of them runs", async () => {

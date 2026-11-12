@@ -41,11 +41,17 @@ export function closeStores(stores: Stores): void {
 
 type Row = Record<string, string | number | null>;
 
-export function insert(db: Db, table: string, row: Row): RunResult {
-  const columns = Object.keys(row);
-  return db.prepare(
+/** An insert prepared once for rows with the columns of `sample`, for loops of many rows. */
+export function inserter(db: Db, table: string, sample: Row): (row: Row) => RunResult {
+  const columns = Object.keys(sample);
+  const statement = db.prepare(
     `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map((c) => `@${c}`).join(", ")})`,
-  ).run(row);
+  );
+  return (row) => statement.run(row);
+}
+
+export function insert(db: Db, table: string, row: Row): RunResult {
+  return inserter(db, table, row)(row);
 }
 
 export function jamieSource(overrides: Row = {}): Row {
