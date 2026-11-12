@@ -3,13 +3,14 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, type Stats }
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { Instant } from "../domain/schemas.js";
-import { appendSynced, FileLockBusy, takeLock, writeAtomically } from "../sealed/atomic-file.js";
+import { appendSynced, writeAtomically } from "../sealed/atomic-file.js";
 import type { VerifiedEpoch } from "../sealed/chain.js";
 import { openPinStore, PinStoreError, type PinStore } from "../sealed/pin-store.js";
 import { N, Sha256, Sid, StateId } from "../sealed/statements.js";
 import { ScopeName } from "../config/scope-name.js";
 import { HolderError } from "./config.js";
 import { holderEvent, SPOOL_FILE } from "./event-schema.js";
+import { bootId, takeStateLock, type StateLock } from "./lock.js";
 
 /**
  * The durable state of the always-on holder in `state_dir` (docs/architecture.md §16.14 4d-2, B2, U1, U5, V2). Core
@@ -191,29 +192,57 @@ export function newStateFile(now: Date): StateFile {
  * as durable as the state and `run` sends it, whichever command made the state (S3 of the 4d-2 review).
  */
 export function spoolFresh(dir: string, from: { instance: string; holder: string; now: Date }): void {
+  spoolEvent(dir, "sealed-holder-fresh", from);
+}
+
+/** Spools one event under the lock, for `run` to send; used where no notifier runs (a fresh state, a cleared lock). */
+function spoolEvent(dir: string, code: string, from: { instance: string; holder: string; now: Date }): void {
   const spool = join(dir, SPOOL_DIR);
   if (statOrNull(spool, lstatSync) === null) mkdirSync(spool, { mode: 0o700 });
-  appendSynced(spool, SPOOL_FILE, JSON.stringify(holderEvent({ code: "sealed-holder-fresh" }, { instance: from.instance, holder: from.holder, at: from.now })));
+  appendSynced(spool, SPOOL_FILE, JSON.stringify(holderEvent({ code }, { instance: from.instance, holder: from.holder, at: from.now })));
 }
 
 /**
- * A fresh start (V2): every core file empty, then the event, `state.json` last, each synced, so a second start finds
- * the whole layout and every fresh state has its event.
+ * A fresh start (V2): every core file empty, then the event, `state.json` last, each written to a temporary file and
+ * renamed (`writeAtomically`), so a second start finds the whole layout and every fresh state has its event. A start
+ * cut before `state.json` is in place leaves only empty core files, which the next start completes as fresh.
  */
 function writeFresh(input: OpenStateInput): StateFile {
   const dir = input.dir;
-  for (const file of CORE_DIRS) mkdirSync(join(dir, file), { mode: 0o700 });
-  for (const [file, { empty }] of Object.entries(JSON_CORE)) writeAtomically(dir, file, `${JSON.stringify(empty)}\n`, { exclusive: true });
-  writeAtomically(dir, "revocations.jsonl", "", { exclusive: true });
+  for (const file of CORE_DIRS) if (statOrNull(join(dir, file), lstatSync) === null) mkdirSync(join(dir, file), { mode: 0o700 });
+  for (const [file, { empty }] of Object.entries(JSON_CORE)) writeAtomically(dir, file, `${JSON.stringify(empty)}\n`);
+  writeAtomically(dir, "revocations.jsonl", "");
   spoolFresh(dir, input);
   const state = newStateFile(input.now);
-  writeAtomically(dir, STATE_FILE, `${JSON.stringify(state)}\n`, { exclusive: true });
+  writeAtomically(dir, STATE_FILE, `${JSON.stringify(state)}\n`);
   return state;
+}
+
+function isEmptyCore(dir: string, file: CoreFile): boolean {
+  const path = join(dir, file);
+  if (CORE_DIRS.has(file)) return lstatSync(path).isDirectory() && readdirSync(path).every((name) => name.startsWith("."));
+  if (!lstatSync(path).isFile()) return false;
+  const text = readFileSync(path, "utf8");
+  if (file === "revocations.jsonl") return text === "";
+  const empty = Object.entries(JSON_CORE).find(([name]) => name === file)?.[1].empty;
+  return empty !== undefined && text === `${JSON.stringify(empty)}\n`;
+}
+
+/**
+ * Fresh: none of the core files, or a fresh start cut before `state.json` was in place, whose core files are all in
+ * their empty form, so nothing is lost by starting fresh. Anything else without `state.json` is corrupt (U5).
+ */
+function startsFresh(dir: string): boolean {
+  const present = CORE_FILES.filter((file) => statOrNull(join(dir, file), lstatSync) !== null);
+  if (present.length === 0) return true;
+  return !present.includes(STATE_FILE) && present.every((file) => isEmptyCore(dir, file));
 }
 
 export interface OpenedState {
   readonly dir: string;
   readonly started: "fresh" | "existing";
+  /** The lock of an earlier boot this open cleared (event `sealed-holder-lock-cleared`), or null. */
+  readonly lockCleared: StateLock | null;
   /** The state as last written; `setState` replaces it. */
   current(): StateFile;
   readonly writer: SerialWriter;
@@ -236,6 +265,8 @@ export interface OpenStateInput extends RightsCheck {
   /** The holder id, for the event of a fresh state. */
   holder: string;
   now: Date;
+  /** `bootId` of `lock.ts`; a test names the boot itself. */
+  bootId?: () => string | null;
 }
 
 /**
@@ -247,16 +278,11 @@ export function openState(input: OpenStateInput): OpenedState {
   checkParent(input.dir, input);
   if (statOrNull(input.dir, lstatSync) === null) mkdirSync(input.dir, { mode: 0o700 });
   checkStateRights(input.dir, input);
-  let release: () => void;
+  const lock = takeStateLock(join(input.dir, LOCK_FILE), (input.bootId ?? bootId)());
+  const release = lock.release;
   try {
-    release = takeLock(join(input.dir, LOCK_FILE));
-  } catch (error) {
-    if (error instanceof FileLockBusy) throw new HolderError("sealed-holder-state-busy", `${error.lock} exists: another run holds the state, or one crashed (then remove the file)`);
-    throw error;
-  }
-  try {
-    const present = CORE_FILES.filter((file) => statOrNull(join(input.dir, file), lstatSync) !== null);
-    const started = present.length === 0 ? "fresh" : "existing";
+    if (lock.cleared !== null) spoolEvent(input.dir, "sealed-holder-lock-cleared", input);
+    const started = startsFresh(input.dir) ? "fresh" : "existing";
     let state = started === "fresh" ? writeFresh(input) : checkLayout(input.dir, input.instance);
     const writer = new SerialWriter();
     const pinRoot = join(input.dir, "pins");
@@ -268,6 +294,7 @@ export function openState(input: OpenStateInput): OpenedState {
     return {
       dir: input.dir,
       started,
+      lockCleared: lock.cleared,
       writer,
       current: () => state,
       servedScopes: () => {

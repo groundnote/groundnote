@@ -138,9 +138,12 @@ keeps its state, watches its stop and sends events and a heartbeat.
    A difference is `ALARM sealed-first-use-mismatch` (exit 3) and pins nothing.
 
 3. Run the holder as a service of the holder user (launchd on macOS). It holds the lock of `state_dir`; a second
-   `run` on the same directory answers `sealed-holder-state-busy`. SIGTERM ends it and removes the lock; a crash or
-   a power loss leaves `state_dir/lock` behind, and the next start answers `sealed-holder-state-busy` until you
-   checked that no `run` is left and removed the file.
+   `run` on the same directory answers `sealed-holder-state-busy`. SIGTERM ends it and removes the lock. The lock
+   names the process and the boot it runs in: after a restart or a power loss the next start clears a lock of the
+   earlier boot itself and reports it (`sealed-holder-lock-cleared`). A crash without a restart leaves the lock of
+   the same boot, and the next start answers `sealed-holder-state-busy`: check that no `run` is left
+   (`pgrep -fl "keyholder run"`), then remove `state_dir/lock`. A crash during the very first start stays a fresh
+   state; the next start completes it.
 
    ```sh
    groundnote keyholder run --config ~/.groundnote/groundnote-holder.json

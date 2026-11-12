@@ -161,6 +161,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   });
   try {
     runtime.log.info("holder-started", { state_id: state.current().state_id, fresh: state.current().fresh, start: state.started });
+    if (state.lockCleared !== null) runtime.log.warn("holder-lock-cleared", { code: "sealed-holder-lock-cleared", pid: state.lockCleared.pid });
     // The fresh state's event was spooled where the state was made (`openState`, `reset-state`); this sends it.
     await notifier.flush();
     const same = await hostOnThisMachine(channelAddress(config).host);

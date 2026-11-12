@@ -3942,25 +3942,23 @@ Body limit 64 KiB (`413 payload-too-large`), before the message is read.
 **4d-2 The holder process: state, pins, stop, events, heartbeat** (R4; stop and events before the manifest, R2).
 **Built** (2026-11-12, D434; the manual proof on the always-on holder's machine is open): `src/holder/` with
 `config.ts`, `state.ts`, `stop.ts`, `pins.ts`, `client.ts`, `heartbeat.ts` (with the self-check), `events.ts`,
-`https.ts` and `run.ts`, the CLI in `src/ops/cli-holder.ts`, AT-S3 in `test/arch/architecture.test.ts`. Proposed and
-built so, open for the review:
+`https.ts`, `lock.ts` and `run.ts`, the CLI in `src/ops/cli-holder.ts`, AT-S3 in `test/arch/architecture.test.ts`.
+Built so (the codes, the required keys and the lock decided by the coordinator 2026-11-12, the rest open for the
+review):
 
 - The holder's file requires `heartbeat.deadman_url` and `notifier_url` (both `https` only), since an always-on holder
   without a sign of life or a notifier is not one (P16, P18); `host.url` is an `https` origin without path or query,
-  `host.channel_spki_sha256` the pin. Paths are absolute. Further codes: `sealed-holder-config-invalid` (the file; a
-  refusal names the paths of the wrong keys, never a value, since a dead-man URL may hold a token),
-  `sealed-holder-channel-failed` (no answer, another status or another form, logged by code and retried at the next
-  poll), `sealed-holder-machine-unknown` (the `machine` value of the hello is `/etc/machine-id`, on macOS the platform
-  UUID; neither readable refuses the start).
+  `host.channel_spki_sha256` the pin. Paths are absolute. The codes `sealed-holder-config-invalid`,
+  `sealed-holder-channel-failed` and `sealed-holder-machine-unknown` are in the list of codes below; the `machine`
+  value of the hello is `/etc/machine-id`, on macOS the platform UUID.
 - Layout 1: `pins/` is the pin store of D424 under `pins/<instance>/<scope>/<tier>.jsonl`; the empty forms are
   `{"v":1,"pins":[]}`, `{"v":1,"highest":[]}`, `{"v":1,"confirm_at":[]}`, an empty `revocations.jsonl` (lines
   `{statement, signature}` as signed) and an empty `lists/`; the start checks that each parses, their writers come
-  with 4h and 4i. `state.json` is written last at a fresh start, so a crash during the very first start leaves a
-  directory that is corrupt, not fresh, and the operator empties it (fail-closed). A served scope is one with a pin.
-  Unsent events wait in `spool/events.jsonl`.
-- The lock is the file `lock`, created with `O_EXCL` (`takeLock` of `src/sealed/atomic-file.ts`), removed at the end
-  of `run`, also on SIGTERM; a crash or a power loss leaves it, and the next start answers `sealed-holder-state-busy`
-  until a person removed it, as for the pin store's lock (residual, named in the guide).
+  with 4h and 4i. A fresh start writes every core file through `writeAtomically` (temporary file and rename),
+  `state.json` last, so a crash during it stays fresh (above). A served scope is one with a pin. Unsent events wait in
+  `spool/events.jsonl`.
+- The lock is `lock.ts`, variant B as described above; `run` removes it at its end, also on SIGTERM, and logs a
+  cleared lock as `holder-lock-cleared` with the code `sealed-holder-lock-cleared`.
 - `resume` out of a fresh state: the lists and their check arrive with 4h, so until then every served scope counts as
   unlisted and `resume` lifts the fresh state only while no scope is served (`sealed-holder-fresh-unlisted`).
 - `run` reads `stop.d/` every second on a timer of its own, apart from the poll, so a host that holds a request open
@@ -3995,7 +3993,8 @@ built so, open for the review:
   `src/http/**` and no `src/sealed/store.ts`, and nothing outside it and the CLI imports it.
   - `config.ts`, the holder's file `groundnote-holder.json` with the keys read here (R11): instance, holder id, kind
     `always-on`, host URL and channel key fingerprint, paths of `auth_key`, `signing_key` and `ssh-keygen`, `state_dir`,
-    `heartbeat.deadman_url` (proposed, in the style of `backup.deadman_url`; F4), `notifier_url`.
+    `heartbeat.deadman_url` (in the style of `backup.deadman_url`; F4) and `notifier_url`, both required and `https`
+    only (decided by the coordinator 2026-11-12).
   - `state.ts`, the **durable state of the holder** (B2) in `state_dir`, named in the config's description. Core files:
     `state.json` (`state_id`, 128 random bits as hex, `created_at` in UTC and the flag `fresh`; U1), the pins per scope
     and tier (D424 form), `revocations.jsonl` (every `SealedRevoke` as signed, kept forever, 16.8), `lists/` (the
@@ -4008,8 +4007,17 @@ built so, open for the review:
     appended and synced. **One serial writer** (R13): every write of the state, from a release (4i), a re-seal (4j), a
     revocation (4h) or a pin, passes one queue in `state.ts`, so no two writes of `hash-pins.json` or any other file
     interleave. An exclusive lock on `lock` lets one `run` use the directory (`sealed-holder-state-busy`); it covers
-    everything but `stop.d/`.
-  - **What counts as fresh** (U5): a `state_dir` with none of the core files. One with a core file of its `layout` missing, or with a
+    everything but `stop.d/`. **The lock names its process and boot** (decided by the coordinator 2026-11-12, variant
+    B): `{v, pid, boot}`, `boot` the system's id of the boot (Linux `/proc/sys/kernel/random/boot_id`, macOS `sysctl
+    kern.bootsessionuuid`; not the boot time, which macOS moves with a stepped clock). A lock of another boot is left
+    from before a restart or a power loss; the start clears it (moved aside and compared, so a lock another start took
+    meanwhile stays) and reports it (event and log code `sealed-holder-lock-cleared`). A lock of the same boot, one that
+    does not parse, or any lock while the own boot id is unreadable stays `sealed-holder-state-busy` (fail-closed); a
+    crash within one boot needs a person, as the guide says.
+  - **What counts as fresh** (U5): a `state_dir` with none of the core files, or one a fresh start left before
+    `state.json` was in place, where `state.json` is missing and every other core file present is in its empty form
+    (decided by the coordinator 2026-11-12: a crash at the first start stays fresh; nothing is lost, since every file is
+    empty). One with `state.json` missing beside a core file that holds anything, one with a core file of its `layout` missing, or with a
     core file that does not parse, is corrupt: the holder does not start (`sealed-holder-state-corrupt`), never starts
     fresh, and a missing `stop.d/` lifts nothing there. A fresh start writes, in one synced step, `state.json` with a new
     `state_id`, `created_at` now, `fresh: true` and its `layout` (the set of core files), and every other core file of
@@ -4074,7 +4082,12 @@ built so, open for the review:
 - Migrations: none. Codes: holder alarms `sealed-chain-fork`, `sealed-first-use-mismatch` (existing),
   `sealed-channel-key-mismatch`, `sealed-holder-state-busy`, `sealed-holder-state-corrupt`,
   `sealed-holder-state-permissions`, `sealed-holder-fresh-unlisted`, `sealed-revocation-list-state`,
-  `sealed-operation-before-state`, event `sealed-holder-same-machine`.
+  `sealed-operation-before-state`, `sealed-holder-config-invalid` (the holder's file; the paths of the wrong keys,
+  never a value), `sealed-holder-channel-failed` (no answer within the deadline, another status or another form;
+  logged and retried at the next poll), `sealed-holder-machine-unknown` (neither `/etc/machine-id` nor the macOS
+  platform UUID readable; the start refuses), events `sealed-holder-same-machine`, `sealed-holder-lock-cleared`,
+  `sealed-holder-fresh`, `sealed-holder-stop`, `sealed-epoch-pinned`, `sealed-holder-alarms`, `sealed-holder-digest`
+  (codes confirmed by the coordinator 2026-11-12).
 - Tests: `test/holder/pins.test.ts`, `test/holder/state.test.ts`: an online signer's epoch pinned only with a
   confirmation, a recovery signer's at once, a fork alarms and keeps the pin, a bootstrap only after first use; scope
   binding; state survives a restart, also a kill between write and rename; a second `run` on the same `state_dir`

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HolderError } from "../../src/holder/config.js";
 import { SPOOL_FILE } from "../../src/holder/event-schema.js";
+import { bootId } from "../../src/holder/lock.js";
 import { CORE_FILES, openState, readSpool, SerialWriter, STOP_DIR, type OpenStateInput } from "../../src/holder/state.js";
 import { addStop, liftStops, readStops, resetState, resume, StopWatch } from "../../src/holder/stop.js";
 import { tempDir } from "../support/db.js";
@@ -32,6 +33,44 @@ describe("the event of a fresh state is spooled where the state is made (S3)", (
     const other = stateDir();
     await resume(input(other));
     expect(spooledCodes(other)).toEqual(["sealed-holder-fresh"]);
+  });
+});
+
+describe("the lock names its process and boot (coordinator 2026-11-12, variant B)", () => {
+  function lockOf(dir: string, content: string): void {
+    openState(input(dir)).release();
+    writeFileSync(join(dir, "lock"), content, { mode: 0o600 });
+  }
+
+  it("a lock of another boot is cleared at the start and reported as sealed-holder-lock-cleared", () => {
+    const dir = stateDir();
+    lockOf(dir, '{"v":1,"pid":4242,"boot":"boot-before"}\n');
+    const state = openState(input(dir, { bootId: () => "boot-now" }));
+    expect(state.lockCleared).toEqual({ v: 1, pid: 4242, boot: "boot-before" });
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ v: 1, pid: process.pid, boot: "boot-now" });
+    state.release();
+    expect(spooledCodes(dir)).toEqual(["sealed-holder-fresh", "sealed-holder-lock-cleared"]);
+    expect(readdirSync(dir).filter((name) => name.startsWith("lock"))).toEqual([]);
+  });
+
+  it("a lock of the same boot stays busy (a crash in this boot needs a person)", () => {
+    const dir = stateDir();
+    lockOf(dir, '{"v":1,"pid":4242,"boot":"boot-now"}\n');
+    expect(codeOf(() => openState(input(dir, { bootId: () => "boot-now" })))).toBe("sealed-holder-state-busy");
+    expect(readFileSync(join(dir, "lock"), "utf8")).toContain("4242");
+  });
+
+  it("a lock that names no process and boot, or any lock while the own boot is unknown, stays busy", () => {
+    const dir = stateDir();
+    lockOf(dir, "");
+    expect(codeOf(() => openState(input(dir, { bootId: () => "boot-now" })))).toBe("sealed-holder-state-busy");
+    writeFileSync(join(dir, "lock"), '{"v":1,"pid":4242,"boot":"boot-before"}\n', { mode: 0o600 });
+    expect(codeOf(() => openState(input(dir, { bootId: () => null })))).toBe("sealed-holder-state-busy");
+    expect(readFileSync(join(dir, "lock"), "utf8")).toContain("boot-before");
+  });
+
+  it("this machine's boot id is readable here", () => {
+    expect(bootId()).toMatch(/^[0-9A-Za-z-]{1,64}$/);
   });
 });
 
@@ -116,15 +155,27 @@ describe("fresh start and layout (T2, U5, V2)", () => {
     expect(existsSync(join(dir, "lock"))).toBe(false);
   });
 
-  it("without state.json, or with a core file that does not parse, it is corrupt", () => {
+  it("without state.json beside a core file that holds anything, or with a core file that does not parse, it is corrupt", () => {
     const dir = stateDir();
     openState(input(dir)).release();
     writeFileSync(join(dir, "hash-pins.json"), "{", { mode: 0o600 });
     expect(codeOf(() => openState(input(dir)))).toBe("sealed-holder-state-corrupt");
     const other = stateDir();
     openState(input(other)).release();
+    writeFileSync(join(other, "revocations.jsonl"), '{"statement":"{}","signature":"invented"}\n', { mode: 0o600 });
     rmSync(join(other, "state.json"));
     expect(codeOf(() => openState(input(other)))).toBe("sealed-holder-state-corrupt");
+  });
+
+  it("without state.json beside only empty core files (a fresh start cut short) it starts fresh", () => {
+    const dir = stateDir();
+    const first = openState(input(dir));
+    first.release();
+    rmSync(join(dir, "state.json"));
+    const again = openState(input(dir));
+    again.release();
+    expect(again.started).toBe("fresh");
+    expect(again.current().state_id).not.toBe(first.current().state_id);
   });
 
   it("survives a kill between write and rename: a left temporary file changes nothing", () => {

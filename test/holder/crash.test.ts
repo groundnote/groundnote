@@ -3,33 +3,25 @@ import type * as Fs from "node:fs";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HolderError } from "../../src/holder/config.js";
 import { openState, type OpenStateInput } from "../../src/holder/state.js";
 import { tempDir } from "../support/db.js";
 
 // Faults between the steps of a write of the holder's state (architecture.md §16.14 4d-2, B2): `node:fs` and
 // `node:crypto` pass through, except where a test arms a fault. No process is killed; every value is invented.
 
-const faults = vi.hoisted(() => ({ rename: 0, link: 0, tmpRandom: null as Buffer | null }));
+/** `rename`: the n-th rename from now fails (1 = the next one), the ones before it pass. */
+const faults = vi.hoisted(() => ({ rename: 0, tmpRandom: null as Buffer | null }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const real = await importOriginal<typeof Fs>();
-  const injected = (): Error => Object.assign(new Error("injected fault"), { code: "EIO" });
   return {
     ...real,
     renameSync: (from: string, to: string): void => {
       if (faults.rename > 0) {
         faults.rename -= 1;
-        throw injected();
+        if (faults.rename === 0) throw Object.assign(new Error("injected fault"), { code: "EIO" });
       }
       real.renameSync(from, to);
-    },
-    linkSync: (from: string, to: string): void => {
-      if (faults.link > 0) {
-        faults.link -= 1;
-        if (faults.link === 0) throw injected();
-      }
-      real.linkSync(from, to);
     },
   };
 });
@@ -48,7 +40,6 @@ function input(dir: string): OpenStateInput {
 
 afterEach(() => {
   faults.rename = 0;
-  faults.link = 0;
   faults.tmpRandom = null;
 });
 
@@ -68,20 +59,18 @@ describe("a fault between the steps of a write", () => {
     expect(again.current().fresh).toBe(true);
   });
 
-  it("in the middle of a fresh start: the directory is corrupt and never starts fresh over it", () => {
+  it("a fresh start cut before the rename of state.json stays fresh: the next start completes it", () => {
     const dir = join(tempDir("holder-crash-"), "state");
-    faults.link = 3;
+    // Four empty core files are renamed into place, the fifth rename is state.json.
+    faults.rename = 5;
     expect(() => openState(input(dir))).toThrow("injected fault");
     expect(existsSync(join(dir, "state.json"))).toBe(false);
+    expect(existsSync(join(dir, "revocations.jsonl"))).toBe(true);
     expect(existsSync(join(dir, "lock"))).toBe(false);
-    let code: string | undefined;
-    try {
-      openState(input(dir)).release();
-    } catch (error) {
-      if (!(error instanceof HolderError)) throw error;
-      code = error.code;
-    }
-    expect(code).toBe("sealed-holder-state-corrupt");
+    const again = openState(input(dir));
+    again.release();
+    expect(again.started).toBe("fresh");
+    expect(again.current().fresh).toBe(true);
   });
 
   it("a temporary name another writer holds is never overwritten: the write fails instead (O_EXCL)", async () => {

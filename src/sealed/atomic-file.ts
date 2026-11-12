@@ -57,31 +57,21 @@ export function writeAtomically(dir: string, name: string, content: string, opti
   syncDirectory(dir);
 }
 
-/**
- * Creates the lock file `path` exclusively (0600) and returns its release; an existing one is `FileLockBusy`. For a
- * lock held across awaits, as the holder's `run` holds its `state_dir` (16.14 4d-2).
- */
-export function takeLock(path: string): () => void {
-  let fd: number;
-  try {
-    fd = openSync(path, "wx", 0o600);
-  } catch (error) {
-    if (errnoOf(error) === "EEXIST") throw new FileLockBusy(path);
-    throw error;
-  }
-  return () => {
-    closeSync(fd);
-    rmSync(path, { force: true });
-  };
-}
-
 /** Runs `run` while `dir/<name>.lock` exists, created exclusively; another holder of the lock gets `FileLockBusy`. */
 export function withLock<T>(dir: string, name: string, run: () => T): T {
-  const release = takeLock(join(dir, `${name}.lock`));
+  const lock = join(dir, `${name}.lock`);
+  let fd: number;
+  try {
+    fd = openSync(lock, "wx", 0o600);
+  } catch (error) {
+    if (errnoOf(error) === "EEXIST") throw new FileLockBusy(lock);
+    throw error;
+  }
   try {
     return run();
   } finally {
-    release();
+    closeSync(fd);
+    rmSync(lock, { force: true });
   }
 }
 
