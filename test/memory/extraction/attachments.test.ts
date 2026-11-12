@@ -507,7 +507,10 @@ describe("a mail over its job limit (D436)", () => {
     worlds.push(w);
     storeMail(w, [file("Abschlag Strom März: 84,00 EUR, fällig am 15.04.2026.", "text-layer")]);
     const [claimed] = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
-    expect(ClaimedJob.parse(claimed).max_tokens).toBe(1_000_000);
+    // The runner may spend what the claim reserved, not the limit (security finding jobs.ts).
+    const granted = ClaimedJob.parse(claimed).max_tokens;
+    expect(granted).toBe(w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().get());
+    expect(granted).toBeLessThan(1_000_000);
     const status = extractionStatus(w.db, "acme", w.settings, w.now.at);
     expect(status.source_kinds.mail.reserve_usd_job).toBeGreaterThan(0);
     expect(status.source_kinds.mail.reserve_usd_job).toBeLessThan(0.5);

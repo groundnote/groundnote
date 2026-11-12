@@ -8,7 +8,10 @@ import { ClaimedJob, ContextPack, ExtractionResult } from "../../../src/contract
 import { ApiResult, apiFormSchema, DETAILS_GUIDE, fromApiForm } from "../../../src/extraction/api-form.js";
 import { anthropicModel, apiSchema } from "../../../src/extraction/anthropic.js";
 import { CLAUDE_ARGS, claudeCliModel, parseCliAnswer } from "../../../src/extraction/claude-cli.js";
+import { health, measureOpen, reservationOf } from "../../../src/extraction/jobs.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
+import { currentProfileHash } from "../../../src/extraction/profile.js";
+import { reservationsUsd } from "../../../src/config/memory/index.js";
 import { ModelExtractionProbe, ModelRunner, type JobSource } from "../../../src/extraction/runner.js";
 import { jsonLogger } from "../../../src/log.js";
 import { commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, world, type World } from "./setup.js";
@@ -110,7 +113,7 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
   });
 
-  it("holds the job's limit when the estimate falls short: no call past it, the job ends token-limit (security finding runner.ts)", async () => {
+  it("holds what the claim granted when the estimate falls short: no call past it, the job ends token-limit (security findings runner.ts, jobs.ts)", async () => {
     const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } }));
     worlds.push(w);
     const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(600)}` });
@@ -125,11 +128,37 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
       },
     };
     expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
-    expect(caps).toHaveLength(2);
-    expect(caps[1]).toBeLessThan(100_000 - 60_200);
+    const granted = w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().get() as number;
+    expect(granted).toBeLessThan(60_200);
+    expect(caps).toHaveLength(1);
+    expect(caps[0]).toBeLessThan(granted);
     expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"failed","error":"token-limit:100000"}');
     const used = w.db.prepare("SELECT sum(input_tokens + output_tokens) FROM extraction_usage").pluck().get() as number;
-    expect(used).toBeLessThanOrEqual(100_000 + call.input_tokens + call.output_tokens);
+    expect(used).toBeLessThanOrEqual(granted + call.input_tokens + call.output_tokens);
+  });
+
+  it("keeps two parallel claims within the rest of the month when the model spends more than estimated: at most one call over each grant (security finding jobs.ts)", async () => {
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL }, budgets: { extraction_usd_month: 100 } }));
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(600)}` });
+    for (const id of [SOURCE, "jamie:m2"]) {
+      seedMeeting(w.db, id, [1, 2, 3, 4, 5, 6].map(long));
+      new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: id, version: 1, extract: true });
+    }
+    measureOpen(w.db);
+    const reserveUsd = reservationsUsd(w.settings.memory.extraction);
+    if (reserveUsd === undefined) throw new Error("a model with a price expected");
+    const needs = w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().all() as number[];
+    // The rest of the month holds exactly the two reservations.
+    const rest = needs.reduce((sum, need) => sum + reservationOf({ reserveUsd, limits: w.settings.memory.extraction.max_tokens_per_job }, "jamie", need), 0);
+    w.settings.memory.budgets.extraction_usd_month = rest;
+    // Each call spends far more output than estimated; at the list price of claude-sonnet-5-5 (2 and 10 USD per million).
+    const call = { input_tokens: 200, output_tokens: 60_000, cost_usd: null };
+    const callUsd = (call.input_tokens * 2 + call.output_tokens * 10) / 1_000_000;
+    const model = { complete: () => Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: call }) };
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(2)).toBe(2);
+    expect(w.db.prepare("SELECT count(DISTINCT job_id) FROM extraction_usage").pluck().get()).toBe(2);
+    expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).spent_usd_month).toBeLessThanOrEqual(rest + 2 * callUsd);
   });
 
   it("tries once more with the remedy in the prompt after a refused output", async () => {

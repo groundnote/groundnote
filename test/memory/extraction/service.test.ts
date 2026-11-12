@@ -333,7 +333,10 @@ describe("acceptance §2", () => {
       const meeting = jobs.find((j) => j.windows[0]?.pack.source.id === SOURCE);
       const chat = jobs.find((j) => j.windows[0]?.pack.source.id === CHAT);
       if (meeting === undefined || chat === undefined) throw new Error("both jobs expected");
-      expect([meeting.max_tokens, chat.max_tokens]).toEqual([400_000, 50_000]);
+      // Each runs on what its claim granted and reserved, its need below the limit of its kind (security finding jobs.ts).
+      const needOf = (id: string): unknown => w.db.prepare("SELECT need_tokens FROM extraction_job WHERE id = ?").pluck().get(id);
+      expect([meeting.max_tokens, chat.max_tokens]).toEqual([needOf(meeting.job), needOf(chat.job)]);
+      expect(chat.max_tokens).toBeLessThan(50_000);
       expect(await deliver(w, chat, result(), { input_tokens: 50_000, output_tokens: 200, cost_usd: null })).toMatchObject({ ok: true, response: { outcome: { state: "failed", error: "token-limit:50000" } } });
       expect(await deliver(w, meeting, result(), { input_tokens: 50_000, output_tokens: 200, cost_usd: null })).toMatchObject({ ok: true, response: { outcome: { state: "done" } } });
       const status = extractionStatus(w.db, "acme", w.settings, w.now.at);
@@ -425,6 +428,23 @@ describe("acceptance §2", () => {
       expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
       expect(w.db.prepare("SELECT state FROM extraction_job WHERE source_id = ?").get(SOURCE)).toEqual({ state: "skipped" });
       expect((await claimOne(w)).windows[0]?.pack.source.id).toBe("jamie:m2");
+    });
+
+    it("sends a claimed job back to budget when its exact need no longer fits the cap, and runs it once the cap has room (security finding jobs.ts)", async () => {
+      const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } }));
+      // An estimate from the text far below what prepare measures, as candidates and the frame can make it.
+      measureOpen(w.db);
+      w.db.prepare("UPDATE extraction_job SET need_tokens = 1000").run();
+      capAt(w, 2 * reservation(w));
+      expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+      const held = w.db.prepare("SELECT state, outcome, need_tokens AS need, (SELECT count(*) FROM extraction_claim) AS frames FROM extraction_job").get() as { need: number };
+      expect(held).toMatchObject({ state: "budget", outcome: '{"state":"budget"}', frames: 0 });
+      expect(held.need).toBeGreaterThan(2000);
+      expect(w.db.prepare("SELECT count(*) FROM extraction_usage").pluck().get()).toBe(0);
+      expect(w.logs.some((line) => line.includes("extraction-cap-held"))).toBe(true);
+      expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
+      capAt(w, reservation(w));
+      expect((await claimOne(w)).max_tokens).toBe(held.need);
     });
 
     it("frees the reservation of a lease that ran out", async () => {

@@ -15,7 +15,7 @@ import {
 } from "../contracts/extraction.js";
 import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
-import { extractionBatchOn, extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
+import { BATCH_PRICE_FACTOR, extractionBatchOn, extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
@@ -35,6 +35,9 @@ import {
   leaseSecondsFor,
   leaseMatches,
   mayExtract,
+  fitsCap,
+  grantedTokens,
+  holdForCap,
   measureOpen,
   needTokens,
   recordJobUsage,
@@ -43,6 +46,7 @@ import {
   sweep,
   tokensUsed,
   transientFailure,
+  type ClaimCap,
   type JobRow,
   type LaneFilter,
   type Rejection,
@@ -89,6 +93,14 @@ interface ClaimFrame {
 }
 
 /** One delivery holding its mark (`beginDelivery`). */
+/** A job as `claimDue` handed it out, with the cap its reservation was taken from and the price factor of its lane. */
+interface Claim {
+  row: JobRow;
+  token: string;
+  cap: ClaimCap;
+  factor: number;
+}
+
 interface Delivery {
   db: Db;
   row: JobRow;
@@ -149,14 +161,15 @@ export class ExtractionService {
     if (applyBudget(db, cap, now, extractionBatchOn(this.deps.settings.memory, scope))) return [];
     const claimed: ClaimedJob[] = [];
     for (const { row, token } of claimDue(db, hash, runner, limit, cap, this.leaseSeconds, now, lane)) {
-      const job = await this.prepare(db, scope, row, token, profile.model, profile.kinds);
+      const job = await this.prepare(db, scope, { row, token, cap, factor: lane === "batch" ? BATCH_PRICE_FACTOR : 1 }, profile.model, profile.kinds);
       if (job !== null) claimed.push(job);
     }
     return claimed;
   }
 
   /** The windows of a claimed job, or null when it ended at once (skipped, empty) or failed transiently. */
-  private async prepare(db: Db, scope: string, row: JobRow, token: string, model: string, kinds: ClaimedJob["windows"][number]["pack"]["kinds"]): Promise<ClaimedJob | null> {
+  private async prepare(db: Db, scope: string, claim: Claim, model: string, kinds: ClaimedJob["windows"][number]["pack"]["kinds"]): Promise<ClaimedJob | null> {
+    const { row, token } = claim;
     const now = this.deps.now();
     const version = this.readable(db, row);
     if (version === undefined) {
@@ -205,9 +218,17 @@ export class ExtractionService {
       rendered.map((w) => w.prompt),
       schema,
     );
+    const exact = neededWithRetry(need);
     recordNeed(db, row.id, need);
-    if (neededWithRetry(need) > limit) {
-      holdForJobLimit(db, row.id, neededWithRetry(need), now);
+    if (exact > limit) {
+      holdForJobLimit(db, row.id, exact, now);
+      return null;
+    }
+    // The claim reserved the estimate from the text (D436): a larger exact need must still fit the cap, else the job
+    // waits in budget instead of running on a reservation too small for what it may spend.
+    if (exact > (row.need_tokens ?? limit) && !fitsCap(db, claim.cap, row, exact, claim.factor, now)) {
+      holdForCap(db, row.id, now);
+      this.deps.log.info("extraction-cap-held", { scope, job: row.id, need: exact });
       return null;
     }
     const insert = db.prepare(
@@ -220,7 +241,8 @@ export class ExtractionService {
         insert.run(row.id, row.source_id, bounds.index, bounds.count, bounds.first, bounds.last, JSON.stringify(refs), JSON.stringify(pack.participants.map((p) => ({ n: p.n, entity: p.entity }))));
       }
     })();
-    const maxTokens = Math.max(1, limit - tokensUsed(db, row.id));
+    // Exactly what the claim reserves (`grantedTokens`), less what earlier attempts of the job booked.
+    const maxTokens = Math.max(1, grantedTokens(exact, limit - tokensUsed(db, row.id)));
     const leaseUntil = extendLease(db, row.id, leaseSecondsFor(this.leaseSeconds, rendered.length), now);
     return {
       job: row.id,

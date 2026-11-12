@@ -197,8 +197,8 @@ export function spentUsd(db: Db, zone: string, now: Date): number {
 }
 
 /**
- * The monthly cap of a scope and what each claimed job holds of it until it ends: the most a job of its kind can
- * be booked at (`maxCostUsd`), so jobs leased at the same time cannot pass the cap together.
+ * The monthly cap of a scope and what each claimed job holds of it until it ends: the tokens its claim grants
+ * (`grantedTokens`) at the dearest rate, so jobs leased at the same time cannot pass the cap together (D436).
  */
 export interface ClaimCap {
   usd: number;
@@ -273,11 +273,17 @@ export function measureOpen(db: Db): number {
 }
 
 /**
- * What one job reserves of the cap (D436): its need at the price of its kind's reservation, at most the reservation of
- * its kind's `max_tokens_per_job`; a job not measured yet reserves that limit.
+ * The tokens a claim grants its job (D436): its need with one retry, at most `limit`; `limit` while it is not measured.
+ * The one value the reservation of the claim and the `max_tokens` the runner may spend both come from, so no job can
+ * spend more of the cap than it holds (security finding jobs.ts).
  */
+export function grantedTokens(need: number | null, limit: number): number {
+  return need === null ? limit : Math.min(need, limit);
+}
+
+/** What one job reserves of the cap (D436): the tokens its claim grants, at the price of its kind's reservation. */
 export function reservationOf(cap: Pick<ClaimCap, "reserveUsd" | "limits">, kind: ExtractionSourceKind, need: number | null): number {
-  return need === null ? cap.reserveUsd[kind] : cap.reserveUsd[kind] * Math.min(1, need / cap.limits[kind]);
+  return cap.reserveUsd[kind] * (grantedTokens(need, cap.limits[kind]) / cap.limits[kind]);
 }
 
 /** Per kind, the largest reservation an open job holds or will hold; the limit's while one is unmeasured or none is open. */
@@ -305,10 +311,22 @@ export function needTokens(db: Db, id: string): number | null {
  * call (D436); its lease and claim frames go, and `releaseJobLimit` lets it run once the limit allows `need`.
  */
 export function holdForJobLimit(db: Db, id: string, need: number, now: Date): void {
+  holdClaimed(db, id, { state: "budget", reason: "job-limit", need }, now);
+}
+
+/**
+ * A claimed job whose exact need no longer fits the cap waits in `budget` without a call (D436); `applyBudget` queues
+ * it again once the cap has room for that need.
+ */
+export function holdForCap(db: Db, id: string, now: Date): void {
+  holdClaimed(db, id, { state: "budget" }, now);
+}
+
+function holdClaimed(db: Db, id: string, outcome: Record<string, unknown>, now: Date): void {
   db.transaction(() => {
     db.prepare(
       `UPDATE extraction_job SET state = 'budget', outcome = ?, lease_sha256 = NULL, lease_until = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?`,
-    ).run(JSON.stringify({ state: "budget", reason: "job-limit", need }), iso(now), id);
+    ).run(JSON.stringify(outcome), iso(now), id);
     db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(id);
   })();
 }
@@ -332,13 +350,7 @@ export function releaseJobLimit(db: Db, limits: Readonly<Record<ExtractionSource
  * batch reserves at `factor` (D415).
  */
 function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date, factor: number): JobRow[] {
-  const claimed = db
-    .prepare(`SELECT ${KIND_OF_JOB} AS kind, need_tokens AS need FROM extraction_job WHERE state = 'claimed'`)
-    .all() as { kind: string | null; need: number | null }[];
-  let held =
-    spentUsd(db, cap.zone, now) +
-    batchReservedUsd(db) +
-    claimed.reduce((sum, c) => sum + reservationOf(cap, extractionKindOf(c.kind, "claimed"), c.need), 0);
+  let held = heldUsd(db, cap, now, null);
   const taken: JobRow[] = [];
   for (const row of due) {
     const reserve = reservationOf(cap, row.source_kind, row.need_tokens) * factor;
@@ -349,6 +361,22 @@ function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date, fac
     taken.push(row);
   }
   return taken;
+}
+
+/** What the cap holds now: booked cost, open batches and the reservation of every claimed job but `except`. */
+function heldUsd(db: Db, cap: ClaimCap, now: Date, except: string | null): number {
+  const claimed = db
+    .prepare(`SELECT ${KIND_OF_JOB} AS kind, need_tokens AS need FROM extraction_job WHERE state = 'claimed' AND id IS NOT ?`)
+    .all(except) as { kind: string | null; need: number | null }[];
+  return spentUsd(db, cap.zone, now) + batchReservedUsd(db) + claimed.reduce((sum, c) => sum + reservationOf(cap, extractionKindOf(c.kind, "claimed"), c.need), 0);
+}
+
+/**
+ * Whether a claimed job still fits the cap at the exact need `prepare` measured (D436). Its claim reserved the
+ * estimate from the text; a larger need must fit next to all else the cap holds, at the price of its lane (`factor`).
+ */
+export function fitsCap(db: Db, cap: ClaimCap, job: Pick<JobRow, "id" | "source_kind">, need: number, factor: number, now: Date): boolean {
+  return heldUsd(db, cap, now, job.id) + reservationOf(cap, job.source_kind, need) * factor <= cap.usd;
 }
 
 /** The reservation every open batch of the scope holds of the cap until it is collected or given up (D415). */
