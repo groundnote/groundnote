@@ -97,3 +97,91 @@ docker port groundnote
   step 4; the network of step 2 can stay, or go with `docker network rm groundnote-net` once no container uses it.
 - Replace the key: `groundnote keyholder channel init --force`, restart, and give every holder the new pin; a
   holder with the old pin refuses the host until then.
+
+## On the always-on holder's machine
+
+The holder dials the channel from its own machine, as its own user (the holder user), never as root. It releases
+nothing yet: releases come with a later part of the sealed store, and until then the holder only pins its chains,
+keeps its state, watches its stop and sends events and a heartbeat.
+
+1. Write the holder's file `groundnote-holder.json` (0600, owned by the holder user). Every path is absolute; both
+   URLs are `https`, any other scheme is refused. All values here are invented:
+
+   ```json
+   {
+     "instance": "inst-a",
+     "holder": "h-abcd1234",
+     "kind": "always-on",
+     "host": { "url": "https://10.0.0.2:8443", "channel_spki_sha256": "<the 64 hex characters of step 5>" },
+     "auth_key": "/Users/holder/.groundnote/auth",
+     "signing_key": "/Users/holder/.groundnote/signing",
+     "ssh_keygen": "/usr/bin/ssh-keygen",
+     "state_dir": "/Users/holder/.groundnote/state",
+     "heartbeat": { "deadman_url": "https://<your dead-man check>/<its id>" },
+     "notifier_url": "https://<your notifier>/<its hook>"
+   }
+   ```
+
+   `state_dir` holds the holder's durable state (0700, files 0600). Its parent must exist; the first start makes it.
+   The dead-man check raises its alarm after 15 minutes without a ping; the holder pings every 5 minutes with a plain
+   GET and nothing else.
+
+2. Bootstrap each scope once, on this machine, with an expectation file (`groundnote-sealed-expect/1`, 0600) of the
+   values a person compared over a second channel, the same file `sealed chain pin --expect` takes:
+
+   ```sh
+   groundnote keyholder first-use --config ~/.groundnote/groundnote-holder.json --scope acme --expect acme.expect.json
+   ```
+
+   A difference is `ALARM sealed-first-use-mismatch` (exit 3) and pins nothing.
+
+3. Run the holder as a service of the holder user (launchd on macOS). It holds the lock of `state_dir`; a second
+   `run` on the same directory answers `sealed-holder-state-busy`. SIGTERM ends it and removes the lock; a crash or
+   a power loss leaves `state_dir/lock` behind, and the next start answers `sealed-holder-state-busy` until you
+   checked that no `run` is left and removed the file.
+
+   ```sh
+   groundnote keyholder run --config ~/.groundnote/groundnote-holder.json
+   ```
+
+   The first start in an empty `state_dir` is a **fresh state**: a new state id, every core file written, and the
+   event `sealed-holder-fresh`. A `state_dir` with a core file missing or unreadable does not start
+   (`sealed-holder-state-corrupt`) and never starts fresh over it. Wider rights or another owner refuse the start
+   (`sealed-holder-state-permissions`). A host that shows another channel key than the pin is
+   `sealed-channel-key-mismatch`: the holder sends nothing to it.
+
+### Stop and resume
+
+- **Stop** at once, whether or not the service runs, as the holder user:
+
+  ```sh
+  groundnote keyholder stop --config ~/.groundnote/groundnote-holder.json --reason "host looks changed"
+  ```
+
+  The running holder sees it within a second, without a restart, and sends `sealed-holder-stop`. Deleting the stop
+  file lifts nothing while the service runs. A stop written with `sudo` stops too, but belongs to root: the holder
+  then refuses to start (`sealed-holder-state-permissions`) until root removes the file. This fails closed.
+- **Resume** only with the service stopped (`sealed-holder-state-busy` otherwise):
+
+  ```sh
+  groundnote keyholder resume --config ~/.groundnote/groundnote-holder.json
+  ```
+
+  It removes exactly the stop files it read; one added meanwhile stays. Out of a fresh state it refuses with
+  `sealed-holder-fresh-unlisted` while a scope the holder serves has no signed revocation list for its state id;
+  those lists arrive with a later part, so until then a fresh holder with a pinned scope stays fresh.
+
+### After a restore of `state_dir`
+
+A `state_dir` restored from a backup lacks what was written since: revocations, journal lines, pins. After every
+restore, with the service stopped, run:
+
+```sh
+groundnote keyholder reset-state --config ~/.groundnote/groundnote-holder.json
+```
+
+It keeps the files and writes a new state id and `fresh: true`, so the holder releases nothing until it holds the
+signed lists for that state.
+
+Two `state_dir`s with the same holder file run as two holders with their own counts; `sealed-holder-duplicate` on
+the host warns where it sees both. Give each holder one `state_dir`.

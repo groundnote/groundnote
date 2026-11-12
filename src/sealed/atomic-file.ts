@@ -57,20 +57,42 @@ export function writeAtomically(dir: string, name: string, content: string, opti
   syncDirectory(dir);
 }
 
-/** Runs `run` while `dir/<name>.lock` exists, created exclusively; another holder of the lock gets `FileLockBusy`. */
-export function withLock<T>(dir: string, name: string, run: () => T): T {
-  const lock = join(dir, `${name}.lock`);
+/**
+ * Creates the lock file `path` exclusively (0600) and returns its release; an existing one is `FileLockBusy`. For a
+ * lock held across awaits, as the holder's `run` holds its `state_dir` (16.14 4d-2).
+ */
+export function takeLock(path: string): () => void {
   let fd: number;
   try {
-    fd = openSync(lock, "wx", 0o600);
+    fd = openSync(path, "wx", 0o600);
   } catch (error) {
-    if (errnoOf(error) === "EEXIST") throw new FileLockBusy(lock);
+    if (errnoOf(error) === "EEXIST") throw new FileLockBusy(path);
     throw error;
   }
+  return () => {
+    closeSync(fd);
+    rmSync(path, { force: true });
+  };
+}
+
+/** Runs `run` while `dir/<name>.lock` exists, created exclusively; another holder of the lock gets `FileLockBusy`. */
+export function withLock<T>(dir: string, name: string, run: () => T): T {
+  const release = takeLock(join(dir, `${name}.lock`));
   try {
     return run();
   } finally {
-    closeSync(fd);
-    rmSync(lock, { force: true });
+    release();
   }
+}
+
+/** Appends `line` and a newline to `dir/name` (0600 when new) and syncs it and the directory, which a new file enters. */
+export function appendSynced(dir: string, name: string, line: string): void {
+  const fd = openSync(join(dir, name), "a", 0o600);
+  try {
+    writeSync(fd, `${line}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  syncDirectory(dir);
 }

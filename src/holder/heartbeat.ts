@@ -1,0 +1,53 @@
+import { lookup } from "node:dns/promises";
+import { BlockList, isIP } from "node:net";
+import { networkInterfaces } from "node:os";
+import type { Logger } from "../log.js";
+import type { HttpsTransport } from "./https.js";
+
+/**
+ * The holder's sign of life (docs/architecture.md §16.14 4d-2, P18, F4, V5): a plain GET of `heartbeat.deadman_url`
+ * every 5 minutes while the process runs, nothing added to the URL, no body, no header of its own, so it carries no
+ * content, code, subject or scope. A 3xx is not followed and counts as a failed ping, like no answer (V6); the alarm
+ * after 15 minutes without a ping is the service's.
+ */
+
+export const HEARTBEAT_INTERVAL_MS = 5 * 60_000;
+
+export function startHeartbeat(input: { url: string; transport: HttpsTransport; log: Logger; intervalMs?: number }): { stop: () => void } {
+  let stopped = false;
+  const ping = async (): Promise<void> => {
+    const result = await input.transport({ method: "GET", url: input.url });
+    // The status only: the URL may hold the check's token.
+    if (!result.ok && !stopped) input.log.warn("holder-heartbeat-failed", { status: result.status });
+  };
+  void ping();
+  const timer = setInterval(() => void ping(), input.intervalMs ?? HEARTBEAT_INTERVAL_MS);
+  return {
+    stop: () => {
+      stopped = true;
+      clearInterval(timer);
+    },
+  };
+}
+
+function loopback(address: string): boolean {
+  const list = new BlockList();
+  list.addSubnet("127.0.0.0", 8, "ipv4");
+  list.addAddress("::1", "ipv6");
+  const plain = address.replace(/^::ffff:/, "");
+  return isIP(plain) !== 0 && list.check(plain, isIP(plain) === 4 ? "ipv4" : "ipv6");
+}
+
+/**
+ * The self-check of S7: the host's address resolves to loopback or to one of this machine's own addresses, so host
+ * and holder share a machine. A warning only (event `sealed-holder-same-machine`), as on the host (F3).
+ */
+export async function hostOnThisMachine(
+  host: string,
+  resolve: (host: string) => Promise<string[]> = async (name) => (isIP(name) === 0 ? (await lookup(name, { all: true })).map((entry) => entry.address) : [name]),
+  own: () => string[] = () => Object.values(networkInterfaces()).flatMap((list) => (list ?? []).map((entry) => entry.address)),
+): Promise<boolean> {
+  const addresses = await resolve(host);
+  const mine = new Set(own());
+  return addresses.some((address) => loopback(address) || mine.has(address.replace(/^::ffff:/, "")));
+}

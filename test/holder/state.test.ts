@@ -1,0 +1,250 @@
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { HolderError } from "../../src/holder/config.js";
+import { CORE_FILES, openState, SerialWriter, STOP_DIR, type OpenStateInput } from "../../src/holder/state.js";
+import { addStop, liftStops, readStops, resetState, resume, StopWatch } from "../../src/holder/stop.js";
+import { tempDir } from "../support/db.js";
+
+// The durable state of the always-on holder (architecture.md §16.14 4d-2). Every directory is a fresh tmpdir; nothing real.
+
+const UID = process.getuid?.() ?? -1;
+const NOW = new Date("2026-11-12T10:00:00.000Z");
+
+function input(dir: string, overrides: Partial<OpenStateInput> = {}): OpenStateInput {
+  return { dir, instance: "inst-a", now: NOW, uid: UID, ...overrides };
+}
+
+function stateDir(): string {
+  return join(tempDir("holder-state-"), "state");
+}
+
+function codeOf(run: () => unknown): string | undefined {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof HolderError) return error.code;
+    throw error;
+  }
+  return undefined;
+}
+
+async function codeOfAsync(run: () => Promise<unknown>): Promise<string | undefined> {
+  try {
+    await run();
+  } catch (error) {
+    if (error instanceof HolderError) return error.code;
+    throw error;
+  }
+  return undefined;
+}
+
+function stateJson(dir: string): { state_id: string; fresh: boolean; created_at: string } {
+  return JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as { state_id: string; fresh: boolean; created_at: string };
+}
+
+describe("fresh start and layout (T2, U5, V2)", () => {
+  it("a new state_dir starts fresh with a new state id, every core file of the layout, 0700 and 0600", () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    state.release();
+    expect(state.started).toBe("fresh");
+    expect(state.current().fresh).toBe(true);
+    expect(state.current().state_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(state.current().layout).toEqual([...CORE_FILES]);
+    for (const file of CORE_FILES) expect(existsSync(join(dir, file))).toBe(true);
+    expect(lstatSync(dir).mode & 0o777).toBe(0o700);
+    expect(lstatSync(join(dir, "state.json")).mode & 0o777).toBe(0o600);
+    expect(lstatSync(join(dir, "pins")).mode & 0o777).toBe(0o700);
+  });
+
+  it("a second start finds every core file and keeps the state; an emptied state_dir starts fresh with another id", () => {
+    const dir = stateDir();
+    const first = openState(input(dir));
+    first.release();
+    const second = openState(input(dir));
+    second.release();
+    expect(second.started).toBe("existing");
+    expect(second.current().state_id).toBe(first.current().state_id);
+    for (const file of readdirSync(dir)) rmSync(join(dir, file), { recursive: true });
+    const third = openState(input(dir));
+    third.release();
+    expect(third.started).toBe("fresh");
+    expect(third.current().state_id).not.toBe(first.current().state_id);
+  });
+
+  it.each(CORE_FILES.filter((file) => file !== "state.json"))("without %s it is corrupt and never starts fresh, also without stop.d/", (file) => {
+    const dir = stateDir();
+    openState(input(dir)).release();
+    rmSync(join(dir, file), { recursive: true });
+    expect(existsSync(join(dir, STOP_DIR))).toBe(false);
+    expect(codeOf(() => openState(input(dir)))).toBe("sealed-holder-state-corrupt");
+    expect(existsSync(join(dir, "lock"))).toBe(false);
+  });
+
+  it("without state.json, or with a core file that does not parse, it is corrupt", () => {
+    const dir = stateDir();
+    openState(input(dir)).release();
+    writeFileSync(join(dir, "hash-pins.json"), "{", { mode: 0o600 });
+    expect(codeOf(() => openState(input(dir)))).toBe("sealed-holder-state-corrupt");
+    const other = stateDir();
+    openState(input(other)).release();
+    rmSync(join(other, "state.json"));
+    expect(codeOf(() => openState(input(other)))).toBe("sealed-holder-state-corrupt");
+  });
+
+  it("survives a kill between write and rename: a left temporary file changes nothing", () => {
+    const dir = stateDir();
+    const first = openState(input(dir));
+    first.release();
+    writeFileSync(join(dir, ".state.json.0123456789ab.tmp"), '{"half":', { mode: 0o600 });
+    const second = openState(input(dir));
+    second.release();
+    expect(second.current()).toEqual(first.current());
+  });
+
+  it("reset-state keeps the files and writes a new state id, created_at now and fresh true", async () => {
+    const dir = stateDir();
+    const first = openState(input(dir));
+    first.release();
+    await resume(input(dir));
+    expect(stateJson(dir).fresh).toBe(false);
+    const later = new Date("2026-11-13T08:00:00.000Z");
+    const reset = await resetState(input(dir, { now: later }));
+    expect(reset.state_id).not.toBe(first.current().state_id);
+    expect(stateJson(dir)).toMatchObject({ state_id: reset.state_id, fresh: true, created_at: later.toISOString() });
+    expect(existsSync(join(dir, "revocations.jsonl"))).toBe(true);
+  });
+});
+
+describe("one run per state_dir and its rights (T5, U7)", () => {
+  it("a second open while the lock is held answers sealed-holder-state-busy", () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    expect(codeOf(() => openState(input(dir)))).toBe("sealed-holder-state-busy");
+    state.release();
+    openState(input(dir)).release();
+  });
+
+  it("a state_dir or a file with wider rights than 0700 and 0600 refuses the start", () => {
+    const dir = stateDir();
+    openState(input(dir)).release();
+    chmodSync(dir, 0o750);
+    expect(codeOf(() => openState(input(dir)))).toBe("sealed-holder-state-permissions");
+    chmodSync(dir, 0o700);
+    chmodSync(join(dir, "revocations.jsonl"), 0o644);
+    expect(codeOf(() => openState(input(dir)))).toBe("sealed-holder-state-permissions");
+  });
+
+  it("a stop file owned by root refuses the start: fail-closed until root removes it", () => {
+    const dir = stateDir();
+    openState(input(dir)).release();
+    const name = addStop(dir, { reason: "written as root", by: "person", now: NOW });
+    const rootOwned = join(dir, STOP_DIR, name);
+    const statOf = (path: string): Stats => {
+      const stat = lstatSync(path);
+      return path === rootOwned ? Object.assign(Object.create(Object.getPrototypeOf(stat) as object) as Stats, stat, { uid: 0 }) : stat;
+    };
+    expect(codeOf(() => openState(input(dir, { statOf })))).toBe("sealed-holder-state-permissions");
+  });
+});
+
+describe("the serial writer (R13)", () => {
+  it("writes never interleave: a task starts when the one before it ended, also after a failure", async () => {
+    const writer = new SerialWriter();
+    const seen: string[] = [];
+    const task = (name: string, fail = false) => async (): Promise<void> => {
+      seen.push(`${name}:start`);
+      await new Promise((done) => setTimeout(done, 5));
+      seen.push(`${name}:end`);
+      if (fail) throw new Error(name);
+    };
+    const a = writer.run(task("a", true));
+    const b = writer.run(task("b"));
+    const c = writer.run(task("c"));
+    await expect(a).rejects.toThrow("a");
+    await Promise.all([b, c]);
+    expect(seen).toEqual(["a:start", "a:end", "b:start", "b:end", "c:start", "c:end"]);
+  });
+
+  it("the spool and the stop never share a temporary name", async () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    const names = new Set<string>();
+    await Promise.all(
+      Array.from({ length: 20 }, async (_, i) => {
+        names.add(addStop(dir, { reason: `stop ${String(i)}`, by: "person", now: NOW }));
+        await state.rewriteSpool("events.jsonl", [`{"n":${String(i)}}`]);
+      }),
+    );
+    state.release();
+    expect(names.size).toBe(20);
+    expect(readdirSync(join(dir, STOP_DIR)).filter((name) => name.startsWith("."))).toEqual([]);
+  });
+});
+
+describe("the holder stop (P15, T1, U3, U5)", () => {
+  it("stop works while the lock is held, never answers busy, and the watch sees it without a restart", () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    const watch = new StopWatch(dir);
+    expect(watch.check()).toEqual({ stopped: false, added: [] });
+    const name = addStop(dir, { reason: "host looks changed", by: "person", now: NOW });
+    expect(watch.check()).toEqual({ stopped: true, added: [name] });
+    state.release();
+  });
+
+  it("a stop file deleted while run runs lifts nothing; an unreadable stop counts as set", () => {
+    const dir = stateDir();
+    openState(input(dir)).release();
+    const watch = new StopWatch(dir);
+    const name = addStop(dir, { reason: "x", by: "person", now: NOW });
+    expect(watch.check().stopped).toBe(true);
+    rmSync(join(dir, STOP_DIR, name));
+    expect(watch.check()).toEqual({ stopped: true, added: [] });
+    const other = stateDir();
+    openState(input(other)).release();
+    mkdirSync(join(other, STOP_DIR), { mode: 0o700 });
+    writeFileSync(join(other, STOP_DIR, "stop-broken.json"), "not json", { mode: 0o600 });
+    expect(readStops(other).stops.get("stop-broken.json")).toBeNull();
+    expect(new StopWatch(other).check().stopped).toBe(true);
+    chmodSync(join(other, STOP_DIR), 0o000);
+    try {
+      expect(new StopWatch(other).check()).toEqual({ stopped: true, added: [".unreadable"] });
+    } finally {
+      chmodSync(join(other, STOP_DIR), 0o700);
+    }
+  });
+
+  it("resume while the lock is held answers sealed-holder-state-busy and removes nothing", async () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    const name = addStop(dir, { reason: "x", by: "person", now: NOW });
+    expect(await codeOfAsync(() => resume(input(dir)))).toBe("sealed-holder-state-busy");
+    expect(readdirSync(join(dir, STOP_DIR))).toEqual([name]);
+    state.release();
+  });
+
+  it("resume removes exactly the stops it read: one added between its read and its removal stays (U3)", async () => {
+    const dir = stateDir();
+    openState(input(dir)).release();
+    const first = addStop(dir, { reason: "first", by: "person", now: NOW });
+    const read = readStops(dir);
+    const late = addStop(dir, { reason: "late", by: "person", now: NOW });
+    expect(liftStops(dir, read)).toEqual([first]);
+    expect(readdirSync(join(dir, STOP_DIR))).toEqual([late]);
+    expect((await resume(input(dir))).removed).toEqual([late]);
+  });
+
+  it("stop and resume survive a restart", async () => {
+    const dir = stateDir();
+    openState(input(dir)).release();
+    addStop(dir, { reason: "x", by: "person", now: NOW });
+    openState(input(dir)).release();
+    expect(new StopWatch(dir).check().stopped).toBe(true);
+    await resume(input(dir));
+    openState(input(dir)).release();
+    expect(new StopWatch(dir).check().stopped).toBe(false);
+    expect(stateJson(dir).fresh).toBe(false);
+  });
+});

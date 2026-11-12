@@ -1,0 +1,125 @@
+import { randomBytes } from "node:crypto";
+import { request } from "node:http";
+import { isIP } from "node:net";
+import { connect, type TLSSocket } from "node:tls";
+import { canonicalJson } from "../sealed/chain.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, sha256Hex, type ChannelMessage } from "../sealed/channel.js";
+import { SEALED_CHANNEL_NAMESPACE, sshSign } from "../sealed/ssh-signature.js";
+import { channelAddress, HolderError, type HolderConfig } from "./config.js";
+
+/**
+ * The holder's side of the key-holder channel (docs/architecture.md §16.9, §16.14 4d-1, 4d-2). The host is pinned by
+ * the SHA-256 of the SPKI DER of the certificate it shows, as `keyholder channel init` prints it, never by a CA or by
+ * `getPeerCertificate().pubkey`; with another pin the socket is destroyed before a byte of the request is written
+ * (fail-closed, `sealed-channel-key-mismatch`). Every request is a `ChannelMessage` signed with the `auth_key` under
+ * `groundnote-sealed-channel`.
+ */
+
+const CONNECT_TIMEOUT_MS = 15_000;
+const SIGN_TIMEOUT_MS = 15_000;
+/** The answer of `chains` for every scope of a holder stays far below this. */
+const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
+
+/** Opens TLS 1.3 to the host and resolves only when the certificate's SPKI pin equals `pin`. */
+export function pinnedConnect(input: { host: string; port: number; pin: string; timeoutMs?: number }): Promise<TLSSocket> {
+  return new Promise((done, fail) => {
+    const socket = connect({ host: input.host, port: input.port, ...(isIP(input.host) === 0 ? { servername: input.host } : {}), rejectUnauthorized: false, minVersion: "TLSv1.3" });
+    socket.setTimeout(input.timeoutMs ?? CONNECT_TIMEOUT_MS, () => {
+      socket.destroy(new HolderError("sealed-holder-channel-failed", "the host did not complete the TLS handshake in time"));
+    });
+    socket.once("error", (error: Error) => {
+      fail(error instanceof HolderError ? error : new HolderError("sealed-holder-channel-failed", `no TLS connection to the host (${"code" in error ? String(error.code) : error.name})`));
+    });
+    socket.once("secureConnect", () => {
+      const cert = socket.getPeerX509Certificate();
+      const seen = cert === undefined ? null : sha256Hex(cert.publicKey.export({ type: "spki", format: "der" }));
+      if (seen !== input.pin) {
+        socket.destroy();
+        fail(new HolderError("sealed-channel-key-mismatch", "the host's channel key is not the one pinned in the holder's file; nothing was sent"));
+        return;
+      }
+      socket.setTimeout(0);
+      done(socket);
+    });
+  });
+}
+
+export interface ChannelAnswer {
+  status: number;
+  body: unknown;
+}
+
+export interface HolderClientDeps {
+  config: HolderConfig;
+  /** The checked absolute path of `ssh-keygen` (`trustedSshKeygen`). */
+  keygen: string;
+  /** What `ssh-keygen -Y sign` gets: `HOME` and the agent socket, nothing else. */
+  signEnv: { HOME: string; SSH_AUTH_SOCK?: string };
+  now: () => Date;
+}
+
+function bodyOf(raw: Buffer): unknown {
+  if (raw.length === 0) return null;
+  try {
+    return JSON.parse(raw.toString("utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+export class HolderClient {
+  constructor(private readonly deps: HolderClientDeps) {}
+
+  /** The signed message of one request, canonical, as the host checks it (16.14 4d-1). */
+  async signed(method: "GET" | "POST", path: string, body: Buffer): Promise<{ message: string; signature: string }> {
+    const message: ChannelMessage = {
+      v: 1,
+      instance: this.deps.config.instance,
+      holder: this.deps.config.holder,
+      method,
+      path,
+      body_sha256: sha256Hex(body),
+      at: this.deps.now().toISOString(),
+      nonce: randomBytes(32).toString("hex"),
+    };
+    const text = canonicalJson(message);
+    const signed = await sshSign({ keygen: this.deps.keygen, keyFile: this.deps.config.auth_key, namespace: SEALED_CHANNEL_NAMESPACE, bytes: Buffer.from(text, "utf8"), env: this.deps.signEnv, timeoutMs: SIGN_TIMEOUT_MS });
+    if (!signed.ok) throw new HolderError("sealed-holder-channel-failed", signed.started ? `ssh-keygen -Y sign exited with ${String(signed.exit)}` : "ssh-keygen could not be started");
+    return { message: text, signature: signed.signature };
+  }
+
+  async request(method: "GET" | "POST", path: string, body?: unknown): Promise<ChannelAnswer> {
+    const bytes = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body), "utf8");
+    const { message, signature } = await this.signed(method, path, bytes);
+    const address = channelAddress(this.deps.config);
+    const socket = await pinnedConnect({ ...address, pin: this.deps.config.host.channel_spki_sha256 });
+    return new Promise((done, fail) => {
+      const headers: Record<string, string> = {
+        [CHANNEL_MESSAGE_HEADER]: Buffer.from(message, "utf8").toString("base64"),
+        [CHANNEL_SIGNATURE_HEADER]: Buffer.from(signature, "utf8").toString("base64"),
+        "content-length": String(bytes.length),
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      };
+      const req = request({ host: address.host, port: address.port, method, path, headers, createConnection: () => socket, timeout: CONNECT_TIMEOUT_MS }, (res) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > MAX_ANSWER_BYTES) req.destroy(new HolderError("sealed-holder-channel-failed", "the host's answer is too long"));
+          else chunks.push(chunk);
+        });
+        res.on("end", () => {
+          socket.end();
+          done({ status: res.statusCode ?? 0, body: bodyOf(Buffer.concat(chunks)) });
+        });
+      });
+      req.on("timeout", () => req.destroy(new HolderError("sealed-holder-channel-failed", "the host did not answer in time")));
+      req.on("error", (error) => {
+        socket.destroy();
+        fail(error instanceof HolderError ? error : new HolderError("sealed-holder-channel-failed", `the request to the host failed (${error.name})`));
+      });
+      req.end(bytes);
+    });
+  }
+}

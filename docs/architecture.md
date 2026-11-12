@@ -3940,6 +3940,36 @@ Body limit 64 KiB (`413 payload-too-large`), before the message is read.
   read is revoked (`keyholder disable`).
 
 **4d-2 The holder process: state, pins, stop, events, heartbeat** (R4; stop and events before the manifest, R2).
+**Built** (2026-11-12, D434; the manual proof on the always-on holder's machine is open): `src/holder/` with
+`config.ts`, `state.ts`, `stop.ts`, `pins.ts`, `client.ts`, `heartbeat.ts` (with the self-check), `events.ts`,
+`https.ts` and `run.ts`, the CLI in `src/ops/cli-holder.ts`, AT-S3 in `test/arch/architecture.test.ts`. Proposed and
+built so, open for the review:
+
+- The holder's file requires `heartbeat.deadman_url` and `notifier_url` (both `https` only), since an always-on holder
+  without a sign of life or a notifier is not one (P16, P18); `host.url` is an `https` origin without path or query,
+  `host.channel_spki_sha256` the pin. Paths are absolute. Further codes: `sealed-holder-config-invalid` (the file; a
+  refusal names the paths of the wrong keys, never a value, since a dead-man URL may hold a token),
+  `sealed-holder-channel-failed` (no answer, another status or another form, logged by code and retried at the next
+  poll), `sealed-holder-machine-unknown` (the `machine` value of the hello is `/etc/machine-id`, on macOS the platform
+  UUID; neither readable refuses the start).
+- Layout 1: `pins/` is the pin store of D424 under `pins/<instance>/<scope>/<tier>.jsonl`; the empty forms are
+  `{"v":1,"pins":[]}`, `{"v":1,"highest":[]}`, `{"v":1,"confirm_at":[]}`, an empty `revocations.jsonl` (lines
+  `{statement, signature}` as signed) and an empty `lists/`; the start checks that each parses, their writers come
+  with 4h and 4i. `state.json` is written last at a fresh start, so a crash during the very first start leaves a
+  directory that is corrupt, not fresh, and the operator empties it (fail-closed). A served scope is one with a pin.
+  Unsent events wait in `spool/events.jsonl`.
+- The lock is the file `lock`, created with `O_EXCL` (`takeLock` of `src/sealed/atomic-file.ts`), removed at the end
+  of `run`, also on SIGTERM; a crash or a power loss leaves it, and the next start answers `sealed-holder-state-busy`
+  until a person removed it, as for the pin store's lock (residual, named in the guide).
+- `resume` out of a fresh state: the lists and their check arrive with 4h, so until then every served scope counts as
+  unlisted and `resume` lifts the fresh state only while no scope is served (`sealed-holder-fresh-unlisted`).
+- `run` reads `stop.d/` every second and polls hello and chains every 60 seconds; a new stop is the event
+  `sealed-holder-stop` (reason `set` or `unreadable`), a pinned epoch `sealed-epoch-pinned` (reason the ground of
+  `pinDecision`), an alarm its own code once per process, a fresh start `sealed-holder-fresh`. The daily digest
+  `sealed-holder-digest` counts the events per code since the last one, in memory, so a restart starts a new day.
+- Shared instead of rebuilt: `sshSign` in `src/sealed/ssh-signature.ts` (the signer tool's `ssh-keygen -Y sign`, now
+  also the holder's channel messages) and `chainKeys` moved from `src/sealed/channel.ts` to `src/sealed/chain-store.ts`,
+  so the holder imports the message form of the channel without the chain store and its database types (AT-S3).
 
 - Condition from the 4d-1 review: the holder forms the pin of the host over the SPKI DER of the certificate it was
   shown, `getPeerX509Certificate().publicKey.export({type: 'spki', format: 'der'})`, SHA-256 in lower-case hex as

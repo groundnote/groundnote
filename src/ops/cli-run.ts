@@ -12,6 +12,7 @@ import { commandHelp, generalHelp } from "./cli-help.js";
 import { CommandError, CommandUsageError, EXIT, renderHuman, type CommandIo, type OpsCall, type Stdin } from "./cli-io.js";
 import { opsCaller } from "./cli-ops-client.js";
 import { READ_COMMANDS } from "./cli-read.js";
+import { HOLDER_COMMANDS } from "./cli-holder.js";
 import { KEYHOLDER_COMMANDS } from "./cli-keyholder.js";
 import { SEALED_COMMANDS } from "./cli-sealed.js";
 import { VECTOR_INDEX_COMMANDS } from "./cli-vector-index.js";
@@ -47,6 +48,7 @@ const COMMANDS: Readonly<Record<string, OpsHandler>> = {
   ...MEMORY_COMMANDS,
   ...SEALED_COMMANDS,
   ...KEYHOLDER_COMMANDS,
+  ...HOLDER_COMMANDS,
 };
 
 export const COMMAND_NAMES: readonly string[] = [...Object.keys(COMMANDS), "serve", "help"];

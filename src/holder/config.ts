@@ -1,0 +1,99 @@
+import { readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { z } from "zod";
+import { HolderId, Sha256 } from "../sealed/statements.js";
+
+/**
+ * The holder's file `groundnote-holder.json` (docs/architecture.md §16.14 4d-2), read on the always-on holder's machine
+ * only. Strict: a key is admitted in the sub-PR that reads it (R11), so `identity`, `age`, `direct`, `caps`, `endpoints`
+ * and `pre_release_check` are refused until 4e, 4h and 4i. Paths are absolute; `state_dir` holds the durable state.
+ */
+
+export type HolderCode =
+  | "sealed-holder-config-invalid"
+  | "sealed-holder-machine-unknown"
+  | "sealed-holder-channel-failed"
+  | "sealed-channel-key-mismatch"
+  | "sealed-holder-state-busy"
+  | "sealed-holder-state-corrupt"
+  | "sealed-holder-state-permissions"
+  | "sealed-holder-fresh-unlisted"
+  | "sealed-first-use-mismatch"
+  | "sealed-ssh-keygen-missing"
+  | "sealed-ssh-keygen-untrusted";
+
+export class HolderError extends Error {
+  constructor(
+    readonly code: HolderCode,
+    /** The message without the code; never a value of the state, a URL or a key. */
+    readonly detail: string,
+  ) {
+    super(`${code}: ${detail}`);
+  }
+}
+
+const AbsolutePath = z.string().min(1).max(1024).refine(isAbsolute, { message: "must be an absolute path" });
+
+function parsedUrl(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch (error) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
+/** Only `https`, without credentials or fragment: a heartbeat or event travels encrypted or not at all (V5). */
+const HttpsUrl = z
+  .string()
+  .max(2048)
+  .refine((value) => {
+    const url = parsedUrl(value);
+    return url !== null && url.protocol === "https:" && url.username === "" && url.password === "" && url.hash === "";
+  }, { message: "must be an https URL without credentials or fragment" });
+
+/** The channel's origin: `https://<address>:<port>` and nothing after it, since the holder builds every path itself. */
+const HostUrl = HttpsUrl.refine((value) => {
+  const url = parsedUrl(value);
+  return url !== null && url.pathname === "/" && url.search === "";
+}, { message: "must be an https origin without path or query" });
+
+export const HolderConfig = z
+  .object({
+    instance: z.string().min(1).max(128),
+    holder: HolderId,
+    kind: z.literal("always-on"),
+    host: z.object({ url: HostUrl, channel_spki_sha256: Sha256 }).strict(),
+    auth_key: AbsolutePath,
+    signing_key: AbsolutePath,
+    ssh_keygen: AbsolutePath,
+    state_dir: AbsolutePath,
+    heartbeat: z.object({ deadman_url: HttpsUrl }).strict(),
+    notifier_url: HttpsUrl,
+  })
+  .strict();
+export type HolderConfig = z.infer<typeof HolderConfig>;
+
+/** Reads and checks the holder's file; a refusal names the paths of the wrong keys, never their values (a URL may hold a token). */
+export function loadHolderConfig(path: string): HolderConfig {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new HolderError("sealed-holder-config-invalid", `${path} is not JSON`);
+    if (error instanceof Error && "code" in error) throw new HolderError("sealed-holder-config-invalid", `${path} cannot be read (${String(error.code)})`);
+    throw error;
+  }
+  const parsed = HolderConfig.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => `${issue.path.map(String).join(".") || "(file)"}: ${issue.message}`);
+    throw new HolderError("sealed-holder-config-invalid", `${path}: ${issues.join("; ")}`);
+  }
+  return parsed.data;
+}
+
+/** Host and port of the channel from `host.url`, the brackets of an IPv6 literal removed. */
+export function channelAddress(config: HolderConfig): { host: string; port: number } {
+  const url = new URL(config.host.url);
+  return { host: url.hostname.replace(/^\[(.*)\]$/, "$1"), port: url.port === "" ? 443 : Number(url.port) };
+}
