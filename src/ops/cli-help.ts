@@ -270,8 +270,15 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   },
   "keyholder list": {
     usage: ["groundnote keyholder list [--json]"],
-    about: "Lists the registered key holders with kind, status and the fingerprints of recipient and auth key; no key and no nonce. Answers sealed-off without the sealed block.",
+    about:
+      "Lists the registered key holders with kind, status and the fingerprints of recipient and auth key; no key and no nonce. Shows the key-holder channel (off, closed with its code, or open with its address and the SPKI pin) and per holder what the channel saw since the service started: last contact, peer address, machine, process and state id of its hello, and whether it looks like the host's machine or like two processes. Answers sealed-off without the sealed block.",
     examples: ["groundnote keyholder list --json"],
+  },
+  "keyholder channel": {
+    usage: ["groundnote keyholder channel init [--force] [--json]"],
+    about:
+      "Writes the key-holder channel's TLS key (ECDSA P-256) and its self-signed certificate into <GROUNDNOTE_KEY_DIR>/channel/ (0700, files 0600), without the service, which only reads them; prints the SHA-256 of the certificate's public key, the pin every holder's file names. An existing pair stays (sealed-channel-tls-exists) unless --force, since a new key means a new pin on every holder. Restart the service to open the channel.",
+    examples: ["groundnote keyholder channel init"],
   },
   restore: {
     usage: ["groundnote restore --to <path> --scope <s> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]", "groundnote restore --ops --to <path> [--from litestream|copy] [--journal <path>] [--accept-lost-tombstones] [--json]"],

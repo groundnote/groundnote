@@ -153,7 +153,7 @@ async function doctor(args: string[], env: Record<string, string>, cwd: string, 
       evalStatus: () => remote.evalStatus?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       notionVerification: () => remote.notionVerification?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       sealedChain: (scope) => remote.sealedChain?.(scope) ?? Promise.reject(new CommandError("ops-unreachable", "none")),
-      keyholders: () => remote.keyholders?.() ?? Promise.resolve({ holders: [] }),
+      keyholders: () => remote.keyholders?.() ?? Promise.resolve({ holders: [], channel: { state: "off" } }),
       grants: () => (asked.push("grants"), remote.grants?.() ?? Promise.resolve({ grants: [] })),
       health: (c) => (asked.push("health"), remote.health?.(c) ?? Promise.resolve({ ok: true, service: "groundnote", instance: "example", version: "0.1.0" })),
       apiStatus: (c) => (asked.push("status"), remote.apiStatus?.(c) ?? Promise.resolve({ instance: "example" })),
@@ -217,6 +217,9 @@ describe("groundnote doctor", () => {
       quality: "skip",
       "notion-verification": "skip",
       "sealed-recipients": "skip",
+      "sealed-channel": "skip",
+      "sealed-holder-same-machine": "skip",
+      "sealed-holder-duplicate": "skip",
       "agent-grants": "ok",
     });
     expect(report.checks.find((f) => f.id === "stage-b-model")?.message).toBe("stage b is disabled");
@@ -372,11 +375,11 @@ describe("groundnote doctor", () => {
     const message = (r: Result): string | undefined => DoctorReport.parse(JSON.parse(r.out)).checks.find((f) => f.id === "sealed-recipients")?.message;
     const refused = await doctor(["--json"], h.env, h.base, { ...chain, keyholders: () => Promise.reject(new CommandError("sealed-off", "409")) });
     expect(message(refused)).toContain("the service gave no key holder list (sealed-off)");
-    const odd = { holders: [{ id: "not a holder", kind: "interactive", recipient_fingerprint: "a", auth_key_fingerprint: "b", enrolled_at: "2026-11-10T10:00:00Z", revoked_at: null, status: "active" }] };
+    const odd = { holders: [{ id: "not a holder", kind: "interactive", recipient_fingerprint: "a", auth_key_fingerprint: "b", enrolled_at: "2026-11-10T10:00:00Z", revoked_at: null, status: "active", channel: null }], channel: { state: "off" } };
     const unknown = await doctor(["--json"], h.env, h.base, { ...chain, keyholders: () => Promise.resolve(odd) });
     expect(message(unknown)).toContain("the service gave no key holder list (keyholder-answer-unknown)");
     let asked = 0;
-    const silent = await doctor(["--json"], h.env, h.base, { keyholders: () => (asked++, Promise.resolve({ holders: [] })) });
+    const silent = await doctor(["--json"], h.env, h.base, { keyholders: () => (asked++, Promise.resolve({ holders: [], channel: { state: "off" } })) });
     expect([asked, message(silent)]).toEqual([0, "the service did not answer (see ops-socket)"]);
   });
 

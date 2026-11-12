@@ -1,3 +1,4 @@
+import { BlockList, isIP } from "node:net";
 import { z } from "zod";
 import { EntityType } from "../graph/config.js";
 import { ScopeName } from "./scope-name.js";
@@ -66,6 +67,36 @@ const SealedRelease = z
   })
   .strict();
 
+const PRIVATE = new BlockList();
+PRIVATE.addSubnet("127.0.0.0", 8, "ipv4");
+PRIVATE.addSubnet("10.0.0.0", 8, "ipv4");
+PRIVATE.addSubnet("172.16.0.0", 12, "ipv4");
+PRIVATE.addSubnet("192.168.0.0", 16, "ipv4");
+PRIVATE.addSubnet("100.64.0.0", 10, "ipv4");
+PRIVATE.addAddress("::1", "ipv6");
+PRIVATE.addSubnet("fc00::", 7, "ipv6");
+
+/** The key-holder channel binds only a literal address of a private interface: loopback, RFC 1918, 100.64.0.0/10, fc00::/7 (16.14 4d-1). */
+export function privateListenAddress(host: string): boolean {
+  const family = isIP(host);
+  if (family === 0) return false;
+  return PRIVATE.check(host, family === 4 ? "ipv4" : "ipv6");
+}
+
+const SealedChannel = z
+  .object({
+    listen: z
+      .object({
+        host: z.string().refine(privateListenAddress, { message: "must be a literal address of a private interface: loopback, RFC 1918, 100.64.0.0/10 or fc00::/7" }).meta({
+          description: "Address the key-holder channel binds: loopback, RFC 1918, 100.64.0.0/10 or fc00::/7; any other address is refused. Under Docker publish the port on this private address only.",
+        }),
+        port: z.number().int().min(1).max(65535).meta({ description: "TCP port of the key-holder channel (HTTPS)." }),
+      })
+      .strict()
+      .meta({ description: "Where the key-holder channel listens; it opens only with the TLS key of `groundnote keyholder channel init`." }),
+  })
+  .strict();
+
 /** The default and the ceiling of `max_document_bytes`: the memory one request may hold, base64 and envelope aside (16.13 3d). */
 export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
@@ -92,6 +123,7 @@ export const SealedConfig = z
       .default({})
       .meta({ description: "Purposes an operation may name, by code, such as `tax-filing`; an operation with a code not listed is refused. None unless set." }),
     release: SealedRelease.default({ operation_max_days: OPERATION_MAX_DAYS_CEILING }).meta({ description: "Bounds of releases under signed operations." }),
+    channel: SealedChannel.optional().meta({ description: "The key-holder channel on a private interface (HTTPS, holders pin its key); closed unless set." }),
   })
   .strict();
 export type SealedConfig = z.infer<typeof SealedConfig>;

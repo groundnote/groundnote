@@ -473,3 +473,7 @@ keys you choose (a scope name, a status name).
 | `sealed.purposes.<key>.scopes` | array of string | no |  | each: pattern `^[a-z][a-z0-9-]{1,39}$` | Scopes the purpose may be used in; every scope under `sealed.scopes` unless set. |
 | `sealed.release` | object | no | `{"operation_max_days":7}` |  | Bounds of releases under signed operations. |
 | `sealed.release.operation_max_days` | integer | no | `7` | 1 to 7 | Days an operation may run after it was drafted and after its signer's clock; only lowers the bound of 7 days the signer tool and the holders hold. |
+| `sealed.channel` | object | no |  |  | The key-holder channel on a private interface (HTTPS, holders pin its key); closed unless set. |
+| `sealed.channel.listen` | object | yes |  |  | Where the key-holder channel listens; it opens only with the TLS key of `groundnote keyholder channel init`. |
+| `sealed.channel.listen.host` | string | yes |  |  | Address the key-holder channel binds: loopback, RFC 1918, 100.64.0.0/10 or fc00::/7; any other address is refused. Under Docker publish the port on this private address only. |
+| `sealed.channel.listen.port` | integer | yes |  | 1 to 65535 | TCP port of the key-holder channel (HTTPS). |

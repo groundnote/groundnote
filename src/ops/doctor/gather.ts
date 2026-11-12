@@ -65,6 +65,7 @@ import { checkStageBModel, checkStageCBudget, type SemanticStage } from "./stage
 import { IMAGE_SSH_KEYGEN } from "../../sealed/ssh-signature.js";
 import { ChainAnswer } from "../cli-sealed.js";
 import { KeyholderList } from "../cli-keyholder.js";
+import { checkKeyholderChannel, type ChannelListFetch } from "./channel-checks.js";
 import { checkSealedRecipients, HOLDERS_UNKNOWN_SHAPE, UNKNOWN_SHAPE, type ChainFetch, type HoldersFetch, type SealedScopeChain } from "./sealed-checks.js";
 import type { DoctorSystem } from "./system.js";
 
@@ -419,16 +420,21 @@ async function askChain(io: GatherIo, scope: string): Promise<ChainFetch> {
   }
 }
 
-/** The registered key holders, asked only when the chains were; else the code of the refusal. */
-async function askHolders(io: GatherIo, chains: SealedScopeChain[] | null): Promise<HoldersFetch | null> {
+/** The registered key holders with what the channel saw, asked only when the chains were; else the code of the refusal. */
+async function askHolders(io: GatherIo, chains: SealedScopeChain[] | null): Promise<ChannelListFetch> {
   if (chains === null) return null;
   try {
     const parsed = KeyholderList.safeParse(await io.remote.keyholders());
-    return parsed.success ? { ok: true, holders: parsed.data.holders } : { ok: false, code: HOLDERS_UNKNOWN_SHAPE };
+    return parsed.success ? { ok: true, list: parsed.data } : { ok: false, code: HOLDERS_UNKNOWN_SHAPE };
   } catch (error) {
     if (error instanceof CommandError) return { ok: false, code: error.code };
     throw error;
   }
+}
+
+function holdersOf(list: ChannelListFetch): HoldersFetch | null {
+  if (!list?.ok) return list;
+  return { ok: true, holders: list.list.holders };
 }
 
 /** Gathers the facts and runs every check of cli.md §6, in table order. */
@@ -505,7 +511,7 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
     host ? checkInternalParticipants(config) : skip("approval-participants", NO_HOST),
     host ? checkProposalExpiry(ops.status) : skip("approval-expiry", NO_HOST),
     ...checkMemory(await memoryFacts(io, ops.status, feederStatus)),
-    await sealedFinding(io, host, config, ops.status),
+    ...(await sealedFindings(io, host, config, ops.status)),
     await agentGrantsFinding(io, host, ops.status),
   ];
 }
@@ -527,7 +533,9 @@ async function askGrants(io: GatherIo): Promise<readonly GrantOut[] | typeof GRA
   }
 }
 
-async function sealedFinding(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding> {
+/** `sealed-recipients` and the three findings of the key-holder channel, from one `keyholder list`. */
+async function sealedFindings(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding[]> {
   const chains = await sealedChains(io, config, status);
-  return checkSealedRecipients({ host, config, keygen: IMAGE_SSH_KEYGEN, chains, holders: await askHolders(io, chains) });
+  const list = await askHolders(io, chains);
+  return [await checkSealedRecipients({ host, config, keygen: IMAGE_SSH_KEYGEN, chains, holders: holdersOf(list) }), ...checkKeyholderChannel({ host, config, list })];
 }

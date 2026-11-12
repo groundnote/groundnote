@@ -1,0 +1,287 @@
+import { createHash } from "node:crypto";
+import { BlockList, isIP } from "node:net";
+import { z } from "zod";
+import { Instant } from "../domain/schemas.js";
+import { canonicalJson, FUTURE_SKEW_MS } from "./chain.js";
+import { SEALED_CHANNEL_NAMESPACE, type verifySshSignature } from "./ssh-signature.js";
+import type { EpochOut } from "./chain-store.js";
+import { HolderId, Nonce, RecipientSet, Sha256, sshKeyBlob, StateId, type SshPublicKey } from "./statements.js";
+
+/**
+ * The key-holder channel on the host (docs/architecture.md §16.9, §16.14 4d-1): every message signs the canonical
+ * `{v, instance, holder, method, path, body_sha256, at, nonce}` with the holder's `auth_key` under
+ * `groundnote-sealed-channel`. The host binds every signed field to the request it read and runs every check that
+ * needs no process before it spawns `ssh-keygen` (S6); the holder is resolved by the id the message names, never by
+ * the key a signature names (D425 S3).
+ */
+
+export const ChannelMessage = z
+  .object({
+    v: z.literal(1),
+    instance: z.string().min(1).max(128),
+    holder: HolderId,
+    method: z.enum(["GET", "POST"]),
+    path: z.string().regex(/^\/keyholder\/v1\/[\x21-\x7e]*$/).max(2048),
+    body_sha256: Sha256,
+    at: Instant,
+    nonce: Nonce,
+  })
+  .strict();
+export type ChannelMessage = z.infer<typeof ChannelMessage>;
+
+/** The canonical message, base64; the armored SSH signature over it, base64 (proposed transport). */
+export const CHANNEL_MESSAGE_HEADER = "x-groundnote-channel";
+export const CHANNEL_SIGNATURE_HEADER = "x-groundnote-channel-signature";
+/** A message is a few hundred bytes and an SSH signature under 1 KiB; anything longer is refused before parsing. */
+const MAX_HEADER_BYTES = 4096;
+/** One `ssh-keygen` per holder at a time and this many per instance (16.14 4d-1, U6). */
+export const CHANNEL_SPAWN_LIMIT = 4;
+
+export function sha256Hex(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Nonces of accepted messages, each kept as long as its `at` lies within the window; taken only after the signature holds. */
+export class NonceWindow {
+  private readonly seen = new Map<string, number>();
+
+  has(nonce: string): boolean {
+    return this.seen.has(nonce);
+  }
+
+  take(nonce: string, at: Date, now: Date): void {
+    for (const [kept, until] of this.seen) if (until < now.getTime()) this.seen.delete(kept);
+    this.seen.set(nonce, at.getTime() + FUTURE_SKEW_MS);
+  }
+}
+
+/** Places for `ssh-keygen`: one per holder at a time, `limit` per instance; a message without a place waits for none. */
+export class SpawnBudget {
+  private readonly busy = new Set<string>();
+
+  constructor(private readonly limit: number = CHANNEL_SPAWN_LIMIT) {}
+
+  acquire(holder: string): (() => void) | null {
+    if (this.busy.has(holder) || this.busy.size >= this.limit) return null;
+    this.busy.add(holder);
+    return () => {
+      this.busy.delete(holder);
+    };
+  }
+}
+
+/** The row of `key_holder` the message names; nothing else of it is needed here. */
+export interface ChannelHolder {
+  auth_key: SshPublicKey;
+  revoked: boolean;
+}
+
+export interface ChannelGate {
+  instance: string;
+  keygen: string;
+  holder(id: string): ChannelHolder | undefined;
+  nonces: NonceWindow;
+  budget: SpawnBudget;
+  /** `verifySshSignature` in production; a counted double in tests. */
+  verify: typeof verifySshSignature;
+  now(): Date;
+  /**
+   * When the service started. The nonces are kept in memory only, so a message dated before the start is refused: a
+   * restart forgets the nonces of the last 5 minutes and would otherwise accept their messages again (S3).
+   */
+  startedAt: Date;
+  /** `chainKeys` over every sealed scope: a holder whose `auth_key` stands public in a chain is refused. */
+  chainKeys(): ReadonlySet<string>;
+}
+
+function statementOf(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Every key a stored chain shows in public, as base64 key blobs: the signers' keys and each holder's `signing_key`.
+ * An `auth_key` among them would authenticate whoever read the chain, so neither enrollment nor the channel takes one.
+ */
+export function chainKeys(epochs: readonly EpochOut[]): Set<string> {
+  const keys = new Set<string>();
+  for (const epoch of epochs) {
+    for (const signer of epoch.signers.after) keys.add(sshKeyBlob(signer.key).toString("base64"));
+    const set = RecipientSet.safeParse(statementOf(epoch.statement));
+    if (!set.success) continue;
+    if (set.data.tier === "strict") for (const signer of set.data.signers) keys.add(sshKeyBlob(signer.key).toString("base64"));
+    for (const recipient of set.data.recipients) if ("signing_key" in recipient) keys.add(sshKeyBlob(recipient.signing_key).toString("base64"));
+  }
+  return keys;
+}
+
+export interface ChannelRequest {
+  method: string;
+  /** Path and query as the request line names them. */
+  path: string;
+  body: Uint8Array;
+  message: string | undefined;
+  signature: string | undefined;
+}
+
+export type ChannelAuth = { ok: true; message: ChannelMessage } | { ok: false; status: 401 | 503; code: "keyholder-auth" | "keyholder-busy" };
+
+const REFUSED = { ok: false, status: 401, code: "keyholder-auth" } as const;
+
+function decodeHeader(value: string | undefined): Buffer | null {
+  if (value === undefined || value.length > MAX_HEADER_BYTES || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
+  return Buffer.from(value, "base64");
+}
+
+/** Every check that needs no process, in the order of 16.14 4d-1; null when the message may reach `ssh-keygen`. */
+function precheck(gate: ChannelGate, request: ChannelRequest, bytes: Buffer): { message: ChannelMessage; authKey: SshPublicKey } | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(bytes.toString("utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+  const parsed = ChannelMessage.safeParse(raw);
+  if (!parsed.success || canonicalJson(parsed.data) !== bytes.toString("utf8")) return null;
+  const message = parsed.data;
+  if (message.instance !== gate.instance || message.method !== request.method || message.path !== request.path) return null;
+  if (message.body_sha256 !== sha256Hex(request.body)) return null;
+  const holder = gate.holder(message.holder);
+  if (holder === undefined || holder.revoked) return null;
+  const at = Date.parse(message.at);
+  if (Math.abs(gate.now().getTime() - at) > FUTURE_SKEW_MS || at < gate.startedAt.getTime()) return null;
+  if (gate.nonces.has(message.nonce)) return null;
+  return { message, authKey: holder.auth_key };
+}
+
+/**
+ * Authenticates one channel request. An unknown, revoked, stale, replayed or wrongly signed holder gets the same
+ * `keyholder-auth`; only a message that passed every other check takes a place of the spawn budget.
+ */
+export async function authenticateChannel(gate: ChannelGate, request: ChannelRequest): Promise<ChannelAuth> {
+  const bytes = decodeHeader(request.message);
+  const signature = decodeHeader(request.signature);
+  if (bytes === null || signature === null) return REFUSED;
+  const checked = precheck(gate, request, bytes);
+  if (checked === null) return REFUSED;
+  const release = gate.budget.acquire(checked.message.holder);
+  if (release === null) return { ok: false, status: 503, code: "keyholder-busy" };
+  try {
+    // Reading every chain costs more than the checks before it, so it comes last, still before any process.
+    if (gate.chainKeys().has(sshKeyBlob(checked.authKey).toString("base64"))) return REFUSED;
+    const verified = await gate.verify({
+      keygen: gate.keygen,
+      namespace: SEALED_CHANNEL_NAMESPACE,
+      message: bytes,
+      signature: signature.toString("utf8"),
+      signers: [checked.authKey],
+    });
+    if (!verified.ok) return REFUSED;
+    // Taken while the holder's only place is held: an equal message checked `has` before and was refused a place.
+    gate.nonces.take(checked.message.nonce, new Date(checked.message.at), gate.now());
+  } finally {
+    release();
+  }
+  return { ok: true, message: checked.message };
+}
+
+/** The body of `POST /keyholder/v1/hello` (proposed): the holder's machine id, a random value per process, its `state_id`. */
+export const ChannelHello = z
+  .object({
+    machine: z.string().regex(/^[\x21-\x7e]{1,128}$/),
+    process: z.string().regex(/^[0-9a-f]{32}$/),
+    state_id: StateId,
+  })
+  .strict();
+export type ChannelHello = z.infer<typeof ChannelHello>;
+
+/** What the host knows of a holder from the channel, in memory only; `keyholder list` shows it. */
+export interface HolderPresence {
+  holder: string;
+  last_contact: string;
+  peer: string | null;
+  machine: string | null;
+  process: string | null;
+  state_id: string | null;
+}
+
+/** Process values that alternate within this span mean two processes run as one holder (16.14 4d-1, R17). */
+export const DUPLICATE_WINDOW_MS = 15 * 60_000;
+
+/** Per holder: last contact, peer address and its last hello; the changes of its `process` value for `duplicate`. */
+export class ChannelPresence {
+  private readonly current = new Map<string, HolderPresence>();
+  private readonly changes = new Map<string, { process: string; at: number }[]>();
+
+  contact(holder: string, peer: string | null, now: Date): void {
+    const known = this.current.get(holder);
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null });
+  }
+
+  hello(holder: string, hello: ChannelHello, peer: string | null, now: Date): void {
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id });
+    const window = this.window(holder, now);
+    if (window.at(-1)?.process !== hello.process) window.push({ process: hello.process, at: now.getTime() });
+    this.changes.set(holder, window);
+  }
+
+  /** The changes within the window and the one before it, which was the value in force when the window began. */
+  private window(holder: string, now: Date): { process: string; at: number }[] {
+    const since = now.getTime() - DUPLICATE_WINDOW_MS;
+    const changes = this.changes.get(holder) ?? [];
+    const before = changes.findLast((change) => change.at < since);
+    const kept = changes.filter((change) => change.at >= since);
+    return before === undefined ? kept : [before, ...kept];
+  }
+
+  list(): HolderPresence[] {
+    return [...this.current.values()].sort((a, b) => a.holder.localeCompare(b.holder));
+  }
+
+  /**
+   * An older `process` value came back after a newer one within the window: two processes with a `state_dir` each run
+   * as one holder. A restart brings a new value and never the old one back, so it does not count.
+   */
+  duplicate(holder: string, now: Date): boolean {
+    // Equal neighbours are never recorded twice, so any repeated value reappeared after another one.
+    const values = this.window(holder, now).map((change) => change.process);
+    return new Set(values).size < values.length;
+  }
+}
+
+/** The host as `sealed-holder-same-machine` compares it: its own addresses and its machine id (16.14 4d-1, F3). */
+export interface HostFacts {
+  addresses: readonly string[];
+  machine: string | null;
+}
+
+export type SameMachineSignal = "peer-loopback" | "peer-own-address" | "machine-id";
+
+/** The signal that host and holder share a machine, or null; a warning only, and blind behind Docker's gateway (F3). */
+export function sameMachineSignal(presence: HolderPresence, host: HostFacts): SameMachineSignal | null {
+  const peer = presence.peer?.replace(/^::ffff:/, "") ?? null;
+  if (peer !== null && isIP(peer) !== 0) {
+    const loopback = new BlockList();
+    loopback.addSubnet("127.0.0.0", 8, "ipv4");
+    loopback.addAddress("::1", "ipv6");
+    if (loopback.check(peer, isIP(peer) === 4 ? "ipv4" : "ipv6")) return "peer-loopback";
+    if (host.addresses.includes(peer)) return "peer-own-address";
+  }
+  if (host.machine !== null && presence.machine === host.machine) return "machine-id";
+  return null;
+}
+
+/** The channel as the service runs it: off without `sealed.channel`, closed without a readable TLS key (D439). */
+export type ChannelStatus = { state: "off" } | { state: "closed"; code: string } | { state: "open"; listen: string; spki_sha256: string; not_after: string };
+
+/** What `keyholder list` and doctor see of the channel. */
+export interface KeyholderChannelView {
+  status: ChannelStatus;
+  presence: ChannelPresence;
+  host: HostFacts;
+}

@@ -7,19 +7,19 @@ export const INSTANCE_KEY = "@instance";
 
 const KEY_FILE = /^(k[0-9a-f]{12})\.key$/;
 const IDENTITY_LINE = /^AGE-SECRET-KEY-1[0-9A-Z]+\n?$/;
-const FILE_MODES = [0o600, 0o400];
-const DIRECTORY_MODES = [0o700, 0o500];
+export const FILE_MODES = [0o600, 0o400];
+export const DIRECTORY_MODES = [0o700, 0o500];
 
 /** Identities of one owner, or the code a path that needs them fails with. Details name paths, never key material. */
 export type LoadedIdentities = { ok: true; identities: KeyIdentity[] } | { ok: false; code: "key-missing" | "key-unreadable"; detail: string };
 
-class KeyFileRefused extends Error {}
+export class KeyFileRefused extends Error {}
 
-function errno(error: unknown): string | undefined {
+export function errno(error: unknown): string | undefined {
   return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
 }
 
-function checkOwnerAndMode(path: string, modes: readonly number[], kind: "directory" | "file"): void {
+export function checkOwnerAndMode(path: string, modes: readonly number[], kind: "directory" | "file"): void {
   const stat = statSync(path);
   if (kind === "directory" ? !stat.isDirectory() : !stat.isFile()) throw new KeyFileRefused(`${path} is not a ${kind}`);
   if (stat.uid !== process.getuid?.()) throw new KeyFileRefused(`${path} is not owned by the service user`);
@@ -109,7 +109,7 @@ async function parseIdentityFile(path: string, keyId: string): Promise<KeyIdenti
   return identity;
 }
 
-function ensurePrivateDirectory(path: string): void {
+export function ensurePrivateDirectory(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   checkOwnerAndMode(path, [0o700], "directory");
 }
