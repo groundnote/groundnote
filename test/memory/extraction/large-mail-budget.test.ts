@@ -25,7 +25,7 @@ function storeMail(w: World, id: string, text: string, attachments: ReturnType<t
   const raw = mailRequest({ text, attachments });
   const req = SourceRequest.parse({ ...raw, source: { ...(raw.source as object), id, thread: null } });
   const stored = storeSource(w.db, req, { feeder: "service:1", now: NOW });
-  if (!stored.ok) throw new Error(String(stored.conflict));
+  if (!stored.ok) throw new Error(stored.conflict);
   new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: id, version: 1, extract: true });
 }
 
