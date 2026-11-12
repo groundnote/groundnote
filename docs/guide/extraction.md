@@ -342,7 +342,8 @@ per scope:
 | `extraction-overdue` (fail) | No runner is claiming, or it is slow. | Check the runner: schedule, token, usage limit. |
 | `extraction-failed`, code `lease-expired` | The runner let the lease run out once more after the last retry delay, for example at its subscription usage limit, or `claim_seconds` is too short. | Fix the runner, then `extraction backfill <scope> --expired`. |
 | `extraction-failed`, code `deliver-failed:<class>` | An unexpected error inside the service. `<class>` is the error class. | Read the service log line `extraction-deliver-failed`, fix the cause, then `extraction backfill <scope>`. |
-| `extraction-token-limit` | A job hit `max_tokens_per_job`. | Raise the limit; the old jobs stay failed and the line turns ok. |
+| `extraction-job-limit` | A job was measured before its first call as larger than `max_tokens_per_job` or over 200 windows, and waits. | Raise the limit to the need it names; the jobs run on their own. |
+| `extraction-token-limit` | A job hit `max_tokens_per_job` although its estimate fit. | Raise the limit; the old jobs stay failed and the line turns ok. |
 
 ```sh
 docker exec groundnote groundnote extraction backfill sales --expired

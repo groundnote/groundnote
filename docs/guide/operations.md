@@ -78,6 +78,7 @@ The status columns follow `docs/cli.md` §6 (full conditions there). "Fix" is wh
 | `memory-runners` | Gmail, IMAP and Notion runners have no failure code | `groundnote feeders status --json`; the next pass retries |
 | `extraction-overdue` | No overdue extraction job | Check the extraction runner: `groundnote extraction status <scope>` |
 | `extraction-failed` | No job ended by a service fault or a lost lease | `groundnote extraction backfill <scope> --expired` |
+| `extraction-job-limit` | No job waits for the token limit of its kind | Raise `memory.extraction.max_tokens_per_job` for that kind to the need it names; the jobs run on their own |
 | `extraction-token-limit` | No job ended at the token limit of its kind of source | Raise `memory.extraction.max_tokens_per_job` for that kind |
 | `extraction-batch` | No batch open longer than 25 h, none left undeleted or lost, none with 10 or more failed steps in a row (that one fails the line) | Read the service log (`extraction-batch-*`); keep the API key until the batch is deleted |
 | `quality` | The nightly quality run (if configured) is recent and green | Look at the named scope's last run |

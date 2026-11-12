@@ -134,6 +134,17 @@ describe("doctor lines of the memory phase", () => {
     expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 3 mail job(s) ended at max_tokens_per_job.mail 100000" });
   });
 
+  it("warns on extraction-job-limit while mail jobs wait for their limit (D436), with the largest need, and is ok without", () => {
+    const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, job_limit: { "180000": 2, "240000": 1 } } };
+    const f = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, source_kinds: kinds }] })));
+    expect(f["extraction-job-limit"]).toMatchObject({
+      status: "warn",
+      message: `acme: 3 mail job(s) need up to 240000 tokens, over max_tokens_per_job.mail ${String(QUIET_KINDS.mail.max_tokens_per_job)} or 200 windows`,
+    });
+    expect(f["extraction-job-limit"]?.remedy).toContain("the jobs run on their own");
+    expect(byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, source_kinds: QUIET_KINDS }] })))["extraction-job-limit"]?.status).toBe("ok");
+  });
+
   it("fails extraction-cap while an open job's reservation of its kind is above the cap, since it would never start; a cap of 0 pauses", () => {
     const heavy = (open: number) => ({ ...QUIET_KINDS, jamie: { ...QUIET_KINDS.jamie, reserve_usd_job: 20, open } });
     const over = byId(checkMemory(facts({ extraction: [{ ...STATUS, cap_usd_month: 10, source_kinds: heavy(1) }] })));
@@ -180,6 +191,7 @@ describe("doctor lines of the memory phase", () => {
     expect(quiet["extraction-overdue"]?.status).toBe("ok");
     expect(quiet["extraction-failed"]?.status).toBe("ok");
     expect(quiet["extraction-token-limit"]?.status).toBe("ok");
+    expect(quiet["extraction-job-limit"]?.status).toBe("ok");
     expect(quiet["extraction-cap"]?.status).toBe("ok");
     expect(quiet["extraction-batch"]?.status).toBe("ok");
     expect(quiet["notion-verification"]?.status).toBe("ok");
