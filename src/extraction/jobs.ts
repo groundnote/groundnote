@@ -212,40 +212,52 @@ export interface ClaimCap {
 const KIND_OF_JOB = "(SELECT kind FROM source WHERE id = extraction_job.source_id)";
 
 /**
- * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). The cap counts as
- * reached for a kind once the booked cost leaves no room for one reservation of it, so a meeting that no longer fits
- * this month holds no mail. While batch is on for the scope (`batchOn`) a job of the `batch` lane is measured at the
- * batch price it will be booked at (D415). Answers whether every kind of both lanes is held. A cap of 0 holds every
- * job, which is how an operator pauses a scope without losing a version.
+ * At the cap open jobs wait in `budget` and are never dropped; below it they are released (§2). Each job is held on
+ * its own (D436) once the booked cost and the open batches leave no room for its own reservation, so a large mail that
+ * no longer fits this month holds neither a small mail nor a meeting. While batch is on for the scope (`batchOn`) a
+ * job of the `batch` lane is measured at the batch price it will be booked at (D415). Answers whether every due job
+ * is held. A cap of 0 holds every job, which is how an operator pauses a scope without losing a version.
  */
 export function applyBudget(db: Db, cap: ClaimCap, now: Date, batchOn = false): boolean {
   const spent = spentUsd(db, cap.zone, now);
-  // A kind is held once not even its smallest open job fits (D436): reservations follow the need of each job.
-  const smallest = new Map(
-    (
-      db
-        .prepare(`SELECT ${KIND_OF_JOB} AS kind, min(need_tokens) AS need FROM extraction_job WHERE state IN ('queued','retry_wait','budget') GROUP BY 1`)
-        .all() as { kind: string | null; need: number | null }[]
-    ).map((r) => [r.kind, r.need]),
+  const fixed = spent + batchReservedUsd(db);
+  const open = db
+    .prepare(
+      `SELECT id, state, need_tokens AS need, lane, ${KIND_OF_JOB} AS kind FROM extraction_job
+       WHERE state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?) OR (state = 'budget' AND json_extract(outcome, '$.reason') IS NOT 'job-limit')`,
+    )
+    .all(iso(now)) as { id: string; state: JobState; need: number | null; lane: Lane; kind: string | null }[];
+  const hold = db.prepare(
+    `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ? WHERE id = ? AND state IN ('queued','retry_wait')`,
   );
-  const reserveOf = (k: ExtractionSourceKind): number => reservationOf(cap, k, smallest.get(k) ?? null);
-  const heldAt = (factor: number): string[] => EXTRACTION_SOURCE_KINDS.filter((k) => spent >= cap.usd || spent + reserveOf(k) * factor > cap.usd);
-  const live = heldAt(1);
-  const batch = batchOn ? heldAt(BATCH_PRICE_FACTOR) : live;
-  const heldOf = `(SELECT value FROM json_each(CASE WHEN lane = 'batch' THEN ? ELSE ? END))`;
-  db.prepare(
-    `UPDATE extraction_job SET state = 'budget', outcome = '{"state":"budget"}', next_attempt_at = NULL, updated_at = ?
-     WHERE (state = 'queued' OR (state = 'retry_wait' AND next_attempt_at <= ?)) AND ${KIND_OF_JOB} IN ${heldOf}`,
-  ).run(iso(now), iso(now), JSON.stringify(batch), JSON.stringify(live));
-  db.prepare(
-    `UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ?
-     WHERE state = 'budget' AND json_extract(outcome, '$.reason') IS NOT 'job-limit' AND ${KIND_OF_JOB} NOT IN ${heldOf}`,
-  ).run(
-    iso(now),
-    JSON.stringify(batch),
-    JSON.stringify(live),
-  );
-  return live.length === EXTRACTION_SOURCE_KINDS.length && batch.length === EXTRACTION_SOURCE_KINDS.length;
+  const release = db.prepare("UPDATE extraction_job SET state = 'queued', outcome = NULL, updated_at = ? WHERE id = ? AND state = 'budget'");
+  let free = 0;
+  db.transaction(() => {
+    for (const job of open) {
+      const factor = batchOn && job.lane === "batch" ? BATCH_PRICE_FACTOR : 1;
+      const held = spent >= cap.usd || fixed + reservationOf(cap, extractionKindOf(job.kind, job.id), job.need) * factor > cap.usd;
+      if (!held) free += 1;
+      if (held && job.state !== "budget") hold.run(iso(now), job.id);
+      if (!held && job.state === "budget") release.run(iso(now), job.id);
+    }
+  })();
+  return free === 0;
+}
+
+/**
+ * A measured open job its kind's `max_tokens_per_job` cannot carry, or one over `MAX_WINDOWS`, waits in `budget` as
+ * `job-limit` before any claim (D436): it would otherwise reserve the whole limit and stand in the order of every
+ * claim; `releaseJobLimit` queues it again once the limit allows its need.
+ */
+export function holdOverJobLimit(db: Db, limits: Readonly<Record<ExtractionSourceKind, number>>, now: Date): number {
+  return db
+    .prepare(
+      `UPDATE extraction_job SET state = 'budget', outcome = json_object('state', 'budget', 'reason', 'job-limit', 'need', need_tokens),
+         next_attempt_at = NULL, updated_at = ?
+       WHERE state IN ('queued','retry_wait','budget') AND json_extract(outcome, '$.reason') IS NOT 'job-limit' AND need_tokens IS NOT NULL
+         AND (coalesce(windows, 0) > ? OR need_tokens > (SELECT value FROM json_each(?) WHERE key = ${KIND_OF_JOB}))`,
+    )
+    .run(iso(now), MAX_WINDOWS, JSON.stringify(limits)).changes;
 }
 
 /** The need of a job measured at its claim (D436, scope 0045); written only by `ExtractionService.prepare`. */
@@ -355,7 +367,7 @@ function withinCap(db: Db, cap: ClaimCap, due: readonly JobRow[], now: Date, fac
   for (const row of due) {
     const reserve = reservationOf(cap, row.source_kind, row.need_tokens) * factor;
     // Stop rather than skip: smaller jobs behind would overtake a large one for as long as they keep coming. Only the
-    // reservations of running jobs block it, and they go with their leases; booked cost holds a kind in `budget` instead.
+    // reservations of running jobs block it, and they go with their leases; booked cost holds the job in `budget` instead.
     if (held + reserve > cap.usd) break;
     held += reserve;
     taken.push(row);

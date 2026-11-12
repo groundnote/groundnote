@@ -30,6 +30,7 @@ import {
   extendLease,
   finish,
   holdForJobLimit,
+  holdOverJobLimit,
   holdForRetry,
   jobById,
   leaseSecondsFor,
@@ -157,6 +158,7 @@ export class ExtractionService {
     }
     const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, limits: this.deps.settings.memory.extraction.max_tokens_per_job, zone: this.deps.settings.zone };
     measureOpen(db);
+    holdOverJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
     releaseJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
     if (applyBudget(db, cap, now, extractionBatchOn(this.deps.settings.memory, scope))) return [];
     const claimed: ClaimedJob[] = [];
