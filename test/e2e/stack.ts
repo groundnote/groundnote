@@ -149,7 +149,7 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
       : new RerankStage({ reranker: startup.config.search.reranker, scopes: startup.config.scopes, client: NO_SCORE, asker: options.asker, ops, zone: startup.config.zone, now, log });
   const memory = testMemory({ config: startup.config, ops, scopes, feederSecrets: startup.feederSecrets, env, now, log }, {}, rerank);
   const feeders = feederWorker({ ops: ops.db, scopes, config: startup.config, secrets: startup.feederSecrets, counters: feederCounters, fetch: options.feederFetch ?? (() => Promise.reject(new Error("the e2e stack has no provider"))), now, log, listener: memory.listener, release: memory.release });
-  const app = createApp({ sealEncrypt: encryptToRecipients, env: startup.env, config: startup.config, ops, scopes, log, now, keys, version: "0.0.0-e2e", stages: NO_STAGES, backup: { lock, run }, feederSecrets: startup.feederSecrets, feederCounters, memory });
+  const app = createApp({ sealEncrypt: encryptToRecipients, env: startup.env, config: startup.config, ops, scopes, log, now, keys, version: "0.0.0-e2e", stages: NO_STAGES, backup: { lock, run }, feederSecrets: startup.feederSecrets, feederCounters, memory, sshKeygen: null });
   const listener: OpsListener = await startOpsListener(createOpsApp({
       token: startup.env.opsToken,
       authMode: startup.env.authMode,

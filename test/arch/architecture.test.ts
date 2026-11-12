@@ -246,8 +246,13 @@ describe("architecture", () => {
       "src/main.ts",
     ]);
     const importers = files.filter((file) => !isPolicy(file) && (graph.get(file) ?? []).some(isPolicy));
-    // Structure's classifier reuses the pure secret scan only (AT1c).
-    expect(importers.filter((file) => !allowed.has(file) && !isApproval(file) && !isStructurePolicy(file))).toEqual([]);
+    // Structure's classifier reuses the pure secret scan only (AT1c); D434 (16.8 "note scanned"): the note of a sealed
+    // operation passes the same scan, so `src/sealed/operations.ts` may reach `secrets.ts` and its ruleset, nothing else.
+    const sealedOperations = "src/sealed/operations.ts";
+    const allowedDecision = new Set(["src/decision/policy/secrets.ts", "src/decision/policy/ruleset.ts"]);
+    expect((graph.get(sealedOperations) ?? []).filter(isPolicy)).toEqual(["src/decision/policy/secrets.ts"]);
+    expect([...closure(graph, [sealedOperations])].filter((file) => isDecision(file) && !allowedDecision.has(file))).toEqual([]);
+    expect(importers.filter((file) => file !== sealedOperations && !allowed.has(file) && !isApproval(file) && !isStructurePolicy(file))).toEqual([]);
     expect(importers).toEqual(expect.arrayContaining(["src/http/routes/sources.ts", "src/domain/kinds/proposal-port.ts"]));
     // Package 7: both agent surfaces reach intake through the proposal port, which adds the hold of quote support.
     for (const surface of ["src/http/routes/proposals.ts", "src/mcp/tools/propose-rule.ts"]) {

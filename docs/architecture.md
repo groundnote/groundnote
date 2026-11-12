@@ -1356,6 +1356,8 @@ Body `ErrorBody`. Codes are stable API.
 | 409 | `sealed-epoch-not-head` | `POST /v1/sealed` with a client blob sealed to another epoch than the chain's sealing head (16.13 3e); `GET /v1/sealed/:scope/next` names the head |
 | 409 | `name-unconfirmed` | bulk confirm or move request of an entity in a scope under `sealed.scopes` whose name or aliases differ from its confirmed ones; with `current` (16.4, 16.13 3a) |
 | 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place; header `Retry-After` and `retry_after_s` (16.13 3d) |
+| 400 · 404 · 409 · 422 | `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-unknown`, `version-unknown`, `sealed-operation-unknown` · `sealed-purpose-not-allowed`, `sealed-subject-archived`, `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `purpose-sensitive`, `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid` | the operation routes `/v1/sealed/operations` (16.14 4b); a grant without `read` gets `404 sealed-unknown` for `version-unknown` and `sealed-subject-archived`; `sealed-head-moved`: a strict epoch was pinned while the signature was checked |
+| 403 | `sealed-operation-signer` | `POST /v1/sealed/operations/:op/{signature,revoke}`: the key is no signer of the strict sealing head of the scope (16.14 4a, 4b) |
 | 503 | `source-busy` | `POST /v1/sources`: the grant's or the instance's read budget has no place for the body (6.2, D429); header `Retry-After` and `retry_after_s` in seconds |
 | 429 | `answers-open` | any route with a caller: the grant has 4 answers of 1 MiB or more that are not yet sent; `GET /v1/export/:scope`: the person's own export is not yet sent (section 6, D432); header `Retry-After` and `retry_after_s` in seconds |
 | 503 | `answers-busy` | any route with a caller: the unsent answers of 1 MiB or more of the instance hold its budget of 256 MiB (section 6, D432); header `Retry-After` and `retry_after_s` in seconds |
@@ -3197,7 +3199,7 @@ before the code review. Decisions: the end of this section. The cut builds on D4
   - `src/sealed/store.ts`: the only writer of `sealed_entry`, `sealed_version`, `sealed_version_subject` and
     generation 1 of `sealed_blob` (16.2).
   - `src/sealed/subjects.ts`, read only: current subject row, whether the label is confirmed, and who gave it
-    (`changed_by`, `changed_at` of the entity version), for 3c and for PR 4/5.
+    (`changed_by`, `changed_at` of the entity version that gave the name, never a confirm, revert or archive, 16.14 4b), for 3c and for PR 4/5.
   - `src/sealed/meta.ts`: `SealedMeta` of one version.
   - `src/http/routes/sealed.ts`.
 - Wiring: the composition root passes `encrypt` = `encryptToRecipients` (`src/keys/age.ts`) into the store, so the
@@ -3630,7 +3632,9 @@ below (F4 and F5 by the operator).
   is a manual proof named per sub-PR: on the MacBook for a signer with Secretive and Touch ID; on the always-on
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
-- **Migrations.** The next free scope number is 0045 (0043 and 0044 are taken, 16.13), the next free ops number 0044 (0043 is taken by the agent grants, D433).
+- **Migrations.** Ops and scope count separately. Reserved (D434): scope 0046 4b, scope 0047 4g, scope 0048 4j, ops 0044
+  4f-1 (scope 0045 is taken by the extraction need, D436; ops 0043 by the agent grants, D433). Before every push against `main` the numbers are checked against
+  `origin/main`.
 - **Authentication.** 4b (right `sealed-release`), 4d-1 (channel), 4g (release audit on `approval`) and 4h (the direct
   path, which takes signed statements from the network) touch authentication and the approval channel; issue #82
   covers them as it covered 3b (AGENTS.md).
@@ -3719,17 +3723,17 @@ never touch the same files at the same time.
 | Sub-PR | Needs | Migration | Config keys admitted | Manual proof |
 |---|---|---|---|---|
 | 4a contract | – | – | – | – |
-| 4b host operations | 4a | scope 0045 | `purposes`, `release.operation_max_days` | – |
+| 4b host operations | 4a | scope 0046 | `purposes`, `release.operation_max_days` | – |
 | 4c signer tool | 4a, 4b | – | – | MacBook, Secretive, Touch ID |
 | 4d-1 channel on the host | 4a | – | `sealed.channel.listen` | – |
 | 4d-2 holder process | 4d-1 | – | holder file: base keys, `state_dir`, `heartbeat.deadman_url`, `notifier_url` | always-on holder's machine, reboot |
 | 4e full verification | 4d-2 | – | holder file: `identity`, `age` | always-on holder's machine |
 | 4f-1 integrity manifest | 4c, 4d-2 | ops 0044 | – | MacBook, Touch ID |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
-| 4g release on the host | 4b, 4d-1 | scope 0046 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
+| 4g release on the host | 4b, 4d-1 | scope 0047 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
 | 4i release on the holder | 4e, 4f-1, 4g, 4h | – | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
-| 4j re-seal of `standard` | 4i | scope 0047 | – | always-on holder's machine |
+| 4j re-seal of `standard` | 4i | scope 0048 | – | always-on holder's machine |
 
 **4a Contract: statements, pure checks** (built 2026-11-11; the schemas in 16.5 and 16.8, the functions below 16.5).
 No route, no migration, no process, no config key. Proposed and built so, open for the review: the ids `ReleaseId`
@@ -3776,12 +3780,12 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 - Security review: no namespace shared; the bound of 7 days never comes from config upwards; instants compared in UTC;
   no code names a value.
 
-**4b Operations on the host.**
+**4b Operations on the host** (built 2026-11-11, D434). Proposed and built so, open for the review: the draft answer `201 {op, scope, refs, not_after, created_at}` (refs with kind, subject and labels only for `read`); `GET` answers `{op, scope, statement, remaining_releases, signed, revoked}`, `statement` the exact text the signer signs, `remaining_releases` equal to `max_releases` until 4g; the signature route takes `{signature}` over the stored bytes, the revoke route `{statement, signature}`; a ref without `@n` takes its newest version until the confirmed version of 16.6 arrives with 4g; `named` from the entity version that gave the signed `subject_label` (the earliest of the newest run of versions carrying it, D418), not from the giver of the current name; the giver is the earliest of the newest run of versions carrying the label among those that are no `confirm`, `revert` or `archive` (decided by the coordinator 2026-11-11, D418: the approval channel writes only these, and they take a name over or bring one back, never give one), so a label a person confirmed or brought back stays named for the agent that gave it, and `nameGivenBy` of 3c follows the same rule; a grant without `read` gets `404 sealed-unknown` for `version-unknown` and `sealed-subject-archived`; access lines carry the outcome and no ref. Codes as proposed below, and `400 sealed-operation-ref-scope`, `422 sealed-operation-revoke-target` (a `revoke-op` naming another operation), `422 sealed-statement-future` for a `revoke-op`, `403 sealed-operation-signer`, `409 sealed-no-sealing-head` without a strict sealing head, `409 sealed-head-moved` when the strict sealing head changed while `ssh-keygen` checked the signature (rechecked in the write transaction). Every route checks the right before its query, its `op` and its body, and the operation routes read their body themselves after that check (`limitBodies`, 16.13). Accepted until PR 8: no tombstone reaches the labels in `sealed_operation.statement` (S1 of the security review, Q16). Export (16.4, O6): the three tables are in `EXPORTED_TABLES` like every sealed table of the scope file but the `sealed_candidate*` tables, but `sealed_operation.statement` is in `OMITTED_COLUMNS` until PR 8 (decided by the coordinator 2026-11-11 after the security check): it holds subject labels and the note, no tombstone reaches it (Q16), and an erased name would stay in `history.jsonl`; the rows are working state of a release, valid at most 7 days and not usable again without a new signature, and PR 8 (Q16) decides the export anew. The format stays `groundnote-export/4`, as it did when 0041 added `sealed_pin_confirm` (D421), since a consumer of `/4` already meets sealed tables and the new ones only add rows; backups copy the whole scope file, so a restore brings them back unchanged. Residual (S4 of the security review, accepted): the operation routes read their bodies of up to 256 KiB without an instance-wide `BodyReads` budget, like every other JSON route; the right comes before the first byte. Condition for PR 10: the rule of 16.8 for a `restore` operation (purpose `restore`, one ref, no other sink) is enforced there, by host draft and signer tool; 4b drafts no `restore` purpose unless the operator configures one.
 
 - Config (R11): `sealed.purposes` (16.3) and `sealed.release` with `operation_max_days` only (integer 1 to 7, default
   7), both read here.
 - Rights (`src/auth/`): `sealed-release` in the maxima of `mcp` and `api` (16.7). MCP gets no tool before PR 5.
-- Migration scope `0045-sealed-operations`: `sealed_operation`, `sealed_operation_signature` (at most one row per
+- Migration scope `0046-sealed-operations`: `sealed_operation`, `sealed_operation_signature` (at most one row per
   `op`), `sealed_operation_revoke`; append-only triggers; CHECK that `statement` is a JSON object whose `$.op` equals
   `op`. Every column classified in `test/db/redaction-schema.test.ts`; `statement` holds labels, so it is personal
   data, and how an entity tombstone reaches it stays Q16 (PR 8).
@@ -4081,7 +4085,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 **4g Release on the host.**
 
 - Config (R11): `release.auto_wait_s` (default 20) and `release.delivery_ttl_s` (at most 120, default 30), read here.
-- Migration scope `0046-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
+- Migration scope `0047-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
   (16.4), and `sealed_event` in the shape of 16.4 (F1, decided: the confirmation moves here from PR 5); append-only,
   classified.
 - Files: `src/sealed/releases.ts`, the only writer of the three release tables; `src/sealed/events.ts` reads
@@ -4242,7 +4246,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 
 **4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
 
-- Migration scope `0047-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` (16.4).
+- Migration scope `0048-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` (16.4).
 - Files, host: `src/sealed/reseal.ts`, the only writer of both tables and of `sealed_blob` generation > 1; it takes a
   holder upload only to the recipients of the chain's sealing head (`checkBlobStructure`, trigger 0044), with a valid
   `SealedResealMap` of the authenticated holder; sub-paths `POST /keyholder/v1/reseal/{start,blob,end}`; a release

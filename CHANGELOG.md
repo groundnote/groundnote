@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Sealed operations on the host (architecture.md §16.14 4b, D434), off without the `sealed` block: the right
+  `sealed-release` on `mcp` and `api`, the config keys `sealed.purposes` and `sealed.release.operation_max_days` (1 to 7,
+  default 7), scope migration 0046 (`sealed_operation`, `sealed_operation_signature`, `sealed_operation_revoke`,
+  append-only) and the routes `POST /v1/sealed/operations`, `GET /v1/sealed/operations/:op`, `POST
+  /v1/sealed/operations/:op/signature` and `/revoke`. The host sets kind, subject and labels from the store, scans the
+  purpose note for secrets and injection signals (`422 purpose-sensitive`) and checks a signature or a `revoke-op` only
+  against the strict sealing head. No MCP tool before PR 5.
+
 - Agent grants (architecture.md §5.4, D433, slices G1 to G3): a new grant kind `agent` with rights `read` only and a
   mandatory expiry, `expires_in_days` from 1 to 90 (`expires_at` on every grant, `expired` in the list). Created with
   `groundnote grants add --kind agent`, as `access-agent` (the common name of a Cloudflare service token) or, in

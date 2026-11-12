@@ -92,18 +92,48 @@ export function sealedEntriesOf(db: Db, scope: string, entityId: string): { kind
   return rows.map((row) => ({ kind: row.kind, ref: sealedRef(scope, row.entry_id.slice(scope.length + 1), row.n) }));
 }
 
-/** Who gave the entity its current name and when: `changed_by` and `changed_at` of the earliest version since it has it. */
-export function nameGivenBy(db: Db, entityId: string): { changedBy: string; changedAt: string } | undefined {
-  const versions = db.prepare("SELECT name, changed_by, changed_at FROM entity_version WHERE id = ? ORDER BY version DESC").all(entityId) as {
+/** The row of a version sealed into its envelope (`seq` 1): its label is what `sealed_label` compares against (16.8). */
+export function sealedSubject(db: Db, entryId: string, n: number): SubjectRow | undefined {
+  const raw = db.prepare("SELECT entry_id, n, seq, subject_type, subject_ref, subject_label FROM sealed_version_subject WHERE entry_id = ? AND n = ? AND seq = 1").get(entryId, n) as Raw | undefined;
+  return raw === undefined ? undefined : toRow(raw);
+}
+
+/**
+ * The version that gave the entity `name`: among the versions that can set a name, the earliest of the newest run carrying
+ * it. Without `name` the current name; a name no such version carries has no giver. The approval channel writes only
+ * `confirm`, `revert` and `archive` (0002, graph.md §3.2), which take a name over or bring one back and never give one of
+ * their own (D418), so they are skipped and the giver is that of the version whose value they carry: always an agent
+ * version (`mcp`, `api`). An update that keeps the name stays inside the run and gives nothing either.
+ */
+function nameGiver(db: Db, entityId: string, name?: string): { changed_by: string; changed_at: string } | undefined {
+  const all = db.prepare("SELECT name, change, changed_by, changed_at FROM entity_version WHERE id = ? ORDER BY version DESC").all(entityId) as {
     name: string;
+    change: string;
     changed_by: string;
     changed_at: string;
   }[];
-  const current = versions[0];
-  if (current === undefined) return undefined;
-  const since = versions.findIndex((version) => version.name !== current.name);
-  const giver = versions[(since === -1 ? versions.length : since) - 1] ?? current;
-  return { changedBy: giver.changed_by, changedAt: giver.changed_at };
+  const target = name ?? all[0]?.name;
+  const versions = all.filter((version) => !["confirm", "revert", "archive"].includes(version.change));
+  const start = versions.findIndex((version) => version.name === target);
+  if (start === -1) return undefined;
+  const end = versions.findIndex((version, index) => index > start && version.name !== target);
+  return versions[(end === -1 ? versions.length : end) - 1];
+}
+
+/** Who gave the entity its current name and when: `changed_by` and `changed_at` of its giver (`nameGiver`), never a person's confirm, revert or archive. */
+export function nameGivenBy(db: Db, entityId: string): { changedBy: string; changedAt: string } | undefined {
+  const giver = nameGiver(db, entityId);
+  return giver === undefined ? undefined : { changedBy: giver.changed_by, changedAt: giver.changed_at };
+}
+
+/**
+ * `named` of an operation's ref (16.8, D418): who gave the signed label and when, from the version that gave exactly that
+ * label, not the entity's current name. A person's confirm, revert or archive is never the giver (`nameGiver`), so a label
+ * a person took over or brought back stays named for the agent that gave it; only a label no version carries has none.
+ */
+export function labelNamed(db: Db, entityId: string, label: string): { by: string; at: string } | undefined {
+  const giver = nameGiver(db, entityId, label);
+  return giver === undefined ? undefined : { by: giver.changed_by, at: giver.changed_at };
 }
 
 /**

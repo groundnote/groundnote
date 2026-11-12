@@ -131,7 +131,7 @@ const STATUS: Readonly<Record<SealCode, 400 | 404 | 409>> = {
 const HIDDEN_WITHOUT_READ: ReadonlySet<SealCode> = new Set<SealCode>(["sealed-subject-type", "sealed-subject-archived", "redacted"]);
 
 /** Path and code of each issue, never its `input` or a message that could quote the value. */
-function issuesOf(error: z.ZodError): { path: (string | number)[]; code: string }[] {
+export function issuesOf(error: z.ZodError): { path: (string | number)[]; code: string }[] {
   return error.issues.map((issue) => ({ path: issue.path.filter((key) => typeof key !== "symbol"), code: issue.code }));
 }
 
