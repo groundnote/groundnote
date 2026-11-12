@@ -42,6 +42,11 @@ export function promptNeed(prompts: readonly RenderedPrompt[], schema: unknown):
   return needOf(prompts.map((p) => tokensOf(p.system.length + p.user.length + schemaChars)));
 }
 
+/** The estimated input of one call: what a runner checks against the rest of the job's limit before it calls. */
+export function inputTokens(prompt: RenderedPrompt, schema: unknown): number {
+  return Math.ceil((prompt.system.length + prompt.user.length + JSON.stringify(schema).length) / EXTRACTION_CHARS_PER_TOKEN);
+}
+
 /** Tokens the limit must allow: every window once and the largest again, for one retry. */
 export function neededWithRetry(need: JobNeed): number {
   return need.tokens + need.largest;

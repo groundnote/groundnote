@@ -281,7 +281,10 @@ export class ExtractionService {
     if (hasNewerOwnVersion(db, row.source_id, row.source_version)) return this.ended(d, { state: "skipped", reason: "version-replaced" });
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
-    if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+    // A window delivered empty is one the runner did not call because the limit was spent (`runWindows`).
+    if (tokensUsed(db, jobId) >= limit || request.windows.some((w) => w.output === "")) {
+      return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+    }
     const profile = profileOf(this.deps.settings);
     const segments = segmentsOf(version);
     const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), request.windows.find((w) => w.index === frame.window_index)?.output));

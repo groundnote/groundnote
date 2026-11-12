@@ -110,6 +110,28 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
   });
 
+  it("holds the job's limit when the estimate falls short: no call past it, the job ends token-limit (security finding runner.ts)", async () => {
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } }));
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(600)}` });
+    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const caps: number[] = [];
+    const call = { input_tokens: 60_000, output_tokens: 200, cost_usd: 0.01 };
+    const model = {
+      complete: (_prompt: RenderedPrompt, limits: ModelLimits) => {
+        caps.push(limits.maxTokens);
+        return Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: call });
+      },
+    };
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
+    expect(caps).toHaveLength(2);
+    expect(caps[1]).toBeLessThan(100_000 - 60_200);
+    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"failed","error":"token-limit:100000"}');
+    const used = w.db.prepare("SELECT sum(input_tokens + output_tokens) FROM extraction_usage").pluck().get() as number;
+    expect(used).toBeLessThanOrEqual(100_000 + call.input_tokens + call.output_tokens);
+  });
+
   it("tries once more with the remedy in the prompt after a refused output", async () => {
     const w = setup();
     const model = new FakeExtractionModel([result([commitment({ segment: 1 })]), result()]);
