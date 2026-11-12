@@ -67,6 +67,7 @@ beforeAll(async () => {
     presence,
     scopes: [],
     epochs: () => [],
+    scopeDb: () => undefined,
     log: jsonLogger(() => undefined),
     peer: () => "127.0.0.1",
   });

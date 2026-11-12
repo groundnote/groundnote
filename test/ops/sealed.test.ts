@@ -5,6 +5,7 @@ import { parseConfig } from "../../src/config/file.js";
 import type { CommandIo, OpsCall } from "../../src/ops/cli-io.js";
 import { SEALED_COMMANDS } from "../../src/ops/cli-sealed.js";
 import { CHAIN_EXPORT_FORMAT } from "../../src/ops/cli-sealed-pin.js";
+import { VerificationAnswer } from "../../src/ops/doctor/verify-checks.js";
 import type { SealedOps } from "../../src/ops/sealed-app.js";
 import { epochSha256, recipientFingerprint } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
@@ -80,7 +81,7 @@ function writeRecipients(c: Cli): string {
 describe("without the sealed block", () => {
   it("every route answers sealed-off", async () => {
     const f = opsFixture();
-    const routes = [f.get("/ops/sealed/acme/chain"), f.post("/ops/sealed/acme/chain/draft", {}), f.post("/ops/sealed/acme/chain", {}), f.post("/ops/sealed/acme/chain/strict/1/confirm", {})];
+    const routes = [f.get("/ops/sealed/acme/chain"), f.post("/ops/sealed/acme/chain/draft", {}), f.post("/ops/sealed/acme/chain", {}), f.post("/ops/sealed/acme/chain/strict/1/confirm", {}), f.get("/ops/sealed/acme/verification")];
     for (const response of await Promise.all(routes)) {
       expect(response.status).toBe(409);
       expect(await response.json()).toEqual({ error: "sealed-off" });
@@ -118,6 +119,17 @@ describe("with the sealed block", () => {
     const response = await f.get("/ops/sealed/beta/chain");
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: "sealed-scope-off" });
+    const verification = await f.get("/ops/sealed/beta/verification");
+    expect(verification.status).toBe(409);
+    expect(await verification.json()).toEqual({ error: "sealed-scope-off" });
+  });
+
+  it("gives doctor the verification report of a sealed scope, refs only (16.14 4e-1)", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    f.stores.scopes.create("acme");
+    const response = await f.get("/ops/sealed/acme/verification");
+    expect(response.status).toBe(200);
+    expect(VerificationAnswer.parse(await response.json())).toEqual({ scope: "acme", unverified: [], failed: [], partly_readable: [] });
   });
 
   it("drafts, stores after the signature, shows the signers' fingerprints and exports the chain as signed", async () => {

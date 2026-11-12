@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { BlockList, isIP } from "node:net";
 import { z } from "zod";
-import { Instant } from "../domain/schemas.js";
+import { ScopeName } from "../config/scope-name.js";
+import { Day, Instant } from "../domain/schemas.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "./chain.js";
 import { SEALED_CHANNEL_NAMESPACE, type verifySshSignature } from "./ssh-signature.js";
-import { HolderId, Nonce, Sha256, sshKeyBlob, StateId, type SshPublicKey } from "./statements.js";
+import { HolderId, N, Nonce, SealedKind, Sha256, Sid, sshKeyBlob, StateId, Subject, type SshPublicKey } from "./statements.js";
 
 /**
  * The key-holder channel on the host (docs/architecture.md §16.9, §16.14 4d-1): every message signs the canonical
@@ -174,6 +175,49 @@ export const ChannelHello = z
   })
   .strict();
 export type ChannelHello = z.infer<typeof ChannelHello>;
+
+/**
+ * The answer of `GET /keyholder/v1/verify` (16.14 4e-1, proposed form): one blob of the holder's chains without its
+ * `full` attestation, with the fields of P6 as the host stores them in `sealed_entry`, `sealed_version`, row `seq` 1 and
+ * `sealed_blob`. `fields` is the host's word; the holder compares it with the envelope it decrypted itself.
+ */
+export const VerifyTask = z
+  .object({
+    scope: ScopeName,
+    sid: Sid,
+    n: N,
+    tier: z.enum(["standard", "strict"]),
+    epoch: z.number().int().min(1),
+    blob_sha256: Sha256,
+    blob: z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    fields: z
+      .object({
+        v: z.literal(1),
+        scope: ScopeName,
+        sid: Sid,
+        version: N,
+        kind: SealedKind,
+        form: z.enum(["value", "document"]),
+        subject: Subject,
+        media_type: z.string().nullable(),
+        valid_until: Day.nullable(),
+        document_date: Day.nullable(),
+        size_bucket: z.number().int().positive(),
+      })
+      .strict(),
+  })
+  .strict();
+export type VerifyTask = z.infer<typeof VerifyTask>;
+
+/** The body of `POST /keyholder/v1/attestations` (proposed): a `SealedAttest` as signed and the holder's armored signature. */
+export const AttestationBody = z.object({ statement: z.string().min(1).max(4096), signature: z.string().min(1).max(4096) }).strict();
+export type AttestationBody = z.infer<typeof AttestationBody>;
+
+/** Its answer: what was attested, and whether this request stored it (false: the same bytes were stored before). */
+export const AttestationAnswer = z
+  .object({ scope: ScopeName, sid: Sid, n: N, verify_kind: z.enum(["structural", "full"]), ok: z.boolean(), stored: z.boolean() })
+  .strict();
+export type AttestationAnswer = z.infer<typeof AttestationAnswer>;
 
 /** What the host knows of a holder from the channel, in memory only; `keyholder list` shows it. */
 export interface HolderPresence {

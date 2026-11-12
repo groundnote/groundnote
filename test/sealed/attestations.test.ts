@@ -1,0 +1,281 @@
+import { randomBytes } from "node:crypto";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { SealedConfig } from "../../src/config/sealed.js";
+import type { Db } from "../../src/db/connection.js";
+import { createKeyholderChannelApp, openKeyholderChannel } from "../../src/http/keyholder-channel.js";
+import { encryptToRecipients } from "../../src/keys/age.js";
+import { jsonLogger } from "../../src/log.js";
+import { nextVerifyTask, submitAttestation, verificationReport, type AttestContext } from "../../src/sealed/attestations.js";
+import { canonicalJson } from "../../src/sealed/chain.js";
+import {
+  AttestationAnswer,
+  CHANNEL_MESSAGE_HEADER,
+  CHANNEL_SIGNATURE_HEADER,
+  ChannelPresence,
+  NonceWindow,
+  sha256Hex,
+  SpawnBudget,
+  VerifyTask,
+  type ChannelGate,
+} from "../../src/sealed/channel.js";
+import { sealedMeta } from "../../src/sealed/meta.js";
+import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import { commitSeal, prepareSeal, type SealContext, type SealInput } from "../../src/sealed/store.js";
+import { graphFixture, seedEntity, type GraphFixture } from "../graph/support.js";
+import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
+import { closeStores } from "../support/db.js";
+import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+
+// Verification on the host (architecture.md §16.14 4e-1). Invented holders, keys and values only (AGENTS.md); X25519
+// and ed25519/ECDSA test keys, never a Secure Enclave key.
+
+const ATTEST = "groundnote-sealed-attest";
+const NOW = new Date("2026-11-11T10:00:00.000Z");
+const AT = "2026-11-11T09:59:00.000Z";
+const CONFIG = SealedConfig.parse({
+  scopes: { acme: { tier: "standard" } },
+  kinds: { "tax-id": { form: "value", min_tier: "strict" }, "id-card-no": { form: "value", valid_until: true } },
+});
+const SEAL: SealContext = { scope: "acme", scopeTier: "standard", config: CONFIG };
+
+let keys: ChainKeys;
+let alwaysOnKey: SshTestKey;
+let authKey: SshTestKey;
+let alwaysOn: string;
+
+beforeAll(async () => {
+  const base = await chainKeys();
+  alwaysOnKey = sshKey("ed25519");
+  authKey = sshKey("ed25519");
+  keys = { ...base, alwaysOn: recipientEntry("always-on", tagRecipient(), alwaysOnKey.publicKey) };
+  alwaysOn = keys.alwaysOn.holder;
+});
+
+const fixtures: GraphFixture[] = [];
+afterEach(() => {
+  for (const f of fixtures.splice(0)) closeStores(f.stores);
+});
+
+interface Blob {
+  sid: string;
+  entryId: string;
+  sha256: string;
+}
+
+async function seal(db: Db, person: string, kind: string, at: Date): Promise<Blob> {
+  const input: SealInput = { kind, subject: { type: "entity", ref: `entity/${person}` }, content: { form: "value", value: "ERFUNDEN-0042" }, origin: "person", createdBy: "person:7", ...(kind === "id-card-no" ? { validUntil: "2030-01-31" } : {}) };
+  const prepared = await prepareSeal(db, SEAL, input, { encrypt: encryptToRecipients });
+  if (!prepared.ok) throw new Error(prepared.code);
+  const committed = db.transaction(() => commitSeal(db, SEAL, prepared.prepared, at))();
+  if (!committed.ok) throw new Error(committed.code);
+  const row = db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = ?").get(committed.sealed.entryId) as { blob_sha256: string };
+  return { sid: committed.sealed.sid, entryId: committed.sealed.entryId, sha256: row.blob_sha256 };
+}
+
+async function scope(): Promise<{ db: Db; standard: Blob; later: Blob; strict: Blob }> {
+  const f = graphFixture();
+  fixtures.push(f);
+  await pinEpoch(f.db, keys, strictSet(keys, 1, { "tax-id": "strict" }));
+  await pinEpoch(f.db, keys, standardSet(keys, 1, 1));
+  const person = seedEntity(f.db, { name: "Erika Beispiel", type: "person", status: "active" });
+  const standard = await seal(f.db, person, "id-card-no", new Date("2026-11-10T08:00:00.000Z"));
+  const later = await seal(f.db, person, "id-card-no", new Date("2026-11-10T09:00:00.000Z"));
+  const strict = await seal(f.db, person, "tax-id", new Date("2026-11-10T07:00:00.000Z"));
+  return { db: f.db, standard, later, strict };
+}
+
+function ctx(db: Db, spawns: string[][] = []): AttestContext {
+  return {
+    instance: "inst-a",
+    keygen: KEYGEN,
+    verify: (input) => {
+      spawns.push([...input.signers]);
+      return verifySshSignature(input);
+    },
+    scopeDb: (name) => (name === "acme" ? db : undefined),
+  };
+}
+
+function attestation(blob: Blob, change: Record<string, unknown> = {}): Record<string, unknown> {
+  return { v: 1, instance: "inst-a", scope: "acme", sid: blob.sid, n: 1, blob_sha256: blob.sha256, holder: alwaysOn, verify_kind: "full", ok: true, at: AT, ...change };
+}
+
+const checks = (db: Db): number => (db.prepare("SELECT count(*) AS n FROM sealed_blob_check").get() as { n: number }).n;
+
+describe("submitAttestation (16.14 4e-1)", () => {
+  it("stores a valid attestation once and moves verified from none to full", async () => {
+    const s = await scope();
+    expect(sealedMeta(s.db, "acme", s.standard.entryId, 1)?.verified).toBe("none");
+    const signed = signStatement(alwaysOnKey, ATTEST, attestation(s.standard));
+    const spawns: string[][] = [];
+    expect(await submitAttestation(ctx(s.db, spawns), alwaysOn, signed, NOW)).toEqual({ ok: true, answer: { scope: "acme", sid: s.standard.sid, n: 1, verify_kind: "full", ok: true, stored: true } });
+    expect(spawns).toEqual([[alwaysOnKey.publicKey]]);
+    expect(sealedMeta(s.db, "acme", s.standard.entryId, 1)?.verified).toBe("full");
+    expect(await submitAttestation(ctx(s.db, spawns), alwaysOn, signed, NOW)).toMatchObject({ ok: true, answer: { stored: false } });
+    expect(spawns).toHaveLength(1);
+    const other = signStatement(alwaysOnKey, ATTEST, attestation(s.standard, { at: "2026-11-11T09:59:30.000Z" }));
+    expect(await submitAttestation(ctx(s.db), alwaysOn, other, NOW)).toEqual({ ok: false, code: "sealed-attest-exists" });
+    expect(checks(s.db)).toBe(1);
+  });
+
+  it("refuses one signed with the auth_key: only the signing_key of the signed chain counts", async () => {
+    const s = await scope();
+    const spawns: string[][] = [];
+    const result = await submitAttestation(ctx(s.db, spawns), alwaysOn, signStatement(authKey, ATTEST, attestation(s.standard)), NOW);
+    expect(result).toEqual({ ok: false, code: "sealed-not-a-signer" });
+    expect(spawns).toEqual([[alwaysOnKey.publicKey]]);
+    expect(checks(s.db)).toBe(0);
+  });
+
+  it("refuses one naming another holder, another blob_sha256 or a blob outside the holder's chains, without a spawn", async () => {
+    const s = await scope();
+    const spawns: string[][] = [];
+    const cases: [Record<string, unknown>, Blob, string, string][] = [
+      [{ holder: keys.interactive.holder }, s.standard, alwaysOn, "sealed-attest-holder"],
+      [{ blob_sha256: "f".repeat(64) }, s.standard, alwaysOn, "sealed-blob-mismatch"],
+      [{}, s.strict, alwaysOn, "sealed-attest-not-in-chain"],
+      [{ sid: "s9999" }, s.standard, alwaysOn, "sealed-attest-unknown"],
+      [{ scope: "beta" }, s.standard, alwaysOn, "sealed-wrong-scope"],
+      [{ instance: "inst-b" }, s.standard, alwaysOn, "sealed-wrong-instance"],
+      [{ at: "2026-11-11T10:06:00.000Z" }, s.standard, alwaysOn, "sealed-statement-future"],
+    ];
+    for (const [change, blob, holder, code] of cases) {
+      const result = await submitAttestation(ctx(s.db, spawns), holder, signStatement(alwaysOnKey, ATTEST, attestation(blob, change)), NOW);
+      expect(result, code).toEqual({ ok: false, code });
+    }
+    // The holder the channel authenticated is `alwaysOn`; a statement of the interactive holder signed by its own key stays refused.
+    const foreign = signStatement(keys.interactiveKey, ATTEST, attestation(s.standard, { holder: keys.interactive.holder }));
+    expect(await submitAttestation(ctx(s.db, spawns), alwaysOn, foreign, NOW)).toEqual({ ok: false, code: "sealed-attest-holder" });
+    expect(spawns).toEqual([]);
+    expect(checks(s.db)).toBe(0);
+  });
+
+  it("stores a failed verification, which leaves verified at none and is reported", async () => {
+    const s = await scope();
+    const result = await submitAttestation(ctx(s.db), alwaysOn, signStatement(alwaysOnKey, ATTEST, attestation(s.standard, { ok: false })), NOW);
+    expect(result).toMatchObject({ ok: true, answer: { ok: false, stored: true } });
+    expect(sealedMeta(s.db, "acme", s.standard.entryId, 1)?.verified).toBe("none");
+    expect(verificationReport(s.db, "acme").failed).toEqual([{ ref: `groundnote:sealed/acme/${s.standard.sid}@1`, holder: alwaysOn, verify_kind: "full", checked_at: NOW.toISOString() }]);
+  });
+});
+
+describe("nextVerifyTask and verificationReport (16.14 4e-1)", () => {
+  it("answers the oldest blob of the holder's chains with the fields of P6, never one it attested", async () => {
+    const s = await scope();
+    const first = nextVerifyTask(s.db, "acme", alwaysOn);
+    expect(VerifyTask.parse(first?.task)).toMatchObject({
+      scope: "acme", sid: s.standard.sid, n: 1, tier: "standard", epoch: 1, blob_sha256: s.standard.sha256,
+      fields: { v: 1, scope: "acme", sid: s.standard.sid, version: 1, kind: "id-card-no", form: "value", media_type: null, valid_until: "2030-01-31", document_date: null, size_bucket: 256 },
+    });
+    expect(first?.task.fields.subject).toMatchObject({ type: "entity" });
+    const stored = s.db.prepare("SELECT blob FROM sealed_blob WHERE entry_id = ?").get(s.standard.entryId) as { blob: Buffer };
+    expect(Buffer.from(first?.task.blob ?? "", "base64").equals(stored.blob)).toBe(true);
+    await submitAttestation(ctx(s.db), alwaysOn, signStatement(alwaysOnKey, ATTEST, attestation(s.standard, { ok: false })), NOW);
+    expect(nextVerifyTask(s.db, "acme", alwaysOn)?.task.sid).toBe(s.later.sid);
+    await submitAttestation(ctx(s.db), alwaysOn, signStatement(alwaysOnKey, ATTEST, attestation(s.later)), NOW);
+    // The strict blob is older than both, but no strict chain names the always-on holder.
+    expect(nextVerifyTask(s.db, "acme", alwaysOn)).toBeUndefined();
+    expect(nextVerifyTask(s.db, "acme", holderId())).toBeUndefined();
+    expect(nextVerifyTask(s.db, "acme", keys.interactive.holder)?.task.sid).toBe(s.strict.sid);
+  });
+
+  it("lists unverified standard blobs oldest first and a blob only some holders can open (two invented holders)", async () => {
+    const s = await scope();
+    const ref = (blob: Blob): string => `groundnote:sealed/acme/${blob.sid}@1`;
+    expect(verificationReport(s.db, "acme").unverified).toEqual([
+      { ref: ref(s.standard), since: "2026-11-10T08:00:00.000Z" },
+      { ref: ref(s.later), since: "2026-11-10T09:00:00.000Z" },
+    ]);
+    await submitAttestation(ctx(s.db), alwaysOn, signStatement(alwaysOnKey, ATTEST, attestation(s.standard)), NOW);
+    expect(verificationReport(s.db, "acme").partly_readable).toEqual([]);
+    const broken = attestation(s.standard, { holder: keys.interactive.holder, ok: false });
+    expect(await submitAttestation(ctx(s.db), keys.interactive.holder, signStatement(keys.interactiveKey, ATTEST, broken), NOW)).toMatchObject({ ok: true });
+    const report = verificationReport(s.db, "acme");
+    expect(report.unverified.map((blob) => blob.ref)).toEqual([ref(s.later)]);
+    expect(report.partly_readable).toEqual([{ ref: ref(s.standard), readable: [alwaysOn], unreadable: [keys.interactive.holder] }]);
+  });
+});
+
+describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1)", () => {
+  function app(db: Db, scopes: readonly string[] = ["acme"]) {
+    const gate: ChannelGate = {
+      instance: "inst-a",
+      keygen: KEYGEN,
+      holder: (id) => (id === alwaysOn ? { auth_key: authKey.publicKey, revoked: false } : undefined),
+      nonces: new NonceWindow(),
+      budget: new SpawnBudget(),
+      verify: verifySshSignature,
+      now: () => NOW,
+      startedAt: new Date(NOW.getTime() - 60 * 60_000),
+      chainKeys: () => new Set(),
+    };
+    return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes, epochs: () => [], scopeDb: (name) => (name === "acme" ? db : undefined), peer: () => "10.0.0.7", log: jsonLogger(() => undefined) });
+  }
+
+  function headers(method: "GET" | "POST", path: string, body: Uint8Array = new Uint8Array()): Record<string, string> {
+    const message = { v: 1, instance: "inst-a", holder: alwaysOn, method, path, body_sha256: sha256Hex(body), at: NOW.toISOString(), nonce: randomBytes(32).toString("hex") };
+    const bytes = Buffer.from(canonicalJson(message), "utf8");
+    return { [CHANNEL_MESSAGE_HEADER]: bytes.toString("base64"), [CHANNEL_SIGNATURE_HEADER]: Buffer.from(sshSign(authKey, SEALED_CHANNEL_NAMESPACE, bytes), "utf8").toString("base64") };
+  }
+
+  async function post(target: ReturnType<typeof app>, body: object): Promise<Response> {
+    const bytes = Buffer.from(JSON.stringify(body), "utf8");
+    return target.request("/keyholder/v1/attestations", { method: "POST", body: bytes, headers: headers("POST", "/keyholder/v1/attestations", bytes) });
+  }
+
+  it("serves the next blob, takes its attestation with 201, then answers 204", async () => {
+    const s = await scope();
+    const channel = app(s.db);
+    const first = await channel.request("/keyholder/v1/verify", { headers: headers("GET", "/keyholder/v1/verify") });
+    expect(first.status).toBe(200);
+    expect(VerifyTask.parse(await first.json()).sid).toBe(s.standard.sid);
+    for (const blob of [s.standard, s.later]) {
+      const signed = signStatement(alwaysOnKey, ATTEST, attestation(blob));
+      const answer = await post(channel, { statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature });
+      expect(answer.status).toBe(201);
+      expect(AttestationAnswer.parse(await answer.json())).toMatchObject({ sid: blob.sid, stored: true });
+    }
+    const signed = signStatement(alwaysOnKey, ATTEST, attestation(s.later));
+    const again = await post(channel, { statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature });
+    expect(again.status).toBe(200);
+    const done = await channel.request("/keyholder/v1/verify", { headers: headers("GET", "/keyholder/v1/verify") });
+    expect(done.status).toBe(204);
+  });
+
+  it("answers sealed-attest-invalid with the reason, the signature code as it is, and never serves a scope outside sealed.scopes", async () => {
+    const s = await scope();
+    const channel = app(s.db);
+    const foreign = signStatement(alwaysOnKey, ATTEST, attestation(s.strict));
+    const refused = await post(channel, { statement: Buffer.from(foreign.bytes).toString("utf8"), signature: foreign.signature });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-attest-not-in-chain" });
+    const byAuth = signStatement(authKey, ATTEST, attestation(s.standard));
+    const signature = await post(channel, { statement: Buffer.from(byAuth.bytes).toString("utf8"), signature: byAuth.signature });
+    expect(signature.status).toBe(400);
+    expect(await signature.json()).toEqual({ error: "sealed-not-a-signer" });
+    const shape = await post(channel, { statement: "{}" });
+    expect(shape.status).toBe(400);
+    expect(await shape.json()).toEqual({ error: "validation-failed" });
+    const off = app(s.db, []);
+    expect((await off.request("/keyholder/v1/verify", { headers: headers("GET", "/keyholder/v1/verify") })).status).toBe(204);
+    const offAttest = signStatement(alwaysOnKey, ATTEST, attestation(s.standard));
+    const offAnswer = await post(off, { statement: Buffer.from(offAttest.bytes).toString("utf8"), signature: offAttest.signature });
+    expect(await offAnswer.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-wrong-scope" });
+    expect(checks(s.db)).toBe(0);
+  });
+
+  it("stays closed without the sealed channel: nothing listens, so neither route is reachable", async () => {
+    const s = await scope();
+    let read = 0;
+    const channel = await openKeyholderChannel({
+      listen: undefined,
+      tls: () => {
+        read += 1;
+        return { ok: false, code: "sealed-channel-tls-missing", detail: "none" };
+      },
+      deps: { gate: {} as ChannelGate, presence: new ChannelPresence(), scopes: ["acme"], epochs: () => [], scopeDb: () => s.db, log: jsonLogger(() => undefined) },
+    });
+    expect(channel).toEqual({ status: { state: "off" }, listener: null, detail: null });
+    expect(read).toBe(0);
+  });
+});

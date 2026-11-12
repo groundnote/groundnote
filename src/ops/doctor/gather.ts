@@ -68,6 +68,7 @@ import { KeyholderList } from "../cli-keyholder.js";
 import { checkKeyholderChannel, type ChannelListFetch } from "./channel-checks.js";
 import { checkSealedRecipients, HOLDERS_UNKNOWN_SHAPE, UNKNOWN_SHAPE, type ChainFetch, type HoldersFetch, type SealedScopeChain } from "./sealed-checks.js";
 import type { DoctorSystem } from "./system.js";
+import { checkSealedVerification, VERIFICATION_UNKNOWN_SHAPE, VerificationAnswer, type VerificationFetch } from "./verify-checks.js";
 
 /**
  * The calls doctor makes to the service, wired by the command table through the CLI's route table
@@ -86,6 +87,8 @@ export interface DoctorRemote {
   notionVerification(): Promise<unknown>;
   /** `GET /ops/sealed/:scope/chain` over the ops socket, per scope of `sealed.scopes`. */
   sealedChain(scope: string): Promise<unknown>;
+  /** `GET /ops/sealed/:scope/verification` over the ops socket, per scope of `sealed.scopes`. */
+  sealedVerification(scope: string): Promise<unknown>;
   /** `GET /ops/keyholders` over the ops socket, once with the sealed block. */
   keyholders(): Promise<unknown>;
   /** `GET /ops/grants` (active grants) over the ops socket; called only after `opsStatus` answered. */
@@ -533,9 +536,26 @@ async function askGrants(io: GatherIo): Promise<readonly GrantOut[] | typeof GRA
   }
 }
 
-/** `sealed-recipients` and the three findings of the key-holder channel, from one `keyholder list`. */
+/** One scope's verification report, or the code of the refusal. */
+async function askVerification(io: GatherIo, scope: string): Promise<VerificationFetch> {
+  try {
+    const parsed = VerificationAnswer.safeParse(await io.remote.sealedVerification(scope));
+    return parsed.success ? { scope, ok: true, answer: parsed.data } : { scope, ok: false, code: VERIFICATION_UNKNOWN_SHAPE };
+  } catch (error) {
+    if (error instanceof CommandError) return { scope, ok: false, code: error.code };
+    throw error;
+  }
+}
+
+/** `sealed-recipients`, the three findings of the key-holder channel from one `keyholder list`, and the three of verification. */
 async function sealedFindings(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding[]> {
   const chains = await sealedChains(io, config, status);
   const list = await askHolders(io, chains);
-  return [await checkSealedRecipients({ host, config, keygen: IMAGE_SSH_KEYGEN, chains, holders: holdersOf(list) }), ...checkKeyholderChannel({ host, config, list })];
+  const sealedScopes = config?.sealed === undefined ? [] : Object.keys(config.sealed.scopes);
+  const verification = chains === null ? null : await Promise.all(sealedScopes.map((scope) => askVerification(io, scope)));
+  return [
+    await checkSealedRecipients({ host, config, keygen: IMAGE_SSH_KEYGEN, chains, holders: holdersOf(list) }),
+    ...checkKeyholderChannel({ host, config, list }),
+    ...checkSealedVerification({ host, now: io.now, sealed: config?.sealed !== undefined, scopes: verification }),
+  ];
 }
