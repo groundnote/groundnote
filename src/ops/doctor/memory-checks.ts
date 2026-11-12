@@ -102,7 +102,7 @@ function checkFailed(statuses: readonly ExtractionStatus[] | null): Finding {
 /**
  * Jobs that ran into `max_tokens_per_job` of their kind of source (practice test 3, Q14), counted only while the
  * limit of that kind is no higher than the one they ran into: such a source would end there again. Once the
- * operator raises the limit the line turns ok, although those jobs stay failed. Per kind, since meetings ended at
+ * operator raises the limit the line turns ok, although those jobs stay failed until `extraction backfill --cut` (D438). Per kind, since meetings ended at
  * 100 000 under the old limit while that is the limit of mails now.
  */
 function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding {
@@ -119,7 +119,7 @@ function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding 
     return warn(
       "extraction-token-limit",
       ended.join("; "),
-      "raise memory.extraction.max_tokens_per_job.<kind> above the largest source's need; since jobs are measured before their first call, a job ending here means the estimate fell short (EXTRACTION_CHARS_PER_TOKEN in src/extraction/estimate.ts, log line extraction-estimate); the jobs ended so far stay failed, the line turns ok",
+      "raise memory.extraction.max_tokens_per_job.<kind> above the largest source's need; since jobs are measured before their first call, a job ending here means the estimate fell short (EXTRACTION_CHARS_PER_TOKEN in src/extraction/estimate.ts, log line extraction-estimate); then `groundnote extraction backfill <scope> --cut` queues the jobs ended so far again (D438)",
     );
   }
   return ok("extraction-token-limit", "no job ended at the token limit");

@@ -495,7 +495,7 @@ refresh token never reaches the CLI.
 
 ```
 groundnote extraction status <scope> [--json]
-groundnote extraction backfill <scope> [--expired] [--json]
+groundnote extraction backfill <scope> [--expired] [--cut] [--json]
 ```
 
 `status` prints the extraction jobs of the scope by state, overdue and over-volume jobs, the failed jobs of the
@@ -506,8 +506,16 @@ every stored version without one under the current profile, and again the profil
 `profile-replaced` or by a fault of the service (`deliver-failed:*`), and the jobs a secret scan of another or an
 unknown ruleset rejected (`rejected_code` `secret-detected`, D411; the first claim after a start does this too). `--expired` also queues the jobs whose lease ran
 out after the last retry (`lease-expired`), e.g. after a subscription runner was at its limit; attempts, invalid
-attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. The body is `{expired?: boolean}`; the answer is `{scope, created}`, where `created`
-counts new and requeued jobs ([memory/extraction.md](memory/extraction.md), "Known limits").
+attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. `--cut` also queues, under the current profile, the
+versions a job read only in part (D438): jobs ended as `failed(token-limit:<n>)`, of the current profile and of a
+prompt version it supersedes, and results of a superseded prompt version that name `attachments_not_read` (the current
+one never writes it). A `token-limit` job stays failed while `max_tokens_per_job` of its kind is no higher than `<n>`,
+as `doctor` judges it. The old job of a superseded version stays as its history and the version gets a new job; a
+`token-limit` job of the current profile runs again in place, its entries go, its usage stays and no longer counts
+against its grant (a new pass, scope migration 0047). A version that has a job of the current profile already gets none, so a second
+call queues nothing. The body is `{expired?: boolean, cut?: boolean}`; the answer is `{scope, created}`, where `created`
+counts new and requeued jobs, and with `--cut` also `cut: {token_limit, attachments_not_read, token_limit_held}`: the part of
+`created` the switch queued per reason, and the token-limit jobs it held back ([memory/extraction.md](memory/extraction.md), "Known limits").
 
 ### `restore`
 
@@ -601,7 +609,7 @@ would tell a `read` grant that something was erased. An identity never enters a 
 | `extraction-overdue` | no overdue extraction job in any scope with `memory.extraction` on | — | a scope has overdue jobs | `memory.extraction` off, or the service did not answer |
 | `extraction-failed` | no job ended by a fault of the service (`deliver-failed:*`) or a lost lease (`lease-expired`) | such jobs exist; remedy: `groundnote extraction backfill <scope> --expired` | — | the service did not answer |
 | `extraction-job-limit` | no job waits as `job-limit` | jobs measured before their first call as larger than `max_tokens_per_job` of their kind or over 200 windows wait in `budget` (D436); remedy: raise the limit, they run on their own | — | the service did not answer |
-| `extraction-token-limit` | no job ended at the current `memory.extraction.max_tokens_per_job` | a job ended at that limit; remedy: raise the limit | — | the service did not answer |
+| `extraction-token-limit` | no job ended at the current `memory.extraction.max_tokens_per_job` | a job ended at that limit; remedy: raise the limit, then `groundnote extraction backfill <scope> --cut` | — | the service did not answer |
 | `extraction-batch` | no Message Batch of any scope is open, undeleted or lost, or the open ones are younger than 25 h | a batch is open longer than 25 h, its DELETE failed or the provider lost it; remedy: see the service log (`extraction-batch-*`) | an open batch failed 10 steps or more in a row (scope, batch, count, last error); remedy: fix the cause from `extraction-batch-call-failed` | the service did not answer |
 | `quality` | the newest quality run of every scope is younger than 26 h and no metric is red | the run is older than 26 h or measured too little | a metric is red | no quality run yet, or the service did not answer |
 | `notion-verification` | no Notion verification token waits | a token waits for a connector; remedy: enter it in Notion, then set the connector's webhook secret | — | the service did not answer |

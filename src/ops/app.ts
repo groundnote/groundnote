@@ -53,8 +53,8 @@ export interface FeederOps {
 /** The memory phase over the ops socket (docs/memory/extraction.md, docs/memory/quality.md); built by `src/memory/ops.ts`. */
 export interface MemoryOps {
   extractionStatus(scope: string): ExtractionStatus;
-  /** `expired` also queues the jobs of the current profile that ended as `failed(lease-expired)`. */
-  extractionBackfill(scope: string, expired: boolean): BackfillAnswer;
+  /** `expired` also queues the jobs of the current profile that ended as `failed(lease-expired)`; `cut` the versions read in part (D438). */
+  extractionBackfill(scope: string, requeue: BackfillRequest): BackfillAnswer;
   /** null when the service has no `GROUNDNOTE_EVAL_DIR`; a request never names a directory. */
   evalRun(scope: string | undefined): Promise<EvalRunAnswer | null>;
   evalStatus(): EvalStatusAnswer;
@@ -636,8 +636,9 @@ function registerMemoryOps(app: Hono, deps: OpsDeps): void {
     const parsed = body.ok ? BackfillRequest.safeParse(body.value) : undefined;
     if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
     const expired = parsed.data.expired === true;
-    const answer = BackfillAnswer.parse(deps.memory.extractionBackfill(scope, expired));
-    deps.log.info("extraction-backfill", { scope, created: answer.created, expired });
+    const cut = parsed.data.cut === true;
+    const answer = BackfillAnswer.parse(deps.memory.extractionBackfill(scope, { expired, cut }));
+    deps.log.info("extraction-backfill", { scope, created: answer.created, expired, cut, ...(answer.cut === undefined ? {} : { cut_queued: answer.cut }) });
     return c.json(answer, 200);
   });
   app.post("/ops/eval/run", async (c) => {
