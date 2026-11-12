@@ -93,7 +93,7 @@ function readPins(dir: string, tier: Tier): PinnedEpoch[] {
   return parseLines(path, tier, readFileSync(path, "utf8"));
 }
 
-function writeAtomically(dir: string, name: string, content: string): void {
+export function writeAtomically(dir: string, name: string, content: string): void {
   const tmp = join(dir, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
   const fd = openSync(tmp, "wx", 0o600);
   try {
@@ -111,14 +111,14 @@ function writeAtomically(dir: string, name: string, content: string): void {
   }
 }
 
-function withLock<T>(dir: string, name: string, run: () => T): T {
+export function withLock<T>(dir: string, name: string, run: () => T): T {
   const lock = join(dir, `${name}.lock`);
   let fd: number;
   try {
     fd = openSync(lock, "wx", 0o600);
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") {
-      throw new PinStoreError("sealed-pin-store-busy", `${lock} exists: another pin runs, or one crashed (then remove the file)`);
+      throw new PinStoreError("sealed-pin-store-busy", `${lock} exists: another run holds it, or one crashed (then remove the file)`);
     }
     throw error;
   }

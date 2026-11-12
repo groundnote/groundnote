@@ -1,0 +1,229 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
+import { visible } from "../../src/ops/cli-sealed-op.js";
+import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
+import type { RecipientSet, SealedOperation } from "../../src/sealed/statements.js";
+import { seedEntity } from "../graph/support.js";
+import { signStatement, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
+import { NOW, tempDir } from "../support/db.js";
+import { chainKeys, pinEpoch, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
+import { run, stdinOf, URL_BASE } from "./support/cli-harness.js";
+
+// `groundnote sealed op` against the in-process host (architecture.md §16.14 4c). Names, notes and keys are invented.
+
+const ANNA = "anna@example.org";
+const NOTE = "Erfundene Notiz zur Steuererklärung";
+const DAY = 24 * 60 * 60 * 1000;
+const SEALED = {
+  scopes: { acme: { tier: "standard" } },
+  kinds: { "tax-id": { form: "value", min_tier: "strict" } },
+  purposes: { "tax-filing": { basis: "art-6-1-c" } },
+};
+
+let keys: ChainKeys;
+let stranger: SshTestKey;
+beforeAll(async () => {
+  keys = await chainKeys();
+  stranger = sshKey("ed25519");
+});
+
+const open: AppFixture[] = [];
+afterEach(() => {
+  for (const f of open.splice(0)) f.close();
+});
+
+type Edit = (op: SealedOperation) => SealedOperation;
+
+interface Host {
+  f: AppFixture;
+  op: string;
+  jwt: string;
+  home: string;
+  pins: string;
+  posts: string[];
+  /** Changes the statement the host answers on `GET`, never what it stored: a faulty or hostile host. */
+  edit: { fn: Edit | null };
+}
+
+async function host(): Promise<Host> {
+  const f = await accessApp(["acme"], { config: { instance: "inst-a", sealed: SEALED }, now: () => new Date() });
+  f.person(ANNA, ["acme"], ["read", "sealed-write", "sealed-release"]);
+  open.push(f);
+  const db = f.stores.scopes.open("acme");
+  const entity = seedEntity(db, { name: "Erika Beispiel", type: "person", status: "active" });
+  await pinEpoch(db, keys, strictSet(keys, 1, { "tax-id": "strict" }));
+  // The host runs on the real clock here, since the signer tool reads its own; the token outlives the fixture's NOW.
+  const shift = Math.floor((Date.now() - NOW.getTime()) / 1000);
+  const jwt = await f.sign({ email: ANNA }, { aud: AUD.api, issuedAtInS: shift - 60, expiresInS: shift + 3600 });
+  const headers = { "cf-access-jwt-assertion": jwt, "content-type": "application/json" };
+  const created = await f.app.request("/v1/sealed", { method: "POST", headers, body: JSON.stringify({ scope: "acme", kind: "tax-id", subject: { type: "entity", ref: `entity/${entity}` }, value: "ERFUNDEN-4431" }) });
+  const { ref } = (await body(created)) as { ref: string };
+  const draft = { scope: "acme", purpose: { code: "tax-filing", note: NOTE }, refs: [{ ref }], requesters: ["service:3"], sinks: ["display"], max_releases: 2, not_after: new Date(Date.now() + DAY).toISOString() };
+  const drafted = await f.app.request("/v1/sealed/operations", { method: "POST", headers, body: JSON.stringify(draft) });
+  expect(drafted.status).toBe(201);
+  const { op } = (await body(drafted)) as { op: string };
+  return { f, op, jwt, home: tempDir("groundnote-signer-home-"), pins: pinStore([strictSet(keys, 1, { "tax-id": "strict" })]), posts: [], edit: { fn: null } };
+}
+
+/** A pin store as `sealed chain pin` leaves it. */
+function pinStore(sets: RecipientSet[]): string {
+  const root = tempDir("groundnote-pins-");
+  const dir = join(root, "inst-a", "acme");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (sets.length > 0) writeFileSync(join(dir, "strict.jsonl"), sets.map((set) => `${JSON.stringify({ tier: "strict", epoch: set.epoch, sha256: epochSha256(canonicalJson(set)), set })}\n`).join(""), { mode: 0o600 });
+  return root;
+}
+
+function fetchOf(h: Host): typeof fetch {
+  return async (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (init?.method === "POST") h.posts.push(url.pathname);
+    const response = await h.f.app.request(`${url.pathname}${url.search}`, init);
+    const edit = h.edit.fn;
+    if (init?.method !== "GET" || edit === null || response.status !== 200) return response;
+    const answer = (await response.json()) as { statement: string };
+    return Response.json({ ...answer, statement: canonicalJson(edit(JSON.parse(answer.statement) as SealedOperation)) });
+  };
+}
+
+function signArgs(h: Host, command: "sign" | "revoke", key: SshTestKey = keys.online): string[] {
+  return ["sealed", "op", command, h.op, "--scope", "acme", "--instance", "inst-a", "--key", key.path, "--pin-dir", h.pins];
+}
+
+function cli(h: Host, argv: string[], typed = "ja", env: Record<string, string> = {}) {
+  return run(argv, { env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt, ...env }, fetch: fetchOf(h), home: h.home, stdin: stdinOf(typed) });
+}
+
+function signedRow(h: Host): unknown {
+  return h.f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_operation_signature WHERE op = ?").get(h.op);
+}
+
+describe("groundnote sealed op sign", () => {
+  it("new → sign → stored: shows the signed values and the marked requester, then signs after ja", async () => {
+    const h = await host();
+    const r = await cli(h, signArgs(h, "sign"));
+    expect([r.code, r.err.split("\n").at(-2)]).toEqual([0, expect.stringMatching(/^signed op-[a-z0-9]{12} of acme as online signer SHA256:/)]);
+    expect(r.err).toContain("requesters (stated by the host): service:3");
+    expect(r.err).toContain(`note: "${NOTE}"`);
+    expect(r.err).toMatch(/max_releases: 2 per holder; at most 2 over the 1 releasing holders of the pinned chains/);
+    expect(r.err).toMatch(/not_after: \S+Z = \d\d\.\d\d\.\d{4}, \d\d:\d\d:\d\d MEZ \(Europe\/Berlin\)/);
+    expect(signedRow(h)).toEqual({ n: 1 });
+  });
+
+  it("signs nothing without ja", async () => {
+    const h = await host();
+    const r = await cli(h, signArgs(h, "sign"), "jo");
+    expect([r.code, r.err.split("\n").at(-2)]).toEqual([1, "sealed-op-declined: no ja typed; nothing signed"]);
+    expect([h.posts, signedRow(h)]).toEqual([[], { n: 0 }]);
+  });
+
+  it("catches a draft the host changed between show and sign: the shown bytes are signed, the host's stored ones refuse them", async () => {
+    const h = await host();
+    h.edit.fn = (op) => ({ ...op, max_releases: 9 });
+    const r = await cli(h, signArgs(h, "sign"));
+    expect(r.err).toContain("max_releases: 9 per holder");
+    expect([r.code, r.err.split("\n").at(-2)]).toEqual([1, expect.stringMatching(/^sealed-signature-invalid/)]);
+    expect(signedRow(h)).toEqual({ n: 0 });
+  });
+
+  it("raises sealed-instance-mismatch with exit 3 for another instance and signs nothing", async () => {
+    const h = await host();
+    h.edit.fn = (op) => ({ ...op, instance: "inst-b" });
+    const r = await cli(h, signArgs(h, "sign"));
+    expect([r.code, r.err]).toEqual([3, "ALARM sealed-instance-mismatch: the operation names instance inst-b, this is inst-a; nothing signed\n"]);
+    expect(h.posts).toEqual([]);
+  });
+
+  it("refuses 7 days + 1 ms after created_at and a created_at beyond the clock plus 5 minutes", async () => {
+    for (const edit of [
+      (op: SealedOperation) => ({ ...op, created_at: new Date(Date.now() - 60_000).toISOString(), not_after: new Date(Date.now() - 60_000 + 7 * DAY + 1).toISOString() }),
+      (op: SealedOperation) => ({ ...op, created_at: new Date(Date.now() + 6 * 60_000).toISOString() }),
+    ]) {
+      const h = await host();
+      h.edit.fn = edit;
+      const r = await cli(h, signArgs(h, "sign"));
+      expect([r.code, r.err.split(":")[0]]).toEqual([1, "sealed-operation-lifetime"]);
+      expect(h.posts).toEqual([]);
+    }
+  });
+
+  it("refuses bytes that are not canonical", async () => {
+    const h = await host();
+    const inner = fetchOf(h);
+    const r = await run(signArgs(h, "sign"), {
+      env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt }, home: h.home, stdin: stdinOf("ja"),
+      fetch: async (input, init) => {
+        const response = await inner(input, init);
+        if (init?.method !== "GET") return response;
+        const answer = (await response.json()) as { statement: string };
+        return Response.json({ ...answer, statement: `${answer.statement} ` });
+      },
+    });
+    expect([r.code, r.err.split(":")[0]]).toEqual([1, "sealed-statement-not-canonical"]);
+  });
+
+  it("refuses the redaction marker as label", async () => {
+    const h = await host();
+    h.edit.fn = (op) => ({ ...op, refs: op.refs.map((entry) => ({ ...entry, subject_label: REDACTED_TEXT })) });
+    const r = await cli(h, signArgs(h, "sign"));
+    expect([r.code, r.err.split(":")[0]]).toEqual([1, "sealed-op-label-redacted"]);
+  });
+
+  it("refuses a sid in its own lock list", async () => {
+    const h = await host();
+    const dir = join(h.home, ".config", "groundnote", "sealed-signer", "inst-a", "acme");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const lock = signStatement(keys.online, "groundnote-sealed-revoke", { v: 1, instance: "inst-a", scope: "acme", action: "lock", target: "s0001", at: new Date().toISOString() });
+    writeFileSync(join(dir, "revocations.jsonl"), `${JSON.stringify({ statement: Buffer.from(lock.bytes).toString("utf8"), signature: lock.signature })}\n`, { mode: 0o600 });
+    const r = await cli(h, signArgs(h, "sign"));
+    expect([r.code, r.err.split(":")[0]]).toEqual([1, "sealed-op-sid-revoked"]);
+  });
+
+  it("refuses a scope without a pinned strict epoch, a key outside it and an SSH session, before the host is asked", async () => {
+    const empty = await host();
+    empty.pins = pinStore([]);
+    const outside = await host();
+    const session = await host();
+    const results = [await cli(empty, signArgs(empty, "sign")), await cli(outside, signArgs(outside, "sign", stranger)), await cli(session, signArgs(session, "sign"), "ja", { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" })];
+    expect(results.map((r) => [r.code, r.err.split(":")[0], r.calls.length])).toEqual([[1, "sealed-pin-behind", 0], [1, "sealed-operation-signer", 0], [1, "sealed-op-forwarded-agent", 0]]);
+  });
+
+  it("makes RLO, LRI, ZWJ, C0 and C1 visible in note, subject_label, sealed_label and named.by before anything is shown", async () => {
+    const h = await host();
+    const odd = "Er\u202Eika\u2066 B\u200Deis\u0007pi\u0085el\u001B[2J";
+    h.edit.fn = (op) => ({ ...op, purpose: { ...op.purpose, note: odd }, refs: op.refs.map((entry) => ({ ...entry, subject_label: odd, sealed_label: odd, named: { by: odd, at: op.created_at } })) });
+    const r = await cli(h, signArgs(h, "sign"), "nein");
+    const shown = "Er[U+202E]ika[U+2066] B[U+200D]eis[U+0007]pi[U+0085]el[U+001B][2J";
+    expect(r.err).toContain(`note: "${shown}"`);
+    expect(r.err).toContain(`label (from the host): "${shown}"`);
+    expect(r.err).toContain(`! SEALED LABEL, differs from the current one: "${shown}"`);
+    expect(r.err).toContain(`named by "${shown}"`);
+    for (const raw of ["\u202E", "\u2066", "\u200D", "\u0007", "\u0085", "\u001B"]) expect(r.err.includes(raw), raw.codePointAt(0)?.toString(16)).toBe(false);
+    expect(visible("a\tb\nc")).toBe("a[U+0009]b[U+000A]c");
+  });
+});
+
+describe("groundnote sealed op revoke and show", () => {
+  it("revokes once, keeps the revocation in its own state and warns until every holder sent a receipt", async () => {
+    const h = await host();
+    const r = await cli(h, [...signArgs(h, "revoke"), "--json"]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ op: h.op, receipts_missing: [keys.interactive.holder] });
+    expect(r.err).toContain(`WARNING: no receipt yet from ${keys.interactive.holder}`);
+    expect(r.err).toContain("holder stop");
+    const kept = readFileSync(join(h.home, ".config", "groundnote", "sealed-signer", "inst-a", "acme", "revocations.jsonl"), "utf8").trim().split("\n");
+    expect(kept.map((line) => (JSON.parse((JSON.parse(line) as { statement: string }).statement) as { action: string; target: string }))).toEqual([expect.objectContaining({ action: "revoke-op", target: h.op })]);
+    expect(h.f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_operation_revoke").get()).toEqual({ n: 1 });
+  });
+
+  it("show renders the stored statement without control characters", async () => {
+    const h = await host();
+    const r = await cli(h, ["sealed", "op", "show", h.op, "--scope", "acme"]);
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("requesters (stated by the host): service:3");
+    expect(r.err).toContain("not checked against your pin");
+  });
+});
