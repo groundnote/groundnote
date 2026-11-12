@@ -34,12 +34,12 @@ function note(sourceId: string, quote: string, statement: string, by: "extractio
     scope: "acme",
     body: { ...validFixture("proposals", "note", EntryProposalBody), statement, supersedes: null },
     source: { id: sourceId, version: 1, quote, timestamp_s: null, link: null },
-    origin: by === "extraction" ? { by: "extraction", job: "acme-j0001" } : { by: "agent", grant: "grant-1", can_read: true },
+    origin: by === "extraction" ? { by: "extraction", job: "acme-j0001", profile_hash: "p1" } : { by: "agent", grant: "grant-1", can_read: true },
     corroborates: [],
     answers: [],
     motivated_by: [],
     fulfils: [],
-  } as EntryProposal;
+  };
 }
 
 function setup(): { db: Db; port: ReturnType<typeof kindsPort>; logs: string[] } {
@@ -152,8 +152,8 @@ describe("duplicates_against_store on the Beispiel Energie series (D437)", () =>
     };
   }
 
-  it("before D437: only the quote key held, so every second quote of a mail was filed again", async () => {
-    // The agent origin takes exactly the path the extraction took before D437: the `proposal_key` lookup and nothing else.
+  it("the agent path compares only the quote key: it files every second quote again and counts as no repeat (D351)", async () => {
+    // For comparison: an agent's proposal takes only the `proposal_key` lookup, the path of the extraction before D437.
     expect(await series("agent")).toEqual({ created: 9, same: 0, other: 0, proposals: 0 });
   });
 
