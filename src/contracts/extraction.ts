@@ -359,7 +359,14 @@ export const ResultResponse = z
   .object({
     outcome: ExtractionOutcome,
     /** Only with `rejected_output` left to retry: the remedy for the second attempt. */
-    retry: z.object({ remedy: z.string().min(1).max(4000), lease_until: Instant }).strict().nullable(),
+    /**
+     * `windows` (D436): the windows whose output was refused; a runner calls only those again with the remedy and
+     * delivers the outputs it holds for the others. A runner that calls every window again stays correct.
+     */
+    retry: z
+      .object({ remedy: z.string().min(1).max(4000), lease_until: Instant, windows: z.array(z.number().int().min(1)).min(1).max(200) })
+      .strict()
+      .nullable(),
   })
   .strict();
 export type ResultResponse = z.infer<typeof ResultResponse>;

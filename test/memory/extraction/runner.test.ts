@@ -49,7 +49,7 @@ function refusingOnce(w: World, issues: string[]): JobSource {
     deliver: (job, request) => {
       if (refused) return w.service.deliver(job, request);
       refused = true;
-      return Promise.resolve({ ok: true, response: { outcome: { state: "rejected_output", issues }, retry: { remedy: "fix it", lease_until: "1970-01-01T00:10:00.000Z" } } });
+      return Promise.resolve({ ok: true, response: { outcome: { state: "rejected_output", issues }, retry: { remedy: "fix it", lease_until: "1970-01-01T00:10:00.000Z", windows: [1] } } });
     },
   };
 }
@@ -92,6 +92,22 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(model.prompts).toHaveLength(1);
     expect(w.proposals.proposals).toHaveLength(1);
     expect(w.db.prepare("SELECT runner, state FROM extraction_job").get()).toEqual({ runner: "internal", state: "done" });
+  });
+
+  it("calls only the refused window again with the remedy and delivers the held output of the other (D436)", async () => {
+    const w = world();
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(600)}` });
+    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const nothing = JSON.stringify({ nothing_found: true });
+    const model = new FakeExtractionModel([nothing, "{}", nothing]);
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
+    expect(model.prompts).toHaveLength(3);
+    expect(model.prompts[2]?.user).toContain("YOUR PREVIOUS ANSWER WAS REFUSED");
+    expect(model.prompts[2]?.user).toContain("Teil 3 der Besprechung");
+    expect(model.prompts[2]?.user).not.toContain("Teil 1 der Besprechung");
+    expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
   });
 
   it("tries once more with the remedy in the prompt after a refused output", async () => {

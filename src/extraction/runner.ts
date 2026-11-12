@@ -66,14 +66,10 @@ async function runWindows(
 ): Promise<{ outputs: string[]; usage: Usage }> {
   let usage = NO_USAGE;
   const outputs: string[] = [];
+  // Every call keeps its full output cap (D436): the server measured the job before the claim, and a job past its
+  // limit still ends as failed(token-limit:<limit>) at the delivery.
   for (const prompt of prompts) {
-    const left = maxTokens - usage.input_tokens - usage.output_tokens;
-    // The rest goes out empty: the server books what ran and ends the job as failed(token-limit:<limit>).
-    if (left <= 0) {
-      outputs.push("");
-      continue;
-    }
-    const answer = await model.complete(prompt, { maxTokens: left, schema });
+    const answer = await model.complete(prompt, { maxTokens, schema });
     outputs.push(answer.text);
     usage = addUsage(usage, answer.usage);
   }
@@ -108,11 +104,14 @@ export class ModelRunner implements ExtractionRunner {
   }
 
   private async run(job: ClaimedJob): Promise<boolean> {
-    let prompts = job.windows.map((w) => w.prompt);
-    let budget = job.max_tokens;
+    const held = new Map<number, string>();
+    let due = job.windows;
+    let remedy: string | null = null;
     for (let attempt = 0; attempt <= INVALID_OUTPUT_RETRIES; attempt += 1) {
-      const { outputs, usage } = await runWindows(this.deps.model, prompts, budget, job.output_schema);
-      const windows = job.windows.map((w, i) => ({ index: w.pack.window.index, output: outputs[i] ?? "" }));
+      const prompts = due.map((w) => (remedy === null ? w.prompt : withRemedy(w.prompt, remedy)));
+      const { outputs, usage } = await runWindows(this.deps.model, prompts, job.max_tokens, job.output_schema);
+      due.forEach((w, i) => held.set(w.pack.window.index, outputs[i] ?? ""));
+      const windows = job.windows.map((w) => ({ index: w.pack.window.index, output: held.get(w.pack.window.index) ?? "" }));
       const answer = await this.deps.jobs.deliver(job.job, { lease: job.lease, windows, usage });
       if (!answer.ok) return false;
       const retry = answer.response.retry;
@@ -120,8 +119,9 @@ export class ModelRunner implements ExtractionRunner {
       // The server drops the remedy once the retry succeeds; this line is what stays of why it was needed.
       const { outcome } = answer.response;
       this.deps.log.warn("extraction-output-retry", { job: job.job, attempt, issues: issueCodes(outcome.state === "rejected_output" ? outcome.issues : []) });
-      budget -= usage.input_tokens + usage.output_tokens;
-      prompts = prompts.map((p) => withRemedy(p, retry.remedy));
+      // Only the refused windows run again (D436); the others keep the output already delivered.
+      remedy = retry.remedy;
+      due = job.windows.filter((w) => retry.windows.includes(w.pack.window.index));
     }
     return true;
   }

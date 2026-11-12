@@ -26,10 +26,12 @@ import {
   beginDelivery,
   claimDue,
   errorClass,
+  extendLease,
   finish,
   holdForJobLimit,
   holdForRetry,
   jobById,
+  leaseSecondsFor,
   leaseMatches,
   mayExtract,
   needTokens,
@@ -215,10 +217,11 @@ export class ExtractionService {
       }
     })();
     const maxTokens = Math.max(1, limit - tokensUsed(db, row.id));
+    const leaseUntil = extendLease(db, row.id, leaseSecondsFor(this.leaseSeconds, rendered.length), now);
     return {
       job: row.id,
       lease: token,
-      lease_until: row.lease_until ?? now.toISOString(),
+      lease_until: leaseUntil,
       max_tokens: maxTokens,
       model,
       windows: rendered.map(({ pack, prompt }) => ({ pack, prompt: row.remedy === null ? prompt : withRemedy(prompt, row.remedy) })),
@@ -281,7 +284,7 @@ export class ExtractionService {
     const segments = segmentsOf(version);
     const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), request.windows.find((w) => w.index === frame.window_index)?.output));
     const issues = checks.flatMap((c) => (c.ok ? [] : c.issues));
-    if (issues.length > 0) return this.refuse(d, issues, "invalid-output");
+    if (issues.length > 0) return this.refuse(d, issues, "invalid-output", frames.filter((_, i) => checks[i]?.ok === false).map((f) => f.window_index));
     const entries = dedupeAcrossWindows(checks.flatMap((c) => (c.ok ? c.entries : [])));
     if (entries.length === 0) return this.ended(d, { state: "empty" });
     if (entries.length > MAX_ENTRIES_HARD) return this.refuse(d, [`entries: ${String(entries.length)} over the hard limit of ${String(MAX_ENTRIES_HARD)}`], "over-hard-limit");
@@ -368,16 +371,24 @@ export class ExtractionService {
     })();
   }
 
-  /** One more attempt with the remedy (P5), then `rejected_output` with `code`. */
-  private refuse(d: Delivery, issues: readonly string[], code: RejectCode): DeliverAnswer {
+  /**
+   * One more attempt with the remedy (P5), then `rejected_output` with `code`. `windows` names what the runner calls
+   * again (D436): the invalid windows, or every window for a refusal of the whole job; the lease covers those.
+   */
+  private refuse(d: Delivery, issues: readonly string[], code: RejectCode, windows?: readonly number[]): DeliverAnswer {
     const list = issues.slice(0, 50).map((i) => i.slice(0, 500));
     const outcome: ExtractionOutcome = { state: "rejected_output", issues: list };
     if (d.row.invalid_attempts < INVALID_OUTPUT_RETRIES) {
       const remedy = remedyOf(list);
-      const until = holdForRetry(d.db, d.row.id, d.mark, d.token, remedy, this.leaseSeconds, d.now);
-      return { ok: true, response: { outcome, retry: { remedy, lease_until: until } } };
+      const again = windows ?? this.windowsOf(d.db, d.row.id);
+      const until = holdForRetry(d.db, d.row.id, d.mark, d.token, remedy, leaseSecondsFor(this.leaseSeconds, again.length), d.now);
+      return { ok: true, response: { outcome, retry: { remedy, lease_until: until, windows: [...again] } } };
     }
     return this.ended(d, outcome, false, this.rejection(code));
+  }
+
+  private windowsOf(db: Db, job: string): number[] {
+    return db.prepare("SELECT window_index FROM extraction_claim WHERE job_id = ? ORDER BY window_index").pluck().all(job) as number[];
   }
 
   /** A rejection under the active ruleset, the one a later ruleset compares against (D411). */
