@@ -107,15 +107,18 @@ export class HolderClient {
     return { message: text, signature: signed.signature };
   }
 
-  /** One request within `REQUEST_DEADLINE_MS` in all; past it the socket goes and the request fails. */
-  async request(method: "GET" | "POST", path: string, body?: unknown): Promise<ChannelAnswer> {
+  /**
+   * One request within `REQUEST_DEADLINE_MS` in all; past it, or when `signal` (the run's end, R2) aborts, the socket
+   * goes and the request fails.
+   */
+  async request(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<ChannelAnswer> {
     const ms = this.deps.deadlineMs ?? REQUEST_DEADLINE_MS;
     const cut = new AbortController();
     const timer = setTimeout(() => {
       cut.abort(deadlineError(ms));
     }, ms);
     try {
-      return await this.exchange(method, path, body, cut.signal);
+      return await this.exchange(method, path, body, signal === undefined ? cut.signal : AbortSignal.any([cut.signal, signal]));
     } finally {
       clearTimeout(timer);
     }

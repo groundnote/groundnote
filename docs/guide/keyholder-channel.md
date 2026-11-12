@@ -122,8 +122,9 @@ keeps its state, watches its stop and sends events and a heartbeat.
    }
    ```
 
-   `state_dir` holds the holder's durable state (0700, files 0600). Its parent must exist, belong to the holder user
-   (or root) and must not be writable by others unless its sticky bit is set; the first start makes `state_dir`.
+   `state_dir` holds the holder's durable state (0700, files 0600). Its parent must exist, and every directory above
+   it up to `/` must belong to the holder user (or root) and must not be writable by others unless its sticky bit is
+   set; a symlink on the path must belong to the holder user or root. The first start makes `state_dir`.
    `instance` is the instance name of `groundnote.json`. The dead-man check raises its alarm after 15 minutes without
    a ping; the holder pings every 5 minutes with a plain GET and nothing else, and only while its own loop keeps
    working: a holder that hangs falls silent.
@@ -135,15 +136,21 @@ keeps its state, watches its stop and sends events and a heartbeat.
    groundnote keyholder first-use --config ~/.groundnote/groundnote-holder.json --scope acme --expect acme.expect.json
    ```
 
-   A difference is `ALARM sealed-first-use-mismatch` (exit 3) and pins nothing.
+   A difference is `ALARM sealed-first-use-mismatch` (exit 3) and pins nothing. A scope that is pinned already, or
+   one the host serves no strict epoch 1 for, is `sealed-first-use-no-bootstrap` (exit 1). `first-use` takes the lock
+   of `state_dir`: for a new scope later on, stop the service first, run `first-use`, then start the service again.
+   After the first `first-use` the holder is still a fresh state with the scope pinned, and `resume` refuses with
+   `sealed-holder-fresh-unlisted` until the revocation lists arrive (sub-PR 4h).
 
 3. Run the holder as a service of the holder user (launchd on macOS). It holds the lock of `state_dir`; a second
-   `run` on the same directory answers `sealed-holder-state-busy`. SIGTERM ends it and removes the lock. The lock
-   names the process and the boot it runs in: after a restart or a power loss the next start clears a lock of the
-   earlier boot itself and reports it (`sealed-holder-lock-cleared`). A crash without a restart leaves the lock of
-   the same boot, and the next start answers `sealed-holder-state-busy`: check that no `run` is left
-   (`pgrep -fl "keyholder run"`), then remove `state_dir/lock`. A crash during the very first start stays a fresh
-   state; the next start completes it.
+   `run` on the same directory answers `sealed-holder-state-busy`. SIGTERM ends it at once, also during a poll the
+   host holds open, and removes the lock. The lock names the process, the machine and the boot it runs in: after a
+   restart or a power loss the next start on the same machine clears a lock of the earlier boot itself and reports it
+   (`sealed-holder-lock-cleared`). A crash without a restart leaves the lock of the same boot, and the next start
+   answers `sealed-holder-state-busy`: check that no `run` is left (`pgrep -fl "keyholder run"`), then remove
+   `state_dir/lock`. A lock of another machine (a copied `state_dir`) is never cleared by itself. A `lock.clear` left
+   by a start that crashed while clearing also answers `sealed-holder-state-busy`; remove it the same way. A crash
+   during the very first start stays a fresh state; the next start completes it.
 
    ```sh
    groundnote keyholder run --config ~/.groundnote/groundnote-holder.json

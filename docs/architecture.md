@@ -3958,7 +3958,14 @@ review):
   `state.json` last, so a crash during it stays fresh (above). A served scope is one with a pin. Unsent events wait in
   `spool/events.jsonl`.
 - The lock is `lock.ts`, variant B as described above; `run` removes it at its end, also on SIGTERM, and logs a
-  cleared lock as `holder-lock-cleared` with the code `sealed-holder-lock-cleared`.
+  cleared lock as `holder-lock-cleared` with the code `sealed-holder-lock-cleared`. SIGTERM aborts the run's signal,
+  which cuts a request in flight (`AbortSignal.any` with the request's deadline) and stops the pins between two steps
+  (R2 of the review); the end sends nothing, unsent events stay in the spool, so the lock goes at once. The pause
+  between two polls is `setTimeout` of `node:timers/promises` with the signal, which leaves no listener behind (R1).
+- A poll checks at most one confirmation of each interactive holder of the confirming set and drops the others
+  unread (R4 of the review), so a host cannot spend an `ssh-keygen` per invented confirmation.
+- `first-use` ends with the bootstrap of its scope: a run that pins none, because the scope is pinned already or the
+  host serves no strict epoch 1 for it, is `sealed-first-use-no-bootstrap` (exit 1), never a silent exit 0 (R5).
 - `resume` out of a fresh state: the lists and their check arrive with 4h, so until then every served scope counts as
   unlisted and `resume` lifts the fresh state only while no scope is served (`sealed-holder-fresh-unlisted`).
 - `run` reads `stop.d/` every second on a timer of its own, apart from the poll, so a host that holds a request open
@@ -3978,8 +3985,9 @@ review):
   counts the events per code since the last one, in memory, so a restart starts a new day. The self-check of S7 is a
   warning only: a host name that does not resolve at the start is logged (`holder-self-check-unresolved`), never a
   stop.
-- The parent of `state_dir` belongs to the holder user or root and is not writable by group or others unless its
-  sticky bit is set (`sealed-holder-state-permissions`); `instance` takes the instance name of `groundnote.json`
+- Every level above `state_dir` up to the root belongs to the holder user or root and is not writable by group or
+  others unless its sticky bit is set, and no level of the path as configured is a symlink of another user
+  (`sealed-holder-state-permissions`; S8 of the review, the pin store's own check covers only its own levels); `instance` takes the instance name of `groundnote.json`
   (`ScopeName`), since it names a directory under `pins/`.
 - Shared instead of rebuilt: `sshSign` in `src/sealed/ssh-signature.ts` (the signer tool's `ssh-keygen -Y sign`, now
   also the holder's channel messages) and `chainKeys` moved from `src/sealed/channel.ts` to `src/sealed/chain-store.ts`,
@@ -4007,13 +4015,19 @@ review):
     appended and synced. **One serial writer** (R13): every write of the state, from a release (4i), a re-seal (4j), a
     revocation (4h) or a pin, passes one queue in `state.ts`, so no two writes of `hash-pins.json` or any other file
     interleave. An exclusive lock on `lock` lets one `run` use the directory (`sealed-holder-state-busy`); it covers
-    everything but `stop.d/`. **The lock names its process and boot** (decided by the coordinator 2026-11-12, variant
-    B): `{v, pid, boot}`, `boot` the system's id of the boot (Linux `/proc/sys/kernel/random/boot_id`, macOS `sysctl
-    kern.bootsessionuuid`; not the boot time, which macOS moves with a stepped clock). A lock of another boot is left
-    from before a restart or a power loss; the start clears it (moved aside and compared, so a lock another start took
-    meanwhile stays) and reports it (event and log code `sealed-holder-lock-cleared`). A lock of the same boot, one that
-    does not parse, or any lock while the own boot id is unreadable stays `sealed-holder-state-busy` (fail-closed); a
-    crash within one boot needs a person, as the guide says.
+    everything but `stop.d/`. **The lock names its process, machine and boot** (decided by the coordinator 2026-11-12,
+    variant B; the machine after S7 of the review): `{v, pid, machine, boot}`, `machine` the value of `machineId()`
+    (`/etc/machine-id`, macOS platform UUID), `boot` the system's id of the boot (Linux
+    `/proc/sys/kernel/random/boot_id`, macOS `sysctl kern.bootsessionuuid`; not the boot time, which macOS moves with a
+    stepped clock). A lock of this machine and another boot is left from before a restart or a power loss; the start
+    clears it and reports it (event and log code `sealed-holder-lock-cleared`). Clearing (S6 of the review) runs under
+    the guard file `lock.clear`, created exclusively, so only one start clears at a time: the lock is moved aside and
+    compared with what was judged stale (another content is linked back, or left beside the lock when the place is
+    taken), and the own lock is put in place only by `link` from an own temporary file; where the place is taken
+    meanwhile, the start stays `sealed-holder-state-busy`, removes its own temporary file and never a lock it did not
+    judge. A lock of the same boot, of another machine or none, one that does not parse, an existing `lock.clear`, or
+    any lock while the own machine or boot id is unreadable stays `sealed-holder-state-busy` (fail-closed); a crash
+    within one boot needs a person, as the guide says.
   - **What counts as fresh** (U5): a `state_dir` with none of the core files, or one a fresh start left before
     `state.json` was in place, where `state.json` is missing and every other core file present is in its empty form
     (decided by the coordinator 2026-11-12: a crash at the first start stays fresh; nothing is lost, since every file is
@@ -4085,7 +4099,8 @@ review):
   `sealed-operation-before-state`, `sealed-holder-config-invalid` (the holder's file; the paths of the wrong keys,
   never a value), `sealed-holder-channel-failed` (no answer within the deadline, another status or another form;
   logged and retried at the next poll), `sealed-holder-machine-unknown` (neither `/etc/machine-id` nor the macOS
-  platform UUID readable; the start refuses), events `sealed-holder-same-machine`, `sealed-holder-lock-cleared`,
+  platform UUID readable; the start refuses), `sealed-first-use-no-bootstrap` (`first-use` pinned no bootstrap of its
+  scope; R5 of the review), events `sealed-holder-same-machine`, `sealed-holder-lock-cleared`,
   `sealed-holder-fresh`, `sealed-holder-stop`, `sealed-epoch-pinned`, `sealed-holder-alarms`, `sealed-holder-digest`
   (codes confirmed by the coordinator 2026-11-12).
 - Tests: `test/holder/pins.test.ts`, `test/holder/state.test.ts`: an online signer's epoch pinned only with a

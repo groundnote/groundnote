@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadHolderConfig } from "../../src/holder/config.js";
 import { HolderEvent, SPOOL_FILE } from "../../src/holder/event-schema.js";
 import { alarmEvents, BoundedOnce, MAX_ALARM_EVENTS, Notifier } from "../../src/holder/events.js";
@@ -78,17 +78,26 @@ describe("heartbeat (P18, F4, V5)", () => {
     expect(Object.keys(seen[0]?.headers ?? {}).sort()).toEqual(["connection", "host"]);
   });
 
+  // R3 of the 4d-2 review: the interval is a fake timer and every transport call is counted and awaited, so no
+  // assertion depends on how fast a loaded machine answers.
   it("does not follow a redirect and counts it as a failed ping; it stops with the process", async () => {
     seen.length = 0;
     const lines: string[] = [];
-    const beat = startHeartbeat({ url: `${base}/moved`, transport, log: jsonLogger((line) => lines.push(line)), alive, intervalMs: 30 });
-    await waitFor(2);
-    beat.stop();
-    const count = seen.length;
-    await new Promise((done) => setTimeout(done, 120));
-    expect(seen.length).toBe(count);
-    expect(seen.every((request) => request.url === "/moved")).toBe(true);
-    expect(lines.some((line) => line.includes('"holder-heartbeat-failed"') && line.includes('"status":302'))).toBe(true);
+    const pings = counted();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const beat = startHeartbeat({ url: `${base}/moved`, transport: pings.transport, log: jsonLogger((line) => lines.push(line)), alive, intervalMs: 30 });
+      vi.advanceTimersByTime(30);
+      await pings.settled();
+      beat.stop();
+      vi.advanceTimersByTime(3_000);
+      await pings.settled();
+      expect(pings.calls()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(seen.map((request) => request.url)).toEqual(["/moved", "/moved"]);
+    expect(lines.filter((line) => line.includes('"holder-heartbeat-failed"') && line.includes('"status":302'))).toHaveLength(2);
     expect(lines.join("")).not.toContain("moved");
   });
 
@@ -96,16 +105,40 @@ describe("heartbeat (P18, F4, V5)", () => {
     seen.length = 0;
     const lines: string[] = [];
     let healthy = false;
-    const beat = startHeartbeat({ url: `${base}/ping/withheld`, transport, log: jsonLogger((line) => lines.push(line)), alive: () => healthy, intervalMs: 20 });
-    await new Promise((done) => setTimeout(done, 100));
-    expect(seen).toEqual([]);
-    expect(lines.some((line) => line.includes('"holder-heartbeat-withheld"'))).toBe(true);
-    healthy = true;
-    await waitFor(1);
-    beat.stop();
-    expect(seen[0]?.url).toBe("/ping/withheld");
+    const pings = counted();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const beat = startHeartbeat({ url: `${base}/ping/withheld`, transport: pings.transport, log: jsonLogger((line) => lines.push(line)), alive: () => healthy, intervalMs: 20 });
+      vi.advanceTimersByTime(40);
+      expect(pings.calls()).toBe(0);
+      expect(lines.filter((line) => line.includes('"holder-heartbeat-withheld"'))).toHaveLength(3);
+      healthy = true;
+      vi.advanceTimersByTime(20);
+      beat.stop();
+      await pings.settled();
+      expect(pings.calls()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(seen.map((request) => request.url)).toEqual(["/ping/withheld"]);
   });
 });
+
+/** The shared transport, with every call counted and kept, so a test can await the pings in flight. */
+function counted(): { transport: HttpsTransport; calls: () => number; settled: () => Promise<void> } {
+  const flying: Promise<HttpsResult>[] = [];
+  return {
+    transport: (input) => {
+      const call = transport(input);
+      flying.push(call);
+      return call;
+    },
+    calls: () => flying.length,
+    settled: async () => {
+      await Promise.all(flying);
+    },
+  };
+}
 
 describe("notifier events (proposal §5.7)", () => {
   it("an event carries code, instance, scope, holder, op, ref, reason, count and time, and no other field", async () => {

@@ -1,10 +1,12 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { getEventListeners } from "node:events";
 import { readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ROOT } from "../arch/graph.js";
+import { pause } from "../../src/holder/run.js";
 import { STOP_DIR } from "../../src/holder/state.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { holderId, KEYGEN, sshKey } from "../helpers/sealed-keys.js";
@@ -68,6 +70,18 @@ function waitForLine(child: ChildProcessWithoutNullStreams, event: string, timeo
   });
 }
 
+describe("the pause between two polls (R1)", () => {
+  it("leaves no abort listener on the run's signal, however many rounds pass", async () => {
+    const run = new AbortController();
+    for (let round = 0; round < 200; round += 1) await pause(0, run.signal);
+    expect(getEventListeners(run.signal, "abort")).toHaveLength(0);
+    const cut = pause(60_000, run.signal);
+    run.abort();
+    await cut;
+    expect(getEventListeners(run.signal, "abort")).toHaveLength(0);
+  });
+});
+
 describe("keyholder run, stop and resume as processes (T1)", () => {
   it("a second process sets the stop while run holds the lock, and run sees it without a restart", async () => {
     const { config, stateDir } = holderFile();
@@ -105,7 +119,7 @@ describe("keyholder run, stop and resume as processes (T1)", () => {
     });
     await new Promise<void>((done) => hanging.listen(0, "127.0.0.1", done));
     try {
-      const { config } = holderFile({ url: `https://127.0.0.1:${String((hanging.address() as AddressInfo).port)}`, pin: tls.spki_sha256 });
+      const { config, stateDir } = holderFile({ url: `https://127.0.0.1:${String((hanging.address() as AddressInfo).port)}`, pin: tls.spki_sha256 });
       const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
       running = child;
       await waitForLine(child, "holder-started");
@@ -115,6 +129,15 @@ describe("keyholder run, stop and resume as processes (T1)", () => {
       const seen = waitForLine(child, "holder-stop-seen", 10_000);
       expect(cli(["keyholder", "stop", "--config", config, "--reason", "invented reason"]).status).toBe(0);
       expect(await seen).toContain('"added":1');
+
+      // SIGTERM cuts the hanging poll (R2): the run ends well before the request's 45 s deadline and frees the lock.
+      const ended = new Promise<number | null>((done) => child.on("exit", done));
+      const stopped = waitForLine(child, "holder-stopped", 10_000);
+      child.kill("SIGTERM");
+      await stopped;
+      expect(await ended).toBe(0);
+      running = undefined;
+      expect(readdirSync(stateDir).filter((name) => name.startsWith("lock"))).toEqual([]);
     } finally {
       hanging.closeAllConnections();
       await new Promise((done) => hanging.close(done));

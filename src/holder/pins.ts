@@ -82,8 +82,23 @@ function chainAfterPin(scope: string, store: PinStore, tier: RecipientSet["tier"
   return chain.epochs.filter((entry) => entry.set.epoch > at && entry.voidedBy === null);
 }
 
+/**
+ * The confirmations worth a signature check (R4 of the 4d-2 review): only from an interactive holder of the set that
+ * confirms `epoch`, and at most the first one of each; the rest is dropped unread, so a host cannot spend an
+ * `ssh-keygen` per invented confirmation.
+ */
+export function confirmCandidates(epoch: Pick<VerifiedEpoch, "confirmers">, raw: Pick<ChannelEpoch, "confirmations">): ChannelEpoch["confirmations"] {
+  const interactive = new Set(epoch.confirmers.recipients.filter((recipient) => recipient.kind === "interactive").map((recipient) => recipient.holder));
+  const taken = new Set<string>();
+  return raw.confirmations.filter((confirm) => {
+    if (!interactive.has(confirm.holder) || taken.has(confirm.holder)) return false;
+    taken.add(confirm.holder);
+    return true;
+  });
+}
+
 async function confirmOf(ctx: SealedContext, epoch: VerifiedEpoch, raw: ChannelEpoch): Promise<VerifiedPinConfirm | undefined> {
-  for (const confirm of raw.confirmations) {
+  for (const confirm of confirmCandidates(epoch, raw)) {
     const checked = await verifyPinConfirm(ctx, epoch, { bytes: Buffer.from(confirm.statement, "utf8"), signature: confirm.signature });
     if (checked.ok) return checked.confirm;
   }
@@ -105,9 +120,12 @@ interface Walk {
    * throws on a mismatch; without it a bootstrap waits for first use.
    */
   firstUse: ((set: RecipientSet) => void) | undefined;
+  /** The run's end: checked before every step, so SIGTERM never waits for a long chain (R2). */
+  signal: AbortSignal | undefined;
 }
 
 async function step(walk: Walk, candidate: Candidate): Promise<Step> {
+  walk.signal?.throwIfAborted();
   const at = { scope: walk.scope, tier: candidate.set.tier, epoch: candidate.set.epoch };
   const verified = await verifyNextEpoch(walk.ctx, walk.store().pinned(), { bytes: candidate.bytes, signature: candidate.raw.signature });
   if (!verified.ok) throw new Alarm({ code: verified.code, ...at });
@@ -163,6 +181,7 @@ export async function applyChains(input: {
   state: OpenedState;
   answer: ChainsAnswer;
   firstUse?: { scope: string; compare: (set: RecipientSet) => void };
+  signal?: AbortSignal;
 }): Promise<PinReport> {
   const report: PinReport = { pinned: [], alarms: [], first_use: [], ignored: 0 };
   const open = new Set(input.state.servedScopes());
@@ -173,7 +192,7 @@ export async function applyChains(input: {
       continue;
     }
     const firstUse = input.firstUse?.scope === scope ? input.firstUse.compare : undefined;
-    const walk: Walk = { ctx: { ...input.ctx, scope }, holder: input.holder, scope, state: input.state, store: () => input.state.pinStore(scope), report, firstUse };
+    const walk: Walk = { ctx: { ...input.ctx, scope }, holder: input.holder, scope, state: input.state, store: () => input.state.pinStore(scope), report, firstUse, signal: input.signal };
     try {
       await walkScope(walk, candidatesOf(scope, epochs));
     } catch (error) {

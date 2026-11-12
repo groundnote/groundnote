@@ -14,7 +14,9 @@ All notable changes to this project are documented here. The format follows
   the SHA-256 of its SPKI (`sealed-channel-key-mismatch`, nothing sent), says hello, pins its chains through
   `verifyNextEpoch` and `pinDecision` (`sealed-chain-fork` keeps the pin), watches the holder stop, sends
   content-free notifier events (spooled while the notifier is down) and a plain GET to the dead-man URL every
-  5 minutes. `keyholder first-use` bootstraps a scope after the comparison with `--expect`; `keyholder stop` sets a
+  5 minutes. The lock names process, machine and boot; a lock of the same machine's earlier boot is cleared under a
+  guard (`sealed-holder-lock-cleared`), any other stays busy. `keyholder first-use` bootstraps a scope after the
+  comparison with `--expect` and ends in `sealed-first-use-no-bootstrap` when it pins none; `keyholder stop` sets a
   stop whether or not `run` holds the lock; `keyholder resume` lifts it only with the service stopped and removes
   exactly the stops it read; `keyholder reset-state` after a restore of `state_dir`. It releases nothing yet (4i).
   No migration, no key of `groundnote.json`.

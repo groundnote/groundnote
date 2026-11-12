@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { HolderError } from "../../src/holder/config.js";
-import { applyChains, type ChainsAnswer, type ChannelEpoch } from "../../src/holder/pins.js";
+import { applyChains, confirmCandidates, type ChainsAnswer, type ChannelEpoch } from "../../src/holder/pins.js";
+import { requireBootstrap } from "../../src/holder/run.js";
 import { openState, type OpenedState } from "../../src/holder/state.js";
 import { resume } from "../../src/holder/stop.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
@@ -80,6 +81,23 @@ describe("pins of the always-on holder (P4)", () => {
     state.release();
   });
 
+  it("a second first use of a pinned scope pins no bootstrap and ends in sealed-first-use-no-bootstrap, not in a silent exit (R5)", async () => {
+    const state = await bootstrapped();
+    const report = await applyChains({ ctx: CTX, holder, state, answer: answer([epochOf(strictSet(keys, 1), keys.online)]), firstUse: { scope: "acme", compare: agree } });
+    expect(report).toEqual({ pinned: [], alarms: [], first_use: [], ignored: 0 });
+    let code: string | undefined;
+    try {
+      requireBootstrap(report, "acme");
+    } catch (error) {
+      if (!(error instanceof HolderError)) throw error;
+      code = error.code;
+    }
+    expect(code).toBe("sealed-first-use-no-bootstrap");
+    const alarmed = { ...report, alarms: [{ code: "sealed-chain-fork", scope: "acme" }] };
+    expect(requireBootstrap(alarmed, "acme")).toBe(alarmed);
+    state.release();
+  });
+
   it("a first use whose comparison fails pins nothing", async () => {
     const state = open();
     const refuse = (): void => {
@@ -98,6 +116,20 @@ describe("pins of the always-on holder (P4)", () => {
     const confirmed = await applyChains({ ctx: CTX, holder, state, answer: answer([epochOf(strictSet(keys, 1), keys.online), epochOf(standardSet(keys, 1, 1), keys.online, true)]) });
     expect(confirmed.pinned).toEqual([{ scope: "acme", tier: "standard", epoch: 1, ground: "holder-confirmed" }]);
     state.release();
+  });
+
+  it("checks at most one confirmation of each interactive holder of the set and drops the rest unread (R4)", () => {
+    const confirmation = (by: string, statement: string): ChannelEpoch["confirmations"][number] => ({ holder: by, statement, signature: "invented", received_at: "2026-11-10T10:01:00Z" });
+    const raw = {
+      confirmations: [
+        confirmation(holder, "always-on, not in the set"),
+        confirmation(keys.recoveryHolder.holder, "in the set, not interactive"),
+        confirmation(keys.interactive.holder, "first"),
+        confirmation(keys.interactive.holder, "second"),
+        confirmation("h-00000000", "unknown"),
+      ],
+    };
+    expect(confirmCandidates({ confirmers: strictSet(keys, 1) }, raw).map((entry) => entry.statement)).toEqual(["first"]);
   });
 
   it("a recovery signer's epoch is pinned at once", async () => {

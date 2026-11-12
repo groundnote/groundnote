@@ -1,6 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Logger } from "../log.js";
 import type { SealedContext } from "../sealed/chain.js";
 import { trustedSshKeygen } from "../sealed/keygen-path.js";
@@ -10,6 +9,7 @@ import { channelAddress, HolderError, type HolderConfig } from "./config.js";
 import type { EventInput } from "./event-schema.js";
 import { alarmEvents, BoundedOnce, Notifier } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
+import { readMachineId } from "./lock.js";
 import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
 import { openState, type OpenedState } from "./state.js";
@@ -43,18 +43,19 @@ export interface HolderRuntime {
 
 /** `/etc/machine-id`, or on macOS the platform UUID; the value `sealed-holder-same-machine` compares on the host (P17). */
 export function machineId(): string {
-  try {
-    const id = readFileSync("/etc/machine-id", "utf8").trim();
-    if (/^[\x21-\x7e]{1,128}$/.test(id)) return id;
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error)) throw error;
-  }
-  if (process.platform === "darwin") {
-    const out = spawnSync("/usr/sbin/ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"], { encoding: "utf8", shell: false, timeout: 5_000 });
-    const uuid = /"IOPlatformUUID" = "([0-9A-F-]{36})"/.exec(out.stdout)?.[1];
-    if (uuid !== undefined) return uuid;
-  }
-  throw new HolderError("sealed-holder-machine-unknown", "neither /etc/machine-id nor the macOS platform UUID is readable");
+  const id = readMachineId();
+  if (id === null) throw new HolderError("sealed-holder-machine-unknown", "neither /etc/machine-id nor the macOS platform UUID is readable");
+  return id;
+}
+
+/**
+ * `keyholder first-use` ends with the bootstrap of its scope or not at all (R5 of the 4d-2 review): a run that pinned
+ * no bootstrap, because the scope is pinned already or the host serves no strict epoch 1, is
+ * `sealed-first-use-no-bootstrap`, never a silent exit 0. An alarm stays the report's, with exit 3.
+ */
+export function requireBootstrap(report: PinReport, scope: string): PinReport {
+  if (report.alarms.length > 0 || report.pinned.some((pin) => pin.scope === scope && pin.ground === "first-use-confirmed")) return report;
+  throw new HolderError("sealed-first-use-no-bootstrap", `no bootstrap of ${scope} was pinned: the scope is pinned already, or the host serves no strict epoch 1 for it`);
 }
 
 function keygenOf(config: HolderConfig): string {
@@ -63,30 +64,21 @@ function keygenOf(config: HolderConfig): string {
   return keygen.path;
 }
 
-async function fetchChains(client: HolderClient): Promise<ChainsAnswer> {
-  const answer = await client.request("GET", "/keyholder/v1/chains");
+async function fetchChains(client: HolderClient, signal?: AbortSignal): Promise<ChainsAnswer> {
+  const answer = await client.request("GET", "/keyholder/v1/chains", undefined, signal);
   if (answer.status !== 200) throw new HolderError("sealed-holder-channel-failed", `chains answered ${String(answer.status)}`);
   const parsed = ChainsAnswer.safeParse(answer.body);
   if (!parsed.success) throw new HolderError("sealed-holder-channel-failed", "the host's chains answer has another form");
   return parsed.data;
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((done) => {
-    if (signal.aborted) {
-      done();
-      return;
-    }
-    const timer = setTimeout(done, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        done();
-      },
-      { once: true },
-    );
-  });
+/** Waits `ms` or until `signal` aborts; the timer removes its listener from `signal` either way (R1 of the 4d-2 review). */
+export async function pause(ms: number, signal: AbortSignal): Promise<void> {
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "AbortError")) throw error;
+  }
 }
 
 interface Loop {
@@ -109,16 +101,20 @@ function send(loop: Pick<Loop, "notifier" | "runtime">, events: readonly EventIn
     });
 }
 
-/** One poll: hello with the current `state_id`, the chains, the pins; a channel failure is logged by code and retried. */
-async function poll(loop: Loop): Promise<void> {
+/**
+ * One poll: hello with the current `state_id`, the chains, the pins; a channel failure is logged by code and retried.
+ * The run's signal cuts a request and stops between two pin steps, so SIGTERM ends a poll at once (R2).
+ */
+async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
   const { runtime } = loop;
   try {
-    const hello = await loop.client.request("POST", "/keyholder/v1/hello", { machine: loop.machine, process: loop.process, state_id: loop.state.current().state_id });
+    const hello = await loop.client.request("POST", "/keyholder/v1/hello", { machine: loop.machine, process: loop.process, state_id: loop.state.current().state_id }, signal);
     if (hello.status !== 204) throw new HolderError("sealed-holder-channel-failed", `hello answered ${String(hello.status)}`);
-    const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client) });
+    const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
     if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });
     await send(loop, [...report.pinned.map((pin): EventInput => ({ code: "sealed-epoch-pinned", scope: pin.scope, reason: pin.ground })), ...alarmEvents(report.alarms, loop.alarmed)]);
   } catch (error) {
+    if (signal.aborted) return;
     if (!(error instanceof HolderError)) throw error;
     runtime.log.warn("holder-channel", { code: error.code });
     if (error.code === "sealed-channel-key-mismatch" && loop.alarmed.first(error.code)) await send(loop, [{ code: error.code }]);
@@ -167,19 +163,20 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     const same = await hostOnThisMachine(channelAddress(config).host);
     if (same === null) runtime.log.warn("holder-self-check-unresolved", {});
     if (same === true) await send(loop, [{ code: "sealed-holder-same-machine" }]);
-    while (!signal.aborted) {
-      await poll(loop);
+    // A call, not the property: SIGTERM may come during the poll, and the check after it must read it anew.
+    const ended = (): boolean => signal.aborted;
+    while (!ended()) {
+      await poll(loop, signal);
+      if (ended()) break;
       await notifier.flush();
       await notifier.digestIfDue();
       roundAt = Date.now();
-      await sleep(POLL_MS, signal);
+      await pause(POLL_MS, signal);
     }
   } finally {
+    // No send at the end: unsent events stay in the spool for the next run, so the lock goes before launchd's SIGKILL.
     stopWatching();
     heartbeat.stop();
-    await notifier.flush().catch((error: unknown) => {
-      runtime.log.error("holder-event-spool-failed", { name: error instanceof Error ? error.name : "unknown" });
-    });
     await state.writer.run(() => undefined);
     state.release();
     runtime.log.info("holder-stopped", {});
@@ -199,7 +196,7 @@ export async function firstUse(runtime: HolderRuntime, scope: string, compare: (
     const answer = await fetchChains(client);
     const own = answer.scopes.filter((entry) => entry.scope === scope);
     if (own.length === 0) throw new HolderError("sealed-first-use-mismatch", `the host serves no chain of ${scope} that names this holder`);
-    return await applyChains({ ctx, holder: config.holder, state, answer: { scopes: own }, firstUse: { scope, compare } });
+    return requireBootstrap(await applyChains({ ctx, holder: config.holder, state, answer: { scopes: own }, firstUse: { scope, compare } }), scope);
   } finally {
     await state.writer.run(() => undefined);
     state.release();

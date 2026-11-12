@@ -1,9 +1,9 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HolderError } from "../../src/holder/config.js";
 import { SPOOL_FILE } from "../../src/holder/event-schema.js";
-import { bootId } from "../../src/holder/lock.js";
+import { bootId, readMachineId, type Host } from "../../src/holder/lock.js";
 import { CORE_FILES, openState, readSpool, SerialWriter, STOP_DIR, type OpenStateInput } from "../../src/holder/state.js";
 import { addStop, liftStops, readStops, resetState, resume, StopWatch } from "../../src/holder/stop.js";
 import { tempDir } from "../support/db.js";
@@ -42,35 +42,58 @@ describe("the lock names its process and boot (coordinator 2026-11-12, variant B
     writeFileSync(join(dir, "lock"), content, { mode: 0o600 });
   }
 
-  it("a lock of another boot is cleared at the start and reported as sealed-holder-lock-cleared", () => {
+  const now = (machine: string | null = "machine-a", boot: string | null = "boot-now") => (): Host => ({ machine, boot });
+  const stale = '{"v":1,"pid":4242,"machine":"machine-a","boot":"boot-before"}\n';
+
+  it("a lock of this machine's earlier boot is cleared at the start and reported as sealed-holder-lock-cleared", () => {
     const dir = stateDir();
-    lockOf(dir, '{"v":1,"pid":4242,"boot":"boot-before"}\n');
-    const state = openState(input(dir, { bootId: () => "boot-now" }));
-    expect(state.lockCleared).toEqual({ v: 1, pid: 4242, boot: "boot-before" });
-    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ v: 1, pid: process.pid, boot: "boot-now" });
+    lockOf(dir, stale);
+    const state = openState(input(dir, { host: now() }));
+    expect(state.lockCleared).toEqual({ v: 1, pid: 4242, machine: "machine-a", boot: "boot-before" });
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ v: 1, pid: process.pid, machine: "machine-a", boot: "boot-now" });
     state.release();
     expect(spooledCodes(dir)).toEqual(["sealed-holder-fresh", "sealed-holder-lock-cleared"]);
-    expect(readdirSync(dir).filter((name) => name.startsWith("lock"))).toEqual([]);
+    expect(readdirSync(dir).filter((name) => name.startsWith("lock") || name.startsWith(".lock"))).toEqual([]);
   });
 
   it("a lock of the same boot stays busy (a crash in this boot needs a person)", () => {
     const dir = stateDir();
-    lockOf(dir, '{"v":1,"pid":4242,"boot":"boot-now"}\n');
-    expect(codeOf(() => openState(input(dir, { bootId: () => "boot-now" })))).toBe("sealed-holder-state-busy");
+    lockOf(dir, '{"v":1,"pid":4242,"machine":"machine-a","boot":"boot-now"}\n');
+    expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
     expect(readFileSync(join(dir, "lock"), "utf8")).toContain("4242");
   });
 
-  it("a lock that names no process and boot, or any lock while the own boot is unknown, stays busy", () => {
+  it("a lock of another or an unknown machine stays busy, also with another boot (S7)", () => {
     const dir = stateDir();
-    lockOf(dir, "");
-    expect(codeOf(() => openState(input(dir, { bootId: () => "boot-now" })))).toBe("sealed-holder-state-busy");
-    writeFileSync(join(dir, "lock"), '{"v":1,"pid":4242,"boot":"boot-before"}\n', { mode: 0o600 });
-    expect(codeOf(() => openState(input(dir, { bootId: () => null })))).toBe("sealed-holder-state-busy");
-    expect(readFileSync(join(dir, "lock"), "utf8")).toContain("boot-before");
+    lockOf(dir, '{"v":1,"pid":4242,"machine":"machine-b","boot":"boot-before"}\n');
+    expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
+    writeFileSync(join(dir, "lock"), '{"v":1,"pid":4242,"machine":null,"boot":"boot-before"}\n', { mode: 0o600 });
+    expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
+    writeFileSync(join(dir, "lock"), stale, { mode: 0o600 });
+    expect(codeOf(() => openState(input(dir, { host: now(null) })))).toBe("sealed-holder-state-busy");
+    expect(readFileSync(join(dir, "lock"), "utf8")).toBe(stale);
   });
 
-  it("this machine's boot id is readable here", () => {
-    expect(bootId()).toMatch(/^[0-9A-Za-z-]{1,64}$/);
+  it("a lock that names no process, machine and boot, or any lock while the own boot is unknown, stays busy", () => {
+    const dir = stateDir();
+    lockOf(dir, "");
+    expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
+    writeFileSync(join(dir, "lock"), stale, { mode: 0o600 });
+    expect(codeOf(() => openState(input(dir, { host: now("machine-a", null) })))).toBe("sealed-holder-state-busy");
+    expect(readFileSync(join(dir, "lock"), "utf8")).toBe(stale);
+  });
+
+  it("while another start clears (lock.clear), a start does not touch the lock (S6)", () => {
+    const dir = stateDir();
+    lockOf(dir, stale);
+    writeFileSync(join(dir, "lock.clear"), '{"v":1,"pid":4343,"machine":"machine-a","boot":"boot-now"}\n', { mode: 0o600 });
+    expect(codeOf(() => openState(input(dir, { host: now() })))).toBe("sealed-holder-state-busy");
+    expect(readFileSync(join(dir, "lock"), "utf8")).toBe(stale);
+  });
+
+  it("this machine's boot id and machine id are readable here", () => {
+    expect(bootId()).toMatch(/^[0-9A-Za-z-]{1,128}$/);
+    expect(readMachineId()).toMatch(/^[0-9A-Za-z-]{1,128}$/);
   });
 });
 
@@ -85,6 +108,20 @@ describe("the parent of state_dir (review of 4d-2)", () => {
     chmodSync(parent, 0o700);
     const foreign = (path: string): Stats => Object.assign(Object.create(Object.getPrototypeOf(lstatSync(path)) as object) as Stats, lstatSync(path), { uid: UID + 1000 });
     expect(codeOf(() => openState(input(join(parent, "state"), { parentStatOf: foreign })))).toBe("sealed-holder-state-permissions");
+  });
+
+  it("checks every level up to the root: a grandparent writable by others refuses, a symlink of another user refuses (S8)", () => {
+    const top = tempDir("holder-levels-");
+    mkdirSync(join(top, "middle"), { mode: 0o700 });
+    chmodSync(top, 0o777);
+    expect(codeOf(() => openState(input(join(top, "middle", "state"))))).toBe("sealed-holder-state-permissions");
+    chmodSync(top, 0o700);
+    openState(input(join(top, "middle", "state"))).release();
+    symlinkSync(join(top, "middle"), join(top, "link"));
+    openState(input(join(top, "link", "state"))).release();
+    const link = join(top, "link");
+    const foreignLink = (path: string): Stats => Object.assign(Object.create(Object.getPrototypeOf(lstatSync(path)) as object) as Stats, lstatSync(path), path === link ? { uid: UID + 1000 } : {});
+    expect(codeOf(() => openState(input(join(link, "state"), { parentStatOf: foreignLink })))).toBe("sealed-holder-state-permissions");
   });
 });
 

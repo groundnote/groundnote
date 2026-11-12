@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, type Stats } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, type Stats } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { Instant } from "../domain/schemas.js";
@@ -10,7 +10,11 @@ import { N, Sha256, Sid, StateId } from "../sealed/statements.js";
 import { ScopeName } from "../config/scope-name.js";
 import { HolderError } from "./config.js";
 import { holderEvent, SPOOL_FILE } from "./event-schema.js";
-import { bootId, takeStateLock, type StateLock } from "./lock.js";
+import { bootId, readMachineId, takeStateLock, type Host, type StateLock } from "./lock.js";
+
+function thisHost(): Host {
+  return { machine: readMachineId(), boot: bootId() };
+}
 
 /**
  * The durable state of the always-on holder in `state_dir` (docs/architecture.md §16.14 4d-2, B2, U1, U5, V2). Core
@@ -60,21 +64,37 @@ export interface RightsCheck {
   uid: number;
   /** `lstatSync`; a test passes one that reports another owner, since a test cannot chown to root. */
   statOf?: (path: string) => Stats;
-  /** `statSync` for the parent of `state_dir`, which may be reached through a symlink; a test passes another owner. */
+  /** `lstatSync` for the levels above `state_dir`; a test passes another owner, since a test cannot chown. */
   parentStatOf?: (path: string) => Stats;
 }
 
+function ancestors(path: string): string[] {
+  const out: string[] = [];
+  for (let level = path; ; level = dirname(level)) {
+    out.push(level);
+    if (dirname(level) === level) return out;
+  }
+}
+
 /**
- * The parent of `state_dir`: a directory of the holder user or of root, not writable by group or others unless the
- * sticky bit keeps them from renaming or removing `state_dir` (as `/tmp`). Otherwise another user could swap the
- * directory between two starts (review of 4d-2).
+ * Every level above `state_dir` up to the root (S8 of the 4d-2 review), as written and as resolved: a symlink on the
+ * way belongs to the holder user or root; every directory belongs to one of them and is not writable by group or
+ * others unless the sticky bit keeps them from renaming what is not theirs (as `/tmp`). Otherwise another user could
+ * swap a directory on the way between two starts. `openPinStore` checks only its own levels, so this goes further.
  */
 export function checkParent(dir: string, rights: RightsCheck): void {
-  const parent = dirname(dir);
-  const stat = (rights.parentStatOf ?? statSync)(parent);
-  if (!stat.isDirectory()) throw new HolderError("sealed-holder-state-permissions", `${parent} is no directory`);
-  if (stat.uid !== rights.uid && stat.uid !== 0) throw new HolderError("sealed-holder-state-permissions", `${parent} is owned by another user (uid ${String(stat.uid)})`);
-  if ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0) throw new HolderError("sealed-holder-state-permissions", `${parent} is writable by group or others without the sticky bit (chmod go-w)`);
+  const statOf = rights.parentStatOf ?? lstatSync;
+  const trusted = (uid: number): boolean => uid === rights.uid || uid === 0;
+  for (const level of ancestors(dirname(dir))) {
+    const stat = statOf(level);
+    if (stat.isSymbolicLink() && !trusted(stat.uid)) throw new HolderError("sealed-holder-state-permissions", `${level} is a symlink of another user (uid ${String(stat.uid)})`);
+  }
+  for (const level of ancestors(realpathSync(dirname(dir)))) {
+    const stat = statOf(level);
+    if (!stat.isDirectory()) throw new HolderError("sealed-holder-state-permissions", `${level} is no directory`);
+    if (!trusted(stat.uid)) throw new HolderError("sealed-holder-state-permissions", `${level} is owned by another user (uid ${String(stat.uid)})`);
+    if ((stat.mode & 0o022) !== 0 && (stat.mode & 0o1000) === 0) throw new HolderError("sealed-holder-state-permissions", `${level} is writable by group or others without the sticky bit (chmod go-w)`);
+  }
 }
 
 /**
@@ -265,8 +285,8 @@ export interface OpenStateInput extends RightsCheck {
   /** The holder id, for the event of a fresh state. */
   holder: string;
   now: Date;
-  /** `bootId` of `lock.ts`; a test names the boot itself. */
-  bootId?: () => string | null;
+  /** `bootId` and `readMachineId` of `lock.ts`; a test names boot and machine itself. */
+  host?: () => Host;
 }
 
 /**
@@ -278,7 +298,7 @@ export function openState(input: OpenStateInput): OpenedState {
   checkParent(input.dir, input);
   if (statOrNull(input.dir, lstatSync) === null) mkdirSync(input.dir, { mode: 0o700 });
   checkStateRights(input.dir, input);
-  const lock = takeStateLock(join(input.dir, LOCK_FILE), (input.bootId ?? bootId)());
+  const lock = takeStateLock(join(input.dir, LOCK_FILE), (input.host ?? thisHost)());
   const release = lock.release;
   try {
     if (lock.cleared !== null) spoolEvent(input.dir, "sealed-holder-lock-cleared", input);

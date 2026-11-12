@@ -20,6 +20,7 @@ export type HolderCode =
   | "sealed-holder-state-permissions"
   | "sealed-holder-fresh-unlisted"
   | "sealed-first-use-mismatch"
+  | "sealed-first-use-no-bootstrap"
   | "sealed-ssh-keygen-missing"
   | "sealed-ssh-keygen-untrusted";
 
