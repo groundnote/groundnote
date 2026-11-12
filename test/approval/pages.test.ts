@@ -540,3 +540,25 @@ describe("dev login", () => {
     expect(out.headers.get("set-cookie")).toMatch(/^__Host-gn_session=; Max-Age=0;/);
   });
 });
+
+describe("further evidence of the same statement (D437)", () => {
+  /** Leaves the entry with its first key and `n` further ones, as the extraction keeps them; hashes only, invented. */
+  function evidence(s: Setup, id: string, n: number): void {
+    const db = s.f.stores.scopes.open("acme");
+    const { source_id, kind } = db.prepare("SELECT source_id, kind FROM current_version WHERE rule_id = ?").get(id) as { source_id: string; kind: string };
+    db.prepare("DELETE FROM proposal_key WHERE rule_id = ?").run(id);
+    for (let i = 0; i <= n; i++) db.prepare("INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?)").run(source_id, String(i).repeat(64), kind, id);
+  }
+
+  it("shows the number of further quotes only when there is one", async () => {
+    const s = await setup();
+    const id = await s.propose();
+    const shown = async (): Promise<string | undefined> => (await (await s.get(`/approval/rules/${id}`)).text()).match(/<p class="meta" id="further-evidence">([^<]*)<\/p>/)?.[1];
+    evidence(s, id, 0);
+    expect(await shown()).toBeUndefined();
+    evidence(s, id, 1);
+    expect(await shown()).toBe("The source says this once more under another quote. No new proposal was filed for it.");
+    evidence(s, id, 3);
+    expect(await shown()).toBe("The source says this 3 more times under another quote. No new proposal was filed for it.");
+  });
+});
