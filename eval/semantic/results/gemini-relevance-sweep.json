@@ -1,0 +1,1933 @@
+{
+ "at": "2026-11-05T12:00:00Z",
+ "model": "bge-m3",
+ "limit": 10,
+ "judge": "gemini-relevance",
+ "sweep": {
+  "0.3": {
+   "code": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.7990196078431372,
+    "hit5": 0.9411764705882353,
+    "mrr": 0.9117647058823529,
+    "ndcg5": 0.862068783732816,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 462.3466250000056,
+    "p95": 956.2888340000063,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "compound": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8529411764705882,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9277644948050106,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 621.232874999987,
+    "p95": 1483.8948749999981,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "cross_lingual": {
+    "n": 12,
+    "positives": 12,
+    "negatives": 0,
+    "recall5": 0.9583333333333334,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9825145908704345,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 470.65775000001304,
+    "p95": 770.4260420000646,
+    "stageB": {
+     "ran": 12
+    },
+    "stageC": {
+     "ran": 12
+    }
+   },
+   "direct": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.9215686274509803,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.955762778859111,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 496.9278750000085,
+    "p95": 1060.239458,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "en": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9791666666666667,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9924351170646312,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 571.1608339999802,
+    "p95": 1298.2873329999857,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "inflection": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.9117647058823529,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9688928587447339,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 590.0157500000205,
+    "p95": 1030.2602919999918,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "long_mail": {
+    "n": 20,
+    "positives": 20,
+    "negatives": 0,
+    "recall5": 0.9166666666666666,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.938023774776228,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 962.2940000001108,
+    "p95": 3034.2720840000547,
+    "stageB": {
+     "ran": 20
+    },
+    "stageC": {
+     "ran": 20
+    }
+   },
+   "no_answer": {
+    "n": 42,
+    "positives": 0,
+    "negatives": 42,
+    "recall5": null,
+    "hit5": null,
+    "mrr": null,
+    "ndcg5": null,
+    "noAnswerWithHit": 9,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 532.3071670001373,
+    "p95": 1172.5854169998784,
+    "stageB": {
+     "ran": 42
+    },
+    "stageC": {
+     "ran": 42
+    }
+   },
+   "paraphrase": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.78125,
+    "hit5": 0.875,
+    "mrr": 0.84375,
+    "ndcg5": 0.7621943076054,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 661.7249999999767,
+    "p95": 1036.641500000027,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "typo": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.96875,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9846322202351167,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 514.3460829999531,
+    "p95": 973.3309579999186,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "validity": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9375,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9718025454632913,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 597.4442499999423,
+    "p95": 970.7887079999782,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   }
+  },
+  "0.4": {
+   "code": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.7990196078431372,
+    "hit5": 0.9411764705882353,
+    "mrr": 0.9117647058823529,
+    "ndcg5": 0.862068783732816,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 462.3466250000056,
+    "p95": 956.2888340000063,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "compound": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8235294117647058,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9196641550292405,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 621.232874999987,
+    "p95": 1483.8948749999981,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "cross_lingual": {
+    "n": 12,
+    "positives": 12,
+    "negatives": 0,
+    "recall5": 0.9166666666666666,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9680341456311478,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 470.65775000001304,
+    "p95": 770.4260420000646,
+    "stageB": {
+     "ran": 12
+    },
+    "stageC": {
+     "ran": 12
+    }
+   },
+   "direct": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8627450980392157,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9353902599316729,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 496.9278750000085,
+    "p95": 1060.239458,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "en": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9166666666666667,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9707144492057012,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 571.1608339999802,
+    "p95": 1298.2873329999857,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "inflection": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8823529411764706,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9586713679875903,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 590.0157500000205,
+    "p95": 1030.2602919999918,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "long_mail": {
+    "n": 20,
+    "positives": 20,
+    "negatives": 0,
+    "recall5": 0.9166666666666666,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.938023774776228,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 962.2940000001108,
+    "p95": 3034.2720840000547,
+    "stageB": {
+     "ran": 20
+    },
+    "stageC": {
+     "ran": 20
+    }
+   },
+   "no_answer": {
+    "n": 42,
+    "positives": 0,
+    "negatives": 42,
+    "recall5": null,
+    "hit5": null,
+    "mrr": null,
+    "ndcg5": null,
+    "noAnswerWithHit": 6,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 532.3071670001373,
+    "p95": 1172.5854169998784,
+    "stageB": {
+     "ran": 42
+    },
+    "stageC": {
+     "ran": 42
+    }
+   },
+   "paraphrase": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.75,
+    "hit5": 0.8125,
+    "mrr": 0.8125,
+    "ndcg5": 0.751333973675935,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 661.7249999999767,
+    "p95": 1036.641500000027,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "typo": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.96875,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9846322202351167,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 514.3460829999531,
+    "p95": 973.3309579999186,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "validity": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9166666666666667,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9652865099736258,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 597.4442499999423,
+    "p95": 970.7887079999782,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   }
+  },
+  "0.5": {
+   "code": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.7990196078431372,
+    "hit5": 0.9411764705882353,
+    "mrr": 0.9117647058823529,
+    "ndcg5": 0.862068783732816,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 462.3466250000056,
+    "p95": 956.2888340000063,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "compound": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8235294117647058,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9196641550292405,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 621.232874999987,
+    "p95": 1483.8948749999981,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "cross_lingual": {
+    "n": 12,
+    "positives": 12,
+    "negatives": 0,
+    "recall5": 0.9166666666666666,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9680341456311478,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 470.65775000001304,
+    "p95": 770.4260420000646,
+    "stageB": {
+     "ran": 12
+    },
+    "stageC": {
+     "ran": 12
+    }
+   },
+   "direct": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8627450980392157,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9353902599316729,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 496.9278750000085,
+    "p95": 1060.239458,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "en": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9166666666666667,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9707144492057012,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 571.1608339999802,
+    "p95": 1298.2873329999857,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "inflection": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8823529411764706,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9586713679875903,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 590.0157500000205,
+    "p95": 1030.2602919999918,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "long_mail": {
+    "n": 20,
+    "positives": 20,
+    "negatives": 0,
+    "recall5": 0.9166666666666666,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.938023774776228,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 962.2940000001108,
+    "p95": 3034.2720840000547,
+    "stageB": {
+     "ran": 20
+    },
+    "stageC": {
+     "ran": 20
+    }
+   },
+   "no_answer": {
+    "n": 42,
+    "positives": 0,
+    "negatives": 42,
+    "recall5": null,
+    "hit5": null,
+    "mrr": null,
+    "ndcg5": null,
+    "noAnswerWithHit": 5,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 532.3071670001373,
+    "p95": 1172.5854169998784,
+    "stageB": {
+     "ran": 42
+    },
+    "stageC": {
+     "ran": 42
+    }
+   },
+   "paraphrase": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.71875,
+    "hit5": 0.8125,
+    "mrr": 0.8125,
+    "ndcg5": 0.7404736397464701,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 661.7249999999767,
+    "p95": 1036.641500000027,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "typo": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9375,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9760256092233608,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 514.3460829999531,
+    "p95": 973.3309579999186,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "validity": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9166666666666667,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9652865099736258,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 597.4442499999423,
+    "p95": 970.7887079999782,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   }
+  },
+  "0.6": {
+   "code": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.7696078431372548,
+    "hit5": 0.9411764705882353,
+    "mrr": 0.9117647058823529,
+    "ndcg5": 0.8539684439570457,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 462.3466250000056,
+    "p95": 956.2888340000063,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "compound": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8235294117647058,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9196641550292405,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 621.232874999987,
+    "p95": 1483.8948749999981,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "cross_lingual": {
+    "n": 12,
+    "positives": 12,
+    "negatives": 0,
+    "recall5": 0.9166666666666666,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9680341456311478,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 470.65775000001304,
+    "p95": 770.4260420000646,
+    "stageB": {
+     "ran": 12
+    },
+    "stageC": {
+     "ran": 12
+    }
+   },
+   "direct": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8627450980392157,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9353902599316729,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 496.9278750000085,
+    "p95": 1060.239458,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "en": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9166666666666667,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9707144492057012,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 571.1608339999802,
+    "p95": 1298.2873329999857,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "inflection": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8529411764705882,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9484498772304467,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 590.0157500000205,
+    "p95": 1030.2602919999918,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "long_mail": {
+    "n": 20,
+    "positives": 20,
+    "negatives": 0,
+    "recall5": 0.8916666666666666,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9326965881671503,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 962.2940000001108,
+    "p95": 3034.2720840000547,
+    "stageB": {
+     "ran": 20
+    },
+    "stageC": {
+     "ran": 20
+    }
+   },
+   "no_answer": {
+    "n": 42,
+    "positives": 0,
+    "negatives": 42,
+    "recall5": null,
+    "hit5": null,
+    "mrr": null,
+    "ndcg5": null,
+    "noAnswerWithHit": 5,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 532.3071670001373,
+    "p95": 1172.5854169998784,
+    "stageB": {
+     "ran": 42
+    },
+    "stageC": {
+     "ran": 42
+    }
+   },
+   "paraphrase": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.6875,
+    "hit5": 0.8125,
+    "mrr": 0.8125,
+    "ndcg5": 0.7318670287347142,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 661.7249999999767,
+    "p95": 1036.641500000027,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "typo": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9375,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9760256092233608,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 514.3460829999531,
+    "p95": 973.3309579999186,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "validity": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.8645833333333333,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9503082958238178,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 597.4442499999423,
+    "p95": 970.7887079999782,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   }
+  },
+  "0.7": {
+   "code": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.7696078431372548,
+    "hit5": 0.9411764705882353,
+    "mrr": 0.9117647058823529,
+    "ndcg5": 0.8539684439570457,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 462.3466250000056,
+    "p95": 956.2888340000063,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "compound": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8235294117647058,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9196641550292405,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 621.232874999987,
+    "p95": 1483.8948749999981,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "cross_lingual": {
+    "n": 12,
+    "positives": 12,
+    "negatives": 0,
+    "recall5": 0.9166666666666666,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9680341456311478,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 470.65775000001304,
+    "p95": 770.4260420000646,
+    "stageB": {
+     "ran": 12
+    },
+    "stageC": {
+     "ran": 12
+    }
+   },
+   "direct": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8627450980392157,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9353902599316729,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 496.9278750000085,
+    "p95": 1060.239458,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "en": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9166666666666667,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9707144492057012,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 571.1608339999802,
+    "p95": 1298.2873329999857,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "inflection": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8382352941176471,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9445422304454398,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 590.0157500000205,
+    "p95": 1030.2602919999918,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "long_mail": {
+    "n": 20,
+    "positives": 20,
+    "negatives": 0,
+    "recall5": 0.8333333333333333,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9139633367219986,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 962.2940000001108,
+    "p95": 3034.2720840000547,
+    "stageB": {
+     "ran": 20
+    },
+    "stageC": {
+     "ran": 20
+    }
+   },
+   "no_answer": {
+    "n": 42,
+    "positives": 0,
+    "negatives": 42,
+    "recall5": null,
+    "hit5": null,
+    "mrr": null,
+    "ndcg5": null,
+    "noAnswerWithHit": 3,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 532.3071670001373,
+    "p95": 1172.5854169998784,
+    "stageB": {
+     "ran": 42
+    },
+    "stageC": {
+     "ran": 42
+    }
+   },
+   "paraphrase": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.6875,
+    "hit5": 0.8125,
+    "mrr": 0.8125,
+    "ndcg5": 0.7318670287347142,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 661.7249999999767,
+    "p95": 1036.641500000027,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "typo": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.90625,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.967418998211605,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 514.3460829999531,
+    "p95": 973.3309579999186,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "validity": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.8645833333333333,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9503082958238178,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 597.4442499999423,
+    "p95": 970.7887079999782,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   }
+  },
+  "0.8": {
+   "code": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.7696078431372548,
+    "hit5": 0.9411764705882353,
+    "mrr": 0.9117647058823529,
+    "ndcg5": 0.8539684439570457,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 462.3466250000056,
+    "p95": 956.2888340000063,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "compound": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.7941176470588235,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9115638152534702,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 621.232874999987,
+    "p95": 1483.8948749999981,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "cross_lingual": {
+    "n": 12,
+    "positives": 12,
+    "negatives": 0,
+    "recall5": 0.8541666666666666,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9305366633315802,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 470.65775000001304,
+    "p95": 770.4260420000646,
+    "stageB": {
+     "ran": 12
+    },
+    "stageC": {
+     "ran": 12
+    }
+   },
+   "direct": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8627450980392157,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9353902599316729,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 496.9278750000085,
+    "p95": 1060.239458,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "en": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9166666666666667,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9707144492057012,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 571.1608339999802,
+    "p95": 1298.2873329999857,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "inflection": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8382352941176471,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9445422304454398,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 590.0157500000205,
+    "p95": 1030.2602919999918,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "long_mail": {
+    "n": 20,
+    "positives": 20,
+    "negatives": 0,
+    "recall5": 0.8333333333333333,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9139633367219986,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 962.2940000001108,
+    "p95": 3034.2720840000547,
+    "stageB": {
+     "ran": 20
+    },
+    "stageC": {
+     "ran": 20
+    }
+   },
+   "no_answer": {
+    "n": 42,
+    "positives": 0,
+    "negatives": 42,
+    "recall5": null,
+    "hit5": null,
+    "mrr": null,
+    "ndcg5": null,
+    "noAnswerWithHit": 3,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 532.3071670001373,
+    "p95": 1172.5854169998784,
+    "stageB": {
+     "ran": 42
+    },
+    "stageC": {
+     "ran": 42
+    }
+   },
+   "paraphrase": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.65625,
+    "hit5": 0.8125,
+    "mrr": 0.8125,
+    "ndcg5": 0.6992860269463193,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 661.7249999999767,
+    "p95": 1036.641500000027,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "typo": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.875,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.95655866428214,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 514.3460829999531,
+    "p95": 973.3309579999186,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "validity": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.8645833333333333,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9503082958238178,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 597.4442499999423,
+    "p95": 970.7887079999782,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   }
+  },
+  "0.9": {
+   "code": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.6519607843137254,
+    "hit5": 0.8235294117647058,
+    "mrr": 0.7941176470588235,
+    "ndcg5": 0.7363213851335163,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 462.3466250000056,
+    "p95": 956.2888340000063,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "compound": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.7941176470588235,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9115638152534702,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 621.232874999987,
+    "p95": 1483.8948749999981,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "cross_lingual": {
+    "n": 12,
+    "positives": 12,
+    "negatives": 0,
+    "recall5": 0.7708333333333334,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9045807367432857,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 470.65775000001304,
+    "p95": 770.4260420000646,
+    "stageB": {
+     "ran": 12
+    },
+    "stageC": {
+     "ran": 12
+    }
+   },
+   "direct": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8333333333333334,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9251687691745293,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 496.9278750000085,
+    "p95": 1060.239458,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "en": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.9166666666666667,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9707144492057012,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 571.1608339999802,
+    "p95": 1298.2873329999857,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "inflection": {
+    "n": 17,
+    "positives": 17,
+    "negatives": 0,
+    "recall5": 0.8088235294117647,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9343207396882962,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 590.0157500000205,
+    "p95": 1030.2602919999918,
+    "stageB": {
+     "ran": 17
+    },
+    "stageC": {
+     "ran": 17
+    }
+   },
+   "long_mail": {
+    "n": 20,
+    "positives": 20,
+    "negatives": 0,
+    "recall5": 0.8333333333333333,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9139633367219986,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 962.2940000001108,
+    "p95": 3034.2720840000547,
+    "stageB": {
+     "ran": 20
+    },
+    "stageC": {
+     "ran": 20
+    }
+   },
+   "no_answer": {
+    "n": 42,
+    "positives": 0,
+    "negatives": 42,
+    "recall5": null,
+    "hit5": null,
+    "mrr": null,
+    "ndcg5": null,
+    "noAnswerWithHit": 1,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 532.3071670001373,
+    "p95": 1172.5854169998784,
+    "stageB": {
+     "ran": 42
+    },
+    "stageC": {
+     "ran": 42
+    }
+   },
+   "paraphrase": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.5625,
+    "hit5": 0.6875,
+    "mrr": 0.6875,
+    "ndcg5": 0.6195728049228075,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 661.7249999999767,
+    "p95": 1036.641500000027,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "typo": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.84375,
+    "hit5": 0.9375,
+    "mrr": 0.9375,
+    "ndcg5": 0.904918998211605,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 514.3460829999531,
+    "p95": 973.3309579999186,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   },
+   "validity": {
+    "n": 16,
+    "positives": 16,
+    "negatives": 0,
+    "recall5": 0.8645833333333333,
+    "hit5": 1,
+    "mrr": 1,
+    "ndcg5": 0.9503082958238178,
+    "noAnswerWithHit": 0,
+    "forbiddenInTop5": 0,
+    "withForbidden": 0,
+    "supersededInTop5": 0,
+    "p50": 597.4442499999423,
+    "p95": 970.7887079999782,
+    "stageB": {
+     "ran": 16
+    },
+    "stageC": {
+     "ran": 16
+    }
+   }
+  }
+ },
+ "geminiStatuses": {},
+ "synthetic": {
+  "rules": 300,
+  "queries": 206,
+  "embedded": 300,
+  "embedSeconds": 5.000608709000001,
+  "rssModelMb": 2608,
+  "rss": {},
+  "rows": [
+   {
+    "name": "abc t=0.3",
+    "m": {
+     "n": 206,
+     "positives": 164,
+     "negatives": 42,
+     "recall5": 0.9009146341463414,
+     "hit5": 0.9817073170731707,
+     "mrr": 0.975609756097561,
+     "ndcg5": 0.9333779829650809,
+     "noAnswerWithHit": 9,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 550.3233749999199,
+     "p95": 1191.8370839999989,
+     "stageB": {
+      "ran": 206
+     },
+     "stageC": {
+      "ran": 206
+     }
+    }
+   },
+   {
+    "name": "abc t=0.4",
+    "m": {
+     "n": 206,
+     "positives": 164,
+     "negatives": 42,
+     "recall5": 0.8744918699186991,
+     "hit5": 0.975609756097561,
+     "mrr": 0.9725609756097561,
+     "ndcg5": 0.924493093451993,
+     "noAnswerWithHit": 6,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 550.3233749999199,
+     "p95": 1191.8370839999989,
+     "stageB": {
+      "ran": 206
+     },
+     "stageC": {
+      "ran": 206
+     }
+    }
+   },
+   {
+    "name": "abc t=0.5",
+    "m": {
+     "n": 206,
+     "positives": 164,
+     "negatives": 42,
+     "recall5": 0.8683943089430893,
+     "hit5": 0.975609756097561,
+     "mrr": 0.9725609756097561,
+     "ndcg5": 0.9225938793113864,
+     "noAnswerWithHit": 5,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 550.3233749999199,
+     "p95": 1191.8370839999989,
+     "stageB": {
+      "ran": 206
+     },
+     "stageC": {
+      "ran": 206
+     }
+    }
+   },
+   {
+    "name": "abc t=0.6",
+    "m": {
+     "n": 206,
+     "positives": 164,
+     "negatives": 42,
+     "recall5": 0.8511178861788619,
+     "hit5": 0.975609756097561,
+     "mrr": 0.9725609756097561,
+     "ndcg5": 0.9177440497148855,
+     "noAnswerWithHit": 5,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 550.3233749999199,
+     "p95": 1191.8370839999989,
+     "stageB": {
+      "ran": 206
+     },
+     "stageC": {
+      "ran": 206
+     }
+    }
+   },
+   {
+    "name": "abc t=0.7",
+    "m": {
+     "n": 206,
+     "positives": 164,
+     "negatives": 42,
+     "recall5": 0.8394308943089434,
+     "hit5": 0.975609756097561,
+     "mrr": 0.9725609756097561,
+     "ndcg5": 0.914214776541494,
+     "noAnswerWithHit": 3,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 550.3233749999199,
+     "p95": 1191.8370839999989,
+     "stageB": {
+      "ran": 206
+     },
+     "stageC": {
+      "ran": 206
+     }
+    }
+   },
+   {
+    "name": "abc t=0.8",
+    "m": {
+     "n": 206,
+     "positives": 164,
+     "negatives": 42,
+     "recall5": 0.8257113821138212,
+     "hit5": 0.975609756097561,
+     "mrr": 0.9725609756097561,
+     "ndcg5": 0.9063932098630266,
+     "noAnswerWithHit": 3,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 550.3233749999199,
+     "p95": 1191.8370839999989,
+     "stageB": {
+      "ran": 206
+     },
+     "stageC": {
+      "ran": 206
+     }
+    }
+   },
+   {
+    "name": "abc t=0.9",
+    "m": {
+     "n": 206,
+     "positives": 164,
+     "negatives": 42,
+     "recall5": 0.7891260162601628,
+     "hit5": 0.9451219512195121,
+     "mrr": 0.9420731707317073,
+     "ndcg5": 0.8773648683123733,
+     "noAnswerWithHit": 1,
+     "forbiddenInTop5": 0,
+     "withForbidden": 0,
+     "supersededInTop5": 0,
+     "p50": 550.3233749999199,
+     "p95": 1191.8370839999989,
+     "stageB": {
+      "ran": 206
+     },
+     "stageC": {
+      "ran": 206
+     }
+    }
+   }
+  ],
+  "perCategory": {},
+  "jev": {
+   "calls": 204,
+   "unmetered": 0,
+   "inputTokens": 1112346,
+   "outputTokens": 0,
+   "costUsd": 0.1112346,
+   "failed": 0
+  },
+  "cosines": {
+   "noAnswerBest": {
+    "min": 0.397,
+    "p5": 0.409,
+    "p10": 0.427,
+    "p25": 0.451,
+    "p50": 0.484,
+    "p75": 0.506,
+    "p90": 0.549,
+    "p95": 0.57,
+    "max": 0.617
+   },
+   "relevantBest": {
+    "min": 0.334,
+    "p5": 0.504,
+    "p10": 0.543,
+    "p25": 0.602,
+    "p50": 0.656,
+    "p75": 0.713,
+    "p90": 0.755,
+    "p95": 0.774,
+    "max": 0.844
+   },
+   "relevantWithoutVector": 1,
+   "answerableBest": {
+    "min": 0.433,
+    "p5": 0.522,
+    "p10": 0.556,
+    "p25": 0.603,
+    "p50": 0.663,
+    "p75": 0.716,
+    "p90": 0.755,
+    "p95": 0.774,
+    "max": 0.844
+   },
+   "thresholds": [
+    {
+     "t": 0.3,
+     "noAnswerKept": 1,
+     "relevantKept": 0.9939024390243902,
+     "meanNeighboursNoAnswer": 50,
+     "meanNeighboursAnswerable": 50
+    },
+    {
+     "t": 0.35,
+     "noAnswerKept": 1,
+     "relevantKept": 0.9878048780487805,
+     "meanNeighboursNoAnswer": 42.92857142857143,
+     "meanNeighboursAnswerable": 48.926829268292686
+    },
+    {
+     "t": 0.4,
+     "noAnswerKept": 0.9523809523809523,
+     "relevantKept": 0.9817073170731707,
+     "meanNeighboursNoAnswer": 20.5,
+     "meanNeighboursAnswerable": 36.292682926829265
+    },
+    {
+     "t": 0.45,
+     "noAnswerKept": 0.7619047619047619,
+     "relevantKept": 0.9634146341463414,
+     "meanNeighboursNoAnswer": 6.309523809523809,
+     "meanNeighboursAnswerable": 17.621951219512194
+    },
+    {
+     "t": 0.5,
+     "noAnswerKept": 0.30952380952380953,
+     "relevantKept": 0.9451219512195121,
+     "meanNeighboursNoAnswer": 1.0714285714285714,
+     "meanNeighboursAnswerable": 6.414634146341464
+    },
+    {
+     "t": 0.55,
+     "noAnswerKept": 0.09523809523809523,
+     "relevantKept": 0.8841463414634146,
+     "meanNeighboursNoAnswer": 0.19047619047619047,
+     "meanNeighboursAnswerable": 2.1341463414634148
+    },
+    {
+     "t": 0.6,
+     "noAnswerKept": 0.047619047619047616,
+     "relevantKept": 0.75,
+     "meanNeighboursNoAnswer": 0.07142857142857142,
+     "meanNeighboursAnswerable": 1.1158536585365855
+    },
+    {
+     "t": 0.65,
+     "noAnswerKept": 0,
+     "relevantKept": 0.5121951219512195,
+     "meanNeighboursNoAnswer": 0,
+     "meanNeighboursAnswerable": 0.6890243902439024
+    },
+    {
+     "t": 0.7,
+     "noAnswerKept": 0,
+     "relevantKept": 0.2926829268292683,
+     "meanNeighboursNoAnswer": 0,
+     "meanNeighboursAnswerable": 0.3597560975609756
+    }
+   ],
+   "bOnly": {
+    "recall5": 0.8467479674796751,
+    "hit5": 0.9634146341463414,
+    "mrr": 0.8809453950373293
+   }
+  }
+ }
+}
