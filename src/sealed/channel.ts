@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import { Day, Instant } from "../domain/schemas.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "./chain.js";
+import { MediaType } from "./envelope.js";
 import { SEALED_CHANNEL_NAMESPACE, type verifySshSignature } from "./ssh-signature.js";
 import { HolderId, N, Nonce, SealedKind, Sha256, Sid, sshKeyBlob, StateId, Subject, type SshPublicKey } from "./statements.js";
 
@@ -199,7 +200,7 @@ export const VerifyTask = z
         kind: SealedKind,
         form: z.enum(["value", "document"]),
         subject: Subject,
-        media_type: z.string().nullable(),
+        media_type: MediaType.nullable(),
         valid_until: Day.nullable(),
         document_date: Day.nullable(),
         size_bucket: z.number().int().positive(),

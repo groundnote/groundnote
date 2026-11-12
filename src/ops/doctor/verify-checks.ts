@@ -55,12 +55,19 @@ function scopesOr(facts: VerificationFacts, id: Parameters<typeof skip>[0]): Ver
   return facts.scopes;
 }
 
+const REFUSED_REMEDY = "see the service log (`scope-locked`: the scope cannot be served until restart), or run the CLI of the service's version";
+
+/** A scope without a report is never counted as clean by any of the three findings. */
+function refusedLines(scopes: readonly VerificationFetch[]): string[] {
+  return scopes.flatMap((item) => (item.ok ? [] : [`${item.scope}: the service gave no verification report (${shownCode(item.code)})`]));
+}
+
 /** A `standard` blob without a `full` attestation with `ok`: warn from 24 h, fail from 7 days after its version was stored. */
 export function checkSealedUnverified(facts: VerificationFacts): Finding {
   const id = "sealed-unverified";
   const scopes = scopesOr(facts, id);
   if (!Array.isArray(scopes)) return scopes;
-  const refused = scopes.flatMap((item) => (item.ok ? [] : [`${item.scope}: the service gave no verification report (${shownCode(item.code)})`]));
+  const refused = refusedLines(scopes);
   const blobs = scopes.flatMap((item) => (item.ok ? item.answer.unverified : []));
   const age = (since: string): number => facts.now.getTime() - Date.parse(since);
   const overdue = blobs.filter((blob) => age(blob.since) >= FAIL_AFTER_MS).map((blob) => blob.ref);
@@ -73,7 +80,7 @@ export function checkSealedUnverified(facts: VerificationFacts): Finding {
     ...refused,
   ];
   if (overdue.length > 0) return fail(id, lines.join("; "), remedy);
-  if (lines.length > 0) return warn(id, lines.join("; "), refused.length > 0 && late.length === 0 ? "see the service log, or run the CLI of the service's version" : remedy);
+  if (lines.length > 0) return warn(id, lines.join("; "), refused.length > 0 && late.length === 0 ? REFUSED_REMEDY : remedy);
   return ok(id, `${String(blobs.length)} standard blobs wait for their first full verification, none for 24 hours`);
 }
 
@@ -83,11 +90,12 @@ export function checkSealedVerifyFailed(facts: VerificationFacts): Finding {
   const scopes = scopesOr(facts, id);
   if (!Array.isArray(scopes)) return scopes;
   const failed = scopes.flatMap((item) => (item.ok ? item.answer.failed : []));
-  if (failed.length === 0) return ok(id, "no attestation reports a failed verification");
+  const refused = refusedLines(scopes);
+  if (failed.length === 0) return refused.length === 0 ? ok(id, "no attestation reports a failed verification") : warn(id, refused.join("; "), REFUSED_REMEDY);
   const named = failed.map((row) => `${row.ref} (${row.verify_kind}, holder ${row.holder}, ${row.checked_at})`);
   return fail(
     id,
-    `${String(failed.length)} attestations report a failed verification: ${listed(named)}`,
+    [`${String(failed.length)} attestations report a failed verification: ${listed(named)}`, ...refused].join("; "),
     "treat it as an alarm: the blob cannot be opened by that holder or its envelope differs from what the host stores; read the holder's events, scrub no original of it, and seal the value again from its source",
   );
 }
@@ -98,11 +106,12 @@ export function checkSealedPartlyReadable(facts: VerificationFacts): Finding {
   const scopes = scopesOr(facts, id);
   if (!Array.isArray(scopes)) return scopes;
   const partly = scopes.flatMap((item) => (item.ok ? item.answer.partly_readable : []));
-  if (partly.length === 0) return ok(id, "no blob is readable by some holders only");
+  const refused = refusedLines(scopes);
+  if (partly.length === 0) return refused.length === 0 ? ok(id, "no blob is readable by some holders only") : warn(id, refused.join("; "), REFUSED_REMEDY);
   const named = partly.map((blob) => `${blob.ref} (readable: ${blob.readable.join(", ")}; not: ${blob.unreadable.join(", ")})`);
   return fail(
     id,
-    `${String(partly.length)} blobs are readable by some holders only: ${listed(named)}`,
+    [`${String(partly.length)} blobs are readable by some holders only: ${listed(named)}`, ...refused].join("; "),
     "the holders that cannot open it would not release it: seal the value again from its source so that every holder of the chain can open it, and read the events of the holders that failed",
   );
 }

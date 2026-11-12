@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
+import { ScopeLockedError } from "../../src/db/scope-store.js";
 import type { CommandIo, OpsCall } from "../../src/ops/cli-io.js";
 import { SEALED_COMMANDS } from "../../src/ops/cli-sealed.js";
 import { CHAIN_EXPORT_FORMAT } from "../../src/ops/cli-sealed-pin.js";
@@ -130,6 +131,17 @@ describe("with the sealed block", () => {
     const response = await f.get("/ops/sealed/acme/verification");
     expect(response.status).toBe(200);
     expect(VerificationAnswer.parse(await response.json())).toEqual({ scope: "acme", unverified: [], failed: [], partly_readable: [] });
+  });
+
+  it("answers 503 scope-locked for a locked scope, not an internal error", async () => {
+    const f = opsFixture({ sealed: SEALED });
+    f.stores.scopes.create("acme");
+    vi.spyOn(f.stores.scopes, "open").mockImplementation(() => {
+      throw new ScopeLockedError("acme", "quick-check-failed");
+    });
+    const response = await f.get("/ops/sealed/acme/verification");
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "scope-locked" });
   });
 
   it("drafts, stores after the signature, shows the signers' fingerprints and exports the chain as signed", async () => {

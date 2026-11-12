@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { SealedConfig } from "../../src/config/sealed.js";
 import type { Db } from "../../src/db/connection.js";
+import { ScopeLockedError } from "../../src/db/scope-store.js";
 import { createKeyholderChannelApp, openKeyholderChannel } from "../../src/http/keyholder-channel.js";
 import { encryptToRecipients } from "../../src/keys/age.js";
 import { jsonLogger } from "../../src/log.js";
@@ -169,6 +170,7 @@ describe("nextVerifyTask and verificationReport (16.14 4e-1)", () => {
       fields: { v: 1, scope: "acme", sid: s.standard.sid, version: 1, kind: "id-card-no", form: "value", media_type: null, valid_until: "2030-01-31", document_date: null, size_bucket: 256 },
     });
     expect(first?.task.fields.subject).toMatchObject({ type: "entity" });
+    expect(VerifyTask.safeParse({ ...first?.task, fields: { ...first?.task.fields, media_type: "Text/HTML; x" } }).success).toBe(false);
     const stored = s.db.prepare("SELECT blob FROM sealed_blob WHERE entry_id = ?").get(s.standard.entryId) as { blob: Buffer };
     expect(Buffer.from(first?.task.blob ?? "", "base64").equals(stored.blob)).toBe(true);
     await submitAttestation(ctx(s.db), alwaysOn, signStatement(alwaysOnKey, ATTEST, attestation(s.standard, { ok: false })), NOW);
@@ -177,7 +179,13 @@ describe("nextVerifyTask and verificationReport (16.14 4e-1)", () => {
     // The strict blob is older than both, but no strict chain names the always-on holder.
     expect(nextVerifyTask(s.db, "acme", alwaysOn)).toBeUndefined();
     expect(nextVerifyTask(s.db, "acme", holderId())).toBeUndefined();
-    expect(nextVerifyTask(s.db, "acme", keys.interactive.holder)?.task.sid).toBe(s.strict.sid);
+    // The interactive holder is named by the strict chain too, but a strict blob is never a candidate before PR 6.
+    expect(nextVerifyTask(s.db, "acme", keys.interactive.holder)?.task.sid).toBe(s.standard.sid);
+    for (const blob of [s.standard, s.later]) {
+      const own = attestation(blob, { holder: keys.interactive.holder });
+      expect(await submitAttestation(ctx(s.db), keys.interactive.holder, signStatement(keys.interactiveKey, ATTEST, own), NOW)).toMatchObject({ ok: true });
+    }
+    expect(nextVerifyTask(s.db, "acme", keys.interactive.holder)).toBeUndefined();
   });
 
   it("lists unverified standard blobs oldest first and a blob only some holders can open (two invented holders)", async () => {
@@ -194,23 +202,30 @@ describe("nextVerifyTask and verificationReport (16.14 4e-1)", () => {
     const report = verificationReport(s.db, "acme");
     expect(report.unverified.map((blob) => blob.ref)).toEqual([ref(s.later)]);
     expect(report.partly_readable).toEqual([{ ref: ref(s.standard), readable: [alwaysOn], unreadable: [keys.interactive.holder] }]);
+    expect(report.failed.map((row) => row.ref)).toEqual([ref(s.standard)]);
+    // Sealed again (a further generation): what was reported of the old one no longer counts, so the remedy turns doctor green.
+    s.db.prepare("INSERT INTO sealed_blob (entry_id, n, gen, tier, epoch, blob, blob_sha256) SELECT entry_id, n, 2, tier, epoch, blob, blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = 1").run(s.standard.entryId);
+    const after = verificationReport(s.db, "acme");
+    expect(after.failed).toEqual([]);
+    expect(after.partly_readable).toEqual([]);
+    expect(after.unverified.map((blob) => blob.ref)).toEqual([ref(s.standard), ref(s.later)]);
   });
 });
 
 describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1)", () => {
-  function app(db: Db, scopes: readonly string[] = ["acme"]) {
+  function app(db: Db, scopes: readonly string[] = ["acme"], scopeDb: (name: string) => Db | undefined = (name) => (name === "acme" ? db : undefined), budget: SpawnBudget = new SpawnBudget()) {
     const gate: ChannelGate = {
       instance: "inst-a",
       keygen: KEYGEN,
       holder: (id) => (id === alwaysOn ? { auth_key: authKey.publicKey, revoked: false } : undefined),
       nonces: new NonceWindow(),
-      budget: new SpawnBudget(),
+      budget,
       verify: verifySshSignature,
       now: () => NOW,
       startedAt: new Date(NOW.getTime() - 60 * 60_000),
       chainKeys: () => new Set(),
     };
-    return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes, epochs: () => [], scopeDb: (name) => (name === "acme" ? db : undefined), peer: () => "10.0.0.7", log: jsonLogger(() => undefined) });
+    return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes, epochs: () => [], scopeDb, peer: () => "10.0.0.7", log: jsonLogger(() => undefined) });
   }
 
   function headers(method: "GET" | "POST", path: string, body: Uint8Array = new Uint8Array()): Record<string, string> {
@@ -263,6 +278,57 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
     const offAnswer = await post(off, { statement: Buffer.from(offAttest.bytes).toString("utf8"), signature: offAttest.signature });
     expect(await offAnswer.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-wrong-scope" });
     expect(checks(s.db)).toBe(0);
+  });
+
+  it("answers a refused statement, a second attestation, a busy budget and a query each with its own code", async () => {
+    const s = await scope();
+    const valid = attestation(s.standard);
+    const spaced = signStatement(alwaysOnKey, ATTEST, valid);
+    const notCanonical = await post(app(s.db), { statement: JSON.stringify(valid, null, 1), signature: spaced.signature });
+    expect(notCanonical.status).toBe(400);
+    expect(await notCanonical.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-statement-not-canonical" });
+    const missing = { ...valid };
+    delete missing.ok;
+    const invalid = signStatement(alwaysOnKey, ATTEST, missing);
+    const schema = await post(app(s.db), { statement: Buffer.from(invalid.bytes).toString("utf8"), signature: invalid.signature });
+    expect(await schema.json()).toEqual({ error: "sealed-attest-invalid", reason: "sealed-statement-invalid" });
+    const channel = app(s.db);
+    const first = signStatement(alwaysOnKey, ATTEST, valid);
+    expect((await post(channel, { statement: Buffer.from(first.bytes).toString("utf8"), signature: first.signature })).status).toBe(201);
+    const second = signStatement(alwaysOnKey, ATTEST, { ...valid, at: "2026-11-11T09:59:30.000Z" });
+    const exists = await post(channel, { statement: Buffer.from(second.bytes).toString("utf8"), signature: second.signature });
+    expect(exists.status).toBe(409);
+    expect(await exists.json()).toEqual({ error: "sealed-attest-exists" });
+    // The channel's own check takes the holder's place first; this budget then has none left for the attestation.
+    class OncePerHolder extends SpawnBudget {
+      private calls = 0;
+      override acquire(holder: string): (() => void) | null {
+        this.calls += 1;
+        return this.calls === 1 ? super.acquire(holder) : null;
+      }
+    }
+    const busy = await post(app(s.db, ["acme"], (name) => (name === "acme" ? s.db : undefined), new OncePerHolder()), { statement: Buffer.from(second.bytes).toString("utf8"), signature: second.signature });
+    expect(busy.status).toBe(503);
+    expect(await busy.json()).toEqual({ error: "keyholder-busy" });
+    const query = await channel.request("/keyholder/v1/verify?scope=acme", { headers: headers("GET", "/keyholder/v1/verify?scope=acme") });
+    expect(query.status).toBe(400);
+    expect(await query.json()).toEqual({ error: "validation-failed" });
+  });
+
+  it("passes over a locked scope in verify and answers 503 scope-locked for its attestation, never 500", async () => {
+    const s = await scope();
+    const locking = (name: string): Db | undefined => {
+      if (name === "other") throw new ScopeLockedError("other", "quick-check-failed");
+      return name === "acme" ? s.db : undefined;
+    };
+    const channel = app(s.db, ["other", "acme"], locking);
+    const next = await channel.request("/keyholder/v1/verify", { headers: headers("GET", "/keyholder/v1/verify") });
+    expect(next.status).toBe(200);
+    expect(VerifyTask.parse(await next.json()).scope).toBe("acme");
+    const foreign = signStatement(alwaysOnKey, ATTEST, attestation(s.standard, { scope: "other" }));
+    const locked = await post(channel, { statement: Buffer.from(foreign.bytes).toString("utf8"), signature: foreign.signature });
+    expect(locked.status).toBe(503);
+    expect(await locked.json()).toEqual({ error: "scope-locked" });
   });
 
   it("the doctor report hangs on the ops socket only: the public app and the channel never answer it", async () => {

@@ -26,15 +26,16 @@ export type AttestCode =
   | "sealed-attest-unknown"
   | "sealed-blob-mismatch"
   | "sealed-attest-not-in-chain"
-  | "sealed-attest-exists";
+  | "sealed-attest-exists"
+  | "scope-locked";
 
 export interface AttestContext {
   instance: string;
   keygen: string;
   /** `verifySshSignature` in production; a counted double in tests. */
   verify: typeof verifySshSignature;
-  /** The scope file of a scope under `sealed.scopes`; undefined for any other scope or one without a file. */
-  scopeDb(scope: string): Db | undefined;
+  /** The scope file of a scope under `sealed.scopes`; undefined for any other scope or one without a file; `scope-locked` for one that cannot be served until restart. */
+  scopeDb(scope: string): Db | "scope-locked" | undefined;
 }
 
 /** `tier:epoch` of every stored set that names the holder with a `signing_key`, with that key. */
@@ -53,6 +54,7 @@ function holderKeys(db: Db, holder: string): Map<string, SshPublicKey> {
 
 interface TaskRow {
   entry_id: string;
+  gen: number;
   kind: string;
   form: "value" | "document";
   n: number;
@@ -68,27 +70,37 @@ interface TaskRow {
 }
 
 const CURRENT_GEN = "b.gen = (SELECT max(gen) FROM sealed_blob WHERE entry_id = b.entry_id AND n = b.n)";
+/** Only rows of the current generation count for doctor: a blob sealed again replaces what was reported of the old one. */
+const CHECK_CURRENT_GEN = "c.gen = (SELECT max(gen) FROM sealed_blob WHERE entry_id = c.entry_id AND n = c.n)";
 
 /**
- * The oldest current blob of the holder's chains in this scope without a `full` attestation of that holder, ok or not,
- * with the fields of P6; undefined when there is none. `created_at` orders it against the other scopes.
+ * The oldest current `standard` blob of the holder's chains in this scope without a `full` attestation of that holder, ok
+ * or not, with the fields of P6; undefined when there is none. `created_at` orders it against the other scopes. `strict`
+ * blobs wait for the interactive holder (PR 6). The blob is read only for the row chosen by the keys.
  */
 export function nextVerifyTask(db: Db, scope: string, holder: string): { task: VerifyTask; createdAt: string } | undefined {
   const chains = [...holderKeys(db, holder).keys()];
   if (chains.length === 0) return undefined;
-  const row = db
+  const chosen = db
     .prepare(
-      `SELECT e.id AS entry_id, e.kind, e.form, v.n, v.valid_until, v.document_date, v.media_type, v.size_bucket, v.created_at,
-              b.tier, b.epoch, b.blob, b.blob_sha256
+      `SELECT b.entry_id, b.n, b.gen
          FROM sealed_blob b JOIN sealed_version v ON v.entry_id = b.entry_id AND v.n = b.n JOIN sealed_entry e ON e.id = b.entry_id
-        WHERE ${CURRENT_GEN}
+        WHERE b.tier = 'standard' AND ${CURRENT_GEN}
           AND b.tier || ':' || b.epoch IN (SELECT value FROM json_each(?))
           AND NOT EXISTS (SELECT 1 FROM sealed_blob_check c WHERE c.entry_id = b.entry_id AND c.n = b.n AND c.gen = b.gen
                             AND c.holder_id = ? AND c.verify_kind = 'full')
         ORDER BY v.created_at, e.seq, v.n LIMIT 1`,
     )
-    .get(JSON.stringify(chains), holder) as TaskRow | undefined;
-  if (row === undefined) return undefined;
+    .get(JSON.stringify(chains), holder) as { entry_id: string; n: number; gen: number } | undefined;
+  if (chosen === undefined) return undefined;
+  const row = db
+    .prepare(
+      `SELECT e.id AS entry_id, e.kind, e.form, v.n, v.valid_until, v.document_date, v.media_type, v.size_bucket, v.created_at,
+              b.gen, b.tier, b.epoch, b.blob, b.blob_sha256
+         FROM sealed_blob b JOIN sealed_version v ON v.entry_id = b.entry_id AND v.n = b.n JOIN sealed_entry e ON e.id = b.entry_id
+        WHERE b.entry_id = ? AND b.n = ? AND b.gen = ?`,
+    )
+    .get(chosen.entry_id, chosen.n, chosen.gen) as TaskRow;
   const subject = sealedSubject(db, row.entry_id, row.n);
   if (subject === undefined) throw new Error("sealed: a version without its subject row seq 1");
   const sid = row.entry_id.slice(scope.length + 1);
@@ -123,7 +135,6 @@ interface BlobRow {
   gen: number;
   tier: Tier;
   epoch: number;
-  blob_sha256: string;
 }
 
 interface Existing {
@@ -140,8 +151,8 @@ function existing(db: Db, entryId: string, n: number, gen: number, holder: strin
 /**
  * Checks a holder's `SealedAttest` and stores it as a `sealed_blob_check` row. `holder` is the one the channel
  * authenticated. Every check that needs no process comes before `ssh-keygen` is spawned: canonical bytes, instance,
- * scope, the holder named, the current blob of that version with the stored hash, the holder's entry in the set that
- * blob was sealed to, the clock. The same bytes again store nothing and answer `stored: false`, so a holder whose answer
+ * scope, the holder named, the current blob of that version, the holder's entry in the set that blob was sealed to, and
+ * only then the blob's stored hash, the clock. The same bytes again store nothing and answer `stored: false`, so a holder whose answer
  * was lost may send them again; another attestation of the same holder, kind and blob is `sealed-attest-exists`.
  */
 export async function submitAttestation(ctx: AttestContext, holder: string, signed: SignedBytes, now: Date): Promise<{ ok: true; answer: AttestationAnswer } | Failure<AttestCode>> {
@@ -151,15 +162,17 @@ export async function submitAttestation(ctx: AttestContext, holder: string, sign
   if (attest.instance !== ctx.instance) return { ok: false, code: "sealed-wrong-instance" };
   const db = ctx.scopeDb(attest.scope);
   if (db === undefined) return { ok: false, code: "sealed-wrong-scope" };
+  if (db === "scope-locked") return { ok: false, code: "scope-locked" };
   if (attest.holder !== holder) return { ok: false, code: "sealed-attest-holder" };
   const entryId = `${attest.scope}-${attest.sid}`;
   const blob = db
-    .prepare(`SELECT b.gen, b.tier, b.epoch, b.blob_sha256 FROM sealed_blob b WHERE b.entry_id = ? AND b.n = ? AND ${CURRENT_GEN}`)
+    .prepare(`SELECT b.gen, b.tier, b.epoch FROM sealed_blob b WHERE b.entry_id = ? AND b.n = ? AND ${CURRENT_GEN}`)
     .get(entryId, attest.n) as BlobRow | undefined;
   if (blob === undefined) return { ok: false, code: "sealed-attest-unknown" };
-  if (blob.blob_sha256 !== attest.blob_sha256) return { ok: false, code: "sealed-blob-mismatch" };
   const signingKey = holderKeys(db, holder).get(`${blob.tier}:${String(blob.epoch)}`);
   if (signingKey === undefined) return { ok: false, code: "sealed-attest-not-in-chain" };
+  const current = db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = ? AND gen = ?").get(entryId, attest.n, blob.gen) as { blob_sha256: string };
+  if (current.blob_sha256 !== attest.blob_sha256) return { ok: false, code: "sealed-blob-mismatch" };
   const future = notInFuture(attest.at, now);
   if (!future.ok) return future;
   const answer = (stored: boolean): AttestationAnswer => ({ scope: attest.scope, sid: attest.sid, n: attest.n, verify_kind: attest.verify_kind, ok: attest.ok, stored });
@@ -184,9 +197,9 @@ export async function submitAttestation(ctx: AttestContext, holder: string, sign
 export interface VerificationReport {
   /** Current `standard` blobs without a `full` attestation with `ok`, the oldest first, with the instant their version was stored. */
   unverified: { ref: string; since: string }[];
-  /** Every row without `ok` (16.6: the alarm). */
+  /** Every row of a current blob without `ok` (16.6: the alarm). */
   failed: { ref: string; holder: string; verify_kind: "structural" | "full"; checked_at: string }[];
-  /** Blobs with a `full` `ok` of one holder and a `full` not `ok` of another (P7). */
+  /** Current blobs with a `full` `ok` of one holder and a `full` not `ok` of another (P7). */
   partly_readable: { ref: string; readable: string[]; unreadable: string[] }[];
 }
 
@@ -203,10 +216,12 @@ export function verificationReport(db: Db, scope: string): VerificationReport {
     )
     .all() as { entry_id: string; n: number; created_at: string }[];
   const failed = db
-    .prepare("SELECT entry_id, n, holder_id, verify_kind, checked_at FROM sealed_blob_check WHERE ok = 0 ORDER BY checked_at, entry_id, n, holder_id")
+    .prepare(`SELECT entry_id, n, holder_id, verify_kind, checked_at FROM sealed_blob_check c WHERE ok = 0 AND ${CHECK_CURRENT_GEN}
+        ORDER BY checked_at, entry_id, n, holder_id`)
     .all() as { entry_id: string; n: number; holder_id: string; verify_kind: "structural" | "full"; checked_at: string }[];
   const full = db
-    .prepare("SELECT entry_id, n, gen, holder_id, ok FROM sealed_blob_check WHERE verify_kind = 'full' ORDER BY entry_id, n, gen, holder_id")
+    .prepare(`SELECT entry_id, n, gen, holder_id, ok FROM sealed_blob_check c WHERE verify_kind = 'full' AND ${CHECK_CURRENT_GEN}
+        ORDER BY entry_id, n, gen, holder_id`)
     .all() as { entry_id: string; n: number; gen: number; holder_id: string; ok: number }[];
   const byBlob = new Map<string, { entryId: string; n: number; readable: string[]; unreadable: string[] }>();
   for (const row of full) {

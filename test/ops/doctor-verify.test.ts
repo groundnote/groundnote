@@ -53,7 +53,7 @@ describe("doctor sealed verification (16.14 4e-1)", () => {
     expect(statuses(checkSealedVerification(facts({}, { sealed: false })))).toEqual(skipAll);
     expect(statuses(checkSealedVerification(facts({}, { scopes: null })))).toEqual(skipAll);
     const refused = checkSealedVerification(facts({}, { scopes: [{ scope: "acme", ok: false, code: "sealed-scope-off" }] }));
-    expect(statuses(refused)["sealed-unverified"]).toBe("warn");
+    expect(statuses(refused)).toEqual({ "sealed-unverified": "warn", "sealed-verify-failed": "warn", "sealed-blob-partly-readable": "warn" });
     expect(refused[0]?.message).toContain("sealed-scope-off");
   });
 
