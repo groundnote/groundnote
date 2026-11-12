@@ -466,11 +466,15 @@ function duplicates(page: RulePage, zone: string): Html {
   )}</ul></section>`;
 }
 
-/** D437: the extraction found the same statement again in this source; only the count is kept, the quote above is the first. */
+/**
+ * D437: quotes the extraction assigned to this statement; only the count is kept, the quote above is the first. Told as
+ * what the extraction did: no person and no quote check looked at those quotes one by one.
+ */
 function furtherEvidence(page: RulePage): Html {
   const n = page.furtherEvidence;
   if (n === 0) return html``;
-  return html`<p class="meta" id="further-evidence">The source says this ${n === 1 ? "once more" : `${String(n)} more times`} under another quote. No new proposal was filed for it.</p>`;
+  const told = n === 1 ? "one more quote of this source to this statement. It was not checked on its own" : `${String(n)} more quotes of this source to this statement. They were not checked one by one`;
+  return html`<p class="meta" id="further-evidence">The extraction assigned ${told}.</p>`;
 }
 
 function rejectedItem(r: RejectedView, zone: string): Html {
