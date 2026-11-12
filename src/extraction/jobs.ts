@@ -671,7 +671,7 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
     const revived = db
       .prepare(
         `UPDATE extraction_job SET state = 'queued', outcome = NULL, attempts = 0, invalid_attempts = 0, remedy = NULL, lane = ?, batch_id = NULL,
-           updated_at = ?
+           ${NEW_PASS}, updated_at = ?
          WHERE profile_hash = ? AND state = 'failed'
            AND (json_extract(outcome, '$.error') = 'profile-replaced'
              OR (? AND json_extract(outcome, '$.error') LIKE '${DELIVER_FAILED}:%')

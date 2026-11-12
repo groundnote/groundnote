@@ -121,6 +121,17 @@ describe("a job queued again in place starts a new pass (D438)", () => {
     insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 700, output_tokens: 50, cost_usd: 0.001, at: AT });
     expect(tokensUsed(w.db, "acme-j0001")).toBe(750);
   });
+
+  it("starts a new pass for a job backfill revives after a fault of the service", () => {
+    const w = world();
+    worlds.push(w);
+    const h = hashes(w);
+    job(w.db, 1, "jamie:fault", h.p4, { state: "failed", error: "deliver-failed:TypeError" });
+    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 90_000, output_tokens: 4_000, cost_usd: 0.2, at: AT });
+    extractionBackfill(w.db, "acme", w.settings, w.now.at);
+    expect(w.db.prepare("SELECT state FROM extraction_job WHERE id = 'acme-j0001'").pluck().get()).toBe("queued");
+    expect(tokensUsed(w.db, "acme-j0001")).toBe(0);
+  });
 });
 
 describe("extraction backfill --cut: lane and empty results (D438)", () => {
