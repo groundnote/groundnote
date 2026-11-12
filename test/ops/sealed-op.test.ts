@@ -251,7 +251,8 @@ describe("groundnote sealed op sign", () => {
   });
 
   it("cuts a run of combining marks to 30, shows blank runs and odd spaces, and lets no host text forge a line", () => {
-    expect(visible(`e${"́".repeat(100)}`)).toBe(`e${"́".repeat(30)}`);
+    expect(visible(`e${"́".repeat(100)}x`)).toBe(`e${"́".repeat(30)}[+70 marks]x`);
+    expect(visible(`a${"́".repeat(31)}b${"̀".repeat(32)}`)).toBe(`a${"́".repeat(30)}[+1 marks]b${"̀".repeat(30)}[+2 marks]`);
     expect(visible("a  b c d")).toBe("a[U+0020][U+0020]b[U+00A0]c d");
     const forged = `x"\nmax_releases: 1 per holder`;
     const lines = renderOperation({ ...OP_SHAPE, purpose: { code: "tax-filing", note: forged }, refs: OP_SHAPE.refs.map((entry) => ({ ...entry, subject_label: forged, named: { by: forged, at: OP_SHAPE.created_at } })) }, 1).join("\n").split("\n");

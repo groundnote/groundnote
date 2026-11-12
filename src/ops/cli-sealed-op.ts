@@ -45,11 +45,12 @@ const StoredRevocation = z.object({ statement: z.string(), signature: z.string()
  * Host text made safe to show (S5 of the 4a review): every control, bidi, zero-width or other invisible code point,
  * tab and line break included, becomes a visible `[U+XXXX]`, so a label can neither reorder nor hide what is signed.
  * So does every space other than U+0020 and every U+0020 of a run of two or more, so blanks cannot push text aside, and
- * a run of combining marks is cut to 30 (`boundCombining`), so marks cannot pile over the line.
+ * a run of combining marks is cut to 30 (`boundCombining`) with `[+n marks]` where it was cut, so marks cannot pile
+ * over the line and the display never differs silently from the signed bytes.
  */
 export function visible(text: string): string {
   // Code points, not graphemes: each invisible one must be shown on its own, even inside an emoji sequence.
-  const chars = Array.from(boundCombining(text));
+  const chars = Array.from(boundCombining(text, (dropped) => `[+${String(dropped)} marks]`));
   return chars.map((ch, at) => {
     const cp = ch.codePointAt(0) ?? 0;
     const spaceRun = cp === 0x20 && (chars[at - 1] === " " || chars[at + 1] === " ");
