@@ -361,11 +361,21 @@ export const Usage = z
   });
 export type Usage = z.infer<typeof Usage>;
 
-/** `POST /v1/extraction/jobs/:id/result`; `windows` holds one output per window of the claim. */
+/**
+ * One window of a result: the model's `output`, or `not_called: "token-limit"` for a window the runner did not call
+ * because the rest of `max_tokens` could not carry its input (D436). An empty output is an output, and an invalid one.
+ */
+export const ResultWindow = z.union([
+  z.object({ index: z.number().int().min(1), output: z.unknown() }).strict(),
+  z.object({ index: z.number().int().min(1), not_called: z.literal(TOKEN_LIMIT) }).strict(),
+]);
+export type ResultWindow = z.infer<typeof ResultWindow>;
+
+/** `POST /v1/extraction/jobs/:id/result`; `windows` holds one entry per window of the claim. */
 export const ResultRequest = z
   .object({
     lease: LeaseToken,
-    windows: z.array(z.object({ index: z.number().int().min(1), output: z.unknown() }).strict()).min(1).max(200),
+    windows: z.array(ResultWindow).min(1).max(200),
     usage: Usage,
   })
   .strict()

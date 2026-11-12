@@ -111,6 +111,12 @@ interface Delivery {
 
 type Proposed = { outcome: "created" | "waiting" | "duplicate"; ref: string; linksDropped: number } | { outcome: "refused" | "held"; code: string };
 
+/** The output delivered for a window; `deliver` has ended a job with a window `not_called` before it reads one. */
+function outputOf(request: ResultRequest, index: number): unknown {
+  const window = request.windows.find((w) => w.index === index);
+  return window !== undefined && "output" in window ? window.output : undefined;
+}
+
 export class ExtractionService {
   private readonly sightings: SightingReader;
   /** Scope and profile already backfilled by this process: a new profile reaches every stored version (§2). */
@@ -316,13 +322,14 @@ export class ExtractionService {
     if (hasNewerOwnVersion(db, row.source_id, row.source_version)) return this.ended(d, { state: "skipped", reason: "version-replaced" });
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
-    // A window delivered empty is one the runner did not call because the limit was spent (`runWindows`).
-    if (tokensUsed(db, jobId) >= limit || request.windows.some((w) => w.output === "")) {
+    // A window the runner did not call because the rest of its grant could not carry it says so (`not_called`); an
+    // empty output is an invalid output like any other and takes the retry path.
+    if (tokensUsed(db, jobId) >= limit || request.windows.some((w) => "not_called" in w)) {
       return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
     }
     const profile = profileOf(this.deps.settings);
     const segments = segmentsOf(version);
-    const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), request.windows.find((w) => w.index === frame.window_index)?.output));
+    const checks = frames.map((frame) => checkWindow(this.frameOf(scope, frame, segments, profile?.kinds ?? []), outputOf(request, frame.window_index)));
     const issues = checks.flatMap((c) => (c.ok ? [] : c.issues));
     if (issues.length > 0) return this.refuse(d, issues, "invalid-output", frames.filter((_, i) => checks[i]?.ok === false).map((f) => f.window_index));
     const entries = dedupeAcrossWindows(checks.flatMap((c) => (c.ok ? c.entries : [])));

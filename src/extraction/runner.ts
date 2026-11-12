@@ -1,12 +1,14 @@
 import { EXTRACTION_SOURCE_KINDS, type TokensPerKind } from "../config/memory/index.js";
 import {
   INVALID_OUTPUT_RETRIES,
+  TOKEN_LIMIT,
   type ClaimedJob,
   type ContextPack,
   type ExtractionModel,
   type ExtractionOutcome,
   type ExtractionRunner,
   type RenderedPrompt,
+  type ResultWindow,
   type Usage,
 } from "../contracts/extraction.js";
 import type { ExtractedEntry } from "../contracts/kinds.js";
@@ -27,7 +29,7 @@ import { addUsage } from "./usage.js";
 
 export interface JobSource {
   claim(request: { runner: string; scopes: string[]; limit: number }): Promise<ClaimedJob[]>;
-  deliver(job: string, request: { lease: string; windows: { index: number; output: unknown }[]; usage: Usage }): Promise<DeliverAnswer>;
+  deliver(job: string, request: { lease: string; windows: ResultWindow[]; usage: Usage }): Promise<DeliverAnswer>;
 }
 
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: null };
@@ -64,17 +66,17 @@ async function runWindows(
   prompts: readonly RenderedPrompt[],
   left: number,
   schema: Record<string, unknown>,
-): Promise<{ outputs: string[]; usage: Usage }> {
+): Promise<{ outputs: (string | null)[]; usage: Usage }> {
   let usage = NO_USAGE;
-  const outputs: string[] = [];
+  const outputs: (string | null)[] = [];
   // The job's limit holds over every window and attempt, also when the estimate of the claim fell short (D436): a call
-  // gets at most what is left after its estimated input, and a window whose input no longer fits goes out empty, so
-  // the server ends the job as failed(token-limit:<limit>).
+  // gets at most what is left after its estimated input, and a window whose input no longer fits is not called (null),
+  // delivered as `not_called`, so the server ends the job as failed(token-limit:<limit>).
   for (const prompt of prompts) {
     const input = inputTokens(prompt, schema);
     const rest = left - usage.input_tokens - usage.output_tokens - input;
     if (rest <= 0) {
-      outputs.push("");
+      outputs.push(null);
       continue;
     }
     const answer = await model.complete(prompt, { maxTokens: rest, schema });
@@ -112,15 +114,18 @@ export class ModelRunner implements ExtractionRunner {
   }
 
   private async run(job: ClaimedJob): Promise<boolean> {
-    const held = new Map<number, string>();
+    const held = new Map<number, string | null>();
     let due = job.windows;
     let remedy: string | null = null;
     let budget = job.max_tokens;
     for (let attempt = 0; attempt <= INVALID_OUTPUT_RETRIES; attempt += 1) {
       const prompts = due.map((w) => (remedy === null ? w.prompt : withRemedy(w.prompt, remedy)));
       const { outputs, usage } = await runWindows(this.deps.model, prompts, budget, job.output_schema);
-      due.forEach((w, i) => held.set(w.pack.window.index, outputs[i] ?? ""));
-      const windows = job.windows.map((w) => ({ index: w.pack.window.index, output: held.get(w.pack.window.index) ?? "" }));
+      due.forEach((w, i) => held.set(w.pack.window.index, outputs[i] ?? null));
+      const windows = job.windows.map((w): ResultWindow => {
+        const output = held.get(w.pack.window.index);
+        return output === null || output === undefined ? { index: w.pack.window.index, not_called: TOKEN_LIMIT } : { index: w.pack.window.index, output };
+      });
       const answer = await this.deps.jobs.deliver(job.job, { lease: job.lease, windows, usage });
       if (!answer.ok) return false;
       const retry = answer.response.retry;
