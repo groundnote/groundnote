@@ -370,7 +370,17 @@ an operating check; the code does not enforce it.
 
 1. If `extraction-token-limit` warns, raise `memory.extraction.max_tokens_per_job.<kind>` first, or the jobs end there
    again.
-2. Queue them, once per scope:
+2. See what it would queue and cost, without queueing anything:
+
+   ```sh
+   docker exec groundnote groundnote extraction backfill sales --cut --dry-run --json
+   ```
+
+   `dry_run.need_tokens` and `dry_run.max_usd` are the tokens the claims would grant by the estimate and their upper
+   bound in USD (at the batch price for jobs of the batch lane). With `--cut`, `dry_run.versions_without_job` counts only
+   the new jobs of the versions read in part. The plain `extraction backfill sales --dry-run` shows the same for every
+   version without a job of the current profile and the jobs a fault ended; `--cut` never queues those.
+3. Queue them, once per scope:
 
    ```sh
    docker exec groundnote groundnote extraction backfill sales --cut --json
@@ -381,7 +391,7 @@ an operating check; the code does not enforce it.
    `token_limit_held` counts the jobs at a limit no lower than the one of their kind today; they stay failed until you
    raise it and call again. The jobs run on the batch lane
    while batch is on for the scope, else on `live`, and spend tokens like any job.
-3. Check with `extraction status sales` that the open jobs go down, then look at the approval page.
+4. Check with `extraction status sales` that the open jobs go down, then look at the approval page.
 
 The old `p3` job stays as the history of its version, with its entries and the proposals it made; the version gets a
 new job of `p4`. Proposals of the new run may repeat what the partial run proposed already. A second call queues
