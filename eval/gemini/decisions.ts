@@ -136,12 +136,17 @@ const Usage = z.object({ total_input_tokens: z.number().int().min(0) });
 
 const Reply = z.object({ answers: z.record(z.string(), Answer), usage: Usage });
 
-function valueOf(answer: z.infer<typeof Answer>): number {
+type Answer = z.infer<typeof Answer>;
+
+function valueOf(answer: Answer): number {
   return answer.type === "noul" ? answer.noul : answer.score / TOP_LEVEL;
 }
 
-/** The scores of a 200 answer in question order, or null when one is missing; usage either way. */
-export function parseReply(text: string | null, count: number): { scores: number[] | null; inputTokens: number | null } {
+/**
+ * The scores of a 200 answer in question order, or null when one is missing or of another type than
+ * asked (a `score` of 3 on a `noul` question would otherwise read as 1.0); usage either way.
+ */
+export function parseReply(text: string | null, count: number, expected: Answer["type"]): { scores: number[] | null; inputTokens: number | null } {
   if (text === null) return { scores: null, inputTokens: null };
   let raw: unknown;
   try {
@@ -157,7 +162,7 @@ export function parseReply(text: string | null, count: number): { scores: number
   const scores: number[] = [];
   for (let i = 0; i < count; i += 1) {
     const answer = parsed.data.answers[`q${String(i)}`];
-    if (answer === undefined) return { scores: null, inputTokens: parsed.data.usage.total_input_tokens };
+    if (answer?.type !== expected) return { scores: null, inputTokens: parsed.data.usage.total_input_tokens };
     scores.push(valueOf(answer));
   }
   return { scores, inputTokens: parsed.data.usage.total_input_tokens };
@@ -201,9 +206,11 @@ function sleep(ms: number, signal: AbortSignal): Promise<boolean> {
 export function geminiClient(deps: GeminiClientDeps): JevClient & JevAsker {
   const headers = { "x-goog-api-key": deps.apiKey, "Content-Type": "application/json" };
 
-  async function send(body: string, count: number, input: Pick<JevInput, "deadline" | "signal">): Promise<JevResult> {
+  async function send(body: string, count: number, expected: Answer["type"], input: Pick<JevInput, "deadline" | "signal">): Promise<JevResult> {
     const timeout = AbortSignal.timeout(Math.max(1, Math.ceil(input.deadline - deps.now())));
     const signal = AbortSignal.any([input.signal, timeout]);
+    // a call, not a property read: TypeScript would keep `aborted` narrowed to false after the first check
+    const expired = (): boolean => signal.aborted;
     const usage: JevUsage = { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 };
     const book = (tokens: number | null): void => {
       usage.calls += 1;
@@ -214,28 +221,30 @@ export function geminiClient(deps: GeminiClientDeps): JevClient & JevAsker {
     };
     const failure = (reason: JevFailure, status: number | null): JevResult => ({ ok: false, reason, status, usage });
     for (let attempt = 1; ; attempt += 1) {
+      // nothing is sent past the deadline, as in the JEV client
+      if (expired()) return failure("timeout", null);
       let res: Response;
       try {
         res = await deps.fetch(GEMINI_URL, { method: "POST", headers, body, signal, redirect: "error" });
       } catch {
         // the error object may carry request details; only whether the deadline passed matters
         book(null);
-        return failure(signal.aborted ? "timeout" : "network", null);
+        return failure(expired() ? "timeout" : "network", null);
       }
       let text: string | null;
       try {
         text = await readLimited(res);
       } catch {
         book(null);
-        return failure(signal.aborted ? "timeout" : "network", null);
+        return failure(expired() ? "timeout" : "network", null);
       }
       if (res.ok) {
-        const { scores, inputTokens } = parseReply(text, count);
+        const { scores, inputTokens } = parseReply(text, count, expected);
         book(inputTokens);
         return scores === null ? failure("invalid", 200) : { ok: true, scores, usage };
       }
       deps.onStatus?.(res.status);
-      book(text === null ? null : parseReply(text, 0).inputTokens);
+      book(text === null ? null : parseReply(text, 0, expected).inputTokens);
       const wait = retryAfterMs(res.headers.get("retry-after")) ?? DEFAULT_RETRY_MS;
       const retryable = res.status === 429 || res.status === 503;
       if (!retryable || attempt >= MAX_REQUESTS || deps.now() + wait >= input.deadline) return failure("http", res.status);
@@ -244,8 +253,8 @@ export function geminiClient(deps: GeminiClientDeps): JevClient & JevAsker {
   }
 
   return {
-    score: (input) => send(scoreBody(deps.judge, input.query, input.statements), input.statements.length, input),
-    ask: (input) => send(askBody(input), input.items.length, input),
+    score: (input) => send(scoreBody(deps.judge, input.query, input.statements), input.statements.length, deps.judge === "score" ? "score" : "noul", input),
+    ask: (input) => send(askBody(input), input.items.length, "noul", input),
   };
 }
 

@@ -114,32 +114,47 @@ describe("scoreBody and askBody", () => {
 describe("parseReply", () => {
   it("returns the noul values in question order, whatever order the keys come in", () => {
     const text = JSON.stringify({ answers: { q1: { type: "noul", noul: 0.04 }, q0: { type: "noul", noul: 0.91 } }, usage: { total_input_tokens: 12 } });
-    expect(parseReply(text, 2)).toEqual({ scores: [0.91, 0.04], inputTokens: 12 });
+    expect(parseReply(text, 2, "noul")).toEqual({ scores: [0.91, 0.04], inputTokens: 12 });
   });
 
   it("normalises score levels to 0–1 by the top level 3", () => {
     const text = JSON.stringify({ answers: { q0: { type: "score", score: 0 }, q1: { type: "score", score: 2 }, q2: { type: "score", score: 3 } }, usage: { total_input_tokens: 5 } });
-    expect(parseReply(text, 3)).toEqual({ scores: [0, 2 / 3, 1], inputTokens: 5 });
+    expect(parseReply(text, 3, "score")).toEqual({ scores: [0, 2 / 3, 1], inputTokens: 5 });
   });
 
   it("refuses a score past the top level instead of reading it as the top", () => {
     const text = JSON.stringify({ answers: { q0: { type: "score", score: 7 }, q1: { type: "score", score: 0 } }, usage: { total_input_tokens: 1 } });
-    expect(parseReply(text, 2)).toEqual({ scores: null, inputTokens: 1 });
+    expect(parseReply(text, 2, "score")).toEqual({ scores: null, inputTokens: 1 });
+  });
+
+  it("refuses an answer of another type than asked", () => {
+    const text = JSON.stringify({ answers: { q0: { type: "score", score: 3 } }, usage: { total_input_tokens: 4 } });
+    expect(parseReply(text, 1, "noul")).toEqual({ scores: null, inputTokens: 4 });
   });
 
   it("gives null scores with the token count when an answer is missing", () => {
     const text = JSON.stringify({ answers: { q0: { type: "noul", noul: 0.5 } }, usage: { total_input_tokens: 77 } });
-    expect(parseReply(text, 2)).toEqual({ scores: null, inputTokens: 77 });
+    expect(parseReply(text, 2, "noul")).toEqual({ scores: null, inputTokens: 77 });
   });
 
   it("gives null for broken JSON, no body and a reply without usage", () => {
-    expect(parseReply("{not json", 1)).toEqual({ scores: null, inputTokens: null });
-    expect(parseReply(null, 1)).toEqual({ scores: null, inputTokens: null });
-    expect(parseReply(JSON.stringify({ answers: { q0: { type: "noul", noul: 0.5 } } }), 1)).toEqual({ scores: null, inputTokens: null });
+    expect(parseReply("{not json", 1, "noul")).toEqual({ scores: null, inputTokens: null });
+    expect(parseReply(null, 1, "noul")).toEqual({ scores: null, inputTokens: null });
+    expect(parseReply(JSON.stringify({ answers: { q0: { type: "noul", noul: 0.5 } } }), 1, "noul")).toEqual({ scores: null, inputTokens: null });
   });
 });
 
 describe("geminiClient", () => {
+  it("sends nothing when the caller's signal has already aborted", async () => {
+    const gemini = fakeGemini([OK]);
+    const client = geminiClient({ apiKey: KEY, judge: "relevance", fetch: gemini.fetch, now: () => performance.now() });
+    const controller = new AbortController();
+    controller.abort();
+    const result = await client.score({ query: QUERY, statements: RULES, deadline: performance.now() + 5000, signal: controller.signal });
+    expect(result).toMatchObject({ ok: false, reason: "timeout" });
+    expect(gemini.calls).toHaveLength(0);
+  });
+
   it("posts to GEMINI_URL with the key in x-goog-api-key only, refuses redirects and books the reported usage", async () => {
     const { result, calls, requests, statuses } = await run([OK]);
     expect(result).toEqual({ ok: true, scores: [0.91, 0.04], usage: { calls: 1, unmeteredCalls: 0, inputTokens: 321, outputTokens: 0 } });
