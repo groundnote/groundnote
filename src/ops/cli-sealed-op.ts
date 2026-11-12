@@ -131,11 +131,13 @@ function signerDir(io: CommandIo, instance: string, scope: string): string {
   return join(dirname(cliConfigPath(io)), "sealed-signer", instance, scope);
 }
 
-/** Every revocation this signer signed for the scope, each parsed again as signed; one that does not parse stops the tool. */
-/** `sealed-signer`, `<instance>` and `<scope>`, each 0700 and the own user's, as `openPinStore` checks its levels. */
+/**
+ * `sealed-signer`, `<instance>` and `<scope>`, as far as they exist, each 0700 and the own user's, as `openPinStore`
+ * checks its levels: a directory others may write could hide a revocation, so a missing file is no reason to skip it.
+ */
 function checkLevels(dir: string): void {
   fromStore(() => {
-    for (const level of [dirname(dirname(dir)), dirname(dir), dir]) checkPrivate(level, "dir");
+    for (const level of [dirname(dirname(dir)), dirname(dir), dir]) if (existsSync(level)) checkPrivate(level, "dir");
   });
 }
 
@@ -147,10 +149,11 @@ function jsonLine(line: string): unknown {
   }
 }
 
+/** Every revocation this signer signed for the scope, each parsed again as signed; one that does not parse stops the tool. */
 export function readRevocations(dir: string): Revocation[] {
   const path = join(dir, REVOCATIONS);
-  if (!existsSync(path)) return [];
   checkLevels(dir);
+  if (!existsSync(path)) return [];
   fromStore(() => {
     checkPrivate(path, "file");
   });
@@ -386,10 +389,11 @@ async function draftNew(args: string[], io: CommandIo): Promise<number> {
   if (positionals.length > 0) throw new CommandUsageError("sealed op new takes no positional argument");
   const scope = ScopeName.safeParse(values.scope);
   if (!scope.success || values.purpose === undefined || values["not-after"] === undefined) throw new CommandUsageError("--scope <s>, --purpose <code> and --not-after <instant> are required");
-  if (values["max-releases"] === undefined || !/^[1-9]\d{0,1}$/.test(values["max-releases"])) throw new CommandUsageError("--max-releases <1-50> is required");
+  const maxReleases = values["max-releases"] === undefined || !/^[1-9]\d?$/.test(values["max-releases"]) ? 0 : Number(values["max-releases"]);
+  if (maxReleases < 1 || maxReleases > 50) throw new CommandUsageError("--max-releases <1-50> is required");
   const body = {
     scope: scope.data, purpose: { code: values.purpose, note: values.note ?? "" }, refs: many(values.ref, "--ref").map((ref) => ({ ref })),
-    requesters: many(values.requester, "--requester"), sinks: many(values.sink, "--sink"), max_releases: Number(values["max-releases"]), not_after: values["not-after"],
+    requesters: many(values.requester, "--requester"), sinks: many(values.sink, "--sink"), max_releases: maxReleases, not_after: values["not-after"],
   };
   const answer = (await callApi(io, apiCredential(io), "sealedOperationDraft", { body })).body;
   emit(io, values.json, answer, () => {

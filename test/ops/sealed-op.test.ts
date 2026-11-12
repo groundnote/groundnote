@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
 import { releasingHolders, renderOperation, visible } from "../../src/ops/cli-sealed-op.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
@@ -40,6 +40,7 @@ beforeAll(async () => {
 
 const open: AppFixture[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const f of open.splice(0)) f.close();
 });
 
@@ -48,6 +49,7 @@ type Edit = (op: SealedOperation) => SealedOperation;
 interface Host {
   f: AppFixture;
   op: string;
+  ref: string;
   jwt: string;
   home: string;
   pins: string;
@@ -73,7 +75,7 @@ async function host(tier: "standard" | "strict" = "standard"): Promise<Host> {
   const drafted = await f.app.request("/v1/sealed/operations", { method: "POST", headers, body: JSON.stringify(draft) });
   expect(drafted.status).toBe(201);
   const { op } = (await body(drafted)) as { op: string };
-  return { f, op, jwt, home: tempDir("groundnote-signer-home-"), pins: pinStore([strictSet(keys, 1, { "tax-id": "strict" })]), posts: [], edit: { fn: null } };
+  return { f, op, ref, jwt, home: tempDir("groundnote-signer-home-"), pins: pinStore([strictSet(keys, 1, { "tax-id": "strict" })]), posts: [], edit: { fn: null } };
 }
 
 /** A pin store as `sealed chain pin` leaves it. */
@@ -113,15 +115,43 @@ function signedRow(h: Host): unknown {
 }
 
 describe("groundnote sealed op sign", () => {
-  it("new → sign → stored: shows the signed values and the marked requester, then signs after ja", async () => {
+  // The clock is set, so not_after (the clock plus one day) falls in winter and in summer time on every run.
+  for (const [clock, shown] of [
+    ["2026-12-01T10:00:00.000Z", "not_after: 2026-12-02T10:00:00.000Z = 02.12.2026, 11:00:00 MEZ (Europe/Berlin)"],
+    ["2027-06-01T10:00:00.000Z", "not_after: 2027-06-02T10:00:00.000Z = 02.06.2027, 12:00:00 MESZ (Europe/Berlin)"],
+  ] as const) {
+    it(`new → sign → stored: shows the signed values and the marked requester, then signs after ja (clock ${clock})`, async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(clock) });
+      const h = await host();
+      const r = await cli(h, signArgs(h, "sign"));
+      expect([r.code, r.err.split("\n").at(-2)]).toEqual([0, expect.stringMatching(/^signed op-[a-z0-9]{12} of acme as online signer SHA256:/)]);
+      expect(r.err).toContain("requesters (stated by the host): service:3");
+      expect(r.err).toContain(`note: "${NOTE}"`);
+      expect(r.err).toMatch(/max_releases: 2 per holder; at most 2 over the 1 releasing holders of the pinned chains/);
+      expect(r.err.split("\n")).toContain(shown);
+      expect(signedRow(h)).toEqual({ n: 1 });
+    });
+  }
+
+  it("new drafts through the route with the body it takes, and refuses --max-releases outside 1 to 50 before the host is asked", async () => {
     const h = await host();
-    const r = await cli(h, signArgs(h, "sign"));
-    expect([r.code, r.err.split("\n").at(-2)]).toEqual([0, expect.stringMatching(/^signed op-[a-z0-9]{12} of acme as online signer SHA256:/)]);
-    expect(r.err).toContain("requesters (stated by the host): service:3");
-    expect(r.err).toContain(`note: "${NOTE}"`);
-    expect(r.err).toMatch(/max_releases: 2 per holder; at most 2 over the 1 releasing holders of the pinned chains/);
-    expect(r.err).toMatch(/not_after: \S+Z = \d\d\.\d\d\.\d{4}, \d\d:\d\d:\d\d MEZ \(Europe\/Berlin\)/);
-    expect(signedRow(h)).toEqual({ n: 1 });
+    const bodies: unknown[] = [];
+    const notAfter = new Date(Date.now() + DAY).toISOString();
+    const argv = (max: string) => ["sealed", "op", "new", "--scope", "acme", "--purpose", "tax-filing", "--note", NOTE, "--ref", h.ref, "--requester", "service:3", "--requester", "person:1", "--sink", "display", "--max-releases", max, "--not-after", notAfter, "--json"];
+    const recording: typeof fetch = (input, init) => {
+      if (typeof init?.body === "string") bodies.push(JSON.parse(init.body) as unknown);
+      return fetchOf(h)(input, init);
+    };
+    const r = await run(argv("50"), { env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt }, fetch: recording, home: h.home });
+    expect(r.code).toBe(0);
+    const answer = JSON.parse(r.out) as { op: string; scope: string; not_after: string };
+    expect([answer.op, answer.scope, answer.not_after]).toEqual([expect.stringMatching(/^op-[a-z0-9]{12}$/) as unknown, "acme", notAfter]);
+    expect(bodies).toEqual([{ scope: "acme", purpose: { code: "tax-filing", note: NOTE }, refs: [{ ref: h.ref }], requesters: ["service:3", "person:1"], sinks: ["display"], max_releases: 50, not_after: notAfter }]);
+    for (const max of ["0", "51", "99", "5x"]) {
+      const refused = await run(argv(max), { env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt }, fetch: recording, home: h.home });
+      expect([refused.code, refused.calls.length], max).toEqual([2, 0]);
+    }
+    expect(bodies).toHaveLength(1);
   });
 
   it("shows the bound over the releasing holders: a floored tax-id counts no always-on holder, in a strict and in a standard scope", async () => {
@@ -271,6 +301,16 @@ describe("groundnote sealed op sign", () => {
     chmodSync(join(h.home, ".config", "groundnote", "sealed-signer", "inst-a"), 0o777);
     const r2 = await cli(h, signArgs(h, "sign"));
     expect([r2.code, r2.err.split(":")[0]]).toEqual([1, "sealed-pin-store-permissions"]);
+  });
+
+  it("checks the signer directories also when no revocation was kept yet", async () => {
+    const h = await host();
+    const instance = join(h.home, ".config", "groundnote", "sealed-signer", "inst-a");
+    mkdirSync(instance, { recursive: true, mode: 0o700 });
+    chmodSync(instance, 0o777);
+    const r = await cli(h, signArgs(h, "sign"));
+    expect([r.code, r.err.split(":")[0]]).toEqual([1, "sealed-pin-store-permissions"]);
+    expect(signedRow(h)).toEqual({ n: 0 });
   });
 });
 

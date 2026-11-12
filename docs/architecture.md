@@ -3835,14 +3835,15 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
   `sealed-op-label-mismatch`, `sealed-op-sid-revoked`, `sealed-statement-not-canonical`, and as built
   `sealed-op-declined`, `sealed-op-forwarded-agent`, `sealed-op-sign-failed`, `sealed-signer-state-corrupt`, with
   `sealed-pin-behind` and `sealed-operation-signer` reused; alarms with exit 3: `sealed-instance-mismatch` (D424),
-  `sealed-host-behind-pin` and `sealed-chain-fork` (3e).
+  `sealed-host-behind-pin`, `sealed-chain-fork` and `sealed-host-below-floor` (3e, through `comparePin`).
 - Tests: `test/ops/sealed-op.test.ts` against the in-process host with an ed25519 test signer: new → sign → stored;
   the host changes the draft between `show` and `sign`; another instance; 7 days + 1 ms; a future `created_at`; the
-  redaction marker; a sid in an invented lock list; the output holds only signed values and the marked requester.
+  redaction marker; a sid in an invented lock list; the output holds only signed values and the marked requester;
+  `new` with its arguments, `--max-releases` 1 to 50 and the body the route takes.
 - Proof: manual on the MacBook: an operation signed with the Secretive signer key and Touch ID after the tool showed
   the signed bytes (open spike S8, 16.12), accepted by the test host.
-- Condition from the 4a review (S5): before anything is shown, control and bidi characters are removed from
-  `purpose.note`, `named.by`, `subject_label` and `sealed_label`, on the pattern of `printable` in
+- Condition from the 4a review (S5): before anything is shown, control and bidi characters in `purpose.note`,
+  `named.by`, `subject_label` and `sealed_label` are made visible as `[U+XXXX]`, on the pattern of `printable` in
   `src/ops/cli-sealed-pin.ts` and `isInvisible` in `src/security/untrusted.ts`.
 - Security review: rendering from signed bytes only (S8); no forwarded agent; the `ssh-keygen` path trusted; the bound
   held locally; a draft the host changed is caught.
