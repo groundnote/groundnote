@@ -3,6 +3,7 @@ import { ClaimedJob, profileHash } from "../../../src/contracts/extraction.js";
 import type { Db } from "../../../src/db/connection.js";
 import { needTokens, requeueSecretRejected, spentUsd, tokensUsed } from "../../../src/extraction/jobs.js";
 import { extractionBackfill } from "../../../src/extraction/ops.js";
+import { BackfillRequest } from "../../../src/extraction/ops-schemas.js";
 import { currentProfileHash, profileOf } from "../../../src/extraction/profile.js";
 import { insert } from "../../support/db.js";
 import { seedMeeting, settingsWith, world, type World } from "./setup.js";
@@ -146,5 +147,55 @@ describe("extraction backfill --cut: lane and empty results (D438)", () => {
       { source_id: "jamie:cut3", state: "queued", lane: "batch" },
       { source_id: "jamie:empty", state: "queued", lane: "batch" },
     ]);
+  });
+});
+
+describe("extraction backfill --cut queues nothing but the versions read in part, and --dry-run keeps nothing (D438)", () => {
+  /** Beside the cut versions: a version without any job and a p4 job a fault of the service ended, both of the plain backfill. */
+  function seedRest(db: Db, h: { p3: string; p4: string }): void {
+    seed(db, h);
+    seedMeeting(db, "jamie:new");
+    job(db, 8, "jamie:fault", h.p4, { state: "failed", error: "deliver-failed:TypeError" });
+  }
+
+  const everything = (db: Db): unknown[] => [rows(db), db.prepare("SELECT * FROM extraction_entry ORDER BY job_id").all(), db.prepare("SELECT id, need_tokens, windows, tokens_before_pass FROM extraction_job ORDER BY seq").all()];
+
+  it("--cut leaves the version without a job and the job a fault ended to the plain backfill", () => {
+    const w = world();
+    worlds.push(w);
+    seedRest(w.db, hashes(w));
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true })).toEqual({ scope: "acme", created: 3, cut: { token_limit: 2, attachments_not_read: 1, token_limit_held: 2 } });
+    expect(w.db.prepare("SELECT count(*) FROM extraction_job WHERE source_id = 'jamie:new'").pluck().get()).toBe(0);
+    expect(w.db.prepare("SELECT state FROM extraction_job WHERE id = 'acme-j0008'").pluck().get()).toBe("failed");
+  });
+
+  it("--cut --dry-run answers the counts of --cut, measures what it would queue and keeps nothing", () => {
+    const w = world();
+    worlds.push(w);
+    seedRest(w.db, hashes(w));
+    const before = everything(w.db);
+    const answer = extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true, dry_run: true });
+    expect(answer).toMatchObject({ scope: "acme", created: 3, cut: { token_limit: 2, attachments_not_read: 1, token_limit_held: 2 } });
+    expect(answer.dry_run).toMatchObject({ versions_without_job: 2, queued_again: 1, over_limit: 0 });
+    expect(answer.dry_run?.need_tokens).toBeGreaterThan(0);
+    expect(answer.dry_run?.max_usd).toBeGreaterThan(0);
+    expect(everything(w.db)).toEqual(before);
+    expect(w.db.inTransaction).toBe(false);
+  });
+
+  it("--dry-run of the plain backfill counts the version without a job and the job a fault ended, and keeps nothing", () => {
+    const w = world();
+    worlds.push(w);
+    seedRest(w.db, hashes(w));
+    const before = everything(w.db);
+    const answer = extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true });
+    expect(answer).toMatchObject({ scope: "acme", created: 2, dry_run: { versions_without_job: 1, queued_again: 1, over_limit: 0 } });
+    expect(everything(w.db)).toEqual(before);
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at)).toEqual({ scope: "acme", created: 2 });
+  });
+
+  it("refuses --cut together with --expired", () => {
+    expect(BackfillRequest.safeParse({ cut: true, expired: true }).success).toBe(false);
+    expect(BackfillRequest.safeParse({ cut: true, dry_run: true }).success).toBe(true);
   });
 });
