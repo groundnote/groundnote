@@ -92,7 +92,6 @@ interface ClaimFrame {
   participants: string;
 }
 
-/** One delivery holding its mark (`beginDelivery`). */
 /** A job as `claimDue` handed it out, with the cap its reservation was taken from and the price factor of its lane. */
 interface Claim {
   row: JobRow;
@@ -101,6 +100,7 @@ interface Claim {
   factor: number;
 }
 
+/** One delivery holding its mark (`beginDelivery`). */
 interface Delivery {
   db: Db;
   row: JobRow;

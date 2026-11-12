@@ -1,6 +1,7 @@
 # Large mails read whole, and repeats from the same source (PR 1 built, PR 2 proposed)
 
-Status: PR 1 (D436) built on branch `feat/large-mail-budget`, D436 recorded in `docs/abweichungen.md`; PR 2 (D437)
+Status: PR 1 (D436) built on branch `feat/large-mail-budget` with the fixes of its security review and review, D436
+recorded in `docs/abweichungen.md`; not built from PR 1: the cost per job in the status (§2.4, follow-up). PR 2 (D437)
 is a proposal, not built. Basis: `origin/main` at 0481146 (2026-11-12), checked again at b498257 (same day):
 two pull requests, each with its own decision record: **D436** (PR 1) and **D437** (PR 2), the next free numbers on
 that base; check them against `main` again before the merge. Scope migration of PR 1: **0045**, the next free scope
@@ -92,9 +93,10 @@ batch size (`src/extraction/batch.ts:94-97`).
 
 ### 2.3 Measure before the call; the limit fits the parts
 
-- **Per call.** Every call is bounded by construction: a window of at most 20 000 characters plus the fixed part,
-  and `MAX_OUTPUT_TOKENS` (16 000, `anthropic.ts:17`) as its output cap. No call gets a smaller output cap because
-  the job is nearly spent; the empty outputs of `runWindows` (`runner.ts:70-74`) go.
+- **Per call.** Every call is bounded by construction: a window of at most 20 000 characters plus the fixed part.
+  As built, its output cap is the rest of the job's grant after its estimated input, at most `MAX_OUTPUT_TOKENS`
+  (16 000, `anthropic.ts:17`); a window whose input no longer fits is not called and delivered as
+  `not_called: "token-limit"`, never as an empty output.
 - **Per job, measured in `prepare`.** After the prompts are rendered (`service.ts:202-213`) the server computes
   `need_tokens = Σ windows (ceil(characters of system + user + schema / EXTRACTION_CHARS_PER_TOKEN) +
   OUTPUT_TOKENS_EXPECTED)` with `EXTRACTION_CHARS_PER_TOKEN` = 3 (German and digits of invoices tokenize worse than
@@ -105,8 +107,9 @@ batch size (`src/extraction/batch.ts:94-97`).
   meaning (tokens of all calls of one job, `src/config/memory/index.ts:79-95`) and keeps deciding the reservation
   of a claim (`docs/memory.md:79-80`). New is when it acts: a job whose `need_tokens` plus its largest window (one
   retry) exceeds the limit makes no call. It waits in `budget` with the outcome
-  `{"state":"budget","reason":"job-limit","need":<n>}`, `applyBudget` (`src/extraction/jobs.ts:196-211`) releases it
-  as soon as the limit in force allows its stored need, and `doctor` warns:
+  `{"state":"budget","reason":"job-limit","need":<n>}`, `releaseJobLimit` releases it
+  as soon as the limit in force allows its stored need (as built: a measured job waits so already before any claim,
+  `holdOverJobLimit`), and `doctor` warns:
   `extraction-job-limit: <scope>: <n> mail job(s) need up to <need> tokens, over max_tokens_per_job.mail <limit>;
   raise it, they run on their own`. Nothing is dropped, nothing fails, and the cost cap per mail is loud.
 - **Backstop.** Should the estimate fall short, the delivery still ends a job past its limit as
@@ -124,7 +127,8 @@ batch size (`src/extraction/batch.ts:94-97`).
   the monthly budgets are the brake on cost; the description in `src/config/memory/index.ts` and the configuration
   reference say so.
 - **Reservation (built in PR 1).** A claim grants its job `grantedTokens` = min(`need_tokens`, limit), the need with
-  one retry, and reserves exactly that; `max_tokens` of the claim is the grant less what earlier attempts booked, so
+  one retry, and reserves exactly that; `max_tokens` of the claim is min(measured need, limit less what earlier
+  attempts booked), so
   no job spends more of the cap than it holds. Before the claim the need is estimated from the text (`claimNeed`,
   9 500 tokens fixed part per window); `prepare` measures the rendered prompts, and a larger need that no longer fits
   the cap sends the job back to `budget` (`extraction-cap-held`). A job that passes its grant anyway ends
@@ -142,8 +146,9 @@ batch size (`src/extraction/batch.ts:94-97`).
   only in `prepare` (single writer `ExtractionService.prepare` through a function of `jobs.ts`); NULL for jobs before
   0045 (unknown, not 0). The booked cost stays in `extraction_usage` (single writer `recordJobUsage`, `jobs.ts:296`);
   no second copy on the job.
-- `extraction status` and `GET /ops/status` show per kind the count of jobs waiting as `job-limit`, the largest need,
-  and for ended jobs of the month the tokens and cost per job (median and maximum), from `extraction_usage`.
+- `extraction status` and `GET /ops/status` show per kind the count of jobs waiting as `job-limit` and the largest
+  need (built). Not built in PR 1, follow-up: for ended jobs of the month the tokens and cost per job (median and
+  maximum), from `extraction_usage`.
 
 ### 2.5 `profile_hash`
 

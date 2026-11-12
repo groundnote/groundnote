@@ -119,7 +119,7 @@ function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding 
     return warn(
       "extraction-token-limit",
       ended.join("; "),
-      "raise memory.extraction.max_tokens_per_job.<kind> above the largest source's need; the jobs ended so far stay failed, the line turns ok",
+      "raise memory.extraction.max_tokens_per_job.<kind> above the largest source's need; since jobs are measured before their first call, a job ending here means the estimate fell short (EXTRACTION_CHARS_PER_TOKEN in src/extraction/estimate.ts, log line extraction-estimate); the jobs ended so far stay failed, the line turns ok",
     );
   }
   return ok("extraction-token-limit", "no job ended at the token limit");

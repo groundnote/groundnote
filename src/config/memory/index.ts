@@ -91,7 +91,7 @@ export const ExtractionConfig = z
       .prefault({})
       .meta({
         description:
-          "Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job reaching it ends as `failed(token-limit:<limit>)`.",
+          "Tokens of all model calls of one job together, cached input included, per kind of source; one number holds for every kind. A job measured above it, or over 200 windows, waits in `budget` as `job-limit` without a call and runs once the limit allows its need; `failed(token-limit:<limit>)` is only the emergency brake for an estimate that fell short.",
       }),
     claim_seconds: z.number().int().min(60).max(3600).default(900).meta({
       description: "Seconds a runner holds a claimed job; must cover every window of a long source, else the job fails with `lease-expired`.",

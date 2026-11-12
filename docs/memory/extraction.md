@@ -251,13 +251,15 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   whose limit no longer fits a scope's cap.
   Claims go in the order of the jobs: one whose reservation does not fit beside the reservations of the jobs running
   now holds the jobs behind it, of any kind, until it starts, so a meeting is not overtaken by mails for as long as
-  they keep coming. Booked cost alone does not hold across kinds: a kind it leaves no room for waits in `budget`.
+  they keep coming. Booked cost and open batches hold each job on its own: a job they leave no room for waits in
+  `budget` and holds no other.
   A job held for its retry keeps its full reservation beside the cost its first output booked. The claim estimates the
   need from the text (`claimNeed`, 9 500 tokens fixed part per window), `prepare` measures the rendered prompts; a job
   whose measured need is larger and no longer fits goes back to `budget` (log line `extraction-cap-held`).
   The runner spends at most the grant, over every window and the retry: a call gets what is left after its estimated
-  input, a window whose input no longer fits goes out empty, and the delivery ends the job as
-  `failed(token-limit:<limit>)`. A model call's input is not capped by `max_tokens`, so a job whose estimate fell
+  input, a window whose input no longer fits is not called and goes out as `not_called`, and the delivery ends the job as
+  `failed(token-limit:<limit>)`. The delivery checks booked tokens against the limit of the kind, not the grant: the
+  internal and the batch runner hold the grant, an external runner reports its usage itself. A model call's input is not capped by `max_tokens`, so a job whose estimate fell
   short may pass its grant by one call before that; the log line `extraction-estimate` shows need and booked tokens.
 - The correction run of the batch lane repeats the whole job, not only the refused windows as the live runner does
   (D436): a batch request knows no held outputs.
