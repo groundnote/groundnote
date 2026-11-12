@@ -114,6 +114,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A further quote of the same statement (D437) is checked against its source before it counts: an invented quote is
+  refused as `quote-not-found` and no longer raises the number of further quotes on the approval page.
 - `sealed chain show` names for a standard epoch the signers before it as those of its predecessor's strict epoch, and a
   start that fails on `ssh-keygen` no longer leaves an `ops.sqlite` behind (D424).
 - `sealed chain pin --remote` binds the remote to the instance before the first epoch, so a run that pins and then
