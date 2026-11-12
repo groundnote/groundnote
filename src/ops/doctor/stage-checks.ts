@@ -11,7 +11,7 @@ import { fail, ok, skip, warn } from "./checks.js";
 /** `search.semantic` with `model_dir` resolved against the data dir. */
 export type SemanticStage = { enabled: false } | { enabled: true; model: ModelId; model_dir: string };
 
-export type RerankerStage = { enabled: false } | { enabled: true; provider: "typesafe"; monthly_cap_usd: number; monthly_cap_usd_per_grant: number };
+export type RerankerStage = { enabled: false } | { enabled: true; provider: "typesafe"; monthly_cap_usd: number; monthly_cap_usd_per_grant: number; monthly_cap_usd_agents: number };
 
 /** A model file under `model_dir` with its SHA-256; `sha256: null` when it is missing. */
 export interface ModelFile {
@@ -42,8 +42,18 @@ export interface RerankerScope {
   reranker: boolean;
 }
 
-/** `stage-c-budget`: providers allowed where the reranker is on, and neither monthly cap nearly used up. */
-export function checkStageCBudget(input: { reranker: RerankerStage; scopes: readonly RerankerScope[]; spentUsd: number | null; grantsUsd: readonly { grant_id: string; usd: number }[] }): Finding {
+/**
+ * `stage-c-budget`: providers allowed where the reranker is on, neither the instance's nor a grant's monthly cap
+ * nearly used up, and the agents' cap (D435) not reached; both lines appear together. An agents' cap of 0 is a note,
+ * not a warning. `agentsUsd` is null from a service before D435; the agents' line names only sum and cap, never a grant.
+ */
+export function checkStageCBudget(input: {
+  reranker: RerankerStage;
+  scopes: readonly RerankerScope[];
+  spentUsd: number | null;
+  grantsUsd: readonly { grant_id: string; usd: number }[];
+  agentsUsd: number | null;
+}): Finding {
   const { reranker } = input;
   if (!reranker.enabled) return skip("stage-c-budget", "stage c is disabled");
   const on = input.scopes.filter((s) => s.reranker);
@@ -58,10 +68,21 @@ export function checkStageCBudget(input: { reranker: RerankerStage; scopes: read
   if (input.spentUsd >= 0.8 * cap) {
     return warn("stage-c-budget", `${used}; stage c answers budget when the cap is reached; stage a still answers`, "raise search.reranker.monthly_cap_usd or accept stage a only until the month ends");
   }
+  const notes = [used];
+  const remedies: string[] = [];
+  const agentsCap = reranker.monthly_cap_usd_agents;
+  // a cap of 0 switches stage c off for agents on purpose: a note, never a warning
+  if (agentsCap === 0) notes.push("stage c is off for agent grants (monthly_cap_usd_agents is 0)");
+  else if (input.agentsUsd !== null && input.agentsUsd >= agentsCap) {
+    notes.push(`agent grants spent ${input.agentsUsd.toFixed(2)} of ${agentsCap.toFixed(2)} USD together; agent searches answer budget until the month ends, persons and services still rerank`);
+    remedies.push("raise search.reranker.monthly_cap_usd_agents or reduce the searches of agent grants");
+  }
   const grantCap = reranker.monthly_cap_usd_per_grant;
   const near = input.grantsUsd.filter((g) => g.usd >= 0.8 * grantCap).map((g) => `${g.grant_id}: ${g.usd.toFixed(2)} of ${grantCap.toFixed(2)} USD`);
   if (near.length > 0) {
-    return warn("stage-c-budget", `${used}; near the cap per grant: ${near.join(", ")}; such a grant falls back to a+b at the cap`, "raise search.reranker.monthly_cap_usd_per_grant or accept a+b for that grant until the month ends");
+    notes.push(`near the cap per grant: ${near.join(", ")}; such a grant falls back to a+b at the cap`);
+    remedies.push("raise search.reranker.monthly_cap_usd_per_grant or accept a+b for that grant until the month ends");
   }
-  return ok("stage-c-budget", used);
+  const message = notes.join("; ");
+  return remedies.length === 0 ? ok("stage-c-budget", message) : warn("stage-c-budget", message, remedies.join("; "));
 }

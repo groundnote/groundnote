@@ -130,7 +130,7 @@ export type Channel = "mcp" | "api" | "approval" | "proactive" | "task";
 /** Who searches; the scope-check pipeline (section 5.2) has already admitted every scope. */
 export interface SearchCaller {
   grantId: string;
-  /** Only a person or a service starts the check before quoting; any other kind leaves the foreign system alone (§5.4). */
+  /** Only a person or a service starts the check before quoting; any other kind leaves the foreign system alone (§5.4). Stage c reads the agents' cap (D435) from `grantId`, not from here. */
   kind: GrantKind;
   channel: Channel;
 }

@@ -564,7 +564,7 @@ same functions for the path-free `checks` of `/v1/status`.
 | `api-credentials` | a credential source exists, url https (http only loopback), `GET /health` answers `service: "groundnote"`, `GET /v1/status` with the api credential is 200; an `access_jwt` has an `exp` in the future (decoded, not verified) | `access_jwt` expired or expires within 1 h | url not https; `/health` unreachable; `credentials-ambiguous`; api credential rejected (401/403) | no credentials configured |
 | `version` | CLI version equals the service version (`/ops/status` or `/health`) | they differ (a service version outside `^[0-9A-Za-z.+-]{1,64}$` is shown as `unexpected value`) | — | neither reachable |
 | `stage-b-model` | every file of the configured model under `<model_dir>/<repo>/` has its shipped SHA-256 | — | no files of the model in `model_dir`; a file missing or with another checksum (remedy: `groundnote model fetch --model <id>`) | stage b disabled; no host; `groundnote.json` unreadable |
-| `stage-c-budget` | spent below 80 % of `monthly_cap_usd`, and every grant below 80 % of `monthly_cap_usd_per_grant` | no scope with `reranker: true`; spent ≥ 80 % of either cap | a scope with `reranker: true` without `typesafe` in `providers_allowed` | stage c disabled; service unreachable; `groundnote.json` unreadable |
+| `stage-c-budget` | spent below 80 % of `monthly_cap_usd`, every grant below 80 % of `monthly_cap_usd_per_grant`, and the agent grants together below `monthly_cap_usd_agents` (at 0 stage c is off for agents on purpose: a note, no warning) | no scope with `reranker: true`; spent ≥ 80 % of either cap; the agent grants together at `monthly_cap_usd_agents` above 0 (D435, sum and cap only, no grant; remedy: raise the cap or reduce the searches of agent grants); several of these in one message | a scope with `reranker: true` without `typesafe` in `providers_allowed` | stage c disabled; service unreachable; `groundnote.json` unreadable |
 | `secure-delete` | every handle the service reports has `secure_delete = 1` and `temp_store = 2`; every FTS5 table of every created scope has the option `secure-delete = 1` | — | anything else, or a locked scope | no host; service unreachable |
 | `redaction-journal` | every created scope: after opening, each journal entry has its tombstone in the file and the other way round | — | an entry on one side only, or a locked scope (`redaction-replay-failed` among others) | no host; service unreachable |
 | `redaction-purge` | no tombstone in state `journaled`, `pending` or `litestream`, and no search-log id of another scope's redaction waiting for over 1 h | `litestream` (remedy: reseed, [redaction.md](redaction.md) 4.5); `journaled` or `pending` younger than 1 h; a search-log id in `redaction_foreign_scrub` older than 1 h ([redaction.md](redaction.md) 4.4); a file in the export folder of a scope with tombstones that is named like an archive (remedy: check it by hand and delete it, [redaction.md](redaction.md) 4.4) | `journaled` or `pending` older than 1 h | no host; service unreachable |
@@ -606,20 +606,20 @@ would tell a `read` grant that something was erased. An identity never enters a 
 **Stage checks** (keys of [search/stages-b-c.md](search/stages-b-c.md) §8, snake_case in
 `groundnote.json`): `search.semantic = {enabled, model: "bge-m3" | "qwen3-embedding-0.6b" |
 "granite-embedding-311m-multilingual-r2" | "granite-embedding-97m-multilingual-r2", model_dir}` (`model_dir` relative to the data dir, default `models`), `search.reranker = {enabled,
-provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, timeout_ms: 1000, threshold: 0.3, threshold_proactive: 0.5}`,
+provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 1000, threshold: 0.3, threshold_proactive: 0.5}`,
 per scope `scopes[].reranker` (default `false`). Spending comes from `ai_usage` in `ops.sqlite`
 through `spentThisMonthUsd(ops, now, zone)` (`src/search/rerank/budget.ts`), which the service
-reports as `usage.reranker_month_usd` in `GET /ops/status`, per grant as `usage.reranker_month_usd_by_grant` (`spentPerGrantThisMonthUsd`, the most first, without usage from before ops migration 0007); doctor never opens `ops.sqlite`
+reports as `usage.reranker_month_usd` in `GET /ops/status`, per grant as `usage.reranker_month_usd_by_grant` (`spentPerGrantThisMonthUsd`, the most first, without usage from before ops migration 0007), for all agent grants together as `usage.reranker_month_usd_agents` (`spentByAgentsThisMonthUsd`, D435; absent from an older service); doctor never opens `ops.sqlite`
 itself. The model files are hashed on the host (`DoctorSystem.sha256`, read in chunks) against the
 pinned table of `src/search/semantic/models.ts`.
 
 - `checkStageBModel({semantic, files, expected})`: disabled → `skip`; no files of the model in
   `model_dir` or a file's SHA-256 differs from the pinned checksum → `fail`; else `ok`.
-- `checkStageCBudget({reranker, scopes, spentUsd})`: disabled → `skip`; a scope with
+- `checkStageCBudget({reranker, scopes, spentUsd, grantsUsd, agentsUsd})`: disabled → `skip`; a scope with
   `reranker: true` whose `providers_allowed` lacks the provider → `fail`; enabled but no scope with
   `reranker: true` → `warn`; spent ≥ 80 % of `monthly_cap_usd` → `warn` ("stage c answers
-  `budget` when the cap is reached; stage a still answers"); a grant at ≥ 80 % of `monthly_cap_usd_per_grant` → `warn`, naming it; else `ok`. `spentUsd` and `grantsUsd` come from
-  `GET /ops/status` (the service owns `ops.sqlite`); service unreachable → `skip`.
+  `budget` when the cap is reached; stage a still answers"); the agent grants together at ≥ `monthly_cap_usd_agents` > 0 → `warn` with sum and cap, no grant id ("agent searches answer budget until the month ends, persons and services still rerank"); `monthly_cap_usd_agents` 0 switches stage c off for agents on purpose → a note in the message ("stage c is off for agent grants"), no warning; a grant at ≥ 80 % of `monthly_cap_usd_per_grant` → `warn`, naming it; both warnings and the note appear together, the remedies joined; else `ok`. `spentUsd`, `grantsUsd` and `agentsUsd` come from
+  `GET /ops/status` (the service owns `ops.sqlite`); service unreachable → `skip`; `agentsUsd` absent (a service from before D435) → no agents' line.
 
 ```sh
 groundnote doctor

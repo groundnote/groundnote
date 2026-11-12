@@ -119,6 +119,7 @@ keys you choose (a scope name, a status name).
 | `search.reranker.model` | string | no | `"jev-1.14.0"` | one of `"jev-1.14.0"` | Pinned reranker model; a new model is a code change with a new measurement. |
 | `search.reranker.monthly_cap_usd` | number | no | `5` | 0 to 1000 | Monthly spending cap in USD for stage c over the whole instance; once reached, searches skip stage c. |
 | `search.reranker.monthly_cap_usd_per_grant` | number | no | `1` | 0 to 1000 | Monthly spending cap in USD for stage c per grant; once reached, that grant's searches skip stage c. |
+| `search.reranker.monthly_cap_usd_agents` | number | no | `1` | 0 to 1000 | Monthly spending cap in USD for stage c over all agent grants together; once reached, agent searches skip stage c. |
 | `search.reranker.timeout_ms` | integer | no | `1000` | 100 to 5000 | Time in milliseconds stage c may take before a search answers without it. |
 | `search.reranker.threshold` | number | no | `0.3` | 0 to 1 | Relevance score a hit must reach for a person looking something up; tuned for recall. |
 | `search.reranker.threshold_proactive` | number | no | `0.5` | 0 to 1 | Relevance score a hit must reach for a message nobody asked about; tuned for few false alarms (docs/providers.md). |

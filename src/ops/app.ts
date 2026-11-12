@@ -28,7 +28,7 @@ import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer } from "./cli-eval.js"
 import { redactionFacts } from "../redaction/residue.js";
 import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
 import { LoginStarted, LoginState, NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
-import { spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
+import { spentByAgentsThisMonthUsd, spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
 import type { VectorIndexer } from "../search/semantic/indexer.js";
 import { registerKeyholders } from "./keyholder-app.js";
 import { registerSealed, type SealedOps } from "./sealed-app.js";
@@ -306,7 +306,11 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
       },
       scopes,
       auth_mode: deps.authMode,
-      usage: { reranker_month_usd: spentThisMonthUsd(deps.ops, deps.now(), deps.facts.zone), reranker_month_usd_by_grant: spentPerGrantThisMonthUsd(deps.ops, deps.now(), deps.facts.zone) },
+      usage: {
+        reranker_month_usd: spentThisMonthUsd(deps.ops, deps.now(), deps.facts.zone),
+        reranker_month_usd_by_grant: spentPerGrantThisMonthUsd(deps.ops, deps.now(), deps.facts.zone),
+        reranker_month_usd_agents: spentByAgentsThisMonthUsd(deps.ops, deps.now(), deps.facts.zone),
+      },
       storage: { handles: [{ file: "ops.sqlite", ...storagePragmasOf(deps.ops.db) }, ...deps.scopes.storagePragmas()] },
       keys: deps.ops.listKeys(undefined).map((key) => ({
         scope: key.scope,
