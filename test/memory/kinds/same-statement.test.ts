@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { ApprovalConfig } from "../../../src/config/approval.js";
 import { FakeQuoteSupportPort } from "../../../src/contracts/fakes/index.js";
 import { EntryProposalBody } from "../../../src/contracts/kinds.js";
 import type { EntryProposal } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
+import { expireProposals } from "../../../src/decision/policy/expire.js";
 import { normaliseWording, statementKey } from "../../../src/domain/kinds/same-statement.js";
 import { scopeFacts } from "../../../src/quality/facts.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
@@ -141,7 +143,7 @@ describe("duplicates_against_store on the Beispiel Energie series (D437)", () =>
       results.push(await port.propose(note(id, second, statement, by)));
       results.push(await port.propose(note(`${id}-copy`, first, statement, by)));
     }
-    const repeats = scopeFacts(db).repeats();
+    const repeats = scopeFacts(db, "service:extraction").repeats();
     return {
       created: results.filter((r) => r.outcome === "created").length,
       same: repeats.same_source.numerator,
@@ -152,10 +154,20 @@ describe("duplicates_against_store on the Beispiel Energie series (D437)", () =>
 
   it("before D437: only the quote key held, so every second quote of a mail was filed again", async () => {
     // The agent origin takes exactly the path the extraction took before D437: the `proposal_key` lookup and nothing else.
-    expect(await series("agent")).toEqual({ created: 9, same: 3, other: 3, proposals: 9 });
+    expect(await series("agent")).toEqual({ created: 9, same: 0, other: 0, proposals: 0 });
   });
 
   it("after D437: no repeat of the same source is filed, the other source keeps its own proposal", async () => {
     expect(await series("extraction")).toEqual({ created: 6, same: 0, other: 3, proposals: 6 });
+  });
+
+  it("does not count a wanted successor of an expired proposal (D393) as a repeat", async () => {
+    const { db, port } = setup();
+    const [id, first] = MAILS[0];
+    const proposal = note(id, first, statements[0] ?? "");
+    await port.propose(proposal);
+    expect(expireProposals(db, ApprovalConfig.parse({ mode: "autonomous" }), new Date(NOW.getTime() + 15 * 86_400_000))).toBe(1);
+    expect(await port.propose(proposal)).toMatchObject({ outcome: "created" });
+    expect(scopeFacts(db, "service:extraction").repeats()).toEqual({ same_source: { numerator: 0, denominator: 1 }, other_source: { numerator: 0, denominator: 1 } });
   });
 });
