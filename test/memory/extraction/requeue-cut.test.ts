@@ -27,13 +27,18 @@ function job(db: Db, seq: number, source: string, hash: string, outcome: Record<
   insert(db, "extraction_job", { seq, id: `acme-j${String(seq).padStart(4, "0")}`, source_id: source, source_version: 1, profile_hash: hash, state, outcome: JSON.stringify(outcome), created_at: AT, updated_at: AT });
 }
 
-/** Invented versions: two read in part under p3, one at the limit under p4, two other p3 results. */
+/**
+ * Invented versions: two read in part under p3, one at the limit under p4, two other p3 results, and one each under
+ * p3 and p4 at a limit no lower than the meeting limit of today (400 000), which would end there again.
+ */
 function seed(db: Db, h: { p3: string; p4: string }): void {
   job(db, 1, "jamie:cut1", h.p3, { state: "failed", error: "token-limit:100000" });
   job(db, 2, "jamie:cut2", h.p3, { state: "done", entries: 1, attachments_not_read: [2] });
   job(db, 3, "jamie:whole", h.p3, { state: "done", entries: 1 });
   job(db, 4, "jamie:lost", h.p3, { state: "failed", error: "lease-expired" });
-  job(db, 5, "jamie:cut3", h.p4, { state: "failed", error: "token-limit:400000" });
+  job(db, 5, "jamie:cut3", h.p4, { state: "failed", error: "token-limit:300000" });
+  job(db, 6, "jamie:held3", h.p3, { state: "failed", error: "token-limit:500000" });
+  job(db, 7, "jamie:held4", h.p4, { state: "failed", error: "token-limit:400000" });
   insert(db, "extraction_entry", { job_id: "acme-j0002", n: 1, kind: "commitment", outcome: "created", ref: "rule/acme-r0001", code: null, at: AT });
   insert(db, "extraction_entry", { job_id: "acme-j0005", n: 1, kind: "commitment", outcome: "created", ref: "rule/acme-r0002", code: null, at: AT });
 }
@@ -58,19 +63,20 @@ describe("extraction backfill --cut queues the versions read in part under the c
     seed(w.db, h);
     const p3Before = w.db.prepare("SELECT * FROM extraction_job WHERE profile_hash = ? ORDER BY seq").all(h.p3);
 
-    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true })).toEqual({ scope: "acme", created: 3, cut: { token_limit: 2, attachments_not_read: 1 } });
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true })).toEqual({ scope: "acme", created: 3, cut: { token_limit: 2, attachments_not_read: 1, token_limit_held: 2 } });
 
     // The p3 jobs stay as they were: result and provenance of their version under p3, entries included.
     expect(w.db.prepare("SELECT * FROM extraction_job WHERE profile_hash = ? ORDER BY seq").all(h.p3)).toEqual(p3Before);
     expect(w.db.prepare("SELECT job_id FROM extraction_entry ORDER BY job_id").pluck().all()).toEqual(["acme-j0002"]);
     const p4 = w.db.prepare("SELECT id, source_id, state, outcome, attempts FROM extraction_job WHERE profile_hash = ? ORDER BY source_id").all(h.p4);
     expect(p4).toEqual([
-      { id: "acme-j0006", source_id: "jamie:cut1", state: "queued", outcome: null, attempts: 0 },
-      { id: "acme-j0007", source_id: "jamie:cut2", state: "queued", outcome: null, attempts: 0 },
+      { id: "acme-j0008", source_id: "jamie:cut1", state: "queued", outcome: null, attempts: 0 },
+      { id: "acme-j0009", source_id: "jamie:cut2", state: "queued", outcome: null, attempts: 0 },
       { id: "acme-j0005", source_id: "jamie:cut3", state: "queued", outcome: null, attempts: 0 },
+      { id: "acme-j0007", source_id: "jamie:held4", state: "failed", outcome: JSON.stringify({ state: "failed", error: "token-limit:400000" }), attempts: 0 },
     ]);
 
-    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true })).toEqual({ scope: "acme", created: 0, cut: { token_limit: 0, attachments_not_read: 0 } });
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true })).toEqual({ scope: "acme", created: 0, cut: { token_limit: 0, attachments_not_read: 0, token_limit_held: 2 } });
   });
 
   it("touches only the scope file it is called on", () => {
@@ -81,9 +87,9 @@ describe("extraction backfill --cut queues the versions read in part under the c
     seed(w.db, h);
     seed(beta, h);
     const betaBefore = rows(beta);
-    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true }).cut).toEqual({ token_limit: 2, attachments_not_read: 1 });
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true }).cut).toEqual({ token_limit: 2, attachments_not_read: 1, token_limit_held: 2 });
     expect(rows(beta)).toEqual(betaBefore);
-    expect(extractionBackfill(beta, "beta", w.settings, w.now.at, { cut: true }).cut).toEqual({ token_limit: 2, attachments_not_read: 1 });
+    expect(extractionBackfill(beta, "beta", w.settings, w.now.at, { cut: true }).cut).toEqual({ token_limit: 2, attachments_not_read: 1, token_limit_held: 2 });
   });
 });
 

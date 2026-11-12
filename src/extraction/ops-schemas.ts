@@ -60,12 +60,18 @@ export const LEASE_EXPIRED = "lease-expired";
 export const BackfillRequest = z.object({ expired: z.boolean().optional(), cut: z.boolean().optional() }).strict();
 export type BackfillRequest = z.infer<typeof BackfillRequest>;
 
-/** `created` counts every job queued; `cut`, present only with the switch, the part `cut` queued, per reason. */
+/**
+ * `created` counts every job queued; `cut`, present only with the switch, the part `cut` queued, per reason, and the
+ * token-limit jobs it held back because the limit of their kind is still no higher than the one they ran into.
+ */
 export const BackfillAnswer = z
   .object({
     scope: z.string(),
     created: z.number().int().min(0),
-    cut: z.object({ token_limit: z.number().int().min(0), attachments_not_read: z.number().int().min(0) }).strict().optional(),
+    cut: z
+      .object({ token_limit: z.number().int().min(0), attachments_not_read: z.number().int().min(0), token_limit_held: z.number().int().min(0) })
+      .strict()
+      .optional(),
   })
   .strict();
 export type BackfillAnswer = z.infer<typeof BackfillAnswer>;

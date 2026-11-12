@@ -69,7 +69,7 @@ describe("the memory commands of the CLI go over the ops routes the integration 
     expect(JSON.parse(backfill.out)).toEqual({ scope: "acme", created: 3 });
     const expired = await run(["extraction", "backfill", "acme", "--expired"], { scope: "acme", created: 1 });
     expect(expired.calls).toEqual([{ method: "POST", path: "/ops/extraction/acme/backfill", body: { expired: true } }]);
-    const answer = { scope: "acme", created: 2, cut: { token_limit: 1, attachments_not_read: 1 } };
+    const answer = { scope: "acme", created: 2, cut: { token_limit: 1, attachments_not_read: 1, token_limit_held: 0 } };
     const cut = await run(["extraction", "backfill", "acme", "--cut", "--json"], answer);
     expect(cut.calls).toEqual([{ method: "POST", path: "/ops/extraction/acme/backfill", body: { cut: true } }]);
     expect(JSON.parse(cut.out)).toEqual(answer);
