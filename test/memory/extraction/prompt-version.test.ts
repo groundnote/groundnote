@@ -33,4 +33,17 @@ describe("p4 supersedes p3 without re-extraction (D436, option C)", () => {
     ]);
     expect(extractionStatus(w.db, "acme", w.settings, w.now.at).reextraction).toEqual({ open: 0, done: 0 });
   });
+  it("carries over a p3 job claimed at the switch once its lease ran out, instead of ending it as profile-replaced (R1)", async () => {
+    const w = world();
+    worlds.push(w);
+    const profile = profileOf(w.settings);
+    if (profile === null) throw new Error("profile expected");
+    const p3 = profileHash({ ...profile, prompt_version: "p3" });
+    seedMeeting(w.db, SOURCE);
+    // Claimed by the runner of the old process when the server restarts with p4; its lease ran out.
+    insert(w.db, "extraction_job", { seq: 1, id: "acme-j0001", source_id: SOURCE, source_version: 1, profile_hash: p3, state: "claimed", attempts: 0, lease_sha256: "a".repeat(64), runner: "internal", lease_until: "2000-01-01T00:00:00Z", outcome: null, created_at: AT, updated_at: AT });
+    await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 5 });
+    const rows = w.db.prepare("SELECT id, profile_hash, state FROM extraction_job ORDER BY seq").all();
+    expect(rows).toEqual([{ id: "acme-j0001", profile_hash: currentProfileHash(w.settings), state: "retry_wait" }]);
+  });
 });

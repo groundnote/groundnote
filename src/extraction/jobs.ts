@@ -162,7 +162,8 @@ export function transientFailure(db: Db, row: Pick<JobRow, "id" | "attempts">, e
 /**
  * The open jobs of a superseded prompt version (D436) take the current hash: they have not run, so their hash names
  * no extraction yet, as with the rehash of D411. A version that already has a job of the current hash keeps both
- * rows apart; the sweep then ends the old one. Runs before the sweep, which would end them as `profile-replaced`.
+ * rows apart; the sweep then ends the old one. `sweep` runs it between the leases that ran out and the end of replaced
+ * jobs, so a job claimed at the switch is carried over too instead of ending as `profile-replaced`.
  */
 export function carryOver(db: Db, hash: string, superseded: readonly string[], now: Date): number {
   if (superseded.length === 0) return 0;
@@ -177,14 +178,16 @@ export function carryOver(db: Db, hash: string, superseded: readonly string[], n
 }
 
 /**
- * Leases that ran out are transient failures; open jobs of a replaced profile end as `failed`. A `batched` job has no
- * lease and is not open here: it stays with its batch until the batch runner collects or cancels it (D415).
+ * Leases that ran out are transient failures; open jobs of a `superseded` prompt version then take the current hash
+ * (`carryOver`), the remaining open jobs of a replaced profile end as `failed`. A `batched` job has no lease and is not
+ * open here: it stays with its batch until the batch runner collects or cancels it (D415).
  */
-export function sweep(db: Db, currentHash: string, now: Date): void {
+export function sweep(db: Db, currentHash: string, now: Date, superseded: readonly string[] = []): void {
   const expired = db
     .prepare("SELECT id, attempts FROM extraction_job WHERE state = 'claimed' AND lease_until <= ?")
     .all(iso(now)) as Pick<JobRow, "id" | "attempts">[];
   for (const row of expired) transientFailure(db, row, LEASE_EXPIRED, now);
+  carryOver(db, currentHash, superseded, now);
   const replaced = db
     .prepare("SELECT id FROM extraction_job WHERE state IN ('queued','retry_wait','budget') AND profile_hash <> ?")
     .all(currentHash) as { id: string }[];

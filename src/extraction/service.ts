@@ -24,7 +24,6 @@ import {
   applyBudget,
   backfill,
   beginDelivery,
-  carryOver,
   claimDue,
   errorClass,
   extendLease,
@@ -149,8 +148,7 @@ export class ExtractionService {
     if (hash === null || profile === null || reserveUsd === undefined) return [];
     const db = this.deps.scopes.open(scope);
     const now = this.deps.now();
-    carryOver(db, hash, supersededHashes(this.deps.settings), now);
-    sweep(db, hash, now);
+    sweep(db, hash, now, supersededHashes(this.deps.settings));
     if (!this.backfilled.has(`${scope} ${hash}`)) {
       const created = backfill(db, scope, this.deps.settings, now);
       if (created > 0) this.deps.log.info("extraction-backfill", { scope, jobs: created });
