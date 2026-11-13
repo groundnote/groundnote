@@ -8,6 +8,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The reader's check of the days (architecture.md §16.14 4e-4, D434): `GET /v1/sealed/dates?ref=<ref>@<n>` (api,
+  right `read`; `409 sealed-off`, the 403, `400 ref-invalid`, the grant's scope and `503 scope-locked`, `409
+  sealed-scope-off`, only then `404 sealed-unknown` or `version-unknown`; no spawn, the access line without a ref)
+  answers the two days, `origin`, hash, tier and epoch of the blob of generation 1 and the stored `SealedDates` or
+  null (`SealedDatesView`). `groundnote sealed dates <ref> --instance <name>` checks the statement on the operator's
+  machine against its own pin of the strict chain (canonical bytes, instance, version and days, the epochs from the
+  own pins, the signature) and pins what its first look saw per (sid, `n`) in `dates.jsonl` of the pin store, read
+  again under its lock: exit 0 bound or no day, 1 a failed call, `sealed-pin-behind` or a pin store code, 3 the alarm
+  `sealed-dates-mismatch` (also a `404` of a pinned version) or `sealed-instance-mismatch` with the pin unchanged, 4
+  `sealed-dates-unbound` for a day the host states without a statement. `sealed create` pins its own version from
+  its own signed data after the `201` and compares the answer with it (the alarm with `reason` `answer`, exit 3, the
+  blob stored); under `--json` every end other than exit 0 prints one line `{error, message, stored}`, after the
+  `201` with `ref` as `groundnote:sealed/<scope>/<sid>@1`.
 - Verification on the always-on holder (architecture.md §16.14 4e-2, D434): `groundnote keyholder run` takes the
   blobs of `GET /keyholder/v1/verify` one at a time in its poll, also while a stop stands, and checks each in memory:
   date pin, its own set, blob hash, structure, kind floor and the signer's `SealedDates` before it decrypts, then the
