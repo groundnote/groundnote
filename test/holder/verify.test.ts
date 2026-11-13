@@ -463,10 +463,11 @@ describe("4e-2 after the review: waits, passing failures and bounds", () => {
     expect(d.decrypt.calls).toBe(0);
     // The check of the days cannot even prepare its files while the signing still works: passing, not a finding.
     const task = await sealed({ sid: "s0002" });
+    const signing = deps(state);
     const tmp = process.env.TMPDIR;
     process.env.TMPDIR = join(tempDir("holder-verify-notmp-"), "absent");
     try {
-      expect(await verifyTask(deps(state), task)).toEqual({ action: "retry", code: "sealed-blob-decrypt-transient" });
+      expect(await verifyTask(signing, task)).toEqual({ action: "retry", code: "sealed-blob-decrypt-transient" });
     } finally {
       process.env.TMPDIR = tmp;
     }
