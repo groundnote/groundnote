@@ -115,7 +115,7 @@ function send(loop: Pick<Loop, "notifier" | "runtime">, events: readonly EventIn
 async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
   const { runtime } = loop;
   try {
-    const hello = await loop.client.request("POST", "/keyholder/v1/hello", { machine: loop.machine, process: loop.process, state_id: loop.state.current().state_id }, signal);
+    const hello = await loop.client.request("POST", "/keyholder/v1/hello", { machine: loop.machine, process: loop.process, state_id: loop.state.current().state_id, verify: loop.verify === null ? "off" : "on" }, signal);
     if (hello.status !== 204) throw new HolderError("sealed-holder-channel-failed", `hello answered ${String(hello.status)}`);
     const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
     if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });
@@ -174,7 +174,10 @@ export async function endRun(input: { end: AbortController; notifier: Pick<Notif
 
 /**
  * The port of the own unwrap: the runtime's, or `age` of the holder's file once it passed its check. Without it the
- * holder runs on and attests nothing, so doctor `sealed-unverified` keeps counting, and the code goes out as an alarm.
+ * holder runs on (stop, pins and heartbeat matter more for operation, and a verification never releases anything) and
+ * attests nothing, so no `ok: true` is said; the state stays visible until fixed (16.14 4e-2): the alarm
+ * `sealed-holder-verify-off` every `HEARTBEAT_INTERVAL_MS`, `verify: off` in hello for doctor, and the heartbeat to
+ * `heartbeat.fail_url` or withheld.
  */
 function decryptOf(runtime: HolderRuntime): DecryptPort | { code: "sealed-age-missing" | "sealed-age-untrusted" } {
   if (runtime.decrypt !== undefined) return runtime.decrypt;
@@ -186,6 +189,11 @@ function decryptOf(runtime: HolderRuntime): DecryptPort | { code: "sealed-age-mi
   return ageDecrypter(age.age);
 }
 
+/** Whether the alarm `sealed-holder-verify-off` is due again: once per heartbeat period while verification is off. */
+export function verifyOffDue(lastAt: number | null, now: number): boolean {
+  return lastAt === null || now - lastAt >= HEARTBEAT_INTERVAL_MS;
+}
+
 /** Runs until `signal` aborts; the lock of `state_dir` is held throughout and released at the end. */
 export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Promise<void> {
   const { config } = runtime;
@@ -194,11 +202,18 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid, host: holderHost(runtime.signEnv.HOME, runtime.uid) });
   let roundAt = Date.now();
   let stopCheckAt = Date.now();
-  const heartbeat = startHeartbeat({ url: config.heartbeat.deadman_url, transport: runtime.transport, log: runtime.log, alive: () => Date.now() - roundAt <= ROUND_ALIVE_MS && Date.now() - stopCheckAt <= STOP_ALIVE_MS });
+  const decrypt = decryptOf(runtime);
+  const heartbeat = startHeartbeat({
+    url: config.heartbeat.deadman_url,
+    ...(config.heartbeat.fail_url === undefined ? {} : { failUrl: config.heartbeat.fail_url }),
+    transport: runtime.transport,
+    log: runtime.log,
+    alive: () => Date.now() - roundAt <= ROUND_ALIVE_MS && Date.now() - stopCheckAt <= STOP_ALIVE_MS,
+    degraded: () => typeof decrypt !== "function",
+  });
   // SIGTERM cuts a send at once; `end` also where the run ends by an error.
   const end = new AbortController();
   const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now, signal: AbortSignal.any([signal, end.signal]) });
-  const decrypt = decryptOf(runtime);
   const verify =
     typeof decrypt === "function"
       ? { deps: { keygen: ctx.keygen, instance: config.instance, holder: config.holder, signingKey: config.signing_key, signEnv: runtime.signEnv, state, decrypt, memory: new VerifyMemory(), now: runtime.now }, deferred: new DeferredBlobs() }
@@ -215,10 +230,14 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     const same = await hostOnThisMachine(channelAddress(config).host);
     if (same === null) runtime.log.warn("holder-self-check-unresolved", {});
     if (same === true) await send(loop, [{ code: "sealed-holder-same-machine" }]);
-    if (typeof decrypt !== "function") await send(loop, [{ code: decrypt.code }]);
+    let offAlarmAt: number | null = null;
     // A call, not the property: SIGTERM may come during the poll, and the check after it must read it anew.
     const ended = (): boolean => signal.aborted;
     while (!ended()) {
+      if (typeof decrypt !== "function" && verifyOffDue(offAlarmAt, Date.now())) {
+        offAlarmAt = Date.now();
+        await send(loop, [{ code: "sealed-holder-verify-off", reason: decrypt.code }]);
+      }
       await poll(loop, signal);
       if (ended()) break;
       await notifier.flush();

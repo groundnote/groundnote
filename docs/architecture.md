@@ -4402,7 +4402,7 @@ form cannot carry (a sid past 12 digits or an `n` past 9) is never deferred: the
 time. A served `strict` blob is refused before any check (`sealed-holder-channel-failed`), as `strict` waits for PR 6.
 A host's refusal of an attestation is logged with its status and only a code of the form `^[a-z][a-z0-9-]{1,63}$`.
 Residuals: the plaintext buffer and the canonical copy `parseEnvelope` compares with are zeroed, the strings JavaScript
-makes of the plaintext (the decoded text and the parsed envelope) cannot be and live until garbage collection; the
+makes of the plaintext (the decoded text and the parsed envelope) cannot be and stay until garbage collection; the
 memory of checked hashes holds at most 4096 entries per process, the oldest go first and may be decrypted again; a
 pinned statement is compared with the served hash until 4j brings the maps of later generations; the overdue clock and
 the count of passing failures restart with the process.

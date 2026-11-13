@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { BoundedOnce } from "../../src/holder/events.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
 import { openState, type OpenedState } from "../../src/holder/state.js";
-import { DeferredBlobs, VerifyMemory, verifyRound, verifyTask, type VerifyDeps, type VerifyOutcome } from "../../src/holder/verify.js";
+import { DeferredBlobs, PIN_OVERDUE_MS, VerifyMemory, verifyRound, verifyTask, type VerifyDeps, type VerifyOutcome } from "../../src/holder/verify.js";
 import { encryptToRecipients, generateKey, type KeyIdentity } from "../../src/keys/age.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { parseVerifySkip, sha256Hex, type AttestationBody, type VerifyTask } from "../../src/sealed/channel.js";
@@ -56,14 +56,18 @@ beforeAll(async () => {
   const s1 = strictSet(keys, 1, FLOORS);
   const s2 = strictSet(keys, 2, FLOORS);
   const s3 = { ...strictSet(keys, 3, FLOORS), supersedes: { base: 1, base_sha256: epochSha256(canonicalJson(s1)), voided: [epochSha256(canonicalJson(s2))] } };
-  chain = [epochOf(s1, keys.online, false), epochOf(standardSet(keys, 1, 1), keys.online, true), epochOf(s2, keys.online, false, 3), epochOf(s3, keys.recovery, false), epochOf(standardSet(keys, 2, 3), keys.online, true)];
+  // Standard 2 is voided the same way by the recovery signer's rebase 3 on base 1, so a blob of standard 2 is on a voided set.
+  const st1 = standardSet(keys, 1, 1);
+  const st2 = standardSet(keys, 2, 3);
+  const st3 = { ...standardSet(keys, 3, 3), supersedes: { base: 1, base_sha256: epochSha256(canonicalJson(st1)), voided: [epochSha256(canonicalJson(st2))] } };
+  chain = [epochOf(s1, keys.online, false), epochOf(st1, keys.online, true), epochOf(s2, keys.online, false, 3), epochOf(s3, keys.recovery, false), epochOf(st2, keys.online, true, 3), epochOf(st3, keys.recovery, false)];
 });
 
 async function pinned(): Promise<OpenedState> {
   const state = openState({ dir: join(tempDir("holder-verify-"), "state"), instance: "inst-a", holder, now: NOW, uid: UID, host: HOST });
   const report = await applyChains({ ctx: CTX, holder, state, answer: { scopes: [{ scope: "acme", epochs: chain }] }, firstUse: { scope: "acme", compare: () => undefined } });
   expect(report.alarms).toEqual([]);
-  expect(report.pinned.map((pin) => `${pin.tier} ${String(pin.epoch)}`)).toEqual(["strict 1", "standard 1", "strict 3", "standard 2"]);
+  expect(report.pinned.map((pin) => `${pin.tier} ${String(pin.epoch)}`)).toEqual(["strict 1", "standard 1", "strict 3", "standard 3"]);
   return state;
 }
 
@@ -74,7 +78,8 @@ async function pinStrict4(state: OpenedState): Promise<void> {
 
 interface Seal {
   sid?: string;
-  epoch?: 1 | 2;
+  /** The standard epoch: 1 on strict 1, 3 on strict 3, 2 voided, 4 not yet pinned. */
+  epoch?: 1 | 2 | 3 | 4;
   envelope?: Partial<Record<string, unknown>>;
   fields?: Partial<VerifyTask["fields"]>;
   /** Changes of the signed `SealedDates`; null for a version without a statement and without days. */
@@ -112,7 +117,7 @@ function deps(state: OpenedState, decrypt = x25519Decrypter(own), memory = new V
 }
 
 function attested(outcome: VerifyOutcome): { ok: boolean; alarm: string | null; statement: Record<string, unknown> } {
-  if (outcome.action !== "attest") throw new Error(`deferred: ${JSON.stringify(outcome.waiting)}`);
+  if (outcome.action !== "attest") throw new Error(`not attested: ${JSON.stringify(outcome)}`);
   return { ok: outcome.ok, alarm: outcome.alarm, statement: JSON.parse(outcome.body.statement) as Record<string, unknown> };
 }
 
@@ -224,7 +229,7 @@ describe("verifyTask: the signer's SealedDates and the date pin (4e-1b)", () => 
       { dates: { document_date: "2026-01-02" } },
       { dates: {}, signer: foreign },
       { dates: { strict_epoch: 2 } },
-      { epoch: 2, dates: { strict_epoch: 1 } },
+      { epoch: 3, dates: { strict_epoch: 1 } },
     ];
     const d = deps(state);
     for (const change of cases) expect([change.dates, attested(await verifyTask(d, await sealed(change)))]).toMatchObject([change.dates, { ok: false, alarm: "sealed-dates-mismatch" }]);
@@ -279,7 +284,7 @@ describe("verifyTask: the signer's SealedDates and the date pin (4e-1b)", () => 
     expect(again.datePins()).toHaveLength(1);
     again.release();
     const fresh = await pinned();
-    for (const old of [task, await sealed({ sid: "s0002", dates: { strict_epoch: 3 } }), await sealed({ sid: "s0003", epoch: 2 })]) {
+    for (const old of [task, await sealed({ sid: "s0002", dates: { strict_epoch: 3 } }), await sealed({ sid: "s0003", epoch: 3 })]) {
       expect(attested(await verifyTask(deps(fresh), old))).toMatchObject({ ok: true, alarm: null });
     }
     fresh.release();
@@ -310,7 +315,7 @@ describe("verifyRound: the poll's verification with skip (4e-2)", () => {
 
   it("a deferred blob holds no younger one, is sent as skip, and is verified once the pin moved; the value is in no log, event, attestation or file", async () => {
     const state = await pinned();
-    const tasks = [await sealed({ sid: "s0001", dates: { strict_epoch: 4 } }), await sealed({ sid: "s0002" }), await sealed({ sid: "s0003", epoch: 2 })];
+    const tasks = [await sealed({ sid: "s0001", dates: { strict_epoch: 4 } }), await sealed({ sid: "s0002" }), await sealed({ sid: "s0003", epoch: 3 })];
     const host = fakeHost(tasks, () => {
       // Durable before the attestation leaves (S4): the file on disk already holds every pin of a passed statement.
       const onDisk = JSON.parse(readFileSync(join(state.dir, "date-pins.json"), "utf8")) as { pins: unknown[] };
@@ -339,7 +344,7 @@ describe("verifyRound: the poll's verification with skip (4e-2)", () => {
   it("with 16 deferred refs it asks no further until its pin moved", async () => {
     const state = await pinned();
     const deferred = new DeferredBlobs();
-    for (let i = 0; i < 16; i += 1) deferred.add({ scope: "acme", sid: `s${String(1000 + i)}`, n: 1 }, { tier: "strict", epoch: 4, dates: true });
+    for (let i = 0; i < 16; i += 1) deferred.add({ scope: "acme", sid: `s${String(1000 + i)}`, n: 1 }, { tier: "strict", epoch: 4, dates: true }, 0);
     const host = fakeHost([await sealed()]);
     const round = { deps: deps(state), request: host.request, deferred, send: () => Promise.resolve(), first: () => true, log: () => undefined, signal: new AbortController().signal };
     await verifyRound(round);
@@ -349,5 +354,151 @@ describe("verifyRound: the poll's verification with skip (4e-2)", () => {
     expect(host.paths[0]).toBe("/keyholder/v1/verify");
     expect(host.posted).toHaveLength(1);
     state.release();
+  });
+});
+
+describe("4e-2 after the review: waits, passing failures and bounds", () => {
+  const standard4 = (): ChannelEpoch => epochOf(standardSet(keys, 4, 3), keys.recovery, false);
+
+  function host(tasks: VerifyTask[], answers: { get?: number; post?: { status: number; body: unknown } } = {}) {
+    const done = new Set<string>();
+    const paths: string[] = [];
+    const posted: AttestationBody[] = [];
+    const request = (method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; body: unknown }> => {
+      if (method === "POST") {
+        posted.push(body as AttestationBody);
+        if (answers.post !== undefined) return Promise.resolve(answers.post);
+        done.add((JSON.parse((body as AttestationBody).statement) as { sid: string }).sid);
+        return Promise.resolve({ status: 201, body: {} });
+      }
+      paths.push(path);
+      if (answers.get !== undefined) return Promise.resolve({ status: answers.get, body: null });
+      const skip = parseVerifySkip(new URL(path, "https://host.invalid").search);
+      const next = tasks.find((task) => !done.has(task.sid) && !(skip.ok && skip.refs.some((ref) => ref.sid === task.sid && ref.scope === task.scope)));
+      return Promise.resolve(next === undefined ? { status: 204, body: null } : { status: 200, body: structuredClone(next) });
+    };
+    return { request, paths, posted };
+  }
+
+  function round(d: VerifyDeps, request: ReturnType<typeof host>["request"], extra: { budget?: AbortSignal; deferred?: DeferredBlobs } = {}) {
+    const events: unknown[] = [];
+    const logs: string[] = [];
+    const once = new BoundedOnce();
+    return {
+      events,
+      logs,
+      round: { deps: d, request, deferred: extra.deferred ?? new DeferredBlobs(), send: (sent: readonly unknown[]) => Promise.resolve(void events.push(...sent)), first: (key: string) => once.first(key), log: (event: string, fields: unknown) => void logs.push(JSON.stringify({ event, fields })), signal: new AbortController().signal, ...(extra.budget === undefined ? {} : { budget: extra.budget }) },
+    };
+  }
+
+  it("a voided set is sealed-blob-set-unpinned; a set above the pin and a scope not pinned wait without event and go once pinned", async () => {
+    const state = await pinned();
+    const d = deps(state);
+    expect(attested(await verifyTask(d, await sealed({ epoch: 2, dates: null })))).toMatchObject({ ok: false, alarm: "sealed-blob-set-unpinned" });
+    const ahead = await sealed({ sid: "s0004", epoch: 4, dates: null });
+    expect(await verifyTask(d, ahead)).toEqual({ action: "defer", waiting: { tier: "standard", epoch: 4, dates: false } });
+    expect(await verifyTask(d, { ...ahead, scope: "beta" })).toEqual({ action: "defer", waiting: { tier: "strict", epoch: 1, dates: false } });
+    expect(d.decrypt.calls).toBe(0);
+    const h = host([ahead]);
+    const r = round(d, h.request);
+    r.round.deferred.add({ scope: "acme", sid: "s0004", n: 1 }, { tier: "standard", epoch: 4, dates: false }, NOW.getTime());
+    await verifyRound(r.round);
+    expect(h.paths).toEqual(["/keyholder/v1/verify?skip=acme/s0004@1"]);
+    expect(r.events).toEqual([]);
+    const report = await applyChains({ ctx: CTX, holder, state, answer: { scopes: [{ scope: "acme", epochs: [...chain, standard4()] }] } });
+    expect(report.pinned.map((pin) => `${pin.tier} ${String(pin.epoch)}`)).toEqual(["standard 4"]);
+    await verifyRound(r.round);
+    expect(h.posted.map((body) => (JSON.parse(body.statement) as { sid: string; ok: boolean }).ok)).toEqual([true]);
+    state.release();
+  });
+
+  it("a set unpinned for 24 hours raises sealed-blob-set-pin-overdue once; a deferred statement never does", async () => {
+    const state = await pinned();
+    let now = NOW.getTime();
+    const d = { ...deps(state), now: () => new Date(now) };
+    const deferred = new DeferredBlobs();
+    deferred.add({ scope: "acme", sid: "s0004", n: 1 }, { tier: "standard", epoch: 4, dates: false }, now);
+    deferred.add({ scope: "acme", sid: "s0005", n: 1 }, { tier: "strict", epoch: 4, dates: true }, now);
+    const r = round(d, host([]).request, { deferred });
+    now += PIN_OVERDUE_MS - 1;
+    await verifyRound(r.round);
+    expect(r.events).toEqual([]);
+    now += 1;
+    await verifyRound(r.round);
+    await verifyRound(r.round);
+    expect(r.events).toEqual([{ code: "sealed-blob-set-pin-overdue", scope: "acme", ref: "groundnote:sealed/acme/s0004@1" }]);
+    state.release();
+  });
+
+  it("the date pin is written before the decryption: a valid statement stays pinned when the envelope then fails", async () => {
+    const state = await pinned();
+    const task = await sealed({ envelope: { kind: "passport-no" }, fields: { kind: "id-card-no" } });
+    expect(attested(await verifyTask(deps(state), task))).toMatchObject({ ok: false, alarm: "envelope-mismatch" });
+    expect(state.datePins()).toHaveLength(1);
+    state.release();
+  });
+
+  it("a passing failure is never signed: deferred to the next round, sealed-verify-transient after 3", async () => {
+    const state = await pinned();
+    const passing = Object.assign(() => Promise.resolve({ ok: false as const, code: "sealed-blob-decrypt-transient" as const }), { calls: 0 });
+    const d = deps(state, passing);
+    const task = await sealed({ dates: null });
+    expect(await verifyTask(d, task)).toEqual({ action: "retry", code: "sealed-blob-decrypt-transient" });
+    const h = host([task]);
+    const r = round(d, h.request);
+    for (let i = 0; i < 3; i += 1) await verifyRound(r.round);
+    expect(h.posted).toEqual([]);
+    expect(h.paths).toEqual(["/keyholder/v1/verify", "/keyholder/v1/verify?skip=acme/s0001@1", "/keyholder/v1/verify", "/keyholder/v1/verify?skip=acme/s0001@1", "/keyholder/v1/verify", "/keyholder/v1/verify?skip=acme/s0001@1"]);
+    expect(r.events).toEqual([{ code: "sealed-verify-transient", scope: "acme", ref: "groundnote:sealed/acme/s0001@1" }]);
+    state.release();
+  });
+
+  it("a strict blob is refused before any check (S8); a ref skip cannot carry is never deferred (S7)", async () => {
+    const state = await pinned();
+    const d = deps(state);
+    const task = await sealed({ dates: null });
+    await expect(verifyTask(d, { ...task, tier: "strict" })).rejects.toThrow("sealed-holder-channel-failed");
+    const long = await sealed({ sid: "s0000000000001", dates: { strict_epoch: 4 } });
+    const h = host([long, task]);
+    const r = round(d, h.request);
+    await verifyRound(r.round);
+    expect(h.paths).toEqual(["/keyholder/v1/verify"]);
+    expect(r.logs.join("\n")).toContain("holder-verify-unskippable");
+    state.release();
+  });
+
+  it("a round takes at most 16 blobs, ends at its budget, at a refused attestation (code by its form only) and at an answer other than 200", async () => {
+    const state = await pinned();
+    const tasks = await Promise.all(Array.from({ length: 18 }, (_, i) => sealed({ sid: `s${String(2000 + i)}`, dates: null })));
+    const many = host(tasks);
+    await verifyRound(round(deps(state), many.request).round);
+    expect(many.posted).toHaveLength(16);
+    const budget = new AbortController();
+    const cut = host(tasks.slice(16));
+    const request: typeof cut.request = async (method, path, body) => {
+      const answer = await cut.request(method, path, body);
+      budget.abort();
+      return answer;
+    };
+    await verifyRound(round(deps(state), request, { budget: budget.signal }).round);
+    expect(cut.paths).toHaveLength(1);
+    expect(cut.posted).toEqual([]);
+    for (const [body, code] of [[{ error: "sealed-attest-exists" }, "sealed-attest-exists"], [{ error: "Invented <b>host</b> text with a value" }, null]] as const) {
+      const refused = host(tasks.slice(17), { post: { status: 409, body } });
+      const r = round(deps(state), refused.request);
+      await verifyRound(r.round);
+      expect(refused.paths).toHaveLength(1);
+      expect(r.logs).toEqual([JSON.stringify({ event: "holder-attest-refused", fields: { status: 409, code } })]);
+    }
+    await expect(verifyRound(round(deps(state), host([], { get: 500 }).request).round)).rejects.toThrow("verify answered 500");
+    state.release();
+  });
+
+  it("the memory of checked hashes keeps at most its limit, the oldest going first (S5)", () => {
+    const memory = new VerifyMemory(2);
+    const entry = { fields: "f", body: { statement: "{}", signature: "invented" }, ok: true };
+    for (const hash of ["a", "b", "c"]) memory.set(hash, entry);
+    expect([memory.get("a"), memory.size]).toEqual([undefined, 2]);
+    expect(memory.get("c")).toEqual(entry);
   });
 });

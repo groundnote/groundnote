@@ -173,6 +173,8 @@ export const ChannelHello = z
     machine: z.string().regex(/^[\x21-\x7e]{1,128}$/),
     process: z.string().regex(/^[0-9a-f]{32}$/),
     state_id: StateId,
+    // `off` while the holder's `identity` or `age` fails its check (16.14 4e-2): doctor `sealed-holder-verify-off`.
+    verify: z.enum(["on", "off"]),
   })
   .strict();
 export type ChannelHello = z.infer<typeof ChannelHello>;
@@ -269,6 +271,7 @@ export interface HolderPresence {
   machine: string | null;
   process: string | null;
   state_id: string | null;
+  verify: ChannelHello["verify"] | null;
 }
 
 /** Process values that alternate within this span mean two processes run as one holder (16.14 4d-1, R17). */
@@ -281,11 +284,11 @@ export class ChannelPresence {
 
   contact(holder: string, peer: string | null, now: Date): void {
     const known = this.current.get(holder);
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null, verify: known?.verify ?? null });
   }
 
   hello(holder: string, hello: ChannelHello, peer: string | null, now: Date): void {
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id, verify: hello.verify });
     const window = this.window(holder, now);
     if (window.at(-1)?.process !== hello.process) window.push({ process: hello.process, at: now.getTime() });
     this.changes.set(holder, window);

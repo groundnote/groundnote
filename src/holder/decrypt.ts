@@ -11,10 +11,11 @@ import type { HolderConfig } from "./config.js";
  * `test/holder/`, since AT-S3 keeps `src/keys/**` out of the holder's import closure.
  */
 
-export type DecryptCode = "sealed-blob-unwrap" | "sealed-blob-decrypt-bound";
+/** A finding about the blob (signed `ok: false`), or a passing failure (`-transient`), which is never signed (4e-2). */
+export type DecryptCode = "sealed-blob-unwrap" | "sealed-blob-decrypt-bound" | "sealed-blob-decrypt-transient";
 export type DecryptResult = { ok: true; plain: Buffer } | { ok: false; code: DecryptCode };
-/** Decrypts `blob`; the padded plaintext is exactly `sizeBucket` bytes long, so more is cut off as a failure. */
-export type DecryptPort = (blob: Uint8Array, sizeBucket: number) => Promise<DecryptResult>;
+/** Decrypts `blob`; the padded plaintext is exactly `sizeBucket` bytes long, so more is cut off as a failure. `signal` ends the round. */
+export type DecryptPort = (blob: Uint8Array, sizeBucket: number, signal?: AbortSignal) => Promise<DecryptResult>;
 
 /** The time one decryption may take (proposed in 4e-2). */
 export const DECRYPT_TIMEOUT_MS = 60_000;
@@ -72,31 +73,44 @@ export function trustedAge(config: Pick<HolderConfig, "identity" | "age">, right
   if (basename(plugin.path) !== AGE_PLUGIN_NAME) return { ok: false, code: "sealed-age-untrusted", detail: `${plugin.path} is not named ${AGE_PLUGIN_NAME}` };
   const identity = trustedPath(config.identity, constants.R_OK, rights);
   if (!identity.ok) return identity;
+  // The identity names the Secure Enclave key; nobody but the holder user needs to read it (S3 of the 4e-2 review).
+  if (((rights.statOf ?? statSync)(identity.path).mode & 0o044) !== 0) return { ok: false, code: "sealed-age-untrusted", detail: `${identity.path} is readable by group or others (chmod 600)` };
   return { ok: true, age: { bin: bin.path, identity: identity.path, pluginDir: dirname(plugin.path) } };
 }
 
+/** What `age` says on stderr when the file itself cannot be decrypted with this identity (age 1.x); any other exit is passing. */
+const UNDECRYPTABLE = /no identity matched any of the recipients|failed to decrypt|incorrect HMAC|invalid header/;
+const STDERR_BYTES = 4096;
+
 /**
  * The production port: `age -d -i <identity>`, the blob on stdin, the plaintext from stdout into one buffer of at most
- * `sizeBucket` bytes, stderr not read. The child's environment is exactly `PATH`; it is killed past `timeoutMs` or as
- * soon as stdout passes the bucket (`sealed-blob-decrypt-bound`). Every chunk is zeroed once copied, the buffer on any
- * failure.
+ * `sizeBucket` bytes, the first 4 KiB of stderr to tell a finding about the file from a passing failure. The child's
+ * environment is exactly `PATH`. Past the bucket it is killed with `sealed-blob-decrypt-bound` (a finding); past
+ * `timeoutMs`, when `signal` aborts, when it cannot start or ends for another reason it is
+ * `sealed-blob-decrypt-transient`, never signed. Every chunk is zeroed once copied, the buffers on any failure.
  */
 export function ageDecrypter(age: TrustedAge, options: { timeoutMs?: number } = {}): DecryptPort {
-  return (blob, sizeBucket) =>
+  return (blob, sizeBucket, signal) =>
     new Promise((done) => {
       // The plaintext of an age file is shorter than the file, so a larger bucket never needs more room.
       const bound = Math.min(sizeBucket, blob.length);
       const plain = Buffer.alloc(bound);
+      const stderr = Buffer.alloc(STDERR_BYTES);
       let at = 0;
+      let errAt = 0;
       let cut: DecryptCode | null = null;
-      const child = spawn(age.bin, ["-d", "-i", age.identity], { shell: false, env: { PATH: age.pluginDir }, stdio: ["pipe", "pipe", "ignore"] });
+      const child = spawn(age.bin, ["-d", "-i", age.identity], { shell: false, env: { PATH: age.pluginDir }, stdio: ["pipe", "pipe", "pipe"] });
       const kill = (code: DecryptCode): void => {
         cut ??= code;
         child.kill("SIGKILL");
       };
       const timer = setTimeout(() => {
-        kill("sealed-blob-decrypt-bound");
+        kill("sealed-blob-decrypt-transient");
       }, options.timeoutMs ?? DECRYPT_TIMEOUT_MS);
+      const onAbort = (): void => {
+        kill("sealed-blob-decrypt-transient");
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
       child.stdout.on("data", (chunk: Buffer) => {
         if (cut === null && at + chunk.length <= bound) {
           chunk.copy(plain, at);
@@ -104,24 +118,27 @@ export function ageDecrypter(age: TrustedAge, options: { timeoutMs?: number } = 
         } else kill("sealed-blob-decrypt-bound");
         chunk.fill(0);
       });
+      child.stderr.on("data", (chunk: Buffer) => {
+        errAt += chunk.copy(stderr, errAt);
+      });
       // A child that ends before it read the whole blob closes stdin; its exit code below decides, not the broken pipe.
       child.stdin.on("error", () => undefined);
-      const fail = (code: DecryptCode): void => {
+      const finish = (result: DecryptResult): void => {
         clearTimeout(timer);
-        plain.fill(0);
-        done({ ok: false, code });
+        signal?.removeEventListener("abort", onAbort);
+        stderr.fill(0);
+        if (!result.ok) plain.fill(0);
+        done(result);
       };
       child.on("error", () => {
-        fail("sealed-blob-unwrap");
+        finish({ ok: false, code: "sealed-blob-decrypt-transient" });
       });
       child.on("close", (exit) => {
-        if (cut !== null) fail(cut);
-        else if (exit !== 0) fail("sealed-blob-unwrap");
-        else {
-          clearTimeout(timer);
-          done({ ok: true, plain: plain.subarray(0, at) });
-        }
+        if (cut !== null) finish({ ok: false, code: cut });
+        else if (exit === 0) finish({ ok: true, plain: plain.subarray(0, at) });
+        else finish({ ok: false, code: UNDECRYPTABLE.test(stderr.subarray(0, errAt).toString("utf8")) ? "sealed-blob-unwrap" : "sealed-blob-decrypt-transient" });
       });
+      if (signal?.aborted === true) onAbort();
       child.stdin.end(blob);
     });
 }

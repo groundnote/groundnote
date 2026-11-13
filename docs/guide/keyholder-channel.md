@@ -131,15 +131,19 @@ its state, watches its stop, sends events and a heartbeat, and verifies every `s
    a ping; the holder pings every 5 minutes with a plain GET and nothing else, and only while its own loop keeps
    working: a holder that hangs falls silent.
 
-   `identity` is the holder's `age-plugin-se` identity file, `age` the absolute paths of `age` and `age-plugin-se`.
+   `identity` is the holder's `age-plugin-se` identity file (0600, owned by the holder user; readable by group or
+   others it is refused), `age` the absolute paths of `age` and `age-plugin-se`.
    The holder checks all three like `ssh_keygen`: resolved through symlinks, the file and every directory above it
    owned by root or the holder user and writable by neither group nor others, and the plugin's resolved name must be
    `age-plugin-se` (`sealed-age-missing`, `sealed-age-untrusted`). Homebrew's copies belong to the admin user and
    are refused, so install both binaries into a directory every level of which belongs to root, for example
    `/usr/local/libexec/groundnote/` (an administrator does this once; the holder never writes there). The child `age`
    gets exactly one environment variable, `PATH`, set to the plugin's directory. A holder whose `identity` or `age`
-   fails the check still starts, logs `holder-verify-off` and sends the code once as an alarm; it verifies nothing
-   until the file is fixed and the service restarted, and doctor's `sealed-unverified` keeps counting on the host.
+   fails the check still starts (stop, pins and heartbeat go on) but verifies nothing, and says so until it is fixed
+   and the service restarted: the alarm `sealed-holder-verify-off` with the code at the start and every 5 minutes,
+   doctor `sealed-holder-verify-off` (fail) on the host, and the heartbeat goes to `heartbeat.fail_url`, the fail
+   endpoint of your dead-man check, if you set one (`"heartbeat": {"deadman_url": "…", "fail_url": "…/fail"}`), or is
+   withheld, so the dead-man check raises its alarm after its grace.
 
 2. Bootstrap each scope once, on this machine, with an expectation file (`groundnote-sealed-expect/1`, 0600) of the
    values a person compared over a second channel, the same file `sealed chain pin --expect` takes:
@@ -185,11 +189,16 @@ its state, watches its stop, sends events and a heartbeat, and verifies every `s
    also while a stop stands. Before it decrypts, it checks its date pin, the blob's set among its own pins, the blob's
    hash, its structure, the kind floor and a signer's `SealedDates`; then `age` decrypts the blob in memory (60 s at
    most, never more output than `size_bucket`), and the envelope is compared field by field. It signs a `full`
-   attestation with `ok` true or false; a failure is an alarm with its code (`envelope-mismatch`,
+   attestation with `ok` true or false; a finding is an alarm with its code (`envelope-mismatch`,
    `sealed-blob-floor`, `sealed-blob-unwrap`, `sealed-blob-decrypt-bound`, `sealed-blob-fields-changed`,
-   `sealed-blob-mismatch`, `sealed-blob-set-unpinned`, `sealed-dates-mismatch`). A statement that names a strict
-   epoch the holder has not pinned yet only defers its blob (event `sealed-dates-pin-behind`, no alarm) until the pin
-   moved. The days it has seen signed are pinned in `state_dir/date-pins.json`; a `state_dir` made before this file
+   `sealed-blob-mismatch`, `sealed-blob-set-unpinned`, `sealed-dates-mismatch`, and the structure codes
+   `sealed-blob-header`, `sealed-blob-stanza-type`, `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`,
+   `sealed-blob-recipient-types`, `sealed-blob-unknown-tag`, `sealed-blob-tag-twice`). A failure that says nothing
+   about the blob (`age` or `ssh-keygen` not started, a plugin that does not answer, the time limit) is never signed:
+   the blob is asked for again next round, and after 3 such failures the alarm `sealed-verify-transient` is raised. A
+   statement that names a strict epoch the holder has not pinned yet only defers its blob (event
+   `sealed-dates-pin-behind`, no alarm) until the pin moved; a blob whose set the holder has not pinned waits as well
+   and raises `sealed-blob-set-pin-overdue` after 24 hours. The days it has seen signed are pinned in `state_dir/date-pins.json`; a `state_dir` made before this file
    existed does not start (`sealed-holder-state-corrupt`) until `keyholder reset-state`.
 
    The first start in an empty `state_dir` is a **fresh state**: a new state id, every core file written, and the

@@ -36,11 +36,8 @@ describe("keyholder run, stop and resume as processes (T1)", () => {
     const { config, stateDir } = holderFile();
     const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
     running = child;
-    // The invented `age` of the holder's file does not exist: the holder runs on without verification (4e-2).
-    const verifyOff = waitForLine(child, "holder-verify-off");
     const started = await waitForLine(child, "holder-started");
     expect(started).toContain('"fresh":true');
-    expect(await verifyOff).toContain('"code":"sealed-age-missing"');
 
     const busy = cli(["keyholder", "resume", "--config", config]);
     expect(busy.status).toBe(1);

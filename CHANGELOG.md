@@ -14,9 +14,14 @@ All notable changes to this project are documented here. The format follows
   own unwrap with `age -d -i <identity>` (environment `PATH` only, 60 s, stdout bounded at `size_bucket`, no `-o`, no
   temporary file, the plaintext zeroed), the envelope field by field, and a signed `full` attestation with `ok` true
   or false. Holder alarms `envelope-mismatch`, `sealed-blob-floor`, `sealed-blob-unwrap`, `sealed-blob-decrypt-bound`,
-  `sealed-blob-fields-changed`, `sealed-blob-mismatch`, `sealed-blob-set-unpinned` and `sealed-dates-mismatch`; a
-  statement naming a strict epoch above the holder's pin defers the blob with the event `sealed-dates-pin-behind`.
-  The holder file gains `identity` and `age` `{bin, plugin}` (`sealed-age-missing`, `sealed-age-untrusted`); its
+  `sealed-blob-fields-changed`, `sealed-blob-mismatch`, `sealed-blob-set-unpinned`, `sealed-dates-mismatch`, the
+  structure codes of `checkBlobStructure` (`sealed-blob-header`, `-stanza-type`, `-stanza-shape`, `-stanza-count`,
+  `-recipient-types`, `-unknown-tag`, `-tag-twice`), `sealed-blob-set-pin-overdue` (a set unpinned for 24 hours) and
+  `sealed-verify-transient` (3 passing failures, which are never signed); a statement naming a strict epoch above the
+  holder's pin defers the blob with the event `sealed-dates-pin-behind`. The holder file gains `identity` (0600) and
+  `age` `{bin, plugin}` (`sealed-age-missing`, `sealed-age-untrusted`) and `heartbeat.fail_url`; a holder whose check
+  fails runs without verification and shows it: alarm `sealed-holder-verify-off` every 5 minutes, `verify` in hello,
+  doctor `sealed-holder-verify-off` (fail), the heartbeat to `fail_url` or withheld; its
   state gains the core file `date-pins.json`, so a state of 4d-2 needs `keyholder reset-state`. `GET
   /keyholder/v1/verify` takes `skip=<scope>/<sid>@<n>,…` (1 to 16 refs, form only, foreign refs ignored).
 - Signed days of a sealed version (architecture.md §16.14 4e-1b, D434): `groundnote sealed create` signs `valid_until` and `document_date` as a `SealedDates` (namespace `groundnote-sealed-dates`) with `--key`, a signer key of the pinned strict epoch, outside any SSH session, checks the signature against its pin and sends it beside the blob; `--key` goes exactly with a day. `POST /v1/sealed` checks the statement for a client's blob before `ssh-keygen` (`400 sealed-dates-unsigned`, `400 sealed-dates-mismatch`, `400 sealed-statement-future`, `409 sealed-dates-epoch` for a strict epoch unknown or voided by a rebase), then the signature within a spawn budget of one place per grant and four per instance (`503 sealed-busy`, `Retry-After: 10`); `commitSeal` rereads the epoch in its transaction and stores the statement in the new append-only table `sealed_version_dates` (scope migration 0048), which the export carries with every column under `groundnote-export/4`. `GET /keyholder/v1/verify` serves the statement as `dates`. Doctor adds `sealed-dates-unbound`. The holder's check comes with 4e-2.

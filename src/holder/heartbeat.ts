@@ -14,14 +14,23 @@ import type { HttpsTransport } from "./https.js";
 
 export const HEARTBEAT_INTERVAL_MS = 5 * 60_000;
 
-export function startHeartbeat(input: { url: string; transport: HttpsTransport; log: Logger; alive: () => boolean; intervalMs?: number }): { stop: () => void } {
+/**
+ * While `degraded` (verification off, 16.14 4e-2) the ping goes to `failUrl`, the check's fail endpoint, or is withheld
+ * without one, so the dead-man check outside the host shows it either way.
+ */
+export function startHeartbeat(input: { url: string; failUrl?: string; transport: HttpsTransport; log: Logger; alive: () => boolean; degraded?: () => boolean; intervalMs?: number }): { stop: () => void } {
   let stopped = false;
   const ping = async (): Promise<void> => {
     if (!input.alive()) {
       input.log.warn("holder-heartbeat-withheld", {});
       return;
     }
-    const result = await input.transport({ method: "GET", url: input.url });
+    const degraded = input.degraded?.() === true;
+    if (degraded && input.failUrl === undefined) {
+      input.log.warn("holder-heartbeat-withheld", { reason: "verify-off" });
+      return;
+    }
+    const result = await input.transport({ method: "GET", url: degraded && input.failUrl !== undefined ? input.failUrl : input.url });
     // The status only: the URL may hold the check's token.
     if (!result.ok && !stopped) input.log.warn("holder-heartbeat-failed", { status: result.status });
   };

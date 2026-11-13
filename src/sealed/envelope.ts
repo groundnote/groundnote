@@ -54,7 +54,10 @@ export function parseEnvelope(bytes: Uint8Array): { ok: true; envelope: SealedEn
   }
   const parsed = SealedEnvelope.safeParse(raw);
   if (!parsed.success) return invalid;
+  // A view of the plaintext, not a copy, and the canonical copy zeroed: a holder zeroes only the buffer it handed in (4e-2, S6).
   const canonical = Buffer.from(canonicalJson(parsed.data), "utf8");
-  if (!canonical.equals(Buffer.from(bytes)) || bytes.length % bucketOf(parsed.data.form) !== 0) return invalid;
+  const same = canonical.equals(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  canonical.fill(0);
+  if (!same || bytes.length % bucketOf(parsed.data.form) !== 0) return invalid;
   return { ok: true, envelope: parsed.data };
 }

@@ -78,7 +78,8 @@ export const HolderConfig = z
     identity: AbsolutePath,
     age: z.object({ bin: AbsolutePath, plugin: AbsolutePath }).strict(),
     state_dir: AbsolutePath,
-    heartbeat: z.object({ deadman_url: HttpsUrl }).strict(),
+    // `fail_url`: the dead-man check's fail endpoint, pinged instead while verification is off (16.14 4e-2).
+    heartbeat: z.object({ deadman_url: HttpsUrl, fail_url: HttpsUrl.optional() }).strict(),
     notifier_url: HttpsUrl,
   })
   .strict();

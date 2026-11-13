@@ -7,11 +7,12 @@ import { tempDir } from "../support/db.js";
  * arguments, its environment and its pid, then behaves as told. No real `age` or `age-plugin-se` is needed.
  */
 
-export type FakeMode = "echo" | "fail" | "flood" | "hang";
+export type FakeMode = "echo" | "fail" | "undecryptable" | "flood" | "hang";
 
 const BODY: Record<FakeMode, string> = {
   echo: "process.stdin.pipe(process.stdout);",
-  fail: "process.stdin.resume(); process.stdin.on('end', () => process.exit(1));",
+  fail: "process.stdin.resume(); process.stdin.on('end', () => { process.stderr.write('age: error: plugin age-plugin-se: invented failure to answer'); process.exit(1); });",
+  undecryptable: "process.stdin.resume(); process.stdin.on('end', () => { process.stderr.write('age: error: no identity matched any of the recipients'); process.exit(1); });",
   flood: "process.stdout.write(Buffer.alloc(1024 * 1024, 32)); process.stdin.resume();",
   hang: "process.stdin.resume(); setInterval(() => undefined, 1000);",
 };

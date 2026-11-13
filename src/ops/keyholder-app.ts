@@ -117,6 +117,8 @@ export interface HolderChannelOut {
   state_id: string | null;
   same_machine: SameMachineSignal | null;
   duplicate: boolean;
+  /** From the holder's last hello (16.14 4e-2); null before one. */
+  verify: "on" | "off" | null;
 }
 
 function channelOf(channel: KeyholderChannelView | undefined, id: string, now: Date): HolderChannelOut | null {
@@ -130,6 +132,7 @@ function channelOf(channel: KeyholderChannelView | undefined, id: string, now: D
     state_id: seen.state_id,
     same_machine: sameMachineSignal(seen, channel.host),
     duplicate: channel.presence.duplicate(id, now),
+    verify: seen.verify,
   };
 }
 

@@ -56,9 +56,21 @@ describe("ageDecrypter: the child age (4e-2)", () => {
     expect(() => process.kill(recorded(fake).pid, 0)).toThrow();
   });
 
-  it("an age that fails is sealed-blob-unwrap, its stderr unread", async () => {
-    const fake = fakeAge("fail");
-    expect(await ageDecrypter(checked(fake))(BLOB, 4096)).toEqual({ ok: false, code: "sealed-blob-unwrap" });
+  it("only an age that names the file undecryptable is sealed-blob-unwrap; any other exit, a failed start and the round's end are passing", async () => {
+    expect(await ageDecrypter(checked(fakeAge("undecryptable")))(BLOB, 4096)).toEqual({ ok: false, code: "sealed-blob-unwrap" });
+    expect(await ageDecrypter(checked(fakeAge("fail")))(BLOB, 4096)).toEqual({ ok: false, code: "sealed-blob-decrypt-transient" });
+    const gone = checked(fakeAge("echo"));
+    expect(await ageDecrypter({ ...gone, bin: join(dirname(gone.bin), "absent") })(BLOB, 4096)).toEqual({ ok: false, code: "sealed-blob-decrypt-transient" });
+    const hang = fakeAge("hang");
+    const cut = new AbortController();
+    cut.abort();
+    expect(await ageDecrypter(checked(hang))(BLOB, 4096, cut.signal)).toEqual({ ok: false, code: "sealed-blob-decrypt-transient" });
+  });
+
+  it("refuses an identity group or others may read (S3)", () => {
+    const fake = fakeAge("echo");
+    chmodSync(fake.identity, 0o640);
+    expect(trustedAge({ identity: fake.identity, age: { bin: fake.bin, plugin: fake.plugin } }, { uid: UID, statOf: ownedStat })).toEqual({ ok: false, code: "sealed-age-untrusted", detail: `${realpathSync(fake.identity)} is readable by group or others (chmod 600)` });
   });
 });
 
