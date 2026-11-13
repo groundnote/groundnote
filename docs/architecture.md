@@ -3886,8 +3886,8 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 four per instance, `ChannelPresence` with `duplicate`, `sameMachineSignal`), the namespace `SEALED_CHANNEL_NAMESPACE` beside
 the enroll namespace, the routes and the listener in `src/http/keyholder-channel.ts` (TLS 1.3 only), the TLS key in
 `src/keys/channel-tls.ts`, the wiring in `src/main.ts`, `keyholder list` with the channel and doctor. Confirmed by the
-coordinator (2026-11-12): `POST /keyholder/v1/hello` with `{machine, process, state_id}` (strict; `process` 32 hex
-characters); the message travels base64 in the header `x-groundnote-channel`, the armored SSH signature base64 in
+coordinator (2026-11-12): `POST /keyholder/v1/hello` with `{machine, process, state_id, verify}` (strict; `process` 32 hex
+characters; `verify` `on` or `off`, added by 4e-2 and decided by the coordinator on 2026-11-13); the message travels base64 in the header `x-groundnote-channel`, the armored SSH signature base64 in
 `x-groundnote-channel-signature`; `since` keeps an epoch received after it or with a pin confirmation received after it.
 Body limit 64 KiB (`413 payload-too-large`), before the message is read.
 
@@ -4388,7 +4388,7 @@ the field `verify` (`on` or `off`), which `GET /ops/keyholders` shows per holder
 has not pinned yet (until strict epoch 1) and a set above its pin (until that epoch of that tier); one that waits longer
 than `PIN_OVERDUE_MS` (24 hours, the warning bound of doctor `sealed-unverified`) raises the alarm
 `sealed-blob-set-pin-overdue` once per process; a set at or below its pin that its history lacks (voided) is
-`ok: false` with the alarm `sealed-blob-set-unpinned`. (4) **Passing failures are never signed.** Only findings about
+`ok: false` with the alarm `sealed-blob-set-unpinned`. (4) **Passing failures are not signed at first.** Only findings about
 the blob are signed `ok: false`: its hash, structure, kind floor, envelope, the days' statement, a signature that does
 not hold, the bound of stdout, and every exit of `age` that is not positively known as local. Passing
 (`sealed-blob-decrypt-transient`) are only: a failure to start `age` or `ssh-keygen`, the time limit, the end of the
@@ -4414,7 +4414,9 @@ missing plugin differs gives `ok: false` instead of a wait, which a new seal of 
   (proposed: `{bin, plugin}`, the absolute paths of `age` and `age-plugin-se`), read here. Both pass the check of
   `trustedSshKeygen` (resolved with `realpath`; the file and every parent owned by root or the holder user and
   writable by neither group nor others; codes proposed: `sealed-age-missing`, `sealed-age-untrusted`), and the
-  resolved plugin must be named `age-plugin-se`.
+  resolved plugin must be named `age-plugin-se`; `identity` is also refused when group or others may read it. Holder file
+  `heartbeat.fail_url` (optional, `https`): the fail endpoint of the dead-man check, pinged instead of `deadman_url`
+  while verification is off (decided by the coordinator on 2026-11-13).
 - Files: `src/holder/decrypt.ts`, the port (proposed: `decrypt(blob, sizeBucket)` answering the plaintext in memory).
   In production it spawns the resolved `age` with `-d -i <identity>` and an environment of exactly one variable,
   `PATH`, set to the directory of the plugin's resolved path (never that of a symlink), since `age` finds its plugin
@@ -4455,6 +4457,13 @@ missing plugin differs gives `ok: false` instead of a wait, which a new seal of 
   `sealed-blob-decrypt-bound`, `sealed-blob-fields-changed` and `sealed-dates-mismatch` (4e-1b); the event
   `sealed-dates-pin-behind` without alarm for a deferred blob (4e-1b); `400 validation-failed` for a `skip` out of form;
   `sealed-holder-config-invalid` for `identity` and `age`; `sealed-age-missing` and `sealed-age-untrusted` (proposed) for the binaries.
+  Added by the coordinator's decisions of 2026-11-13: the alarm and doctor finding `sealed-holder-verify-off`, the alarms
+  `sealed-verify-transient` (the third passing failure of one blob hash, signed `ok: false`) and
+  `sealed-blob-set-pin-overdue`, `sealed-blob-set-unpinned`, the structure codes of `checkBlobStructure` as alarms, and the
+  holder's passing code `sealed-blob-decrypt-transient` (no alarm, no signature). Of `ssh-keygen` only a failure to start
+  it or to write its files before the start is passing; a failure after the start is a finding, and so is its time limit,
+  which `verifySshSignature` reports as an invalid signature (residual: a holder under heavy load may sign
+  `sealed-dates-mismatch` for a valid statement; a new seal repairs it).
 - Tests: `test/holder/verify.test.ts` with the adapter: client blobs (3e) with another scope, sid, version, kind,
   form, subject, `media_type` (a PDF declared, HTML inside), or a pad that does not match `size_bucket`, each `ok:
   false` with the alarm; the statement of 4e-1b as its tests name; a deferred blob does not hold younger ones: they
