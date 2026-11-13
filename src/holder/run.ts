@@ -6,6 +6,7 @@ import { trustedSshKeygen } from "../sealed/keygen-path.js";
 import type { RecipientSet } from "../sealed/statements.js";
 import { HolderClient } from "./client.js";
 import { channelAddress, HolderError, type HolderConfig } from "./config.js";
+import { ageDecrypter, trustedAge, type DecryptPort } from "./decrypt.js";
 import type { EventInput } from "./event-schema.js";
 import { alarmEvents, BoundedOnce, Notifier } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
@@ -14,12 +15,14 @@ import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
 import { openState, type OpenedState } from "./state.js";
 import { StopWatch } from "./stop.js";
+import { DeferredBlobs, VerifyMemory, verifyRound, type VerifyDeps } from "./verify.js";
 
 /**
  * `groundnote keyholder run` and `first-use` (docs/architecture.md §16.14 4d-2): the always-on holder's process. It
  * holds the lock of `state_dir`, says hello with its `state_id`, polls its chains and pins, watches `stop.d/` on a
- * timer of its own, sends events and its heartbeat. It releases and re-seals nothing in 4d-2: those gates come with 4i
- * and 4j, and while `fresh` is true or a stop stands they stay shut.
+ * timer of its own, sends events and its heartbeat, and verifies the `standard` blobs the host serves (4e-2), also
+ * while a stop stands. It releases and re-seals nothing yet: those gates come with 4i and 4j, and while `fresh` is true
+ * or a stop stands they stay shut.
  */
 
 export const POLL_MS = 60_000;
@@ -39,6 +42,8 @@ export interface HolderRuntime {
   transport: HttpsTransport;
   now: () => Date;
   uid: number;
+  /** The own unwrap; absent in production, where `age` of the holder's file is checked and started (4e-2). */
+  decrypt?: DecryptPort;
 }
 
 /** `/etc/machine-id`, or on macOS the platform UUID; the value `sealed-holder-same-machine` compares on the host (P17). */
@@ -90,6 +95,8 @@ interface Loop {
   process: string;
   machine: string;
   alarmed: BoundedOnce;
+  /** Null when `age` of the holder's file did not pass its check: the holder runs, but attests nothing. */
+  verify: { deps: VerifyDeps; deferred: DeferredBlobs } | null;
 }
 
 /** Spools and sends events without holding up the caller; a failure to spool is logged by its class, never lost silently. */
@@ -113,6 +120,18 @@ async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
     const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
     if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });
     await send(loop, [...report.pinned.map((pin): EventInput => ({ code: "sealed-epoch-pinned", scope: pin.scope, reason: pin.ground })), ...alarmEvents(report.alarms, loop.alarmed)]);
+    if (loop.verify !== null) {
+      await verifyRound({
+        ...loop.verify,
+        request: (method, path, body, cut) => loop.client.request(method, path, body, cut),
+        send: (events) => send(loop, events),
+        first: (key) => loop.alarmed.first(key),
+        log: (event, fields) => {
+          runtime.log.info(event, fields);
+        },
+        signal,
+      });
+    }
   } catch (error) {
     if (signal.aborted) return;
     if (!(error instanceof HolderError)) throw error;
@@ -153,6 +172,20 @@ export async function endRun(input: { end: AbortController; notifier: Pick<Notif
   input.state.release();
 }
 
+/**
+ * The port of the own unwrap: the runtime's, or `age` of the holder's file once it passed its check. Without it the
+ * holder runs on and attests nothing, so doctor `sealed-unverified` keeps counting, and the code goes out as an alarm.
+ */
+function decryptOf(runtime: HolderRuntime): DecryptPort | { code: "sealed-age-missing" | "sealed-age-untrusted" } {
+  if (runtime.decrypt !== undefined) return runtime.decrypt;
+  const age = trustedAge(runtime.config, { uid: runtime.uid });
+  if (!age.ok) {
+    runtime.log.warn("holder-verify-off", { code: age.code });
+    return { code: age.code };
+  }
+  return ageDecrypter(age.age);
+}
+
 /** Runs until `signal` aborts; the lock of `state_dir` is held throughout and released at the end. */
 export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Promise<void> {
   const { config } = runtime;
@@ -165,7 +198,12 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   // SIGTERM cuts a send at once; `end` also where the run ends by an error.
   const end = new AbortController();
   const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now, signal: AbortSignal.any([signal, end.signal]) });
-  const loop: Loop = { runtime, state, notifier, ctx, machine, process: randomBytes(16).toString("hex"), alarmed: new BoundedOnce(), client: new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now }) };
+  const decrypt = decryptOf(runtime);
+  const verify =
+    typeof decrypt === "function"
+      ? { deps: { keygen: ctx.keygen, instance: config.instance, holder: config.holder, signingKey: config.signing_key, signEnv: runtime.signEnv, state, decrypt, memory: new VerifyMemory(), now: runtime.now }, deferred: new DeferredBlobs() }
+      : null;
+  const loop: Loop = { runtime, state, notifier, ctx, machine, verify, process: randomBytes(16).toString("hex"), alarmed: new BoundedOnce(), client: new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now }) };
   const stopWatching = watchStops(loop, () => {
     stopCheckAt = Date.now();
   });
@@ -177,6 +215,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     const same = await hostOnThisMachine(channelAddress(config).host);
     if (same === null) runtime.log.warn("holder-self-check-unresolved", {});
     if (same === true) await send(loop, [{ code: "sealed-holder-same-machine" }]);
+    if (typeof decrypt !== "function") await send(loop, [{ code: decrypt.code }]);
     // A call, not the property: SIGTERM may come during the poll, and the check after it must read it anew.
     const ended = (): boolean => signal.aborted;
     while (!ended()) {

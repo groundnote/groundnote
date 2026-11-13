@@ -234,6 +234,8 @@ describe("the holder's file and the self-check", () => {
     auth_key: "/invented/auth",
     signing_key: "/invented/signing",
     ssh_keygen: "/usr/bin/ssh-keygen",
+    identity: "/invented/identity",
+    age: { bin: "/invented/libexec/age", plugin: "/invented/libexec/age-plugin-se" },
     state_dir: "/invented/state",
     heartbeat: { deadman_url: "https://10.0.0.9/ping/abc" },
     notifier_url: "https://10.0.0.8/hook",
@@ -250,13 +252,17 @@ describe("the holder's file and the self-check", () => {
     }
   }
 
-  it("takes the base keys and refuses an http URL, a key of a later sub-PR and a relative path; never prints a value", () => {
+  it("takes the base keys with identity and age (4e-2) and refuses an http URL, a key of a later sub-PR and a relative path; never prints a value", () => {
     expect(load(valid)).toBe("ok");
     const http = load({ ...valid, heartbeat: { deadman_url: "http://10.0.0.9/ping/secret-token" } });
     expect(http).toContain("sealed-holder-config-invalid");
     expect(http).not.toContain("secret-token");
     expect(load({ ...valid, notifier_url: "http://10.0.0.8/hook" })).toContain("notifier_url");
-    expect(load({ ...valid, identity: "/invented/identity" })).toContain("sealed-holder-config-invalid");
+    expect(load({ ...valid, caps: {} })).toContain("sealed-holder-config-invalid");
+    expect(load({ ...valid, identity: "identity" })).toContain("identity");
+    expect(load({ ...valid, age: { bin: "/invented/age" } })).toContain("age.plugin");
+    expect(load({ ...valid, age: { ...valid.age, plugin: "age-plugin-se" } })).toContain("age.plugin");
+    expect(load({ ...valid, age: { ...valid.age, extra: "/invented/x" } })).toContain("sealed-holder-config-invalid");
     expect(load({ ...valid, state_dir: "state" })).toContain("state_dir");
     expect(load({ ...valid, host: { ...valid.host, url: "https://10.0.0.2:8443/path" } })).toContain("host.url");
   });

@@ -337,6 +337,41 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
     expect(await query.json()).toEqual({ error: "validation-failed" });
   });
 
+  it("passes over the refs of skip, ignores a well-formed foreign or unknown ref and refuses every other query form (16.14 4e-2)", async () => {
+    const s = await scope();
+    const channel = app(s.db);
+    const get = async (path: string): Promise<Response> => channel.request(path, { headers: headers("GET", path) });
+    const plain = await (await get("/keyholder/v1/verify")).text();
+    expect(VerifyTask.parse(JSON.parse(plain)).sid).toBe(s.standard.sid);
+    expect(VerifyTask.parse(await (await get(`/keyholder/v1/verify?skip=acme/${s.standard.sid}@1`)).json()).sid).toBe(s.later.sid);
+    expect((await get(`/keyholder/v1/verify?skip=acme/${s.standard.sid}@1,acme/${s.later.sid}@1`)).status).toBe(204);
+    // Another version of a skipped sid is not skipped, and a ref of a foreign or unknown scope or version changes nothing.
+    const ignored = await get(`/keyholder/v1/verify?skip=acme/${s.standard.sid}@2,beta/${s.standard.sid}@1,invented-scope/s0001@1,acme/s999999999999@999999999`);
+    expect(ignored.status).toBe(200);
+    expect(await ignored.text()).toBe(plain);
+    const sixteen = Array.from({ length: 16 }, (_, i) => `acme/s${String(9000 + i)}@1`).join(",");
+    expect((await get(`/keyholder/v1/verify?skip=${sixteen}`)).status).toBe(200);
+    const refused = [
+      "/keyholder/v1/verify?skip=",
+      `/keyholder/v1/verify?skip=${sixteen},acme/s9999@1`,
+      `/keyholder/v1/verify?skip=acme/${s.standard.sid}@1&skip=acme/${s.later.sid}@1`,
+      `/keyholder/v1/verify?skip=acme/${s.standard.sid}@1&scope=acme`,
+      "/keyholder/v1/verify?skip=acme/s001@1",
+      "/keyholder/v1/verify?skip=acme/s0000000000001@1",
+      "/keyholder/v1/verify?skip=acme/s0001@1234567890",
+      "/keyholder/v1/verify?skip=acme/s0001@01",
+      "/keyholder/v1/verify?skip=acme/s0001@0",
+      "/keyholder/v1/verify?skip=Acme/s0001@1",
+      "/keyholder/v1/verify?skip=acme/s0001@1,",
+      "/keyholder/v1/verify?skip=groundnote:sealed/acme/s0001@1",
+    ];
+    for (const path of refused) {
+      const answer = await get(path);
+      expect([path, answer.status]).toEqual([path, 400]);
+      expect(await answer.json()).toEqual({ error: "validation-failed" });
+    }
+  });
+
   it("passes over a locked scope in verify and answers its attestation as an unknown blob, never 500", async () => {
     const s = await scope();
     const locking = (name: string): Db | undefined => {
