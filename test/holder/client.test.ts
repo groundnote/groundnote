@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HolderClient, pinnedConnect } from "../../src/holder/client.js";
 import { HolderError, type HolderConfig } from "../../src/holder/config.js";
 import { SPOOL_FILE } from "../../src/holder/event-schema.js";
 import { httpsTransport } from "../../src/holder/https.js";
-import { firstUse } from "../../src/holder/run.js";
+import { firstUse, runHolder } from "../../src/holder/run.js";
 import { readSpool } from "../../src/holder/state.js";
 import { createKeyholderChannelApp } from "../../src/http/keyholder-channel.js";
 import { IDLE_TIMEOUT_MS, listen, type Listener } from "../../src/http/listen.js";
@@ -105,4 +105,44 @@ describe("the holder's channel client (16.14 4d-2)", () => {
     socket.destroy();
     await expect(pinnedConnect({ host: "127.0.0.1", port: host.port, pin: "0".repeat(64) })).rejects.toThrow("sealed-channel-key-mismatch");
   });
+});
+
+describe("runHolder without a usable age (4e-2, R7 of the review)", () => {
+  // The holder file's `age` and `identity` are invented paths, so the check fails with sealed-age-missing.
+  for (const failUrl of ["https://127.0.0.1:9/ping/invented/fail", undefined]) {
+    it(`says verify: off in hello, raises sealed-holder-verify-off with its reason and pings ${failUrl === undefined ? "nothing" : "fail_url"}`, async () => {
+      const base = config(tls.spki_sha256);
+      const sent: { method: string; url: string; body?: string }[] = [];
+      const lines: string[] = [];
+      const run = new AbortController();
+      const running = runHolder(
+        {
+          config: { ...base, heartbeat: { deadman_url: base.heartbeat.deadman_url, ...(failUrl === undefined ? {} : { fail_url: failUrl }) } },
+          signEnv: { HOME: tempDir("holder-run-home-") },
+          log: jsonLogger((line) => lines.push(line)),
+          transport: (request) => {
+            sent.push({ method: request.method, url: request.url, ...(request.body === undefined ? {} : { body: request.body }) });
+            return Promise.resolve({ ok: true, status: 200 });
+          },
+          now: () => new Date(),
+          uid: process.getuid?.() ?? -1,
+        },
+        run.signal,
+      );
+      try {
+        await vi.waitFor(() => {
+          expect(presence.list().find((seen) => seen.holder === HOLDER)?.verify).toBe("off");
+          expect(sent.some((request) => request.body?.includes('"code":"sealed-holder-verify-off"') === true)).toBe(true);
+        }, { timeout: 30_000, interval: 50 });
+      } finally {
+        run.abort();
+        await running;
+      }
+      const alarm = sent.map((request) => (request.body === undefined ? null : (JSON.parse(request.body) as { code: string; reason: string | null }))).find((event) => event?.code === "sealed-holder-verify-off");
+      expect(alarm?.reason).toBe("sealed-age-missing");
+      const pings = sent.filter((request) => request.method === "GET").map((request) => request.url);
+      expect(pings).toEqual(failUrl === undefined ? [] : [failUrl]);
+      if (failUrl === undefined) expect(lines.join("\n")).toContain('"reason":"verify-off"');
+    }, 60_000);
+  }
 });

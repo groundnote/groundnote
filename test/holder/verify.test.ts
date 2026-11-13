@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { BoundedOnce } from "../../src/holder/events.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
 import { openState, type OpenedState } from "../../src/holder/state.js";
-import { DeferredBlobs, PIN_OVERDUE_MS, VerifyMemory, verifyRound, verifyTask, type VerifyDeps, type VerifyOutcome } from "../../src/holder/verify.js";
+import { DeferredBlobs, passingSshFailure, PIN_OVERDUE_MS, VerifyMemory, verifyRound, verifyTask, type VerifyDeps, type VerifyOutcome } from "../../src/holder/verify.js";
 import { encryptToRecipients, generateKey, type KeyIdentity } from "../../src/keys/age.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { parseVerifySkip, sha256Hex, type AttestationBody, type VerifyTask } from "../../src/sealed/channel.js";
@@ -521,5 +521,17 @@ describe("4e-2 after the review: waits, passing failures and bounds", () => {
     for (const hash of ["a", "b", "c"]) memory.set(hash, entry);
     expect([memory.get("a"), memory.size]).toEqual([undefined, 2]);
     expect(memory.get("c")).toEqual(entry);
+  });
+});
+
+describe("ssh-keygen failures of the days' check (security review R1)", () => {
+  it("only a failed start or a failed write before it is passing; EPIPE and other errors after the start are not", () => {
+    const errno = (code: string, syscall: string): Error => Object.assign(new Error(`invented ${code}`), { code, syscall });
+    expect(passingSshFailure(errno("ENOENT", "spawn /invented/ssh-keygen"))).toBe(true);
+    expect(passingSshFailure(errno("ENOENT", "mkdtemp"))).toBe(true);
+    expect(passingSshFailure(errno("EACCES", "open"))).toBe(true);
+    expect(passingSshFailure(errno("EPIPE", "write"))).toBe(false);
+    expect(passingSshFailure(errno("ECONNRESET", "read"))).toBe(false);
+    expect(passingSshFailure(new Error("invented"))).toBe(false);
   });
 });

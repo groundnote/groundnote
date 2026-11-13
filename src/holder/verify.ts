@@ -177,10 +177,20 @@ async function newDates(deps: VerifyDeps, task: VerifyTask, set: RecipientSet, d
     const verified = await verifyScopeStatement({ keygen: deps.keygen, instance: deps.instance, scope: task.scope }, epoch, DATES_NAMESPACE, { bytes, signature: dates.signature });
     return verified.ok ? { ok: true } : failed("sealed-dates-mismatch");
   } catch (error) {
-    // `runVerify` rejects only when `ssh-keygen` cannot be started or fed: no answer about the statement.
-    if (error instanceof Error && "code" in error) return { ok: "retry" };
+    if (passingSshFailure(error)) return { ok: "retry" };
+    // A failure after `ssh-keygen` started (a write to its stdin) is no proof of a passing state: a finding (fail-closed).
+    if (error instanceof Error && "code" in error) return failed("sealed-dates-mismatch");
     throw error;
   }
+}
+
+/**
+ * Only a failure to start `ssh-keygen` (`spawn`) or to write its files before the start (`mkdtemp`, `open`) says
+ * nothing about the statement (security review R1 of 4e-2); its time limit is reported as an invalid signature.
+ */
+export function passingSshFailure(error: unknown): boolean {
+  if (!(error instanceof Error) || !("syscall" in error) || typeof error.syscall !== "string") return false;
+  return error.syscall.startsWith("spawn") || error.syscall === "mkdtemp" || error.syscall === "open";
 }
 
 /**
