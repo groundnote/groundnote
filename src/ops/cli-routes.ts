@@ -29,6 +29,7 @@ export const CLI_ROUTES = {
   status: { method: "GET", path: "/v1/status", channel: "api" },
   sealedNext: { method: "GET", path: "/v1/sealed/:scope/next", channel: "api" },
   sealedCreate: { method: "POST", path: "/v1/sealed", channel: "api" },
+  sealedDates: { method: "GET", path: "/v1/sealed/dates", channel: "api" },
   sealedOperationDraft: { method: "POST", path: "/v1/sealed/operations", channel: "api" },
   sealedOperation: { method: "GET", path: "/v1/sealed/operations/:op", channel: "api" },
   sealedOperationSign: { method: "POST", path: "/v1/sealed/operations/:op/signature", channel: "api" },

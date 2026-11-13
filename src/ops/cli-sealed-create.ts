@@ -10,11 +10,13 @@ import { blobTierAllowed, canonicalJson, encryptionRecipients, parseSignedStatem
 import { DATES_NAMESPACE } from "../sealed/dates.js";
 import { MediaType, sealEnvelope, type EnvelopeContent } from "../sealed/envelope.js";
 import { openPinStore, PinStoreError, type PinStore } from "../sealed/pin-store.js";
+import { sealedRef } from "../sealed/ref.js";
 import { SealedKind, Sha256, Sid, Subject } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
-import { CommandError, CommandUsageError, emit, EXIT, isRecord, renderHuman, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, isParseArgsError, isRecord, renderHuman, type CommandIo } from "./cli-io.js";
+import { pinFirstLook, sha256Hex } from "./cli-sealed-dates.js";
 import { signingStart, sshSignWith, type SigningStart } from "./cli-sealed-sign.js";
 
 /**
@@ -166,7 +168,67 @@ async function signDates(io: CommandIo, start: SigningStart, version: DatedVersi
   return { dates_statement: text, dates_signature: signature };
 }
 
+/**
+ * Under `--json` every end other than exit 0 is one line `{error, message, stored}` (16.14 4e-4, R9): a usage error
+ * (exit 2), a refusal of the host and every failure before the `POST` (exit 1) with `stored: false`; what comes after
+ * the `201` carries `stored: true` and the ref already.
+ */
+function withStored(error: unknown): unknown {
+  const line = (code: string, message: string): Record<string, unknown> => ({ error: code, message, stored: false });
+  if (error instanceof CommandError) return error.body?.stored === undefined ? new CommandError(error.code, error.message, line(error.code, error.message), error.status) : error;
+  if (error instanceof CommandUsageError) return new CommandUsageError(error.message, error.code, error.issues, line(error.code, error.message));
+  if (isParseArgsError(error)) return new CommandUsageError(error.message, "usage", [], line("usage", error.message));
+  return error;
+}
+
 export async function sealedCreate(args: string[], io: CommandIo, sign: SignBytes = sshSignWith): Promise<number> {
+  try {
+    return await create(args, io, sign);
+  } catch (error) {
+    throw args.includes("--json") ? withStored(error) : error;
+  }
+}
+
+/** The days the CLI sealed, as `sealed dates` pins them: the hash of its own statement or null, and the days it signed. */
+interface OwnDays {
+  statement: string | null;
+  validUntil: string | null;
+  documentDate: string | null;
+}
+
+/**
+ * After the `201` (16.14 4e-4): the first-look line of the own version from the own signed data, whatever the answer
+ * says (S2), then `ref` and the days of the answered `SealedMeta` against it. Another value, or a pin another run wrote
+ * with other values, is the alarm `sealed-dates-mismatch` with the blob stored.
+ */
+function afterCreate(io: CommandIo, json: boolean | undefined, store: PinStore, own: OwnDays & { scope: string; sid: string }, answer: unknown): number {
+  const ref = sealedRef(own.scope, own.sid, 1);
+  let pinned: ReturnType<typeof pinFirstLook>;
+  try {
+    pinned = pinFirstLook(store.dir, { v: 1, sid: own.sid, n: 1, statement_sha256: own.statement === null ? null : sha256Hex(own.statement), valid_until: own.validUntil, document_date: own.documentDate });
+  } catch (error) {
+    if (!(error instanceof PinStoreError)) throw error;
+    const message = `${error.detail}; the blob is stored as ${ref}, its days are not pinned here`;
+    throw new CommandError(error.code, message, { error: error.code, message, stored: true, ref });
+  }
+  const answered = isRecord(answer) ? answer : {};
+  const same = answered.ref === ref && answered.valid_until === own.validUntil && answered.document_date === own.documentDate;
+  const reason = pinned === "differs" ? "pin" : same ? null : "answer";
+  if (reason === null) {
+    emit(io, json, answer, () => {
+      renderHuman(io, answered);
+    });
+    return EXIT.ok;
+  }
+  const message = reason === "pin"
+    ? `this machine pinned other days for ${ref} before; the blob is stored, the pin stays`
+    : `the host answered other days or another ref than this machine sealed and signed; the blob is stored as ${ref}`;
+  io.stderr(`ALARM sealed-dates-mismatch (${reason}): ${message}\n`);
+  if (json === true) io.stdout(`${JSON.stringify({ error: "sealed-dates-mismatch", reason, message, stored: true, ref })}\n`);
+  return EXIT.verifyFailed;
+}
+
+async function create(args: string[], io: CommandIo, sign: SignBytes): Promise<number> {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: OPTIONS });
   if (positionals.length > 0) throw new CommandUsageError("sealed create takes no argument: the value comes on stdin, never as an argument");
   const scope = parsed(ScopeName, values.scope, "--scope <s> with a valid scope name is required");
@@ -193,15 +255,20 @@ export async function sealedCreate(args: string[], io: CommandIo, sign: SignByte
   const check = fromStore(() => comparePin(store, kind, next.data));
   if (!check.ok && "alarm" in check) {
     io.stderr(`ALARM ${check.alarm}: ${check.message}; nothing sealed, the pin stays\n`);
-    if (values.json === true) io.stdout(`${JSON.stringify({ error: check.alarm, message: check.message })}\n`);
+    if (values.json === true) io.stdout(`${JSON.stringify({ error: check.alarm, message: check.message, stored: false })}\n`);
     return EXIT.verifyFailed;
   }
   if (!check.ok) throw new CommandError(check.code, check.message);
 
   const common = { v: 1 as const, scope, sid: next.data.sid, version: 1, kind, subject };
   const days = { ...(validUntil === undefined ? {} : { valid_until: validUntil }), ...(documentDate === undefined ? {} : { document_date: documentDate }) };
-  const signed = async (blob: Buffer): Promise<Record<string, string>> =>
-    signer === undefined ? days : { ...days, ...(await signDates(io, signer, { instance, scope, sid: next.data.sid, blob, validUntil, documentDate }, sign)) };
+  let statement: string | null = null;
+  const signed = async (blob: Buffer): Promise<Record<string, string>> => {
+    if (signer === undefined) return days;
+    const dates = await signDates(io, signer, { instance, scope, sid: next.data.sid, blob, validUntil, documentDate }, sign);
+    statement = dates.dates_statement;
+    return { ...days, ...dates };
+  };
   let answer: unknown;
   if (mediaType === undefined) {
     const blob = await sealTo(check.pinned, { ...common, form: "value", value: await readValue(io) });
@@ -220,8 +287,5 @@ export async function sealedCreate(args: string[], io: CommandIo, sign: SignByte
     form.append("blob", new Blob([blob], { type: "application/octet-stream" }), "blob.age");
     answer = (await callApi(io, credential, "sealedCreate", { form })).body;
   }
-  emit(io, values.json, answer, () => {
-    renderHuman(io, isRecord(answer) ? answer : {});
-  });
-  return EXIT.ok;
+  return afterCreate(io, values.json, store, { scope, sid: next.data.sid, statement, validUntil: validUntil ?? null, documentDate: documentDate ?? null }, answer);
 }

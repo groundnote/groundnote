@@ -24,9 +24,16 @@ export class CommandUsageError extends Error {
     message: string,
     readonly code = "usage",
     readonly issues: readonly { path: readonly PropertyKey[]; message: string }[] = [],
+    /** What `--json` prints on stdout instead of `{error, message, issues}`, for a command whose contract names its own line. */
+    readonly body?: Readonly<Record<string, unknown>>,
   ) {
     super(message);
   }
+}
+
+/** A refusal of `node:util` `parseArgs` (an unknown option, a missing value): a usage error like `CommandUsageError`. */
+export function isParseArgsError(error: unknown): error is Error {
+  return error instanceof TypeError && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS");
 }
 
 export interface Stdin {
