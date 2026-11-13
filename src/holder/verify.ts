@@ -33,8 +33,11 @@ export const MAX_VERIFY_PER_ROUND = 16;
 export const VERIFY_ROUND_MS = 90_000;
 /** A set unpinned this long raises `sealed-blob-set-pin-overdue`: the warning bound of doctor `sealed-unverified`. */
 export const PIN_OVERDUE_MS = 24 * 60 * 60_000;
-/** Passing failures of one ref before `sealed-verify-transient`. */
-export const TRANSIENT_ALARM_AFTER = 3;
+/**
+ * Passing failures of one blob hash in a process; at this one it is signed `ok: false` with `sealed-verify-transient`,
+ * so a blob that only ever fails passingly cannot stay unsigned.
+ */
+export const TRANSIENT_SIGN_AFTER = 3;
 /** Hashes remembered per process; the oldest go first and may be decrypted again. */
 export const MAX_CHECKED = 4096;
 
@@ -46,6 +49,7 @@ export type VerifyAlarm =
   | "sealed-blob-fields-changed"
   | "sealed-blob-mismatch"
   | "sealed-blob-set-unpinned"
+  | "sealed-verify-transient"
   | "sealed-dates-mismatch"
   | "sealed-blob-header"
   | "sealed-blob-stanza-type"
@@ -68,9 +72,13 @@ export type VerifyOutcome =
   | { action: "defer"; waiting: PinWait }
   | { action: "retry"; code: "sealed-blob-decrypt-transient" };
 
-/** What one process remembers of the blobs it checked: hash → the fields it checked them with and its attestation. */
+/**
+ * What one process remembers of the blobs it checked: hash → the fields it checked them with and its attestation, and
+ * hash → its passing failures so far. Both hold at most `limit` hashes, the oldest going first.
+ */
 export class VerifyMemory {
   private readonly checked = new Map<string, { fields: string; body: AttestationBody; ok: boolean }>();
+  private readonly passing = new Map<string, number>();
 
   constructor(private readonly limit: number = MAX_CHECKED) {}
 
@@ -89,6 +97,15 @@ export class VerifyMemory {
 
   get size(): number {
     return this.checked.size;
+  }
+
+  /** Counts one passing failure of `hash`; the number so far. */
+  failedPassingly(hash: string): number {
+    const count = (this.passing.get(hash) ?? 0) + 1;
+    this.passing.delete(hash);
+    if (this.passing.size >= this.limit) this.passing.delete(this.passing.keys().next().value ?? "");
+    this.passing.set(hash, count);
+    return count;
   }
 }
 
@@ -127,7 +144,7 @@ async function sign(deps: VerifyDeps, task: VerifyTask, ok: boolean): Promise<At
 }
 
 type Check = { ok: true } | { ok: false; alarm: VerifyAlarm } | { ok: "defer"; waiting: PinWait } | { ok: "retry" };
-const failed = (alarm: VerifyAlarm): Check => ({ ok: false, alarm });
+const failed = (alarm: VerifyAlarm): { ok: false; alarm: VerifyAlarm } => ({ ok: false, alarm });
 
 /** The version as served: what a `SealedDates` must name. */
 function servedVersion(deps: VerifyDeps, task: VerifyTask): Parameters<typeof datesMatch>[1] {
@@ -244,10 +261,13 @@ export async function verifyTask(deps: VerifyDeps, task: VerifyTask, signal?: Ab
   const blob = Buffer.from(task.blob, "base64");
   const before = await beforeDecryption(deps, task, blob);
   if (before.check.ok === "defer") return { action: "defer", waiting: before.check.waiting };
-  if (before.check.ok === "retry") return TRANSIENT;
   if (before.pin !== null) await deps.state.pinDates(before.pin);
-  const check = before.check.ok ? await unwrap(deps, task, blob, signal) : before.check;
-  if (check.ok === "retry" || check.ok === "defer") return TRANSIENT;
+  let check = before.check.ok === true ? await unwrap(deps, task, blob, signal) : before.check;
+  if (check.ok === "defer") return TRANSIENT;
+  if (check.ok === "retry") {
+    if (deps.memory.failedPassingly(task.blob_sha256) < TRANSIENT_SIGN_AFTER) return TRANSIENT;
+    check = failed("sealed-verify-transient");
+  }
   const body = await sign(deps, task, check.ok);
   if (body === null) return TRANSIENT;
   deps.memory.set(task.blob_sha256, { fields, body, ok: check.ok });
@@ -259,7 +279,7 @@ const refKey = (ref: SkipRef): string => `${ref.scope}/${ref.sid}@${String(ref.n
 const SKIPPABLE = /^s\d{4,12}$/;
 export const skippable = (ref: SkipRef): boolean => SKIPPABLE.test(ref.sid) && ref.n <= 999_999_999;
 
-type Entry = { ref: SkipRef; since: number; reported: boolean } & ({ kind: "pin"; waiting: PinWait } | { kind: "retry" });
+type Entry = { ref: SkipRef; since: number } & ({ kind: "pin"; waiting: PinWait } | { kind: "retry" });
 
 /**
  * The blobs this process deferred, sent as `skip`: those that wait for a pin go once the pin of their scope reached the
@@ -268,30 +288,18 @@ type Entry = { ref: SkipRef; since: number; reported: boolean } & ({ kind: "pin"
  */
 export class DeferredBlobs {
   private readonly waiting = new Map<string, Entry>();
-  private readonly failures = new Map<string, number>();
 
   /** True when the ref was not deferred before. */
   add(ref: SkipRef, waiting: PinWait, now: number): boolean {
     const key = refKey(ref);
     const known = this.waiting.get(key);
-    this.waiting.set(key, { ref, kind: "pin", waiting, since: known?.since ?? now, reported: known?.reported ?? false });
+    this.waiting.set(key, { ref, kind: "pin", waiting, since: known?.since ?? now });
     return known === undefined;
   }
 
-  /** Defers a passing failure to the next round; the number of passing failures of this ref so far. */
-  retry(ref: SkipRef, now: number): number {
-    const key = refKey(ref);
-    this.waiting.set(key, { ref, kind: "retry", since: now, reported: false });
-    const count = (this.failures.get(key) ?? 0) + 1;
-    this.failures.delete(key);
-    if (this.failures.size >= MAX_CHECKED) this.failures.delete(this.failures.keys().next().value ?? "");
-    this.failures.set(key, count);
-    return count;
-  }
-
-  /** A ref attested: its passing failures are forgotten. */
-  done(ref: SkipRef): void {
-    this.failures.delete(refKey(ref));
+  /** Defers a passing failure to the next round. */
+  retry(ref: SkipRef, now: number): void {
+    this.waiting.set(refKey(ref), { ref, kind: "retry", since: now });
   }
 
   /** At the start of a round: the passing failures are asked for again. */
@@ -299,16 +307,13 @@ export class DeferredBlobs {
     for (const [key, entry] of this.waiting) if (entry.kind === "retry") this.waiting.delete(key);
   }
 
-  /** Drops the refs whose pin moved; answers the sets that wait longer than `PIN_OVERDUE_MS`, each once. */
+  /** Drops the refs whose pin moved; answers the sets that wait longer than `PIN_OVERDUE_MS` (the round alarms each once). */
   release(state: Pick<OpenedState, "servedScopes" | "pinStore">, now: number): SkipRef[] {
     const overdue: SkipRef[] = [];
     for (const [key, entry] of this.waiting) {
       if (entry.kind !== "pin") continue;
       if (newestPin(state, entry.ref.scope, entry.waiting.tier) >= entry.waiting.epoch) this.waiting.delete(key);
-      else if (!entry.waiting.dates && !entry.reported && now - entry.since >= PIN_OVERDUE_MS) {
-        entry.reported = true;
-        overdue.push(entry.ref);
-      }
+      else if (!entry.waiting.dates && now - entry.since >= PIN_OVERDUE_MS) overdue.push(entry.ref);
     }
     return overdue;
   }
@@ -385,9 +390,8 @@ async function take(round: VerifyRound, task: VerifyTask, cut: AbortSignal): Pro
       return false;
     }
     if (outcome.action === "retry") {
-      const count = round.deferred.retry(ref, round.deps.now().getTime());
-      round.log("holder-verify-retry", { code: outcome.code, count });
-      if (count >= TRANSIENT_ALARM_AFTER) await alarm(round, "sealed-verify-transient", ref);
+      round.deferred.retry(ref, round.deps.now().getTime());
+      round.log("holder-verify-retry", { code: outcome.code });
       return !cut.aborted;
     }
     const added = round.deferred.add(ref, outcome.waiting, round.deps.now().getTime());
@@ -395,7 +399,6 @@ async function take(round: VerifyRound, task: VerifyTask, cut: AbortSignal): Pro
     if (added && outcome.waiting.dates) await round.send([{ code: "sealed-dates-pin-behind", scope: task.scope, ref: sealedRef(task.scope, task.sid, task.n) }]);
     return true;
   }
-  round.deferred.done(ref);
   if (outcome.alarm !== null) await alarm(round, outcome.alarm, ref);
   if (cut.aborted) return false;
   const posted = await round.request("POST", "/keyholder/v1/attestations", outcome.body, cut);

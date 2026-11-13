@@ -438,7 +438,7 @@ describe("4e-2 after the review: waits, passing failures and bounds", () => {
     state.release();
   });
 
-  it("a passing failure is never signed: deferred to the next round, sealed-verify-transient after 3", async () => {
+  it("a passing failure is not signed but deferred to the next round; the third of one hash is signed ok: false with sealed-verify-transient", async () => {
     const state = await pinned();
     const passing = Object.assign(() => Promise.resolve({ ok: false as const, code: "sealed-blob-decrypt-transient" as const }), { calls: 0 });
     const d = deps(state, passing);
@@ -446,10 +446,21 @@ describe("4e-2 after the review: waits, passing failures and bounds", () => {
     expect(await verifyTask(d, task)).toEqual({ action: "retry", code: "sealed-blob-decrypt-transient" });
     const h = host([task]);
     const r = round(d, h.request);
-    for (let i = 0; i < 3; i += 1) await verifyRound(r.round);
+    await verifyRound(r.round);
     expect(h.posted).toEqual([]);
-    expect(h.paths).toEqual(["/keyholder/v1/verify", "/keyholder/v1/verify?skip=acme/s0001@1", "/keyholder/v1/verify", "/keyholder/v1/verify?skip=acme/s0001@1", "/keyholder/v1/verify", "/keyholder/v1/verify?skip=acme/s0001@1"]);
+    expect(h.paths).toEqual(["/keyholder/v1/verify", "/keyholder/v1/verify?skip=acme/s0001@1"]);
+    expect(r.events).toEqual([]);
+    await verifyRound(r.round);
+    expect(h.posted.map((body) => JSON.parse(body.statement) as { sid: string; ok: boolean }).map((s) => `${s.sid} ${String(s.ok)}`)).toEqual(["s0001 false"]);
     expect(r.events).toEqual([{ code: "sealed-verify-transient", scope: "acme", ref: "groundnote:sealed/acme/s0001@1" }]);
+    state.release();
+  });
+
+  it("an ssh-keygen that cannot be started for the days' signature is passing: nothing decrypted, nothing signed", async () => {
+    const state = await pinned();
+    const d = { ...deps(state), keygen: join(tempDir("holder-verify-nokeygen-"), "ssh-keygen") };
+    expect(await verifyTask(d, await sealed())).toEqual({ action: "retry", code: "sealed-blob-decrypt-transient" });
+    expect(d.decrypt.calls).toBe(0);
     state.release();
   });
 

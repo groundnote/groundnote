@@ -17,7 +17,7 @@ All notable changes to this project are documented here. The format follows
   `sealed-blob-fields-changed`, `sealed-blob-mismatch`, `sealed-blob-set-unpinned`, `sealed-dates-mismatch`, the
   structure codes of `checkBlobStructure` (`sealed-blob-header`, `-stanza-type`, `-stanza-shape`, `-stanza-count`,
   `-recipient-types`, `-unknown-tag`, `-tag-twice`), `sealed-blob-set-pin-overdue` (a set unpinned for 24 hours) and
-  `sealed-verify-transient` (3 passing failures, which are never signed); a statement naming a strict epoch above the
+  `sealed-verify-transient` (the third passing failure of one blob, signed `ok: false`; only a missing plugin, a failed start and a time limit are passing, any other failure of `age` is a finding); a statement naming a strict epoch above the
   holder's pin defers the blob with the event `sealed-dates-pin-behind`. The holder file gains `identity` (0600) and
   `age` `{bin, plugin}` (`sealed-age-missing`, `sealed-age-untrusted`) and `heartbeat.fail_url`; a holder whose check
   fails runs without verification and shows it: alarm `sealed-holder-verify-off` every 5 minutes, `verify` in hello,

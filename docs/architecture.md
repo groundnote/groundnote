@@ -4390,11 +4390,13 @@ than `PIN_OVERDUE_MS` (24 hours, the warning bound of doctor `sealed-unverified`
 `sealed-blob-set-pin-overdue` once per process; a set at or below its pin that its history lacks (voided) is
 `ok: false` with the alarm `sealed-blob-set-unpinned`. (4) **Passing failures are never signed.** Only findings about
 the blob are signed `ok: false`: its hash, structure, kind floor, envelope, the days' statement, a signature that does
-not hold, the bound of stdout, and an `age` that names the file as undecryptable (stderr `no identity matched any of the
-recipients`, `failed to decrypt`, `incorrect HMAC`, `invalid header`; the first 4 KiB read, then zeroed). A failure to
-start `age` or `ssh-keygen`, a plugin that does not answer, any other exit of `age`, its time limit and the end of the
-round's budget are passing (`sealed-blob-decrypt-transient`): nothing is signed, the blob is deferred to the next round,
-and after 3 passing failures of one ref in a process the alarm `sealed-verify-transient` is raised once. The date pin
+not hold, the bound of stdout, and every exit of `age` that is not positively known as local. Passing
+(`sealed-blob-decrypt-transient`) are only: a failure to start `age` or `ssh-keygen`, the time limit, the end of the
+round's budget, and an `age` whose stderr (the first 4 KiB, then zeroed) names a missing plugin or hardware
+(`executable file not found in $PATH`, `Secure Enclave is not available`, `failed to start plugin`); an unknown message
+is a finding, so a host cannot build a blob that stays unsigned (fail-closed, decided by the coordinator on
+2026-11-13). A passing failure signs nothing and defers the blob to the next round; the third of one blob hash in a
+process (`TRANSIENT_SIGN_AFTER`) is signed `ok: false` with the alarm `sealed-verify-transient`. The date pin
 of a statement that passed is written before the decryption, so it stands also when the envelope then fails. A round
 of the poll takes at most 16 blobs within a budget of 90 s that cuts the blob in work (its requests and the child);
 with hello and chains (2 × 45 s) and the pause of 60 s the heartbeat's window of 5 minutes holds. A ref the `skip`
@@ -4405,7 +4407,8 @@ Residuals: the plaintext buffer and the canonical copy `parseEnvelope` compares 
 makes of the plaintext (the decoded text and the parsed envelope) cannot be and stay until garbage collection; the
 memory of checked hashes holds at most 4096 entries per process, the oldest go first and may be decrypted again; a
 pinned statement is compared with the served hash until 4j brings the maps of later generations; the overdue clock and
-the count of passing failures restart with the process.
+the count of passing failures restart with the process; an `age` or plugin of another version whose message for a
+missing plugin differs gives `ok: false` instead of a wait, which a new seal of the blob repairs.
 
 - Config (R11): holder file `identity` (the absolute path of the holder's `age-plugin-se` identity file) and `age`
   (proposed: `{bin, plugin}`, the absolute paths of `age` and `age-plugin-se`), read here. Both pass the check of

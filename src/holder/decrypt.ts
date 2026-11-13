@@ -78,16 +78,20 @@ export function trustedAge(config: Pick<HolderConfig, "identity" | "age">, right
   return { ok: true, age: { bin: bin.path, identity: identity.path, pluginDir: dirname(plugin.path) } };
 }
 
-/** What `age` says on stderr when the file itself cannot be decrypted with this identity (age 1.x); any other exit is passing. */
-const UNDECRYPTABLE = /no identity matched any of the recipients|failed to decrypt|incorrect HMAC|invalid header/;
+/**
+ * What `age` says on stderr when the plugin or its hardware is not there (age 1.x, age-plugin-se): only these exits are
+ * passing. Every other exit is a finding about the file, so a blob a host made to fail with an unknown message is
+ * signed `ok: false` and cannot stay unsigned (fail-closed).
+ */
+const LOCAL_TRANSIENT = /executable file not found in \$PATH|Secure Enclave is not available|failed to start plugin/;
 const STDERR_BYTES = 4096;
 
 /**
  * The production port: `age -d -i <identity>`, the blob on stdin, the plaintext from stdout into one buffer of at most
- * `sizeBucket` bytes, the first 4 KiB of stderr to tell a finding about the file from a passing failure. The child's
+ * `sizeBucket` bytes, the first 4 KiB of stderr to tell a missing plugin from a finding about the file. The child's
  * environment is exactly `PATH`. Past the bucket it is killed with `sealed-blob-decrypt-bound` (a finding); past
- * `timeoutMs`, when `signal` aborts, when it cannot start or ends for another reason it is
- * `sealed-blob-decrypt-transient`, never signed. Every chunk is zeroed once copied, the buffers on any failure.
+ * `timeoutMs`, when `signal` aborts, when it cannot start or names a missing plugin it is
+ * `sealed-blob-decrypt-transient`; any other exit is `sealed-blob-unwrap`. Every chunk is zeroed once copied, the buffers on any failure.
  */
 export function ageDecrypter(age: TrustedAge, options: { timeoutMs?: number } = {}): DecryptPort {
   return (blob, sizeBucket, signal) =>
@@ -136,7 +140,7 @@ export function ageDecrypter(age: TrustedAge, options: { timeoutMs?: number } = 
       child.on("close", (exit) => {
         if (cut !== null) finish({ ok: false, code: cut });
         else if (exit === 0) finish({ ok: true, plain: plain.subarray(0, at) });
-        else finish({ ok: false, code: UNDECRYPTABLE.test(stderr.subarray(0, errAt).toString("utf8")) ? "sealed-blob-unwrap" : "sealed-blob-decrypt-transient" });
+        else finish({ ok: false, code: LOCAL_TRANSIENT.test(stderr.subarray(0, errAt).toString("utf8")) ? "sealed-blob-decrypt-transient" : "sealed-blob-unwrap" });
       });
       if (signal?.aborted === true) onAbort();
       child.stdin.end(blob);

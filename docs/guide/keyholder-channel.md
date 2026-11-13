@@ -194,8 +194,9 @@ its state, watches its stop, sends events and a heartbeat, and verifies every `s
    `sealed-blob-mismatch`, `sealed-blob-set-unpinned`, `sealed-dates-mismatch`, and the structure codes
    `sealed-blob-header`, `sealed-blob-stanza-type`, `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`,
    `sealed-blob-recipient-types`, `sealed-blob-unknown-tag`, `sealed-blob-tag-twice`). A failure that says nothing
-   about the blob (`age` or `ssh-keygen` not started, a plugin that does not answer, the time limit) is never signed:
-   the blob is asked for again next round, and after 3 such failures the alarm `sealed-verify-transient` is raised. A
+   about the blob (`age` or `ssh-keygen` not started, a missing plugin, the time limit) is not signed at first: the
+   blob is asked for again next round, and the third such failure of one blob is signed `ok: false` with the alarm
+   `sealed-verify-transient`. Any other failure of `age` counts as a finding about the blob. A
    statement that names a strict epoch the holder has not pinned yet only defers its blob (event
    `sealed-dates-pin-behind`, no alarm) until the pin moved; a blob whose set the holder has not pinned waits as well
    and raises `sealed-blob-set-pin-overdue` after 24 hours. The days it has seen signed are pinned in `state_dir/date-pins.json`; a `state_dir` made before this file

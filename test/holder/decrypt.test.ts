@@ -56,8 +56,9 @@ describe("ageDecrypter: the child age (4e-2)", () => {
     expect(() => process.kill(recorded(fake).pid, 0)).toThrow();
   });
 
-  it("only an age that names the file undecryptable is sealed-blob-unwrap; any other exit, a failed start and the round's end are passing", async () => {
+  it("only a missing plugin, a failed start and the round's end are passing; any other exit, an unknown message too, is sealed-blob-unwrap", async () => {
     expect(await ageDecrypter(checked(fakeAge("undecryptable")))(BLOB, 4096)).toEqual({ ok: false, code: "sealed-blob-unwrap" });
+    expect(await ageDecrypter(checked(fakeAge("unknown")))(BLOB, 4096)).toEqual({ ok: false, code: "sealed-blob-unwrap" });
     expect(await ageDecrypter(checked(fakeAge("fail")))(BLOB, 4096)).toEqual({ ok: false, code: "sealed-blob-decrypt-transient" });
     const gone = checked(fakeAge("echo"));
     expect(await ageDecrypter({ ...gone, bin: join(dirname(gone.bin), "absent") })(BLOB, 4096)).toEqual({ ok: false, code: "sealed-blob-decrypt-transient" });
