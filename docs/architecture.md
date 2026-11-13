@@ -3626,12 +3626,13 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 protocol; the key-holder channel; the reference always-on holder with caps, journal and replay refusal; the sinks
 `endpoint` and `caller`; notifier events; full `sealed-verify` of `standard` blobs and doctor `sealed-unverified`; the
 host hardening of proposal §3.1: signed integrity manifest, root-session push and its setup guide), together with what
-16.5–16.9, D425, D427 and the build notes of 16.13 bind to PR 4, is cut into fifteen sub-PRs: 4a–4c, 4d-1, 4d-2,
-4e-1, 4e-1b, 4e-2, 4e-3, 4f-1, 4f-2, 4g–4j. Each ends like a sub-PR of 16.13: `pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs (this
+16.5–16.9, D425, D427 and the build notes of 16.13 bind to PR 4, is cut into sixteen sub-PRs: 4a–4c, 4d-1, 4d-2,
+4e-1, 4e-1b, 4e-2, 4e-3, 4e-4, 4f-1, 4f-2, 4g–4j. Each ends like a sub-PR of 16.13: `pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs (this
 section, cli.md, glossary, the operator guide where named) and a security review before the code review. The deviation is
 D434. Revised four times after the security review and the coordinator's review of 2026-11-11; 4e cut into
 4e-1–4e-3 and the holder's own unwrap made exact by the coordinator on 2026-11-12, and 4e-1b added the same day to bind
-`valid_until` and `document_date` through signed data. Finding ids: B1, B2,
+`valid_until` and `document_date` through signed data; 4e-4 proposed on 2026-11-13 (coordinator's decision of that day)
+to check the days on the reader's side against the reader's own pin (residual (e) of 4e-1b). Finding ids: B1, B2,
 R1–R11 and S3–S8 of the first round; T1–T5 of the second round's security review (T1 the holder stop outside the
 lock, T2 the fresh state, T3 revocations and stop read again before the journal line, T4 a `caller` value beside the
 outcome, T5 the rights of `state_dir`); U1–U7 of the third (U1 the state id, U2 operations older than a fresh state,
@@ -3747,7 +3748,9 @@ holder line 4d-1 → 4d-2 → 4e-1 → 4e-1b → 4e-2 → 4e-3; 4e-1b also needs
 4g (release on the host) needs 4b, 4d-1 and 4e-1b (its message carries `dates`, and scope 0048 must land before its
 0049); 4h (direct path, receipts) needs 4c and 4d-2 and comes before the holder
 releases anything (S3); 4i (release on the holder) needs 4e-2, 4f-1, 4g and 4h, and its
-manual proof runs only after 4e-3 has passed; 4j (re-seal) needs 4i. Writing sub-PRs
+manual proof runs only after 4e-3 has passed; 4j (re-seal) needs 4i. 4e-4 (the reader's check of the days) comes after
+4e-2 (decided by the coordinator on 2026-11-13) and before PR 5 adds readers of the days (`GET /v1/sealed`, `resolve`,
+the MCP tools); it shares `src/auth/scope-check.ts` and `src/ops/cli-routes.ts` with 4g. Writing sub-PRs
 never touch the same files at the same time.
 
 | Sub-PR | Needs | Migration | Config keys admitted | Manual proof |
@@ -3761,6 +3764,7 @@ never touch the same files at the same time.
 | 4e-1b binding of the days | 4c, 4e-1 | scope 0048 | – | with the MacBook proof of 4c |
 | 4e-2 verification on the holder | 4e-1b | – | holder file: `identity`, `age` | by 4e-3 |
 | 4e-3 operator proof of 4d-2 and 4e | 4e-2 | – | – | always-on holder's machine: one run, `--nach-neustart` at the next due reboot |
+| 4e-4 reader's check of the days | 4c, 4e-1b, after 4e-2 | – | – | with the MacBook proof of 4c |
 | 4f-1 integrity manifest | 4c, 4d-2 | ops 0044 | – | MacBook, Touch ID |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
 | 4g release on the host | 4b, 4d-1, 4e-1b | scope 0049 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
@@ -4362,8 +4366,8 @@ envelope inside the payload.
   again, so until a release (4i) or a re-seal (4j) of that version the host can change the columns of a bound version
   or add a day to an undated one, and every reader (`SealedMeta`, the MCP tools, the approval page, the export) sees
   the host's columns; the alarm comes only at 4i or 4j, and a day added to a version the holder saw undated is caught
-  by neither, since nothing is pinned for it (S1). Proposed follow-up, not in this cut: a reader-side CLI that checks
-  the statement against its own pin. (f) For PR 8 (an obligation): `sealed_version_dates` is append-only, its trigger
+  by neither, since nothing is pinned for it (S1). Cut as 4e-4 (proposed 2026-11-13): the reader's CLI checks the
+  statement against its own pin and pins what it saw, so a later change is the alarm on that machine. (f) For PR 8 (an obligation): `sealed_version_dates` is append-only, its trigger
   refuses every DELETE, so the deletion of sealed entries in PR 8 must cover this table too, as it covers the other
   sealed tables, or its rows outlive the version they bind.
 
@@ -4509,6 +4513,131 @@ missing plugin differs gives `ok: false` instead of a wait, which a new seal of 
   operator confirms once in the run: the one step the script cannot check itself.
 - In this repository 4e-3 is a docs-only PR: the result in 16.12 like the enrollment proof (time in UTC, commit,
   versions of age, age-plugin-se and macOS, the steps passed) and the open manual proofs of 4d-2 and 4e marked done.
+
+**4e-4 The reader's check of the days** (proposed on 2026-11-13 on the coordinator's decision of that day, D434; not
+built). It shrinks residual (e) of 4e-1b: the holder looks at a version only when it is served one, so between two
+looks the host can change the columns of a bound version or add a day to an undated one, and every reader sees the
+host's columns. A person on a machine with a pin store (D424) checks the version's `SealedDates` against the own pin of
+the strict chain instead of showing the columns, and pins what it saw, so a later change is an alarm on that machine.
+
+- **Readers today** (checked against the code on 2026-11-13): `SealedMeta` (`src/sealed/meta.ts`) is answered only by
+  `POST /v1/sealed`; `GET /v1/sealed`, `resolve` and the MCP tools come with PR 5 (16.10); the approval page names
+  sealed entries by kind and ref, never a day (`src/approval/sealed-views.ts`); the export carries `sealed_version` and
+  `sealed_version_dates` with statement and signature (4e-1b). `sealed_version` refuses every UPDATE by trigger
+  (scope 0040), so the days of a version never change honestly: any change a reader sees is the host's.
+- **Route** (additive, `/1` stays; 16.10 gains its row in the build): `GET /v1/sealed/dates?ref=` on the api channel
+  with the existing right `read`. Owner of every field is the host's read (`sealedDatesView` beside `sealedMeta` in
+  `src/sealed/meta.ts`); the tables keep their single writer `commitSeal`, the statement's fields their signer (4e-1b).
+
+  ```ts
+  const SealedDatesView = z.object({
+    contract: z.literal("groundnote-sealed/1"),
+    ref: SealedRef,                                   // exactly the ref asked; `@n` required
+    origin: SealedMeta.shape.origin,                  // stated by the host
+    valid_until: Day.nullable(), document_date: Day.nullable(),   // the columns SealedMeta shows
+    blob: z.object({ sha256: Sha256, tier: z.enum(["standard", "strict"]), epoch: z.number().int().min(1) }).strict(),
+                                                      // generation 1: the blob the statement names (4j keeps its row)
+    dates: z.object({ statement: SignedText, signature: SignedText }).strict().nullable(), // sealed_version_dates
+  }).strict();
+  ```
+
+  Order: the right before the ref, a query or a scope (operation `read_sealed_dates` → `read` in `OPERATION_RIGHT` of
+  `src/auth/scope-check.ts`; the 403 depends on rights and channel alone, R8, S2); `400 ref-invalid`, also for a ref
+  without `@n` (the pin is per version, and which version is the last stays host-asserted, 16.6); the grant's scope
+  (`scope-not-allowed`) before existence (5.2), then `409 sealed-off`, `409 sealed-scope-off` and a locked scope as on
+  the other routes of the scope; only then `404 sealed-unknown`, `404 version-unknown` (built in 4b). A grant with
+  `read` in the scope may learn existence anyway (PR 5 lists it); no other grant learns anything. No value, content,
+  label, subject, media type or size; no body, no spawn; the access line carries the outcome and no ref (as 4b).
+- **CLI** `groundnote sealed dates <ref> --instance <name> [--pin-dir <dir>] [--ssh-keygen <path>] [--json]` (api
+  grant with `read`), on the operator's machine like `sealed chain pin`. In this order:
+  1. The pin store of `--instance` and the ref's scope opened without `create` (its codes, exit 1); no strict epoch
+     pinned is `sealed-pin-behind` (exit 1); `ssh-keygen` trusted as in 4c (`sealed-ssh-keygen-untrusted`, exit 1). In
+     an SSH session it warns on stderr that a pin store on the host checks nothing against the host (a guard against a
+     slip, no boundary; it signs nothing, so unlike 4c it does not refuse).
+  2. The answer parsed strict; another `ref` than the one asked is the alarm `sealed-dates-mismatch` (reason `ref`).
+  3. **The reader's date pin first** (as S11 on the holder): `dates.jsonl` in the pin store's directory of instance and
+     scope, per (sid, `n`) one line `{v: 1, sid, n, statement_sha256: Sha256 | null, valid_until, document_date}` of
+     the first look. A pinned version answered with another statement (a missing one included), with a statement where
+     none was pinned, or with other days is the alarm `sealed-dates-mismatch` (reason `pin`); the pin stays.
+  4. Without `dates`: no day is `none` (exit 0); a day is shown as "stated by the host" with the code
+     `sealed-dates-unbound` (exit 1: the check could not be made, as `sealed-first-use-unchecked`), naming the origin
+     as the host states it: for an origin other than `client` "bound from PR 6 by `SealedConfirm`", for `client` "the
+     host refuses a client day without a statement since 4e-1b: sealed before, a row the host lost, or one it removed".
+  5. With `dates`: `parseSignedStatement` of `groundnote-sealed-dates` with canonical bytes (else the alarm, reason
+     `statement`); `instance` equal to `--instance` (else the alarm `sealed-instance-mismatch`); `datesMatch` of
+     `src/sealed/dates.ts` against the ref, the answered columns and `blob.sha256` (reason `fields`); the blob's strict
+     epoch from the own pins, never from the host: for `strict` `blob.epoch` must be a pinned strict epoch, for
+     `standard` a pinned standard epoch whose `strict_epoch` counts; an epoch above the own pins is `sealed-pin-behind`
+     (exit 1, nothing pinned); `datesEpochCovers` (reason `epoch`, S5); `strict_epoch` above the newest strict pin is
+     `sealed-pin-behind` (exit 1, nothing pinned: an honest host may run ahead), at or below it and not in the pin
+     history the alarm (reason `epoch`); then `verifyScopeStatement` against that pinned epoch (reason `signature`, the
+     signature code named). Passed: `bound` (exit 0), the days shown from the signed bytes with the signer's
+     fingerprint, the strict epoch and `at`.
+  6. A first look (bound, unbound or undated; never after `sealed-pin-behind` or an alarm) appends its line through
+     the pin store's lock and `writeAtomically` (0600, a new file renamed over the old one) before the output; a
+     failure is the pin store's code (exit 1). `src/ops/cli-sealed-dates.ts` is the file's only writer.
+
+  Exit codes: 0 bound or no day; 1 unbound, pin behind, pin store, a failed call; 2 usage; 3 alarm
+  (`sealed-dates-mismatch`, `sealed-instance-mismatch`), the pin unchanged, as the other pin alarms (D424). Without
+  `--json` the report goes to stderr as for `sealed chain verify`; with it exactly one line on stdout: `{ref, binding:
+  "signer" | "host" | "none", valid_until, document_date, origin, signer: {fingerprint, strict_epoch, at} | null, pinned:
+  "new" | "same" | null, alarm: {code, reason} | null, stopped: {code} | null}`. Host text passes `visible()` (4c).
+- **`sealed create`** (3e, 4e-1b) gains two steps after its `201`: it compares `ref`, `valid_until` and `document_date`
+  of the answered `SealedMeta` with what it sent and signed (another value is the alarm `sealed-dates-mismatch`,
+  reason `answer`, exit 3; the message says the blob is stored), and writes the first-look line of its own version
+  through `src/ops/cli-sealed-dates.ts` (the statement's hash, or null for an undated create), so the creator's machine
+  pins from the start.
+- **MCP and approval page: nothing in 4e-4.** No field joins `SealedMeta`: a flag the host sets would be its word
+  again and read as an assurance, and the statement would grow every agent answer by signed text no agent can check.
+  Bound for later PRs: the descriptions of `sealed_list` and `sealed_resolve` and the `SealedMeta` docs of PR 5 say the
+  days are stated by the host and checked only by `groundnote sealed dates` on a machine with a pin; an approval page
+  that shows a day (PR 6 or later) marks it "stated by the host" (under root the host can drop that mark: it guards an
+  honest host's reader against a misreading only); the days of `display` come from the holder (PR 6).
+- Migration: none (it reads `sealed_version`, `sealed_blob` of generation 1 and `sealed_version_dates` of scope 0040
+  and 0048). Config (R11): none. Right: `read`, existing.
+- Files: `src/http/routes/sealed.ts`, `src/sealed/meta.ts`, `src/auth/scope-check.ts`, `src/ops/cli-routes.ts`
+  (`sealedDates`), `src/ops/cli-sealed-dates.ts` (new), `src/ops/cli-sealed.ts` (dispatch),
+  `src/ops/cli-sealed-create.ts`; `src/sealed/dates.ts` stays as it is. Docs: 16.10, cli.md, glossary ("reader's date
+  pin"), D434.
+- Codes: host `400 ref-invalid`, `404 sealed-unknown`, `404 version-unknown`, `scope-not-allowed`, `409 sealed-off`,
+  `409 sealed-scope-off`; CLI `sealed-dates-mismatch` (alarm, exit 3, `reason` ∈ `ref`, `pin`, `statement`, `fields`,
+  `epoch`, `signature`, `answer`) and `sealed-dates-unbound` (exit 1), proposed under the names of the holder alarm and
+  the doctor finding of 4e-1b, with the same meaning; reused `sealed-pin-behind`, `sealed-instance-mismatch`,
+  `sealed-ssh-keygen-untrusted` and the pin store codes.
+- Tests: the route (`test/http/sealed-dates.test.ts`): 403 without `read` before the ref is parsed; `ref-invalid` for a
+  bad form and a ref without `@n`; for a scope outside the grant one byte-equal `scope-not-allowed` for an existing
+  and an unknown sid; off and scope off; unknown sid and `n`; a bound, an unbound and a host-sealed version; the answer
+  holds no value, label, subject or media type (strict schema); `ssh-keygen` never spawned; the access line without
+  a ref. The CLI (`test/ops/sealed-dates.test.ts`, an ed25519 test signer and a stubbed API): bound → 0 and pinned; each
+  field changed, another instance, a foreign signer, an epoch below the blob's and a non-canonical statement → 3,
+  nothing pinned; a `strict_epoch` or a standard set above the own pins → 1, nothing pinned, passing after `sealed chain
+  pin`; unbound with a day → 1 and pinned; undated → 0 and pinned; after a pin the statement removed, another validly
+  signed one, a changed day, and a day or a statement added to an unbound or undated version → 3, the pin unchanged;
+  another ref answered → 3; `dates.jsonl` with wider rights or unparsable → 1; the `--json` line of each outcome; the
+  warning in an SSH session. `test/ops/sealed-create.test.ts`: an answer with other days → 3 after the `POST`; the
+  first-look line of a dated and of an undated create.
+- Proof: the tests; with the open MacBook proof of 4c one `sealed dates` on its dated create, so a Secretive signature
+  passes the reader's path, recorded in 16.12 (R8).
+- Security review: a read route with the right before anything, scope before existence, no spawn and no new data on
+  the host; the verdict rests on the own pin and the signer's signature only; the pin file holds no value, label or
+  subject (sid, `n`, a hash, the days), 0600 under the pin store's lock; an alarm leaves the pin unchanged; days shown
+  from signed bytes when bound and marked when not.
+- Alternatives not taken: the statement in `SealedMeta` (above); a periodic look of the holder at its date pins
+  without a decryption (it would warn the holder, not the reader, and needs a new channel route and pins of undated
+  versions, a change of 4e-2: a possible later complement); a check of the export file (the export is the host's word
+  as well: a later `--export` of the same command at most).
+- Residuals after 4e-4: (1) a reader binds from its first look: what the host changed before it, or before a fresh
+  pin directory or another machine looked, shows as unbound (exit 1), not as the alarm (residual (a) on the reader's
+  side; the creator's machine is pinned from its create); (2) `origin` is the host's word: a root host can show a
+  client version whose statement it dropped as one it sealed itself, unbound until PR 6 binds those by
+  `SealedConfirm`; after that a dated version without any binding can become the alarm (an obligation for PR 6);
+  (3) the reader sees no blob: `blob.sha256` and the set of generation 1 are the host's word, so `blob_sha256` and the
+  floor of S5 are checked for consistency only, and that the statement names the version's real blob stays the
+  holder's check (4e-2, 4i, 4j); (4) every other reader (`SealedMeta`, the MCP tools of PR 5, a later approval page,
+  the export) still sees the host's columns, and a person checks only when it runs the command; (5) run on the host
+  itself the command checks nothing against a root host; (6) residual (c) of 4e-1b is unchanged; (7) for PR 8: the
+  reader's pins outlive a deleted version on the operator's machine (days only), and PR 8 decides whether `sealed
+  dates` drops them on `410`.
 
 **4f-1 Integrity manifest** (proposal §3.1 item 2; R5).
 
