@@ -11,6 +11,7 @@ import { OPS_COMMANDS, type OpsHandler } from "./cli-grants.js";
 import { commandHelp, generalHelp } from "./cli-help.js";
 import { CommandError, CommandUsageError, EXIT, isParseArgsError, renderHuman, type CommandIo, type OpsCall, type Stdin } from "./cli-io.js";
 import { opsCaller } from "./cli-ops-client.js";
+import { visible } from "./cli-sealed-sign.js";
 import { READ_COMMANDS } from "./cli-read.js";
 import { HOLDER_COMMANDS } from "./cli-holder.js";
 import { KEYHOLDER_COMMANDS } from "./cli-keyholder.js";
@@ -81,7 +82,8 @@ function report(io: CommandIo, json: boolean, name: string | undefined, error: u
     return EXIT.usage;
   }
   if (error instanceof CommandError) {
-    io.stderr(`${error.code}: ${error.message}\n`);
+    // Code and message may come from a host's answer: made visible, so they cannot steer the terminal (S1 of 4e-4).
+    io.stderr(`${visible(error.code)}: ${visible(error.message)}\n`);
     const extra = Object.fromEntries(Object.entries(error.body ?? {}).filter(([key]) => key !== "error" && key !== "message"));
     // Server text such as `remedy` and `next` of graph errors; framed like any answer (invariant 11).
     if (!json && Object.keys(extra).length > 0) renderHuman(io, extra);

@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { spawnRunner } from "../../src/backup/runner.js";
+import { failure } from "../../src/ops/cli-http.js";
 import type { CommandIo } from "../../src/ops/cli-io.js";
 import { pinFirstLook, readDatePins, sealedDates, type CheckDates } from "../../src/ops/cli-sealed-dates.js";
 import { canonicalJson, epochSha256, verifyScopeStatement } from "../../src/sealed/chain.js";
@@ -291,6 +292,38 @@ describe("groundnote sealed dates (16.14 4e-4)", () => {
     chmodSync(datesFile(unreadable), 0o200);
     const io = await dates(unreadable, view());
     expect([outcome(io), io.lines.length, io.err.trim()]).toEqual([[1, { code: "internal" }], 1, "internal: unexpected error (EACCES)"]);
+  });
+
+  it("prints a host's error made visible and takes a code out of form as unexpected-response (S1)", async () => {
+    const root = pinStore([strictSet(keys, 1)]);
+    const steering = await dates(root, { error: "erfunden-kaputt", message: "a\u001b[2Jb\r\nc‮" }, { status: 500 });
+    expect([outcome(steering), steering.err]).toEqual([[1, { code: "erfunden-kaputt" }], "erfunden-kaputt: a[U+001B][2Jb[U+000D][U+000A]c[U+202E]\n"]);
+    const code = await dates(root, { error: "x\u001b[31m", message: "erfunden" }, { status: 409 });
+    expect([outcome(code), code.err]).toEqual([[1, { code: "unexpected-response" }], "unexpected-response: HTTP 409 with an error code out of form\n"]);
+    const other = await run(["status"], { status: 409, answer: { error: "erfunden-kaputt", message: "\u001b]0;titel\u0007" } });
+    expect([other.code, other.err.split("\n")[0]]).toEqual([1, "erfunden-kaputt: [U+001B]]0;titel[U+0007]"]);
+    // Every control character but the line break that ends each line, and the bidi mark of the host's message.
+    const raw = (text: string): boolean => Array.from(text).some((ch) => (/\p{Cc}/u.test(ch) && ch !== "\n") || ch === "‮");
+    for (const r of [steering, code, other]) expect(raw(r.err)).toBe(false);
+  });
+
+  it("S1 at each place: failure() itself, report() for a CLI message with a path, and the stop of sealed dates", async () => {
+    const taken = failure(409, { error: "erfunden-kaputt", message: "\u001b[2J" });
+    expect([taken.code, taken.message]).toEqual(["erfunden-kaputt", "[U+001B][2J"]);
+    expect(failure(409, { error: "Erfunden", message: "m" }).code).toBe("unexpected-response");
+
+    const dir = tempDir("groundnote-submit-");
+    const file = join(dir, "kaputt\u001b[2J.json");
+    writeFileSync(file, Buffer.from([0xff, 0xfe]));
+    const submit = await run(["sealed", "chain", "submit", "acme", file]);
+    expect([submit.code, submit.err.split("\n")[0]]).toEqual([1, `sealed-statement-not-canonical: ${dir}/kaputt[U+001B][2J.json is not UTF-8`]);
+
+    const root = join(tempDir("groundnote-pins-"), "pins\u001b[2J");
+    mkdirSync(join(root, "inst-a", "acme"), { recursive: true, mode: 0o755 });
+    chmodSync(join(root, "inst-a", "acme"), 0o755);
+    const stop = await dates(root, view());
+    expect([outcome(stop), stop.err]).toEqual([[1, { code: "sealed-pin-store-permissions" }], expect.stringContaining("pins[U+001B][2J") as unknown]);
+    for (const r of [submit, stop]) expect(r.err).not.toContain("\u001b");
   });
 
   it("names no binding after an alarm or a stop and keeps the days as the host stated them (S3)", async () => {

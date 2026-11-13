@@ -156,7 +156,8 @@ function errnoOf(error: unknown): string | null {
 
 /**
  * A stop (exit 1): the command's own codes, the pin store's, read anywhere, and any file system error (`internal` with
- * the errno only, never a path or a stack), so every end past the arguments keeps its one `--json` line (R1, S4).
+ * the errno only, never a path or a stack), so every end past the arguments keeps its one `--json` line (R1, S4). The
+ * message may hold a host's or a path's text: whoever prints it on a terminal makes it visible first (S1).
  */
 export function stopOf(error: unknown): { code: string; message: string } | null {
   if (error instanceof CommandError) return { code: error.code, message: error.message };
@@ -310,7 +311,7 @@ export async function sealedDates(args: string[], io: CommandIo, check: CheckDat
       const stop = stopOf(error);
       if (stop === null) throw error;
       report.stopped = { code: stop.code };
-      io.stderr(`${stop.code}: ${stop.message}\n`);
+      io.stderr(`${visible(stop.code)}: ${visible(stop.message)}\n`);
       exit = EXIT.failed;
     }
   }

@@ -4698,7 +4698,18 @@ PR 5, which adds readers of the days.
   `sealed-dates-mismatch` with `reason` `pin`, `stored: true`, exit 3; a pin store failure after the `201` is exit 1
   with `{error, message, stored: true, ref}`. Usage errors of every command can carry their own `--json` line
   (`CommandUsageError.body`), so `sealed create` keeps its one form also at exit 2. The help footer names exit 4 for
-  `sealed dates` only.
+  `sealed dates` only. After the review and the security review (2026-11-14): every pin store error and every file
+  system error (`internal` with its errno only) of `sealed dates` is a stop with the one line, exit 1 (R1, S4); after an
+  alarm or a stop `binding` is null and the days stay the host's statement (S3); `<n>` of the ref is checked against
+  `N`, else a usage error. `sealed create` never passes a host's body through: `stored` and `ref` come from the CLI
+  alone, and every failure after the `201`, a file system error of the pin included, ends with exit 1 and `{error,
+  message, stored: true, ref}` (S2, S4). A host's error answer is taken as `CommandError` only with a code of the form
+  `^[a-z][a-z0-9-]{1,63}$` (else `unexpected-response`), its message made visible (`visible()` of 4c), and every code
+  and message the CLI prints on stderr for a failed command passes `visible()` (`report()` of `cli-run.ts`, `sealed
+  dates`, the stop of `sealed chain pin|verify`), so a host's text cannot steer the operator's terminal (S1). Residual
+  (security review, noted, not built): the API URL of the credential is not bound to `--instance`, so a reader whose
+  credential points at another host checks that host's answer against the pins of `--instance`; a statement of another
+  instance is the alarm, an undated or unbound answer is not.
 - Residuals after 4e-4: (1) a reader binds from its first look: what the host changed before it, or before a fresh
   pin directory or another machine looked, shows as unbound (exit 4) or, where the host dropped both the statement and
   the days of a bound version, as `none` (exit 0, "no day, as stated by the host"), never as the alarm (residual (a)
