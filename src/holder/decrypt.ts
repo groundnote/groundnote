@@ -6,7 +6,7 @@ import type { HolderConfig } from "./config.js";
 
 /**
  * The own unwrap of the always-on holder (docs/architecture.md §16.5, §16.14 4e-2): `age` with `age-plugin-se`
- * decrypts the whole blob with the holder's own identity alone. The plaintext lives in memory only: no `-o`, no
+ * decrypts the whole blob with the holder's own identity alone. The plaintext stays in memory only: no `-o`, no
  * temporary file, never logged; the caller zeroes it after the check. The X25519 adapter of the tests lies under
  * `test/holder/`, since AT-S3 keeps `src/keys/**` out of the holder's import closure.
  */

@@ -85,7 +85,9 @@ interface Seal {
 async function sealed(input: Seal = {}): Promise<VerifyTask> {
   const sid = input.sid ?? "s0001";
   const epoch = input.epoch ?? 1;
-  const content = { v: 1, scope: "acme", sid, version: 1, kind: "id-card-no", form: "value", subject: SUBJECT, value: VALUE, ...input.envelope } as EnvelopeContent;
+  // A document envelope holds `content_b64` instead of `value`, else its strict schema refuses it before P6 is reached.
+  const { value, ...base } = { v: 1, scope: "acme", sid, version: 1, kind: "id-card-no", form: "value", subject: SUBJECT, value: VALUE, ...input.envelope };
+  const content = (base.form === "document" ? base : { ...base, value }) as EnvelopeContent;
   const plain = sealEnvelope(content);
   const set = standardSet(keys, epoch, epoch === 1 ? 1 : 3);
   const blob = await encryptToRecipients(plain, set.recipients.map((recipient) => recipient.recipient));
@@ -145,7 +147,7 @@ describe("verifyTask: the envelope (P6) and the blob (4e-2)", () => {
       [{ envelope: { sid: "s0002" } }, "envelope-mismatch"],
       [{ envelope: { version: 2 } }, "envelope-mismatch"],
       [{ envelope: { kind: "passport-no" }, fields: { kind: "id-card-no" } }, "envelope-mismatch"],
-      [{ envelope: document, fields: { form: "value", media_type: null } }, "envelope-mismatch"],
+      [{ envelope: document, fields: { form: "value" } }, "envelope-mismatch"],
       [{ envelope: { subject: { type: "unresolved" } }, fields: { subject: SUBJECT } }, "envelope-mismatch"],
       // A PDF declared, HTML inside.
       [{ envelope: document, fields: { media_type: "application/pdf" } }, "envelope-mismatch"],
