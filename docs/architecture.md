@@ -4373,19 +4373,39 @@ among its own pins, the SHA-256 of the blob against `blob_sha256` (alarm `sealed
 (its code as the alarm), the kind floor (`sealed-blob-floor`), a `SealedDates` of a version not pinned, then the own
 unwrap, the length against `size_bucket`, `parseEnvelope` and P6 (`envelope-mismatch`). The child past its time limit
 is `sealed-blob-decrypt-bound` as past the bound of stdout; a plugin whose resolved name is not `age-plugin-se` is
-`sealed-age-untrusted`; `identity` passes the same check as `age` and its plugin. Three choices beyond the cut, open
-for the coordinator: (1) a failed check of `identity` or `age` does not refuse the start: the holder runs on without
-verification, logs `holder-verify-off` and sends the code once as an alarm event, so pins, stops, events and the
-heartbeat go on and doctor `sealed-unverified` keeps counting (the process tests of `keyholder run` have no age owned
-by root); (2) the same hash served with other fields is signed `full` with `ok: false` beside the alarm
-`sealed-blob-fields-changed`, without a decryption, so it does not hold `verify` until a restart; (3) two more waits
-defer a blob without event and alarm: a scope the holder has not pinned yet (until strict epoch 1) and a set above its
-pin (until that epoch of that tier); a set at or below its pin that its history lacks (voided) is `ok: false` with the
-alarm `sealed-blob-set-unpinned` (proposed). A round of the poll takes at most 16 blobs and starts none after 30 s, and
-ends at an attestation the host refuses (logged by status and code). `skip` carries the refs as they are, without
-percent-encoding; `nextVerifyTask` takes the skipped refs of its scope. Residuals: only the plaintext buffer is zeroed,
-not the strings `parseEnvelope` makes of it; the memory of checked hashes grows by one entry per blob and process; a
-pinned statement is compared with the served hash until 4j brings the maps of later generations.
+`sealed-age-untrusted`; `identity` passes the same check as `age` and its plugin, and is refused as well when group or
+others may read it (`mode & 0o044`). Decided by the coordinator on 2026-11-13 after the review:
+(1) **Verification off.** A failed check of `identity` or `age` does not refuse the start: stop, pins, events and the
+heartbeat matter more for operation, and a verification is never a reason to release. The state stays visible until
+it is fixed: the holder attests nothing, so no `ok: true` is said; it raises the alarm `sealed-holder-verify-off` (the
+check's code as `reason`) at the start and again every heartbeat period (5 minutes); `POST /keyholder/v1/hello` gains
+the field `verify` (`on` or `off`), which `GET /ops/keyholders` shows per holder and doctor reports as
+`sealed-holder-verify-off` (fail); and the heartbeat says it outside the host: with the optional
+`heartbeat.fail_url` (`https`, the fail endpoint of the dead-man check) the ping goes there instead of to
+`deadman_url`, without it the ping is withheld, so the dead-man check raises its alarm after its grace.
+(2) The same hash served with other fields is signed `full` with `ok: false` beside the alarm
+`sealed-blob-fields-changed`, without a decryption. (3) Two more waits defer a blob without event: a scope the holder
+has not pinned yet (until strict epoch 1) and a set above its pin (until that epoch of that tier); one that waits longer
+than `PIN_OVERDUE_MS` (24 hours, the warning bound of doctor `sealed-unverified`) raises the alarm
+`sealed-blob-set-pin-overdue` once per process; a set at or below its pin that its history lacks (voided) is
+`ok: false` with the alarm `sealed-blob-set-unpinned`. (4) **Passing failures are never signed.** Only findings about
+the blob are signed `ok: false`: its hash, structure, kind floor, envelope, the days' statement, a signature that does
+not hold, the bound of stdout, and an `age` that names the file as undecryptable (stderr `no identity matched any of the
+recipients`, `failed to decrypt`, `incorrect HMAC`, `invalid header`; the first 4 KiB read, then zeroed). A failure to
+start `age` or `ssh-keygen`, a plugin that does not answer, any other exit of `age`, its time limit and the end of the
+round's budget are passing (`sealed-blob-decrypt-transient`): nothing is signed, the blob is deferred to the next round,
+and after 3 passing failures of one ref in a process the alarm `sealed-verify-transient` is raised once. The date pin
+of a statement that passed is written before the decryption, so it stands also when the envelope then fails. A round
+of the poll takes at most 16 blobs within a budget of 90 s that cuts the blob in work (its requests and the child);
+with hello and chains (2 × 45 s) and the pause of 60 s the heartbeat's window of 5 minutes holds. A ref the `skip`
+form cannot carry (a sid past 12 digits or an `n` past 9) is never deferred: the round ends there and asks again next
+time. A served `strict` blob is refused before any check (`sealed-holder-channel-failed`), as `strict` waits for PR 6.
+A host's refusal of an attestation is logged with its status and only a code of the form `^[a-z][a-z0-9-]{1,63}$`.
+Residuals: the plaintext buffer and the canonical copy `parseEnvelope` compares with are zeroed, the strings JavaScript
+makes of the plaintext (the decoded text and the parsed envelope) cannot be and live until garbage collection; the
+memory of checked hashes holds at most 4096 entries per process, the oldest go first and may be decrypted again; a
+pinned statement is compared with the served hash until 4j brings the maps of later generations; the overdue clock and
+the count of passing failures restart with the process.
 
 - Config (R11): holder file `identity` (the absolute path of the holder's `age-plugin-se` identity file) and `age`
   (proposed: `{bin, plugin}`, the absolute paths of `age` and `age-plugin-se`), read here. Both pass the check of
