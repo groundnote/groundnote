@@ -16,7 +16,7 @@ import { JSON_FLAG } from "./cli-args.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
 import { CommandError, CommandUsageError, emit, EXIT, isParseArgsError, isRecord, renderHuman, type CommandIo } from "./cli-io.js";
-import { pinFirstLook, sha256Hex } from "./cli-sealed-dates.js";
+import { pinFirstLook, sha256Hex, stopOf } from "./cli-sealed-dates.js";
 import { signingStart, sshSignWith, type SigningStart } from "./cli-sealed-sign.js";
 
 /**
@@ -171,11 +171,13 @@ async function signDates(io: CommandIo, start: SigningStart, version: DatedVersi
 /**
  * Under `--json` every end other than exit 0 is one line `{error, message, stored}` (16.14 4e-4, R9): a usage error
  * (exit 2), a refusal of the host and every failure before the `POST` (exit 1) with `stored: false`; what comes after
- * the `201` carries `stored: true` and the ref already.
+ * the `201` is a `StoredFailure` and carries `stored: true` and the ref already. A host's body never passes through: its
+ * `stored` or `ref` would be the host's word (S2 of the security review).
  */
 function withStored(error: unknown): unknown {
   const line = (code: string, message: string): Record<string, unknown> => ({ error: code, message, stored: false });
-  if (error instanceof CommandError) return error.body?.stored === undefined ? new CommandError(error.code, error.message, line(error.code, error.message), error.status) : error;
+  if (error instanceof StoredFailure) return error;
+  if (error instanceof CommandError) return new CommandError(error.code, error.message, line(error.code, error.message), error.status);
   if (error instanceof CommandUsageError) return new CommandUsageError(error.message, error.code, error.issues, line(error.code, error.message));
   if (isParseArgsError(error)) return new CommandUsageError(error.message, "usage", [], line("usage", error.message));
   return error;
@@ -188,6 +190,9 @@ export async function sealedCreate(args: string[], io: CommandIo, sign: SignByte
     throw args.includes("--json") ? withStored(error) : error;
   }
 }
+
+/** A failure after the host stored the blob: the CLI's own `--json` line with `stored: true` and the ref it sealed. */
+class StoredFailure extends CommandError {}
 
 /** The days the CLI sealed, as `sealed dates` pins them: the hash of its own statement or null, and the days it signed. */
 interface OwnDays {
@@ -203,14 +208,19 @@ interface OwnDays {
  */
 function afterCreate(io: CommandIo, json: boolean | undefined, store: PinStore, own: OwnDays & { scope: string; sid: string }, answer: unknown): number {
   const ref = sealedRef(own.scope, own.sid, 1);
-  let pinned: ReturnType<typeof pinFirstLook>;
   try {
-    pinned = pinFirstLook(store.dir, { v: 1, sid: own.sid, n: 1, statement_sha256: own.statement === null ? null : sha256Hex(own.statement), valid_until: own.validUntil, document_date: own.documentDate });
+    return settle(io, json, store, { ...own, ref }, answer);
   } catch (error) {
-    if (!(error instanceof PinStoreError)) throw error;
-    const message = `${error.detail}; the blob is stored as ${ref}, its days are not pinned here`;
-    throw new CommandError(error.code, message, { error: error.code, message, stored: true, ref });
+    // Every failure after the `201`, a file system error of the pin included (S4): exit 1, the blob stored, its ref ours.
+    const stop = stopOf(error) ?? { code: "internal", message: "unexpected error" };
+    const message = `${stop.message}; the blob is stored as ${ref}, its days are not pinned here`;
+    throw new StoredFailure(stop.code, message, { error: stop.code, message, stored: true, ref });
   }
+}
+
+function settle(io: CommandIo, json: boolean | undefined, store: PinStore, own: OwnDays & { sid: string; ref: string }, answer: unknown): number {
+  const { ref } = own;
+  const pinned = pinFirstLook(store.dir, { v: 1, sid: own.sid, n: 1, statement_sha256: own.statement === null ? null : sha256Hex(own.statement), valid_until: own.validUntil, document_date: own.documentDate });
   const answered = isRecord(answer) ? answer : {};
   const same = answered.ref === ref && answered.valid_until === own.validUntil && answered.document_date === own.documentDate;
   const reason = pinned === "differs" ? "pin" : same ? null : "answer";

@@ -150,6 +150,21 @@ function fromStore<T>(read: () => T): T {
   }
 }
 
+function errnoOf(error: unknown): string | null {
+  return error instanceof Error && "code" in error && typeof error.code === "string" && /^E[A-Z]{1,15}$/.test(error.code) ? error.code : null;
+}
+
+/**
+ * A stop (exit 1): the command's own codes, the pin store's, read anywhere, and any file system error (`internal` with
+ * the errno only, never a path or a stack), so every end past the arguments keeps its one `--json` line (R1, S4).
+ */
+export function stopOf(error: unknown): { code: string; message: string } | null {
+  if (error instanceof CommandError) return { code: error.code, message: error.message };
+  if (error instanceof PinStoreError) return { code: error.code, message: error.detail };
+  const errno = errnoOf(error);
+  return errno === null ? null : { code: "internal", message: `unexpected error (${errno})` };
+}
+
 function strictPins(store: PinStore): StrictRecipientSet[] {
   return store.history("strict").flatMap((pin) => (pin.set.tier === "strict" ? [pin.set] : []));
 }
@@ -256,10 +271,11 @@ const OPTIONS = { ...JSON_FLAG, instance: { type: "string" }, "pin-dir": { type:
 function targetOf(positionals: readonly string[], instance: string | undefined): Target {
   const ref = positionals.length === 1 ? SealedVersionRef.safeParse(positionals[0]) : undefined;
   const match = ref?.success === true ? SEALED_REF.exec(ref.data) : null;
-  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) throw new CommandUsageError("sealed dates needs exactly one ref groundnote:sealed/<scope>/<sid>@<n>");
+  const n = N.safeParse(Number(match?.[3]));
+  if (match?.[1] === undefined || match[2] === undefined || !n.success) throw new CommandUsageError("sealed dates needs exactly one ref groundnote:sealed/<scope>/<sid>@<n>");
   const name = ScopeName.safeParse(instance);
   if (!name.success) throw new CommandUsageError("--instance <name> with the instance's name is required");
-  return { ref: match[0], instance: name.data, scope: match[1], sid: match[2], n: Number(match[3]) };
+  return { ref: match[0], instance: name.data, scope: match[1], sid: match[2], n: n.data };
 }
 
 /** The pin store of `--instance` and the ref's scope (never created here), its strict pin and the trusted `ssh-keygen`. */
@@ -284,15 +300,17 @@ export async function sealedDates(args: string[], io: CommandIo, check: CheckDat
     const { store, keygen } = start(io, target, values);
     exit = await look({ io, target, store, keygen, check, report });
   } catch (error) {
-    if (!(error instanceof Alarm) && !(error instanceof CommandError)) throw error;
-    Object.assign(report, { signer: null, pinned: null, unbound: null });
+    // After an alarm or a stop nothing is bound: `binding` is null, the days stay what the host stated (S3).
+    Object.assign(report, { binding: null, signer: null, pinned: null, unbound: null });
     if (error instanceof Alarm) {
       report.alarm = { code: error.code, reason: error.reason };
       io.stderr(`ALARM ${error.code}${error.reason === null ? "" : ` (${error.reason})`}: ${target.ref}: ${error.message}; the pin stays\n`);
       exit = EXIT.verifyFailed;
     } else {
-      report.stopped = { code: error.code };
-      io.stderr(`${error.code}: ${error.message}\n`);
+      const stop = stopOf(error);
+      if (stop === null) throw error;
+      report.stopped = { code: stop.code };
+      io.stderr(`${stop.code}: ${stop.message}\n`);
       exit = EXIT.failed;
     }
   }

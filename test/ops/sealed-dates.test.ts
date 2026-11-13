@@ -275,5 +275,28 @@ describe("groundnote sealed dates (16.14 4e-4)", () => {
     const help = await run(["sealed", "dates", "--help"]);
     expect(help.code).toBe(0);
     for (const text of ["Exit codes: 0 bound", "1 a failed call", "2 usage", "3 the alarm sealed-dates-mismatch", "4 sealed-dates-unbound"]) expect(help.err).toContain(text);
+    const huge = await dates(root, view(), { ref: "groundnote:sealed/acme/s0001@99999999999999999999" });
+    expect([huge.code, huge.calls.length]).toEqual([2, 0]);
+  });
+
+  it("ends a pin store or file system error read anywhere with exit 1 and its one line (review R1, S4)", async () => {
+    const open = pinStore([strictSet(keys, 1), standardSet(keys, 1, 1)]);
+    chmodSync(join(pinDir(open), "standard.jsonl"), 0o644);
+    const standard = await dates(open, view({ blob: { sha256: BLOB, tier: "standard", epoch: 1 } }));
+    expect([outcome(standard), standard.lines.length, standard.err]).toEqual([[1, { code: "sealed-pin-store-permissions" }], 1, expect.stringMatching(/^sealed-pin-store-permissions: .*open to group or others/) as unknown]);
+    expect(standard.err).not.toContain("    at ");
+
+    const unreadable = pinStore([strictSet(keys, 1)]);
+    writeFileSync(datesFile(unreadable), "", { mode: 0o200 });
+    chmodSync(datesFile(unreadable), 0o200);
+    const io = await dates(unreadable, view());
+    expect([outcome(io), io.lines.length, io.err.trim()]).toEqual([[1, { code: "internal" }], 1, "internal: unexpected error (EACCES)"]);
+  });
+
+  it("names no binding after an alarm or a stop and keeps the days as the host stated them (S3)", async () => {
+    const alarm = await dates(pinStore([strictSet(keys, 1)]), view({ dates: signed({}, stranger) }));
+    expect([alarm.code, alarm.json?.binding, alarm.json?.valid_until]).toEqual([3, null, "2027-01-31"]);
+    const stop = await dates(pinStore([strictSet(keys, 1)]), view({ dates: signed({ strict_epoch: 2 }) }));
+    expect([stop.code, stop.json?.binding, stop.json?.valid_until]).toEqual([1, null, "2027-01-31"]);
   });
 });

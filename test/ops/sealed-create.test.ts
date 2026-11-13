@@ -465,5 +465,40 @@ describe("sealed create with signed days (16.14 4e-1b)", () => {
       const r = await run(["sealed", "create", "--scope", "acme", "--kind", "unbekannt", "--subject", `entity/${h.entity}`, "--instance", "inst-a", "--pin-dir", h.root, "--json"], { env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt }, fetch: h.fetchApp, home: h.home, stdin: stdinOf(VALUE) });
       expect([r.code, JSON.parse(r.out), pins(h), count(h)]).toEqual([1, expect.objectContaining({ stored: false }), [], { n: 0 }]);
     });
+
+    it("never passes a host's stored or ref through: a 409 on next with both in its body is stored false without a ref (S2)", async () => {
+      const h = await datedHost();
+      const fetchApp = h.fetchApp;
+      h.fetchApp = (input, init) =>
+        init?.method === "POST" ? fetchApp(input, init) : Promise.resolve(Response.json({ error: "sealed-no-sealing-head", message: "erfunden", stored: true, ref: "groundnote:sealed/acme/s9999@1" }, { status: 409 }));
+      const r = await dated(h, []);
+      expect([r.code, JSON.parse(r.out)]).toEqual([1, { error: "sealed-no-sealing-head", message: "erfunden", stored: false }]);
+    });
+
+    it("raises the alarm pin with stored true when this machine pinned its own (sid, 1) with other values before (R2)", async () => {
+      const h = await datedHost();
+      const dir = join(h.root, "inst-a", "acme");
+      writeFileSync(join(dir, "dates.jsonl"), `${JSON.stringify({ v: 1, sid: "s0001", n: 1, statement_sha256: null, valid_until: "2026-01-01", document_date: null })}\n`, { mode: 0o600 });
+      const before = readFileSync(join(dir, "dates.jsonl"), "utf8");
+      const r = await dated(h, []);
+      expect([r.code, count(h), JSON.parse(r.out)]).toEqual([3, { n: 1 }, { error: "sealed-dates-mismatch", reason: "pin", message: expect.any(String) as unknown, stored: true, ref: REF }]);
+      expect(readFileSync(join(dir, "dates.jsonl"), "utf8")).toBe(before);
+    });
+
+    it("ends a pin store or file system failure after the 201 with exit 1, stored true and the own ref (R2, S4)", async () => {
+      for (const [name, prepare, code] of [
+        ["busy", (dir: string) => {
+          writeFileSync(join(dir, "dates.lock"), "", { mode: 0o600 });
+        }, "sealed-pin-store-busy"],
+        ["unreadable", (dir: string) => {
+          writeFileSync(join(dir, "dates.jsonl"), "", { mode: 0o200 });
+        }, "internal"],
+      ] as const) {
+        const h = await datedHost();
+        prepare(join(h.root, "inst-a", "acme"));
+        const r = await dated(h, []);
+        expect([r.code, count(h), JSON.parse(r.out)], name).toEqual([1, { n: 1 }, { error: code, message: expect.stringContaining(`the blob is stored as ${REF}`) as unknown, stored: true, ref: REF }]);
+      }
+    });
   });
 });
