@@ -101,8 +101,8 @@ docker port groundnote
 ## On the always-on holder's machine
 
 The holder dials the channel from its own machine, as its own user (the holder user), never as root. It releases
-nothing yet: releases come with a later part of the sealed store, and until then the holder only pins its chains,
-keeps its state, watches its stop and sends events and a heartbeat.
+nothing yet: releases come with a later part of the sealed store, and until then the holder pins its chains, keeps
+its state, watches its stop, sends events and a heartbeat, and verifies every `standard` blob the host serves.
 
 1. Write the holder's file `groundnote-holder.json` (0600, owned by the holder user). Every path is absolute; both
    URLs are `https`, any other scheme is refused. All values here are invented:
@@ -116,6 +116,8 @@ keeps its state, watches its stop and sends events and a heartbeat.
      "auth_key": "/Users/holder/.groundnote/auth",
      "signing_key": "/Users/holder/.groundnote/signing",
      "ssh_keygen": "/usr/bin/ssh-keygen",
+     "identity": "/Users/holder/.groundnote/age-identity.txt",
+     "age": { "bin": "/usr/local/libexec/groundnote/age", "plugin": "/usr/local/libexec/groundnote/age-plugin-se" },
      "state_dir": "/Users/holder/.groundnote/state",
      "heartbeat": { "deadman_url": "https://<your dead-man check>/<its id>" },
      "notifier_url": "https://<your notifier>/<its hook>"
@@ -128,6 +130,20 @@ keeps its state, watches its stop and sends events and a heartbeat.
    `instance` is the instance name of `groundnote.json`. The dead-man check raises its alarm after 15 minutes without
    a ping; the holder pings every 5 minutes with a plain GET and nothing else, and only while its own loop keeps
    working: a holder that hangs falls silent.
+
+   `identity` is the holder's `age-plugin-se` identity file (0600, owned by the holder user; readable by group or
+   others it is refused), `age` the absolute paths of `age` and `age-plugin-se`.
+   The holder checks all three like `ssh_keygen`: resolved through symlinks, the file and every directory above it
+   owned by root or the holder user and writable by neither group nor others, and the plugin's resolved name must be
+   `age-plugin-se` (`sealed-age-missing`, `sealed-age-untrusted`). Homebrew's copies belong to the admin user and
+   are refused, so install both binaries into a directory every level of which belongs to root, for example
+   `/usr/local/libexec/groundnote/` (an administrator does this once; the holder never writes there). The child `age`
+   gets exactly one environment variable, `PATH`, set to the plugin's directory. A holder whose `identity` or `age`
+   fails the check still starts (stop, pins and heartbeat go on) but verifies nothing, and says so until it is fixed
+   and the service restarted: the alarm `sealed-holder-verify-off` with the code at the start and every 5 minutes,
+   doctor `sealed-holder-verify-off` (fail) on the host, and the heartbeat goes to `heartbeat.fail_url`, the fail
+   endpoint of your dead-man check, if you set one (`"heartbeat": {"deadman_url": "…", "fail_url": "…/fail"}`), or is
+   withheld, so the dead-man check raises its alarm after its grace.
 
 2. Bootstrap each scope once, on this machine, with an expectation file (`groundnote-sealed-expect/1`, 0600) of the
    values a person compared over a second channel, the same file `sealed chain pin --expect` takes:
@@ -160,6 +176,31 @@ keeps its state, watches its stop and sends events and a heartbeat.
    ```sh
    groundnote keyholder run --config ~/.groundnote/groundnote-holder.json
    ```
+
+   The decryption must never leave a core dump with plaintext in it. Node cannot set the limit for the child it
+   starts, so the launchd job sets it: `HardResourceLimits` with `Core` 0 in the job's plist, which the child
+   inherits. A start by hand inherits the shell's limit; set it first, in a subshell:
+
+   ```sh
+   (ulimit -c 0; exec groundnote keyholder run --config ~/.groundnote/groundnote-holder.json)
+   ```
+
+   In every poll the holder asks `GET /keyholder/v1/verify` for the oldest blob it has not attested, one at a time,
+   also while a stop stands. Before it decrypts, it checks its date pin, the blob's set among its own pins, the blob's
+   hash, its structure, the kind floor and a signer's `SealedDates`; then `age` decrypts the blob in memory (60 s at
+   most, never more output than `size_bucket`), and the envelope is compared field by field. It signs a `full`
+   attestation with `ok` true or false; a finding is an alarm with its code (`envelope-mismatch`,
+   `sealed-blob-floor`, `sealed-blob-unwrap`, `sealed-blob-decrypt-bound`, `sealed-blob-fields-changed`,
+   `sealed-blob-mismatch`, `sealed-blob-set-unpinned`, `sealed-dates-mismatch`, and the structure codes
+   `sealed-blob-header`, `sealed-blob-stanza-type`, `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`,
+   `sealed-blob-recipient-types`, `sealed-blob-unknown-tag`, `sealed-blob-tag-twice`). A failure that says nothing
+   about the blob (`age` or `ssh-keygen` not started, a missing plugin, the time limit) is not signed at first: the
+   blob is asked for again next round, and the third such failure of one blob is signed `ok: false` with the alarm
+   `sealed-verify-transient`. Any other failure of `age` counts as a finding about the blob. A
+   statement that names a strict epoch the holder has not pinned yet only defers its blob (event
+   `sealed-dates-pin-behind`, no alarm) until the pin moved; a blob whose set the holder has not pinned waits as well
+   and raises `sealed-blob-set-pin-overdue` after 24 hours. The days it has seen signed are pinned in `state_dir/date-pins.json`; a `state_dir` made before this file
+   existed does not start (`sealed-holder-state-corrupt`) until `keyholder reset-state`.
 
    The first start in an empty `state_dir` is a **fresh state**: a new state id, every core file written, and the
    event `sealed-holder-fresh`, which `run` sends also when `first-use` or `reset-state` made the state. The holder

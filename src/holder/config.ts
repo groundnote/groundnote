@@ -6,8 +6,9 @@ import { HolderId, Sha256 } from "../sealed/statements.js";
 
 /**
  * The holder's file `groundnote-holder.json` (docs/architecture.md §16.14 4d-2), read on the always-on holder's machine
- * only. Strict: a key is admitted in the sub-PR that reads it (R11), so `identity`, `age`, `direct`, `caps`, `endpoints`
- * and `pre_release_check` are refused until 4e, 4h and 4i. Paths are absolute; `state_dir` holds the durable state.
+ * only. Strict: a key is admitted in the sub-PR that reads it (R11), so `direct`, `caps`, `endpoints` and
+ * `pre_release_check` are refused until 4h and 4i; `identity` and `age` are read by the verification of 4e-2. Paths are
+ * absolute; `state_dir` holds the durable state.
  */
 
 export type HolderCode =
@@ -23,7 +24,9 @@ export type HolderCode =
   | "sealed-first-use-mismatch"
   | "sealed-first-use-no-bootstrap"
   | "sealed-ssh-keygen-missing"
-  | "sealed-ssh-keygen-untrusted";
+  | "sealed-ssh-keygen-untrusted"
+  | "sealed-age-missing"
+  | "sealed-age-untrusted";
 
 export class HolderError extends Error {
   constructor(
@@ -71,8 +74,12 @@ export const HolderConfig = z
     auth_key: AbsolutePath,
     signing_key: AbsolutePath,
     ssh_keygen: AbsolutePath,
+    // The holder's `age-plugin-se` identity file and the binaries that decrypt with it (16.14 4e-2).
+    identity: AbsolutePath,
+    age: z.object({ bin: AbsolutePath, plugin: AbsolutePath }).strict(),
     state_dir: AbsolutePath,
-    heartbeat: z.object({ deadman_url: HttpsUrl }).strict(),
+    // `fail_url`: the dead-man check's fail endpoint, pinged instead while verification is off (16.14 4e-2).
+    heartbeat: z.object({ deadman_url: HttpsUrl, fail_url: HttpsUrl.optional() }).strict(),
     notifier_url: HttpsUrl,
   })
   .strict();

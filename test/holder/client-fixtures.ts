@@ -13,6 +13,8 @@ export function holderConfig(holder: string, auth: SshTestKey, url: string, pin:
     auth_key: auth.path,
     signing_key: auth.path,
     ssh_keygen: KEYGEN,
+    identity: "/invented/holder/identity",
+    age: { bin: "/invented/libexec/age", plugin: "/invented/libexec/age-plugin-se" },
     state_dir: join(tempDir("holder-client-"), "state"),
     heartbeat: { deadman_url: "https://127.0.0.1:9/ping" },
     notifier_url: "https://127.0.0.1:9/events",

@@ -238,6 +238,27 @@ describe("fresh start and layout (T2, U5, V2)", () => {
     expect(codeOf(() => openState(input(other)))).toBe("sealed-holder-state-corrupt");
   });
 
+  it("date-pins.json (4e-1b): unparsable or another form is corrupt, and a state of the 4d-2 layout without it needs reset-state", async () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    await state.pinDates({ scope: "acme", sid: "s0001", n: 1, sha256: "a".repeat(64) });
+    await state.pinDates({ scope: "acme", sid: "s0001", n: 1, sha256: "b".repeat(64) });
+    state.release();
+    const again = openState(input(dir));
+    again.release();
+    expect(again.datePins()).toEqual([{ scope: "acme", sid: "s0001", n: 1, sha256: "a".repeat(64) }]);
+    for (const text of ["{", '{"v":1,"pins":[{"scope":"acme"}]}\n', '{"v":1}\n']) {
+      writeFileSync(join(dir, "date-pins.json"), text, { mode: 0o600 });
+      expect(codeOf(() => openState(input(dir)))).toBe("sealed-holder-state-corrupt");
+    }
+    const old = stateDir();
+    openState(input(old)).release();
+    rmSync(join(old, "date-pins.json"));
+    const file = stateJson(old) as unknown as Record<string, unknown>;
+    writeFileSync(join(old, "state.json"), `${JSON.stringify({ ...file, layout: CORE_FILES.filter((name) => name !== "date-pins.json") })}\n`, { mode: 0o600 });
+    expect(codeOf(() => openState(input(old)))).toBe("sealed-holder-state-corrupt");
+  });
+
   it("without state.json beside only empty core files (a fresh start cut short) it starts fresh", () => {
     const dir = stateDir();
     const first = openState(input(dir));
