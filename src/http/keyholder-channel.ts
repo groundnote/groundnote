@@ -18,6 +18,7 @@ import {
   CHANNEL_MESSAGE_HEADER,
   CHANNEL_SIGNATURE_HEADER,
   ChannelHello,
+  parseVerifySkip,
   type ChannelGate,
   type ChannelHolder,
   type ChannelPresence,
@@ -147,14 +148,17 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     return c.json({ scopes: chainsFor(deps, c.get("holder"), parsed.data.since) });
   });
 
-  // One blob of the holder's chains without its `full` attestation, the oldest over every scope first (16.14 4e-1).
+  // One blob of the holder's chains without its `full` attestation, the oldest over every scope first (16.14 4e-1),
+  // passing over the refs the holder deferred (`skip`, 4e-2); a ref of another scope finds nothing to pass over.
   app.get("/keyholder/v1/verify", (c) => {
-    if (Object.keys(c.req.query()).length > 0) return Response.json({ error: "validation-failed" }, { status: 400 });
+    const skip = parseVerifySkip(new URL(c.req.url).search);
+    if (!skip.ok) return Response.json({ error: "validation-failed" }, { status: 400 });
     let next: { task: VerifyTask; createdAt: string } | undefined;
     for (const scope of deps.scopes) {
       // A locked scope is passed over, so it holds up no other scope.
       const db = openScope(deps, scope);
-      const found = db === undefined || db === "scope-locked" ? undefined : nextVerifyTask(db, scope, c.get("holder"));
+      const own = skip.refs.filter((ref) => ref.scope === scope);
+      const found = db === undefined || db === "scope-locked" ? undefined : nextVerifyTask(db, scope, c.get("holder"), own);
       if (found !== undefined && (next === undefined || found.createdAt < next.createdAt)) next = found;
     }
     return next === undefined ? c.body(null, 204) : c.json(next.task, 200);

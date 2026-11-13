@@ -51,8 +51,15 @@ function duplicateFinding(list: KeyholderList): Finding {
   return warn("sealed-holder-duplicate", `two processes alternate as key holder ${seen.map((holder) => holder.id).join(", ")} within 15 minutes`, "stop one of them: each holder id runs once, with one state_dir");
 }
 
+/** A holder whose last hello said `verify: off` attests nothing (16.14 4e-2): its `identity` or `age` failed the check. */
+function verifyOffFinding(list: KeyholderList): Finding {
+  const seen = list.holders.filter((holder) => holder.channel?.verify === "off");
+  if (seen.length === 0) return ok("sealed-holder-verify-off", "no key holder runs without verification");
+  return fail("sealed-holder-verify-off", `key holder ${seen.map((holder) => holder.id).join(", ")} runs without verification and attests nothing`, "on the holder's machine fix `identity` and `age` of the holder's file (its log names the code, `holder-verify-off`), then restart `keyholder run`");
+}
+
 export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
-  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate"] as const;
+  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off"] as const;
   if (!facts.host) return ids.map((id) => skip(id, NO_HOST));
   if (facts.config?.sealed === undefined) return ids.map((id) => skip(id, facts.config === undefined ? "groundnote.json unreadable (see config-file)" : "no sealed block in groundnote.json"));
   if (facts.list === null) return ids.map((id) => skip(id, "the service did not answer (see ops-socket)"));
@@ -60,5 +67,5 @@ export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
     const code = shownCode(facts.list.code);
     return ids.map((id) => warn(id, `the service gave no key holder list: ${code}`, "see `groundnote keyholder list`"));
   }
-  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list)];
+  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list)];
 }

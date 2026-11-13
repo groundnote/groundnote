@@ -124,7 +124,7 @@ function signed(key: SshTestKey, fields: Record<string, unknown>, namespace: str
   return { bytes, headers: { [CHANNEL_MESSAGE_HEADER]: bytes.toString("base64"), [CHANNEL_SIGNATURE_HEADER]: Buffer.from(signature, "utf8").toString("base64") } };
 }
 
-const HELLO = JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32) });
+const HELLO = JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on" });
 
 describe("key-holder channel (16.14 4d-1)", () => {
   it("serves a holder the stored sets and confirmations of exactly the scopes whose chains name it", async () => {
@@ -299,8 +299,8 @@ describe("key-holder channel (16.14 4d-1)", () => {
     const h = harness();
     const hello = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(HELLO)) });
     expect((await h.app.request("/keyholder/v1/hello", { method: "POST", headers: hello.headers, body: HELLO })).status).toBe(204);
-    expect(h.presence.list()).toEqual([{ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32) }]);
-    const bad = JSON.stringify({ machine: "m", process: "x", state_id: "b".repeat(32) });
+    expect(h.presence.list()).toEqual([{ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on" }]);
+    const bad = JSON.stringify({ machine: "m", process: "x", state_id: "b".repeat(32), verify: "on" });
     const refused = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(bad)) });
     expect((await h.app.request("/keyholder/v1/hello", { method: "POST", headers: refused.headers, body: bad })).status).toBe(400);
   });
@@ -316,7 +316,7 @@ describe("key-holder channel (16.14 4d-1)", () => {
 });
 
 describe("doctor signals of the channel (16.14 4d-1)", () => {
-  const seen = (fields: Partial<HolderPresence>): HolderPresence => ({ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: null, state_id: null, ...fields });
+  const seen = (fields: Partial<HolderPresence>): HolderPresence => ({ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: null, state_id: null, verify: null, ...fields });
   const host = { addresses: ["10.0.0.2", "fd00::2"], machine: "machine-host-1" };
 
   it("names the signal that host and holder share a machine, and none otherwise", () => {
@@ -330,7 +330,7 @@ describe("doctor signals of the channel (16.14 4d-1)", () => {
   });
 
   const at = (minutes: number): Date => new Date(NOW.getTime() + minutes * 60_000);
-  const hello = (process: string) => ({ machine: "machine-holder-1", process: process.repeat(32), state_id: "b".repeat(32) });
+  const hello = (process: string) => ({ machine: "machine-holder-1", process: process.repeat(32), state_id: "b".repeat(32), verify: "on" as const });
 
   it("alternating process values of one holder within 15 minutes are a duplicate", () => {
     const presence = new ChannelPresence();

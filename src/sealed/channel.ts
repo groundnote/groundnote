@@ -173,6 +173,8 @@ export const ChannelHello = z
     machine: z.string().regex(/^[\x21-\x7e]{1,128}$/),
     process: z.string().regex(/^[0-9a-f]{32}$/),
     state_id: StateId,
+    // `off` while the holder's `identity` or `age` fails its check (16.14 4e-2): doctor `sealed-holder-verify-off`.
+    verify: z.enum(["on", "off"]),
   })
   .strict();
 export type ChannelHello = z.infer<typeof ChannelHello>;
@@ -212,6 +214,45 @@ export const VerifyTask = z
   .strict();
 export type VerifyTask = z.infer<typeof VerifyTask>;
 
+/**
+ * A ref of `skip` (16.14 4e-2): `<scope>/<sid>@<n>`, a bounded form of `SealedRef` (a sid of 4 to 12 digits, an `n` of 1
+ * to 9 digits without a leading zero), so a query has a bounded length.
+ */
+const SKIP_REF = /^([a-z][a-z0-9-]{1,39})\/(s\d{4,12})@([1-9]\d{0,8})$/;
+export const MAX_SKIP_REFS = 16;
+export const VERIFY_PATH = "/keyholder/v1/verify";
+
+export interface SkipRef {
+  scope: string;
+  sid: string;
+  n: number;
+}
+
+/**
+ * The query of `verify`: none, or exactly one `skip` with 1 to `MAX_SKIP_REFS` refs and no other parameter. A check of
+ * form only (S10): a well-formed ref of a scope the holder has no chain in is ignored by the caller, not refused.
+ */
+export function parseVerifySkip(search: string): { ok: true; refs: SkipRef[] } | { ok: false } {
+  const params = [...new URLSearchParams(search)];
+  if (params.length === 0) return { ok: true, refs: [] };
+  const [only] = params;
+  if (params.length !== 1 || only?.[0] !== "skip") return { ok: false };
+  const parts = only[1].split(",");
+  if (parts.length > MAX_SKIP_REFS) return { ok: false };
+  const refs: SkipRef[] = [];
+  for (const part of parts) {
+    const [, scope, sid, n] = SKIP_REF.exec(part) ?? [];
+    if (scope === undefined || sid === undefined || n === undefined) return { ok: false };
+    refs.push({ scope, sid, n: Number(n) });
+  }
+  return { ok: true, refs };
+}
+
+/** The path the holder signs and requests: `skip` only when it defers a blob. */
+export function verifyPath(refs: readonly SkipRef[]): string {
+  return refs.length === 0 ? VERIFY_PATH : `${VERIFY_PATH}?skip=${refs.map((ref) => `${ref.scope}/${ref.sid}@${String(ref.n)}`).join(",")}`;
+}
+
 /** The body of `POST /keyholder/v1/attestations` (proposed): a `SealedAttest` as signed and the holder's armored signature. */
 export const AttestationBody = z.object({ statement: z.string().min(1).max(4096), signature: z.string().min(1).max(4096) }).strict();
 export type AttestationBody = z.infer<typeof AttestationBody>;
@@ -230,6 +271,7 @@ export interface HolderPresence {
   machine: string | null;
   process: string | null;
   state_id: string | null;
+  verify: ChannelHello["verify"] | null;
 }
 
 /** Process values that alternate within this span mean two processes run as one holder (16.14 4d-1, R17). */
@@ -242,11 +284,11 @@ export class ChannelPresence {
 
   contact(holder: string, peer: string | null, now: Date): void {
     const known = this.current.get(holder);
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null, verify: known?.verify ?? null });
   }
 
   hello(holder: string, hello: ChannelHello, peer: string | null, now: Date): void {
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id, verify: hello.verify });
     const window = this.window(holder, now);
     if (window.at(-1)?.process !== hello.process) window.push({ process: hello.process, at: now.getTime() });
     this.changes.set(holder, window);

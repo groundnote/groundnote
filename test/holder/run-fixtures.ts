@@ -26,6 +26,8 @@ export function holderFile(host: { url: string; pin: string } = { url: "https://
       auth_key: key.path,
       signing_key: key.path,
       ssh_keygen: KEYGEN,
+      identity: "/invented/holder/identity",
+      age: { bin: "/invented/libexec/age", plugin: "/invented/libexec/age-plugin-se" },
       state_dir: stateDir,
       heartbeat: { deadman_url: "https://127.0.0.1:9/ping" },
       notifier_url: "https://127.0.0.1:9/events",

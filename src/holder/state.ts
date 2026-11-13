@@ -16,11 +16,11 @@ import { takeStateLock, type Host, type StateLock } from "./lock.js";
  * The durable state of the always-on holder in `state_dir` (docs/architecture.md §16.14 4d-2, B2, U1, U5, V2). Core
  * files of layout 1: `state.json` (written last at a fresh start, so it names the layout the start wrote),
  * `pins/` (the D424 pin store per scope and tier), `revocations.jsonl`, `lists/`, `hash-pins.json`, `highest-n.json`,
- * `confirm-at.json`. Besides them `stop.d/` (outside the lock, `stop.ts`), `spool/` (events not yet sent) and `lock`.
+ * `confirm-at.json`, `date-pins.json` (4e-1b, written by the verification of 4e-2). Besides them `stop.d/` (outside the lock, `stop.ts`), `spool/` (events not yet sent) and `lock`.
  * One `run` holds `lock`; every write passes one serial queue.
  */
 
-export const CORE_FILES = ["state.json", "pins", "revocations.jsonl", "lists", "hash-pins.json", "highest-n.json", "confirm-at.json"] as const;
+export const CORE_FILES = ["state.json", "pins", "revocations.jsonl", "lists", "hash-pins.json", "highest-n.json", "confirm-at.json", "date-pins.json"] as const;
 export type CoreFile = (typeof CORE_FILES)[number];
 const CORE_DIRS: ReadonlySet<CoreFile> = new Set(["pins", "lists"]);
 export const STATE_FILE = "state.json";
@@ -33,11 +33,18 @@ export const StateFile = z
   .strict();
 export type StateFile = z.infer<typeof StateFile>;
 
-/** The empty form of every JSON core file; their writers come with 4h and 4i, the start only checks that they parse. */
+/** A `SealedDates` that passed every check, as (scope, sid, `n`) → SHA-256 of its signed bytes (16.14 4e-1b, S4). */
+export const DatePin = z.object({ scope: ScopeName, sid: Sid, n: N, sha256: Sha256 }).strict();
+export type DatePin = z.infer<typeof DatePin>;
+const DatePins = z.object({ v: z.literal(1), pins: z.array(DatePin) }).strict();
+const DATE_PINS_FILE = "date-pins.json";
+
+/** The empty form of every JSON core file; the start only checks that they parse. Writers: `date-pins.json` 4e-2, the rest 4h and 4i. */
 const JSON_CORE = {
   "hash-pins.json": { schema: z.object({ v: z.literal(1), pins: z.array(z.object({ scope: ScopeName, sid: Sid, n: N, sha256: Sha256 }).strict()) }).strict(), empty: { v: 1, pins: [] } },
   "highest-n.json": { schema: z.object({ v: z.literal(1), highest: z.array(z.object({ scope: ScopeName, sid: Sid, n: N }).strict()) }).strict(), empty: { v: 1, highest: [] } },
   "confirm-at.json": { schema: z.object({ v: z.literal(1), confirm_at: z.array(z.object({ scope: ScopeName, sid: Sid, n: N, at: Instant }).strict()) }).strict(), empty: { v: 1, confirm_at: [] } },
+  [DATE_PINS_FILE]: { schema: DatePins, empty: { v: 1, pins: [] } },
 } as const;
 /** A signed statement as the holder keeps it: its exact text and the armored signature (16.8: "as signed"). */
 const SignedLine = z.object({ statement: z.string().min(2), signature: z.string().min(1) }).strict();
@@ -281,6 +288,10 @@ export interface OpenedState {
   /** Pins `epoch` in `scope` through the serial writer. */
   pin(scope: string, epoch: VerifiedEpoch): Promise<ReturnType<PinStore["pin"]>>;
   setState(next: StateFile): Promise<void>;
+  /** The date pins as last written (4e-1b). */
+  datePins(): readonly DatePin[];
+  /** Adds a date pin through the serial writer, durable when the promise resolves; a version pinned already is kept as it is. */
+  pinDates(pin: DatePin): Promise<void>;
   /** Appends a line to `spool/<name>` through the serial writer. */
   appendSpool(name: string, line: string): Promise<void>;
   /** Replaces `spool/<name>` through the serial writer. */
@@ -321,6 +332,8 @@ export function openState(input: OpenStateInput): OpenedState {
       if (statOrNull(spoolDir, lstatSync) === null) mkdirSync(spoolDir, { mode: 0o700 });
     };
     const pinStore = (scope: string): PinStore => openPinStore({ root: pinRoot, instance: input.instance, scope, create: false });
+    // Parsed by `checkLayout` or written empty by `writeFresh` just before.
+    let datePins = DatePins.parse(readJson(join(input.dir, DATE_PINS_FILE))).pins;
     return {
       dir: input.dir,
       started,
@@ -343,6 +356,14 @@ export function openState(input: OpenStateInput): OpenedState {
         writer.run(() => {
           writeAtomically(input.dir, STATE_FILE, `${JSON.stringify(StateFile.parse(next))}\n`);
           state = next;
+        }),
+      datePins: () => datePins,
+      pinDates: (pin) =>
+        writer.run(() => {
+          if (datePins.some((known) => known.scope === pin.scope && known.sid === pin.sid && known.n === pin.n)) return;
+          const next = [...datePins, DatePin.parse(pin)];
+          writeAtomically(input.dir, DATE_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
+          datePins = next;
         }),
       appendSpool: (name, line) =>
         writer.run(() => {
