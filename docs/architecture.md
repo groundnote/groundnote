@@ -1734,7 +1734,7 @@ token?, api_access_jwt?, access_jwt?}`, `$XDG_CONFIG_HOME` honoured; refused unl
 of the user with mode `0600`, `credentials-file-permissions`); `https` only, `http` only for
 loopback; the file is written only by `config init` (secret from stdin, never argv), with mode
 `0600`, and never overwritten. Exit codes: 0 ok, 1 error (code on stderr), 2 usage, 3 a check
-failed (D98). stdout carries only the `--json` answer (also an error body), a new service token
+failed (D98), except `sealed dates` 4 (D434). stdout carries only the `--json` answer (also an error body), a new service token
 once, or the bare value of `version`, `config path` and `approvals open`; tokens are never printed
 otherwise. Human output goes to stderr, foreign text in it through `renderResultForModel`.
 
@@ -1870,7 +1870,7 @@ run`; (8) `backup probe` with nightly export; (9) `backup nightly` with dead-man
 (10) `doctor` (pure checks first, stage checks wired after the search-stages merge); (11)
 `/v1/status` `checks`; (12) docs (README, glossary, backup.md "Phase 1 status").
 
-**Constraints.** Exit codes stay 0 ok, 1 error, 2 usage, 3 a check failed (D98); credentials from
+**Constraints.** Exit codes stay 0 ok, 1 error, 2 usage, 3 a check failed (D98), except `sealed dates` 4 (D434); credentials from
 the environment or `~/.config/groundnote/cli.json` with mode `0600`, secrets never in argv; stdout
 carries only the answer, an error body under `--json`, or a new token once; **no command that
 confirms, rejects, revokes, reviews, archives, reverts or redacts**, ever (invariants 2 and 10,
@@ -4543,7 +4543,7 @@ PR 5, which adds readers of the days.
   `src/sealed/meta.ts`); the tables keep their single writer `commitSeal`, the statement's fields their signer (4e-1b).
   Schemas (R6): `SealedOrigin`, a new `z.enum` of the six origins in `src/sealed/meta.ts`, from which the interface
   `SealedMeta` takes its `origin`; `SignedText` (today a local constant of `src/http/routes/sealed.ts`) moves to
-  `src/sealed/statements.ts` and is exported; `SealedDatesView` lives in `src/sealed/meta.ts` and is parsed by route
+  `src/sealed/statements.ts` and is exported; `SealedDatesView` is in `src/sealed/meta.ts` and is parsed by route
   test and CLI alike; `Day` from `src/domain/schemas.ts`, `SealedRef` and `Sha256` from `src/sealed/statements.ts`.
 
   ```ts
@@ -4623,7 +4623,13 @@ PR 5, which adds readers of the days.
   the start; then it compares `ref`, `valid_until` and `document_date` of the answered `SealedMeta` with what it sent
   and signed (another value is the alarm `sealed-dates-mismatch`, reason `answer`, exit 3: the blob is stored and the
   message says so). A refusal of the host (4xx, 5xx) stays exit 1 with nothing stored and nothing pinned; the alarm
-  comes only after a `201`, so the two are told apart by the exit code and by `stored` in the `--json` line.
+  comes only after a `201`. **`--json` form** (R9, a condition of the build: today `src/ops/cli-sealed-create.ts`
+  prints only `{error, message}` for its alarms and the generic error body for a refusal): exit 0 prints `SealedMeta`
+  as today; every other end prints exactly one line `{error, message, stored}` with `stored` a boolean, never absent:
+  `stored: false` with exit 1 for a refusal of the host (its `error` code) and for every failure before the `POST`,
+  `stored: false` with exit 3 for the alarms before the `POST` (`sealed-host-behind-pin`, `sealed-chain-fork`,
+  `sealed-host-below-floor`), and `{error: "sealed-dates-mismatch", reason: "answer", message, stored: true, ref}`
+  with exit 3 for the alarm after the `201`, `ref` the one the CLI sealed (`<scope>/<sid>@1`), not the host's.
 - **MCP and approval page: nothing in 4e-4.** No field joins `SealedMeta`: a flag the host sets would be its word
   again and read as an assurance, and the statement would grow every agent answer by signed text no agent can check.
   Bound for later PRs: the descriptions of `sealed_list` and `sealed_resolve` and the `SealedMeta` docs of PR 5 say the
@@ -4661,7 +4667,8 @@ PR 5, which adds readers of the days.
   `n`) → 1; a line written by a second run between the look and the lock (S3); the `--json` line of each outcome; the
   warning in an SSH session; `--help` names the exit codes. `test/ops/sealed-create.test.ts`: the first-look line of a
   dated and of an undated create, written also when the answer differs; an answer with other days → 3 after the
-  `POST`; a host 4xx → 1, nothing pinned.
+  `POST`; a host 4xx → 1, nothing pinned; the `--json` line of each end with its `stored` and exit (R9): a refusal `stored:
+  false` exit 1, an alarm before the `POST` `stored: false` exit 3, the alarm `answer` `stored: true` exit 3 with `ref`.
 - Proof: the tests; with the open MacBook proof of 4c one `sealed dates` on its dated create, so a Secretive signature
   passes the reader's path, recorded in 16.12 (R8).
 - Security review: a read route in the order of 4b, scope before existence, no spawn and no new data on the host; what
