@@ -4367,7 +4367,25 @@ envelope inside the payload.
   refuses every DELETE, so the deletion of sealed entries in PR 8 must cover this table too, as it covers the other
   sealed tables, or its rows outlive the version they bind.
 
-**4e-2 Verification on the always-on holder.**
+**4e-2 Verification on the always-on holder.** Built 2026-11-13 (D434). Proposed and built so, open for the review: per
+blob the holder checks, in this order, its memory of hashes checked in this process, the date pin (S11), the blob's set
+among its own pins, the SHA-256 of the blob against `blob_sha256` (alarm `sealed-blob-mismatch`), `checkBlobStructure`
+(its code as the alarm), the kind floor (`sealed-blob-floor`), a `SealedDates` of a version not pinned, then the own
+unwrap, the length against `size_bucket`, `parseEnvelope` and P6 (`envelope-mismatch`). The child past its time limit
+is `sealed-blob-decrypt-bound` as past the bound of stdout; a plugin whose resolved name is not `age-plugin-se` is
+`sealed-age-untrusted`; `identity` passes the same check as `age` and its plugin. Three choices beyond the cut, open
+for the coordinator: (1) a failed check of `identity` or `age` does not refuse the start: the holder runs on without
+verification, logs `holder-verify-off` and sends the code once as an alarm event, so pins, stops, events and the
+heartbeat go on and doctor `sealed-unverified` keeps counting (the process tests of `keyholder run` have no age owned
+by root); (2) the same hash served with other fields is signed `full` with `ok: false` beside the alarm
+`sealed-blob-fields-changed`, without a decryption, so it does not hold `verify` until a restart; (3) two more waits
+defer a blob without event and alarm: a scope the holder has not pinned yet (until strict epoch 1) and a set above its
+pin (until that epoch of that tier); a set at or below its pin that its history lacks (voided) is `ok: false` with the
+alarm `sealed-blob-set-unpinned` (proposed). A round of the poll takes at most 16 blobs and starts none after 30 s, and
+ends at an attestation the host refuses (logged by status and code). `skip` carries the refs as they are, without
+percent-encoding; `nextVerifyTask` takes the skipped refs of its scope. Residuals: only the plaintext buffer is zeroed,
+not the strings `parseEnvelope` makes of it; the memory of checked hashes grows by one entry per blob and process; a
+pinned statement is compared with the served hash until 4j brings the maps of later generations.
 
 - Config (R11): holder file `identity` (the absolute path of the holder's `age-plugin-se` identity file) and `age`
   (proposed: `{bin, plugin}`, the absolute paths of `age` and `age-plugin-se`), read here. Both pass the check of

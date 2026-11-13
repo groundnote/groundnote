@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Verification on the always-on holder (architecture.md §16.14 4e-2, D434): `groundnote keyholder run` takes the
+  blobs of `GET /keyholder/v1/verify` one at a time in its poll, also while a stop stands, and checks each in memory:
+  date pin, its own set, blob hash, structure, kind floor and the signer's `SealedDates` before it decrypts, then the
+  own unwrap with `age -d -i <identity>` (environment `PATH` only, 60 s, stdout bounded at `size_bucket`, no `-o`, no
+  temporary file, the plaintext zeroed), the envelope field by field, and a signed `full` attestation with `ok` true
+  or false. Holder alarms `envelope-mismatch`, `sealed-blob-floor`, `sealed-blob-unwrap`, `sealed-blob-decrypt-bound`,
+  `sealed-blob-fields-changed`, `sealed-blob-mismatch`, `sealed-blob-set-unpinned` and `sealed-dates-mismatch`; a
+  statement naming a strict epoch above the holder's pin defers the blob with the event `sealed-dates-pin-behind`.
+  The holder file gains `identity` and `age` `{bin, plugin}` (`sealed-age-missing`, `sealed-age-untrusted`); its
+  state gains the core file `date-pins.json`, so a state of 4d-2 needs `keyholder reset-state`. `GET
+  /keyholder/v1/verify` takes `skip=<scope>/<sid>@<n>,…` (1 to 16 refs, form only, foreign refs ignored).
 - Signed days of a sealed version (architecture.md §16.14 4e-1b, D434): `groundnote sealed create` signs `valid_until` and `document_date` as a `SealedDates` (namespace `groundnote-sealed-dates`) with `--key`, a signer key of the pinned strict epoch, outside any SSH session, checks the signature against its pin and sends it beside the blob; `--key` goes exactly with a day. `POST /v1/sealed` checks the statement for a client's blob before `ssh-keygen` (`400 sealed-dates-unsigned`, `400 sealed-dates-mismatch`, `400 sealed-statement-future`, `409 sealed-dates-epoch` for a strict epoch unknown or voided by a rebase), then the signature within a spawn budget of one place per grant and four per instance (`503 sealed-busy`, `Retry-After: 10`); `commitSeal` rereads the epoch in its transaction and stores the statement in the new append-only table `sealed_version_dates` (scope migration 0048), which the export carries with every column under `groundnote-export/4`. `GET /keyholder/v1/verify` serves the statement as `dates`. Doctor adds `sealed-dates-unbound`. The holder's check comes with 4e-2.
 - Verification on the host (architecture.md §16.14 4e-1, D434): the key-holder channel serves `GET /keyholder/v1/verify`, one blob of the holder's chains without its full attestation, oldest first, with the fields the host stores, and takes `POST /keyholder/v1/attestations`. `src/sealed/attestations.ts`, the only writer of `sealed_blob_check`, stores a `SealedAttest` only from the holder the channel authenticated, signed with the `signing_key` of its entry in the signed set the blob was sealed to (never the `auth_key`), for the current blob with the stored hash (`400 sealed-attest-invalid` with a reason, the signature codes, `409 sealed-attest-exists`); `verified` of `SealedMeta` follows. Doctor adds `sealed-unverified` (warn after 24 hours, fail after 7 days), `sealed-verify-failed` and `sealed-blob-partly-readable` from the new ops route `GET /ops/sealed/:scope/verification`. An attestation is never a reason to release.
 - The always-on holder process (architecture.md §16.14 4d-2, D434) on the holder's own machine, with its own file
