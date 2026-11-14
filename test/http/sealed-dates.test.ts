@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import { encryptToRecipients } from "../../src/keys/age.js";
 import { nextVerifyTask, verificationReport } from "../../src/sealed/attestations.js";
+import { SealedDatesView } from "../../src/sealed/meta.js";
 import { canonicalJson, encryptionRecipients, epochSha256 } from "../../src/sealed/chain.js";
 import { sealingHead, submitEpoch, submitPinConfirm } from "../../src/sealed/chain-store.js";
 import { SpawnBudget, VerifyTask } from "../../src/sealed/channel.js";
@@ -12,7 +13,7 @@ import { prepareClientSeal } from "../../src/sealed/store.js";
 import type { RecipientSet, SealedDates } from "../../src/sealed/statements.js";
 import { sshKey, sshSign, type SshTestKey, signStatement } from "../helpers/sealed-keys.js";
 import { NOW } from "../support/db.js";
-import { entry, sealedInsert, sealedVersion } from "../support/sealed.js";
+import { ageBlob, blob as blobRow, entry, sealedInsert, sealedVersion } from "../support/sealed.js";
 import { CHAIN_CTX, chainKeys, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 
@@ -303,5 +304,111 @@ describe("the report doctor reads for sealed-dates-unbound (16.14 4e-1b)", () =>
     sealedInsert(db, "sealed_version", sealedVersion("acme-s0003", 1, { valid_until: "2027-01-01" }));
     const report = verificationReport(db, "acme");
     expect([report.dates_unbound, report.dates_stated]).toEqual([[{ ref: "groundnote:sealed/acme/s0003@1" }], 1]);
+  });
+});
+
+describe("GET /v1/sealed/dates (16.14 4e-4)", () => {
+  const REF = "groundnote:sealed/acme/s0001@1";
+
+  function get(h: Host, query: string, jwt = h.jwt): Promise<Response> {
+    return Promise.resolve(h.f.app.request(`/v1/sealed/dates?${query}`, { headers: { "cf-access-jwt-assertion": jwt } }));
+  }
+
+  const ask = (ref: string): string => `ref=${encodeURIComponent(ref)}`;
+
+  async function grant(h: Host, email: string, scopes: string[], rights: ("read" | "sealed-write" | "propose")[]): Promise<string> {
+    h.f.person(email, scopes, rights);
+    return h.f.sign({ email }, { aud: AUD.api });
+  }
+
+  /** A client version with a day and no statement, as one sealed before 4e-1b or whose row the host dropped. */
+  function unboundClient(h: Host, seq: number): void {
+    const db = scopeDb(h);
+    const id = `acme-s${String(seq).padStart(4, "0")}`;
+    sealedInsert(db, "sealed_entry", entry(seq, { kind: "id-card", origin: "client", created_by: "person:1" }));
+    sealedInsert(db, "sealed_version", sealedVersion(id, 1, { valid_until: "2027-01-01" }));
+    sealedInsert(db, "sealed_blob", blobRow(id, 1, 1, ageBlob(`erfunden-${String(seq)}`)));
+  }
+
+  it("answers a bound version with the stored statement verbatim and the blob of generation 1, without a spawn", async () => {
+    const h = await host();
+    const blob = await clientBlob(h);
+    const payload = request(blob);
+    expect((await post(h, payload)).status).toBe(201);
+    const response = await get(h, ask(REF));
+    expect(response.status).toBe(200);
+    expect(SealedDatesView.parse(await response.json())).toEqual({
+      contract: "groundnote-sealed/1", ref: REF, origin: "client", valid_until: "2027-01-31", document_date: null,
+      blob: { sha256: shaOf(blob), tier: "standard", epoch: 1 }, dates: { statement: payload.dates_statement, signature: payload.dates_signature },
+    });
+    expect(h.gate.spawns).toBe(1);
+  });
+
+  it("answers an unbound client version and a host-sealed version with dates null, and holds no value, label, subject or media type", async () => {
+    const h = await host();
+    const value = { scope: "acme", kind: "id-card", subject: SUBJECT, value: "ERFUNDEN-AUSWEIS-4711", valid_until: "2027-05-01" };
+    expect((await post(h, value)).status).toBe(201);
+    unboundClient(h, 2);
+    const hostSealed = await get(h, ask(REF));
+    const text = await hostSealed.text();
+    expect(SealedDatesView.parse(JSON.parse(text))).toMatchObject({ origin: "person", valid_until: "2027-05-01", document_date: null, dates: null, blob: { tier: "standard", epoch: 1 } });
+    for (const leak of ["ERFUNDEN-AUSWEIS-4711", "crm", "k-1", "id-card", "media_type", "subject"]) expect(text).not.toContain(leak);
+    const unbound = SealedDatesView.parse(await (await get(h, ask("groundnote:sealed/acme/s0002@1"))).json());
+    expect(unbound).toMatchObject({ ref: "groundnote:sealed/acme/s0002@1", origin: "client", valid_until: "2027-01-01", dates: null });
+    expect(h.gate.spawns).toBe(0);
+  });
+
+  it("answers ref-invalid for a ref out of form, without @n, given twice or beside another key, and 404 for an unknown sid or n", async () => {
+    const h = await host();
+    expect((await post(h, request(await clientBlob(h)))).status).toBe(201);
+    const invalid = ["", "ref=groundnote%3Asealed%2Facme%2Fs0001", ask("groundnote:sealed/acme/s1@1"), ask("sealed/acme/s0001@1"), `${ask(REF)}&${ask(REF)}`, `${ask(REF)}&scope=acme`];
+    for (const query of invalid) expect(await answer(await get(h, query)), query).toEqual([400, "ref-invalid"]);
+    expect(await answer(await get(h, ask("groundnote:sealed/acme/s0009@1")))).toEqual([404, "sealed-unknown"]);
+    expect(await answer(await get(h, ask("groundnote:sealed/acme/s0001@2")))).toEqual([404, "version-unknown"]);
+  });
+
+  it("keeps the order of 4b: sealed-off before the 403, the 403 before the ref, the grant's scope and scope-locked before sealed-scope-off and existence", async () => {
+    const off = await accessApp(["acme"], { config: { instance: "inst-a" } });
+    open.push(off);
+    off.person(ANNA, ["acme"], ["sealed-write"]);
+    const offJwt = await off.sign({ email: ANNA }, { aud: AUD.api });
+    expect(await answer(await off.app.request("/v1/sealed/dates?ref=kaputt", { headers: { "cf-access-jwt-assertion": offJwt } }))).toEqual([409, "sealed-off"]);
+
+    const h = await host();
+    const writer = await grant(h, BERTA, ["acme"], ["sealed-write"]);
+    expect((await get(h, "ref=kaputt", writer)).status).toBe(403);
+    expect((await get(h, ask("groundnote:sealed/gamma/s0001@1"), writer)).status).toBe(403);
+
+    for (const locked of [false, true]) {
+      const partly = await accessApp(["acme", "beta"], { config: { instance: "inst-a", sealed: { ...SEALED, scopes: { acme: { tier: "standard" } } } } });
+      open.push(partly);
+      partly.person(ANNA, ["acme", "beta"], ["read"]);
+      if (locked) partly.stores.ops.raiseVersionCount("beta", 999);
+      const reader = await partly.sign({ email: ANNA }, { aud: AUD.api });
+      const at = (ref: string): Promise<Response> => Promise.resolve(partly.app.request(`/v1/sealed/dates?${ask(ref)}`, { headers: { "cf-access-jwt-assertion": reader } }));
+      expect(await answer(await at("groundnote:sealed/gamma/s0009@1"))).toEqual([403, "scope-not-allowed"]);
+      expect(await answer(await at("groundnote:sealed/beta/s0009@1"))).toEqual(locked ? [503, "scope-locked"] : [409, "sealed-scope-off"]);
+    }
+  });
+
+  it("answers one byte-equal scope-not-allowed for an existing and an unknown sid of a scope outside the grant", async () => {
+    const h = await host();
+    expect((await post(h, request(await clientBlob(h)))).status).toBe(201);
+    const outside = await grant(h, BERTA, ["beta"], ["read"]);
+    const existing = await get(h, ask(REF), outside);
+    const unknown = await get(h, ask("groundnote:sealed/acme/s0009@1"), outside);
+    expect([existing.status, unknown.status]).toEqual([403, 403]);
+    expect(await existing.text()).toBe(await unknown.text());
+  });
+
+  it("logs the outcome without a ref", async () => {
+    const h = await host();
+    expect((await post(h, request(await clientBlob(h)))).status).toBe(201);
+    expect((await get(h, ask(REF))).status).toBe(200);
+    expect((await get(h, ask("groundnote:sealed/acme/s0009@1"))).status).toBe(404);
+    expect(scopeDb(h).prepare("SELECT outcome, refs FROM search_log WHERE operation = 'read_sealed_dates' ORDER BY rowid").all()).toEqual([
+      { outcome: 200, refs: "[]" },
+      { outcome: 404, refs: "[]" },
+    ]);
   });
 });

@@ -9,9 +9,10 @@ import type { Db } from "../../db/connection.js";
 import { agePayloadLength } from "../../sealed/blob-structure.js";
 import { SpawnBudget } from "../../sealed/channel.js";
 import { DOCUMENT_BUCKET, MediaType } from "../../sealed/envelope.js";
-import { sealedMeta } from "../../sealed/meta.js";
+import { sealedDatesView, sealedMeta } from "../../sealed/meta.js";
+import { SEALED_REF } from "../../sealed/ref.js";
 import { verifySshSignature } from "../../sealed/ssh-signature.js";
-import { N, SealedKind, Sid, Subject } from "../../sealed/statements.js";
+import { N, SealedKind, SealedVersionRef, SignedText, Sid, Subject } from "../../sealed/statements.js";
 import { bindDates, commitSeal, nextSealed, prepareClientSeal, prepareSeal, sealSerialized, type ClientSealInput, type Prepared, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
 import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps, type SealedDatesGate } from "../app.js";
 import { BodyReads } from "../body-reads.js";
@@ -68,9 +69,6 @@ const SubjectField = z
 const CreateDocument = z
   .object({ scope: ScopeName, kind: SealedKind, subject: SubjectField, valid_until: Day.optional(), document_date: Day.optional(), file: z.file().min(1) })
   .strict();
-
-/** A `SealedDates` is a few hundred bytes and an SSH signature under 1 KiB (16.14 4e-1b). */
-const SignedText = z.string().min(1).max(4096);
 
 /** A blob the client sealed (16.13 3e) as JSON; the media type is checked on its own, as on the multipart path. */
 const ClientJson = z
@@ -352,6 +350,7 @@ export function registerSealedRoutes(app: App, deps: RouteDeps): void {
   const documentLimit = sealed === undefined ? MULTIPART_OVERHEAD : clientBlobLimit(sealed.max_document_bytes) + MULTIPART_OVERHEAD;
   const reads = new BodyReads(documentLimit, DOCUMENTS_PER_INSTANCE * documentLimit);
   registerNext(app, deps);
+  registerDates(app, deps);
   app.post(SEALED_PATH, async (c) => {
     if (sealed === undefined) throw new ApiError(409, "sealed-off");
     const caller = callerOf(c);
@@ -406,5 +405,41 @@ function registerNext(app: App, deps: RouteDeps): void {
     logAccess([db], { caller, operation: "seal", outcome: next.ok ? 200 : STATUS[next.code], crossScope: false, refs: [], at: deps.now() });
     if (!next.ok) throw new ApiError(STATUS[next.code], next.code);
     return c.json({ sid: next.sid, tier: next.tier, epoch: next.epoch, set_sha256: next.sha256 });
+  });
+}
+
+/** The ref asked, given exactly once with its version; anything else is `ref-invalid`. */
+function versionRef(c: Context<AppEnv>): { ref: string; scope: string; sid: string; n: number } {
+  const keys = Object.keys(c.req.queries());
+  const given = c.req.queries("ref") ?? [];
+  const ref = SealedVersionRef.safeParse(given.length === 1 && keys.length === 1 ? given[0] : undefined);
+  const match = ref.success ? SEALED_REF.exec(ref.data) : null;
+  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) throw new ApiError(400, "ref-invalid");
+  return { ref: match[0], scope: match[1], sid: match[2], n: Number(match[3]) };
+}
+
+/**
+ * `GET /v1/sealed/dates?ref=` (architecture.md §16.10, §16.14 4e-4; api, right `read`): the two days of one version with
+ * `origin`, the blob of generation 1 and the stored `SealedDates` or null, for `groundnote sealed dates`, which checks
+ * them against its own pin. In the order of `GET /v1/sealed/operations/:op` (4b): `sealed-off`, the right before the
+ * query is read, the ref, the grant's scope and `scope-locked`, `sealed-scope-off`, only then existence. No spawn; the
+ * access line carries the outcome and no ref.
+ */
+function registerDates(app: App, deps: RouteDeps): void {
+  app.get(`${SEALED_PATH}/dates`, (c) => {
+    const sealed = deps.config.sealed;
+    if (sealed === undefined) throw new ApiError(409, "sealed-off");
+    const caller = callerOf(c);
+    authorizeScopes(caller, { operation: "read_sealed_dates", scopes: "grant", crossScope: true }, deps.log);
+    const { ref, scope, sid, n } = versionRef(c);
+    const access = checkAccess(caller, { operation: "read_sealed_dates", scopes: [scope], crossScope: false }, deps);
+    const db = access.dbs.get(scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    if (!Object.hasOwn(sealed.scopes, scope)) throw new ApiError(409, "sealed-scope-off");
+    const view = sealedDatesView(db, scope, sid, n);
+    logAccess([db], { caller, operation: "read_sealed_dates", outcome: typeof view === "string" ? 404 : 200, crossScope: false, refs: [], at: deps.now() });
+    if (typeof view === "string") throw new ApiError(404, view);
+    if (view.ref !== ref) throw new Error("sealed: the dates view names another ref than the one asked");
+    return c.json(view);
   });
 }

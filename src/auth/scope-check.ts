@@ -46,7 +46,8 @@ export type Operation =
   | "seal"
   | "draft_operation"
   | "read_operation"
-  | "sign_operation";
+  | "sign_operation"
+  | "read_sealed_dates";
 
 export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   search: "read",
@@ -89,6 +90,7 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   draft_operation: "sealed-release",
   read_operation: "read",
   sign_operation: "sealed-release",
+  read_sealed_dates: "read",
 };
 
 export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {

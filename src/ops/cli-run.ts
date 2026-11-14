@@ -9,8 +9,9 @@ import { MODEL_COMMANDS } from "./cli-model.js";
 import { LOCAL_COMMANDS } from "./cli-config.js";
 import { OPS_COMMANDS, type OpsHandler } from "./cli-grants.js";
 import { commandHelp, generalHelp } from "./cli-help.js";
-import { CommandError, CommandUsageError, EXIT, renderHuman, type CommandIo, type OpsCall, type Stdin } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, isParseArgsError, renderHuman, type CommandIo, type OpsCall, type Stdin } from "./cli-io.js";
 import { opsCaller } from "./cli-ops-client.js";
+import { visible } from "./cli-sealed-sign.js";
 import { READ_COMMANDS } from "./cli-read.js";
 import { HOLDER_COMMANDS } from "./cli-holder.js";
 import { KEYHOLDER_COMMANDS } from "./cli-keyholder.js";
@@ -55,10 +56,6 @@ export const COMMAND_NAMES: readonly string[] = [...Object.keys(COMMANDS), "serv
 
 const GROUPS: ReadonlySet<string> = new Set(Object.keys(COMMANDS).flatMap((name) => (name.includes(" ") ? [name.split(" ")[0] ?? ""] : [])));
 
-function isParseArgsError(error: unknown): error is Error {
-  return error instanceof TypeError && "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS");
-}
-
 function lookup(argv: readonly string[]): { name: string; args: string[] } {
   const [first = "", second] = argv;
   const two = `${first} ${second ?? ""}`;
@@ -80,11 +77,13 @@ function report(io: CommandIo, json: boolean, name: string | undefined, error: u
     io.stderr(`${code}: ${error.message}\n`);
     for (const issue of issues) io.stderr(`  ${issue.path.map(String).join(".") || "(body)"}: ${issue.message}\n`);
     io.stderr(name === undefined ? "see groundnote help\n" : (commandHelp(name)?.split("\n\n")[0] ?? "").concat("\n"));
-    if (json) io.stdout(`${JSON.stringify({ error: code, message: error.message, ...(issues.length > 0 ? { issues } : {}) })}\n`);
+    const body = error instanceof CommandUsageError ? error.body : undefined;
+    if (json) io.stdout(`${JSON.stringify(body ?? { error: code, message: error.message, ...(issues.length > 0 ? { issues } : {}) })}\n`);
     return EXIT.usage;
   }
   if (error instanceof CommandError) {
-    io.stderr(`${error.code}: ${error.message}\n`);
+    // Code and message may come from a host's answer: made visible, so they cannot steer the terminal (S1 of 4e-4).
+    io.stderr(`${visible(error.code)}: ${visible(error.message)}\n`);
     const extra = Object.fromEntries(Object.entries(error.body ?? {}).filter(([key]) => key !== "error" && key !== "message"));
     // Server text such as `remedy` and `next` of graph errors; framed like any answer (invariant 11).
     if (!json && Object.keys(extra).length > 0) renderHuman(io, extra);

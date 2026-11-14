@@ -252,8 +252,14 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "groundnote sealed create --scope <s> --kind <k> --subject <entity/<id>|<system>:<key>> --instance <name> --file <path> --media-type <type/subtype> [--valid-until <day>] [--document-date <day>] [--key <file.pub>] [--ssh-keygen <path>] [--pin-dir <dir>] [--json]",
     ],
     about:
-      "Seals a value or a document on this machine with an api grant that holds sealed-write: the value comes on stdin (typed without echo at a terminal), never as an argument. Asks the host for the next sid and its sealing head and compares them with the own pin store: a host ahead of the pin is sealed-pin-behind (run sealed chain pin), a host behind the pin is the alarm sealed-host-behind-pin and another hash under a pinned epoch the alarm sealed-chain-fork, standard offered for a kind the pinned strict epoch floors the alarm sealed-host-below-floor, each exit 3 with nothing sealed. Encrypts only to the pinned set, never to one the host sends. A day (--valid-until, --document-date) is signed as SealedDates with --key, a signer key of the pinned strict epoch (Touch ID with Secretive), never in an SSH session, checked against the pin and sent beside the blob; a day without --key and --key without a day are usage errors.",
+      "Seals a value or a document on this machine with an api grant that holds sealed-write: the value comes on stdin (typed without echo at a terminal), never as an argument. Asks the host for the next sid and its sealing head and compares them with the own pin store: a host ahead of the pin is sealed-pin-behind (run sealed chain pin), a host behind the pin is the alarm sealed-host-behind-pin and another hash under a pinned epoch the alarm sealed-chain-fork, standard offered for a kind the pinned strict epoch floors the alarm sealed-host-below-floor, each exit 3 with nothing sealed. Encrypts only to the pinned set, never to one the host sends. A day (--valid-until, --document-date) is signed as SealedDates with --key, a signer key of the pinned strict epoch (Touch ID with Secretive), never in an SSH session, checked against the pin and sent beside the blob; a day without --key and --key without a day are usage errors. After the host stored it, the version's days are pinned in dates.jsonl of the pin store from what was signed here (see sealed dates), then compared with the answer: other days or another ref are the alarm sealed-dates-mismatch with exit 3, the blob stored. With --json every end other than exit 0 prints one line {error, message, stored}; stored is true only after the host stored the blob, with ref (groundnote:sealed/<scope>/<sid>@1) and, for the alarms, reason.",
     examples: ["printf '%s' \"$VALUE\" | groundnote sealed create --scope acme --kind tax-id --subject entity/acme-e0042 --instance home"],
+  },
+  "sealed dates": {
+    usage: ["groundnote sealed dates <groundnote:sealed/<scope>/<sid>@<n>> --instance <name> [--pin-dir <dir>] [--ssh-keygen <path>] [--json]"],
+    about:
+      "Checks the days of one sealed version on this machine with an api grant that holds read: the host's columns are its word, the signer's SealedDates is checked against the own pin of the strict chain (canonical bytes, instance, version, blob and days, the epochs from the own pins, the signature), and what a first look saw is pinned in dates.jsonl of the pin store, so a later change is an alarm here. Exit codes: 0 bound by a signer (the days shown from the signed bytes; a signer the newest pinned strict epoch no longer names is marked) or no day, as stated by the host (an absent day is never signed); 1 a failed call, sealed-pin-behind (run sealed chain pin) or a pin store code; 2 usage; 3 the alarm sealed-dates-mismatch (reason ref, pin, statement, fields, epoch or signature; also a 404 for a version pinned here) or sealed-instance-mismatch, the pin unchanged; 4 sealed-dates-unbound: a day without a statement, stated by the host (reason client or host, the origin as the host states it). After a host restore that hands out a sid again, remove that line of dates.jsonl by hand once checked from outside the host.",
+    examples: ["groundnote sealed dates groundnote:sealed/acme/s0001@1 --instance home"],
   },
   "sealed op": {
     usage: [
@@ -352,7 +358,7 @@ const FOOTER = `
 credentials: GROUNDNOTE_URL with GROUNDNOTE_API_TOKEN or GROUNDNOTE_API_ACCESS_JWT (export: GROUNDNOTE_ACCESS_JWT),
   else cli.json (groundnote config path); ops commands: GROUNDNOTE_DATA_DIR and GROUNDNOTE_OPS_TOKEN; key and restore: GROUNDNOTE_KEY_DIR.
 stdout carries only --json answers, a new service token once, and the bare values of version, config path, approvals open.
-exit codes: 0 ok, 1 error (code on stderr), 2 usage, 3 a check failed
+exit codes: 0 ok, 1 error (code on stderr), 2 usage, 3 a check failed, 4 sealed dates only: the days are stated by the host
 details: groundnote help <command> or groundnote <command> --help
 `;
 

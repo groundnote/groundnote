@@ -1,4 +1,5 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { encryptToRecipients, generateKey } from "../../src/keys/age.js";
@@ -390,5 +391,114 @@ describe("sealed create with signed days (16.14 4e-1b)", () => {
     const r = await dated(h, ["--valid-until", "2027-01-31", "--key", key]);
     expect([r.code, r.err.split("\n")[1]?.split(":")[0], methods]).toEqual([1, "sealed-op-sign-failed", ["GET"]]);
     expect(count(h)).toEqual({ n: 0 });
+  });
+
+  describe("its own days pinned and the --json line of every end (16.14 4e-4)", () => {
+    const REF = "groundnote:sealed/acme/s0001@1";
+
+    function pins(h: DatedHost): unknown[] {
+      const file = join(h.root, "inst-a", "acme", "dates.jsonl");
+      return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as unknown) : [];
+    }
+
+    function storedStatement(h: Host): string {
+      return (h.f.stores.scopes.open("acme").prepare("SELECT statement FROM sealed_version_dates").get() as { statement: string }).statement;
+    }
+
+    /** The host's answers, the POST's changed by `change`, so the CLI sees a host that stored one thing and answered another. */
+    function answering(h: DatedHost, change: (answer: Record<string, unknown>) => Record<string, unknown>): void {
+      const fetchApp = h.fetchApp;
+      h.fetchApp = async (input, init) => {
+        const response = await fetchApp(input, init);
+        if (init?.method !== "POST" || response.status !== 201) return response;
+        return Response.json(change((await response.json()) as Record<string, unknown>), { status: 201 });
+      };
+    }
+
+    it("pins a dated and an undated create from its own signed data", async () => {
+      const h = await datedHost();
+      expect((await dated(h, ["--valid-until", "2027-01-31", "--key", keys.recovery.path])).code).toBe(0);
+      const sha = createHash("sha256").update(storedStatement(h)).digest("hex");
+      expect(pins(h)).toEqual([{ v: 1, sid: "s0001", n: 1, statement_sha256: sha, valid_until: "2027-01-31", document_date: null }]);
+      const undated = await dated(h, []);
+      expect([undated.code, JSON.parse(undated.out)]).toEqual([0, expect.objectContaining({ ref: "groundnote:sealed/acme/s0002@1", valid_until: null })]);
+      expect(pins(h)).toHaveLength(2);
+      expect(pins(h)[1]).toEqual({ v: 1, sid: "s0002", n: 1, statement_sha256: null, valid_until: null, document_date: null });
+    });
+
+    it("pins before it compares: an answer with other days or another ref is the alarm answer, exit 3, stored true with the full ref", async () => {
+      for (const [name, change] of [
+        ["days", (a: Record<string, unknown>) => ({ ...a, valid_until: "2027-12-31" })],
+        ["ref", (a: Record<string, unknown>) => ({ ...a, ref: "groundnote:sealed/acme/s0007@1" })],
+      ] as const) {
+        const h = await datedHost();
+        answering(h, change);
+        const r = await dated(h, ["--valid-until", "2027-01-31", "--key", keys.recovery.path]);
+        expect([r.code, count(h)], name).toEqual([3, { n: 1 }]);
+        expect(JSON.parse(r.out), name).toEqual({ error: "sealed-dates-mismatch", reason: "answer", message: expect.stringContaining("the blob is stored") as unknown, stored: true, ref: REF });
+        expect(r.out.trim().split("\n"), name).toHaveLength(1);
+        expect(r.err, name).toContain("ALARM sealed-dates-mismatch (answer)");
+        expect(pins(h), name).toEqual([expect.objectContaining({ sid: "s0001", valid_until: "2027-01-31", statement_sha256: createHash("sha256").update(storedStatement(h)).digest("hex") })]);
+      }
+    });
+
+    it("prints {error, message, stored: false} for a refusal of the host (exit 1, nothing pinned), an alarm before the POST (exit 3) and a usage error (exit 2)", async () => {
+      const h = await datedHost();
+      const fetchApp = h.fetchApp;
+      h.fetchApp = (input, init) => (init?.method === "POST" ? Promise.resolve(Response.json({ error: "sealed-head-moved" }, { status: 409 })) : fetchApp(input, init));
+      const refused = await dated(h, []);
+      expect([refused.code, JSON.parse(refused.out), pins(h)]).toEqual([1, { error: "sealed-head-moved", message: expect.any(String) as unknown, stored: false }, []]);
+
+      const fork = await datedHost();
+      fork.root = pinStore([{ set: strictSet(keys, 1) }]);
+      const alarm = await dated(fork, []);
+      expect([alarm.code, JSON.parse(alarm.out)]).toEqual([3, { error: "sealed-chain-fork", message: expect.any(String) as unknown, stored: false }]);
+
+      for (const extra of [["--valid-until", "2027-01-31"], ["--unbekannt"]]) {
+        const usage = await dated(await datedHost(), extra);
+        expect([usage.code, JSON.parse(usage.out), usage.calls.length], extra.join(" ")).toEqual([2, { error: "usage", message: expect.any(String) as unknown, stored: false }, 0]);
+      }
+    });
+
+    it("pins nothing and stores nothing when the host refuses the next sid", async () => {
+      const h = await datedHost();
+      const r = await run(["sealed", "create", "--scope", "acme", "--kind", "unbekannt", "--subject", `entity/${h.entity}`, "--instance", "inst-a", "--pin-dir", h.root, "--json"], { env: { GROUNDNOTE_URL: URL_BASE, GROUNDNOTE_API_ACCESS_JWT: h.jwt }, fetch: h.fetchApp, home: h.home, stdin: stdinOf(VALUE) });
+      expect([r.code, JSON.parse(r.out), pins(h), count(h)]).toEqual([1, expect.objectContaining({ stored: false }), [], { n: 0 }]);
+    });
+
+    it("never passes a host's stored or ref through: a 409 on next with both in its body is stored false without a ref (S2)", async () => {
+      const h = await datedHost();
+      const fetchApp = h.fetchApp;
+      h.fetchApp = (input, init) =>
+        init?.method === "POST" ? fetchApp(input, init) : Promise.resolve(Response.json({ error: "sealed-no-sealing-head", message: "erfunden", stored: true, ref: "groundnote:sealed/acme/s9999@1" }, { status: 409 }));
+      const r = await dated(h, []);
+      expect([r.code, JSON.parse(r.out)]).toEqual([1, { error: "sealed-no-sealing-head", message: "erfunden", stored: false }]);
+    });
+
+    it("raises the alarm pin with stored true when this machine pinned its own (sid, 1) with other values before (R2)", async () => {
+      const h = await datedHost();
+      const dir = join(h.root, "inst-a", "acme");
+      writeFileSync(join(dir, "dates.jsonl"), `${JSON.stringify({ v: 1, sid: "s0001", n: 1, statement_sha256: null, valid_until: "2026-01-01", document_date: null })}\n`, { mode: 0o600 });
+      const before = readFileSync(join(dir, "dates.jsonl"), "utf8");
+      const r = await dated(h, []);
+      expect([r.code, count(h), JSON.parse(r.out)]).toEqual([3, { n: 1 }, { error: "sealed-dates-mismatch", reason: "pin", message: expect.any(String) as unknown, stored: true, ref: REF }]);
+      expect(readFileSync(join(dir, "dates.jsonl"), "utf8")).toBe(before);
+    });
+
+    it("ends a pin store or file system failure after the 201 with exit 1, stored true and the own ref (R2, S4)", async () => {
+      for (const [name, prepare, code] of [
+        ["busy", (dir: string) => {
+          writeFileSync(join(dir, "dates.lock"), "", { mode: 0o600 });
+        }, "sealed-pin-store-busy"],
+        ["unreadable", (dir: string) => {
+          writeFileSync(join(dir, "dates.jsonl"), "", { mode: 0o200 });
+        }, "internal"],
+      ] as const) {
+        const h = await datedHost();
+        prepare(join(h.root, "inst-a", "acme"));
+        const r = await dated(h, []);
+        expect([r.code, count(h), JSON.parse(r.out)], name).toEqual([1, { n: 1 }, { error: code, message: expect.stringContaining(`the blob is stored as ${REF}`) as unknown, stored: true, ref: REF }]);
+      }
+    });
   });
 });
