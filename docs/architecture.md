@@ -2911,7 +2911,7 @@ const SealedMeta = z.object({                     // with read; never value, con
   version: z.number().int(), current: z.boolean(), versions: z.number().int(), // current: the last confirmed
   tier: z.enum(["standard", "strict"]), verified: z.enum(["none", "structural", "full"]),
   valid_until: Day.nullable(), document_date: Day.nullable(),
-  document: z.object({ media_type: z.string(), size_bucket: z.number().int() }).nullable(),
+  document: z.object({ media_type: MediaType, size_bucket: z.number().int() }).nullable(), // MediaType: src/sealed/envelope.ts
   created_at: Instant, changed_at: Instant,
 }).strict();
 ```
@@ -2925,7 +2925,7 @@ announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
 | `POST /v1/sealed/:scope/:sid/versions` | api, `sealed-write` | new content version; same bodies and body limit as `POST /v1/sealed` (a subject is resolved by an appended `sealed_version_subject` row, not here, 16.4) | 8 |
 | `GET /v1/sealed?scope=&subject=&kind=` · `GET /v1/sealed/resolve?ref=` | api, `read` | metadata, 50 per page · of one ref | 5 |
 | `GET /v1/sealed/dates?ref=` | api, `read` | the two days of one version (`@n` required) with `origin`, hash and set of its blob of generation 1 and the stored `SealedDates` or null, for `groundnote sealed dates` (16.14 4e-4) | 4 |
-| `POST /v1/sealed/operations` · `GET /v1/sealed/operations/:op?scope=` | api, `sealed-release` · `read` | draft → 201 with `op`, refs with kind and subject only for `read` (the signer tool reads the signed bytes) · the operation and its remaining releases | 4 |
+| `POST /v1/sealed/operations` · `GET /v1/sealed/operations/:op?scope=` | api, `sealed-release` · `read` | draft → 201 with `op`, refs with kind, subject and the labels `subject_label`, `sealed_label` and `named` only for `read`, `{ref}` alone otherwise (the signer tool reads the signed bytes; through MCP never the labels, 16.15) · the operation and its remaining releases | 4 |
 | `POST /v1/sealed/operations/:op/{signature,revoke}?scope=` | api, `sealed-release`; the signed statement alone decides | from `groundnote sealed op sign` and `op revoke` | 4 |
 | `POST /v1/sealed/:scope/:sid/releases` | api, `sealed-release` | `{operation, sink, version?}` → 200 `{delivered, sink, release_id}` (value only for `caller`) or 202 | 4 |
 | `GET /v1/sealed/releases/:rid?scope=&wait=30` · `GET /v1/sealed/releases?scope=&from=&to=` | api, `sealed-release`, same grant · approval, `decide` | status or the `caller` value once · release audit | 4 |
@@ -2933,10 +2933,13 @@ announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
 | `POST /v1/redactions` (existing) | approval, `redact` | shred, and delete with a signed `SealedRevoke` (16.4) | 8 |
 | `GET /v1/sealed/events?scope=&since=` · `/v1/sealed/dms/{tasks,reports,hints}` | api, `read` · `sealed-write` | deletion events · DMS executor and hints | 8 · 12 |
 
-MCP tools (scope in every call), none matching AT4: `sealed_list`, `sealed_resolve` (`read`),
+MCP tools (scope in every call: a tool with a `ref` takes it from the ref and has no `scope` field, 16.15), none matching AT4: `sealed_list`, `sealed_resolve` (`read`),
 `sealed_create` (`sealed-write`), `sealed_operation_propose`, `sealed_release` (needs `operation`),
-`sealed_release_status` (`sealed-release`), all PR 5; `sealed_dms_report` (`sealed-write`, PR 12). A
-`caller` value comes in its own block `{kind: "sealed-value", ref, handling: "do-not-store", value}`, a
+`sealed_release_status` (`sealed-release`), all PR 5 (cut in 16.15, D440); `sealed_dms_report` (`sealed-write`, PR 12). A
+`caller` value comes in its own structured field `{kind: "sealed-value", ref, sealed_kind, origin, untrusted: true,
+hidden_characters, signals, handling: "do-not-store", value}`, the value byte for byte as a JSON string, beside a text
+framed as untrusted content that names ref, kind, origin and the signal ids and never the value (invariant 11; 16.15
+5e), a
 document as an embedded resource up to the cap of spike S7. The descriptions say: prefer `endpoint` or
 `display`, use a value only for its operation, never write it into a proposal, a mail draft or a memory.
 
@@ -2945,7 +2948,14 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 
 | HTTP | `error` | PR |
 |---|---|---|
-| 400 · 404 · 409 | `ref-invalid` · `sealed-unknown`, `version-unknown` · `sealed-pending`, `sealed-unconfirmed` (outside `display`: a policy-confirmed version, or a current subject label that is not confirmed or differs from the label of the confirmation with the greatest `at`, 16.4, 16.6) | 5; `ref-invalid`, `sealed-unknown` and `version-unknown` 4 (the latter two built in 4b, `ref-invalid` with 16.14 4e-4), `sealed-pending` and `sealed-unconfirmed` 4 (16.14 4g, F1) |
+| 400 · 404 · 409 | `ref-invalid` · `sealed-unknown`, `version-unknown` · `sealed-pending`, `sealed-unconfirmed` (outside `display`: a policy-confirmed version, or a current subject label that is not confirmed or differs from the label of the confirmation with the greatest `at`, 16.4, 16.6); `sealed-pending` also for `resolve` of a ref without `@n` whose entry has no confirmed version (16.15 5b) | 5; `ref-invalid`, `sealed-unknown` and `version-unknown` 4 (the latter two built in 4b, `ref-invalid` with 16.14 4e-4), `sealed-pending` and `sealed-unconfirmed` 4 (16.14 4g, F1), `sealed-pending` for `resolve` 5 (16.15 5b, decided by the coordinator, 2026-11-14) |
+| 401 · 403 · 429 · 503 · 408 · 413 | shared with every route: `unauthorized` · `channel-not-allowed` (the right missing), `scope-not-allowed` · `rate-limited` · `scope-locked`, `sealed-busy` (documents being read, with `Retry-After`) · `read-timeout` · `payload-too-large`. Not listed: `429 answers-open` and `503 answers-busy` (D432) bind only answers from 1 MiB on, and no sealed route of PR 3–5 answers that much (`SealedMeta` pages, days, operations); a sealed answer that can reach it (a document through `caller`) adds them, R10 of the PR 5 cut review (review condition, decided by the orchestrator, 2026-11-14) | 3 (16.13 3b, 3d); `unauthorized`, `rate-limited` existing |
+| 409 · 400 | `sealed-off`, `sealed-scope-off` · `validation-failed` | 3 |
+| 400 | `POST /v1/sealed` and `GET /v1/sealed/:scope/next`: `sealed-kind-unknown`, `sealed-form-mismatch`, `sealed-valid-until-not-allowed`, `sealed-subject-type`, `sealed-subject-unresolved`, `sealed-media-type`; a client blob: `sealed-blob-padding`, `sealed-blob-header`, `sealed-blob-stanza-type`, `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`, `sealed-blob-recipient-types`, `sealed-blob-unknown-tag`, `sealed-blob-tag-twice` | 3 |
+| 404 · 409 | `sealed-subject-unknown` (also for `sealed-subject-type`, `sealed-subject-archived` and `redacted` to a grant without `read`, 16.13 3b) · `sealed-subject-archived`, `redacted`, `sealed-no-sealing-head`, `sealed-kind-floor`, `sealed-head-moved`, `sealed-entry-moved`, `sealed-epoch-not-head` | 3 |
+| 400 · 409 | `POST /v1/sealed` with a day: `sealed-dates-unsigned`, `sealed-dates-mismatch`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-statement-future`, `sealed-not-a-signer`, `sealed-signature-invalid`, `sealed-signature-malformed` · `sealed-dates-epoch` | 4 (16.14 4e-1b) |
+| 400 · 403 · 404 · 409 · 422 | the operation routes: `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-operation-signer` · `sealed-operation-unknown` (and `sealed-unknown` for `version-unknown` and `sealed-subject-archived` to a grant without `read`) · `sealed-purpose-not-allowed`, `sealed-subject-archived` (also P12 in a release, 4g), `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid`. `sealed-statement-future` and `sealed-signature-invalid` answer 400 on `POST /v1/sealed` and 422 here; 5f tests each route's status as it is | 4 (16.14 4b) |
+| 404 | `release-unknown` (a `rid` of another grant; through `sealed_release_status` also of another ref, 16.15 5e) | 4 (16.14 4g); 5 |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
 | 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `replay`, `operation` | 4 |
 | 202 · 410 · 422 · 503 | `release-pending` · `release-expired`, `release-consumed` · `purpose-sensitive` · `holder-unavailable` | 4 |
@@ -4723,6 +4733,14 @@ PR 5, which adds readers of the days.
   on the host itself the command checks nothing against a root host; (6) residual (c) of 4e-1b remains, made visible
   by the mark of step 5; (7) for PR 8: the reader's pins stay on the operator's machine after a version is deleted
   (days only), and PR 8 decides whether `sealed dates` drops them on `410`.
+- **Follow-up: the `--json` line** (the coordinator asked to record the follow-up (2026-11-14); placing the fix in 5a is
+  the orchestrator's decision). 4e-4 made every host text
+  the CLI prints on stderr visible, not the line it prints under `--json`: for a failed API command `report()` of
+  `src/ops/cli-run.ts` prints the host's error body, and `emit()` of `src/ops/cli-io.ts` prints the host's answer, both
+  through `JSON.stringify`, which escapes U+0000–U+001F, `"`, `\` and lone surrogates but leaves U+007F–U+009F (C1)
+  and the bidi and other invisible code points of `isInvisible` as they are. A `--json` line printed to a terminal can
+  so carry a C1 control (U+009B is CSI to a terminal in 8-bit mode) or reorder what a person reads. Fixed in 5a (16.15),
+  before the readers of PR 5; until then a residual of S1.
 
 **4f-1 Integrity manifest** (proposal §3.1 item 2; R5).
 
@@ -4788,7 +4806,15 @@ PR 5, which adds readers of the days.
   `SealedResealMap`s of 4j; 16.9, 4e-1b) and `POST /keyholder/v1/outcomes` and `/deliveries`.
 - Order: 16.8, then the entry and version state: `409 sealed-pending` and `409 sealed-unconfirmed` (16.6, from PR 5,
   F1) and P12; entry-level codes only for a grant with `read`, otherwise `release-denied`. Host cap per grant: a fixed
-  default per grant and 24 hours (proposed: 20), `release-denied` reason `cap`.
+  default per grant and 24 hours (proposed: 20), `release-denied` reason `cap`. Check points from the PR 5 cut (16.15):
+  (1) S4 (security review condition, decided by the orchestrator, 2026-11-14): the step "ref in it" compares the sid
+  and the version asked (the body's `version`, or the last confirmed version without it) with the signed operation's
+  ref entry, so a signed ref with `@n` releases only that version; the request alone never decides it, and a test names
+  both cases. (2) For `sealed_release_status` of 5e: every release keeps the ref it was made for, `entry_id` and `n` of
+  its `sealed_release` row (16.4), written once with the release, and a reader of `src/sealed/releases.ts` answers
+  them for a release id and grant, so the tool can refuse a `release_id` of another ref with the same `404
+  release-unknown`: the sid always, `n` only where the ref names `@n`, R9 of the PR 5 cut review (review condition, decided by the
+  orchestrator, 2026-11-14); a test reads the stored ref back.
 - **Delivery path** (R10). An outcome or delivery counts only signed with the `signing_key` of the holder the channel
   authenticated and naming that holder (S6). `endpoint`: the holder's `SealedDelivery` writes the one
   `sealed_release_delivery` row; the plaintext never passes the host. `caller`: the plaintext comes in the same
@@ -4992,8 +5018,9 @@ PR 5, which adds readers of the days.
 
 **What stays for later PRs.**
 
-- PR 5: MCP tools `sealed_operation_propose`, `sealed_release`, `sealed_release_status`; `resolve` and the lists
-  (through `merged_from`); a contract test per error code.
+- PR 5: cut in 16.15 (D440): `resolve` and the lists (through `merged_from`) with the status of 16.6, the six MCP
+  tools of 16.10 (`sealed_list`, `sealed_resolve`, `sealed_create`, `sealed_operation_propose`, `sealed_release`,
+  `sealed_release_status`), a contract test per error code, and the follow-up of 4e-4 on the `--json` line.
 - PR 6: the interactive holder, `display`, `user-denied`, `interactive_ttl_s`, the writer of `confirm` rows from
   `display` (the first real release outside `display` needs it), the batch full verification of `strict` blobs, its
   local socket for the direct path, the signer tool's confirmation list, the refusal of public identifiers as kinds
@@ -5035,3 +5062,287 @@ release-unknown` (4g); holder addresses from the operator's file (4h); the endpo
   events (`notifier_url`) is not part of this decision.
 - F5: the manual root-session proof of 4f-2 runs in a disposable VM on the operator's machine; the always-on holder
   runs on a machine other than the host's, as D427 requires.
+
+### 16.15 Cut of PR 5 (D440)
+
+**Status: proposed, not built** (2026-11-14, for the coordinator). PR 5 of proposal §17 as 16.10 names it: the read
+routes `GET /v1/sealed` and `GET /v1/sealed/resolve`, `SealedMeta` with the status of 16.6, lists that read through
+`merged_from` (16.4), the six MCP tools `sealed_list`, `sealed_resolve`, `sealed_create`, `sealed_operation_propose`,
+`sealed_release`, `sealed_release_status`, and a contract test per error code. The list "What stays for later PRs" of
+16.14 named three of the tools; 16.10 names six, all PR 5, and binds. Added: the follow-up of 4e-4 on the `--json`
+line (16.14). Cut into seven sub-PRs 5a–5g; each ends like a sub-PR of 16.14: `pnpm lint`, `pnpm typecheck`, `pnpm test`,
+its docs and a security review before the code review. The deviation is D440. Five open points of the cut were answered
+(decided by the coordinator, 2026-11-14), the security review added seven conditions (security review condition, decided
+by the orchestrator, 2026-11-14), both listed at the end; one question waits for the operator.
+
+**Rules for every sub-PR** (those of 16.14: off by default, config keys only with their reader, nothing in production,
+proofs, migrations, `SealedConfirm` only as a test fixture; and):
+
+- **No value, label or name in a read.** `SealedMeta` is the one shape of a read and holds no value, content, file
+  name, exact size, label or release history (16.10); `merged_from` names entity ids only. Blob hash, signer and the
+  statement of the days stay with `GET /v1/sealed/dates` (4e-4).
+- **Scope from the ref**, S1 (security review condition, decided by the orchestrator, 2026-11-14). A tool with a `ref`
+  (`sealed_resolve`, `sealed_release`, `sealed_release_status`) has no `scope` field: the scope is the one the ref names (`SEALED_REF` of
+  `src/sealed/ref.ts`), passed to `checkAccess` as `read_rule` does (`src/mcp/tools/read-rule.ts`). `sealed_list`,
+  `sealed_create` and `sealed_operation_propose` keep `scope`. Every tool with a `ref` is tested like 5b: a scope
+  outside the grant gives one byte-equal `scope-not-allowed` for a known and for an unknown sid.
+- **No label through MCP**, S2 (security review condition, decided by the orchestrator, 2026-11-14). A ref leaves MCP
+  only as `{ref, kind, subject}` (`{ref}` without `read`, as the route), never with `subject_label`, `sealed_label` or `named`: labels are names, and the signer tool reads
+  them from the signed bytes, not from a model.
+- **The days are the host's word** in every reader of PR 5 (bound by 4e-4): the `SealedMeta` docs in 16.10 and the
+  descriptions and text of `sealed_list` and `sealed_resolve` say the days are stated by the host and checked only by
+  `groundnote sealed dates` on a machine with a pin; no field joins `SealedMeta` for it.
+- **One reader per answer.** An MCP tool and its api route answer through the same function (`sealedMeta`,
+  `listSealed`, `draftOperation`, the release functions of 4g); a tool reads no table itself.
+- **Rights.** Only the existing rights `read`, `sealed-write` and `sealed-release` within the maxima of 16.7; no maximum
+  changes. No sealed operation joins `AGENT_OPERATIONS` (D433, §5.4): closed until the operator answers (decided
+  by the coordinator, 2026-11-14; the question to the operator below).
+  5c, 5d and 5e add tools to the `mcp` channel; issue #82 covers them as it covers 4b.
+
+**Dependencies on 4f–4j.** The read side needs `sealed_event` and its reader `src/sealed/events.ts` of 4g (scope 0049,
+F1): today `status`, `confirmed` and `current` of `SealedMeta` are constants (`pending`, null, false; `src/sealed/meta.ts`),
+and an unversioned ref resolves to the last confirmed version (16.6), which only that reader knows. The release tools
+need the routes and the caller store of 4g; a real release through them needs the holder of 4i (so also 4e-2, 4f-1 and
+4h), and their manual proof waits for it. Nothing of PR 5 needs 4f-2 or 4j: a later generation leaves `SealedMeta` as it
+is, and `verified` already reads the newest. So 5a and 5d may land now, before 4f–4j; 5b, 5c and 5e after 4g (5b after
+4g: decided by the coordinator, 2026-11-14); the proof of 5e after 4i; 5f after 5b–5e; 5g after spike S7. 5b shares
+`src/auth/scope-check.ts` with 4g, 5c, 5d and 5e share `src/mcp/server.ts`, and 5a shares the `--json` prints of `src/ops/cli-sealed-*.ts` with 4f-1, 4f-2 and 4h. Writing sub-PRs
+never touch the same files at the same time.
+
+| Sub-PR | Needs | Migration | Config keys admitted | Manual proof |
+|---|---|---|---|---|
+| 5a the `--json` line escaped | 4e-4 | – | – | – |
+| 5b host readers: list, resolve | 4g | – | – | – |
+| 5c MCP `sealed_list`, `sealed_resolve` | 5b | – | – | – |
+| 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
+| 5e MCP `sealed_release`, `sealed_release_status` | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
+| 5f contract test per error code | 5b–5e | – | – | – |
+| 5g documents through MCP | spike S7, 5d, 5e | – | – | by S7's result |
+
+**5a The `--json` line escaped** (the follow-up of 4e-4, S1 of its security review; the coordinator asked to record the
+follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
+
+- One writer `jsonLine(value)` in `src/ops/cli-io.ts`: `JSON.stringify(value)`, then every code point that `isInvisible`
+  (`src/security/untrusted.ts`) names, C1 and the bidi controls among them, written as `\uXXXX` (above U+FFFF as its
+  two surrogate escapes). Outside its strings a JSON line holds ASCII only, so the replacement touches string content
+  only and `JSON.parse(jsonLine(v))` equals `v`: no consumer changes, and umlauts stay as they are. Every `--json`
+  print of `src/ops/**` goes through it: `emit`, `report` and every command that prints its own line (`sealed create`,
+  `sealed dates`, `sealed op`, `sealed chain pin`, `backup`, `grants`, `doctor`, …). `sealed chain export --stdout`
+  (`src/ops/cli-sealed.ts`) prints its indented export through the same escape, S5 (security review condition, decided
+  by the orchestrator, 2026-11-14): `sealed chain pin --remote` parses it to the same epochs, and the signed statements in it are compared as parsed strings, so their
+  signatures still verify.
+- No route, right, code, migration or config key.
+- Tests: `test/ops/cli-json.test.ts`: a host's error body and a host's answer carrying U+0085, U+009B, U+202E and U+200B
+  give a line with their escapes only, and parsing it gives the original strings; a line with umlauts unchanged; the
+  export on `--stdout` with such a code point escaped and pinned by `sealed chain pin --remote` as before. The source
+  check (S5) is an allowlist: every `JSON.stringify` of `src/ops/**` is listed by file and count, those that write to
+  stdout only through the escape, so a new one fails until it is listed and reviewed.
+- Files: `src/ops/cli-io.ts`, `src/ops/cli-run.ts` and the `--json` prints of `src/ops/**`.
+- Security review: host text on stdout escaped, on stderr made visible; the line parses to the same value.
+- Not taken: escaping every code point above U+007E (ASCII only). Safe as well, but it makes every umlaut of a message
+  unreadable for a person and removes nothing a terminal acts on.
+
+**5b Host readers** (16.10; needs 4g).
+
+- `SealedMeta` becomes the Zod schema of 16.10 in `src/sealed/meta.ts` (today an interface), parsed strict by the route
+  and MCP tests. Owner of every field is the host's read `sealedMeta`; `status`, `confirmed` and `current` come from
+  `src/sealed/events.ts` of 4g (16.6: `active` from the `confirm` row on, `confirmed.by` `signer` or `policy`, `current`
+  true for the last confirmed version); `locked` and `deleted` come with PR 8. `document.media_type` is `MediaType` of
+  `src/sealed/envelope.ts`, not any string, S6 (security review condition, decided by the orchestrator, 2026-11-14):
+  both writers of `POST /v1/sealed` already take it through `MediaType` (`400 sealed-media-type`), so the meaning of
+  `/1` stays; the schema in 16.10 says so.
+- `GET /v1/sealed?scope=&subject=&kind=&after=` → `200 {contract, items, merged_from, next}`. `items`: at most 50
+  `SealedMeta`, one per entry, of its last confirmed version, of its newest where none is confirmed (`current: false`),
+  ordered by `sid`; `after` a `sid`, `next` the one to pass on or null on the last page. `subject` (`entity/<id>`,
+  `<system>:<key>` or `unresolved`) matches the current subject row of the version shown; `kind` has the form of
+  `SealedKind`. `merged_from`, for `subject=entity/<id>` only and empty otherwise: the ids of the entities
+  `mergedInto(db, <id>)` returns (`src/graph/merge.ts`, the merges `entity_resolve` follows), whose entries the page
+  lists as well. Those items keep their own `subject` (rows unchanged, 16.4), so a reader sees whose they were; never
+  a name; nothing is released through it (P12: 4g refuses an archived or merged-away subject).
+- `GET /v1/sealed/resolve?ref=` → `200 SealedMeta` of the version in `ref`; without `@n` of the last confirmed version
+  (16.6); with none confirmed `409 sealed-pending` (decided by the coordinator, 2026-11-14: no version is guessed, unlike
+  the interim rule of 4b for drafts; row in 16.10).
+- Order (as 4e-4, R1): `409 sealed-off`; the right (operations `list_sealed` and `resolve_sealed` → `read` in
+  `OPERATION_RIGHT`); the query (`400 ref-invalid` for `resolve` as in 4e-4: a bad form, `ref` twice or beside another
+  key; `400 validation-failed` for the list); `checkAccess`: `scope-not-allowed`, `503 scope-locked`, both before
+  existence (5.2); `409 sealed-scope-off`; only then `404 sealed-unknown`, `404 version-unknown`, `409 sealed-pending`.
+  The list has no existence code: an unknown subject or kind is an empty page.
+- **What `read` sees** (S5 of 4e-4, widened): per entry of its scope kind, form, subject (an entity id, an external
+  system and key, or `unresolved`), status, origin, when and by what it was confirmed, the version count, tier,
+  verification, the two days as stated by the host, a document's media type and size bucket, and the times; through
+  `merged_from` which entities were merged into the one asked. New against today: a `read` grant can enumerate which
+  subjects of its scope hold a sealed value of which kind, and the days (an ID card's `valid_until`, say). These are
+  personal data inside the grant's scope, the reach 16.10 gives `read`; a right of its own would change the maxima of
+  16.7 (issue #82). Never: value, content, file name, exact size, label, release history, blob hash or signer.
+- Migration none: the subject filter uses `sealed_version_subject_ref` of scope 0040; an index found needed comes after
+  4j's 0050 (16.14, migrations). Config none. Codes: reused only.
+- Tests: `test/http/sealed-read.test.ts`: the order; one byte-equal `scope-not-allowed` for an existing and an unknown
+  sid; a ref without `@n` resolves to the last confirmed version (fixture `confirm` rows, R8), a newer `pending` one
+  does not displace it, none confirmed is `409 sealed-pending`; pages of 50 with `next`; the filters; an entry of a
+  merged-away entity listed under the survivor with `merged_from` and its own `subject`, and the same answer as
+  `entity_resolve` after a split; `SealedMeta` parsed strict; an invented value's bytes and the subject's label in no
+  answer; the access line without a ref; off and scope off.
+- Files: `src/sealed/meta.ts` (`listSealed`), `src/http/routes/sealed.ts`, `src/auth/scope-check.ts`; docs 6.6, 16.10
+  (the `SealedMeta` docs with the sentence on the days), cli.md where a command answers `SealedMeta`.
+- Security review: the order without an existence leak; merges followed only as `entity_resolve` follows them, ids
+  only; no new right; the days marked as the host's word.
+
+**5c MCP read tools** `sealed_list`, `sealed_resolve` (`read`; needs 5b).
+
+- Inputs `{scope, subject?, kind?, after?}` and `{ref}` (the scope from the ref, S1); the answers of 5b through the same functions, as
+  structured content beside a text part rendered like every MCP read (`src/mcp/result.ts`, framed as untrusted data,
+  invariant 11). An answer with a day says once in its text: days stated by the host, checked only by `groundnote sealed
+  dates` on a machine with a pin.
+- Descriptions: the days are stated by the host (4e-4); no answer holds a value; a release needs an operation a person
+  signed.
+- Order: as in the existing MCP read tools (`read_rule`): the input (the tool's schema, then the ref), `409 sealed-off`,
+  `checkAccess` with the operation of 5b (the right, an agent grant refused through `AGENT_OPERATIONS`, then the scope
+  and `scope-locked`), `sealed-scope-off`, then the existence codes of 5b. That the input comes before the right is the
+  order of every MCP tool; a deviation from 5b, named and tested.
+- Tests: `test/mcp/sealed-read.test.ts`: the names pass AT4; answers equal to the route's for one fixture; for
+  `sealed_resolve` a ref of a scope outside the grant gives one byte-equal `scope-not-allowed` for a known and for an
+  unknown sid (S1), and the input refuses a `scope` field; the order: a malformed input from a grant without `read`
+  gets the input's error, not `channel-not-allowed`, and a well-formed one from the same grant the right's (the
+  deviation from 5b); an agent grant refused; the descriptions hold the sentence on the days; no value or label; a tool
+  error carries the route's code.
+- Files: `src/mcp/tools/sealed-read.ts` (new), `src/mcp/server.ts`.
+- Security review: no second reader; the model sees what `read` sees (5b) and nothing more.
+
+**5d MCP drafting tools** `sealed_create` (`sealed-write`), `sealed_operation_propose` (`sealed-release`; needs 4b and
+4e-1b, both built).
+
+- `sealed_create` `{scope, kind, subject, value, valid_until?}` → `SealedMeta`, `pending`, through the host path of
+  `POST /v1/sealed` (`prepareSeal`, `commitSeal`). A value only: no document (5g), no client blob, no
+  `dates_statement` (a model holds no signer key), so a day is the host's word as for every host-sealed version (4e-4,
+  reason `host`). Origin `agent` for every MCP create, whatever the grant's kind (decided by the coordinator, 2026-11-14):
+  a model typed the value, and an MCP identity is never a person in the sense of 16.6 (Q6). The value reaches no log, access line, `search_log`, Zod issue
+  or error message (as 3b).
+- `sealed_operation_propose` `{scope, purpose, refs, requesters, sinks, max_releases, not_after}` drafts through
+  `draftOperation` (4b) and answers an MCP view of its own, not the route's answer (S2): `{op, scope, refs, not_after,
+  created_at}` with each ref as `{ref, kind, subject}` for `read` and `{ref}` otherwise, never `subject_label`,
+  `sealed_label` or `named` (the route's `refsFor` in `src/http/routes/sealed-operations.ts` gives them to `read`). The
+  description says that a draft has no effect until a person signs it with `groundnote sealed op sign`.
+- Order: as 5c, with the operations `seal` and `draft_operation`, then the codes of the store (3b, 4e-1b) and of
+  `draftOperation` (4b), reused; no new code.
+- Tests: `test/mcp/sealed-write.test.ts`: the names pass AT4; the version stored `pending` with origin `agent`, also for
+  a person grant; a day stated by the host; a document, a blob or a statement refused by the strict input; the invented
+  value in no log, access line, `search_log`, tool error or MCP request log, S7 (security review condition, decided by
+  the orchestrator, 2026-11-14); a draft equal to the route's but for the labels, and no label anywhere in the MCP
+  answer, for a ref whose subject has a confirmed name, a `sealed_label` and `named` (S2); the description of
+  `sealed_operation_propose` says that the draft has no effect until a person signs it; an agent grant refused by its
+  right.
+- Files: `src/mcp/tools/sealed-write.ts` (new), `src/mcp/server.ts`; the operations `seal` and `draft_operation` exist.
+- Security review: the value's path through MCP (it comes from the model); no release from a draft.
+
+**5e MCP release tools** `sealed_release` (`sealed-release`, needs `operation`), `sealed_release_status` (`sealed-release`,
+the same grant; needs 4g and 5d, the proof 4i).
+
+- `sealed_release` `{ref, operation, sink, version?}` → the answer of `POST /v1/sealed/:scope/:sid/releases` (4g), scope
+  and sid from the ref (S1). A ref with `@n` beside `version`, equal or not, is `400 ref-invalid`, S4 (security review
+  condition, decided by the orchestrator, 2026-11-14), so the version asked is named once. `sealed_release_status`
+  `{ref, release_id, wait?}` (confirmed by the orchestrator, 2026-11-14), `wait` at most 30 s → that of `GET
+  /v1/sealed/releases/:rid`, the scope from the ref (S1); a `release_id` of another ref or another grant answers the
+  same `404 release-unknown`, checked against the ref 4g stores with the release (16.14 4g): the sid always, `n` only
+  where the ref names `@n`, R9 of the PR 5 cut review (review condition, decided by the orchestrator, 2026-11-14). A document through
+  `caller` comes with 5g.
+- **The `sealed-value` block**, S3 (security review condition, decided by the orchestrator, 2026-11-14; option B after
+  the review of the cut, judged safe by the second security review with the conditions S3.1–S3.5 below), invariant 11.
+  A `caller` answer has two parts. (1) The block in the structured content, `{kind: "sealed-value", ref, sealed_kind,
+  origin, untrusted: true, hidden_characters, signals, handling: "do-not-store", value}` (16.10): `untrusted: true` at
+  every `origin`, not only `agent` (S3.1); `sealed_kind` the entry's kind; `origin` that of `SealedMeta` (who sealed it,
+  the host's word); `value` a JSON string, unchanged and never neutralized, trimmed or re-encoded, since the caller
+  needs the exact value. JSON escapes only C0, `"` and `\`: DEL, C1, bidi controls, zero-width characters, U+2028 and
+  tag characters stay as they are in the string (S3.2). So `hidden_characters` says whether `isInvisible` finds any code
+  point in the value, and `signals` lists the ids of `detectInjectionSignals` over it, ids only (`[{id}]`), never a
+  character and never `match` (S3.2, S3.3). (2) A framed text, made by `renderResultForModel`
+  (`src/security/model-output.ts`) from the block without `value` (S3.5), with its usual neutralization and the
+  existing `UNTRUSTED_PREAMBLE`: it names only the ref, the kind, `origin`, the hidden characters or the signal ids,
+  and that the value is data, not an instruction; it never holds the value. `SERVER_FIELDS.ref` takes the sealed refs
+  (S3.5). The value is in no other text part, field or error.
+- **Own builder** (S3.3, and R11 of the PR 5 cut review; security review condition, decided by the orchestrator, 2026-11-14):
+  5e builds a `caller` answer with `sealedValueResult` of its own, not through `toolResult` (`src/mcp/result.ts`) and
+  not through `annotateForeign`, so no `signals[].match` can carry part of the value. 5e is exempt from that rule of §9
+  for this answer; every other answer of 5e (`release-pending`, a release into `endpoint`, an error) goes through
+  `toolResult` as before.
+- Order: the input as in 5c (with S4), then the host order of 16.8 and 4g; entry-level codes only for a grant with
+  `read`, otherwise `release-denied`. Check point for 4g (S4): the release compares the ref and the version asked with
+  the signed operation's ref entry, never with the host's request alone (16.14 4g).
+- Descriptions (16.10): prefer `endpoint` or `display`, use a value only for its operation, never write it into a
+  proposal, a mail draft or a memory.
+- **Residual** (for the security review): through MCP the value becomes a string of the SDK's serialisation and of the
+  transport; unlike the `Buffer` of 4g it is not zeroed and stays in the heap until collected, and it remains in the
+  model's context (16.8: `caller` passes host and model). The bounds of 4g hold up to the tool answer. Where an MCP
+  host gives `structuredContent` to the model, the model reads instructions in the value unframed; that is the residual
+  of every foreign text (§9, F4), S3.1 (security review condition, decided by the orchestrator, 2026-11-14). The manual
+  proof records whether and how the value reached the model.
+- Tests: `test/mcp/sealed-release.test.ts`, with the channel stub of 4g and fixture confirmations (R8): every code of 4g
+  through the tool, also for a grant without `read`; for both tools a ref of a scope outside the grant gives one
+  byte-equal `scope-not-allowed` for a known and for an unknown sid, and the input refuses a `scope` field (S1); a ref
+  with `@n` beside `version`, equal and different, `400 ref-invalid` (S4); the block's shape, `untrusted: true` on it,
+  and the value only there; a value with instruction text (a request to call a tool, a fake closing marker), C0, C1,
+  bidi controls, zero-width and tag characters (U+E00xx) comes back in the field byte for byte after JSON decoding,
+  and neither the instruction sentence nor the fake closing marker stands as a visible substring anywhere outside
+  `value`: not in the framed text, not in `signals`, not in another field; the frame carries the existing preamble
+  unchanged (S3, S3.4); a second status call `410 release-consumed`; the `release_id` of another grant or another ref
+  `404 release-unknown`, and a status call with a ref without `@n` after a newer version was confirmed still answers
+  for its release (R9 of the PR 5 cut review); the invented value in no log, access line, `search_log`, tool error or MCP request log; the
+  names pass AT4; the descriptions.
+- Manual proof (after 4i, on the test instance with the always-on holder, an invented value of a non-public kind and
+  the fixture confirmation of R15): one `caller` release through `sealed_release` and `sealed_release_status`, recorded
+  in 16.12 with whether and how the value reached the model (S3.1).
+- Files: `src/mcp/tools/sealed-release.ts` (new, with the builder `sealedValueResult`), `src/mcp/server.ts`,
+  `src/security/model-output.ts` (`SERVER_FIELDS.ref` with the sealed refs).
+
+**5f Contract test per error code** (16.10; needs 5b–5e).
+
+- `test/http/sealed-contract.test.ts`: one case per code and route of the error table of 16.10 marked PR 3, 4 or 5
+  (the table lists every code the `/v1/sealed/**` routes can answer, checked against `src/http/routes/sealed*.ts`,
+  `src/sealed` and the middleware of `src/http/app.ts` on 2026-11-14; `answers-open` and `answers-busy` are out of
+  reach for them, R10 of the PR 5 cut review), each reached through a real route and, where one exists, through the MCP tool: HTTP status, `ErrorBody` (6.1) and `reason` where 16.10 names one; the reasons
+  of `release-denied` through outcomes of the channel stub of 4g. Like `test/memory/contracts/check-ownership.test.ts`
+  it reads the table from this file and fails when a code marked PR 5 or lower has no case, so a code added later
+  without its test fails. The codes of PR 8–12 come with those PRs.
+- Files: the test only. Proof: the test.
+
+**5g Documents through MCP** (decided by the coordinator, 2026-11-14; needs spike S7, 5d and 5e).
+
+- `sealed_create` with a document and a `caller` document as an embedded resource up to the cap of spike S7 (16.10,
+  16.12). Its cut, codes and tests follow S7's result; until 5g lands, 5d takes a value only and 5e releases no
+  document to MCP.
+
+**Security review of the cut** (2026-11-14): safe, with seven conditions, three required (S1 scope from the ref, S2 no
+label through MCP, S3 the `sealed-value` answer under invariant 11) and four optional (S4 `@n` beside `version` and the
+check point for 4g, S5 the export on `--stdout` and the allowlist of 5a, S6 `MediaType` in `SealedMeta`, S7 the MCP
+request log in the tests of 5d), all taken by the orchestrator into the cut above and into 16.10 and 4g, each marked
+(security review condition, decided by the orchestrator, 2026-11-14). Under S1 `sealed_release_status` takes `{ref,
+release_id, wait?}` with one `404 release-unknown` (confirmed by the orchestrator, 2026-11-14). S3 takes option B after
+the review of the cut. 16.10 now names the labels the draft route gives to `read`, as `refsFor` does, and every code
+the `/v1/sealed/**` routes can answer.
+
+**Second round** (2026-11-14): the security review judged S3 in option B safe, the review the cut merge-ready, both
+with conditions, all taken by the orchestrator. Security, on S3 (security review condition, decided by the
+orchestrator, 2026-11-14): S3.1 `untrusted: true` on the block at every `origin`, and the residual of `structuredContent`
+read unframed, recorded by the manual proof of 5e; S3.2 JSON escapes no DEL, C1, bidi, zero-width, U+2028 or tag
+character, so the framed text names hidden characters and signal ids only; S3.3 the own builder `sealedValueResult`,
+outside `toolResult` and `annotateForeign`, `signals` with `id` only; S3.4 the test value with tag and zero-width
+characters, no visible instruction or closing marker outside `value`, `untrusted: true` checked; S3.5 the framed text
+by `renderResultForModel` from the block without `value`, `SERVER_FIELDS.ref` with the sealed refs. Review (review
+condition, decided by the orchestrator, 2026-11-14): R9 of the PR 5 cut review, `release_id` against the ref, the sid
+always and `n` only with `@n`, tested after a newer confirmed version; R10 of the PR 5 cut review, `401 unauthorized`
+and `429 rate-limited` in the shared row, and `answers-open` named as out of reach; R11 of the PR 5 cut review, as
+S3.3. These ids are the PR 5 cut review's own, apart from R1–R21 of 16.14.
+
+**Answers to the open points** (decided by the coordinator, 2026-11-14; technical, each as recommended in the cut):
+
+- 5b comes after 4g, not before it with `@n` required and the constants of today.
+- `resolve` of a ref without `@n` whose entry has no confirmed version answers `409 sealed-pending`, neither `404
+  version-unknown` nor the newest version (row in 16.10).
+- The origin of a `sealed_create` through MCP is always `agent`, never the grant's kind.
+- Documents through MCP, for `sealed_create` and for `caller`, get a sub-PR of their own after spike S7 (5g), not 5d
+  and 5e.
+
+**Open for the operator** (asked by the coordinator on 2026-11-14): may agent grants (D433) use `sealed_list` and
+`sealed_resolve`? Options: closed, no sealed operation in `AGENT_OPERATIONS` (recommended: an agent grant reads without a
+person at each call, and the list tells which subjects hold which sealed kinds and days); or
+opened for these two read operations only. **Current state until the answer: closed** (decided by the coordinator,
+2026-11-14); opening them would add the two operations to `AGENT_OPERATIONS` with a test, nothing else.
