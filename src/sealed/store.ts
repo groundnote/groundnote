@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import type { SealedConfig } from "../config/sealed.js";
+import { ScopeName } from "../config/scope-name.js";
+import { Day } from "../domain/schemas.js";
 import type { Db } from "../db/connection.js";
 import { confirmedName } from "../graph/confirmed-name.js";
 import { agePlaintextLength, checkBlobStructure, type BlobStructureCode } from "./blob-structure.js";
@@ -10,7 +13,7 @@ import { DOCUMENT_BUCKET, sealEnvelope, VALUE_BUCKET, type EnvelopeContent } fro
 import { notInFuture } from "./operation.js";
 import { sealedRef } from "./ref.js";
 import type { SshSignatureCode, SshSignatureResult } from "./ssh-signature.js";
-import type { RecipientSet, SshFingerprint, SshPublicKey, Subject } from "./statements.js";
+import { SealedKind, Subject, type RecipientSet, type SshFingerprint, type SshPublicKey } from "./statements.js";
 import { versionsOfEntity } from "./subjects.js";
 
 /**
@@ -47,6 +50,11 @@ export type SealCode =
   | BlobStructureCode;
 
 export type Origin = "person" | "agent" | "service" | "client";
+
+/** A value sealed on the host, as `POST /v1/sealed` and `sealed_create` take it: one schema for route and tool (16.15 5d). */
+export const SealValueRequest = z
+  .object({ scope: ScopeName, kind: SealedKind, subject: Subject, value: z.string().min(1).max(512), valid_until: Day.optional() })
+  .strict();
 
 export interface SealInput {
   kind: string;

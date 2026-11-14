@@ -7,6 +7,8 @@ import type { ProposalRefusal } from "../domain/proposals.js";
 import type { QuoteDiagnosis } from "../domain/quote-check.js";
 import { GraphError, REMEDY } from "../graph/errors.js";
 import type { Logger } from "../log.js";
+import type { DraftCode } from "../sealed/operations.js";
+import type { SealCode } from "../sealed/store.js";
 import { annotateForeign, renderResultForModel } from "../security/model-output.js";
 
 /** The HTTP error codes (section 6.6) a tool can answer with. */
@@ -22,6 +24,10 @@ export type ToolErrorCode =
   | "rate-limited"
   | "scope-locked"
   | "answer-too-large"
+  | "sealed-off"
+  | "sealed-scope-off"
+  | SealCode
+  | DraftCode
   | "internal";
 
 /** Server-made facts an error may carry: the current ref of a 409 and a fixed remedy. */

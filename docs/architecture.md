@@ -1531,10 +1531,13 @@ names are foreign text. The CLI prints through the same renderer.
 | `link_propose` | propose | graph.md §9.2 | guidance envelope plus the `proposed` link |
 | `link_list` | read | graph.md §9.2 | guidance envelope plus links or groups |
 | `rule_retract` | propose | `{ref: "rule/<id>@<n>", reason}` | as `POST /v1/rules/:id/retract`; only auto-adopted rules (approval-modes.md §8) |
+| `entity_knowledge`, `timeline`, `open_items` | read | memory.md §9 | the knowledge page, the timeline and the open items of an entity |
+| `sealed_create` | sealed-write | `{scope, kind, subject, value, valid_until?}` | `SealedMeta`, `pending`, origin `agent` (16.15 5d) |
+| `sealed_operation_propose` | sealed-release | `{scope, purpose, refs, requesters, sinks, max_releases, not_after}` | `{op, scope, refs, not_after, created_at}`, refs without labels (16.15 5d) |
 
-That is **15 tools** (14 before slice A); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
+That is **20 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
 An agent grant (D433, slice G4) is served only the twelve tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
-The sealed store adds seven `sealed_*` tools (section 16.10, not built), none matching AT4.
+The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4; two are built, `sealed_create` and `sealed_operation_propose` (16.15 5d), the other five are not.
 `search_rules` description, verbatim six sentences: "Cite every bundle with its date and source.
 Ask the person \"still valid?\" only if a head carries `recheck`, and read
 `provenance` first. If a stage did not run and nothing was found, say which stages ran. Prefer
@@ -5242,7 +5245,15 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
   answer, for a ref whose subject has a confirmed name, a `sealed_label` and `named` (S2); the description of
   `sealed_operation_propose` says that the draft has no effect until a person signs it; an agent grant refused by its
   right.
-- Files: `src/mcp/tools/sealed-write.ts` (new), `src/mcp/server.ts`; the operations `seal` and `draft_operation` exist.
+- Files: `src/mcp/tools/sealed-write.ts` (new), `src/mcp/server.ts`; `src/mcp/context.ts` (`sealEncrypt` and `sshKeygen`,
+  handed in by the composition root as to the routes, so no MCP file imports a key); `src/mcp/result.ts` (the existing
+  codes of store and draft as tool error codes); `src/sealed/refusals.ts` (new: status and masking without `read` of
+  every refusal of store and draft, moved out of the two api routes, one source for route and tool); the operations
+  `seal` and `draft_operation` exist. A malformed input is the SDK's input error, as for every MCP tool. The residual
+  (S1 of the security review of 5d, judged safe, taken by the coordinator, 2026-11-14): a value sent as the name of an
+  extra field comes back in that error as `Unrecognized key: "<name>"`; its only receiver is the model that sent it, and
+  nothing of it reaches a log, an access line or `search_log`. The description of `sealed_create` says that `subject`
+  must hold no secret, since it is stored in plain text and comes back with the ref (S2 of the same review).
 - Security review: the value's path through MCP (it comes from the model); no release from a draft.
 
 **5e MCP release tools** `sealed_release` (`sealed-release`, needs `operation`), `sealed_release_status` (`sealed-release`,

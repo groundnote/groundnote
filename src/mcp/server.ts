@@ -12,6 +12,7 @@ import { registerProposeRule } from "./tools/propose-rule.js";
 import { registerProvenance } from "./tools/provenance.js";
 import { registerReadRule } from "./tools/read-rule.js";
 import { registerRuleRetract } from "./tools/rule-retract.js";
+import { registerSealedWrite } from "./tools/sealed-write.js";
 import { registerScopes } from "./tools/scopes.js";
 import { registerSearchRules } from "./tools/search-rules.js";
 import { entityKnowledgeTool } from "./tools/entity-knowledge.js";
@@ -38,6 +39,7 @@ const REGISTRARS: readonly { tools: Readonly<Record<string, Operation>>; registe
   { tools: { entity_knowledge: "read_knowledge" }, register: (server, ctx) => { entityKnowledgeTool(ctx.memory.knowledge)(server, ctx); } },
   { tools: { timeline: "read_timeline" }, register: (server, ctx) => { timelineTool(ctx.memory.knowledge)(server, ctx); } },
   { tools: { open_items: "read_open" }, register: (server, ctx) => { openItemsTool(ctx.memory.knowledge)(server, ctx); } },
+  { tools: { sealed_create: "seal", sealed_operation_propose: "draft_operation" }, register: registerSealedWrite },
 ];
 
 /** The operation of every MCP tool (§5.4). */

@@ -4,7 +4,8 @@ import { authorizeScopes, checkAccess, logAccess, type Caller, type Operation } 
 import type { SealedConfig } from "../../config/sealed.js";
 import { ScopeName } from "../../config/scope-name.js";
 import type { Db } from "../../db/connection.js";
-import { DraftRequest, draftOperation, readOperation, submitRevoke, submitSignature, type DraftCode, type OperationsContext, type SubmitCode } from "../../sealed/operations.js";
+import { DraftRequest, draftOperation, readOperation, submitRevoke, submitSignature, type OperationsContext } from "../../sealed/operations.js";
+import { answeredOperationCode, OPERATION_STATUS, type OperationRefusal } from "../../sealed/refusals.js";
 import type { SealedOperation } from "../../sealed/statements.js";
 import { OpId } from "../../sealed/statements.js";
 import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
@@ -13,39 +14,6 @@ import { readWithin } from "../event-reads.js";
 import { BODY_READ_TIMEOUT_MS, issuesOf, SEALED_PATH } from "./sealed.js";
 
 export const OPERATIONS_PATH = `${SEALED_PATH}/operations`;
-
-type Code = DraftCode | SubmitCode;
-
-const STATUS: Readonly<Record<Code, 400 | 403 | 404 | 409 | 422>> = {
-  "sealed-purpose-unknown": 400,
-  "sealed-purpose-not-allowed": 409,
-  "purpose-sensitive": 422,
-  "sealed-operation-ref-scope": 400,
-  "sealed-unknown": 404,
-  "version-unknown": 404,
-  "sealed-subject-archived": 409,
-  "sealed-operation-lifetime": 422,
-  "sealed-operation-unknown": 404,
-  "sealed-operation-signed": 409,
-  "sealed-operation-revoke-exists": 409,
-  "sealed-operation-revoke-target": 422,
-  "sealed-no-sealing-head": 409,
-  "sealed-head-moved": 409,
-  "sealed-statement-future": 422,
-  "sealed-statement-not-canonical": 400,
-  "sealed-statement-invalid": 400,
-  "sealed-wrong-instance": 422,
-  "sealed-wrong-scope": 422,
-  "sealed-signature-malformed": 400,
-  "sealed-signature-invalid": 422,
-  "sealed-operation-signer": 403,
-};
-
-/**
- * What tells a grant without `read` whether an entry, a version or its subject's state exists (16.8: entry-level codes
- * only with `read`); such a grant gets `404 sealed-unknown` for each of them.
- */
-const HIDDEN_WITHOUT_READ: ReadonlySet<Code> = new Set<Code>(["version-unknown", "sealed-subject-archived"]);
 
 const Draft = DraftRequest.extend({ scope: ScopeName }).strict();
 const ScopeQuery = z.object({ scope: ScopeName }).strict();
@@ -100,10 +68,10 @@ function logged(s: Scoped, operation: Operation, outcome: number, deps: RouteDep
   logAccess([s.db], { caller: s.caller, operation, outcome, crossScope: false, refs: [], at: deps.now() });
 }
 
-function refuse(s: Scoped, operation: Operation, code: Code, deps: RouteDeps): never {
-  const answered = s.caller.grant.rights.includes("read") || !HIDDEN_WITHOUT_READ.has(code) ? code : "sealed-unknown";
-  logged(s, operation, STATUS[answered], deps);
-  throw new ApiError(STATUS[answered], answered);
+function refuse(s: Scoped, operation: Operation, code: OperationRefusal, deps: RouteDeps): never {
+  const answered = answeredOperationCode(code, s.caller.grant.rights.includes("read"));
+  logged(s, operation, OPERATION_STATUS[answered], deps);
+  throw new ApiError(OPERATION_STATUS[answered], answered);
 }
 
 /** The refs of an answer: kind, subject and labels only for a grant with `read` (16.10); the signer tool reads the signed bytes. */
