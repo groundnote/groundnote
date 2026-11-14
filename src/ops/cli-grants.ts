@@ -4,7 +4,7 @@ import { ScopeName } from "../config/file.js";
 import { AGENT_MAX_DAYS } from "../db/ops-store.js";
 import { intFlag, JSON_FLAG, none, one, required } from "./cli-args.js";
 import { failure } from "./cli-http.js";
-import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, jsonLine, type CommandIo, type OpsCall } from "./cli-io.js";
 import { CLI_ROUTES, routeTarget, type RouteName, type RouteRequest } from "./cli-routes.js";
 import { GrantList, type GrantOut } from "./schemas.js";
 
@@ -99,7 +99,7 @@ const grantsAdd: OpsHandler = async (args, io, ops) => {
   const parsed = Created.safeParse(answer);
   if (!parsed.success) throw new CommandError("unexpected-response", "the grant answer has an unknown shape");
   if (values.json === true) {
-    io.stdout(`${JSON.stringify(answer)}\n`);
+    io.stdout(`${jsonLine(answer)}\n`);
     return EXIT.ok;
   }
   const expiry = parsed.data.expires_at === undefined ? "" : `, expires ${parsed.data.expires_at}`;

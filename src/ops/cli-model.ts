@@ -5,7 +5,7 @@ import { fetchModel, ModelFetchError, verifyModelFiles } from "../search/semanti
 import { MODELS, type ModelId } from "../search/semantic/models.js";
 import { JSON_FLAG, none } from "./cli-args.js";
 import type { OpsHandler } from "./cli-grants.js";
-import { CommandError, CommandUsageError, EXIT, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo } from "./cli-io.js";
 
 function isModelId(value: string): value is ModelId {
   return Object.hasOwn(MODELS, value);
@@ -27,7 +27,7 @@ async function modelCommand(action: "fetch" | "verify", args: string[], io: Comm
 
   if (action === "verify") {
     const check = await verifyModelFiles(spec, modelDir);
-    if (values.json === true) io.stdout(`${JSON.stringify({ model: spec.id, model_dir: modelDir, ...check })}\n`);
+    if (values.json === true) io.stdout(`${jsonLine({ model: spec.id, model_dir: modelDir, ...check })}\n`);
     for (const f of check.files) io.stderr(`${f.state === "ok" ? "ok    " : "FAILED"} ${f.path}${f.state === "ok" ? "" : `: ${f.state}`}\n`);
     return check.ok ? EXIT.ok : EXIT.verifyFailed;
   }
@@ -39,7 +39,7 @@ async function modelCommand(action: "fetch" | "verify", args: string[], io: Comm
     if (error instanceof ModelFetchError) throw new CommandError(`model-fetch-${error.code}`, error.message);
     throw error;
   }
-  if (values.json === true) io.stdout(`${JSON.stringify({ model: spec.id, model_dir: modelDir, ...result })}\n`);
+  if (values.json === true) io.stdout(`${jsonLine({ model: spec.id, model_dir: modelDir, ...result })}\n`);
   for (const f of result.files) {
     const failed = f.state === "size-mismatch" || f.state === "checksum-mismatch";
     io.stderr(`${failed ? "FAILED" : "ok    "} ${f.path}: ${f.state}\n`);

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { RuleIdInput } from "../domain/schemas.js";
 import { JSON_FLAG, none, required } from "./cli-args.js";
 import { baseUrl, checkUrl, CliFile, cliConfigPath, environmentIsSource, fileModeOk, SECRET_KEYS, type SecretKey } from "./cli-credentials.js";
-import { CommandError, CommandUsageError, emit, EXIT, isRecord, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, isRecord, jsonLine, type CommandIo } from "./cli-io.js";
 import type { Handler } from "./cli-read.js";
 
 /** Local commands (cli.md §3, §4): `config path|show|init`, `approvals open`, `version`. None makes a request. */
@@ -14,7 +14,7 @@ const configPath: Handler = (args, io) => {
   const { values, positionals: rest } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG } });
   none(rest);
   const path = cliConfigPath(io);
-  if (values.json === true) io.stdout(`${JSON.stringify({ path, exists: existsSync(path) })}\n`);
+  if (values.json === true) io.stdout(`${jsonLine({ path, exists: existsSync(path) })}\n`);
   else io.stdout(`${path}\n`);
   return Promise.resolve(EXIT.ok);
 };
@@ -122,7 +122,7 @@ const approvalsOpen: Handler = (args, io) => {
   if (values.rule !== undefined && rule === undefined) throw new CommandUsageError("--rule needs a valid rule id");
   const base = baseUrl(io);
   const url = rule === undefined ? `${base}/approval` : `${base}/approval/rules/${rule}`;
-  io.stdout(values.json === true ? `${JSON.stringify({ url })}\n` : `${url}\n`);
+  io.stdout(values.json === true ? `${jsonLine({ url })}\n` : `${url}\n`);
   return Promise.resolve(EXIT.ok);
 };
 
@@ -137,7 +137,7 @@ const version: Handler = (args, io) => {
   const { values, positionals: rest } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG } });
   none(rest);
   const v = cliVersion();
-  io.stdout(values.json === true ? `${JSON.stringify({ version: v })}\n` : `${v}\n`);
+  io.stdout(values.json === true ? `${jsonLine({ version: v })}\n` : `${v}\n`);
   return Promise.resolve(EXIT.ok);
 };
 

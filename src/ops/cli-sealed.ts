@@ -13,7 +13,7 @@ import { sealedCreate } from "./cli-sealed-create.js";
 import { sealedDates } from "./cli-sealed-dates.js";
 import { sealedOp } from "./cli-sealed-op.js";
 import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "./cli-sealed-pin.js";
-import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, escapeInvisibleJson, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
 
 /**
  * `groundnote sealed chain draft|submit|show|export` (architecture.md §16.5, D421) over the ops socket. The service drafts
@@ -193,9 +193,10 @@ async function exportChain(args: string[], io: CommandIo, ops: () => OpsCall): P
     confirmations: e.confirmations.map((confirm) => ({ statement: confirm.statement, signature: confirm.signature })),
   }));
   const content = `${JSON.stringify({ format: CHAIN_EXPORT_FORMAT, instance: answer.instance, scope, epochs }, null, 2)}\n`;
-  // `sealed chain pin --remote` reads the export from stdout over ssh, so nothing else goes there.
+  // `sealed chain pin --remote` reads the export from stdout over ssh, so nothing else goes there. Escaped like a
+  // `--json` line, so host text cannot steer a terminal; the statements parse to the same strings, so signatures verify.
   if (values.stdout === true) {
-    io.stdout(content);
+    io.stdout(escapeInvisibleJson(content));
     return EXIT.ok;
   }
   const out = resolve(io.cwd, values.out ?? `${scope}-sealed-chain.json`);
