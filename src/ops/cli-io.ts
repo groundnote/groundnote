@@ -84,9 +84,15 @@ export function escapeInvisibleJson(json: string): string {
   });
 }
 
-/** The one writer of a `--json` line of `src/ops/**`: `JSON.stringify` escaped by `escapeInvisibleJson`, without the newline. */
+/**
+ * The one writer of a `--json` line of `src/ops/**`: `JSON.stringify` escaped by `escapeInvisibleJson`, without the newline.
+ * A value without JSON form (undefined, a function, a symbol) is an unexpected answer, not a TypeError.
+ */
 export function jsonLine(value: unknown): string {
-  return escapeInvisibleJson(JSON.stringify(value));
+  // The lib type says string, but JSON.stringify gives undefined for these values.
+  const json = JSON.stringify(value) as string | undefined;
+  if (json === undefined) throw new CommandError("unexpected-response", "the answer is not JSON");
+  return escapeInvisibleJson(json);
 }
 
 /** `--json`: the answer verbatim on one line; otherwise `human` writes to stderr. */

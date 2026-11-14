@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { spawnRunner } from "../../src/backup/runner.js";
-import { EXIT, jsonLine, type CommandIo, type OpsCall } from "../../src/ops/cli-io.js";
+import { CommandError, EXIT, jsonLine, type CommandIo, type OpsCall } from "../../src/ops/cli-io.js";
 import { runCommand } from "../../src/ops/cli-run.js";
 import { EXPECT_FORMAT } from "../../src/ops/cli-sealed-first-use.js";
 import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "../../src/ops/cli-sealed-pin.js";
@@ -119,6 +119,13 @@ describe("jsonLine", () => {
     const value = { message: "Prüfung der Größe für Ärger, Öl und Übermaß", tab: "a\tb" };
     expect(jsonLine(value)).toBe(JSON.stringify(value));
   });
+
+  it("refuses a value without JSON form with unexpected-response, not a TypeError", () => {
+    for (const value of [undefined, () => 1, Symbol("x")]) {
+      expect(() => jsonLine(value)).toThrow(CommandError);
+      expect(() => jsonLine(value)).toThrow(expect.objectContaining({ code: "unexpected-response", message: "the answer is not JSON" }));
+    }
+  });
 });
 
 describe("--json lines with host text", () => {
@@ -196,19 +203,48 @@ const STRINGIFY_ALLOWLIST: Readonly<Record<string, number>> = {
   "cli-sealed.ts": 1, // the chain export: to a file, or to stdout through escapeInvisibleJson
 };
 
+const OUTSIDE_5A = "host text, not escaped, outside 5a (follow-up)";
+
+/**
+ * Every `stdout(` call of `src/ops/**`, by file and count, with where its text comes from. Raw host text in a template
+ * string fails here until it is listed and reviewed (S2 of the 5a review).
+ */
+const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
+  "cli-backup-run.ts": { count: 4, source: "jsonLine of the host's answers and the CLI's own run report" },
+  "cli-commands.ts": { count: 4, source: "jsonLine of the host's answers and the CLI's own reports" },
+  "cli-config.ts": { count: 4, source: "jsonLine, or the CLI's own config path, approval URL and version" },
+  "cli-eval.ts": { count: 3, source: "jsonLine of the CLI's own eval reports" },
+  "cli-grants.ts": { count: 2, source: `jsonLine of the host's answer; the grant token: ${OUTSIDE_5A}` },
+  "cli-io.ts": { count: 1, source: "emit: jsonLine of the host's answer" },
+  "cli-memory.ts": { count: 1, source: `connector, token and received_at of the verification answer: ${OUTSIDE_5A}` },
+  "cli-model.ts": { count: 2, source: "jsonLine of the CLI's own model check" },
+  "cli-run.ts": { count: 2, source: "report: jsonLine of the host's error body or the CLI's own error" },
+  "cli-sealed-create.ts": { count: 2, source: "jsonLine of the CLI's own alarms with host text" },
+  "cli-sealed-dates.ts": { count: 1, source: "jsonLine of the CLI's own report" },
+  "cli-sealed-op.ts": { count: 1, source: "jsonLine of the CLI's own error with host text" },
+  "cli-sealed-pin.ts": { count: 1, source: "jsonLine of the CLI's own pin report" },
+  "cli-sealed.ts": { count: 1, source: "the chain export through escapeInvisibleJson" },
+  "doctor/run.ts": { count: 2, source: "jsonLine of the CLI's own doctor report" },
+};
+
 describe("source check", () => {
   const root = fileURLToPath(new URL("../../src/ops/", import.meta.url));
   const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"));
   const source = (file: string): string => readFileSync(join(root, file), "utf8");
-
-  it("lists every JSON.stringify of src/ops by file and count", () => {
-    const counts = Object.fromEntries(
+  const countsOf = (pattern: RegExp): Record<string, number> =>
+    Object.fromEntries(
       files.flatMap((file) => {
-        const count = source(file).match(/JSON\.stringify\(/gu)?.length ?? 0;
+        const count = source(file).match(pattern)?.length ?? 0;
         return count === 0 ? [] : [[relative(root, join(root, file)), count] as const];
       }),
     );
-    expect(counts).toEqual(STRINGIFY_ALLOWLIST);
+
+  it("lists every JSON.stringify of src/ops by file and count", () => {
+    expect(countsOf(/JSON\.stringify\(/gu)).toEqual(STRINGIFY_ALLOWLIST);
+  });
+
+  it("lists every stdout call of src/ops by file and count", () => {
+    expect(countsOf(/stdout\(/gu)).toEqual(Object.fromEntries(Object.entries(STDOUT_ALLOWLIST).map(([file, entry]) => [file, entry.count])));
   });
 
   it("writes to stdout only through the escape", () => {

@@ -4739,7 +4739,8 @@ PR 5, which adds readers of the days.
   `src/ops/cli-run.ts` prints the host's error body, and `emit()` of `src/ops/cli-io.ts` prints the host's answer, both
   through `JSON.stringify`, which escapes U+0000–U+001F, `"`, `\` and lone surrogates but leaves U+007F–U+009F (C1)
   and the bidi and other invisible code points of `isInvisible` as they are. A `--json` line printed to a terminal can
-  so carry a C1 control (U+009B is CSI to a terminal in 8-bit mode) or reorder what a person reads. Fixed in 5a (16.15),
+  so carry a C1 control (U+009B is CSI to a terminal that reads it as a control) or reorder what a person reads. Fixed in
+  5a (16.15) for a UTF-8 terminal, which 5a presumes,
   before the readers of PR 5; until then a residual of S1.
 
 **4f-1 Integrity manifest** (proposal §3.1 item 2; R5).
@@ -5139,8 +5140,11 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
   stdout only through the escape, so a new one fails until it is listed and reviewed.
 - Files: `src/ops/cli-io.ts`, `src/ops/cli-run.ts` and the `--json` prints of `src/ops/**`.
 - Security review: host text on stdout escaped, on stderr made visible; the line parses to the same value.
-- Not taken: escaping every code point above U+007E (ASCII only). Safe as well, but it makes every umlaut of a message
-  unreadable for a person and removes nothing a terminal acts on.
+- Not taken: escaping every code point above U+007E (ASCII only). It makes every umlaut of a message unreadable for a
+  person. A terminal in 8-bit mode reads the UTF-8 continuation bytes 0x80–0x9F of a Latin-1 letter as C1 controls
+  (Û is c3 9b, CSI), but every other print of the CLI is UTF-8 as well, the host text made visible on stderr among
+  them, so an ASCII-only `--json` line would not protect such a terminal. A UTF-8 terminal is presumed and stays a
+  residual (security review condition, decided by the orchestrator, 2026-11-14).
 
 **5b Host readers** (16.10; needs 4g).
 
