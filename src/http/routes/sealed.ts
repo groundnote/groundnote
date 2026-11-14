@@ -11,9 +11,10 @@ import { SpawnBudget } from "../../sealed/channel.js";
 import { DOCUMENT_BUCKET, MediaType } from "../../sealed/envelope.js";
 import { sealedDatesView, sealedMeta } from "../../sealed/meta.js";
 import { SEALED_REF } from "../../sealed/ref.js";
+import { answeredSealCode, SEAL_STATUS } from "../../sealed/refusals.js";
 import { verifySshSignature } from "../../sealed/ssh-signature.js";
 import { N, SealedKind, SealedVersionRef, SignedText, Sid, Subject } from "../../sealed/statements.js";
-import { bindDates, commitSeal, nextSealed, prepareClientSeal, prepareSeal, sealSerialized, type ClientSealInput, type Prepared, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
+import { bindDates, commitSeal, nextSealed, prepareClientSeal, prepareSeal, sealSerialized, SealValueRequest, type ClientSealInput, type Prepared, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
 import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps, type SealedDatesGate } from "../app.js";
 import { BodyReads } from "../body-reads.js";
 import { ApiError } from "../errors.js";
@@ -44,10 +45,6 @@ export function clientBlobLimit(maxDocument: number): number {
 function isMultipart(contentType: string): boolean {
   return contentType.split(";")[0]?.trim().toLowerCase() === "multipart/form-data";
 }
-
-const CreateValue = z
-  .object({ scope: ScopeName, kind: SealedKind, subject: Subject, value: z.string().min(1).max(512), valid_until: Day.optional() })
-  .strict();
 
 /** The subject of a multipart request: a JSON text in its own field, read as the `Subject` of a value. */
 const SubjectField = z
@@ -113,45 +110,6 @@ interface ClientRequest {
 
 type CreateRequest = HostRequest | ClientRequest;
 
-const STATUS: Readonly<Record<SealCode, 400 | 404 | 409>> = {
-  "sealed-kind-unknown": 400,
-  "sealed-form-mismatch": 400,
-  "sealed-valid-until-not-allowed": 400,
-  "sealed-subject-type": 400,
-  "sealed-subject-unresolved": 400,
-  "sealed-subject-unknown": 404,
-  "sealed-subject-archived": 409,
-  redacted: 409,
-  "sealed-no-sealing-head": 409,
-  "sealed-kind-floor": 409,
-  "sealed-head-moved": 409,
-  "sealed-entry-moved": 409,
-  "sealed-epoch-not-head": 409,
-  "sealed-blob-padding": 400,
-  "sealed-blob-header": 400,
-  "sealed-blob-stanza-type": 400,
-  "sealed-blob-stanza-shape": 400,
-  "sealed-blob-stanza-count": 400,
-  "sealed-blob-recipient-types": 400,
-  "sealed-blob-unknown-tag": 400,
-  "sealed-blob-tag-twice": 400,
-  "sealed-dates-unsigned": 400,
-  "sealed-dates-mismatch": 400,
-  "sealed-dates-epoch": 409,
-  "sealed-statement-not-canonical": 400,
-  "sealed-statement-invalid": 400,
-  "sealed-statement-future": 400,
-  "sealed-not-a-signer": 400,
-  "sealed-signature-invalid": 400,
-  "sealed-signature-malformed": 400,
-};
-
-/**
- * What tells a grant without `read` that an entity exists, which type it has, or that it is archived or redacted
- * (security review of 3b, S2): such a grant gets `404 sealed-subject-unknown` for each of them.
- */
-const HIDDEN_WITHOUT_READ: ReadonlySet<SealCode> = new Set<SealCode>(["sealed-subject-type", "sealed-subject-archived", "redacted"]);
-
 /** Path and code of each issue, never its `input` or a message that could quote the value. */
 export function issuesOf(error: z.ZodError): { path: (string | number)[]; code: string }[] {
   return error.issues.map((issue) => ({ path: issue.path.filter((key) => typeof key !== "symbol"), code: issue.code }));
@@ -203,7 +161,7 @@ function valueRequest(raw: Buffer): CreateRequest {
     const { blob, ...fields } = client.data;
     return clientRequest(fields, Buffer.from(blob, "base64"));
   }
-  const parsed = CreateValue.safeParse(body);
+  const parsed = SealValueRequest.safeParse(body);
   if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(parsed.error) });
   const { scope, kind, subject, value, valid_until } = parsed.data;
   return { origin: "host", scope, kind, subject, content: { form: "value", value }, validUntil: valid_until, documentDate: undefined };
@@ -300,8 +258,8 @@ async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, g
   const canRead = caller.grant.rights.includes("read");
   // A refusal is logged without a ref: the request holds no ref yet, and neither the value nor a name belongs there.
   const refused = (code: SealCode, at: Date): { ok: false; code: SealCode } => {
-    const answered = canRead || !HIDDEN_WITHOUT_READ.has(code) ? code : "sealed-subject-unknown";
-    logAccess([db], { caller, operation: "seal", outcome: STATUS[answered], crossScope: false, refs: [], at });
+    const answered = answeredSealCode(code, canRead);
+    logAccess([db], { caller, operation: "seal", outcome: SEAL_STATUS[answered], crossScope: false, refs: [], at });
     return { ok: false, code: answered };
   };
   const outcome = await sealSerialized(request.scope, async () => {
@@ -317,7 +275,7 @@ async function seal(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, g
       return { ok: true as const, meta };
     })();
   });
-  if (!outcome.ok) throw new ApiError(STATUS[outcome.code], outcome.code);
+  if (!outcome.ok) throw new ApiError(SEAL_STATUS[outcome.code], outcome.code);
   deps.scopes.recordWrite(request.scope);
   return c.json(outcome.meta, 201);
 }
@@ -402,8 +360,8 @@ function registerNext(app: App, deps: RouteDeps): void {
     if (scopeTier === undefined) throw new ApiError(409, "sealed-scope-off");
     const next = nextSealed(db, { scope: scope.data, scopeTier, config: sealed }, query.data.kind);
     // As the POST logs: the outcome without a ref, since the answer names none and holds no value.
-    logAccess([db], { caller, operation: "seal", outcome: next.ok ? 200 : STATUS[next.code], crossScope: false, refs: [], at: deps.now() });
-    if (!next.ok) throw new ApiError(STATUS[next.code], next.code);
+    logAccess([db], { caller, operation: "seal", outcome: next.ok ? 200 : SEAL_STATUS[next.code], crossScope: false, refs: [], at: deps.now() });
+    if (!next.ok) throw new ApiError(SEAL_STATUS[next.code], next.code);
     return c.json({ sid: next.sid, tier: next.tier, epoch: next.epoch, set_sha256: next.sha256 });
   });
 }

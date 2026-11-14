@@ -4,6 +4,7 @@ import type { ScopeStore } from "../db/scope-store.js";
 import type { Logger } from "../log.js";
 import type { KnowledgeReadPort, QualityGatePort } from "../contracts/ports.js";
 import type { ReleaseLinks } from "../domain/release-links.js";
+import type { SealDeps } from "../sealed/store.js";
 import type { SearchOutput, SearchStages } from "../search/search.js";
 
 /** What the MCP layer needs from the app; deliberately without the HTTP module. */
@@ -19,6 +20,10 @@ export interface McpDeps {
   quoteRefusals: { peek(key: string): number; take(key: string): number };
   /** What the MCP layer takes of the memory runtime (src/memory/runtime.ts), by its ports only. */
   memory: McpMemory;
+  /** `encryptToRecipients`, handed in by the composition root as to `POST /v1/sealed`, so no MCP file imports a key (AT1, D422). */
+  sealEncrypt: SealDeps["encrypt"];
+  /** The checked `ssh-keygen` a draft needs; null without the `sealed` block. */
+  sshKeygen: string | null;
 }
 
 /** The part of `MemoryRuntime` the tools use; typed by ports, so the MCP closure stays inside its cut (AT1). */

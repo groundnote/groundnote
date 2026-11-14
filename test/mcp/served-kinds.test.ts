@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_OPERATIONS, type Caller } from "../../src/auth/scope-check.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { Grant } from "../../src/db/ops-store.js";
+import { encryptToRecipients } from "../../src/keys/age.js";
 import { RateLimiter } from "../../src/http/rate-limit.js";
 import { jsonLogger } from "../../src/log.js";
 import type { ToolContext } from "../../src/mcp/context.js";
@@ -28,7 +29,7 @@ async function servedTools(grant: Grant): Promise<string[]> {
   const log = jsonLogger(() => undefined, () => NOW);
   const memory = testMemory({ config, ops: s.ops, scopes: s.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
   const caller: Caller = { channel: "mcp", grant, credential: { auth: grant.auth, identity: grant.identity } };
-  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory };
+  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: null };
   const h = await mcpWith(ctx);
   harnesses.push(h);
   return (await h.client.listTools()).tools.map((tool) => tool.name).sort();

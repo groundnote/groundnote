@@ -8,6 +8,7 @@ import { openConnection, type Db } from "../../../src/db/connection.js";
 import { latestVersion, schemaVersion, type Migration } from "../../../src/db/migrate.js";
 import { opsMigrations } from "../../../src/db/migrations/ops/index.js";
 import { scopeMigrations } from "../../../src/db/migrations/scope/index.js";
+import { encryptToRecipients } from "../../../src/keys/age.js";
 import { jsonLogger } from "../../../src/log.js";
 import type { ToolContext } from "../../../src/mcp/context.js";
 import { NO_STAGES } from "../../../src/search/search.js";
@@ -33,6 +34,8 @@ const TOOLS = [
   "read_rule",
   "rule_retract",
   "scopes",
+  "sealed_create",
+  "sealed_operation_propose",
   "search_rules",
   "timeline",
 ];
@@ -161,6 +164,8 @@ function context(): ToolContext {
     stages: NO_STAGES,
     quoteRefusals: new RateLimiter(60, () => NOW),
     caller: mcpCaller(grant),
+    sealEncrypt: encryptToRecipients,
+    sshKeygen: null,
   };
 }
 

@@ -26,6 +26,8 @@ const TOOLS = [
   "read_rule",
   "rule_retract",
   "scopes",
+  "sealed_create",
+  "sealed_operation_propose",
   "search_rules",
   "timeline",
 ];
@@ -102,7 +104,7 @@ function logRows(f: AppFixture): { channel: string; operation: string; outcome: 
 }
 
 describe("MCP server", () => {
-  it("initializes as groundnote and lists exactly the seven core, eight graph and three knowledge tools (18, AT4)", async () => {
+  it("initializes as groundnote and lists exactly the seven core, eight graph, three knowledge and two sealed tools (20, AT4)", async () => {
     const f = await access();
     const client = await connect(f, await person(f));
     expect(client.getServerVersion()?.name).toBe("groundnote");

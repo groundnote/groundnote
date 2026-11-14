@@ -39,6 +39,8 @@ const TOOLS = [
   "read_rule",
   "rule_retract",
   "scopes",
+  "sealed_create",
+  "sealed_operation_propose",
   "search_rules",
   "timeline",
 ];
