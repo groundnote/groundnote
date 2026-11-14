@@ -206,10 +206,12 @@ const STRINGIFY_ALLOWLIST: Readonly<Record<string, number>> = {
 const OUTSIDE_5A = "host text, not escaped, outside 5a (follow-up)";
 
 /**
- * Every `stdout(` call of `src/ops/**`, by file and count, with where its text comes from. Raw host text in a template
- * string fails here until it is listed and reviewed (S2 of the 5a review).
+ * Every `stdout(` call, `process.stdout` and `console.` of `src/ops/**`, by file and count, with where its text comes
+ * from. Raw host text in a template string or a new sink fails here until it is listed and reviewed (S2, R3 of the 5a
+ * review).
  */
 const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
+  "cli.ts": { count: 1, source: "the one sink: io.stdout of every command, written to process.stdout" },
   "cli-backup-run.ts": { count: 4, source: "jsonLine of the host's answers and the CLI's own run report" },
   "cli-commands.ts": { count: 4, source: "jsonLine of the host's answers and the CLI's own reports" },
   "cli-config.ts": { count: 4, source: "jsonLine, or the CLI's own config path, approval URL and version" },
@@ -243,8 +245,8 @@ describe("source check", () => {
     expect(countsOf(/JSON\.stringify\(/gu)).toEqual(STRINGIFY_ALLOWLIST);
   });
 
-  it("lists every stdout call of src/ops by file and count", () => {
-    expect(countsOf(/stdout\(/gu)).toEqual(Object.fromEntries(Object.entries(STDOUT_ALLOWLIST).map(([file, entry]) => [file, entry.count])));
+  it("lists every stdout call, process.stdout and console. of src/ops by file and count", () => {
+    expect(countsOf(/stdout\(|process\.stdout|console\./gu)).toEqual(Object.fromEntries(Object.entries(STDOUT_ALLOWLIST).map(([file, entry]) => [file, entry.count])));
   });
 
   it("writes to stdout only through the escape", () => {
