@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import type { CommandIo } from "../cli-io.js";
-import { CommandUsageError, EXIT, jsonLine } from "../cli-io.js";
+import { CommandUsageError, EXIT, jsonLine, visible } from "../cli-io.js";
 import type { DoctorReport, Finding } from "../schemas.js";
 import { gatherFindings, type DoctorRemote } from "./gather.js";
 import { nodeSystem, type DoctorSystem } from "./system.js";
@@ -17,9 +17,10 @@ const LABEL: Readonly<Record<Finding["status"], string>> = { ok: "ok   ", warn: 
 
 function human(io: DoctorIo, report: DoctorReport): void {
   const width = Math.max(...report.checks.map((f) => f.id.length));
+  // Message and remedy quote the host's answers (ids, codes, paths): made visible, so they cannot steer the terminal.
   for (const f of report.checks) {
-    io.stderr(`${LABEL[f.status]} ${f.id.padEnd(width)}  ${f.message}\n`);
-    if (f.remedy !== null) io.stderr(`${" ".repeat(width + 8)}→ ${f.remedy}\n`);
+    io.stderr(`${LABEL[f.status]} ${f.id.padEnd(width)}  ${visible(f.message)}\n`);
+    if (f.remedy !== null) io.stderr(`${" ".repeat(width + 8)}→ ${visible(f.remedy)}\n`);
   }
   const failed = report.checks.filter((f) => f.status === "fail").length;
   const warned = report.checks.filter((f) => f.status === "warn").length;
@@ -40,7 +41,7 @@ export async function runDoctor(args: readonly string[], io: DoctorIo): Promise<
     checks = await gatherFindings({ env: io.env, cwd: io.cwd, home: io.home, now, cliVersion: io.cliVersion, remote: io.remote, system: io.system ?? nodeSystem });
   } catch (error) {
     const message = error instanceof Error ? error.message : "unexpected error";
-    io.stderr(`doctor-failed: ${message}\n`);
+    io.stderr(`doctor-failed: ${visible(message)}\n`);
     if (values.json === true) io.stdout(`${jsonLine({ error: "doctor-failed", message })}\n`);
     return EXIT.failed;
   }

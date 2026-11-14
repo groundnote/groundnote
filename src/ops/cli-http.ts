@@ -1,9 +1,8 @@
 import { ErrorBody } from "../domain/schemas.js";
 import type { DeadmanPing } from "./cli-backup-run.js";
 import type { Credential } from "./cli-credentials.js";
-import { CommandError, isRecord, type CommandIo } from "./cli-io.js";
+import { CommandError, isRecord, type CommandIo, visible } from "./cli-io.js";
 import { CLI_ROUTES, routeTarget, type RouteName, type RouteRequest } from "./cli-routes.js";
-import { visible } from "./cli-sealed-sign.js";
 
 /**
  * HTTP client of the api and approval channels: one credential, `redirect: "error"`, routes only from

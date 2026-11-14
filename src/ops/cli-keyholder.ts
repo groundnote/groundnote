@@ -12,7 +12,7 @@ import { ChannelTlsBusy, ChannelTlsExists, generateChannelTls, writeChannelTls }
 import { KeyDirectory } from "../keys/directory.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
-import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall, visible } from "./cli-io.js";
 
 /**
  * `groundnote keyholder enroll start|finish`, `disable` (sets `revoked_at`; AT6 keeps `revoke` out of command names), `list` (architecture.md §16.9, D425) over the ops socket. The
@@ -135,7 +135,7 @@ async function start(args: string[], io: CommandIo, ops: () => OpsCall): Promise
   writeNew(blobFile, Buffer.from(answer.blob, "base64"));
   emit(io, values.json, { challenge: answer.challenge, holder, namespace: answer.namespace, expires_at: answer.expires_at, challenge_file: challengeFile, blob_file: blobFile }, () => {
     const json = `${holder}-enroll.json`;
-    io.stderr(`enrollment of ${holder} started, valid until ${answer.expires_at}\n`);
+    io.stderr(`enrollment of ${holder} started, valid until ${visible(answer.expires_at)}\n`);
     io.stderr(`1. copy ${challengeFile} and ${blobFile} to the holder's machine, into one directory\n`);
     io.stderr(`2. there, with a fresh identity: age -d -i <identity> ${holder}-enroll.age | groundnote keyholder enroll answer ${json}\n`);
     io.stderr(`   (writes ${holder}-enroll.nonce beside ${json}, or where answer --out <file> says)\n`);
@@ -218,7 +218,7 @@ async function finish(args: string[], io: CommandIo, ops: () => OpsCall): Promis
   const nonce = checkedNonce(readText(resolve(io.cwd, values.nonce), "nonce"), challenge, `nothing was sent; remove ${values.nonce} and answer again from the blob`);
   const answer = answerOf(Holder, await callOps(ops, "keyholderEnrollFinish", { body: { challenge: challenge.challenge, signature, nonce } }), "enroll finish");
   emit(io, values.json, answer, () => {
-    io.stderr(`enrolled ${answer.kind} holder ${answer.id}: recipient ${answer.recipient_fingerprint}, auth key ${answer.auth_key_fingerprint}\n`);
+    io.stderr(`enrolled ${answer.kind} holder ${answer.id}: recipient ${visible(answer.recipient_fingerprint)}, auth key ${visible(answer.auth_key_fingerprint)}\n`);
     io.stderr("it receives nothing until a signed epoch names it (groundnote sealed chain draft)\n");
   });
   return EXIT.ok;
@@ -232,20 +232,20 @@ async function disable(args: string[], io: CommandIo, ops: () => OpsCall): Promi
   const holder = holderArg(positionals[0], "keyholder disable needs a holder id h-<8 lower-case letters or digits>");
   const answer = answerOf(Holder, await callOps(ops, "keyholderDisable", { params: { id: holder } }), "disable");
   emit(io, values.json, answer, () => {
-    io.stderr(`revoked ${answer.id} at ${answer.revoked_at ?? ""}; remove it from every chain by a new signed epoch\n`);
+    io.stderr(`revoked ${answer.id} at ${visible(answer.revoked_at ?? "")}; remove it from every chain by a new signed epoch\n`);
   });
   return EXIT.ok;
 }
 
 function channelLine(status: KeyholderList["channel"]): string {
   if (status.state === "off") return "off (no sealed.channel)";
-  if (status.state === "closed") return `closed (${status.code})`;
-  return `open on ${status.listen}, TLS key SPKI SHA-256 ${status.spki_sha256}, certificate valid to ${status.not_after}`;
+  if (status.state === "closed") return `closed (${visible(status.code)})`;
+  return `open on ${visible(status.listen)}, TLS key SPKI SHA-256 ${status.spki_sha256}, certificate valid to ${status.not_after}`;
 }
 
 function contactLine(seen: NonNullable<KeyholderList["holders"][number]["channel"]>): string {
   const flags = [seen.same_machine === null ? "" : `same machine as the host (${seen.same_machine})`, seen.duplicate ? "two processes alternate" : "", seen.verify === "off" ? "verification off" : ""].filter((flag) => flag !== "");
-  return `last contact ${seen.last_contact} from ${seen.peer ?? "unknown"}, machine ${seen.machine ?? "-"}, process ${seen.process ?? "-"}, state ${seen.state_id ?? "-"}${flags.length === 0 ? "" : `; ${flags.join("; ")}`}`;
+  return `last contact ${seen.last_contact} from ${visible(seen.peer ?? "unknown")}, machine ${visible(seen.machine ?? "-")}, process ${visible(seen.process ?? "-")}, state ${visible(seen.state_id ?? "-")}${flags.length === 0 ? "" : `; ${flags.join("; ")}`}`;
 }
 
 /**
@@ -282,8 +282,8 @@ async function list(args: string[], io: CommandIo, ops: () => OpsCall): Promise<
   emit(io, values.json, answer, () => {
     io.stderr(`${String(answer.holders.length)} key holders; channel ${channelLine(answer.channel)}\n`);
     for (const h of answer.holders) {
-      io.stderr(`${h.id} ${h.kind.padEnd(11)} ${h.status.padEnd(7)} enrolled ${h.enrolled_at}${h.revoked_at === null ? "" : `, revoked ${h.revoked_at}`}\n`);
-      io.stderr(`  recipient ${h.recipient_fingerprint}\n  auth key  ${h.auth_key_fingerprint}\n`);
+      io.stderr(`${h.id} ${h.kind.padEnd(11)} ${h.status.padEnd(7)} enrolled ${visible(h.enrolled_at)}${h.revoked_at === null ? "" : `, revoked ${visible(h.revoked_at)}`}\n`);
+      io.stderr(`  recipient ${visible(h.recipient_fingerprint)}\n  auth key  ${visible(h.auth_key_fingerprint)}\n`);
       io.stderr(`  channel   ${h.channel === null ? "no contact since the service started" : contactLine(h.channel)}\n`);
     }
   });

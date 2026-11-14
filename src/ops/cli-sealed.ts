@@ -13,7 +13,7 @@ import { sealedCreate } from "./cli-sealed-create.js";
 import { sealedDates } from "./cli-sealed-dates.js";
 import { sealedOp } from "./cli-sealed-op.js";
 import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "./cli-sealed-pin.js";
-import { CommandError, CommandUsageError, emit, escapeInvisibleJson, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, escapeInvisibleJson, EXIT, type CommandIo, type OpsCall, visible } from "./cli-io.js";
 
 /**
  * `groundnote sealed chain draft|submit|show|export` (architecture.md §16.5, D421) over the ops socket. The service drafts
@@ -122,14 +122,14 @@ async function submit(args: string[], io: CommandIo, ops: () => OpsCall): Promis
   const signature = readText(resolve(io.cwd, values.signature ?? `${file}.sig`), "signature");
   const answer = answerOf(SubmitAnswer, await callOps(ops, "sealedChainSubmit", { params: { scope }, body: { statement, signature } }), "submit");
   emit(io, values.json, answer, () => {
-    io.stderr(`stored ${answer.tier} epoch ${String(answer.epoch)} of ${scope}, signed by ${answer.signer_role} signer ${answer.signer_fingerprint}\n`);
+    io.stderr(`stored ${answer.tier} epoch ${String(answer.epoch)} of ${scope}, signed by ${answer.signer_role} signer ${visible(answer.signer_fingerprint)}\n`);
   });
   return EXIT.ok;
 }
 
 function showSigners(io: CommandIo, label: string, signers: readonly z.infer<typeof Signer>[]): void {
   io.stderr(`  ${label} signers:${signers.length === 0 ? " none" : ""}\n`);
-  for (const s of signers) io.stderr(`    ${s.role.padEnd(8)} ${s.ssh_fingerprint}\n`);
+  for (const s of signers) io.stderr(`    ${s.role.padEnd(8)} ${visible(s.ssh_fingerprint)}\n`);
 }
 
 function setOf(statement: string): RecipientSet | null {
@@ -164,14 +164,14 @@ async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<
   const scope = scopeOf(positionals, 1, "sealed chain show needs exactly one scope");
   const answer = answerOf(ChainAnswer, await callOps(ops, "sealedChain", { params: { scope } }), "chain");
   emit(io, values.json, answer, () => {
-    io.stderr(`${scope} (tier ${answer.tier}, instance ${answer.instance}): ${String(answer.epochs.length)} epochs\n`);
+    io.stderr(`${scope} (tier ${answer.tier}, instance ${visible(answer.instance)}): ${String(answer.epochs.length)} epochs\n`);
     const head = (epoch: number | null): string => (epoch === null ? "none" : `epoch ${String(epoch)}`);
     io.stderr(`sealing head: strict ${head(answer.sealing_head.strict)}, standard ${head(answer.sealing_head.standard)}\n`);
     const sets = answer.epochs.flatMap((e) => setOf(e.statement) ?? []);
     for (const e of answer.epochs) {
-      io.stderr(`${e.tier} epoch ${String(e.epoch)}, signed by ${e.signer_role} signer ${e.signer_fingerprint}, received ${e.received_at}\n`);
+      io.stderr(`${e.tier} epoch ${String(e.epoch)}, signed by ${e.signer_role} signer ${visible(e.signer_fingerprint)}, received ${visible(e.received_at)}\n`);
       if (e.voided_by !== null) io.stderr(`  voided by epoch ${String(e.voided_by)}\n`);
-      io.stderr(`  confirmed by:${e.confirmations.length === 0 ? " none" : ` ${e.confirmations.map((confirm) => confirm.holder).join(", ")}`}\n`);
+      io.stderr(`  confirmed by:${e.confirmations.length === 0 ? " none" : ` ${e.confirmations.map((confirm) => visible(confirm.holder)).join(", ")}`}\n`);
       showSigners(io, "old", e.signers.before);
       showSigners(io, "new", e.signers.after);
       showRecipients(io, sets, setOf(e.statement));

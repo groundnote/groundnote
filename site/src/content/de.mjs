@@ -194,7 +194,7 @@ export default {
       "Freigabeseite mit den Freigabemodi A, B und C für Regeln und Struktur",
       "Wissensgraph mit eigener Prüfseite",
       "Zubringer für Jamie und Microsoft Graph",
-      "MCP-Server mit 15 Funktionen und 6 Prompts",
+      "MCP-Server mit 20 Funktionen und 7 Prompts",
       "HTTP-API und Markdown-Export",
       `Die CLI <code>groundnote</code> als schlanker API-Client, mit <code>doctor</code>`,
       "Schwärzung mit Tombstone, dazu Sicherungen und Exporte, verschlüsselt je Bereich",

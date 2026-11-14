@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
 import { releasingHolders, renderOperation } from "../../src/ops/cli-sealed-op.js";
-import { visible } from "../../src/ops/cli-sealed-sign.js";
+import { visible } from "../../src/ops/cli-io.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { openPinStore } from "../../src/sealed/pin-store.js";
 import type { RecipientSet, SealedOperation } from "../../src/sealed/statements.js";

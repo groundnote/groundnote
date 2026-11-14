@@ -15,7 +15,7 @@ import { approvalCredential } from "./cli-credentials.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { callApi, deadmanPing, failure, send } from "./cli-http.js";
 import { MAX_WAITS, MS_PER_S, sleepOf, waitSeconds } from "./cli-import.js";
-import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, type OpsCall } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, type OpsCall, visible } from "./cli-io.js";
 import type { DoctorRemote } from "./doctor/gather.js";
 import { runDoctor } from "./doctor/run.js";
 
@@ -81,9 +81,9 @@ const backupVerify: OpsHandler = async (args, io, ops) => {
   if (!parsed.success) throw new CommandError("unexpected-response", "verify answer has an unknown shape");
   if (values.json === true) io.stdout(`${jsonLine(answer)}\n`);
   for (const scope of parsed.data.scopes) {
-    io.stderr(`${scope.ok ? "ok    " : "FAILED"} ${scope.scope}\n`);
+    io.stderr(`${scope.ok ? "ok    " : "FAILED"} ${visible(scope.scope)}\n`);
     for (const source of scope.sources) {
-      for (const c of source.checks) io.stderr(`  ${c.ok ? "ok    " : "FAILED"} ${source.source} ${c.check}${c.detail === undefined ? "" : `: ${c.detail}`}\n`);
+      for (const c of source.checks) io.stderr(`  ${c.ok ? "ok    " : "FAILED"} ${visible(source.source)} ${visible(c.check)}${c.detail === undefined ? "" : `: ${visible(c.detail)}`}\n`);
     }
   }
   if (parsed.data.scopes.length === 0) io.stderr("no created scope to verify\n");

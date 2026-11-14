@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { ScopeName } from "../config/file.js";
 import { JSON_FLAG, none, one, required } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
-import { CommandError, CommandUsageError, emit, EXIT, renderHuman } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, renderHuman, visible } from "./cli-io.js";
 import { FeedersStatus, LoginStarted, LoginState, RefreshAnswer } from "./schemas.js";
 
 /** `sources refresh` and `feeders status` over the ops socket (docs/feeders.md §16.3). */
@@ -55,7 +55,7 @@ const feedersLogin: OpsHandler = async (args, io, ops) => {
   const started = LoginStarted.safeParse(await callOps(ops, "feederLogin", { params: { id } }));
   if (!started.success) throw new CommandError("unexpected-response", "login answer has an unknown shape");
   const { login_id: login, user_code: code, verification_uri: uri, mailbox, expires_at: expires } = started.data;
-  io.stderr(`Open ${uri} and enter the code ${code}.\nSign in as ${mailbox}; any other account is refused. The code is valid until ${expires}.\n`);
+  io.stderr(`Open ${visible(uri)} and enter the code ${visible(code)}.\nSign in as ${visible(mailbox)}; any other account is refused. The code is valid until ${expires}.\n`);
   const sleep = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   let interval = started.data.interval_s;
   for (;;) {
@@ -69,7 +69,7 @@ const feedersLogin: OpsHandler = async (args, io, ops) => {
     }
     if (answer.state === "done") {
       emit(io, values.json, { feeder: id, ...answer }, () => {
-        io.stderr(`signed in: ${id} reads ${answer.mailbox} from now on\n`);
+        io.stderr(`signed in: ${id} reads ${visible(answer.mailbox)} from now on\n`);
       });
       return EXIT.ok;
     }

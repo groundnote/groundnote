@@ -17,8 +17,7 @@ import { N, SealedVersionRef, Sha256, Sid, type StrictRecipientSet } from "../se
 import { JSON_FLAG } from "./cli-args.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
-import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo } from "./cli-io.js";
-import { visible } from "./cli-sealed-sign.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, visible } from "./cli-io.js";
 
 /**
  * `groundnote sealed dates <ref>` (architecture.md §16.14 4e-4, cli.md) and the reader's date pin `dates.jsonl` beside
