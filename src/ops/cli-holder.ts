@@ -9,7 +9,7 @@ import { addStop, resetState, resume } from "../holder/stop.js";
 import { jsonLogger } from "../log.js";
 import { JSON_FLAG } from "./cli-args.js";
 import type { OpsHandler } from "./cli-grants.js";
-import { CommandError, CommandUsageError, emit, EXIT, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, visible } from "./cli-io.js";
 import { compareFirstUse, printMismatch, readExpectation } from "./cli-sealed-first-use.js";
 
 /**
@@ -27,7 +27,7 @@ function guarded(handler: (args: string[], io: CommandIo) => Promise<number>): O
     } catch (error) {
       if (!(error instanceof HolderError)) throw error;
       if (!ALARMS.has(error.code)) throw new CommandError(error.code, error.detail);
-      io.stderr(`ALARM ${error.code}: ${error.detail}\n`);
+      io.stderr(`ALARM ${error.code}: ${visible(error.detail)}\n`);
       return EXIT.verifyFailed;
     }
   };

@@ -152,6 +152,138 @@ describe("--json lines with host text", () => {
   });
 });
 
+describe("host text on stdout without --json", () => {
+  /** CSI, RIGHT-TO-LEFT OVERRIDE and ZERO WIDTH SPACE: the three code points the follow-up of 5a names. */
+  const STEERING = "x\u009By\u202Ez\u200B";
+  const STEERING_RAW = /[\u009B\u202E\u200B]/u;
+  /** STEERING after visible(). */
+  const SHOWN = "x[U+009B]y[U+202E]z[U+200B]";
+  const SERVICE_TOKEN = "gn_Ab3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5bC7d-_e";
+  const AGENT_TOKEN = "gna_Zy8xW6vU4tS2rQ0pO8nM6lK4jI2hG0fE8dC6bA4z_-9";
+  const serviceAdd = ["grants", "add", "--kind", "service", "--scope", "acme", "--rights", "read"];
+
+  it("prints a service and an agent token of the bearer format byte for byte, alone on stdout", async () => {
+    expect(SERVICE_TOKEN).toHaveLength(46);
+    expect(AGENT_TOKEN).toHaveLength(47);
+    const service = captured(tempDir("groundnote-json-"));
+    expect(await runCommand(serviceAdd, service.io, replying(201, { id: "g-1", token: SERVICE_TOKEN }))).toBe(EXIT.ok);
+    expect(service.out()).toBe(`${SERVICE_TOKEN}\n`);
+    const agent = captured(tempDir("groundnote-json-"));
+    const agentAdd = ["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7"];
+    expect(await runCommand(agentAdd, agent.io, replying(201, { id: "g-2", token: AGENT_TOKEN, expires_at: AT }))).toBe(EXIT.ok);
+    expect(agent.out()).toBe(`${AGENT_TOKEN}\n`);
+  });
+
+  it.each([
+    ["with steering code points", `gn_${STEERING}`],
+    ["of the bearer alphabet but too short", "gn_Ab3dE5fG7hJ9"],
+    ["of the bearer format with a steering code point inside", `${SERVICE_TOKEN.slice(0, 20)}\u202E${SERVICE_TOKEN.slice(21)}`],
+  ])("refuses a token %s with unexpected-response and prints none of it", async (_, token) => {
+    for (const json of [false, true]) {
+      const run = captured(tempDir("groundnote-json-"));
+      expect(await runCommand(json ? [...serviceAdd, "--json"] : serviceAdd, run.io, replying(201, { id: `g-${STEERING}`, token }))).toBe(EXIT.failed);
+      expect(run.err()).toContain("unexpected-response: the grant answer holds a token outside the bearer format");
+      expect(run.err()).toContain(`grant g-${SHOWN} exists: disable it with grants disable`);
+      expect(run.out()).toBe(json ? `${jsonLine({ error: "unexpected-response", message: run.err().slice("unexpected-response: ".length, -1) })}\n` : "");
+      expect(run.out() + run.err()).not.toContain(token);
+      expect(run.out() + run.err()).not.toMatch(STEERING_RAW);
+    }
+  });
+
+  it("makes the grant id of grants add and id, identity, fingerprint and label of grants list visible on stderr", async () => {
+    const shown = SHOWN;
+    const added = captured(tempDir("groundnote-json-"));
+    expect(await runCommand(serviceAdd, added.io, replying(201, { id: `g-${STEERING}`, token: SERVICE_TOKEN }))).toBe(EXIT.ok);
+    expect(added.err()).toBe(`created grant g-${shown}\n`);
+    expect(added.out()).toBe(`${SERVICE_TOKEN}\n`);
+
+    const grant = { kind: "person", auth: "email", fingerprint: null, scopes: ["acme"], rights: ["read"], active: true, created_at: AT, disabled_at: null, expires_at: null, expired: false };
+    const grants = [
+      { ...grant, id: `g-${STEERING}`, identity: `id-${STEERING}`, label: `label ${STEERING}` },
+      { ...grant, id: "g-2", kind: "service", auth: "bearer", identity: null, fingerprint: `fp-${STEERING}`, label: null },
+    ];
+    const listed = captured(tempDir("groundnote-json-"));
+    expect(await runCommand(["grants", "list"], listed.io, replying(200, { grants }))).toBe(EXIT.ok);
+    expect(listed.err()).not.toMatch(STEERING_RAW);
+    expect(listed.err()).toBe(
+      `active   g-${shown} email id-${shown} scopes=acme rights=read "label ${shown}" since ${AT}\n` +
+        `active   g-2 bearer fp-${shown} scopes=acme rights=read since ${AT}\n`,
+    );
+    expect(listed.out()).toBe("");
+  });
+
+  const s = (prefix: string): string => `${prefix}${STEERING}`;
+  const LOGIN = "0b5f3c1e-7a2d-4c8e-9f10-2a3b4c5d6e7f";
+  it.each<[string, string[], unknown[], number, string[]]>([
+    [
+      "key list",
+      ["key", "list"],
+      [{ keys: [{ scope: s("scope-"), key_id: s("k-"), recipient: s("age1"), current: true, created_at: AT, rotated_at: null, discarded_at: null, identity_present: true }] }],
+      EXIT.ok,
+      [`scope-${SHOWN} k-${SHOWN} age1${SHOWN} current`],
+    ],
+    [
+      "vector-index status",
+      ["vector-index", "status"],
+      [[{ scope: s("scope-"), model: s("m-"), total: 1, embedded: 0, other_model: 0, running: false, last_error: s("e-") }]],
+      EXIT.ok,
+      [`scope-${SHOWN} m-${SHOWN}: 0 of 1 embedded`, `last error: e-${SHOWN}`],
+    ],
+    [
+      "backup verify",
+      ["backup", "verify"],
+      [{ ok: false, scopes: [{ scope: s("scope-"), ok: false, exceptions: [], sources: [{ source: s("src-"), ok: false, checks: [{ check: s("c-"), ok: false, detail: s("d-") }] }] }] }],
+      EXIT.verifyFailed,
+      [`FAILED scope-${SHOWN}`, `FAILED src-${SHOWN} c-${SHOWN}: d-${SHOWN}`],
+    ],
+    [
+      "backup run",
+      ["backup", "run"],
+      [{ ok: true, kind: "copy", ran: false, started_at: AT, finished_at: AT, message: s("nothing-"), ops: null, scopes: [] }],
+      EXIT.ok,
+      [`nothing-${SHOWN}`],
+    ],
+    [
+      "eval run",
+      ["eval", "run"],
+      [{ scopes: [{ scope: s("scope-"), outcome: "incomplete", error: s("err-"), cause: s("cause-"), cases: 0, metrics: [] }] }],
+      EXIT.failed,
+      [`scope-${SHOWN} (0 cases): err-${SHOWN} (cause-${SHOWN})`],
+    ],
+    [
+      "feeders login",
+      ["feeders", "login", "mail-a"],
+      [
+        { login_id: LOGIN, user_code: s("C-"), verification_uri: `https://login.example/${STEERING}`, mailbox: s("box-"), expires_at: AT, interval_s: 1 },
+        { state: "done", mailbox: s("box-") },
+      ],
+      EXIT.ok,
+      [`Open https://login.example/${SHOWN} and enter the code C-${SHOWN}.`, `Sign in as box-${SHOWN};`, `signed in: mail-a reads box-${SHOWN} from now on`],
+    ],
+  ])("%s makes the host's text visible on stderr", async (_, args, answers, exit, lines) => {
+    const run = captured(tempDir("groundnote-json-"));
+    run.io.sleep = () => Promise.resolve();
+    let call = 0;
+    const ops = (): OpsCall => () => Promise.resolve({ status: 200, body: answers[Math.min(call++, answers.length - 1)] });
+    expect(await runCommand(args, run.io, ops)).toBe(exit);
+    expect(run.err()).not.toMatch(STEERING_RAW);
+    for (const line of lines) expect(run.err()).toContain(line);
+  });
+
+  it("makes connector, token and received_at of the verification line visible, and leaves a plain line as it is", async () => {
+    const hostile = captured(tempDir("groundnote-json-"));
+    const answer = { connectors: [{ connector: `notion-${STEERING}`, token: `secret_${STEERING}`, received_at: AT }] };
+    expect(await runCommand(["notion", "verification"], hostile.io, replying(200, answer))).toBe(EXIT.ok);
+    expect(hostile.out()).not.toMatch(STEERING_RAW);
+    expect(hostile.out()).toBe(`notion-x[U+009B]y[U+202E]z[U+200B]\tsecret_x[U+009B]y[U+202E]z[U+200B]\t${AT}\n`);
+
+    const plain = captured(tempDir("groundnote-json-"));
+    const token = "secret_Qw3rTy7uIo9pAs2dFg4hJk6lZx8cVb0nM1";
+    expect(await runCommand(["notion", "verification"], plain.io, replying(200, { connectors: [{ connector: "notion", token, received_at: AT }] }))).toBe(EXIT.ok);
+    expect(plain.out()).toBe(`notion\t${token}\t${AT}\n`);
+  });
+});
+
 describe("sealed chain export --stdout", () => {
   it("prints the export escaped, and sealed chain pin --remote pins it as it pins the unescaped export", async () => {
     const dir = tempDir("groundnote-json-");
@@ -203,8 +335,6 @@ const STRINGIFY_ALLOWLIST: Readonly<Record<string, number>> = {
   "cli-sealed.ts": 1, // the chain export: to a file, or to stdout through escapeInvisibleJson
 };
 
-const OUTSIDE_5A = "host text, not escaped, outside 5a (follow-up)";
-
 /**
  * Every `stdout(` call, `process.stdout` and `console.` of `src/ops/**`, by file and count, with where its text comes
  * from. Raw host text in a template string or a new sink fails here until it is listed and reviewed (S2, R3 of the 5a
@@ -216,9 +346,9 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-commands.ts": { count: 4, source: "jsonLine of the host's answers and the CLI's own reports" },
   "cli-config.ts": { count: 4, source: "jsonLine, or the CLI's own config path, approval URL and version" },
   "cli-eval.ts": { count: 3, source: "jsonLine of the CLI's own eval reports" },
-  "cli-grants.ts": { count: 2, source: `jsonLine of the host's answer; the grant token: ${OUTSIDE_5A}` },
+  "cli-grants.ts": { count: 2, source: "jsonLine of the host's answer; the grant token, printed only in the bearer format" },
   "cli-io.ts": { count: 1, source: "emit: jsonLine of the host's answer" },
-  "cli-memory.ts": { count: 1, source: `connector, token and received_at of the verification answer: ${OUTSIDE_5A}` },
+  "cli-memory.ts": { count: 1, source: "connector, token and received_at of the verification answer after visible()" },
   "cli-model.ts": { count: 2, source: "jsonLine of the CLI's own model check" },
   "cli-run.ts": { count: 2, source: "report: jsonLine of the host's error body or the CLI's own error" },
   "cli-sealed-create.ts": { count: 2, source: "jsonLine of the CLI's own alarms with host text" },
@@ -227,6 +357,50 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-pin.ts": { count: 1, source: "jsonLine of the CLI's own pin report" },
   "cli-sealed.ts": { count: 1, source: "the chain export through escapeInvisibleJson" },
   "doctor/run.ts": { count: 2, source: "jsonLine of the CLI's own doctor report" },
+};
+
+/**
+ * Every `stderr(` call, `process.stderr` and `console.error` of `src/ops/**`, by file and count, with where its text comes
+ * from. Free host text (a string field of an answer without a fixed format) reaches stderr only through visible(); a new
+ * sink fails here until it is listed and reviewed (S2 of the security review of this PR).
+ */
+const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
+  "cli.ts": { count: 2, source: "the one sink: io.stderr of every command, and the CLI's own start error" },
+  "cli-backup-run.ts": { count: 14, source: "run, probe and verify texts of the host after visible(); the CLI's own dead-man lines from groundnote.json" },
+  "cli-commands.ts": { count: 11, source: "backup verify after visible(); export and restore lines from the local machine" },
+  "cli-config.ts": { count: 3, source: "the CLI's own config file and path" },
+  "cli-eval.ts": { count: 8, source: "scope, error, cause, fingerprint and time of the host after visible(); metrics and outcomes are enums" },
+  "cli-feeders.ts": { count: 2, source: "user_code, verification_uri and mailbox of the host after visible()" },
+  "cli-grants.ts": { count: 5, source: "grant id, identity, fingerprint and label of the host after visible(); scope names and ids from argv" },
+  "cli-holder.ts": { count: 6, source: "the holder's own run report; an alarm detail after visible()" },
+  "cli-import.ts": { count: 3, source: "counts, indexes and the host's error code after visible()" },
+  "cli-io.ts": { count: 1, source: "renderHuman: foreign text framed by renderResultForModel" },
+  "cli-keyholder.ts": { count: 20, source: "times, fingerprints, codes and channel contacts of the host after visible(); holder ids checked by HolderId" },
+  "cli-keys.ts": { count: 8, source: "scope, key_id, recipient and rotated of the host after visible(); local key ids and paths" },
+  "cli-memory.ts": { count: 1, source: "the CLI's own line" },
+  "cli-model.ts": { count: 2, source: "the CLI's own check of local model files" },
+  "cli-run.ts": { count: 9, source: "help texts; usage errors from argv; code and message of a CommandError after visible()" },
+  "cli-sealed-create.ts": { count: 3, source: "signed days of the CLI's own statement; alarm messages after visible()" },
+  "cli-sealed-dates.ts": { count: 8, source: "the CLI's own report from the pin; host text after visible()" },
+  "cli-sealed-first-use.ts": { count: 2, source: "values of the expectation file and of the export checked by the statement schemas" },
+  "cli-sealed-op.ts": { count: 8, source: "the operation rendered through visible(); alarm details after visible(); pinned fingerprints" },
+  "cli-sealed-pin.ts": { count: 23, source: "statements checked by the statement schemas, fingerprints computed here, the draft through printable(); a stop after visible()" },
+  "cli-sealed.ts": { count: 18, source: "instance, fingerprints, times and holders of the host after visible(); statements checked by the statement schemas" },
+  "cli-vector-index.ts": { count: 3, source: "scope, model and last_error of the host after visible()" },
+  "doctor/run.ts": { count: 4, source: "message and remedy of each finding after visible(); the CLI's own counts" },
+};
+
+/**
+ * The prompt path to stderr: every `readLine(` and `readSecret(` of `src/ops/**`, by file and count, with where its prompt
+ * comes from. A prompt holds no free host text; a new one fails here until it is listed and reviewed (R4 of this PR's review).
+ */
+const PROMPT_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
+  "cli-config.ts": { count: 1, source: "the CLI's own key name of cli.json" },
+  "cli-io.ts": { count: 2, source: "the Stdin interface" },
+  "cli-sealed-create.ts": { count: 1, source: "a fixed prompt" },
+  "cli-sealed-op.ts": { count: 1, source: "a fixed prompt" },
+  "cli-sealed-pin.ts": { count: 1, source: "ask: fixed prompts, and labels of typed values from a recipient's literal kind and its HolderId of the checked statement" },
+  "cli-stdin.ts": { count: 2, source: "the terminal implementation of Stdin" },
 };
 
 describe("source check", () => {
@@ -247,6 +421,14 @@ describe("source check", () => {
 
   it("lists every stdout call, process.stdout and console. of src/ops by file and count", () => {
     expect(countsOf(/stdout\(|process\.stdout|console\./gu)).toEqual(Object.fromEntries(Object.entries(STDOUT_ALLOWLIST).map(([file, entry]) => [file, entry.count])));
+  });
+
+  it("lists every stderr call, process.stderr and console.error of src/ops by file and count", () => {
+    expect(countsOf(/stderr\(|process\.stderr|console\.error/gu)).toEqual(Object.fromEntries(Object.entries(STDERR_ALLOWLIST).map(([file, entry]) => [file, entry.count])));
+  });
+
+  it("lists every readLine and readSecret prompt of src/ops by file and count", () => {
+    expect(countsOf(/readLine\(|readSecret\(/gu)).toEqual(Object.fromEntries(Object.entries(PROMPT_ALLOWLIST).map(([file, entry]) => [file, entry.count])));
   });
 
   it("writes to stdout only through the escape", () => {

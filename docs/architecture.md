@@ -5146,8 +5146,11 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
   orchestrator, 2026-11-14). `jsonLine` of a value without JSON form (undefined, a function, a symbol) throws
   `CommandError` `unexpected-response`, not a TypeError (security review condition, decided by the orchestrator,
   2026-11-14).
-- Outside 5a, a follow-up: without `--json`, `memory` (the verification line, `src/ops/cli-memory.ts`) and `grants` (the
-  token, `src/ops/cli-grants.ts`) print host text on stdout unescaped.
+- The follow-up outside 5a is done (the coordinator asked for a small PR after 5d, 2026-11-14): without `--json`,
+  `notion verification` (`src/ops/cli-memory.ts`) prints connector, token and time of its line through `visible()`, as on
+  stderr, and `grants add` (`src/ops/cli-grants.ts`) prints a token only in the bearer format of §5.1 (`gn_` or `gna_`
+  and 43 characters of `[A-Za-z0-9_-]`), byte for byte so it can be copied; another token is `unexpected-response`, also
+  under `--json`, and none of it is printed. Tests in `test/ops/cli-json.test.ts`.
 - Files: `src/ops/cli-io.ts`, `src/ops/cli-run.ts` and the `--json` prints of `src/ops/**`.
 - Security review: host text on stdout escaped, on stderr made visible; the line parses to the same value.
 - Not taken: escaping every code point above U+007E (ASCII only). It makes every umlaut of a message unreadable for a

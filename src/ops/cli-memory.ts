@@ -4,7 +4,7 @@ import { evalCheck, evalRun, evalStatus, type EvalCalls } from "./cli-eval.js";
 import { extractionCommands } from "./cli-extraction.js";
 import { parseArgs } from "node:util";
 import { JSON_FLAG } from "./cli-args.js";
-import { CommandError, CommandUsageError, emit, EXIT } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, visible } from "./cli-io.js";
 import { NotionVerification } from "./schemas.js";
 
 /** `notion verification [--json]`: the token Notion sent, to enter once in Notion's subscription dialog. */
@@ -15,7 +15,8 @@ const notionVerification: OpsHandler = async (args, io, ops) => {
   if (!parsed.success) throw new CommandError("unexpected-response", "verification answer has an unknown shape");
   emit(io, values.json, parsed.data, () => {
     if (parsed.data.connectors.length === 0) io.stderr("no verification token waits\n");
-    for (const c of parsed.data.connectors) io.stdout(`${c.connector}\t${c.token}\t${c.received_at}\n`);
+    // Host text on stdout: made visible like on stderr, so it can neither steer the terminal nor reorder the line.
+    for (const c of parsed.data.connectors) io.stdout(`${visible(c.connector)}\t${visible(c.token)}\t${visible(c.received_at)}\n`);
   });
   return EXIT.ok;
 };

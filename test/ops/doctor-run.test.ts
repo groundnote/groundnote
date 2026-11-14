@@ -333,6 +333,24 @@ describe("groundnote doctor", () => {
     expect(finding?.message).toContain(leftover);
   });
 
+  it("the human report makes a control, bidi or zero-width code point of a finding visible", async () => {
+    const h = await host();
+    const exports = join(h.base, "exports");
+    mkdirSync(join(exports, "acme"), { recursive: true, mode: 0o700 });
+    const backup = { kind: "copy", directory: join(h.base, "copies"), deadman_url: "https://hc.example.org/ping/abc", retention_days: 30, max_plain_bytes: 2 ** 30, export_directory: exports };
+    writeFileSync(join(h.base, "groundnote.json"), JSON.stringify({ ...validConfig(), backup }), { mode: 0o600 });
+    // CSI, RIGHT-TO-LEFT OVERRIDE and ZERO WIDTH SPACE in a file name the finding quotes.
+    const steering = `x${String.fromCodePoint(0x9b)}y${String.fromCodePoint(0x202e)}z${String.fromCodePoint(0x200b)}`;
+    const leftover = tempPath(join(exports, "acme", `acme-${steering}.tar.gz`));
+    writeFileSync(leftover, "x", { mode: 0o600 });
+    const old = new Date(NOW.getTime() - 2 * 60 * 60 * 1000);
+    utimesSync(leftover, old, old);
+    const r = await doctor([], h.env, h.base);
+    expect(r.out).toBe("");
+    expect(r.err).toContain(leftover.replace(steering, "x[U+009B]y[U+202E]z[U+200B]"));
+    for (const codePoint of [0x9b, 0x202e, 0x200b]) expect(r.err).not.toContain(String.fromCodePoint(codePoint));
+  });
+
   it("foreign text from the service never reaches a finding: version and error codes", async () => {
     const h = await host();
     const r = await doctor(["--json"], h.env, h.base, {

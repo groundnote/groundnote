@@ -12,10 +12,10 @@ import { SEALED_REF } from "../sealed/ref.js";
 import { OpId, SealedScopeName, SealedSid, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { comparePin, NextAnswer } from "./cli-sealed-create.js";
-import { signingStart, sshSignWith, visible } from "./cli-sealed-sign.js";
+import { signingStart, sshSignWith } from "./cli-sealed-sign.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
-import { CommandError, CommandUsageError, emit, EXIT, isRecord, jsonLine, renderHuman, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, isRecord, jsonLine, renderHuman, type CommandIo, visible } from "./cli-io.js";
 
 /**
  * `groundnote sealed op new|show|sign|revoke` (architecture.md §16.14 4c, §16.8, D427): the signer tool on the operator's
@@ -255,7 +255,7 @@ async function sign(args: string[], io: CommandIo): Promise<number> {
     await checkHeads(io, s, draft.statement);
   } catch (error) {
     if (!(error instanceof Alarm)) throw error;
-    io.stderr(`ALARM ${error.code}: ${error.detail}; nothing signed\n`);
+    io.stderr(`ALARM ${error.code}: ${visible(error.detail)}; nothing signed\n`);
     if (json) io.stdout(`${jsonLine({ error: error.code, message: error.detail })}\n`);
     return EXIT.verifyFailed;
   }

@@ -1,10 +1,11 @@
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { hasBearerFormat } from "../config/bearer-format.js";
 import { ScopeName } from "../config/file.js";
 import { AGENT_MAX_DAYS } from "../db/ops-store.js";
 import { intFlag, JSON_FLAG, none, one, required } from "./cli-args.js";
 import { failure } from "./cli-http.js";
-import { CommandError, CommandUsageError, emit, EXIT, jsonLine, type CommandIo, type OpsCall } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, jsonLine, type CommandIo, type OpsCall, visible } from "./cli-io.js";
 import { CLI_ROUTES, routeTarget, type RouteName, type RouteRequest } from "./cli-routes.js";
 import { GrantList, type GrantOut } from "./schemas.js";
 
@@ -98,12 +99,16 @@ const grantsAdd: OpsHandler = async (args, io, ops) => {
   const answer = await callOps(ops, "grantsAdd", { body: grantBody(values) });
   const parsed = Created.safeParse(answer);
   if (!parsed.success) throw new CommandError("unexpected-response", "the grant answer has an unknown shape");
+  // The token is printed bare so it can be copied: only the bearer format (§5.1) is, never other host text.
+  if (parsed.data.token !== undefined && !hasBearerFormat(parsed.data.token)) {
+    throw new CommandError("unexpected-response", `the grant answer holds a token outside the bearer format (gn_ or gna_ and 43 characters); grant ${visible(parsed.data.id)} exists: disable it with grants disable`);
+  }
   if (values.json === true) {
     io.stdout(`${jsonLine(answer)}\n`);
     return EXIT.ok;
   }
   const expiry = parsed.data.expires_at === undefined ? "" : `, expires ${parsed.data.expires_at}`;
-  io.stderr(`created grant ${parsed.data.id}${expiry}\n`);
+  io.stderr(`created grant ${visible(parsed.data.id)}${expiry}\n`);
   // The bearer plaintext (`gn_` or `gna_`) exists only in this answer: stdout, once, alone (cli.md §1).
   if (parsed.data.token !== undefined) io.stdout(`${parsed.data.token}\n`);
   return EXIT.ok;
@@ -119,12 +124,13 @@ const grantsDisable: OpsHandler = async (args, io, ops) => {
   return EXIT.ok;
 };
 
+/** Id, identity, fingerprint and label are free host text: made visible, so they cannot steer the terminal (S1 of 4e-4). */
 function grantLine(g: GrantOut): string {
-  const who = g.auth === "bearer" || g.auth === "agent-bearer" ? (g.fingerprint ?? g.auth) : (g.identity ?? "");
+  const who = visible(g.auth === "bearer" || g.auth === "agent-bearer" ? (g.fingerprint ?? g.auth) : (g.identity ?? ""));
   const dates = g.disabled_at === null ? `since ${g.created_at}` : `${g.created_at} – disabled ${g.disabled_at}`;
-  const label = g.label === null ? "" : ` "${g.label}"`;
+  const label = g.label === null ? "" : ` "${visible(g.label)}"`;
   const expiry = g.expires_at === null ? "" : g.expired ? ` expired ${g.expires_at}` : ` expires ${g.expires_at}`;
-  return `${g.active ? "active  " : "disabled"} ${g.id} ${g.auth} ${who} scopes=${g.scopes.join(",")} rights=${g.rights.join(",")}${label} ${dates}${expiry}\n`;
+  return `${g.active ? "active  " : "disabled"} ${visible(g.id)} ${g.auth} ${who} scopes=${g.scopes.join(",")} rights=${g.rights.join(",")}${label} ${dates}${expiry}\n`;
 }
 
 const grantsList: OpsHandler = async (args, io, ops) => {

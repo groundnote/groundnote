@@ -1,5 +1,6 @@
 import type { Runner } from "../backup/runner.js";
 import type { RawEnv } from "../config/env.js";
+import { boundCombining } from "../security/combining.js";
 import { renderResultForModel } from "../security/model-output.js";
 import { isInvisible } from "../security/untrusted.js";
 
@@ -82,6 +83,24 @@ export function escapeInvisibleJson(json: string): string {
     for (let i = 0; i < ch.length; i += 1) escaped += `\\u${ch.charCodeAt(i).toString(16).padStart(4, "0")}`;
     return escaped;
   });
+}
+
+/**
+ * Host text made safe to show (S5 of the 4a review): every control, bidi, zero-width or other invisible code point,
+ * tab and line break included, becomes a visible `[U+XXXX]`, so a label can neither reorder nor hide what is signed.
+ * So does every space other than U+0020 and every U+0020 of a run of two or more, so blanks cannot push text aside, and
+ * a run of combining marks is cut to 30 (`boundCombining`) with `[+n marks]` where it was cut, so marks cannot pile
+ * over the line and the display never differs silently from the signed bytes.
+ */
+export function visible(text: string): string {
+  // Code points, not graphemes: each invisible one must be shown on its own, even inside an emoji sequence.
+  const chars = Array.from(boundCombining(text, (dropped) => `[+${String(dropped)} marks]`));
+  return chars.map((ch, at) => {
+    const cp = ch.codePointAt(0) ?? 0;
+    const spaceRun = cp === 0x20 && (chars[at - 1] === " " || chars[at + 1] === " ");
+    const odd = isInvisible(cp) || cp === 0x09 || cp === 0x0a || (/\p{Zs}/u.test(ch) && cp !== 0x20) || spaceRun;
+    return odd ? `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]` : ch;
+  }).join("");
 }
 
 /**

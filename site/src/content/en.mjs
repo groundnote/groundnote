@@ -194,7 +194,7 @@ export default {
       "Approval page with approval modes A, B and C for rules and structure",
       "Knowledge graph with its review page",
       "Feeders for Jamie and Microsoft Graph",
-      "MCP server with 15 tools and 6 prompts",
+      "MCP server with 20 tools and 7 prompts",
       "HTTP API and Markdown export",
       `The <code>groundnote</code> CLI as a thin API client, with <code>doctor</code>`,
       "Redaction with a tombstone, and backups and exports encrypted to a key per scope",

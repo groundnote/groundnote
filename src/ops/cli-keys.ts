@@ -4,7 +4,7 @@ import { generateKey } from "../keys/age.js";
 import { INSTANCE_KEY, KeyDirectory, removeIdentity, writeIdentity } from "../keys/directory.js";
 import { JSON_FLAG, none } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
-import { CommandError, CommandUsageError, emit, EXIT, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, visible } from "./cli-io.js";
 import { KeyDiscarded, KeyList, KeyRegistered } from "./schemas.js";
 
 /** `groundnote key create|rotate|list|discard` (docs/redaction.md section 9). No command ever prints an identity. */
@@ -57,10 +57,10 @@ function register(rotate: boolean): OpsHandler {
     }
     const registered = parsed(KeyRegistered, answer, "key");
     emit(io, values.json, { ...registered, file }, () => {
-      io.stderr(`${rotate ? "rotated" : "created"} ${registered.key_id} for ${owner}: ${registered.recipient}\n`);
+      io.stderr(`${rotate ? "rotated" : "created"} ${visible(registered.key_id)} for ${owner}: ${visible(registered.recipient)}\n`);
       io.stderr(`identity file: ${file}\nkeep a second copy of it in a vault: without it every backup under this key is unreadable\n`);
       if (rotate && registered.rotated !== null) {
-        io.stderr(`older states stay readable with ${registered.rotated}: run backup run and backup probe, then key discard, to end that\n`);
+        io.stderr(`older states stay readable with ${visible(registered.rotated)}: run backup run and backup probe, then key discard, to end that\n`);
       }
     });
     return EXIT.ok;
@@ -76,7 +76,7 @@ const keyList: OpsHandler = async (args, io, ops) => {
   emit(io, values.json, answer, () => {
     for (const k of list.keys) {
       const state = k.discarded_at !== null ? `discarded ${k.discarded_at}` : k.current ? "current" : `rotated ${k.rotated_at ?? ""}`;
-      io.stderr(`${k.scope} ${k.key_id} ${k.recipient} ${state} created ${k.created_at} identity ${k.identity_present ? "present" : "absent"}\n`);
+      io.stderr(`${visible(k.scope)} ${visible(k.key_id)} ${visible(k.recipient)} ${state} created ${k.created_at} identity ${k.identity_present ? "present" : "absent"}\n`);
     }
     if (list.keys.length === 0) io.stderr("no key\n");
   });

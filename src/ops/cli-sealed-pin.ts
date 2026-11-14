@@ -13,8 +13,7 @@ import { epochChanges, type EpochChange } from "../sealed/epoch-changes.js";
 import type { RecipientSet, SealedSigner, StrictRecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { cliConfigPath } from "./cli-credentials.js";
-import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo } from "./cli-io.js";
-import { visible } from "./cli-sealed-sign.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, visible } from "./cli-io.js";
 import { compareFirstUse, printMismatch, readExpectation, typeExpectation, TYPED_PROMPT, typedMatches, typedValue, type Expectation } from "./cli-sealed-first-use.js";
 
 /**
