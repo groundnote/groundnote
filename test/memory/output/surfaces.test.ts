@@ -10,6 +10,7 @@ import { HandoffService } from "../../../src/handoff/service.js";
 import { ApiError } from "../../../src/http/errors.js";
 import { registerClickupEvents } from "../../../src/http/routes/events-clickup.js";
 import { RateLimiter } from "../../../src/http/rate-limit.js";
+import { encryptToRecipients } from "../../../src/keys/age.js";
 import { jsonLogger } from "../../../src/log.js";
 import type { ToolContext } from "../../../src/mcp/context.js";
 import { resultChars } from "../../../src/mcp/tools/entity-knowledge.js";
@@ -61,7 +62,7 @@ async function tools(port: FakeKnowledgeReadPort, scopes = ["acme"]): Promise<{ 
   const config = parseConfig(validConfig());
   const log = jsonLogger(() => undefined, () => NOW);
   const memory = testMemory({ config, ops: s.ops, scopes: s.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log }, { knowledge: port });
-  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller: mcpCaller(grant), memory };
+  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller: mcpCaller(grant), memory, sealEncrypt: encryptToRecipients, sshKeygen: null };
   const h = await mcpWith(ctx);
   harnesses.push(h);
   return { h, s };
