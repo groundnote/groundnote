@@ -358,6 +358,7 @@ export const DOCS_NAV = [
 export const EXCLUDED = [
   "brand/research.md",
   "brand/repo-settings.md",
+  "entscheidungen.md",
   "github-setup.md",
   "memory/README.md",
   "memory/entity-merge.md",
