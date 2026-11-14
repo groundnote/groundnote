@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { StartupError } from "../config/errors.js";
 import { loadConfigFile, ScopeName } from "../config/file.js";
-import { CommandError, CommandUsageError, EXIT, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo } from "./cli-io.js";
 import { ReseededOut } from "./schemas.js";
 import { ProbeAnswer, RunAnswer, type Check } from "../backup/schemas.js";
 
@@ -74,7 +74,7 @@ export async function backupRun(args: readonly string[], io: CommandIo, calls: B
   const { json } = flags(args, false);
   const answer = await calls.run();
   const run = parsed(RunAnswer, answer, "backup run");
-  if (json) io.stdout(`${JSON.stringify(answer)}\n`);
+  if (json) io.stdout(`${jsonLine(answer)}\n`);
   else printRun(io, run);
   return run.ok ? EXIT.ok : EXIT.failed;
 }
@@ -84,7 +84,7 @@ export async function backupProbe(args: readonly string[], io: CommandIo, calls:
   const { json, scope } = flags(args, true);
   const answer = await calls.probe(scope === undefined ? {} : { scope });
   const probe = parsed(ProbeAnswer, answer, "backup probe");
-  if (json) io.stdout(`${JSON.stringify(answer)}\n`);
+  if (json) io.stdout(`${jsonLine(answer)}\n`);
   else printProbe(io, probe);
   return probe.ok ? EXIT.ok : EXIT.verifyFailed;
 }
@@ -95,7 +95,7 @@ export async function backupReseeded(args: readonly string[], io: CommandIo, res
   if (scope === undefined) throw new CommandUsageError("a valid scope name is required (--scope)");
   const answer = await reseed({ scope });
   const reseeded = parsed(ReseededOut, answer, "backup reseeded");
-  if (json) io.stdout(`${JSON.stringify(answer)}\n`);
+  if (json) io.stdout(`${jsonLine(answer)}\n`);
   else io.stderr(`recorded for ${reseeded.scope}: ${String(reseeded.purged)} tombstones purged; start Litestream for a new snapshot without history\n`);
   return EXIT.ok;
 }
@@ -142,7 +142,7 @@ export async function backupNightly(args: readonly string[], io: CommandIo, call
   const run = parsed(RunAnswer, runAnswer, "backup run");
   if (!json) printRun(io, run);
   const finish = (code: number, probe: unknown, deadman: Deadman): number => {
-    if (json) io.stdout(`${JSON.stringify({ ok: code === EXIT.ok, run: runAnswer, probe, deadman })}\n`);
+    if (json) io.stdout(`${jsonLine({ ok: code === EXIT.ok, run: runAnswer, probe, deadman })}\n`);
     else io.stderr(`dead-man ping to ${url.host}: ${deadman}\n`);
     return code;
   };

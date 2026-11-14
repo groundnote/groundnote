@@ -15,7 +15,7 @@ import { approvalCredential } from "./cli-credentials.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { callApi, deadmanPing, failure, send } from "./cli-http.js";
 import { MAX_WAITS, MS_PER_S, sleepOf, waitSeconds } from "./cli-import.js";
-import { CommandError, CommandUsageError, EXIT, type CommandIo, type OpsCall } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, type OpsCall } from "./cli-io.js";
 import type { DoctorRemote } from "./doctor/gather.js";
 import { runDoctor } from "./doctor/run.js";
 
@@ -55,7 +55,7 @@ const exportCommand: OpsHandler = async (args, io) => {
     throw error;
   }
   const sha256 = createHash("sha256").update(data).digest("hex");
-  if (values.json === true) io.stdout(`${JSON.stringify({ scope, file: out, bytes: data.length, sha256 })}\n`);
+  if (values.json === true) io.stdout(`${jsonLine({ scope, file: out, bytes: data.length, sha256 })}\n`);
   else io.stderr(`exported ${scope} to ${out} (${String(data.length)} bytes, sha256 ${sha256})\n`);
   return EXIT.ok;
 };
@@ -79,7 +79,7 @@ const backupVerify: OpsHandler = async (args, io, ops) => {
   const answer = await callOps(ops, "backupVerify", { body });
   const parsed = VerifyAnswer.safeParse(answer);
   if (!parsed.success) throw new CommandError("unexpected-response", "verify answer has an unknown shape");
-  if (values.json === true) io.stdout(`${JSON.stringify(answer)}\n`);
+  if (values.json === true) io.stdout(`${jsonLine(answer)}\n`);
   for (const scope of parsed.data.scopes) {
     io.stderr(`${scope.ok ? "ok    " : "FAILED"} ${scope.scope}\n`);
     for (const source of scope.sources) {
@@ -105,7 +105,7 @@ async function restoreOpsCommand(args: { to: string; from: BackupKind | undefine
     if (error instanceof RestoreRefused) throw new CommandError(error.code, error.message);
     throw error;
   }
-  if (json) io.stdout(`${JSON.stringify(report)}\n`);
+  if (json) io.stdout(`${jsonLine(report)}\n`);
   for (const c of report.checks) io.stderr(`${c.ok ? "ok    " : "FAILED"} ${c.check}${c.detail === undefined ? "" : `: ${c.detail}`}\n`);
   for (const w of report.warnings) io.stderr(`warning: ${w}\n`);
   io.stderr(report.ok ? `restored ops.sqlite to ${report.to ?? ""}\n` : "nothing written\n");
@@ -155,7 +155,7 @@ const restoreCommand: OpsHandler = async (args, io) => {
     if (error instanceof RestoreRefused) throw new CommandError(error.code, error.message);
     throw error;
   }
-  if (values.json === true) io.stdout(`${JSON.stringify(report)}\n`);
+  if (values.json === true) io.stdout(`${jsonLine(report)}\n`);
   for (const c of report.checks) io.stderr(`${c.ok ? "ok    " : "FAILED"} ${c.check}${c.detail === undefined ? "" : `: ${c.detail}`}\n`);
   for (const w of report.warnings) io.stderr(`warning: ${w}\n`);
   io.stderr(`journal: ${report.journal.path ?? "none"}, ${String(report.journal.entries)} entries, ${String(report.journal.applied)} applied\n`);

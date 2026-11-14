@@ -9,7 +9,7 @@ import { MODEL_COMMANDS } from "./cli-model.js";
 import { LOCAL_COMMANDS } from "./cli-config.js";
 import { OPS_COMMANDS, type OpsHandler } from "./cli-grants.js";
 import { commandHelp, generalHelp } from "./cli-help.js";
-import { CommandError, CommandUsageError, EXIT, isParseArgsError, renderHuman, type CommandIo, type OpsCall, type Stdin } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, isParseArgsError, jsonLine, renderHuman, type CommandIo, type OpsCall, type Stdin } from "./cli-io.js";
 import { opsCaller } from "./cli-ops-client.js";
 import { visible } from "./cli-sealed-sign.js";
 import { READ_COMMANDS } from "./cli-read.js";
@@ -78,7 +78,7 @@ function report(io: CommandIo, json: boolean, name: string | undefined, error: u
     for (const issue of issues) io.stderr(`  ${issue.path.map(String).join(".") || "(body)"}: ${issue.message}\n`);
     io.stderr(name === undefined ? "see groundnote help\n" : (commandHelp(name)?.split("\n\n")[0] ?? "").concat("\n"));
     const body = error instanceof CommandUsageError ? error.body : undefined;
-    if (json) io.stdout(`${JSON.stringify(body ?? { error: code, message: error.message, ...(issues.length > 0 ? { issues } : {}) })}\n`);
+    if (json) io.stdout(`${jsonLine(body ?? { error: code, message: error.message, ...(issues.length > 0 ? { issues } : {}) })}\n`);
     return EXIT.usage;
   }
   if (error instanceof CommandError) {
@@ -87,7 +87,7 @@ function report(io: CommandIo, json: boolean, name: string | undefined, error: u
     const extra = Object.fromEntries(Object.entries(error.body ?? {}).filter(([key]) => key !== "error" && key !== "message"));
     // Server text such as `remedy` and `next` of graph errors; framed like any answer (invariant 11).
     if (!json && Object.keys(extra).length > 0) renderHuman(io, extra);
-    if (json) io.stdout(`${JSON.stringify(error.body ?? { error: error.code, message: error.message })}\n`);
+    if (json) io.stdout(`${jsonLine(error.body ?? { error: error.code, message: error.message })}\n`);
     return EXIT.failed;
   }
   throw error;

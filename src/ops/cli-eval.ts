@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
 import { QUALITY_METRICS } from "../contracts/ports.js";
-import { CommandError, CommandUsageError, EXIT, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo } from "./cli-io.js";
 
 /** `eval run`, `eval status`, `eval check` (docs/memory.md §10); the route table wires the calls to the ops socket. */
 export interface EvalCalls {
@@ -83,7 +83,7 @@ export async function evalRun(args: readonly string[], io: CommandIo, calls: Eva
   const { json, scope } = flags(args, { scope: true });
   const answer = await calls.run(scope === undefined ? {} : { scope });
   const run = parsed(EvalRunAnswer, answer, "eval run");
-  if (json) io.stdout(`${JSON.stringify(run)}\n`);
+  if (json) io.stdout(`${jsonLine(run)}\n`);
   else {
     for (const s of run.scopes) {
       const why = s.error === null ? "" : `: ${s.error}${s.cause === null ? "" : ` (${s.cause})`}`;
@@ -100,7 +100,7 @@ export async function evalStatus(args: readonly string[], io: CommandIo, calls: 
   const { json } = flags(args, {});
   const answer = await calls.status();
   const status = parsed(EvalStatusAnswer, answer, "eval status");
-  if (json) io.stdout(`${JSON.stringify(status)}\n`);
+  if (json) io.stdout(`${jsonLine(status)}\n`);
   else {
     io.stderr(`profile ${status.fingerprint ?? "none (extraction off)"}\n`);
     for (const s of status.scopes) {
@@ -119,7 +119,7 @@ export async function evalCheck(args: readonly string[], io: CommandIo, calls: E
   if (scope === undefined || fingerprint === undefined) throw new CommandUsageError("--scope and --fingerprint are required");
   const answer = await calls.check({ scope, fingerprint });
   const { green } = parsed(EvalCheckAnswer, answer, "eval check");
-  if (json) io.stdout(`${JSON.stringify({ green })}\n`);
+  if (json) io.stdout(`${jsonLine({ green })}\n`);
   else io.stderr(green ? "a green run measured this profile\n" : "no green run of this profile: it does not go live\n");
   return green ? EXIT.ok : EXIT.failed;
 }

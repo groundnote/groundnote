@@ -13,7 +13,7 @@ import { epochChanges, type EpochChange } from "../sealed/epoch-changes.js";
 import type { RecipientSet, SealedSigner, StrictRecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { cliConfigPath } from "./cli-credentials.js";
-import { CommandError, CommandUsageError, EXIT, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo } from "./cli-io.js";
 import { visible } from "./cli-sealed-sign.js";
 import { compareFirstUse, printMismatch, readExpectation, typeExpectation, TYPED_PROMPT, typedMatches, typedValue, type Expectation } from "./cli-sealed-first-use.js";
 
@@ -468,7 +468,7 @@ async function standardAlone(walk: Walk, standard: Candidate[]): Promise<void> {
 
 function printReport(io: CommandIo, json: boolean | undefined, mode: Mode, report: Report): void {
   if (json === true) {
-    io.stdout(`${JSON.stringify({ mode, ...report })}\n`);
+    io.stdout(`${jsonLine({ mode, ...report })}\n`);
     return;
   }
   for (const p of report.pinned) io.stderr(`${mode === "pin" ? "pinned" : "would pin"} ${p.tier} epoch ${String(p.epoch)} (${p.ground})\n`);

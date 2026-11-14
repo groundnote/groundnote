@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import type { CommandIo } from "../cli-io.js";
-import { CommandUsageError, EXIT } from "../cli-io.js";
+import { CommandUsageError, EXIT, jsonLine } from "../cli-io.js";
 import type { DoctorReport, Finding } from "../schemas.js";
 import { gatherFindings, type DoctorRemote } from "./gather.js";
 import { nodeSystem, type DoctorSystem } from "./system.js";
@@ -41,11 +41,11 @@ export async function runDoctor(args: readonly string[], io: DoctorIo): Promise<
   } catch (error) {
     const message = error instanceof Error ? error.message : "unexpected error";
     io.stderr(`doctor-failed: ${message}\n`);
-    if (values.json === true) io.stdout(`${JSON.stringify({ error: "doctor-failed", message })}\n`);
+    if (values.json === true) io.stdout(`${jsonLine({ error: "doctor-failed", message })}\n`);
     return EXIT.failed;
   }
   const report: DoctorReport = { ok: checks.every((f) => f.status !== "fail"), at: now.toISOString(), cli_version: io.cliVersion, checks };
-  if (values.json === true) io.stdout(`${JSON.stringify(report)}\n`);
+  if (values.json === true) io.stdout(`${jsonLine(report)}\n`);
   else human(io, report);
   return report.ok ? EXIT.ok : EXIT.verifyFailed;
 }
