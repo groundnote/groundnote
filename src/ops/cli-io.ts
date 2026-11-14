@@ -1,6 +1,7 @@
 import type { Runner } from "../backup/runner.js";
 import type { RawEnv } from "../config/env.js";
 import { renderResultForModel } from "../security/model-output.js";
+import { isInvisible } from "../security/untrusted.js";
 
 /** Exit codes of every command (cli.md §1, D98). */
 export const EXIT = { ok: 0, failed: 1, usage: 2, verifyFailed: 3 } as const;
@@ -66,9 +67,31 @@ export interface OpsReply {
 }
 export type OpsCall = (method: "GET" | "POST", path: string, body?: unknown) => Promise<OpsReply>;
 
+const OUTSIDE_PRINTABLE_ASCII = /[^\x20-\x7e]/gu;
+
+/**
+ * JSON text with every code point `isInvisible` names (C1, DEL, bidi controls, zero-width characters, U+2028/U+2029)
+ * written as `\uXXXX`, above U+FFFF as its two surrogate escapes, so a host's text on stdout cannot steer a terminal or
+ * reorder what a person reads (5a). Outside its strings JSON text holds ASCII only, and tab and newline of an indented
+ * text are no such code point, so only string content changes and `JSON.parse` gives the same value; umlauts stay.
+ */
+export function escapeInvisibleJson(json: string): string {
+  return json.replace(OUTSIDE_PRINTABLE_ASCII, (ch) => {
+    if (!isInvisible(ch.codePointAt(0) ?? 0)) return ch;
+    let escaped = "";
+    for (let i = 0; i < ch.length; i += 1) escaped += `\\u${ch.charCodeAt(i).toString(16).padStart(4, "0")}`;
+    return escaped;
+  });
+}
+
+/** The one writer of a `--json` line of `src/ops/**`: `JSON.stringify` escaped by `escapeInvisibleJson`, without the newline. */
+export function jsonLine(value: unknown): string {
+  return escapeInvisibleJson(JSON.stringify(value));
+}
+
 /** `--json`: the answer verbatim on one line; otherwise `human` writes to stderr. */
 export function emit(io: CommandIo, json: boolean | undefined, answer: unknown, human: () => void): void {
-  if (json === true) io.stdout(`${JSON.stringify(answer)}\n`);
+  if (json === true) io.stdout(`${jsonLine(answer)}\n`);
   else human();
 }
 

@@ -15,7 +15,7 @@ import { comparePin, NextAnswer } from "./cli-sealed-create.js";
 import { signingStart, sshSignWith, visible } from "./cli-sealed-sign.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
-import { CommandError, CommandUsageError, emit, EXIT, isRecord, renderHuman, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, isRecord, jsonLine, renderHuman, type CommandIo } from "./cli-io.js";
 
 /**
  * `groundnote sealed op new|show|sign|revoke` (architecture.md §16.14 4c, §16.8, D427): the signer tool on the operator's
@@ -117,7 +117,7 @@ function checkLevels(dir: string): void {
   });
 }
 
-function jsonLine(line: string): unknown {
+function parsedLine(line: string): unknown {
   try {
     return JSON.parse(line);
   } catch {
@@ -134,7 +134,7 @@ export function readRevocations(dir: string): Revocation[] {
     checkPrivate(path, "file");
   });
   return readFileSync(path, "utf8").split("\n").filter((line) => line !== "").map((line) => {
-    const stored = StoredRevocation.safeParse(jsonLine(line));
+    const stored = StoredRevocation.safeParse(parsedLine(line));
     const parsed = stored.success ? parseSignedStatement(REVOKE_NAMESPACE, Buffer.from(stored.data.statement, "utf8")) : null;
     if (parsed?.ok !== true) throw new CommandError("sealed-signer-state-corrupt", `${path} holds a line that is no signed revocation`);
     return parsed.statement;
@@ -256,7 +256,7 @@ async function sign(args: string[], io: CommandIo): Promise<number> {
   } catch (error) {
     if (!(error instanceof Alarm)) throw error;
     io.stderr(`ALARM ${error.code}: ${error.detail}; nothing signed\n`);
-    if (json) io.stdout(`${JSON.stringify({ error: error.code, message: error.detail })}\n`);
+    if (json) io.stdout(`${jsonLine({ error: error.code, message: error.detail })}\n`);
     return EXIT.verifyFailed;
   }
   const releasing = releasingHolders(s.store, s.strict, draft.statement.refs.map((entry) => entry.kind));

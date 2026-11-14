@@ -17,7 +17,7 @@ import { N, SealedVersionRef, Sha256, Sid, type StrictRecipientSet } from "../se
 import { JSON_FLAG } from "./cli-args.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
-import { CommandError, CommandUsageError, EXIT, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo } from "./cli-io.js";
 import { visible } from "./cli-sealed-sign.js";
 
 /**
@@ -315,6 +315,6 @@ export async function sealedDates(args: string[], io: CommandIo, check: CheckDat
       exit = EXIT.failed;
     }
   }
-  if (values.json === true) io.stdout(`${JSON.stringify(report)}\n`);
+  if (values.json === true) io.stdout(`${jsonLine(report)}\n`);
   return exit;
 }

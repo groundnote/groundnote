@@ -15,7 +15,7 @@ import { SealedKind, Sha256, Sid, Subject } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
-import { CommandError, CommandUsageError, emit, EXIT, isParseArgsError, isRecord, renderHuman, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, isParseArgsError, isRecord, jsonLine, renderHuman, type CommandIo } from "./cli-io.js";
 import { pinFirstLook, sha256Hex, stopOf } from "./cli-sealed-dates.js";
 import { signingStart, sshSignWith, type SigningStart } from "./cli-sealed-sign.js";
 
@@ -234,7 +234,7 @@ function settle(io: CommandIo, json: boolean | undefined, store: PinStore, own: 
     ? `this machine pinned other days for ${ref} before; the blob is stored, the pin stays`
     : `the host answered other days or another ref than this machine sealed and signed; the blob is stored as ${ref}`;
   io.stderr(`ALARM sealed-dates-mismatch (${reason}): ${message}\n`);
-  if (json === true) io.stdout(`${JSON.stringify({ error: "sealed-dates-mismatch", reason, message, stored: true, ref })}\n`);
+  if (json === true) io.stdout(`${jsonLine({ error: "sealed-dates-mismatch", reason, message, stored: true, ref })}\n`);
   return EXIT.verifyFailed;
 }
 
@@ -265,7 +265,7 @@ async function create(args: string[], io: CommandIo, sign: SignBytes): Promise<n
   const check = fromStore(() => comparePin(store, kind, next.data));
   if (!check.ok && "alarm" in check) {
     io.stderr(`ALARM ${check.alarm}: ${check.message}; nothing sealed, the pin stays\n`);
-    if (values.json === true) io.stdout(`${JSON.stringify({ error: check.alarm, message: check.message, stored: false })}\n`);
+    if (values.json === true) io.stdout(`${jsonLine({ error: check.alarm, message: check.message, stored: false })}\n`);
     return EXIT.verifyFailed;
   }
   if (!check.ok) throw new CommandError(check.code, check.message);
