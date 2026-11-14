@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
 import { QUALITY_METRICS } from "../contracts/ports.js";
-import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, visible } from "./cli-io.js";
 
 /** `eval run`, `eval status`, `eval check` (docs/memory.md §10); the route table wires the calls to the ops socket. */
 export interface EvalCalls {
@@ -86,8 +86,8 @@ export async function evalRun(args: readonly string[], io: CommandIo, calls: Eva
   if (json) io.stdout(`${jsonLine(run)}\n`);
   else {
     for (const s of run.scopes) {
-      const why = s.error === null ? "" : `: ${s.error}${s.cause === null ? "" : ` (${s.cause})`}`;
-      io.stderr(`${s.outcome.padEnd(10)} ${s.scope} (${String(s.cases)} cases)${why}\n`);
+      const why = s.error === null ? "" : `: ${visible(s.error)}${s.cause === null ? "" : ` (${visible(s.cause)})`}`;
+      io.stderr(`${s.outcome.padEnd(10)} ${visible(s.scope)} (${String(s.cases)} cases)${why}\n`);
       for (const m of s.metrics) if (m.status !== "green") io.stderr(`  ${m.status.padEnd(10)} ${m.metric} ${ratio(m.numerator, m.denominator)}\n`);
     }
     if (run.scopes.length === 0) io.stderr("no scope has an eval set\n");
@@ -102,10 +102,10 @@ export async function evalStatus(args: readonly string[], io: CommandIo, calls: 
   const status = parsed(EvalStatusAnswer, answer, "eval status");
   if (json) io.stdout(`${jsonLine(status)}\n`);
   else {
-    io.stderr(`profile ${status.fingerprint ?? "none (extraction off)"}\n`);
+    io.stderr(`profile ${status.fingerprint === null ? "none (extraction off)" : visible(status.fingerprint)}\n`);
     for (const s of status.scopes) {
-      const last = s.last === null ? "never ran" : `${s.last.outcome} at ${s.last.finished_at}`;
-      io.stderr(`${s.scope}: ${s.red.length === 0 ? "nothing red" : `red ${s.red.join(", ")}`}; last run ${last}\n`);
+      const last = s.last === null ? "never ran" : `${s.last.outcome} at ${visible(s.last.finished_at)}`;
+      io.stderr(`${visible(s.scope)}: ${s.red.length === 0 ? "nothing red" : `red ${s.red.join(", ")}`}; last run ${last}\n`);
       if (s.adoption_paused) io.stderr("  auto-adoption paused for every kind (hard limit)\n");
       if (s.proactive_paused) io.stderr("  proactive hints paused\n");
     }

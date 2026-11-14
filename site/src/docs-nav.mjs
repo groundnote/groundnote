@@ -139,6 +139,13 @@ export const DOCS_NAV = [
         summaryDe: "Sichern, Wiederherstellung belegen, umziehen und mit Rückweg aktualisieren.",
       },
       {
+        file: "guide/keyholder-channel.md",
+        label: "Key-holder channel",
+        labelDe: "Kanal der Schlüsselhalter",
+        summary: "Open the sealed store's key-holder channel and run the always-on holder, with stop and resume (test instances only).",
+        summaryDe: "Den Kanal der Schlüsselhalter des versiegelten Speichers öffnen und den ständig laufenden Halter betreiben, mit Stopp und Wiederaufnahme (nur Testinstanzen).",
+      },
+      {
         file: "guide/operations.md",
         label: "Operations",
         labelDe: "Betrieb im Alltag",
@@ -370,6 +377,7 @@ export const EXCLUDED = [
   "memory/quality.md",
   "memory/sources.md",
   "memory/view.md",
+  "proposals/2026-11-12-large-mails-and-duplicates.md",
   "proposals/decouple-secret-ruleset.md",
   "proposals/notion-retrieval.md",
   "proposals/p3-approval-load.md",

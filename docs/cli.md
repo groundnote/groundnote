@@ -383,7 +383,10 @@ groundnote grants disable <grant-id> [--json]
 with the message `renamed: use groundnote grants …`. `list` shows active grants (`--all` includes
 disabled ones) with id, kind, auth, identity (e-mail or Access common name; a bearer grant shows a
 fingerprint, never a token), scopes, rights, label and dates. Pass only the rights the grant needs: a person may hold `read`, `propose`, `decide` and `redact`; a service `read`, `propose`, `extract` (an external extraction runner) and `handoff`. `add --kind service` without
-`--access-common-name` prints the new bearer token on stdout once (`--json`: inside `{id, token}`).
+`--access-common-name` prints the new bearer token on stdout once (`--json`: inside `{id, token}`). The CLI prints a
+token only in the bearer format of architecture.md §5.1 (`gn_` or `gna_` and 43 characters of `[A-Za-z0-9_-]`); a token
+of another form in the service's answer is `unexpected-response` (exit 1), also under `--json`, and none of it is
+printed: the grant exists then, the message names its id, disable it with `grants disable`.
 
 `add --kind agent` (architecture.md §5.4, D433) creates a grant that reads on `mcp` in its own name: it always
 holds exactly `read`, so `--rights` is a usage error (exit 2), and it always expires after `--expires-in` days, a

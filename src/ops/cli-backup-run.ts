@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { StartupError } from "../config/errors.js";
 import { loadConfigFile, ScopeName } from "../config/file.js";
-import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, visible } from "./cli-io.js";
 import { ReseededOut } from "./schemas.js";
 import { ProbeAnswer, RunAnswer, type Check } from "../backup/schemas.js";
 
@@ -47,24 +47,26 @@ function parsed<T>(schema: { safeParse(v: unknown): { success: true; data: T } |
 }
 
 const line = (ok: boolean, text: string): string => `${ok ? "ok    " : "FAILED"} ${text}\n`;
-const checkText = (c: Check): string => `${c.check}${c.detail === undefined ? "" : `: ${c.detail}`}`;
+// Every text of a run or probe answer is the host's: made visible, so it cannot steer the terminal (S1 of 4e-4).
+const detailText = (detail: string | undefined): string => (detail === undefined ? "" : `: ${visible(detail)}`);
+const checkText = (c: Check): string => `${visible(c.check)}${detailText(c.detail)}`;
 
 function printRun(io: CommandIo, run: RunAnswer): void {
   if (!run.ran) {
-    io.stderr(`${run.message ?? "nothing to copy"}\n`);
+    io.stderr(`${run.message === undefined ? "nothing to copy" : visible(run.message)}\n`);
     return;
   }
-  if (run.ops !== null) io.stderr(line(run.ops.ok, `ops.sqlite → ${run.ops.file}${run.ops.detail === undefined ? "" : `: ${run.ops.detail}`}`));
-  for (const s of run.scopes) io.stderr(line(s.ok, `${s.scope} → ${s.file}${s.detail === undefined ? "" : `: ${s.detail}`}`));
+  if (run.ops !== null) io.stderr(line(run.ops.ok, `ops.sqlite → ${visible(run.ops.file)}${detailText(run.ops.detail)}`));
+  for (const s of run.scopes) io.stderr(line(s.ok, `${visible(s.scope)} → ${visible(s.file)}${detailText(s.detail)}`));
 }
 
 function printProbe(io: CommandIo, probe: ProbeAnswer): void {
   io.stderr(line(probe.ops.ok, "ops.sqlite"));
   for (const c of probe.ops.checks) io.stderr(`  ${line(c.ok, checkText(c))}`);
   for (const s of probe.scopes) {
-    io.stderr(line(s.ok, s.scope));
+    io.stderr(line(s.ok, visible(s.scope)));
     for (const c of s.checks) io.stderr(`  ${line(c.ok, checkText(c))}`);
-    if (s.export !== null) io.stderr(`  export ${s.export.file} (sha256 ${s.export.sha256})\n`);
+    if (s.export !== null) io.stderr(`  export ${visible(s.export.file)} (sha256 ${visible(s.export.sha256)})\n`);
   }
   if (probe.scopes.length === 0) io.stderr("no created scope to probe\n");
 }
@@ -152,7 +154,7 @@ export async function backupNightly(args: readonly string[], io: CommandIo, call
     probeAnswer = await calls.probe({});
   } catch (error) {
     if (!(error instanceof CommandError)) throw error;
-    io.stderr(`${error.code}: ${error.message}\n`);
+    io.stderr(`${visible(error.code)}: ${visible(error.message)}\n`);
     return finish(EXIT.failed, null, "not-sent");
   }
   const probe = parsed(ProbeAnswer, probeAnswer, "backup probe");

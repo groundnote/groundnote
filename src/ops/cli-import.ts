@@ -8,7 +8,7 @@ import { importedMail, splitMbox } from "../feeders/mail-parse.js";
 import { JSON_FLAG, one, required } from "./cli-args.js";
 import { apiCredential, type Credential } from "./cli-credentials.js";
 import { failure, send } from "./cli-http.js";
-import { CommandError, CommandUsageError, emit, EXIT, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, visible } from "./cli-io.js";
 import type { Handler } from "./cli-read.js";
 
 /**
@@ -130,7 +130,7 @@ export const sourcesImport: Handler = async (args, io) => {
   }
   emit(io, values.json, answer, () => {
     io.stderr(`${String(answer.created)} created, ${String(answer.unchanged)} unchanged, ${String(answer.failed.length)} failed\n`);
-    for (const failed of answer.failed) io.stderr(`message ${String(failed.index)}: ${failed.code}\n`);
+    for (const failed of answer.failed) io.stderr(`message ${String(failed.index)}: ${visible(failed.code)}\n`);
     for (const replaced of answer.replaced) io.stderr(`message ${String(replaced.index)}: ${String(replaced.count)} control characters replaced by spaces or format characters removed from labels\n`);
   });
   return answer.failed.length === 0 ? EXIT.ok : EXIT.failed;

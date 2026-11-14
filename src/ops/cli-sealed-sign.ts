@@ -5,9 +5,7 @@ import { trustedSshKeygen } from "../sealed/keygen-path.js";
 import type { PinStore } from "../sealed/pin-store.js";
 import { IMAGE_SSH_KEYGEN, sshSign, type SshNamespace } from "../sealed/ssh-signature.js";
 import { SshPublicKey, type StrictRecipientSet } from "../sealed/statements.js";
-import { boundCombining } from "../security/combining.js";
-import { isInvisible } from "../security/untrusted.js";
-import { CommandError, CommandUsageError, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, visible, type CommandIo } from "./cli-io.js";
 
 /**
  * The signing start of the signer tool (architecture.md §16.14 4c), shared by `sealed op sign|revoke` and by `sealed
@@ -18,24 +16,6 @@ import { CommandError, CommandUsageError, type CommandIo } from "./cli-io.js";
 
 /** A person confirms on Touch ID within this; a hang beyond it is a broken agent, not a slow person. */
 const SIGN_TIMEOUT_MS = 120_000;
-
-/**
- * Host text made safe to show (S5 of the 4a review): every control, bidi, zero-width or other invisible code point,
- * tab and line break included, becomes a visible `[U+XXXX]`, so a label can neither reorder nor hide what is signed.
- * So does every space other than U+0020 and every U+0020 of a run of two or more, so blanks cannot push text aside, and
- * a run of combining marks is cut to 30 (`boundCombining`) with `[+n marks]` where it was cut, so marks cannot pile
- * over the line and the display never differs silently from the signed bytes.
- */
-export function visible(text: string): string {
-  // Code points, not graphemes: each invisible one must be shown on its own, even inside an emoji sequence.
-  const chars = Array.from(boundCombining(text, (dropped) => `[+${String(dropped)} marks]`));
-  return chars.map((ch, at) => {
-    const cp = ch.codePointAt(0) ?? 0;
-    const spaceRun = cp === 0x20 && (chars[at - 1] === " " || chars[at + 1] === " ");
-    const odd = isInvisible(cp) || cp === 0x09 || cp === 0x0a || (/\p{Zs}/u.test(ch) && cp !== 0x20) || spaceRun;
-    return odd ? `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]` : ch;
-  }).join("");
-}
 
 function signEnv(env: RawEnv, home: string): { HOME: string; SSH_AUTH_SOCK?: string } {
   return { HOME: home, ...(env.SSH_AUTH_SOCK === undefined ? {} : { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK }) };
