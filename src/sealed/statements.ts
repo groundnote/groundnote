@@ -262,6 +262,12 @@ export const SealedRevokeReceipt = z.object({ ...Signed, holder: HolderId, revok
 export const SealedRef = z.string().regex(SEALED_REF);
 /** A ref with its version: what a holder decided on is always one version. */
 export const SealedVersionRef = SealedRef.regex(/@[1-9]\d*$/);
+
+/**
+ * A statement's signed text or its armored SSH signature as the host takes and answers it: a `SealedDates` is a few
+ * hundred bytes and an SSH signature under 1 KiB (16.14 4e-1b, 4e-4).
+ */
+export const SignedText = z.string().min(1).max(4096);
 /** `<kind>:<seq>` of ops `grant` (person or service). */
 export const GrantId = z.string().regex(/^(?:person|service):[1-9]\d{0,8}$/);
 export const Sink = z.union([z.literal("display"), z.literal("caller"), z.literal("restore"), z.string().regex(/^endpoint:[a-z][a-z0-9-]{1,39}$/)]);

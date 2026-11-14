@@ -14,6 +14,7 @@ import type { RecipientSet, SealedSigner, StrictRecipientSet } from "../sealed/s
 import { JSON_FLAG } from "./cli-args.js";
 import { cliConfigPath } from "./cli-credentials.js";
 import { CommandError, CommandUsageError, EXIT, type CommandIo } from "./cli-io.js";
+import { visible } from "./cli-sealed-sign.js";
 import { compareFirstUse, printMismatch, readExpectation, typeExpectation, TYPED_PROMPT, typedMatches, typedValue, type Expectation } from "./cli-sealed-first-use.js";
 
 /**
@@ -473,7 +474,7 @@ function printReport(io: CommandIo, json: boolean | undefined, mode: Mode, repor
   for (const p of report.pinned) io.stderr(`${mode === "pin" ? "pinned" : "would pin"} ${p.tier} epoch ${String(p.epoch)} (${p.ground})\n`);
   for (const s of report.skipped) io.stderr(`skipped ${s.tier} epoch ${String(s.epoch)}: ${s.reason}\n`);
   if (report.unchecked !== null) io.stderr(`${report.unchecked.code}: ${report.unchecked.tier} epoch ${String(report.unchecked.epoch)} not pinned\n`);
-  if (report.stopped !== null) io.stderr(`${report.stopped.code}: ${report.stopped.message}${where(report.stopped)}, nothing after it pinned\n`);
+  if (report.stopped !== null) io.stderr(`${visible(report.stopped.code)}: ${visible(report.stopped.message)}${where(report.stopped)}, nothing after it pinned\n`);
   if (report.alarm !== null) io.stderr(`ALARM ${report.alarm.code}${where(report.alarm)}: nothing more pinned, the pin stays\n`);
   if (report.pinned.length === 0 && report.skipped.length === 0 && report.unchecked === null && report.stopped === null && report.alarm === null) io.stderr("nothing new to pin\n");
 }

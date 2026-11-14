@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { spawnRunner } from "../../src/backup/runner.js";
@@ -533,5 +533,18 @@ describe("sealed chain pin", () => {
     const moved = { ...interactive, kind: "always-on" as const };
     const texts = epochChanges(strictSet(1), strictSet(2, { recipients: [moved, recoveryHolder] })).map((change) => change.text);
     expect(texts).toContain(`changed kind of ${interactive.holder} interactive -> always-on`);
+  });
+
+  it("prints the stop's message made visible, a path with an escape sequence included (S1 of 4e-4)", async () => {
+    const dir = tempDir("groundnote-pin-");
+    const pins = join(dir, "pins\u001b[2J");
+    mkdirSync(join(pins, "inst-a", "acme"), { recursive: true, mode: 0o755 });
+    chmodSync(join(pins, "inst-a", "acme"), 0o755);
+    const run = harness(dir);
+    const file = exportFile(dir, [{ set: strictSet(1), by: online }]);
+    expect(await verify(["--scope", "acme", "--instance", "inst-a", "--file", file, "--pin-dir", pins], run.io)).toBe(EXIT.failed);
+    expect(run.err()).toContain("sealed-pin-store-permissions: ");
+    expect(run.err()).toContain("pins[U+001B][2J");
+    expect(run.err()).not.toContain("\u001b");
   });
 });

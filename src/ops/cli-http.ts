@@ -3,6 +3,7 @@ import type { DeadmanPing } from "./cli-backup-run.js";
 import type { Credential } from "./cli-credentials.js";
 import { CommandError, isRecord, type CommandIo } from "./cli-io.js";
 import { CLI_ROUTES, routeTarget, type RouteName, type RouteRequest } from "./cli-routes.js";
+import { visible } from "./cli-sealed-sign.js";
 
 /**
  * HTTP client of the api and approval channels: one credential, `redirect: "error"`, routes only from
@@ -63,13 +64,21 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** A non-2xx answer as `CommandError`: the server's error body, or `unexpected-response`. */
+/** The form of every error code of the API (6.6); anything else in `error` is no code (S1 of the 4e-4 security review). */
+const ERROR_CODE = /^[a-z][a-z0-9-]{1,63}$/;
+
+/**
+ * A non-2xx answer as `CommandError`: the server's error body, or `unexpected-response`. The code must have the form of
+ * a code and the message is made visible (`visible`), so a host's text can neither move the cursor nor recolour the
+ * operator's terminal when it is printed.
+ */
 export function failure(status: number, body: unknown): CommandError {
   const parsed = ErrorBody.safeParse(body);
   if (!parsed.success || !isRecord(body)) {
     return new CommandError("unexpected-response", `HTTP ${String(status)} without an error body`);
   }
-  return new CommandError(parsed.data.error, parsed.data.message ?? `HTTP ${String(status)}`, body, status);
+  if (!ERROR_CODE.test(parsed.data.error)) return new CommandError("unexpected-response", `HTTP ${String(status)} with an error code out of form`);
+  return new CommandError(parsed.data.error, visible(parsed.data.message ?? `HTTP ${String(status)}`), body, status);
 }
 
 /** One JSON call; 2xx with a JSON object or array, else `CommandError`. */
