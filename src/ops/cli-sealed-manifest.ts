@@ -305,8 +305,9 @@ export type ManifestExpect = z.infer<typeof ManifestExpectFile>;
 export function readManifestExpect(path: string, instance: string): ManifestExpect {
   let fd: number;
   try {
-    // S4 of the security review of 4f-1d-3: no symlink followed, and the checks on the descriptor that is read.
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // S4 of the security review of 4f-1d-3: no symlink followed, and the checks on the descriptor that is read. R3 of
+    // its follow-up round: O_NONBLOCK, so a FIFO does not hang the open and is refused below as no regular file.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ELOOP") throw new CommandError("sealed-expect-permissions", `${path} is a symlink`);
     throw new CommandError("sealed-expect-invalid", `cannot read the expectation ${path}`);

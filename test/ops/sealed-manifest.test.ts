@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -202,6 +203,30 @@ describe("groundnote sealed manifest verify --expect (16.16 4f-1d-3, b6)", () =>
       const r = await verify(pins([strict1]), draft, true, ["--expect", path]);
       expect([path, r.code, (JSON.parse(r.out) as { error: string }).error]).toEqual([path, 1, code]);
     }
+  });
+
+  it("R3 of 4f-1d-3: a FIFO under --expect is refused as no regular file without waiting for a writer", async () => {
+    const dir = tempDir("groundnote-manifest-expect-");
+    const fifo = join(dir, "expect.json");
+    const marker = join(dir, "writer-opened");
+    expect(spawnSync("mkfifo", ["-m", "600", fifo]).status).toBe(0);
+    // The bound of a blocking open: a writer opens the FIFO after 10 s and leaves a marker. A non-blocking open never
+    // meets it, so the marker stays absent; the writer then waits on its own open until it is killed.
+    const writer = spawn("sh", ["-c", 'sleep 10; : > "$1"; : > "$2"', "sh", fifo, marker], { stdio: "ignore" });
+    try {
+      const r = await verify(pins([strict1]), manifest(1, { accounts: keyedAccounts() }), true, ["--expect", fifo]);
+      expect([r.code, (JSON.parse(r.out) as { error: string }).error]).toEqual([1, "sealed-expect-permissions"]);
+      expect(r.err).toContain("is no regular file");
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      writer.kill();
+    }
+  }, 30_000);
+
+  it("R5 of 4f-1d-3: a draft with the next seq and nothing changed names no change against the own last", async () => {
+    const r = await verify(pins([strict1], manifest(3)), manifest(4));
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("no change against the own last signed manifest\n");
   });
 
   it("refuses an expectation open to group or others, of another instance or of another form", async () => {

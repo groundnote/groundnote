@@ -50,7 +50,7 @@ describe("release-notes.sh", () => {
 
   it("refuses a digest file that is empty, of another form or of more than one line, so no release names a wrong digest", () => {
     const second = `sha256:${"4".repeat(64)}`;
-    for (const digest of ["\n", "", `${DIGEST}\n${second}`, `${DIGEST}\n\n`, `\n${DIGEST}`, `${DIGEST}\r\n`, `sha256:${"3".repeat(63)}\n`,`${DIGEST.toUpperCase()}\n`, `${DIGEST}\nsha256:${"4".repeat(64)}\n`, `image@${DIGEST}\n`]) {
+    for (const digest of ["\n", "", `${DIGEST}\n${second}`, `${DIGEST}\n\n`, `\n${DIGEST}`, `${DIGEST}\r\n`, `${DIGEST}\0`, `sha256:\0${"3".repeat(64)}`, `sha256:${"3".repeat(63)}\n`, `${DIGEST.toUpperCase()}\n`, `${DIGEST}\nsha256:${"4".repeat(64)}\n`, `image@${DIGEST}\n`]) {
       const r = run({ digest });
       expect(r.code, JSON.stringify(digest)).toBe(1);
       expect(r.out).toBe("");

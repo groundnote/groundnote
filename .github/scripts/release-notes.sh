@@ -20,10 +20,12 @@ fi
 digest=""
 if [ -n "$digest_file" ]; then
   # Exactly sha256:<64 hex> and at most one newline: 71 or 72 bytes, and the content
-  # without its trailing newline matches as a whole, so no second line passes.
+  # without its trailing newline matches as a whole, so no second line passes. $(cat)
+  # drops NUL bytes, so a file with one counts other bytes once they are removed.
   size="$(wc -c < "$digest_file" | tr -d ' ')"
+  size_without_nul="$(tr -d '\000' < "$digest_file" | wc -c | tr -d ' ')"
   digest="$(cat "$digest_file")"
-  if { [ "$size" != 71 ] && [ "$size" != 72 ]; } || ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+  if { [ "$size" != 71 ] && [ "$size" != 72 ]; } || [ "$size" != "$size_without_nul" ] || ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     echo "$digest_file holds no single line sha256:<64 hex>" >&2
     exit 1
   fi
