@@ -6328,47 +6328,57 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   it names from the own pin history; `seq` durable before it counts,
   its lower bound after a fresh state shown at `resume`; `at` checked by the holder's own clock; events without content;
   the host cannot lift the stop.
-- **As built, 4f-1e-1** (2026-11-15; cut by the orchestrator's brief, proposed, not decided): 4f-1e is cut into
-  **4f-1e-1**, the check as a function, and **4f-1e-2**, the gate and its wiring. 4f-1e-1 adds `src/holder/integrity.ts`
-  with `checkIntegrity()` and `test/holder/integrity.test.ts`. It takes the answer of the request (a transport error or
-  status and body), the own instance and clock, the `seq` and hash of the last accepted manifest (null after a fresh
-  state), the pin history of every served scope and the holders' `auth_key`s, and answers `ok` (with `seq`, `at`, the
-  hash and `repeat`), `wait` (with the holder's own scope names), `deviation` (code, `reason`, `fields`) or `failed`
-  (transport only). It writes nothing and nothing calls it yet: without 4f-1e-2 no holder behaves differently.
-  Readings (proposed, for the coordinator):
+- **As built, 4f-1e-1** (2026-11-15; cut by the orchestrator's brief, decided by the orchestrator, 2026-11-15): 4f-1e
+  is cut into **4f-1e-1**, the check as a function, and **4f-1e-2**, the gate and its wiring. 4f-1e-1 adds
+  `src/holder/integrity.ts` with `checkIntegrity()` and `test/holder/integrity.test.ts`. It takes the answer of the
+  request (a transport error or status and body), the own instance and clock, the `seq` and hash of the last accepted
+  manifest (null after a fresh state), the pin history of every served scope and the holders' `auth_key`s, and answers
+  `ok` (with `seq`, `at`, the hash and `repeat`), `wait` (with the holder's own scope names), `deviation` (code, a
+  `reason` of a fixed union, `fields`, `verified`) or `failed` (transport only). It writes nothing and nothing calls it
+  yet: without 4f-1e-2 no holder behaves differently.
+  Readings (each decided by the orchestrator, 2026-11-15):
   1. A holder that serves no scope answers `wait` (S25) right after the answer's form and instance, before report and
-     manifest, since the channel serves such a holder `report: null, manifest: null`.
+     manifest, since the channel serves such a holder `report: null, manifest: null`; a `503` is a deviation for it too.
   2. A `200` with `report: null` for a holder that serves a scope is unclear (`sealed-manifest-mismatch`, `reason`
-     `answer`), not a wait: the channel answers so only for a holder no stored epoch names, which a removal makes.
+     `answer`), not a wait: the route asks `some` over every stored epoch of every scope, so it answers `report: null`
+     only to a holder that no stored epoch ever named, while a holder that serves a scope holds a pin of an epoch that
+     names it. The answer contradicts the holder's own pins.
   3. A `503` counts as a missing report only with `error` `sealed-manifest-report-missing` and one of the four reasons
      of the reader (`absent`, `stale`, `unreadable`, `writable`); any other body is `answer`, so no text of the host
-     reaches `reason`. A manifest that `parseSignedStatement` refuses (not canonical, another schema) is `answer` too.
+     reaches `reason`. A manifest that `parseSignedStatement` refuses (not canonical, another schema) is `answer` too,
+     and so are two signatures for one scope, in any order (S4: another form; never the first of them counted).
   4. Within step 2: no manifest (`sealed-manifest-scope-signature`, `reason` `none`), then the manifest's form, its
-     `instance` (`reason` `instance`), then the report's `at` (`stale`, the bounds of the reader: 45 minutes, 5 minutes
-     ahead). `sealed-manifest-seq` has `reason` null.
-  5. A scope's state is the worse of its two tiers (`fork`, `ahead`, `behind`, `equal`); a standard tier `ahead` or
-     `behind` makes the scope wait, and a signature is checked only for a scope whose worse state is `equal` or
-     `behind` with its strict epoch named.
+     `instance` (`reason` `instance`), then the report's `at` (`stale`, the bounds of the reader: older than 45
+     minutes or more than 5 minutes ahead, exactly 45:00 and 5:00 still taken, an `at` without a finite age stale).
+     `sealed-manifest-seq` has `reason` null.
+  5. Stop or wait at the signature follows the strict tier alone (R1 of the review of 4f-1e-1): a fork in either tier
+     is the deviation `epoch`; a strict tier not named or `ahead` waits without a signature check; at strict `equal` a
+     missing or invalid signature stops, at strict `behind` R14 applies. A standard tier `behind` or `ahead`, which
+     includes a pinned standard epoch the manifest leaves out, only adds a wait and never lifts a stop.
   6. `behind` (R14): the signature is checked against every signer of the named strict epoch, less the holders' keys;
      invalid there is the stop, valid by a signer the newest pinned strict epoch no longer names is a wait, as is none.
      The `reason` of `sealed-manifest-scope-signature` is `missing` for no signature at `equal`, else the code of
      `verifyManifestScope` (for example `sealed-not-a-signer`), a fixed code, never host text.
   7. The keys that never count as a signer: the `signing_key` of every recipient of the newest pinned strict and
-     standard epochs of every served scope, beside the `auth_key`s the caller passes; where 4f-1e-2 takes those from
-     is open.
+     standard epochs of every served scope, beside the `auth_key`s the caller passes.
   8. The values are compared after the signatures also when a scope waits (step 6 before the answer `wait`), so a
      manifest with an `ahead` scope and other values is the deviation `values`. A host could stop the holder anyway
-     with a `500`, so this gives it no new power.
+     with a `500`, so this gives it no new power. `verified` says whether a counting signature over the manifest was
+     checked before the deviation, so a `seq` or `values` deviation of an unverified manifest is recognisable; it
+     stops all the same (S3 of the security review of 4f-1e-1).
   9. Two signed manifests of the same `seq` with other bytes: the second is `sealed-manifest-seq` (a stop in 4f-1e-2),
      found before any signature; an epoch the holder pinned above the named one is `behind`, so `wait` (brief of the
      coordinator, 2026-11-15; both held by tests).
+  10. An epoch at or below the pin that the own history lacks stays `fork` (`manifestEpochs`) and so a stop, the
+      follow-up point above (R5 of the review of 4f-1e-1, decided by the orchestrator, 2026-11-15).
   Left for **4f-1e-2**: the request in `client.ts`, `manifest.json` in `state.ts` with the raised layout, the stop
   and the events (`sealed-manifest-accepted`, `sealed-manifest-pin-skew`), the alarm once per process for each code
   and reason, the 2 hours of b8, one spawn per manifest hash, scope and process, `run.ts` (start and every 60
-  minutes), `integrityGate()`, what `keyholder resume` shows, `docs/cli.md` and `STDERR_ALLOWLIST`. **Without
-  configuration** 4f-1e-2 must keep the gate off: the host answers a holder `503 sealed-manifest-report-missing`
-  `absent` without `sealed.integrity`, which is a stop by S4, so the holder needs a switch of its own, off by
-  default (open for the coordinator; (c3)).
+  minutes), `integrityGate()`, what `keyholder resume` shows, `docs/cli.md` and `STDERR_ALLOWLIST`. For 4f-1e-2
+  (review of 4f-1e-1, decided by the orchestrator, 2026-11-15): an exception `checkIntegrity` throws closes the gate;
+  the holder's own `auth_key` belongs to `holderKeys`; **without configuration** the gate stays off through a switch
+  of the holder's own, off by default, since the host answers a holder `503 sealed-manifest-report-missing` `absent`
+  without `sealed.integrity`, which is a stop by S4 ((c3)).
 
 **Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1e follows
 4f-1d because both change `docs/cli.md` and `STDERR_ALLOWLIST` of `test/ops/cli-json.test.ts` (R2), its code may be
@@ -6406,7 +6416,10 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 4. After a fresh or reset state the newest `seq` of the host's store is the holder's lower bound (b2): a host restored
    from a snapshot at the provider after the holder's reset serves an older store, whose newest manifest then binds;
    `keyholder resume` shows its `seq` and `at`, so the person can see it (S8, security review condition, decided by the
-   orchestrator, 2026-11-15).
+   orchestrator, 2026-11-15). A host taken over chooses after `fresh` any manifest it stored that is validly signed for
+   the current epochs as that bound, and since the same bytes again pass as `repeat`, every manifest from the accepted
+   one on stays valid until the epochs change (S4 of the security review of 4f-1e-1, decided by the orchestrator,
+   2026-11-15).
 5. Every holder sees the names and epochs of every scope in the manifest (b3, decided by the coordinator, 2026-11-15),
    and every holder a stored epoch names sees the host's topology (ports, mounts, accounts, special files), a holder
    taken out of the sets but not revoked as well (S9, security review condition, decided by the orchestrator,
