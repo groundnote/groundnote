@@ -19,11 +19,14 @@ fi
 
 digest=""
 if [ -n "$digest_file" ]; then
-  if ! grep -qxE 'sha256:[0-9a-f]{64}' "$digest_file" || [ "$(wc -l < "$digest_file")" -ne 1 ]; then
+  # Exactly sha256:<64 hex> and at most one newline: 71 or 72 bytes, and the content
+  # without its trailing newline matches as a whole, so no second line passes.
+  size="$(wc -c < "$digest_file" | tr -d ' ')"
+  digest="$(cat "$digest_file")"
+  if { [ "$size" != 71 ] && [ "$size" != 72 ]; } || ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     echo "$digest_file holds no single line sha256:<64 hex>" >&2
     exit 1
   fi
-  digest="$(cat "$digest_file")"
 fi
 
 awk -v heading="## [$version] - " '

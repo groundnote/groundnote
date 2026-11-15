@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { writeAtomically } from "../sealed/atomic-file.js";
 import { parseSignedStatement } from "../sealed/chain.js";
 import { entryDiff, manifestEpochs, manifestSeq, verifyManifestScope, type EpochAnswer, type GroupDiff, type ManifestPins } from "../sealed/manifest.js";
 import { notInFuture } from "../sealed/operation.js";
-import { checkPrivate, openPinStore, PinStoreError, withLock } from "../sealed/pin-store.js";
+import { checkPrivate, openPinStore, ownUid, PinStoreError, withLock } from "../sealed/pin-store.js";
 import { signatureKeyBlob, verifySshSignature } from "../sealed/ssh-signature.js";
 import { Account, Digest, MAX_MANIFEST_BYTES, ManifestSignature, Sha256, SshFingerprint, sshKeyBlob, type IntegrityValues, type SealedManifest, type SshPublicKey } from "../sealed/statements.js";
 import { sha256Hex } from "./cli-sealed-dates.js";
@@ -82,19 +82,24 @@ function readBounded(path: string, what: string, max: number): Buffer | null {
   let fd: number | undefined;
   try {
     fd = openSync(path, "r");
-    const buffer = Buffer.alloc(max + 1);
-    let filled = 0;
-    let read = 1;
-    while (read > 0 && filled < buffer.length) {
-      read = readSync(fd, buffer, filled, buffer.length - filled, null);
-      filled += read;
-    }
-    return filled > max ? null : buffer.subarray(0, filled);
+    return readFd(fd, max);
   } catch {
     throw new CommandUsageError(`cannot read the ${what} ${path}`);
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+/** An open file read up to `max` bytes and one more: null when it holds more than `max`. */
+function readFd(fd: number, max: number): Buffer | null {
+  const buffer = Buffer.alloc(max + 1);
+  let filled = 0;
+  let read = 1;
+  while (read > 0 && filled < buffer.length) {
+    read = readSync(fd, buffer, filled, buffer.length - filled, null);
+    filled += read;
+  }
+  return filled > max ? null : buffer.subarray(0, filled);
 }
 
 function utf8(bytes: Buffer, path: string): string {
@@ -298,14 +303,24 @@ export type ManifestExpect = z.infer<typeof ManifestExpectFile>;
  * person's own keys, never from the host.
  */
 export function readManifestExpect(path: string, instance: string): ManifestExpect {
+  let fd: number;
   try {
-    checkPrivate(path, "file");
+    // S4 of the security review of 4f-1d-3: no symlink followed, and the checks on the descriptor that is read.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
-    if (error instanceof PinStoreError) throw new CommandError("sealed-expect-permissions", error.detail);
-    if (missing(error)) throw new CommandError("sealed-expect-invalid", `cannot read the expectation ${path}`);
-    throw error;
+    if (error instanceof Error && "code" in error && error.code === "ELOOP") throw new CommandError("sealed-expect-permissions", `${path} is a symlink`);
+    throw new CommandError("sealed-expect-invalid", `cannot read the expectation ${path}`);
   }
-  const bytes = readBounded(path, "expectation", MAX_EXPECT_BYTES);
+  let bytes: Buffer | null;
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new CommandError("sealed-expect-permissions", `${path} is no regular file`);
+    if (stat.uid !== ownUid()) throw new CommandError("sealed-expect-permissions", `${path} is owned by another user`);
+    if ((stat.mode & 0o077) !== 0) throw new CommandError("sealed-expect-permissions", `${path} is open to group or others (chmod 600)`);
+    bytes = readFd(fd, MAX_EXPECT_BYTES);
+  } finally {
+    closeSync(fd);
+  }
   if (bytes === null) throw new CommandError("sealed-expect-invalid", `${path} holds more than ${String(MAX_EXPECT_BYTES)} bytes`);
   let value: unknown;
   try {
@@ -341,6 +356,10 @@ export function expectMismatch(values: IntegrityValues, expected: ManifestExpect
   const lines: string[] = [];
   const digest = values.image.repo_digest.slice(values.image.repo_digest.indexOf("@") + 1);
   if (digest !== expected.image_digest) lines.push(`image: the draft names ${quoted(values.image.repo_digest)}, the release's image index digest is ${expected.image_digest}`);
+  // S2 of the security review of 4f-1d-3 (decided by the orchestrator, 2026-11-15): sshd takes keys from such a command
+  // that no key file shows, so the fingerprints could not be all the keys it accepts.
+  const command = values.accounts.sshd.authorizedkeyscommand;
+  if (command !== "none") lines.push(`AuthorizedKeysCommand is ${quoted(command)}: sshd accepts keys from it that no key file shows, so --expect cannot cover them`);
   const actualKeys = new Map(values.accounts.login.flatMap((login) => login.key_files.flatMap((file) => file.keys.map((key) => keyed(login.account, key)))));
   const expectedKeys = new Map(expected.keys.map((key) => keyed(key.account, key.fingerprint)));
   lines.push(...setLines("key", actualKeys, expectedKeys));
@@ -403,13 +422,12 @@ function instanceOf(value: string | undefined): string {
 /** The checked draft on stderr: the `seq` rule, then only the changes against the own last signed manifest. */
 function showChecked(io: CommandIo, draft: CheckedDraft): void {
   const lines = [`draft seq ${String(draft.manifest.seq)} of ${draft.manifest.instance}, at ${quoted(draft.manifest.at)}: epochs equal to the pins here, nothing refused`];
+  if (draft.expected) lines.push("--expect: the image digest is the release's, no AuthorizedKeysCommand, every key and TrustedUserCAKeys fingerprint is expected and every expected one is there; the rest only you can judge");
   if (draft.first) {
     lines.push(`FIRST manifest on this machine: no own last signed manifest to compare with, so seq ${String(draft.manifest.seq)} is only the host's word and the seq bound does not hold`);
     lines.push("every entry is shown: check the full content below entry by entry, not only what looks changed");
     if (!draft.expected) lines.push("without --expect neither the image digest nor the key fingerprints were compared with the release's image-digest.txt and your own keys");
-  }
-  if (draft.expected) lines.push("--expect: the image digest is the release's, every key and TrustedUserCAKeys fingerprint is expected and every expected one is there; the rest only you can judge");
-  else if (draft.repeat) lines.push("the same bytes as the own last signed manifest: nothing changed");
+  } else if (draft.repeat) lines.push("the same bytes as the own last signed manifest: nothing changed");
   else if (draft.resign) lines.push(`re-sign of seq ${String(draft.manifest.seq)} after head moved: the own last signed manifest has this seq with other bytes, every epoch of it is kept here and at least one is higher or newly named and pinned here; the changes against it below`);
   else if (draft.diff.length === 0) lines.push("no change against the own last signed manifest");
   lines.push(...diffLines(draft.diff));

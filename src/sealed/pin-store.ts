@@ -41,7 +41,7 @@ export interface PinStore {
   pin(epoch: VerifiedEpoch): { ok: true } | Failure<"sealed-chain-fork" | "sealed-epoch-not-next">;
 }
 
-function ownUid(): number {
+export function ownUid(): number {
   return process.getuid?.() ?? -1;
 }
 

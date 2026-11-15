@@ -43,10 +43,14 @@ describe("release-notes.sh", () => {
     expect(r.out.startsWith("\n### Added\n\n- An invented entry.\n\n")).toBe(true);
     expect(r.out).toContain(`\n### Image digest\n\nImage index digest of this release: \`${DIGEST}\`, also attached as \`image-digest.txt\`.\n`);
     expect(r.out).toContain("`groundnote sealed manifest verify --expect`");
+    const bare = run({ digest: DIGEST });
+    expect(bare.code).toBe(0);
+    expect(bare.out).toContain(`\`${DIGEST}\``);
   });
 
   it("refuses a digest file that is empty, of another form or of more than one line, so no release names a wrong digest", () => {
-    for (const digest of ["\n", "", DIGEST, `sha256:${"3".repeat(63)}\n`, `${DIGEST.toUpperCase()}\n`, `${DIGEST}\nsha256:${"4".repeat(64)}\n`, `image@${DIGEST}\n`]) {
+    const second = `sha256:${"4".repeat(64)}`;
+    for (const digest of ["\n", "", `${DIGEST}\n${second}`, `${DIGEST}\n\n`, `\n${DIGEST}`, `${DIGEST}\r\n`, `sha256:${"3".repeat(63)}\n`,`${DIGEST.toUpperCase()}\n`, `${DIGEST}\nsha256:${"4".repeat(64)}\n`, `image@${DIGEST}\n`]) {
       const r = run({ digest });
       expect(r.code, JSON.stringify(digest)).toBe(1);
       expect(r.out).toBe("");
