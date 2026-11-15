@@ -2146,7 +2146,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_pin_confirm` | `tier`, `epoch`, `holder_id`, `set_sha256`, `statement` (`SealedPinConfirm`), `signature`, `received_at` (scope migration 0041; `at` between the epoch's `created_at` and five minutes past `received_at`; strict epoch 1 too since 0042; none for an epoch a stored rebase voided or a standard epoch whose `strict_epoch` it voided, `sealed-epoch-voided`) | service, `submitPinConfirm` storing what the interactive holder signed (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`, D423) | 2b (D421) |
 | `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 4 (D420) |
 | `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 4 (D420) |
-| `sealed_reseal_map` | `run_id`, `entry_id`, `n`, `old_sha256`, `new_sha256` (at most one row per `new_sha256`), `holder_id`, `statement` (`SealedResealMap`), `signature`, `received_at` (scope migration 0051; append-only by trigger; exported with every column, the statement holding no label and no value) | `src/sealed/reseal.ts`, storing what the re-sealing holder signed (16.14 4j, 4e-1b) | 4 |
+| `sealed_reseal_map` | `run_id`, `entry_id`, `n`, `old_sha256`, `new_sha256` (at most one row per `new_sha256`), `holder_id`, `statement` (`SealedResealMap`), `signature`, `received_at` (scope migration 0052; append-only by trigger; exported with every column, the statement holding no label and no value) | `src/sealed/reseal.ts`, storing what the re-sealing holder signed (16.14 4j, 4e-1b) | 4 |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version` | `entry_id`, `n`, `valid_until`, `document_date` (`Day`), `media_type`, `size_bucket`, `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version_dates` | `entry_id`, `n` (at most one row per version), `statement` (`SealedDates`), `signature`, `signer_fingerprint`, `received_at` (scope migration 0048, 16.14 4e-1b) | `src/sealed/store.ts`, storing in the version's transaction what a signer signed; not authoritative: the holder pins the statements it saw (16.14 4e-1b) | 4 |
@@ -3681,10 +3681,12 @@ below (F4 and F5 by the operator).
   is a manual proof named per sub-PR: on the MacBook for a signer with Secretive and Touch ID; on the always-on
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
-- **Migrations.** Ops and scope count separately. Reserved (D434): scope 0046 4b, scope 0048 4e-1b, scope 0050 4g,
-  scope 0051 4j, ops 0044 4f-1 (scope 0045 is taken by the extraction need, D436, scope 0047 by the extraction pass, D438;
+- **Migrations.** Ops and scope count separately. Reserved (D434): scope 0046 4b, scope 0048 4e-1b, scope 0051 4g,
+  scope 0052 4j, ops 0044 4f-1 (scope 0045 is taken by the extraction need, D436, scope 0047 by the extraction pass, D438;
   ops 0043 by the agent grants, D433). Scope 0049 is taken by the guard of a move request to a redacted parent
-  (docs/redaction.md §2), so 4g moves to 0050 and 4j to 0051 (decided by the orchestrator, 2026-11-15). 4g and 4j held 0048 and 0049 until 4e-1b came before them (decided by the
+  (docs/redaction.md §2), so 4g moves to 0050 and 4j to 0051 (decided by the orchestrator, 2026-11-15). Scope 0050 is
+  taken by the guard of a move request on a redacted entity (docs/redaction.md §2), so 4g moves on to 0051 and 4j to
+  0052 (decided by the orchestrator, 2026-11-15). 4g and 4j held 0048 and 0049 until 4e-1b came before them (decided by the
   coordinator on 2026-11-12): `migrate()` stops with `MigrationGapError` when a known migration at or below a file's
   `schema_version` never ran in it (`src/db/migrate.ts`), so a number must not land after a higher one of the same kind. Before every push against `main` the numbers are checked against
   `origin/main`.
@@ -3771,7 +3773,7 @@ below (F4 and F5 by the operator).
 holder line 4d-1 → 4d-2 → 4e-1 → 4e-1b → 4e-2 → 4e-3; 4e-1b also needs 4c (its signing path). The holder stop and the notifier events come with 4d-2, before the manifest (R2). 4f-1
 (manifest) needs 4c (signing) and 4d-2 (stop, events, report path); 4f-2 (root-session push, setup check) needs 4c;
 4g (release on the host) needs 4b, 4d-1 and 4e-1b (its message carries `dates`, and scope 0048 must land before its
-0050); 4h (direct path, receipts) needs 4c and 4d-2 and comes before the holder
+0051); 4h (direct path, receipts) needs 4c and 4d-2 and comes before the holder
 releases anything (S3); 4i (release on the holder) needs 4e-2, 4f-1, 4g and 4h, and its
 manual proof runs only after 4e-3 has passed; 4j (re-seal) needs 4i. 4e-4 (the reader's check of the days) comes after
 4e-2 and before PR 5, which adds readers of the days (`GET /v1/sealed`, `resolve`, the MCP tools; both decided by the
@@ -3793,10 +3795,10 @@ never touch the same files at the same time.
 | 4e-4 reader's check of the days | 4c, 4e-1b, after 4e-2; before PR 5 | – | – | with the MacBook proof of 4c |
 | 4f-1 integrity manifest (cut into 4f-1a–4f-1e, 16.16) | 4c, 4d-2 | ops 0044 | `sealed.integrity.report_dir` (proposed, 4f-1b) | MacBook, Touch ID; the reporter as root in the disposable VM (16.16) |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
-| 4g release on the host | 4b, 4d-1, 4e-1b | scope 0050 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
+| 4g release on the host | 4b, 4d-1, 4e-1b | scope 0051 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
 | 4i release on the holder | 4e-2, 4f-1, 4g, 4h | – | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
-| 4j re-seal of `standard` | 4i | scope 0051 | – | always-on holder's machine |
+| 4j re-seal of `standard` | 4i | scope 0052 | – | always-on holder's machine |
 
 **4a Contract: statements, pure checks** (built 2026-11-11; the schemas in 16.5 and 16.8, the functions below 16.5).
 No route, no migration, no process, no config key. Proposed and built so, open for the review: the ids `ReleaseId`
@@ -4287,7 +4289,7 @@ envelope inside the payload.
   `EXPORTED_TABLES` of `src/export/export.ts` with every column, `statement` and `signature` included, since the
   statement holds no label, subject or value (unlike `sealed_operation.statement`, which stays out until PR 8); the
   format stays `groundnote-export/4`, as it did when 4b added its tables.
-- Migration: scope `0048-sealed-version-dates` (4g and 4j move to 0049 and 0050, and on to 0050 and 0051 for the move-request guard, decided by the orchestrator, 2026-11-15; see "Migrations" above). No
+- Migration: scope `0048-sealed-version-dates` (4g and 4j move to 0049 and 0050, and on to 0050 and 0051 for the move-request guard, decided by the orchestrator, 2026-11-15, and on to 0051 and 0052 for the guard of a move request on a redacted entity, decided by the orchestrator, 2026-11-15; see "Migrations" above). No
   backfill: the host cannot sign, and a row copied from `sealed_version` would be its word again. Versions sealed
   before 4e-1b stay unbound; production holds none, since `sealed` is absent there until PR 8.
 - Config (R11): none.
@@ -4802,7 +4804,7 @@ values, the order of the holder's checks and its stop are those of 16.16.
 **4g Release on the host.**
 
 - Config (R11): `release.auto_wait_s` (default 20) and `release.delivery_ttl_s` (at most 120, default 30), read here.
-- Migration scope `0050-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
+- Migration scope `0051-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
   (16.4), and `sealed_event` in the shape of 16.4 (F1, decided: the confirmation moves here from PR 5); append-only,
   classified.
 - Files: `src/sealed/releases.ts`, the only writer of the three release tables; `src/sealed/events.ts` reads
@@ -4990,7 +4992,7 @@ values, the order of the holder's checks and its stop are those of 16.16.
 
 **4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
 
-- Migration scope `0051-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` and `sealed_reseal_map` (16.4),
+- Migration scope `0052-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` and `sealed_reseal_map` (16.4),
   each append-only by trigger; the three join `EXPORTED_TABLES` with every column (`groundnote-export/4`).
 - Files, host: `src/sealed/reseal.ts`, the only writer of the three tables and of `sealed_blob` generation > 1; it takes a
   holder upload only to the recipients of the chain's sealing head (`checkBlobStructure`, trigger 0044), with a valid
@@ -5109,7 +5111,7 @@ proofs, migrations, `SealedConfirm` only as a test fixture; and):
   by the coordinator, 2026-11-14; the question to the operator below).
   5c, 5d and 5e add tools to the `mcp` channel; issue #82 covers them as it covers 4b.
 
-**Dependencies on 4f–4j.** The read side needs `sealed_event` and its reader `src/sealed/events.ts` of 4g (scope 0050,
+**Dependencies on 4f–4j.** The read side needs `sealed_event` and its reader `src/sealed/events.ts` of 4g (scope 0051,
 F1): today `status`, `confirmed` and `current` of `SealedMeta` are constants (`pending`, null, false; `src/sealed/meta.ts`),
 and an unversioned ref resolves to the last confirmed version (16.6), which only that reader knows. The release tools
 need the routes and the caller store of 4g; a real release through them needs the holder of 4i (so also 4e-2, 4f-1 and
@@ -5198,7 +5200,7 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
   personal data inside the grant's scope, the reach 16.10 gives `read`; a right of its own would change the maxima of
   16.7 (issue #82). Never: value, content, file name, exact size, label, release history, blob hash or signer.
 - Migration none: the subject filter uses `sealed_version_subject_ref` of scope 0040; an index found needed comes after
-  4j's 0051 (16.14, migrations). Config none. Codes: reused only.
+  4j's 0052 (16.14, migrations). Config none. Codes: reused only.
 - Tests: `test/http/sealed-read.test.ts`: the order; one byte-equal `scope-not-allowed` for an existing and an unknown
   sid; a ref without `@n` resolves to the last confirmed version (fixture `confirm` rows, R8), a newer `pending` one
   does not displace it, none confirmed is `409 sealed-pending`; pages of 50 with `next`; the filters; an entry of a
@@ -5392,8 +5394,8 @@ each marked where it stands; every choice without such a mark is proposed.
 
 **Checked against the code** (2026-11-15):
 
-- **Migrations.** Ops ends at `0043-agent-grants`, scope at `0049-move-request-redacted-target`. Ops 0044 is free for 4f-1 as
-  16.14 reserves it; scope 0049 is the move-request guard and 0050 and 0051 stay with 4g and 4j (decided by the orchestrator, 2026-11-15). 4f-1 needs no scope migration.
+- **Migrations.** Ops ends at `0043-agent-grants`, scope at `0050-move-request-redacted-entity`. Ops 0044 is free for 4f-1 as
+  16.14 reserves it; scope 0049 and 0050 are the move-request guards and 0051 and 0052 stay with 4g and 4j (decided by the orchestrator, 2026-11-15). 4f-1 needs no scope migration.
 - **Statements.** `SEALED_STATEMENTS` (`src/sealed/statements.ts`) holds seventeen namespaces, not
   `groundnote-sealed-manifest`. Every schema there spreads `Signed` = `{v, instance, scope}`; the manifest is
   instance-wide (16.1 S4, Q14) and has no `scope`. `parseSignedStatement` of `src/sealed/chain.ts` parses against the
@@ -6298,7 +6300,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 4f-1d because both change `docs/cli.md` and `STDERR_ALLOWLIST` of `test/ops/cli-json.test.ts` (R2), its code may be
 written beside 4f-1d. 4f-2 needs nothing of 4f-1; it shares `src/ops/cli-sealed.ts`, `src/ops/cli-help.ts`,
 `deploy/` and the guide index with 4f-1b and 4f-1d. 4g shares `src/http/keyholder-channel.ts` and `src/config/sealed.ts`
-with 4f-1b and 4f-1c; its scope 0050 and the ops 0044 count apart. 4h shares `src/holder/run.ts`,
+with 4f-1b and 4f-1c; its scope 0051 and the ops 0044 count apart. 4h shares `src/holder/run.ts`,
 `src/http/keyholder-channel.ts`, `src/ops/cli-sealed.ts` and `src/ops/cli-help.ts`. 4i needs 4f-1e (the gate) and takes
 the layout 4f-1e raised; its manual proof needs (c1)–(c3). 4j needs nothing of 4f-1: a stop halts a re-seal already
 (4d-2), and a re-seal lets no plaintext leave the holder's machine. Of the open PR 5 sub-PRs, 5b and 5c share no file

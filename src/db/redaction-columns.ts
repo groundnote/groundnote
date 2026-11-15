@@ -213,7 +213,8 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
     otherUpdate:
       "OLD.status = 'open' AND NEW.status <> 'open' AND NEW.reason IS OLD.reason" +
       ` AND (NEW.decision_reason IS NULL OR NEW.decision_reason = '${REDACTED_TEXT}' OR NOT EXISTS (SELECT 1 FROM redaction WHERE ${coversMoveRequest("target", "NEW.")}))` +
-      " AND (NEW.status IS 'declined' OR NOT EXISTS (SELECT 1 FROM redaction WHERE target = 'entity/' || NEW.to_parent))",
+      " AND (NEW.status IS 'declined' OR NOT EXISTS (SELECT 1 FROM redaction WHERE target = 'entity/' || NEW.to_parent))" +
+      " AND NOT EXISTS (SELECT 1 FROM redaction WHERE target = 'entity/' || NEW.entity_id)",
     columns: [
       ...frame("seq", "id", "entity_id", "base_version", "from_parent", "to_parent", "subtree_size", "holds_below"),
       { name: "reason", removedBy: { entity: "MARK" }, token: "text", show: "reason" },
