@@ -522,10 +522,13 @@ const LoginAccount = z.object({
   principals: PrincipalsFiles,
   /**
    * As `sshd -T -C user=<account>` gives them, so a `Match User` or `Group` block counts (as built, Match blocks); an
-   * account whose value differs from `accounts.sshd` is listed whatever its shell. A Match block on a connection's
-   * criterion that sets one of the four values stops the reporter instead (exit 9).
+   * account whose command or CA differs from the global value is listed whatever its shell. A Match block on a
+   * connection's criterion that sets one of these values or a key or principals file stops the reporter instead (exit 9).
    */
   authorizedkeyscommand: Text(1024),
+  authorizedkeyscommanduser: Text(1024),
+  /** Decides which principals of a certificate count, so it opens a login like `authorizedkeyscommand`. */
+  authorizedprincipalscommand: Text(1024),
   trustedusercakeys: Text(1024),
   /** The file its `trustedusercakeys` names when that is neither `none` nor the global value; else null. */
   ca_keys: KeyFile.nullable(),
