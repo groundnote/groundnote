@@ -1,0 +1,39 @@
+# The reporter of the integrity manifest (docs/architecture.md §16.16, 4f-1b; docs/guide/host-integrity.md).
+# Started by groundnote-integrity-report.timer. Runs as root and writes one file, report.json in REPORT_DIR of
+# /etc/groundnote/integrity-reporter.conf; ReadWritePaths= below must name that same directory and nothing else.
+# A failed run writes nothing, so the old report goes stale; journalctl -u groundnote-integrity-report names the cause.
+
+[Unit]
+Description=Groundnote integrity report of the host
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/groundnote-integrity-report
+# The walk of special files stops itself after 300 s; this bounds the whole run.
+TimeoutStartSec=600
+# A run needs a few dozen MiB: the walk keeps one buffer for its path and the names of the subdirectories still to
+# walk, the report is at most 64 KiB. The walk stops itself at 192 MiB and names where it stood; the rest leaves room
+# for bash and jq. An account's tree large enough to pass this is stopped here, never the host (S29).
+MemoryMax=256M
+MemorySwapMax=0
+# systemd logs a kill by the kernel's OOM killer under every policy. With the default stop it would also end the
+# script at once, so the journal would lack the script's own line; with continue the script goes on. A killed walk it
+# names with the mount and the MemoryMax as the likely cause and exits 6; any other killed child fails its command
+# substitution or pipeline, which stops the run under errexit and pipefail (S35), and no report.json is written.
+# Only a kill of the script itself ends the run without its own line, and then too without a report. A killed helper
+# for an account's key file or principals file, or a killed presence check, instead marks that file `refused` (timeout or
+# unreadable), which signing refuses (R20).
+OOMPolicy=continue
+ProtectSystem=strict
+ReadWritePaths=/var/lib/groundnote-integrity
+ProtectHome=read-only
+# The walk must see the host's /tmp, where a setuid file of its own would hide in a private one (S6).
+PrivateTmp=no
+# No network; the Docker socket stays reachable as a path.
+PrivateNetwork=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes

@@ -1,0 +1,11 @@
+# /etc/groundnote/integrity-reporter.conf of the integrity reporter (docs/guide/host-integrity.md).
+# Owner root, writable by root only (0644); /etc/groundnote likewise. One KEY=value per line, no spaces around `=`,
+# no quotes; a line starting with # is a comment. An unknown or repeated key stops the run.
+
+# The Groundnote container, as `docker run --name` gave it.
+CONTAINER=<container>
+# Groundnote's own units and its backup's, separated by spaces; the reporter adds Docker's, sshd's and its own.
+UNITS=groundnote-nightly.service groundnote-nightly.timer
+# Where report.json goes: every level up to / owned by root and writable by root only. The service's
+# ReadWritePaths= names the same directory, and the container mounts it read-only.
+REPORT_DIR=/var/lib/groundnote-integrity

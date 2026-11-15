@@ -202,6 +202,7 @@ export const CHECK_IDS = [
   "sealed-verify-failed",
   "sealed-blob-partly-readable",
   "sealed-dates-unbound",
+  "sealed-integrity-report",
   "agent-grants",
 ] as const;
 export const CheckId = z.enum(CHECK_IDS);

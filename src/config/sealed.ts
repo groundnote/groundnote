@@ -1,4 +1,5 @@
 import { BlockList, isIP } from "node:net";
+import { posix } from "node:path";
 import { z } from "zod";
 import { EntityType } from "../graph/config.js";
 import { ScopeName } from "./scope-name.js";
@@ -97,6 +98,20 @@ const SealedChannel = z
   })
   .strict();
 
+/** An absolute, normalized path inside the container, without a trailing slash, never the root: what `/proc/self/mountinfo` names. */
+function containerDir(path: string): boolean {
+  return posix.isAbsolute(path) && posix.normalize(path) === path && path !== "/" && !path.endsWith("/");
+}
+
+const SealedIntegrity = z
+  .object({
+    report_dir: z.string().refine(containerDir, { message: "must be an absolute, normalized path inside the container, without a trailing slash and not `/`" }).meta({
+      description:
+        "Directory inside the container that holds the reporter's `report.json`, mounted read-only (`-v <dir>:<dir>:ro`); the service reads the report from it at each request and refuses it unless the directory is a read-only mount and the file belongs to root.",
+    }),
+  })
+  .strict();
+
 /** The default and the ceiling of `max_document_bytes`: the memory one request may hold, base64 and envelope aside (16.13 3d). */
 export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
@@ -124,6 +139,9 @@ export const SealedConfig = z
       .meta({ description: "Purposes an operation may name, by code, such as `tax-filing`; an operation with a code not listed is refused. None unless set." }),
     release: SealedRelease.default({ operation_max_days: OPERATION_MAX_DAYS_CEILING }).meta({ description: "Bounds of releases under signed operations." }),
     channel: SealedChannel.optional().meta({ description: "The key-holder channel on a private interface (HTTPS, holders pin its key); closed unless set." }),
+    integrity: SealedIntegrity.optional().meta({
+      description: "The host's integrity report, written by the root-owned reporter on the host (architecture.md §16.16); not read unless set, and doctor fails while `channel` is set without it.",
+    }),
   })
   .strict();
 export type SealedConfig = z.infer<typeof SealedConfig>;

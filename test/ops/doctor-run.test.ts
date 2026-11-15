@@ -226,6 +226,7 @@ describe("groundnote doctor", () => {
       "sealed-unverified": "skip",
       "sealed-verify-failed": "skip",
       "sealed-blob-partly-readable": "skip",
+      "sealed-integrity-report": "skip",
       "agent-grants": "ok",
     });
     expect(report.checks.find((f) => f.id === "stage-b-model")?.message).toBe("stage b is disabled");
@@ -405,6 +406,32 @@ describe("groundnote doctor", () => {
     let asked = 0;
     const silent = await doctor(["--json"], h.env, h.base, { keyholders: () => (asked++, Promise.resolve({ holders: [], channel: { state: "off" } })) });
     expect([asked, message(silent)]).toEqual([0, "the service did not answer (see ops-socket)"]);
+  });
+
+  it("reads the integrity report with doctor's own mount table and file system, only while the channel is open", async () => {
+    const h = await host();
+    const written = JSON.parse(readFileSync(join(h.base, "groundnote.json"), "utf8")) as { instance: string };
+    const sealed = { scopes: { acme: { tier: "strict" } }, kinds: {}, channel: { listen: { host: "127.0.0.1", port: 8443 } } };
+    const finding = (r: Result): Finding | undefined => DoctorReport.parse(JSON.parse(r.out)).checks.find((f) => f.id === "sealed-integrity-report");
+    writeFileSync(join(h.base, "groundnote.json"), JSON.stringify({ ...written, sealed }), { mode: 0o600 });
+    expect(finding(await doctor(["--json"], h.env, h.base))).toMatchObject({ status: "fail", message: expect.stringContaining("sealed.integrity.report_dir is not") as unknown });
+    writeFileSync(join(h.base, "groundnote.json"), JSON.stringify({ ...written, sealed: { ...sealed, integrity: { report_dir: "/srv/integrity" } } }), { mode: 0o600 });
+    const report = JSON.stringify({ v: 1, at: "2026-01-01T00:00:00Z", values: {} });
+    const opened: string[] = [];
+    const fake: DoctorSystem = {
+      ...system,
+      integrity: {
+        mountinfo: () => "42 30 0:51 /reports /srv/integrity ro,nosuid,nodev - ext4 /dev/vda1 rw\n",
+        open: (path) => (opened.push(path), { kind: "file", uid: 0, mode: 0o644, bytes: Buffer.from(report) }),
+      },
+    };
+    const refused = finding(await doctor(["--json"], h.env, h.base, {}, fake));
+    expect(opened).toEqual(["/srv/integrity/report.json"]);
+    expect(refused).toMatchObject({ status: "fail", message: expect.stringContaining("(sealed-manifest-report-missing, reason unreadable)") as unknown });
+    writeFileSync(join(h.base, "groundnote.json"), JSON.stringify({ ...written, sealed: { scopes: sealed.scopes, kinds: {}, integrity: { report_dir: "/srv/integrity" } } }), { mode: 0o600 });
+    opened.length = 0;
+    expect(finding(await doctor(["--json"], h.env, h.base, {}, fake))?.status).toBe("skip");
+    expect(opened).toEqual([]);
   });
 
   it("a broken groundnote.json is a fail finding (exit 3), not exit 1", async () => {

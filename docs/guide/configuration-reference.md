@@ -477,3 +477,5 @@ keys you choose (a scope name, a status name).
 | `sealed.channel.listen` | object | yes |  |  | Where the key-holder channel listens; it opens only with the TLS key of `groundnote keyholder channel init`. |
 | `sealed.channel.listen.host` | string | yes |  |  | Address the key-holder channel binds: loopback, RFC 1918, 100.64.0.0/10 or fc00::/7; any other address is refused. Under Docker publish the port on this private address only. |
 | `sealed.channel.listen.port` | integer | yes |  | 1 to 65535 | TCP port of the key-holder channel (HTTPS). |
+| `sealed.integrity` | object | no |  |  | The host's integrity report, written by the root-owned reporter on the host (architecture.md §16.16); not read unless set, and doctor fails while `channel` is set without it. |
+| `sealed.integrity.report_dir` | string | yes |  |  | Directory inside the container that holds the reporter's `report.json`, mounted read-only (`-v <dir>:<dir>:ro`); the service reads the report from it at each request and refuses it unless the directory is a read-only mount and the file belongs to root. |

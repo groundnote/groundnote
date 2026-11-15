@@ -90,6 +90,8 @@ docker port groundnote
 - `docker port groundnote` shows `8443/tcp -> 10.0.0.2:8443`, never `0.0.0.0:8443` or `[::]:8443`.
 - `sealed-holder-same-machine` and `sealed-holder-duplicate` warn once a holder has connected
   (`groundnote keyholder list` shows what the channel saw of each holder).
+- `sealed-integrity-report` fails while the channel is open and the host's integrity report is not set up; set it up
+  with [host-integrity.md](host-integrity.md).
 
 ## Roll back
 

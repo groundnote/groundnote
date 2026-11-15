@@ -1,0 +1,1272 @@
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { beforeAll, describe, expect, it, type TestContext } from "vitest";
+import { IntegrityReport } from "../../src/sealed/statements.js";
+import { requireReporterTools } from "../support/reporter-tools.js";
+
+/**
+ * The reporter of 16.16 (4f-1b) with `--fixture <dir>`: a fake root tree under `root/`, recorded answers of docker,
+ * sshd, systemctl, getent, findmnt and getfacl under `answers/`, `security.capability` values in `xattrs` (beside the
+ * real ones), and a `bin/` that is the script's whole PATH:
+ * every real tool is a shim that records its argv in `argv.log` before it runs the tool, so the log holds every child
+ * process of the run. Never as root: the script refuses a fixture for uid 0.
+ */
+
+const SCRIPT = join(import.meta.dirname, "../../deploy/integrity-reporter/groundnote-integrity-report");
+const REAL_TOOLS = ["bash", "jq", "perl", "ssh-keygen", "find", "stat", "timeout", "sha256sum", "od", "cat", "readlink", "mktemp", "chmod", "mv", "rm", "date", "sleep"];
+
+function realPath(tool: string): string | null {
+  for (const dir of ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin"]) {
+    if (existsSync(join(dir, tool))) return join(dir, tool);
+  }
+  return null;
+}
+
+/** A tool the suite needs; only called once skipReason found every one. */
+function real(tool: string): string {
+  const path = realPath(tool);
+  if (path === null) throw new Error(`${tool} is missing`);
+  return path;
+}
+
+function skipReason(): string | null {
+  if (process.platform !== "linux") return `needs Linux with GNU find, stat and coreutils; this is ${process.platform}`;
+  const missing = REAL_TOOLS.filter((tool) => realPath(tool) === null);
+  if (missing.length > 0) return `needs ${missing.join(", ")}`;
+  const gnu = spawnSync(realPath("find") ?? "find", ["--version"], { encoding: "utf8" }).stdout;
+  if (!gnu.includes("GNU findutils")) return "needs GNU find";
+  // KEY_PL resolves every path by openat2 and exits 70 without it (S41).
+  const openat2 = spawnSync(realPath("perl") ?? "perl", ["-e", 'my ($p, $h) = ("/", pack("QQQ", 0x200000, 0, 2)); my $fd = syscall(437, -100, $p, $h, 24); exit($fd >= 0 ? 0 : 1);']);
+  return openat2.status === 0 ? null : "needs openat2 (Linux 5.6, not refused by seccomp)";
+}
+
+const SKIP = requireReporterTools(process.env, skipReason());
+const sha = (text: string | Buffer): string => createHash("sha256").update(text).digest("hex");
+const hmac = (key: Buffer, text: string): string => createHmac("sha256", key).update(text, "utf8").digest("hex");
+
+// Invented test keys: KEY1 starts with 0x36 and 0x5c, so the inner and the outer pad each meet a zero byte.
+const KEY1 = Buffer.from([0x36, 0x5c, 0x00, ...Array.from({ length: 29 }, (_, i) => i + 1)]);
+const KEY2 = Buffer.alloc(32, 0xa5);
+const DIGEST = (digit: string): string => `sha256:${digit.repeat(64)}`;
+const SECCOMP = '{"defaultAction":"SCMP_ACT_ERRNO"}';
+// security.capability as the kernel stores it (little endian): magic with revision and the effective flag, then
+// permitted and inheritable per 32 capabilities. v2 is what root sets; v3 adds the rootid of the user namespace it
+// was set in, here an account's uid 1000, so it has no effect on the host. Both name cap_net_raw (13).
+const CAPS_V2_NET_RAW = "01000002" + "00200000" + "00000000" + "00000000" + "00000000";
+const CAPS_V3_ROOTID_1000 = "01000003" + "00200000" + "00000000" + "00000000" + "00000000" + "e8030000";
+const CIFS_OPTIONS = { type: "cifs", device: "//192.0.2.10/backups", o: "username=demo,password=invented-cifs-pw", "\u{1F600}": "astral", "�": "bmp" };
+const ARGS = ["serve", "--token=invented-arg-secret", "del:\u007f"];
+const ENV = ["PATH=/usr/bin", "GN_SECRET=invented-env-secret"];
+
+/** The reporter's canonical form (S24, R13) as fixed vectors: jq writes DEL as `\u007f` and sorts keys by code point. */
+const VECTORS = {
+  args: { text: '["serve","--token=invented-arg-secret","del:\\u007f"]', sha256: "58be0c97acc280ed5f061bdb5d3bf0f9bcac1bd893d02d76430ef65b9e7e4355" },
+  env: { text: '["GN_SECRET=invented-env-secret","PATH=/usr/bin"]', sha256: "8344cc5ff41d540661f9769e34b0846cf8245bb5622540c492e6601a7cd24195" },
+  options: {
+    text: '{"o":"username=demo,password=invented-cifs-pw","�":"bmp","\u{1F600}":"astral"}',
+    key1: "12cd91095ff4c7b80cf1d3df8fe8678eb8bc8ef81ec1d0ae88b9430883909ddb",
+    key2: "b98cb221330b49bb9665f0d06c27289b56fef72dab538e9cd6e25b4ff51ba83e",
+  },
+};
+
+interface FixtureOptions {
+  key?: Buffer | null;
+  keyMode?: number;
+  args?: readonly string[];
+  env?: readonly string[];
+  owners?: readonly string[];
+  overlays?: readonly { target: string; lower?: string; upper?: string }[];
+  config?: string;
+  slowWalk?: boolean;
+  /** The walk is killed by SIGKILL at once, as the kernel does at the unit's MemoryMax. */
+  killWalk?: boolean;
+  /** A jq run with this program is killed by SIGKILL. */
+  killJq?: string;
+  /** The walk's own memory budget in MiB instead of 192. */
+  walkMemoryMib?: number;
+  /** Further `<host path>\t<hex of security.capability>` lines the walker takes instead of the file's own xattr. */
+  xattrs?: readonly string[];
+  /** A host path moved away just before its stat (S4 of the review). */
+  vanishOnStat?: string;
+  /** A host path moved away just after its stat, so its open finds nothing. */
+  vanishAfterStat?: string;
+  /** The text of /proc/sys/fs/protected_hardlinks, null for none; default `1`. */
+  hardlinks?: string | null;
+  /** After each walk of a mount, `mv` the first host path onto the second. */
+  swapAfterWalk?: readonly [string, string];
+  bobKeys?: "zero" | "fifo" | "big" | "proc" | "foreign-symlink" | "alice-target" | "root-link" | "ssh-loop" | "ssh-magic";
+  /** sshd names /mnt/nosuidfs/keys/bob for bob, below a directory the run cannot search (EACCES). */
+  bobKeysUnseen?: boolean;
+  /** bob's authorized_keys as a regular file with this text. */
+  bobKeyText?: string;
+  /** This many crontabs with long names in the cron spool, to pass the report's 64 KiB. */
+  cronFiles?: number;
+  /** sshd names `.ssh/principals` for bob: a FIFO, a regular file, or a file below `~/.ssh` as a symlink into alice's directory. */
+  bobPrincipals?: "fifo" | "regular" | "symlinked-ssh" | "root-link" | "big";
+  /** The run may take the rights of an account to open its files (fixture/switch), as a runner with CAP_SETUID can. */
+  switchRights?: boolean;
+  /** Perl code put before KEY_PL in every run of it (fixture/key-hook). */
+  keyHook?: string;
+  /** Further passwd lines. */
+  passwd?: string[];
+  /** The directory the fixture lies in, tmpdir() by default. */
+  under?: string;
+  groupWritable?: string;
+  oldReport?: string;
+  /** Further `<host path>\t<ACL entry>` answers of getfacl. */
+  acl?: readonly string[];
+}
+
+interface Run {
+  dir: string;
+  root: string;
+  status: number | null;
+  stderr: string;
+  report: string | null;
+  argv: string;
+}
+
+function container(name: string, extra: Record<string, unknown>): Record<string, unknown> {
+  return {
+    Id: name.padEnd(64, "0").replace(/[^0-9a-f]/g, "e").slice(0, 64),
+    Name: `/${name}`,
+    State: { Running: true },
+    Path: "/bin/sh",
+    Args: [],
+    Config: { Image: "busybox:1.36", User: "", Env: [] },
+    HostConfig: { Privileged: false, ReadonlyRootfs: false, NetworkMode: "bridge", PidMode: "", IpcMode: "private", UsernsMode: "", CapAdd: null, CapDrop: null, SecurityOpt: null, Devices: [], Sysctls: null },
+    NetworkSettings: { Ports: {} },
+    Mounts: [],
+    Image: DIGEST("3"),
+    ...extra,
+  };
+}
+
+function containers(options: FixtureOptions): Record<string, unknown>[] {
+  const own = container("groundnote", {
+    Image: DIGEST("1"),
+    Path: "/usr/local/bin/docker-entrypoint.sh",
+    Args: options.args ?? ARGS,
+    Config: { Image: `ghcr.io/groundnote/groundnote@${DIGEST("2")}`, User: "node", Env: options.env ?? ENV },
+    HostConfig: {
+      Privileged: false, ReadonlyRootfs: true, NetworkMode: "groundnote-net", PidMode: "", IpcMode: "private", UsernsMode: "",
+      CapAdd: null, CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges:true", `seccomp=${SECCOMP}`], Devices: [],
+      Sysctls: { "net.ipv4.ip_unprivileged_port_start": "0" },
+    },
+    NetworkSettings: { Ports: { "8787/tcp": [{ HostIp: "127.0.0.1", HostPort: "8787" }], "9000/tcp": null } },
+    Mounts: [
+      { Type: "bind", Source: "/srv/gn/groundnote.json", Destination: "/app/groundnote.json", RW: false },
+      { Type: "volume", Name: "groundnote-data", Source: "/var/lib/docker/volumes/groundnote-data/_data", Destination: "/data", RW: true, Driver: "local" },
+      { Type: "volume", Name: "backups-cifs", Source: "/var/lib/docker/volumes/backups-cifs/_data", Destination: "/backups", RW: true, Driver: "local" },
+      { Type: "bind", Source: "/var/lib/groundnote-integrity", Destination: "/var/lib/groundnote-integrity", RW: false },
+      { Type: "tmpfs", Source: "", Destination: "/tmp", RW: true },
+    ],
+  });
+  const tool = container("zz-tool", {
+    Image: DIGEST("3"),
+    HostConfig: { Privileged: true, ReadonlyRootfs: false, NetworkMode: "host", PidMode: "host", IpcMode: "host", UsernsMode: "host", CapAdd: ["SYS_ADMIN"], CapDrop: null, SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"], Devices: [], Sysctls: null },
+    Mounts: [{ Type: "bind", Source: "/run/docker.sock", Destination: "/var/run/docker.sock", RW: true }],
+  });
+  const alpha = container("alpha", {
+    Image: DIGEST("5"),
+    Config: { Image: "local-build", User: "", Env: [] },
+    HostConfig: { Privileged: false, ReadonlyRootfs: false, NetworkMode: "bridge", PidMode: "", IpcMode: "private", UsernsMode: "", CapAdd: null, CapDrop: null, SecurityOpt: null, Devices: [{ PathOnHost: "/dev/fuse", PathInContainer: "/dev/fuse", CgroupPermissions: "rwm" }], Sysctls: null },
+  });
+  return [tool, own, alpha];
+}
+
+function sshKey(): { line: string; fingerprint: string } {
+  const { publicKey } = generateKeyPairSync("ed25519");
+  const raw = Buffer.from(publicKey.export({ format: "jwk" }).x ?? "", "base64url");
+  const field = (data: Buffer): Buffer => Buffer.concat([Buffer.from([0, 0, 0, data.length]), data]);
+  const blob = Buffer.concat([field(Buffer.from("ssh-ed25519")), field(raw)]);
+  return { line: `ssh-ed25519 ${blob.toString("base64")} invented@example`, fingerprint: `SHA256:${createHash("sha256").update(blob).digest("base64").replace(/=+$/, "")}` };
+}
+
+const KEYS = { root: sshKey(), alice: sshKey(), aliceExtra: sshKey(), ca: sshKey(), rootOnly: sshKey() };
+
+function put(root: string, path: string, content: string | Buffer, mode = 0o644): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true, mode: 0o755 });
+  writeFileSync(join(root, path), content);
+  chmodSync(join(root, path), mode);
+}
+
+function dir(root: string, path: string, mode = 0o755): void {
+  mkdirSync(join(root, path), { recursive: true, mode: 0o755 });
+  chmodSync(join(root, path), mode);
+}
+
+/** A shim records `<name> <args…>` NUL-separated with a closing newline, then runs the real tool. */
+function shim(bin: string, log: string, name: string, body: string): void {
+  writeFileSync(join(bin, name), `#!${real("bash")}\nprintf '%s\\0' ${name} "$@" >>'${log}'\nprintf '\\n' >>'${log}'\n${body}\n`, { mode: 0o755 });
+}
+
+function fakes(fixture: string, bin: string, log: string): void {
+  const jq = real("jq");
+  const answers = join(fixture, "answers");
+  for (const tool of REAL_TOOLS.filter((name) => !["bash", "perl", "stat", "sleep"].includes(name))) shim(bin, log, tool, `exec ${real(tool)} "$@"`);
+  // The walk is `perl -e <walker> -- walk …`: slow makes it hang, swap moves a file once it is done. KEY_PL is
+  // `perl -e <code> -- <path> … keys|hash <rights>`: key-hook puts code of the fixture before it.
+  shim(bin, log, "perl", [
+    `if [[ -e '${fixture}/key-hook' && "$3" == "--" && ( "\${10}" == keys || "\${10}" == hash ) ]]; then exec ${real("perl")} -e "$(<'${fixture}/key-hook')" "$@"; fi`,
+    'if [[ "$3" != "--" || "$4" != "walk" ]]; then exec ' + real("perl") + ' "$@"; fi',
+    `if [[ -e '${fixture}/slow' ]]; then exec ${real("sleep")} 600; fi`,
+    `if [[ -e '${fixture}/kill-walk' ]]; then kill -KILL $$; fi`,
+    `${real("perl")} "$@"; rc=$?`,
+    `if [[ -e '${fixture}/swap' ]]; then read -r src dst <'${fixture}/swap'; ${real("mv")} -f "${fixture}/root$src" "${fixture}/root$dst" 2>/dev/null; fi`,
+    "exit $rc",
+  ].join("\n"));
+  // vanish-on-stat names a host path that is moved away just before its stat, the race of S4.
+  shim(bin, log, "stat", [
+    `if [[ -f '${fixture}/vanish-on-stat' ]]; then read -r gone <'${fixture}/vanish-on-stat'; if [[ "\${!#}" == "${fixture}/root$gone" && -e "\${!#}" ]]; then ${real("mv")} -f "\${!#}" "\${!#}.gone"; fi; fi`,
+    `${real("stat")} "$@"; rc=$?`,
+    `if [[ -f '${fixture}/vanish-after-stat' ]]; then read -r gone <'${fixture}/vanish-after-stat'; if [[ "\${!#}" == "${fixture}/root$gone" && -e "\${!#}" ]]; then ${real("mv")} -f "\${!#}" "\${!#}.gone"; fi; fi`,
+    "exit $rc",
+  ].join("\n"));
+  shim(bin, log, "docker", [
+    `A='${answers}'`,
+    'case "$1" in',
+    `  ps) ${jq} -r '.[] | select(.State.Running) | .Id' "$A/containers.json" ;;`,
+    `  inspect) shift 4; ${jq} '[.[] | . as $c | select($ARGS.positional | any(. == $c.Id or "/" + . == $c.Name))]' "$A/containers.json" --args "$@" ;;`,
+    `  volume) ${jq} --arg n "$4" '[.[$n]]' "$A/volumes.json" ;;`,
+    `  image) ${jq} -c --arg i "$6" '.[$i] // []' "$A/images.json" ;;`,
+    `  info) cat "$A/docker-info.json" ;;`,
+    "  *) exit 64 ;;",
+    "esac",
+  ].join("\n"));
+  // kill-jq names a jq program; the jq that gets it is killed by SIGKILL, as the kernel's OOM killer would.
+  shim(bin, log, "jq", [
+    `if [[ -f '${fixture}/kill-jq' ]]; then read -r program <'${fixture}/kill-jq'; for a; do [[ $a == "$program" ]] && kill -KILL $$; done; fi`,
+    `exec ${jq} "$@"`,
+  ].join("\n"));
+  shim(bin, log, "sshd",`A='${answers}'\nif [[ $# -eq 3 && -e "$A/sshd-T-\${3#user=}" ]]; then exec ${real("cat")} "$A/sshd-T-\${3#user=}"; fi\nexec ${real("cat")} "$A/sshd-T"`);
+  shim(bin, log, "systemctl", `A='${answers}/units'\nif [[ -e "$A/$4" ]]; then exec ${real("cat")} "$A/$4"; fi\nprintf 'FragmentPath=\\nDropInPaths=\\n'`);
+  shim(bin, log, "getent", `exec ${real("cat")} '${answers}'/"$1"`);
+  shim(bin, log, "findmnt", `exec ${real("cat")} '${answers}/findmnt.json'`);
+  shim(bin, log, "id", `exec ${real("cat")} '${answers}'/id-G-"$3"`);
+  shim(bin, log, "getfacl", `f=\${!#}\nwhile IFS=$'\\t' read -r p a; do [[ "${fixture}/root$p" == "$f" ]] && printf '%s\\n' "$a"; done <'${answers}/acl'; exit 0`);
+}
+
+const DEFAULT_SPECIAL = ["/snap/other/s", "/tmp/hidden", "/usr/bin/ping-fake", "/usr/bin/su-fake", "/usr/bin/wall-fake", "/usr/local/bin/grp"];
+
+const DEFAULT_OVERLAYS = [
+  { target: "/var/lib/docker/overlay2/abc/merged", lower: "l/L1:/var/lib/docker/overlay2/l/L2", upper: "/var/lib/docker/overlay2/abc/diff" },
+  { target: "/srv/ovl/merged", lower: "/srv/ovl/lower", upper: "/srv/ovl/upper" },
+  { target: "/opt/ga/m" },
+  { target: "/opt/acl/m" },
+  { target: "/opt/gr/m" },
+  { target: "/opt/gd/m" },
+];
+
+function tree(root: string, options: FixtureOptions): void {
+  for (const path of ["/", "/etc", "/var", "/var/lib", "/usr", "/usr/bin", "/srv", "/opt", "/home", "/run", "/tmp", "/snap"]) dir(root, path);
+  dir(root, "/etc/groundnote");
+  dir(root, "/var/lib/groundnote-integrity");
+  put(root, "/etc/groundnote/integrity-reporter.conf", options.config ?? "# invented\nCONTAINER=groundnote\nUNITS=groundnote-nightly.service\nREPORT_DIR=/var/lib/groundnote-integrity\n");
+  const key = options.key === undefined ? KEY1 : options.key;
+  if (key !== null) put(root, "/etc/groundnote/integrity-reporter.key", key, options.keyMode ?? 0o600);
+  if (options.oldReport !== undefined) put(root, "/var/lib/groundnote-integrity/report.json", options.oldReport);
+  put(root, "/usr/local/sbin/groundnote-integrity-report", "#!/bin/bash\n# invented copy\n", 0o755);
+  put(root, "/etc/ssh/sshd_config", "AuthorizedKeysFile .ssh/authorized_keys\nInclude /etc/ssh/sshd_config.d/*.conf\n");
+  put(root, "/etc/ssh/sshd_config.d/10-invented.conf", "PasswordAuthentication no\n");
+  put(root, "/etc/pam.d/sshd", "@include common-auth\n");
+  put(root, "/etc/shadow-fake", "invented-shadow-content\n", 0o600);
+  symlinkSync("/etc/shadow-fake", join(root, "etc/pam.d/evil"));
+  put(root, "/etc/sudoers", "root ALL=(ALL:ALL) ALL\n", 0o440);
+  put(root, "/etc/sudoers.d/90-invented", "alice ALL=(ALL) ALL\n", 0o440);
+  put(root, "/etc/crontab", "# invented\n");
+  put(root, "/var/spool/cron/crontabs/alice", "* * * * * true\n", 0o600);
+  put(root, "/srv/gn/groundnote.json", '{"invented":true}\n');
+  put(root, "/root/.ssh/authorized_keys", `${KEYS.root.line}\n`, 0o600);
+  put(root, "/home/alice/.ssh/authorized_keys", `${KEYS.alice.line}\n`, 0o600);
+  put(root, "/etc/ssh/keys/alice", `${KEYS.aliceExtra.line}\n`, 0o644);
+  put(root, "/etc/ssh/ca.pub", `${KEYS.ca.line}\n`);
+  put(root, "/lib/systemd/system/docker.service", "[Service]\nExecStart=/usr/bin/dockerd\n");
+  put(root, "/run/systemd/system/docker.service.d/50-invented.conf", "[Service]\nEnvironment=X=1\n");
+  put(root, "/etc/default/docker", "DOCKER_OPTS=\n");
+  put(root, "/run/docker.sock", "", 0o660);
+  put(root, "/usr/bin/su-fake", "setuid of root\n", 0o4755);
+  put(root, "/usr/bin/other", "the swapped-in file\n", 0o755);
+  put(root, "/usr/bin/wall-fake", "setgid of root\n", 0o2755);
+  put(root, "/usr/local/bin/mine", "setuid of a plain account\n", 0o4755);
+  put(root, "/usr/local/bin/grp", "setgid of disk\n", 0o2755);
+  put(root, "/usr/bin/ping-fake", "capabilities\n", 0o755);
+  put(root, "/tmp/hidden", "setuid in tmp\n", 0o4755);
+  put(root, "/mnt/nosuidfs/x", "on a nosuid mount\n", 0o4755);
+  put(root, "/var/lib/docker/y", "in Docker's root\n", 0o4755);
+  put(root, "/var/lib/containerd/z", "in containerd's root\n", 0o4755);
+  put(root, "/snap/core/12/s", "in a snap\n", 0o4755);
+  put(root, "/snap/other/s", "under /snap, no snap\n", 0o4755);
+  dir(root, "/var/lib/docker", 0o710);
+  dir(root, "/var/lib/docker/overlay2", 0o710);
+  dir(root, "/var/lib/containerd", 0o711);
+  dir(root, "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs", 0o700);
+  for (const path of ["/var/lib/docker/overlay2/abc/merged", "/var/lib/docker/overlay2/abc/diff", "/var/lib/docker/overlay2/l/L1", "/var/lib/docker/overlay2/l/L2", "/srv/ovl/merged", "/srv/ovl/lower", "/srv/ovl/upper"]) dir(root, path);
+  for (const [path, mode] of [["/opt/ga", 0o750], ["/opt/acl", 0o700], ["/opt/gr", 0o750], ["/opt/gd", 0o750]] as const) {
+    dir(root, path, mode);
+    dir(root, `${path}/m`);
+  }
+  if (options.groupWritable !== undefined) chmodSync(join(root, options.groupWritable), 0o775);
+}
+
+function answers(fixture: string, options: FixtureOptions): void {
+  const a = join(fixture, "answers");
+  mkdirSync(join(a, "units"), { recursive: true });
+  writeFileSync(join(a, "containers.json"), JSON.stringify(containers(options)));
+  writeFileSync(join(a, "volumes.json"), JSON.stringify({ "groundnote-data": { Name: "groundnote-data", Driver: "local", Options: null }, "backups-cifs": { Name: "backups-cifs", Driver: "local", Options: CIFS_OPTIONS } }));
+  writeFileSync(join(a, "images.json"), JSON.stringify({ [DIGEST("1")]: [`ghcr.io/groundnote/groundnote@${DIGEST("2")}`], [DIGEST("3")]: [`busybox@${DIGEST("4")}`], [DIGEST("5")]: [] }));
+  writeFileSync(join(a, "docker-info.json"), JSON.stringify({ DockerRootDir: "/var/lib/docker", Driver: "overlay2" }));
+  writeFileSync(join(a, "passwd"), ["root:x:0:0:root:/root:/bin/bash", "daemon:x:1:1::/usr/sbin:/usr/sbin/nologin", "alice:x:1000:1000::/home/alice:/bin/bash", "bob:x:1001:999::/home/bob:/bin/bash", "toor:x:0:0::/root:/bin/sh", ...(options.passwd ?? []), ""].join("\n"));
+  writeFileSync(join(a, "group"), ["root:x:0:", "disk:x:6:alice", "sudo:x:27:alice", "staff:x:50:", "docker:x:999:", "alice:x:1000:", ""].join("\n"));
+  writeFileSync(join(a, "sshd-T"), "port 22\nauthorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\ntrustedusercakeys /etc/ssh/ca.pub\nauthorizedprincipalsfile none\n");
+  writeFileSync(join(a, "sshd-T-alice"), "authorizedkeysfile .ssh/authorized_keys /etc/ssh/keys/%u\nauthorizedprincipalsfile none\n");
+  // `id -G` of the accounts whose files a switching run opens with their rights.
+  writeFileSync(join(a, "id-G-alice"), "1000\n");
+  writeFileSync(join(a, "id-G-bob"), "999 1001\n");
+  writeFileSync(join(a, "id-G-daemon"), "1\n");
+  writeFileSync(join(a, "units", "docker.service"), "FragmentPath=/lib/systemd/system/docker.service\nDropInPaths=/run/systemd/system/docker.service.d/50-invented.conf\nEnvironmentFiles=/etc/default/docker (ignore_errors=yes)\n");
+  writeFileSync(join(a, "acl"), ["/opt/acl\tuser:alice:r-x", ...(options.acl ?? []), ""].join("\n"));
+  const fs = (target: string, fstype: string, vfs: string, source = "/dev/invented", fsOptions = "rw") => ({ target, source, fstype, "vfs-options": vfs, "fs-options": fsOptions });
+  const overlays = (options.overlays ?? DEFAULT_OVERLAYS).map((o) => fs(o.target, "overlay", "rw,relatime", "overlay", ["rw", ...(o.lower === undefined ? [] : [`lowerdir=${o.lower}`]), ...(o.upper === undefined ? [] : [`upperdir=${o.upper}`])].join(",")));
+  writeFileSync(join(a, "findmnt.json"), JSON.stringify({
+    filesystems: [
+      fs("/", "ext4", "rw,relatime"),
+      fs("/mnt/nosuidfs", "ext4", "rw,nosuid,nodev"),
+      fs("/snap/core/12", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/core_12.snap"),
+      fs("/snap/tool/x5", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/tool_x5.snap"),
+      fs("/snap/other", "ext4", "rw,relatime"),
+      ...overlays,
+    ],
+  }));
+}
+
+function makeFixture(options: FixtureOptions = {}): string {
+  const fixture = mkdtempSync(join(options.under ?? tmpdir(), "reporter-"));
+  chmodSync(fixture, 0o755);
+  const root = join(fixture, "root");
+  mkdirSync(root, { mode: 0o755 });
+  mkdirSync(join(fixture, "bin"));
+  tree(root, options);
+  answers(fixture, options);
+  fakes(fixture, join(fixture, "bin"), join(fixture, "argv.log"));
+  writeFileSync(join(fixture, "argv.log"), "");
+  const owners = [
+    "/usr/local/bin/mine\t1000\t1000\talice\talice",
+    "/usr/local/bin/grp\t1000\t6\talice\tdisk",
+    "/usr/bin/ping-fake\t1000\t1000\talice\talice",
+    "/run/docker.sock\t0\t999\troot\tdocker",
+    "/opt/ga\t0\t50\troot\tstaff",
+    "/opt/gd\t0\t999\troot\tdocker",
+    "/home/alice/.ssh/authorized_keys\t1000\t1000\talice\talice",
+    ...(options.owners ?? []),
+  ];
+  writeFileSync(join(fixture, "owners"), `${owners.join("\n")}\n`);
+  if (options.slowWalk === true) writeFileSync(join(fixture, "slow"), "");
+  if (options.killWalk === true) writeFileSync(join(fixture, "kill-walk"), "");
+  if (options.switchRights === true) writeFileSync(join(fixture, "switch"), "");
+  if (options.keyHook !== undefined) writeFileSync(join(fixture, "key-hook"), options.keyHook);
+  if (options.killJq !== undefined) writeFileSync(join(fixture, "kill-jq"), `${options.killJq}\n`);
+  if (options.walkMemoryMib !== undefined) writeFileSync(join(fixture, "walk-memory-mib"), `${String(options.walkMemoryMib)}\n`);
+  if (options.swapAfterWalk !== undefined) writeFileSync(join(fixture, "swap"), `${options.swapAfterWalk.join(" ")}\n`);
+  writeFileSync(join(fixture, "xattrs"), [`/usr/bin/ping-fake\t${CAPS_V2_NET_RAW}`, ...(options.xattrs ?? []), ""].join("\n"));
+  if (options.vanishOnStat !== undefined) writeFileSync(join(fixture, "vanish-on-stat"), `${options.vanishOnStat}\n`);
+  if (options.vanishAfterStat !== undefined) writeFileSync(join(fixture, "vanish-after-stat"), `${options.vanishAfterStat}\n`);
+  const hardlinks = options.hardlinks === undefined ? "1\n" : options.hardlinks;
+  if (hardlinks !== null) put(root, "/proc/sys/fs/protected_hardlinks", hardlinks);
+  if (options.bobKeys !== undefined) bobKeyFile(root, options.bobKeys);
+  if (options.bobKeysUnseen === true) {
+    writeFileSync(join(fixture, "answers", "sshd-T-bob"), "authorizedkeysfile /mnt/nosuidfs/keys/%u\nauthorizedprincipalsfile none\n");
+    put(root, "/mnt/nosuidfs/keys/bob", `${KEYS.root.line}\n`, 0o600);
+    // The walk prunes the nosuid mount, so only the key file's own check meets the missing search right.
+    chmodSync(join(root, "mnt/nosuidfs/keys"), 0o000);
+  }
+  if (options.bobKeyText !== undefined) put(root, "/home/bob/.ssh/authorized_keys", options.bobKeyText, 0o600);
+  for (let i = 0; i < (options.cronFiles ?? 0); i++) put(root, `/var/spool/cron/crontabs/${String(i).padStart(4, "0")}${"x".repeat(200)}`, "# invented\n", 0o600);
+  if (options.bobPrincipals !== undefined) bobPrincipalsFile(fixture, options.bobPrincipals);
+  return fixture;
+}
+
+function bobPrincipalsFile(fixture: string, kind: NonNullable<FixtureOptions["bobPrincipals"]>): void {
+  const root = join(fixture, "root");
+  writeFileSync(join(fixture, "answers", "sshd-T-bob"), "authorizedkeysfile .ssh/authorized_keys\nauthorizedprincipalsfile .ssh/principals\n");
+  if (kind === "symlinked-ssh") {
+    // alice's directory (owners table) with a principals file bob cannot read, and bob's ~/.ssh pointing into it.
+    put(root, "/home/alice/sshdir/principals", "invented-principal-of-alice\n", 0o600);
+    mkdirSync(join(root, "home/bob"), { recursive: true, mode: 0o755 });
+    symlinkSync(join(root, "home/alice/sshdir"), join(root, "home/bob/.ssh"));
+    return;
+  }
+  mkdirSync(join(root, "home/bob/.ssh"), { recursive: true, mode: 0o755 });
+  // bob's own symlink (owners table) onto a file of root that only root may read.
+  if (kind === "root-link") {
+    put(root, "/etc/invented-secret", "invented-root-secret\n", 0o600);
+    symlinkSync(join(root, "etc/invented-secret"), join(root, "home/bob/.ssh/principals"));
+  }
+  if (kind === "regular") put(root, "/home/bob/.ssh/principals", "invented-principal\n");
+  if (kind === "big") put(root, "/home/bob/.ssh/principals", `${"#".repeat(2 * 1024 * 1024)}\ninvented-principal-of-alice\n`);
+  if (kind === "fifo") expect(spawnSync("mkfifo", ["-m", "0644", join(root, "home/bob/.ssh/principals")]).status).toBe(0);
+}
+
+/** bob's authorized_keys as an account could set it to stop or mislead the root run. */
+function bobKeyFile(root: string, kind: NonNullable<FixtureOptions["bobKeys"]>): void {
+  const path = join(root, "home/bob/.ssh/authorized_keys");
+  // ~/.ssh a symlink onto itself, or a magic link below /proc onto alice's ~/.ssh: a level, not the file.
+  if (kind === "ssh-loop" || kind === "ssh-magic") {
+    mkdirSync(join(root, "home/bob"), { recursive: true, mode: 0o755 });
+    symlinkSync(kind === "ssh-loop" ? ".ssh" : `/proc/self/root${join(root, "home/alice/.ssh")}`, join(root, "home/bob/.ssh"));
+    return;
+  }
+  mkdirSync(dirname(path), { recursive: true, mode: 0o755 });
+  if (kind === "zero") symlinkSync("/dev/zero", path);
+  if (kind === "proc") symlinkSync("/proc/self/environ", path);
+  if (kind === "foreign-symlink" || kind === "alice-target") symlinkSync(join(root, "etc/ssh/keys/alice"), path);
+  if (kind === "root-link") {
+    put(root, "/etc/invented-root-keys", `${KEYS.rootOnly.line}\n`, 0o600);
+    symlinkSync(join(root, "etc/invented-root-keys"), path);
+  }
+  if (kind === "fifo") expect(spawnSync("mkfifo", ["-m", "0644", path]).status).toBe(0);
+  // sshd reads the whole file and takes the key behind the filler; the report must not show a file without keys.
+  if (kind === "big") put(root, "/home/bob/.ssh/authorized_keys", `${"#".repeat(2 * 1024 * 1024)}\n${KEYS.root.line}\n`, 0o600);
+}
+
+function run(fixture: string, extra: string[] = [], prefix: string[] = []): Run {
+  const root = join(fixture, "root");
+  const command = [...prefix, realPath("bash") ?? "bash", SCRIPT, "--fixture", fixture, ...extra];
+  const result = spawnSync(command[0] ?? "bash", command.slice(1), { encoding: "utf8", env: { PATH: "/usr/bin:/bin" }, timeout: 120_000 });
+  const reportPath = join(root, "var/lib/groundnote-integrity/report.json");
+  return {
+    dir: fixture,
+    root,
+    status: result.status,
+    stderr: result.stderr,
+    report: existsSync(reportPath) ? readFileSync(reportPath, "utf8") : null,
+    argv: readFileSync(join(fixture, "argv.log"), "latin1"),
+  };
+}
+
+function parsed(result: Run) {
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+  return IntegrityReport.parse(JSON.parse(result.report ?? "null"));
+}
+
+/** The Perl code of one of the script's helpers (OPEN_PL, KEY_PL, WALK_PL). */
+function helper(name: string): string {
+  const code = new RegExp(`\\nreadonly ${name}='\\n([^']*)'\\n`).exec(readFileSync(SCRIPT, "utf8"))?.[1] ?? "";
+  expect(code).toContain("use strict");
+  return code;
+}
+
+/** The script's walker on its own, over a host directory without a fixture prefix. */
+function walkAlone(start: string) {
+  return spawnSync(real("perl"), ["-e", helper("WALK_PL"), "--", "walk", "", "-", "192", "-", "0", "0", "root", start], { encoding: "utf8" });
+}
+
+/** Skips a test with its reason, or fails it when GROUNDNOTE_REQUIRE_REPORTER=1 asks for every reporter test (CI). */
+function needs(ctx: TestContext, reason: string | null): void {
+  const skip = requireReporterTools(process.env, reason);
+  if (skip !== null) ctx.skip(skip);
+}
+
+/** A chain of `levels` directories named `name` below `cwd`, with a setuid file `s` on level `at` or on every level. */
+function nest(cwd: string, levels: number, name: string, at: number | "all" = 0): void {
+  mkdirSync(cwd, { recursive: true });
+  const level = at === "all" ? "1" : `$i == ${String(at)}`;
+  const code = `for my $i (1 .. ${String(levels)}) { mkdir("${name}") or die "$!"; chdir("${name}") or die "$!"; next unless ${level}; open(my $f, ">", "s") or die "$!"; print $f "setuid of root\\n"; close($f); chmod(04755, "s") or die "$!"; }`;
+  expect(spawnSync(real("perl"), ["-e", code], { cwd, encoding: "utf8" }).status).toBe(0);
+}
+
+function leftovers(result: Run): string[] {
+  return readdirSync(join(result.root, "var/lib/groundnote-integrity")).filter((name) => name !== "report.json");
+}
+
+describe("requireReporterTools", () => {
+  it("passes the reason on when nothing requires the test", () => {
+    expect(requireReporterTools({}, null)).toBeNull();
+    expect(requireReporterTools({}, "needs jq")).toBe("needs jq");
+    expect(requireReporterTools({ GROUNDNOTE_REQUIRE_REPORTER: "0" }, "needs jq")).toBe("needs jq");
+  });
+
+  it("fails instead of skipping when GROUNDNOTE_REQUIRE_REPORTER=1 and a tool is missing", () => {
+    expect(() => requireReporterTools({ GROUNDNOTE_REQUIRE_REPORTER: "1" }, "needs jq")).toThrow("GROUNDNOTE_REQUIRE_REPORTER=1, but the reporter's test needs jq");
+    expect(requireReporterTools({ GROUNDNOTE_REQUIRE_REPORTER: "1" }, null)).toBeNull();
+  });
+});
+
+describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === null ? "" : ` (skipped: ${SKIP})`}`, () => {
+  let full: Run;
+  let report: IntegrityReport;
+
+  beforeAll(() => {
+    full = run(makeFixture());
+    report = parsed(full);
+  });
+
+  it("refuses a fixture when run as uid 0", (ctx) => {
+    const fixture = makeFixture();
+    // As a plain user, a user namespace maps the runner to uid 0 without any privilege on the machine.
+    const asRoot = process.getuid?.() === 0 ? [] : ["unshare", "--user", "--map-root-user"];
+    const probe = spawnSync(asRoot[0] ?? "true", [...asRoot.slice(1), "true"]);
+    needs(ctx, probe.status === 0 ? null : "needs a user namespace to reach uid 0 without root");
+    const result = run(fixture, [], asRoot);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("--fixture is refused for uid 0");
+    expect(result.argv).toBe("");
+  });
+
+  it("writes a report the 4f-1a schema takes, with image and start from docker inspect", () => {
+    expect(report.v).toBe(1);
+    expect(report.values.image).toEqual({ repo_digest: `ghcr.io/groundnote/groundnote@${DIGEST("2")}`, id: DIGEST("1") });
+    const start = report.values.start;
+    expect(start.path).toBe("/usr/local/bin/docker-entrypoint.sh");
+    expect(start.user).toBe("node");
+    expect(start.read_only).toBe(true);
+    expect(start.cap_drop).toEqual(["ALL"]);
+    expect(start.ports).toEqual([{ container: "8787/tcp", host_ip: "127.0.0.1", host_port: "8787" }]);
+    expect(start.sysctls).toEqual([{ name: "net.ipv4.ip_unprivileged_port_start", value: "0" }]);
+    expect(start.env_names).toEqual(["GN_SECRET", "PATH"]);
+    expect(start.mounts.map((m) => m.target)).toEqual(["/app/groundnote.json", "/backups", "/data", "/var/lib/groundnote-integrity"]);
+  });
+
+  it("hashes arguments and environment in the canonical form against fixed vectors (S18, S24, R13)", () => {
+    expect(sha(VECTORS.args.text)).toBe(VECTORS.args.sha256);
+    expect(sha(VECTORS.env.text)).toBe(VECTORS.env.sha256);
+    expect(VECTORS.args.text.endsWith("]")).toBe(true);
+    expect(report.values.start.args_sha256).toBe(VECTORS.args.sha256);
+    expect(report.values.start.env_sha256).toBe(VECTORS.env.sha256);
+  });
+
+  it("shows a CIFS volume's type and device, its other options only in the keyed hash (S20, S1 of 4f-1a)", () => {
+    expect(hmac(KEY1, VECTORS.options.text)).toBe(VECTORS.options.key1);
+    expect(hmac(KEY2, VECTORS.options.text)).toBe(VECTORS.options.key2);
+    const volume = report.values.start.mounts.find((m) => m.target === "/backups")?.volume;
+    expect(volume).toEqual({ name: "backups-cifs", driver: "local", type: "cifs", device: "//192.0.2.10/backups", options_sha256: VECTORS.options.key1 });
+    expect(report.values.start.mounts.find((m) => m.target === "/data")?.volume).toEqual({ name: "groundnote-data", driver: "local", type: null, device: null, options_sha256: null });
+    expect(report.values.start.mounts.find((m) => m.target === "/app/groundnote.json")?.volume).toBeNull();
+  });
+
+  it("keeps every invented secret out of the report and out of every child's argv", () => {
+    for (const secret of ["invented-env-secret", "invented-arg-secret", "invented-cifs-pw", "invented-shadow-content"]) {
+      expect(full.report).not.toContain(secret);
+      expect(full.argv).not.toContain(secret);
+    }
+    for (const form of [KEY1.toString("hex"), KEY1.toString("base64"), KEY1.subarray(3).toString("latin1"), [...KEY1].map((b) => `\\x${b.toString(16).padStart(2, "0")}`).join("")]) {
+      expect(full.argv).not.toContain(form);
+    }
+    for (const tool of ["jq", "perl", "sha256sum", "od", "docker", "find", "getfacl", "ssh-keygen", "mktemp", "mv"]) {
+      expect(full.argv).toContain(`${tool}\0`);
+    }
+  });
+
+  it("shows an own seccomp profile only as its hash and plain values in plain", () => {
+    expect(report.values.start.security_opt).toEqual(["no-new-privileges:true", `seccomp=sha256:${sha(SECCOMP)}`]);
+    const tool = report.values.containers.find((c) => c.name === "zz-tool");
+    expect(tool?.security_opt).toEqual(["seccomp=unconfined", "apparmor=unconfined"]);
+  });
+
+  it("lists every running container sorted, with image, digest and the start part of S12 and S22", () => {
+    const list = report.values.containers;
+    expect(list.map((c) => c.name)).toEqual(["alpha", "groundnote", "zz-tool"]);
+    expect(list[0]).toMatchObject({ image_id: DIGEST("5"), repo_digest: null, devices: [{ host: "/dev/fuse", container: "/dev/fuse", permissions: "rwm" }] });
+    expect(list[2]).toMatchObject({ image_id: DIGEST("3"), repo_digest: `busybox@${DIGEST("4")}`, privileged: true, pid_mode: "host", userns_mode: "host", cap_add: ["SYS_ADMIN"] });
+    expect(list[2]?.mounts).toEqual([{ source: "/run/docker.sock", target: "/var/run/docker.sock", read_only: false, volume: null }]);
+  });
+
+  it("lists uid 0, root-equal groups with primary members, sshd's values and the login accounts (S1, S14)", () => {
+    const accounts = report.values.accounts;
+    expect(accounts.uid0).toEqual(["root", "toor"]);
+    expect(accounts.root_groups).toEqual([{ group: "disk", members: ["alice"] }, { group: "sudo", members: ["alice"] }]);
+    expect(report.values.docker_group).toEqual(["bob"]);
+    expect(accounts.sshd).toEqual({ authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "/etc/ssh/ca.pub", authorizedprincipalsfile: "none" });
+    expect(accounts.ca_keys).toEqual({ path: "/etc/ssh/ca.pub", owner: "root", mode: "0644", keys: [KEYS.ca.fingerprint] });
+    expect(accounts.login.map((l) => l.account)).toEqual(["alice", "bob", "root", "toor"]);
+    const alice = accounts.login[0];
+    expect(alice).toMatchObject({ uid: 1000, gid: 1000, shell: "/bin/bash", principals: [] });
+    expect(alice?.key_files).toEqual([
+      { path: "/home/alice/.ssh/authorized_keys", owner: "alice", mode: "0600", keys: [KEYS.alice.fingerprint] },
+      { path: "/etc/ssh/keys/alice", owner: "root", mode: "0644", keys: [KEYS.aliceExtra.fingerprint] },
+    ]);
+    expect(accounts.login[1]?.key_files).toEqual([]);
+    expect(accounts.login[2]?.key_files[0]?.keys).toEqual([KEYS.root.fingerprint]);
+  });
+
+  it("hashes the configuration files, leaves a missing one out and never follows a symlink", () => {
+    const files = report.values.files;
+    const hashOf = (path: string): string => sha(readFileSync(join(full.root, path)));
+    expect(files.sshd).toEqual([
+      { path: "/etc/ssh/sshd_config", sha256: hashOf("/etc/ssh/sshd_config") },
+      { path: "/etc/ssh/sshd_config.d/10-invented.conf", sha256: hashOf("/etc/ssh/sshd_config.d/10-invented.conf") },
+    ]);
+    expect(files.pam).toEqual([{ path: "/etc/pam.d/evil", sha256: sha("/etc/shadow-fake") }, { path: "/etc/pam.d/sshd", sha256: hashOf("/etc/pam.d/sshd") }]);
+    expect(files.pam[0]?.sha256).not.toBe(hashOf("/etc/shadow-fake"));
+    expect(files.groundnote_json).toEqual([{ path: "/srv/gn/groundnote.json", sha256: hashOf("/srv/gn/groundnote.json") }]);
+    expect(files.cron.map((f) => f.path)).toEqual(["/etc/crontab", "/var/spool/cron/crontabs/alice"]);
+    expect(files.reporter.map((f) => f.path)).toEqual(["/etc/groundnote/integrity-reporter.conf", "/usr/local/sbin/groundnote-integrity-report"]);
+    expect(files.docker).toEqual([]);
+    expect(files.preload).toEqual([]);
+    expect(files.fuse).toEqual([]);
+    expect(files.polkit).toEqual([]);
+  });
+
+  it("lists an account without a shell once it has a key file, as sshd takes its keys for ssh -N", () => {
+    const fixture = makeFixture({ passwd: ["tunnel:x:1002:1002::/home/tunnel:/usr/sbin/nologin", "relay:x:1003:1003::/home/relay:"] });
+    put(join(fixture, "root"), "/home/tunnel/.ssh/authorized_keys", `${KEYS.aliceExtra.line}\n`, 0o600);
+    put(join(fixture, "root"), "/home/relay/.ssh/authorized_keys", `${KEYS.alice.line}\n`, 0o600);
+    const login = parsed(run(fixture)).values.accounts.login;
+    expect(login.find((l) => l.account === "tunnel")).toMatchObject({ shell: "/usr/sbin/nologin", key_files: [{ path: "/home/tunnel/.ssh/authorized_keys", keys: [KEYS.aliceExtra.fingerprint] }] });
+    expect(login.find((l) => l.account === "relay")).toMatchObject({ shell: "", key_files: [{ path: "/home/relay/.ssh/authorized_keys", keys: [KEYS.alice.fingerprint] }] });
+    expect(login.map((l) => l.account)).not.toContain("daemon");
+  });
+
+  // passwd(5): an empty shell is /bin/sh, so the account stands like one with a login shell, keys or not (R40).
+  it("lists an account with an empty shell and no key file as one with a login shell", () => {
+    const login = parsed(run(makeFixture({ passwd: ["quiet:x:1004:1004::/home/quiet:"] }))).values.accounts.login;
+    expect(login.find((l) => l.account === "quiet")).toEqual({ account: "quiet", uid: 1004, gid: 1004, shell: "", key_files: [], principals: [] });
+  });
+
+  // Every level of the path and the file itself are opened by openat2 with RESOLVE_NO_MAGICLINKS, the levels as O_PATH
+  // (S40, S41): a hook notes each openat2 call of KEY_PL.
+  it("resolves every level of an account's key file by openat2 without magic links", () => {
+    const log = join(mkdtempSync(join(tmpdir(), "reporter-openat2-")), "calls");
+    const keyHook = [
+      "BEGIN {",
+      "  *CORE::GLOBAL::syscall = sub {",
+      `    if ($_[0] == 437) { my ($f, undef, $r) = unpack("QQQ", $_[3]); open(my $o, ">>", "${log}") or die "no log\\n"; printf $o "%s %x %d\\n", $_[2], $f, $r; }`,
+      "    return CORE::syscall($_[0], @_[1 .. $#_]);",
+      "  };",
+      "}",
+    ].join("\n");
+    const fixture = makeFixture({ keyHook });
+    parsed(run(fixture));
+    const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => line.split(" "));
+    const path = join(fixture, "root/home/alice/.ssh/authorized_keys");
+    const of = (p: string) => calls.filter((c) => c[0] === p);
+    for (const level of ["/home", "/home/alice", "/home/alice/.ssh", "/home/alice/.ssh/authorized_keys"]) {
+      expect(of(join(fixture, "root", level)).some((c) => (parseInt(c[1] ?? "0", 16) & 0x200000) !== 0), level).toBe(true);
+    }
+    expect(of(path).some((c) => (parseInt(c[1] ?? "0", 16) & 0x200000) === 0)).toBe(true);
+    expect(calls.every((c) => c[2] === "2")).toBe(true);
+  });
+
+  // The meta line is flushed at once: a read that hangs past the timeout still leaves owner and mode (R35, S42).
+  it("keeps owner and mode of a key file whose read hangs past its timeout", () => {
+    const keyHook = 'BEGIN { if ($ARGV[0] =~ m{/home/bob/\\.ssh/authorized_keys\\z}) { *CORE::GLOBAL::sysread = sub (*\\$$;$) { sleep 600; }; } }';
+    const result = run(makeFixture({ keyHook, bobKeyText: `${KEYS.root.line}\n` }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("warning: /home/bob/.ssh/authorized_keys: key file refused as timeout (past 10 s)");
+    const bob = IntegrityReport.parse(JSON.parse(result.report ?? "null")).values.accounts.login.find((l) => l.account === "bob");
+    expect(bob?.key_files).toEqual([{ path: "/home/bob/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [], refused: "timeout" }]);
+  }, 60_000);
+
+  // ELOOP on a level comes before owner and mode: the file stands as unsafe-path with both null, and the run goes on
+  // (decided by the orchestrator, 2026-11-15).
+  it.each([
+    ["a symlink loop ~/.ssh → ~/.ssh", "ssh-loop"],
+    ["a magic link ~/.ssh below /proc", "ssh-magic"],
+  ] as const)("keeps %s as unsafe-path without owner and mode, without stopping", (_name, bobKeys) => {
+    const result = run(makeFixture({ bobKeys }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("warning: /home/bob/.ssh/authorized_keys: key file refused as unsafe-path (a magic link or a symlink loop on the way)");
+    const bob = IntegrityReport.parse(JSON.parse(result.report ?? "null")).values.accounts.login.find((l) => l.account === "bob");
+    expect(bob?.key_files).toEqual([{ path: "/home/bob/.ssh/authorized_keys", owner: null, mode: null, keys: [], refused: "unsafe-path" }]);
+  });
+
+  // The probe of / as root, before the switch, is what decides that openat2 is missing (no kernel support, or seccomp):
+  // KEY_PL exits 70, and the run writes no report (R43).
+  it.each(["ENOSYS", "EPERM"])("stops with no report when openat2 of / fails with %s", (errno) => {
+    const keyHook = `BEGIN { use POSIX (); *CORE::GLOBAL::syscall = sub { if ($_[0] == 437 && $_[2] eq "/") { $! = POSIX::${errno}(); return -1; } return CORE::syscall($_[0], @_[1 .. $#_]); }; }`;
+    const result = run(makeFixture({ keyHook, oldReport: "old\n" }));
+    expect(result.status).toBe(5);
+    expect(result.stderr).toContain("openat2 is refused");
+    expect(result.report).toBe("old\n");
+  });
+
+  // Only the probe of / decides that openat2 is missing; EPERM for one path of the account is that path's own.
+  it("refuses a key file whose openat2 gives EPERM as unreadable, without stopping", () => {
+    const keyHook = 'BEGIN { *CORE::GLOBAL::syscall = sub { if ($_[0] == 437 && $_[2] =~ m{/home/bob/\\.ssh/authorized_keys\\z}) { $! = 1; return -1; } return CORE::syscall($_[0], @_[1 .. $#_]); }; }';
+    const result = run(makeFixture({ keyHook, bobKeyText: `${KEYS.root.line}\n` }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("warning: /home/bob/.ssh/authorized_keys: key file refused as unreadable (cannot stat it)");
+    const bob = IntegrityReport.parse(JSON.parse(result.report ?? "null")).values.accounts.login.find((l) => l.account === "bob");
+    expect(bob?.key_files).toEqual([{ path: "/home/bob/.ssh/authorized_keys", owner: null, mode: null, keys: [], refused: "unreadable" }]);
+  });
+
+  it("stops with no report when it cannot take the rights of an account (R31)", () => {
+    // A plain runner may not change its euid: the switch fails, fail closed.
+    const result = run(makeFixture({ switchRights: true, oldReport: "old\n" }));
+    expect(result.status).toBe(5);
+    expect(result.stderr).toContain("cannot take the groups of the account");
+    expect(result.report).toBe("old\n");
+  });
+
+  it("binds /etc/fuse.conf under files.fuse", () => {
+    const fixture = makeFixture();
+    put(join(fixture, "root"), "/etc/fuse.conf", "# invented\n");
+    expect(parsed(run(fixture)).values.files.fuse).toEqual([{ path: "/etc/fuse.conf", sha256: sha("# invented\n") }]);
+  });
+
+  it("names fragment, a drop-in under /run and an EnvironmentFiles entry per unit (S2)", () => {
+    const units = report.values.units;
+    expect(units.map((u) => u.unit)).toEqual(["containerd.service", "docker.service", "docker.socket", "groundnote-integrity-report.service", "groundnote-integrity-report.timer", "groundnote-nightly.service", "ssh.service", "ssh.socket"]);
+    const docker = units[1];
+    expect(docker?.fragment?.path).toBe("/lib/systemd/system/docker.service");
+    expect(docker?.drop_ins.map((f) => f.path)).toEqual(["/run/systemd/system/docker.service.d/50-invented.conf"]);
+    expect(docker?.environment_files.map((f) => f.path)).toEqual(["/etc/default/docker"]);
+    expect(units[0]).toEqual({ unit: "containerd.service", fragment: null, drop_ins: [], environment_files: [] });
+  });
+
+  it("lists setuid, setgid and capability files of S17 and skips nosuid, the stores' roots and snaps (S6, S13, S21)", () => {
+    const special = report.values.special;
+    expect(special.map((s) => s.path)).toEqual(DEFAULT_SPECIAL);
+    expect(special.find((s) => s.path === "/usr/bin/su-fake")).toEqual({ path: "/usr/bin/su-fake", mode: "4755", owner: "root", group: "root", sha256: sha("setuid of root\n"), caps: null });
+    expect(special.find((s) => s.path === "/usr/bin/wall-fake")?.mode).toBe("2755");
+    expect(special.find((s) => s.path === "/usr/bin/ping-fake")).toMatchObject({ owner: "alice", caps: "cap_net_raw=ep" });
+    expect(special.find((s) => s.path === "/usr/local/bin/grp")).toMatchObject({ owner: "alice", group: "disk" });
+  });
+
+  it("shows the stores, the snaps by their mount entry and the Docker socket (S13, S21)", () => {
+    expect(report.values.stores).toEqual([
+      { path: "/var/lib/containerd", owner: "root", mode: "0711" },
+      { path: "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs", owner: "root", mode: "0700" },
+      { path: "/var/lib/docker", owner: "root", mode: "0710" },
+      { path: "/var/lib/docker/overlay2", owner: "root", mode: "0710" },
+    ]);
+    expect(report.values.snaps).toEqual([{ name: "core", revision: "12" }, { name: "tool", revision: "x5" }]);
+    expect(report.values.docker_socket).toEqual({ owner: "root", group: "docker", mode: "0660" });
+  });
+
+  it("lists overlay paths without a guarding level, with S28's group and ACL rule (S23)", () => {
+    expect(report.values.overlays_unguarded).toEqual(["/opt/acl/m", "/opt/ga/m", "/srv/ovl/lower", "/srv/ovl/merged", "/srv/ovl/upper"]);
+  });
+
+  it("lists a store's overlay directory that breaks S28, by a group with x or by an ACL", () => {
+    const result = run(makeFixture({
+      owners: ["/var/lib/docker/overlay2\t0\t50\troot\tstaff"],
+      acl: ["/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs\tgroup:staff:r-x"],
+    }));
+    expect(parsed(result).values.overlays_unguarded).toEqual([
+      "/opt/acl/m", "/opt/ga/m", "/srv/ovl/lower", "/srv/ovl/merged", "/srv/ovl/upper",
+      "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs", "/var/lib/docker/overlay2",
+    ]);
+  });
+
+  it("writes report.json 0644 by rename and leaves nothing else in the directory", () => {
+    expect(leftovers(full)).toEqual([]);
+    expect(statSync(join(full.root, "var/lib/groundnote-integrity/report.json")).mode & 0o777).toBe(0o644);
+    expect(full.argv).toMatch(/mktemp\0-p\0[^\n]*\.report\.XXXXXXXX\0/);
+    expect(full.argv).toMatch(/mv\0-fT\0--\0/);
+  });
+
+  it("sees another key, argument and environment value in the hashes", () => {
+    const result = run(makeFixture({ key: KEY2, args: ["serve", "--token=other-invented"], env: ["PATH=/usr/bin", "GN_SECRET=other-invented"] }));
+    const other = parsed(result);
+    expect(other.values.start.mounts.find((m) => m.target === "/backups")?.volume?.options_sha256).toBe(VECTORS.options.key2);
+    expect(other.values.start.args_sha256).toBe(sha('["serve","--token=other-invented"]'));
+    expect(other.values.start.args_sha256).not.toBe(report.values.start.args_sha256);
+    expect(other.values.start.env_sha256).toBe(sha('["GN_SECRET=other-invented","PATH=/usr/bin"]'));
+    expect(other.values.start.env_names).toEqual(report.values.start.env_names);
+  });
+
+  it.each([
+    ["missing", { key: null }, "is missing"],
+    ["readable by group", { keyMode: 0o640 }, "open to group or others"],
+    ["owned by another account", { owners: ["/etc/groundnote/integrity-reporter.key\t1000\t1000\talice\talice"] }, "does not belong to root"],
+    ["short", { key: Buffer.alloc(16, 1) }, "does not hold 32 bytes"],
+  ] as const)("refuses a key that is %s and makes none", (_name, options: FixtureOptions, message) => {
+    const result = run(makeFixture(options));
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain(message);
+    expect(result.report).toBeNull();
+    if (options.key === null) expect(existsSync(join(result.root, "etc/groundnote/integrity-reporter.key"))).toBe(false);
+  });
+
+  it.each([
+    ["a report directory level writable by group", { groupWritable: "var/lib" }, "/var/lib is writable by group or others"],
+    ["a config not owned by root", { owners: ["/etc/groundnote/integrity-reporter.conf\t1000\t1000\talice\talice"] }, "does not belong to root"],
+    ["an unknown config key", { config: "CONTAINER=groundnote\nREPORT_DIR=/var/lib/groundnote-integrity\nEXTRA=1\n" }, "unknown key EXTRA"],
+    ["a repeated config key", { config: "CONTAINER=groundnote\nCONTAINER=other\nREPORT_DIR=/var/lib/groundnote-integrity\n" }, "repeats CONTAINER"],
+    ["a quoted config value", { config: 'CONTAINER="groundnote"\nREPORT_DIR=/var/lib/groundnote-integrity\n' }, "CONTAINER is no container name"],
+  ] as const)("refuses %s (S3)", (_name, options: FixtureOptions, message) => {
+    const result = run(makeFixture(options));
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain(message);
+    expect(result.report).toBeNull();
+  });
+
+  it("refuses a reported file swapped between the walk and its open, and writes no report (S6)", () => {
+    const result = run(makeFixture({ swapAfterWalk: ["/usr/bin/other", "/usr/bin/su-fake"] }));
+    expect(result.status).toBe(5);
+    expect(result.stderr).toContain("/usr/bin/su-fake changed between the walk and its check");
+    expect(result.report).toBeNull();
+  });
+
+  it.each([
+    ["swapped", ["/usr/bin/other", "/usr/local/bin/mine"]],
+    ["removed", ["/usr/local/bin/mine", "/usr/local/bin/mine-gone"]],
+  ] as const)("is not stopped by a plain account's own setuid file %s after the walk (S17)", (_name, swap) => {
+    const result = run(makeFixture({ swapAfterWalk: swap }));
+    const values = parsed(result).values;
+    expect(values.special.map((s) => s.path)).not.toContain("/usr/local/bin/mine");
+    expect(values.special.map((s) => s.path)).toContain("/usr/bin/su-fake");
+  });
+
+  it.each([
+    ["a symlink to /dev/zero", "zero", "0777", "not-regular", "not a regular file"],
+    ["a FIFO", "fifo", "0644", "not-regular", "not a regular file"],
+    ["a symlink into /proc", "proc", "0777", "unsafe-path", "below /proc, /sys or /dev"],
+    ["larger than 1 MiB with a key hidden behind the filler", "big", "0600", "too-large", "larger than 1048576 bytes"],
+    ["a symlink along a level of another account", "foreign-symlink", "0777", "unsafe-path", "a symlink along a level of another account"],
+    ["a symlink to a file of another account", "alice-target", "0777", "unsafe-path", "owned by another account"],
+  ] as const)("marks an account's key file that is %s as refused, without keys and without hanging", (_name, kind, mode, refused, reason) => {
+    const owners: Partial<Record<string, string[]>> = { "foreign-symlink": ["/home/bob/.ssh\t1000\t1000\talice\talice"], "alice-target": ["/etc/ssh/keys/alice\t1000\t1000\talice\talice"] };
+    const result = run(makeFixture({ bobKeys: kind, owners: owners[kind] ?? [] }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain(`warning: /home/bob/.ssh/authorized_keys: key file refused as ${refused} (${reason})`);
+    const bob = IntegrityReport.parse(JSON.parse(result.report ?? "null")).values.accounts.login.find((l) => l.account === "bob");
+    expect(bob?.key_files).toEqual([{ path: "/home/bob/.ssh/authorized_keys", owner: "root", mode, keys: [], refused }]);
+  });
+
+  it.each([
+    ["a FIFO", "fifo", "not-regular", "not a regular file", []],
+    ["larger than 1 MiB", "big", "too-large", "larger than 1048576 bytes", []],
+    ["below a ~/.ssh that is a symlink into a directory of another account", "symlinked-ssh", "unsafe-path", "a level of another account", ["/home/alice/sshdir\t1000\t1000\talice\talice"]],
+  ] as const)("marks an account's principals file %s as refused, with no hash", (_name, kind, refused, reason, owners) => {
+    const result = run(makeFixture({ bobPrincipals: kind, owners }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain(`warning: /home/bob/.ssh/principals: principals file refused as ${refused} (${reason})`);
+    const bob = IntegrityReport.parse(JSON.parse(result.report ?? "null")).values.accounts.login.find((l) => l.account === "bob");
+    expect(bob?.principals).toEqual([{ path: "/home/bob/.ssh/principals", sha256: null, refused }]);
+    expect(result.report).not.toContain(sha("invented-principal-of-alice\n"));
+  });
+
+  it("hashes an account's own principals file", () => {
+    const bob = parsed(run(makeFixture({ bobPrincipals: "regular" }))).values.accounts.login.find((l) => l.account === "bob");
+    expect(bob?.principals).toEqual([{ path: "/home/bob/.ssh/principals", sha256: sha("invented-principal\n") }]);
+  });
+
+  it("stops the walk at its timeout and writes no report", () => {
+    const result = run(makeFixture({ slowWalk: true }), ["--walk-timeout", "1"]);
+    expect(result.status).toBe(6);
+    expect(result.stderr).toContain("passed its timeout of 1 s");
+    expect(result.report).toBeNull();
+  });
+
+  it("leaves the old report.json whole when jq fails on a list past its bound", () => {
+    const env = Array.from({ length: 257 }, (_, i) => `E${String(i)}=invented`);
+    const result = run(makeFixture({ env, oldReport: "old\n" }));
+    expect(result.status).toBe(7);
+    expect(result.stderr).toContain("start.env_names holds 257 entries, more than 256");
+    expect(result.report).toBe("old\n");
+    expect(leftovers(result)).toEqual([]);
+  });
+
+  it("names more unguarded overlay paths than a report holds and writes no report (R17)", () => {
+    const overlays = Array.from({ length: 65 }, (_, i) => ({ target: `/srv/many/${String(i).padStart(2, "0")}` }));
+    const result = run(makeFixture({ overlays }));
+    expect(result.status).toBe(4);
+    expect(result.stderr).toContain("65 overlay paths have no guarding level, more than the 64 a report holds; no report written");
+    expect(result.report).toBeNull();
+  });
+
+  it("is not stopped by directories an account makes and removes during the walk (B1)", () => {
+    const fixture = makeFixture();
+    const churners = [1, 2, 3, 4].map((w) => {
+      const cwd = join(fixture, "root/home/bob/churn", `w${String(w)}`);
+      mkdirSync(cwd, { recursive: true });
+      return spawn(real("perl"), ["-e", 'while (1) { mkdir("d$_") for 1 .. 400; rmdir("d$_") for 1 .. 400; }'], { cwd, stdio: "ignore" });
+    });
+    try {
+      for (let i = 0; i < 5; i++) {
+        const result = run(fixture);
+        expect(result.stderr).toBe("");
+        expect(result.status).toBe(0);
+      }
+      // The window between a directory's lstat and its opening is narrow, so the walker alone walks the churn often.
+      for (let i = 0; i < 300; i++) {
+        const walk = walkAlone(join(fixture, "root/home/bob/churn"));
+        expect(walk.stderr).toBe("");
+        expect(walk.status).toBe(0);
+      }
+    } finally {
+      for (const churner of churners) churner.kill("SIGKILL");
+    }
+  }, 120_000);
+
+  it("walks an account's tree of 2000 levels with 64 descriptors and lists a root setuid file on level 1500 (B1)", (ctx) => {
+    const prlimit = realPath("prlimit") ?? "";
+    needs(ctx, prlimit === "" ? "needs prlimit" : null);
+    const deepFile = `/home/bob/deep${"/d".repeat(1500)}/s`;
+    const fixture = makeFixture({ owners: ["/home/bob/\t1001\t1001\tbob\tbob", `${deepFile}\t0\t0\troot\troot`] });
+    nest(join(fixture, "root/home/bob/deep"), 2000, "d", 1500);
+    const special = parsed(run(fixture, [], [prlimit, "--nofile=64:64"])).values.special;
+    expect(special.map((s) => s.path)).toEqual([...DEFAULT_SPECIAL, deepFile].sort());
+    expect(special.find((s) => s.path === deepFile)).toMatchObject({ owner: "root", mode: "4755", sha256: sha("setuid of root\n") });
+  }, 60_000);
+
+  it("walks 8000 levels of 255-character names in 256 MiB of address space and lists a root setuid file in it (S29)", (ctx) => {
+    const prlimit = realPath("prlimit") ?? "";
+    needs(ctx, prlimit === "" ? "needs prlimit" : null);
+    const name = "n".repeat(255);
+    const deepFile = `/home/bob/deep${`/${name}`.repeat(14)}/s`;
+    const fixture = makeFixture({ owners: ["/home/bob/\t1001\t1001\tbob\tbob", `${deepFile}\t0\t0\troot\troot`] });
+    nest(join(fixture, "root/home/bob/deep"), 8000, name, 14);
+    const special = parsed(run(fixture, [], [prlimit, `--as=${String(256 * 1024 * 1024)}`])).values.special;
+    expect(special.map((s) => s.path)).toEqual([...DEFAULT_SPECIAL, deepFile].sort());
+  }, 120_000);
+
+  it("writes no line for an account's own setuid files on 1300 levels of 255-character names, so bash holds only root's (S32)", (ctx) => {
+    const prlimit = realPath("prlimit") ?? "";
+    needs(ctx, prlimit === "" ? "needs prlimit" : null);
+    const fixture = makeFixture({ owners: ["/home/bob/\t1001\t1001\tbob\tbob"] });
+    nest(join(fixture, "root/home/bob/deep"), 1300, "n".repeat(255), "all");
+    const result = run(fixture, [], [prlimit, `--as=${String(256 * 1024 * 1024)}`]);
+    expect(parsed(result).values.special.map((s) => s.path)).toEqual(DEFAULT_SPECIAL);
+  }, 120_000);
+
+  it("stops in the walk, naming it, at a reported file whose path passes 4095 bytes (S32)", () => {
+    const fixture = makeFixture();
+    nest(join(fixture, "root/opt/deep"), 20, "n".repeat(255), 20);
+    const result = run(fixture);
+    expect(result.status).toBe(6);
+    expect(result.stderr).toMatch(/^walk: \/opt\/deep\/n{190}\.\.\.n+\/s: a reported special file has a path longer than the 4095 bytes the schema takes\n/m);
+    expect(result.report).toBeNull();
+  });
+
+  it("checks its memory within a wide listing too and names that directory (S33)", () => {
+    const fixture = makeFixture({ walkMemoryMib: 1 });
+    mkdirSync(join(fixture, "root/home/bob/wide"), { recursive: true });
+    for (let i = 0; i < 5000; i++) writeFileSync(join(fixture, "root/home/bob/wide", `f${String(i)}`), "");
+    const result = run(fixture);
+    expect(result.status).toBe(6);
+    expect(result.stderr).toMatch(/^walk: \/[^\n]*\/root\/home\/bob\/wide: the walk passed its memory budget of 1 MiB\n/m);
+  });
+
+  it("takes about twice the time for twice the depth (S29)", () => {
+    const name = "n".repeat(255);
+    const base = mkdtempSync(join(tmpdir(), "reporter-depth-"));
+    const timed = (levels: number): number => {
+      nest(join(base, String(levels)), levels, name);
+      const started = process.hrtime.bigint();
+      const walk = walkAlone(join(base, String(levels)));
+      expect(walk.stderr).toBe("");
+      expect(walk.status).toBe(0);
+      return Number(process.hrtime.bigint() - started) / 1e6;
+    };
+    const once = timed(3000);
+    const twice = timed(6000);
+    expect(twice).toBeLessThan(3 * once + 500);
+  }, 120_000);
+
+  it("stops at its own memory budget and names the path where it stood (S29)", () => {
+    const fixture = makeFixture({ walkMemoryMib: 1 });
+    nest(join(fixture, "root/home/bob/deep"), 600, "d");
+    const result = run(fixture);
+    expect(result.status).toBe(6);
+    expect(result.stderr).toMatch(/^walk: \/[^\n]*\/root\/home\/bob\/deep\/d\/d[/d]*\.\.\.[/d]*: the walk passed its memory budget of 1 MiB\n/m);
+    expect(result.stderr).toContain("the walk of / failed; no report written");
+    expect(result.report).toBeNull();
+  });
+
+  it("marks a key file it cannot stat as unreadable with no owner or mode, never as missing", () => {
+    const fixture = makeFixture({ bobKeysUnseen: true });
+    const result = run(fixture);
+    // The run root is removed recursively after the run, which a directory without rights would stop.
+    chmodSync(join(fixture, "root/mnt/nosuidfs/keys"), 0o755);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("warning: /mnt/nosuidfs/keys/bob: key file refused as unreadable (cannot stat it)");
+    const bob = IntegrityReport.parse(JSON.parse(result.report ?? "null")).values.accounts.login.find((l) => l.account === "bob");
+    expect(bob?.key_files).toEqual([{ path: "/mnt/nosuidfs/keys/bob", owner: null, mode: null, keys: [], refused: "unreadable" }]);
+  });
+
+  it("skips a pruned mount by its name before its lstat, so a FUSE mount root cannot stat stops nothing (R18)", () => {
+    const base = mkdtempSync(join(tmpdir(), "reporter-prune-"));
+    mkdirSync(join(base, "fuse"));
+    mkdirSync(join(base, "other"));
+    const override = 'BEGIN { *CORE::GLOBAL::lstat = sub { if ($_[0] eq "fuse") { $! = 13; return (); } return CORE::lstat($_[0]); }; }';
+    const walk = spawnSync(real("perl"), ["-e", override, "-e", helper("WALK_PL"), "--", "walk", "", "-", "192", "-", "0", "0", "root", base, join(base, "fuse")], { encoding: "utf8" });
+    expect(walk.stderr).toBe("");
+    expect(walk.status).toBe(0);
+  });
+
+  it.each([
+    ["a read error, as EIO from a FUSE mount, while hashing (R24)", "sysread", "cannot read"],
+    ["a failed resolve of the opened file (R25)", "readlink", "cannot resolve the opened file"],
+  ] as const)("refuses a principals file on %s instead of stopping", (_name, call, reason) => {
+    const file = join(mkdtempSync(join(tmpdir(), "reporter-hash-")), "principals");
+    writeFileSync(file, "invented-principal\n");
+    const override = `BEGIN { *CORE::GLOBAL::${call} = sub { $! = 5; return undef; }; }`;
+    const me = String(process.getuid?.() ?? 0);
+    const result = spawnSync(real("perl"), ["-e", override, "-e", helper("KEY_PL"), "--", file, "1048576", me, me, "-", "", "hash", "-"], { encoding: "utf8" });
+    expect(result.stdout).toMatch(new RegExp(`^meta\t[^\n]*\nrefused unreadable ${reason}\n$`));
+    expect(result.status).toBe(3);
+  });
+
+  it("exits with its own code when an open fails with errno 66, so the error never counts as gone (S31)", () => {
+    const override = "BEGIN { *CORE::GLOBAL::sysopen = sub { $! = 66; return 0; }; }";
+    const result = spawnSync(real("perl"), ["-e", override, "-e", helper("OPEN_PL"), "--", "nofollow", SCRIPT, "-", "-", real("cat")], { encoding: "utf8" });
+    expect(result.status).toBe(70);
+    expect(result.stderr).toMatch(/^cannot open: /);
+  });
+
+  it.each([".groundnote_json", "del(.groundnote_json)"])("stops and keeps the old report when the jq of %s is killed (S35)", (program) => {
+    const result = run(makeFixture({ killJq: program, oldReport: "old\n" }));
+    expect(result.status).not.toBe(0);
+    expect(result.report).toBe("old\n");
+    expect(leftovers(result)).toEqual([]);
+  });
+
+  it("refuses a malformed line in the fixture's owners table (S36)", () => {
+    const result = run(makeFixture({ owners: ["/usr/bin/su-fake\t0\t0\troot\troot\textra"] }));
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("line 8 of the fixture's owners table is malformed");
+    expect(result.argv).not.toContain("perl\0");
+  });
+
+  it("names a kill from outside as such, not as its timeout (S29)", () => {
+    const result = run(makeFixture({ killWalk: true }));
+    expect(result.status).toBe(6);
+    expect(result.stderr).toContain("the walk of / was killed by signal 9 before its timeout, most likely at the MemoryMax of the unit");
+    expect(result.stderr).not.toContain("passed its timeout");
+    expect(result.report).toBeNull();
+  });
+
+  it("stops, fail closed, when a directory is moved to another parent while the walker is in it (B1)", () => {
+    const base = mkdtempSync(join(tmpdir(), "reporter-rename-"));
+    mkdirSync(join(base, "a/x"), { recursive: true });
+    mkdirSync(join(base, "b"));
+    for (let i = 0; i < 3000; i++) writeFileSync(join(base, "a/x", `f${String(i)}`), "");
+    const renamer = spawn(real("perl"), ["-e", 'while (1) { rename("a/x", "b/x"); rename("b/x", "a/x"); }'], { cwd: base, stdio: "ignore" });
+    try {
+      const runs = Array.from({ length: 40 }, () => walkAlone(base));
+      const moved = runs.filter((r) => r.status === 5 && r.stderr.endsWith("/x: moved to another parent during the walk; no report\n"));
+      expect(moved.length).toBeGreaterThan(0);
+      expect(runs.filter((r) => r.status !== 0 && !moved.includes(r))).toEqual([]);
+    } finally {
+      renamer.kill("SIGKILL");
+    }
+  }, 60_000);
+
+  it("counts capabilities only with rootid 0, so an account's v3 entry from its own user namespace is none (B2)", () => {
+    const fixture = makeFixture({ xattrs: [`/home/bob/v3\t${CAPS_V3_ROOTID_1000}`, `/usr/bin/su-fake\t${CAPS_V3_ROOTID_1000}`] });
+    put(join(fixture, "root"), "/home/bob/v3", "invented\n", 0o755);
+    const special = parsed(run(fixture)).values.special;
+    expect(special.map((s) => s.path)).toEqual(DEFAULT_SPECIAL);
+    expect(special.find((s) => s.path === "/usr/bin/su-fake")?.caps).toBeNull();
+    expect(special.find((s) => s.path === "/usr/bin/ping-fake")?.caps).toBe("cap_net_raw=ep");
+  });
+
+  it("ignores capabilities an account sets in its own user namespace, also under names with a line feed (B2)", (ctx) => {
+    const setcap = realPath("setcap") ?? "";
+    const unshare = realPath("unshare") ?? "";
+    const getcap = realPath("getcap") ?? "";
+    needs(ctx, setcap === "" || unshare === "" || getcap === "" ? "needs setcap, getcap and unshare" : null);
+    const fixture = makeFixture();
+    const root = join(fixture, "root");
+    // b: a line feed in the name broke getcap's lines; c: the second line named a root file with the account's caps.
+    const files = ["/home/bob/v3", "/home/bob/b\nname", "/home/bob/a\n/usr/bin/su-fake"];
+    for (const file of files) {
+      put(root, file, "invented\n", 0o755);
+      const set = spawnSync(unshare, ["--user", "--map-root-user", setcap, "cap_net_raw+ep", join(root, file)], { encoding: "utf8" });
+      needs(ctx, set.status === 0 ? null : `needs an account to set capabilities in its own user namespace: ${set.stderr.trim()}`);
+    }
+    expect(spawnSync(getcap, [join(root, "home/bob/v3")], { encoding: "utf8" }).stdout).toContain("cap_net_raw=ep");
+    const special = parsed(run(fixture)).values.special;
+    expect(special.map((s) => s.path)).toEqual(DEFAULT_SPECIAL);
+    expect(special.find((s) => s.path === "/usr/bin/su-fake")?.caps).toBeNull();
+  });
+
+  it("skips a plain account's own setuid file with a line feed in its name (S17 before the name check)", () => {
+    const fixture = makeFixture({ owners: ["/home/bob/\t1001\t1001\tbob\tbob"] });
+    put(join(fixture, "root"), "/home/bob/odd\nname", "setuid of bob\n", 0o4755);
+    expect(parsed(run(fixture)).values.special.map((s) => s.path)).toEqual(DEFAULT_SPECIAL);
+  });
+
+  it("stops with a clear message at a root setuid file whose name the schema refuses (B2)", () => {
+    const fixture = makeFixture();
+    put(join(fixture, "root"), "/usr/bin/odd\nname", "setuid of root\n", 0o4755);
+    const result = run(fixture);
+    expect(result.status).toBe(5);
+    expect(result.stderr).toContain("a reported special file has a control or invisible character in its name: $'/usr/bin/odd\\nname'");
+    expect(result.report).toBeNull();
+  });
+
+  it.each([
+    ["a first line with PRIVATE KEY above a key", `invented PRIVATE KEY line\n${KEYS.aliceExtra.line}\n`],
+    ["a line that is no key", `${KEYS.alice.line}\nnot a key at all\n`],
+  ])("refuses an account's key file with %s as unparsed (B3)", (_name, text) => {
+    const result = run(makeFixture({ bobKeyText: text }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("warning: /home/bob/.ssh/authorized_keys: key file refused as unparsed (a line ssh-keygen gives no single fingerprint for)");
+    const bob = IntegrityReport.parse(JSON.parse(result.report ?? "null")).values.accounts.login.find((l) => l.account === "bob");
+    expect(bob?.key_files).toEqual([{ path: "/home/bob/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [], refused: "unparsed" }]);
+  });
+
+  it("fingerprints every key line as sshd reads it: options, comments, blank lines, CRLF, PRIVATE KEY in a comment (B3)", () => {
+    const commented = KEYS.aliceExtra.line.replace("invented@example", "PRIVATE KEY");
+    const text = `# invented\n\nfrom="192.0.2.1",no-pty ${KEYS.alice.line}\r\n${commented}\n   \n${KEYS.ca.line}`;
+    const bob = parsed(run(makeFixture({ bobKeyText: text }))).values.accounts.login.find((l) => l.account === "bob");
+    const keys = bob?.key_files[0]?.keys ?? [];
+    expect([...keys].sort()).toEqual([KEYS.alice.fingerprint, KEYS.aliceExtra.fingerprint, KEYS.ca.fingerprint].sort());
+    expect(bob?.key_files[0]?.refused).toBeUndefined();
+  });
+
+  it("leaves out a crontab gone between its listing and its stat, without stopping (S4)", () => {
+    const path = "/var/spool/cron/crontabs/alice";
+    const values = parsed(run(makeFixture({ vanishOnStat: path }))).values;
+    expect(values.files.cron.map((f) => f.path)).not.toContain(path);
+    expect(values.files.cron.map((f) => f.path)).toContain("/etc/crontab");
+  });
+
+  // An account's key file has no stat in bash: KEY_PL's level check is its stat, so the file goes as KEY_PL starts.
+  it("leaves out an account's key file gone between its listing and its stat, without stopping (S4)", () => {
+    const keyHook = 'BEGIN { if ($ARGV[0] =~ m{/home/alice/\\.ssh/authorized_keys\\z}) { rename($ARGV[0], "$ARGV[0].gone") or die "cannot move it\\n"; } }';
+    const values = parsed(run(makeFixture({ keyHook }))).values;
+    expect(values.accounts.login.find((l) => l.account === "alice")?.key_files.map((f) => f.path)).not.toContain("/home/alice/.ssh/authorized_keys");
+    expect(values.files.cron.map((f) => f.path)).toContain("/etc/crontab");
+  });
+
+  it("leaves out a crontab gone between its stat and its open, which the open helper exits 66 for (S4)", () => {
+    const values = parsed(run(makeFixture({ vanishAfterStat: "/var/spool/cron/crontabs/alice" }))).values;
+    expect(values.files.cron.map((f) => f.path)).toEqual(["/etc/crontab"]);
+  });
+
+  it.each([
+    ["0", "0\n", "fs.protected_hardlinks is 0, not 1"],
+    ["unreadable", null, "cannot read /proc/sys/fs/protected_hardlinks"],
+  ] as const)("stops without a report when fs.protected_hardlinks is %s", (_name, hardlinks, message) => {
+    const result = run(makeFixture({ hardlinks, oldReport: "old\n" }));
+    expect(result.status).toBe(8);
+    expect(result.stderr).toContain(message);
+    expect(result.report).toBe("old\n");
+    expect(leftovers(result)).toEqual([]);
+  });
+
+  it("refuses an account's key file with more than 64 keys as too-large (S5)", () => {
+    const text = `${Array.from({ length: 65 }, () => sshKey().line).join("\n")}\n`;
+    const result = run(makeFixture({ bobKeyText: text }));
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("warning: /home/bob/.ssh/authorized_keys: key file refused as too-large (more than 64 keys)");
+    const bob = IntegrityReport.parse(JSON.parse(result.report ?? "null")).values.accounts.login.find((l) => l.account === "bob");
+    expect(bob?.key_files).toEqual([{ path: "/home/bob/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [], refused: "too-large" }]);
+  }, 60_000);
+
+  it("writes no report past the 64 KiB the service reads and leaves the old one whole (S5)", () => {
+    const result = run(makeFixture({ cronFiles: 250, oldReport: "old\n" }));
+    expect(result.status).toBe(7);
+    expect(result.stderr).toMatch(/report\.json holds \d+ bytes, more than the 65536 the service reads; no report written/);
+    expect(result.report).toBe("old\n");
+    expect(leftovers(result)).toEqual([]);
+  }, 120_000);
+
+});
+
+// Its own block: the block above runs the script as a plain runner in beforeAll, which a root run would refuse. Only uid
+// 0 can switch to an account, so these tests run as root, in the container and in a CI step of their own.
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture as root", () => {
+  function needsRoot(ctx: TestContext): void {
+    const reason = process.getuid?.() !== 0 ? "needs uid 0 to switch to an account" : realPath("setpriv") === null ? "needs setpriv" : null;
+    if (reason !== null && process.env.GROUNDNOTE_REQUIRE_REPORTER_ROOT === "1") throw new Error(`GROUNDNOTE_REQUIRE_REPORTER_ROOT=1, but ${reason}`);
+    if (reason !== null) ctx.skip(reason);
+  }
+
+  // Each openat2 of an account path and each sysread of KEY_PL, and its end, notes the Uid line (real, effective, saved,
+  // file system) and the groups; the probe of / runs as root before the switch.
+  const hook = (log: string) => [
+    "BEGIN {",
+    `  my $note = sub { open(my $s, "<", "/proc/self/status") or die "no status\\n"; my @l = grep { /^(Uid|Groups):/ } <$s>; chomp @l; open(my $o, ">>", "${log}") or die "no log\\n"; print $o "$_[0] @l\\n"; };`,
+    '  *CORE::GLOBAL::syscall = sub { $note->("open") if $_[0] == 437 && $_[2] ne "/"; return CORE::syscall($_[0], @_[1 .. $#_]); };',
+    '  *CORE::GLOBAL::sysread = sub (*\\$$;$) { $note->("read"); return CORE::sysread($_[0], ${$_[1]}, $_[2], $_[3] // 0); };',
+    '  eval q{END { $note->("end") }};',
+    "}",
+  ].join("\n");
+
+  // KEY_PL as root on a host: an invented tree with files of root, of bob (1001, group 999) and a directory bob cannot
+  // search; each file opened with bob's or alice's rights.
+  it("reads an account's files with the account's rights, root's uid kept as real and saved uid", (ctx) => {
+    needsRoot(ctx);
+    const base = mkdtempSync("/tmp/reporter-rights-");
+    chmodSync(base, 0o755);
+    put(base, "/etc/invented-secret", "invented-root-secret\n", 0o600);
+    put(base, "/etc/invented-readable", "invented-readable\n", 0o644);
+    put(base, "/etc/ssh/keys/alice", `${KEYS.aliceExtra.line}\n`, 0o600);
+    put(base, "/locked/bob", "invented-principal\n", 0o644);
+    chmodSync(join(base, "locked"), 0o700);
+    put(base, "/home/bob/.ssh/own", "invented-principal\n", 0o600);
+    symlinkSync(join(base, "etc/invented-secret"), join(base, "home/bob/.ssh/link"));
+    // A way through a magic link below /proc, which could lead into a mount namespace of bob's own (S41).
+    symlinkSync(`/proc/self/root${join(base, "etc/invented-readable")}`, join(base, "home/bob/.ssh/magic"));
+    // bob's second home with a ~/.ssh that is itself such a magic link, onto bob's own ~/.ssh.
+    mkdirSync(join(base, "home/bob2"), { mode: 0o755 });
+    symlinkSync(`/proc/self/root${join(base, "home/bob/.ssh")}`, join(base, "home/bob2/.ssh"));
+    for (const path of ["/home/bob", "/home/bob/.ssh", "/home/bob/.ssh/own", "/home/bob/.ssh/link", "/home/bob/.ssh/magic", "/home/bob2", "/home/bob2/.ssh"]) expect(spawnSync("chown", ["-h", "1001:999", join(base, path)]).status).toBe(0);
+    const keyPl = (path: string, mode: string, rights: string, log: string) => {
+      writeFileSync(log, "");
+      chmodSync(log, 0o666);
+      return spawnSync(real("perl"), ["-e", hook(log), "-e", helper("KEY_PL"), "--", join(base, path), "1048576", rights.startsWith("1000") ? "1000" : "1001", "0", "-", "", mode, rights], { encoding: "utf8" });
+    };
+    const bob = "999:999,1001";
+    const link = keyPl("/home/bob/.ssh/link", "hash", bob, join(base, "link.log"));
+    expect(link.stdout).toMatch(/^meta\t1001\t999\t[^\n]*\t0777\nrefused unreadable cannot open\n$/);
+    expect(link.stdout).not.toContain(sha("invented-root-secret\n"));
+    expect(link.status).toBe(3);
+    const mine = keyPl("/home/bob/.ssh/own", "hash", bob, join(base, "own.log"));
+    expect(mine.stdout).toMatch(new RegExp(`^meta\t1001\t999\t[^\n]*\t0600\n${sha("invented-principal\n")}\n$`));
+    expect(mine.status).toBe(0);
+    // A key file root keeps for alice with mode 0600: sshd, opening it as alice, cannot read it either.
+    const alice = keyPl("/etc/ssh/keys/alice", "keys", "1000:1000", join(base, "alice.log"));
+    expect(alice.stdout).toMatch(/^meta\t0\t0\t[^\n]*\t0600\nrefused unreadable cannot open\n$/);
+    // Owner, mode and existence of a file bob cannot see stay unknown to the report.
+    const locked = keyPl("/locked/bob", "hash", bob, join(base, "locked.log"));
+    expect(locked.stdout).toBe("refused unreadable cannot stat it\n");
+    const magic = keyPl("/home/bob/.ssh/magic", "hash", bob, join(base, "magic.log"));
+    expect(magic.stdout).toMatch(/^meta\t1001\t999\t[^\n]*\t0777\nrefused unsafe-path a magic link or a symlink loop on the way\n$/);
+    expect(magic.status).toBe(3);
+    // On a level, before any owner and mode: the reporter keeps `unsafe-path` without them and does not stop.
+    const magicDir = keyPl("/home/bob2/.ssh/own", "keys", bob, join(base, "magic-dir.log"));
+    expect(magicDir.stdout).toBe("refused unsafe-path a magic link or a symlink loop on the way\n");
+    expect(magicDir.status).toBe(3);
+    // A link onto a mapping of bob's own process: map_files gives EPERM without CAP_CHECKPOINT_RESTORE, which is that
+    // path's own error, refused as unreadable, never a stop (S43).
+    const sleeper = spawn("sleep", ["600"], { uid: 1001, gid: 999, stdio: "ignore" });
+    try {
+      const pid = String(sleeper.pid ?? "none");
+      // Named as map_files names it (%lx-%lx): listing it needs a capability the container lacks, and root without
+      // CAP_SYS_PTRACE may not read bob's maps, so bob reads them.
+      const maps = spawnSync("cat", [`/proc/${pid}/maps`], { uid: 1001, gid: 999, encoding: "utf8" });
+      const range = /^([0-9a-f]+)-([0-9a-f]+) /.exec(maps.stdout);
+      expect(range).not.toBeNull();
+      const mapping = `${BigInt(`0x${range?.[1] ?? "0"}`).toString(16)}-${BigInt(`0x${range?.[2] ?? "0"}`).toString(16)}`;
+      symlinkSync(`/proc/${pid}/map_files/${mapping}`, join(base, "home/bob/.ssh/mapped"));
+      expect(spawnSync("chown", ["-h", "1001:999", join(base, "home/bob/.ssh/mapped")]).status).toBe(0);
+      const mapped = keyPl("/home/bob/.ssh/mapped", "keys", bob, join(base, "mapped.log"));
+      expect(mapped.stdout).toMatch(/^meta\t1001\t999\t[^\n]*\t0777\nrefused unreadable cannot open\n$/);
+      expect(mapped.status).toBe(3);
+    } finally {
+      sleeper.kill("SIGKILL");
+    }
+    const notes = readFileSync(join(base, "own.log"), "utf8").trim().split("\n").map((line) => line.split(/\s+/));
+    expect(notes.map((n) => n[0])).toEqual(expect.arrayContaining(["open", "read", "end"]));
+    expect(notes.filter((n) => n[0] !== "end").every((n) => n.slice(7).includes("1001"))).toBe(true);
+    expect(notes.find((n) => n[0] === "end")?.slice(7)).not.toContain("1001");
+    expect(notes.every((n) => n[2] === "0" && n[4] === "0")).toBe(true);
+    expect(notes.filter((n) => n[0] !== "end").every((n) => n[3] === "1001")).toBe(true);
+    expect(notes.find((n) => n[0] === "end")?.[3]).toBe("0");
+  });
+
+  // A runner that keeps CAP_SETUID and CAP_SETGID as a plain uid keeps them when it takes the account's euid: the
+  // account would open with capabilities, so KEY_PL stops, and the run writes no report (S39, R31).
+  it("stops with no report when the account's euid keeps capabilities", (ctx) => {
+    needsRoot(ctx);
+    const fixture = makeFixture({ switchRights: true, oldReport: "old\n", under: "/tmp" });
+    expect(spawnSync("chown", ["-R", "-h", "65534:65534", fixture]).status).toBe(0);
+    chmodSync(join(fixture, "argv.log"), 0o666);
+    const runner = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--inh-caps=+setuid,+setgid", "--ambient-caps=+setuid,+setgid"];
+    const result = run(fixture, [], runner);
+    expect(result.stderr).toContain("the uid of the account keeps capabilities");
+    expect(result.status).toBe(5);
+    expect(result.report).toBe("old\n");
+  });
+});

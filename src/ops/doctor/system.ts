@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statfsSync, statSync, type Stats } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
+import { nodeReportFs, type ReportFs } from "../../sealed/integrity-report.js";
 import type { FileFacts } from "./checks.js";
 
 /** Everything doctor reads from the host; injected so tests never depend on the machine they run on. */
@@ -25,6 +26,8 @@ export interface DoctorSystem {
   env(name: string): string | undefined;
   /** Runs a system program without a shell and with a short timeout; `status: null` if it is missing or could not run. */
   run(program: SystemProgram, args: readonly string[]): ProgramResult;
+  /** Mount table and `report.json` for `sealed-integrity-report`, read as the service reads them. */
+  integrity: ReportFs;
 }
 
 export type SystemProgram = "df" | "diskutil" | "fdesetup" | "zfs";
@@ -130,6 +133,7 @@ export const nodeSystem: DoctorSystem = {
     const path = programPath(program);
     return path === undefined ? { status: null, stdout: "" } : runProgram(path, args);
   },
+  integrity: nodeReportFs,
 };
 
 /** Runs `path` with `PROGRAM_ENV`; a spawn error (missing, not executable, timeout) is `status: null`, never a throw. */
