@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -6,9 +6,10 @@ import { ScopeName } from "../config/scope-name.js";
 import { writeAtomically } from "../sealed/atomic-file.js";
 import { parseSignedStatement } from "../sealed/chain.js";
 import { entryDiff, manifestEpochs, manifestSeq, verifyManifestScope, type EpochAnswer, type GroupDiff, type ManifestPins } from "../sealed/manifest.js";
-import { checkPrivate, openPinStore, PinStoreError, withLock, type PinStore } from "../sealed/pin-store.js";
-import { verifySshSignature } from "../sealed/ssh-signature.js";
-import { MAX_MANIFEST_BYTES, ManifestSignature, Sha256, type IntegrityValues, type SealedManifest, type SshPublicKey } from "../sealed/statements.js";
+import { notInFuture } from "../sealed/operation.js";
+import { checkPrivate, openPinStore, PinStoreError, withLock } from "../sealed/pin-store.js";
+import { signatureKeyBlob, verifySshSignature } from "../sealed/ssh-signature.js";
+import { MAX_MANIFEST_BYTES, ManifestSignature, Sha256, sshKeyBlob, type IntegrityValues, type SealedManifest, type SshPublicKey } from "../sealed/statements.js";
 import { sha256Hex } from "./cli-sealed-dates.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { cliConfigPath } from "./cli-credentials.js";
@@ -178,28 +179,50 @@ export function readOwnLast(root: string, instance: string): OwnLast | null {
   return { manifest: parsed.manifest, sha256: sha256Hex(utf8(bytes, path)) };
 }
 
-/** `seq` exactly one above the own last, or the same bytes again (a second signer on this machine); S5 of 4f-1a. */
-function checkSeq(last: OwnLast | null, next: SealedManifest, sha256: string): boolean {
-  if (last === null) return false;
+/** How a draft's `seq` stands to the own last: the next one, the same bytes again, or a re-sign after a moved head. */
+type SeqKind = "next" | "repeat" | "resign";
+
+/**
+ * Every epoch per scope and tier of the own last also in `next`, none lower and at least one higher, of the same
+ * instance: the host's heads moved after the own last was signed (`409 sealed-head-moved`), so the same `seq` comes
+ * again with other bytes (R1 of the review of 4f-1d-2, decided by the orchestrator, 2026-11-15).
+ */
+function headsMoved(last: SealedManifest, next: SealedManifest): boolean {
+  let higher = false;
+  for (const old of last.epochs) {
+    const now = next.epochs.find((entry) => entry.scope === old.scope && entry.tier === old.tier);
+    if (now === undefined || now.epoch < old.epoch) return false;
+    if (now.epoch > old.epoch) higher = true;
+  }
+  return higher && last.instance === next.instance;
+}
+
+/** `seq` exactly one above the own last, the same bytes again (a second signer on this machine) or a re-sign after a moved head; S5 of 4f-1a. */
+function checkSeq(last: OwnLast | null, next: SealedManifest, sha256: string): SeqKind {
+  if (last === null) return "next";
   const rule = manifestSeq({ seq: last.manifest.seq, sha256: last.sha256 }, { seq: next.seq, sha256 });
   if (!rule.ok) {
-    const how = next.seq < last.manifest.seq ? "below the own last signed manifest" : "the seq of the own last signed manifest with other bytes";
+    if (next.seq === last.manifest.seq && headsMoved(last.manifest, next)) return "resign";
+    const how = next.seq < last.manifest.seq ? "below the own last signed manifest" : "the seq of the own last signed manifest with other bytes, and no re-sign after a moved head (every epoch of it kept, at least one higher)";
     throw new ManifestAlarm("sealed-manifest-seq", `the draft has seq ${String(next.seq)}, ${how} (seq ${String(last.manifest.seq)})`);
   }
   if (next.seq > last.manifest.seq + 1) throw new ManifestAlarm("sealed-manifest-seq", `the draft has seq ${String(next.seq)}, more than one above the own last signed manifest (seq ${String(last.manifest.seq)}); a host cannot spend the seq range ahead`);
-  return rule.repeat;
+  return rule.repeat ? "repeat" : "next";
+}
+
+/** Every scope pinned here for `instance`. */
+function pinnedScopes(root: string, instance: string): string[] {
+  try {
+    return readdirSync(join(root, instance), { withFileTypes: true }).filter((entry) => entry.isDirectory() && ScopeName.safeParse(entry.name).success).map((entry) => entry.name);
+  } catch (error) {
+    if (!missing(error)) throw error;
+    return [];
+  }
 }
 
 /** Every scope the draft names and every scope pinned here for `instance`: a pinned scope the draft leaves out is behind. */
 function scopesOf(root: string, instance: string, manifest: SealedManifest): string[] {
-  const named = manifest.epochs.map((entry) => entry.scope);
-  let pinned: string[] = [];
-  try {
-    pinned = readdirSync(join(root, instance), { withFileTypes: true }).filter((entry) => entry.isDirectory() && ScopeName.safeParse(entry.name).success).map((entry) => entry.name);
-  } catch (error) {
-    if (!missing(error)) throw error;
-  }
-  return [...new Set([...named, ...pinned])].sort();
+  return [...new Set([...manifest.epochs.map((entry) => entry.scope), ...pinnedScopes(root, instance)])].sort();
 }
 
 /** Per scope and tier the draft's epoch against the own pin history (`manifestEpochs`): fork and host behind are alarms, pin behind a stop. */
@@ -259,6 +282,8 @@ export interface CheckedDraft {
   first: boolean;
   /** The same bytes as the own last signed manifest. */
   repeat: boolean;
+  /** The same `seq` as the own last with other bytes after the host's heads moved (R1 of the review of 4f-1d-2). */
+  resign: boolean;
   diff: GroupDiff[];
 }
 
@@ -274,13 +299,13 @@ export function checkDraft(bytes: Buffer, instance: string, root: string): Check
   if (manifest.instance !== instance) throw new ManifestAlarm("sealed-instance-mismatch", `the draft names instance ${visible(manifest.instance)}, --instance is ${instance}`);
   const sha256 = sha256Hex(utf8(bytes, "the draft"));
   const last = fromStore(() => readOwnLast(root, instance));
-  const repeat = checkSeq(last, manifest, sha256);
+  const kind = checkSeq(last, manifest, sha256);
   checkEpochs(root, instance, manifest);
   const refused = unsignable(manifest.values);
   if (refused !== null) {
     throw new ManifestAlarm("sealed-manifest-mismatch", `${refused.lines.join("; ")}; ${refused.reason === "refused" ? REFUSED_HINT : STORE_HINT}`, refused.reason);
   }
-  return { manifest, bytes, sha256, first: last === null, repeat, diff: entryDiff(last?.manifest ?? null, manifest) };
+  return { manifest, bytes, sha256, first: last === null, repeat: kind === "repeat", resign: kind === "resign", diff: entryDiff(last?.manifest ?? null, manifest) };
 }
 
 function pinRoot(io: CommandIo, given: string | undefined): string {
@@ -301,6 +326,7 @@ function showChecked(io: CommandIo, draft: CheckedDraft): void {
     lines.push("every entry is shown: check the full content below entry by entry, not only what looks changed");
   }
   else if (draft.repeat) lines.push("the same bytes as the own last signed manifest: nothing changed");
+  else if (draft.resign) lines.push(`re-sign of seq ${String(draft.manifest.seq)} after head moved: the own last signed manifest has this seq with other bytes, every epoch of it is kept here and at least one is higher; the changes against it below`);
   else if (draft.diff.length === 0) lines.push("no change against the own last signed manifest");
   lines.push(...diffLines(draft.diff));
   lines.push("every host string is shown as a JSON string: quotes and control characters escaped (\\\" and \\u001b), bidi, zero-width and other invisible characters as [U+XXXX]; look-alike letters and private use characters are shown as they look");
@@ -327,7 +353,7 @@ function verify(args: string[], io: CommandIo): number {
     if (error instanceof ManifestAlarm) return alarmOut(io, values.json, error);
     throw error;
   }
-  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, first: draft.first, repeat: draft.repeat, diff: diffJson(draft.diff) }, () => {
+  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, first: draft.first, repeat: draft.repeat, resign: draft.resign, diff: diffJson(draft.diff) }, () => {
     showChecked(io, draft);
   });
   return EXIT.ok;
@@ -464,16 +490,22 @@ function takers(io: CommandIo, input: { key: string; sshKeygen: string | undefin
   return taken;
 }
 
-/** The `signing_key` of every recipient of the newest pinned epochs of `store`: a key that is also a holder's counts for no manifest. */
-function holderSigningKeys(store: PinStore): SshPublicKey[] {
-  const pinned = fromStore(() => store.pinned());
-  return [pinned.strict, pinned.standard].flatMap((epoch) => epoch?.set.recipients ?? []).flatMap((recipient) => ("signing_key" in recipient ? [recipient.signing_key] : []));
+type Entry = z.infer<typeof ManifestSignature>;
+
+/**
+ * The `signing_key` of every recipient of the newest pinned epochs of every scope pinned here for `instance`, as the host
+ * takes them from every stored head (R5 of the review of 4f-1d-2): a key that is also a holder's counts for no manifest.
+ */
+function holderKeysOf(root: string, instance: string): SshPublicKey[] {
+  return pinnedScopes(root, instance).flatMap((scope) => {
+    const pinned = fromStore(() => openPinStore({ root, instance, scope, create: false }).pinned());
+    return [pinned.strict, pinned.standard].flatMap((epoch) => epoch?.set.recipients ?? []).flatMap((recipient) => ("signing_key" in recipient ? [recipient.signing_key] : []));
+  });
 }
 
 /** One signature over the draft, checked with `verifyManifestScope` against the pinned strict epoch of every scope that took the key. */
-async function checkedSignature(taken: readonly Taker[], instance: string, bytes: Buffer, signature: string): Promise<z.infer<typeof ManifestSignature>[]> {
-  const holderKeys = taken.flatMap((entry) => holderSigningKeys(entry.start.store));
-  const entries: z.infer<typeof ManifestSignature>[] = [];
+async function checkedSignature(taken: readonly Taker[], instance: string, holderKeys: readonly SshPublicKey[], bytes: Buffer, signature: string): Promise<Entry[]> {
+  const entries: Entry[] = [];
   for (const { scope, start } of taken) {
     const sha256 = fromStore(() => start.store.pinned().strict?.sha256);
     if (sha256 === undefined) throw new CommandError("sealed-pin-behind", `no strict epoch of ${scope} is pinned here; run groundnote sealed chain pin first`);
@@ -498,19 +530,40 @@ async function confirmShown(io: CommandIo, draft: CheckedDraft): Promise<void> {
   if (draft.diff.length === 0) await confirm(io, `sign seq ${seq} with no change against the own last signed manifest`);
 }
 
+/** The public key of `--key` (a key file or its `.pub`), which `signingStart` already found among the signers. */
+function publicKeyOf(keyFile: string): string {
+  return readFileSync(keyFile.endsWith(".pub") ? keyFile : `${keyFile}.pub`, "utf8").trim().split(" ").slice(0, 2).join(" ");
+}
+
 /**
- * Under `manifest.lock` of the instance (read again there): the `seq` rule against the own last manifest, the signatures
- * file merged and written, then the own last manifest, so it is kept only after every signature was checked.
+ * The signatures file with this run's entries (R2 of the review of 4f-1d-2): the host takes exactly one per scope, so
+ * an entry of the same scope by the same key is replaced (an ECDSA key signs anew each time), one by another key is a
+ * usage error, as are a file of another draft and more than 512 entries. Run before signing and again under the lock.
  */
-function keep(root: string, instance: string, draft: CheckedDraft, path: string, entries: readonly z.infer<typeof ManifestSignature>[]): z.infer<typeof ManifestSignature>[] {
+function mergeSignatures(path: string, sha256: string, key: string, entries: readonly Entry[]): Entry[] {
+  const before = existsSync(path) ? readSignatures(path, sha256) : [];
+  const own = sshKeyBlob(key);
+  for (const old of before) {
+    if (!entries.some((entry) => entry.scope === old.scope)) continue;
+    if (signatureKeyBlob(old.signature)?.equals(own) !== true) throw new CommandUsageError(`${path} holds a signature of another key for ${quoted(old.scope)}; the host takes one signature per scope, so that scope is signed already: use another --signatures file or sign only other scopes`);
+  }
+  const merged = [...before.filter((old) => !entries.some((entry) => entry.scope === old.scope)), ...entries];
+  if (merged.length > 512) throw new CommandUsageError(`${path} would hold more than 512 signatures; nothing written`);
+  return merged;
+}
+
+/**
+ * Under `manifest.lock` of the instance (read again there): the `seq` rule against the own last manifest and the
+ * signatures file checked again, then the own last manifest written and only then the signatures file, so a failure
+ * between the two leaves the anchor moved on and no signature out (S3 of the security review of 4f-1d-2).
+ */
+function keep(root: string, instance: string, draft: CheckedDraft, path: string, key: string, entries: readonly Entry[]): Entry[] {
   return fromStore(() =>
     withLock(join(root, instance), "manifest", () => {
-      const repeat = checkSeq(readOwnLast(root, instance), draft.manifest, draft.sha256);
-      const before = existsSync(path) ? readSignatures(path, draft.sha256) : [];
-      const merged = [...before, ...entries.filter((entry) => !before.some((old) => old.scope === entry.scope && old.signature === entry.signature))];
-      if (merged.length > 512) throw new CommandUsageError(`${path} would hold more than 512 signatures; nothing written`);
+      const kind = checkSeq(readOwnLast(root, instance), draft.manifest, draft.sha256);
+      const merged = mergeSignatures(path, draft.sha256, key, entries);
+      if (kind !== "repeat") writeAtomically(join(root, instance), MANIFEST_FILE, utf8(draft.bytes, "the draft"));
       writeAtomically(dirname(path), basename(path), `${JSON.stringify({ format: SIGNATURES_FORMAT, statement_sha256: draft.sha256, signatures: merged })}\n`);
-      if (!repeat) writeAtomically(join(root, instance), MANIFEST_FILE, utf8(draft.bytes, "the draft"));
       return merged;
     }),
   );
@@ -540,15 +593,27 @@ async function sign(args: string[], io: CommandIo, sshSign: SignBytes): Promise<
     throw error;
   }
   const taken = takers(io, { key: values.key, sshKeygen: values["ssh-keygen"], root, instance }, draft.manifest);
+  const first = taken[0];
+  if (first === undefined) throw new Error("sealed: takers returned no scope");
+  const future = notInFuture(draft.manifest.at, new Date());
+  if (!future.ok) throw new CommandError(future.code, "the draft's at lies in the future of this clock; nothing signed");
+  const key = publicKeyOf(first.start.keyFile);
+  const path = resolve(io.cwd, values.signatures ?? join(dirname(file), `${basename(file, ".json")}.signatures.json`));
+  // R7 of the review of 4f-1d-2: a signatures file that cannot take this run's entries is refused before anything is asked.
+  mergeSignatures(path, draft.sha256, key, taken.map((entry) => ({ scope: entry.scope, signature: "" })));
   showChecked(io, draft);
   io.stderr(`signing for ${taken.map((entry) => quoted(entry.scope)).join(", ")}\n`);
   await confirmShown(io, draft);
-  const first = taken[0];
-  if (first === undefined) throw new Error("sealed: takers returned no scope");
   const signature = await sshSign(first.start.keygen, first.start.keyFile, NAMESPACE, draft.bytes, io);
-  const entries = await checkedSignature(taken, instance, draft.bytes, signature);
-  const path = resolve(io.cwd, values.signatures ?? join(dirname(file), `${basename(file, ".json")}.signatures.json`));
-  const merged = keep(root, instance, draft, path, entries);
+  const entries = await checkedSignature(taken, instance, holderKeysOf(root, instance), draft.bytes, signature);
+  let merged: Entry[];
+  try {
+    merged = keep(root, instance, draft, path, key, entries);
+  } catch (error) {
+    // R3 of the review of 4f-1d-2: the seq rule read again under the lock raises the same alarm as before it.
+    if (error instanceof ManifestAlarm) return alarmOut(io, values.json, error);
+    throw error;
+  }
   emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, scopes: entries.map((entry) => entry.scope), signatures: path, count: merged.length }, () => {
     io.stderr(`signed seq ${String(draft.manifest.seq)} for ${entries.map((entry) => quoted(entry.scope)).join(", ")}; ${String(merged.length)} signature(s) in ${path}. On the host: groundnote sealed manifest submit <draft> --signatures <file>\n`);
   });

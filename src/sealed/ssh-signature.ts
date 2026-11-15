@@ -37,7 +37,7 @@ export function sshFingerprint(key: SshPublicKey): SshFingerprint {
 }
 
 /** The public key blob a `-----BEGIN SSH SIGNATURE-----` block names (PROTOCOL.sshsig), or null if it is no such block. */
-function signatureKeyBlob(signature: string): Buffer | null {
+export function signatureKeyBlob(signature: string): Buffer | null {
   const body = ARMOR.exec(signature)?.[1];
   if (body === undefined) return null;
   const raw = Buffer.from(body.replace(/\n/g, ""), "base64");
