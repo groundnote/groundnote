@@ -6203,7 +6203,12 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   the host's word and the full content must be checked, since nothing writes `manifest.json` before 4f-1d-2 (S2); a
   signatures file that is not UTF-8 is a usage error like one that is not JSON, a `seq` below the own last is named
   so (R6); the `diff` of `--json` names `outside_store` (R4); help and messages name the signatures file's form and
-  `ssh-keygen -Y sign -n groundnote-sealed-manifest`, not `sign` (R2). Tests: `test/ops/sealed-manifest.test.ts` (R17 among
+  `ssh-keygen -Y sign -n groundnote-sealed-manifest`, not `sign` (R2). After its follow-up round (review and security
+  review condition, decided by the orchestrator, 2026-11-15): `submit` answers a draft that is too large or does not
+  parse with the alarm of `verify`, exit 3 (R7); an own last manifest that cannot be read is
+  `sealed-pin-store-corrupt`, exit 1, a directory in its place `sealed-pin-store-permissions` as `checkPrivate` names
+  it (R8); the lines of a refusal, the heads of `draft` and `submitted_at` and the scopes of `show` go through
+  `quoted()` too (S5, S6), `heads[].scope` parsed as `ScopeName`; help and display name the JSON escapes (R9). Tests: `test/ops/sealed-manifest.test.ts` (R17 among
   them), `test/ops/doctor-manifest.test.ts`. Left for **4f-1d-2**: `sign` (per-group `ja`, the first `seq`'s own
   `ja`, `signingStart` per scope, one `sshSignWith`, `verifyManifestScope`, the lock `manifest.lock`, the own last
   manifest written after every signature was checked), `--expect` of `verify` and `sign`, the image digest file of
