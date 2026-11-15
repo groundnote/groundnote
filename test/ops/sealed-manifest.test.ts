@@ -7,10 +7,10 @@ import { runCommand } from "../../src/ops/cli-run.js";
 import { diffLines, SIGNATURES_FORMAT } from "../../src/ops/cli-sealed-manifest.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import type { GroupDiff } from "../../src/sealed/manifest.js";
-import type { IntegrityValues, RecipientSet, SealedManifest, StrictRecipientSet } from "../../src/sealed/statements.js";
+import { MAX_MANIFEST_BYTES, type IntegrityValues, type RecipientSet, type SealedManifest, type StrictRecipientSet } from "../../src/sealed/statements.js";
 import { tempDir } from "../support/db.js";
 import { REPORT_VALUES } from "../support/integrity.js";
-import { chainKeys, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { chainKeys, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { sha256Hex } from "../../src/ops/cli-sealed-dates.js";
 
 // `groundnote sealed manifest draft|show|submit|verify` (architecture.md §16.16, 4f-1d-1) with a stubbed ops socket and a
@@ -101,7 +101,8 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
     const r = await verify(pins([strict1]), manifest(4));
     expect(r.code).toBe(0);
     expect(r.err).toContain("FIRST manifest on this machine");
-    expect(r.err).toContain("seq 4 is the host's word");
+    expect(r.err).toContain("seq 4 is only the host's word");
+    expect(r.err).toContain("check the full content below entry by entry");
     expect(r.err).toContain("image: 1 added, 0 removed, 0 changed");
     expect(r.err).toContain("epochs: 1 added");
     expect(r.err).toContain("look-alike letters and private use characters are shown as they look");
@@ -114,9 +115,9 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
     const line = JSON.parse(r.out) as { seq: number; first: boolean; diff: GroupDiff[] };
     expect(line).toMatchObject({ seq: 4, first: false });
     expect(line.diff.map((group) => group.group)).toEqual(["docker_group", "docker_socket"]);
-    expect(line.diff[0]).toMatchObject({ added: [{ key: "carla" }], removed: [{ key: "bert" }], changed: [] });
+    expect(line.diff[0]).toEqual({ group: "docker_group", added: [{ key: "carla", value: "carla", outside_store: false }], removed: [{ key: "bert", value: "bert", outside_store: false }], changed: [] });
     const human = await verify(pins([strict1], last), manifest(4, { docker_group: ["anna", "carla"] }));
-    expect(human.err).toContain("docker_group: 1 added, 1 removed, 0 changed\n  + carla \"carla\"\n  - bert \"bert\"");
+    expect(human.err).toContain("docker_group: 1 added, 1 removed, 0 changed\n  + \"carla\" \"carla\"\n  - \"bert\" \"bert\"");
     expect(human.err).not.toContain("image:");
   });
 
@@ -186,12 +187,53 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
     }];
     const text = diffLines(diff).join("\n");
     for (const hidden of ["\u001b", "\u202e", "\u200b"]) expect(text).not.toContain(hidden);
-    expect(text.match(/a\[U\+001B\]\[2Jb\[U\+202E\]c\[U\+200B\]d/gu)).toHaveLength(9);
+    expect(text.match(/a\\u001b\[2Jb\[U\+202E\]c\[U\+200B\]d/gu)).toHaveLength(9);
     expect(text).toContain("(a revision installed from a file outside the store)");
   });
 
   it("names the exit codes in --help", () => {
     expect(commandHelp("sealed manifest")).toMatch(/Exit codes: 0 checked; 1 .*; 2 usage; 3 an alarm/u);
+  });
+
+  it("S1 of the review: a quote in a host string or an entry key cannot close it and forge fields after it", async () => {
+    const forged = `1000:1000", privileged: false, read_only: true, x: "`;
+    const sshd = [{ path: `/etc/ssh/a" b`, sha256: "6".repeat(64) }];
+    const r = await verify(pins([strict1], manifest(1)), manifest(2, { start: { ...REPORT_VALUES.start, user: forged }, files: { ...REPORT_VALUES.files, sshd } }));
+    expect(r.code).toBe(0);
+    expect(r.err).toContain(`"user": "1000:1000\\", privileged: false, read_only: true, x: \\""`);
+    expect(r.err).toContain(`  + "sshd:/etc/ssh/a\\" b" {"path": "/etc/ssh/a\\" b"`);
+    expect(r.err).not.toContain(`"1000:1000", privileged`);
+  });
+
+  it("R3: refuses a refused TrustedUserCAKeys file and an overlay directory another account owns", async () => {
+    const accounts = { ...REPORT_VALUES.accounts, ca_keys: { path: "/etc/ssh/ca.pub", owner: null, mode: null, keys: [], refused: "unsafe-path" as const } };
+    const ca = await verify(pins([strict1]), manifest(1, { accounts }), true);
+    expect([ca.code, JSON.parse(ca.out)]).toEqual([3, expect.objectContaining({ error: "sealed-manifest-mismatch", reason: "refused" })]);
+    expect(ca.err).toContain("TrustedUserCAKeys: /etc/ssh/ca.pub refused (unsafe-path)");
+    const owned = await verify(pins([strict1]), manifest(1, { stores: [{ path: "/var/lib/docker", owner: "root", mode: "0710" }, { path: "/var/lib/docker/overlay2", owner: "dockremap", mode: "0700" }] }), true);
+    expect(JSON.parse(owned.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "store" });
+    expect(owned.err).toContain("store /var/lib/docker/overlay2 is dockremap 0700");
+  });
+
+  it("R6: a seq below the own last says so, never 'with other bytes'", async () => {
+    const r = await verify(pins([strict1], manifest(3)), manifest(2));
+    expect(r.err).toContain("the draft has seq 2, below the own last signed manifest (seq 3)");
+    expect(r.err).not.toContain("with other bytes");
+  });
+
+  it("R5: a standard pin the draft leaves out is host behind; an own last manifest that does not parse is pin-store-corrupt", async () => {
+    const standard = standardSet(keys, 1, 1);
+    const behind = await verify(pins([strict1, standard]), manifest(1), true);
+    expect([behind.code, (JSON.parse(behind.out) as { error: string }).error]).toEqual([3, "sealed-host-behind-pin"]);
+    const root = pins([strict1]);
+    writeFileSync(join(root, "inst-a", "manifest.json"), "{}", { mode: 0o600 });
+    const corrupt = await verify(root, manifest(1), true);
+    expect([corrupt.code, (JSON.parse(corrupt.out) as { error: string }).error]).toEqual([1, "sealed-pin-store-corrupt"]);
+  });
+
+  it("S4: reads a draft only up to its bound and refuses a larger one", async () => {
+    const r = await verify(pins([strict1]), "x".repeat(MAX_MANIFEST_BYTES + 1), true);
+    expect([r.code, (JSON.parse(r.out) as { error: string }).error]).toEqual([3, "sealed-statement-invalid"]);
   });
 });
 
@@ -232,8 +274,9 @@ describe("groundnote sealed manifest draft|show|submit (16.16 4f-1d)", () => {
     const c = cli();
     const statement = bytesOf(manifest(4));
     const { draft, sigs } = submitFiles(c, statement);
-    expect(await sealed(c, ["submit", draft, "--signatures", sigs], { "POST /ops/sealed/manifest": { status: 201, body: { seq: 4, statement_sha256: "b".repeat(64) } } })).toBe(0);
+    expect(await sealed(c, ["submit", draft, "--signatures", sigs], { "POST /ops/sealed/manifest": { status: 201, body: { seq: 4, statement_sha256: sha256Hex(statement) } } })).toBe(0);
     expect(c.posts).toEqual([{ statement, signatures: [expect.objectContaining({ scope: "acme" })] }]);
+    expect(c.err()).toContain("stored integrity manifest seq 4");
     const other = cli();
     const files = submitFiles(other, statement, bytesOf(manifest(5)));
     expect(await sealed(other, ["submit", files.draft, "--signatures", files.sigs])).toBe(2);
@@ -252,5 +295,39 @@ describe("groundnote sealed manifest draft|show|submit (16.16 4f-1d)", () => {
     expect(fork.err()).toContain("ALARM sealed-chain-fork");
     expect(JSON.parse(fork.out())).toMatchObject({ error: "sealed-chain-fork" });
     expect(existsSync(join(fork.io.cwd, "manifest-5.json"))).toBe(false);
+  });
+
+  it("R5: 409 sealed-head-moved under --json is one line with its code", async () => {
+    const c = cli();
+    const files = submitFiles(c, bytesOf(manifest(4)));
+    expect(await sealed(c, ["submit", files.draft, "--signatures", files.sigs, "--json"], { "POST /ops/sealed/manifest": { status: 409, body: { error: "sealed-head-moved" } } })).toBe(1);
+    expect(JSON.parse(c.out())).toMatchObject({ error: "sealed-head-moved" });
+  });
+
+  it("S3 of the review: an answer naming another seq or hash than the draft sent is an alarm", async () => {
+    const statement = bytesOf(manifest(4));
+    for (const answer of [{ seq: 5, statement_sha256: sha256Hex(statement) }, { seq: 4, statement_sha256: "b".repeat(64) }]) {
+      const c = cli();
+      const files = submitFiles(c, statement);
+      expect(await sealed(c, ["submit", files.draft, "--signatures", files.sigs, "--json"], { "POST /ops/sealed/manifest": { status: 201, body: answer } })).toBe(3);
+      expect(JSON.parse(c.out())).toMatchObject({ error: "sealed-manifest-mismatch", reason: "answer" });
+    }
+  });
+
+  it("R5, R6, S4: a signatures file that is not JSON, not UTF-8 or too large and a draft too large are refused before anything is sent", async () => {
+    const statement = bytesOf(manifest(4));
+    for (const content of [Buffer.from("{not json"), Buffer.from([0xff, 0xfe, 0x7b, 0x7d]), Buffer.alloc(512 * 4_352 + 1, 0x20)]) {
+      const c = cli();
+      const files = submitFiles(c, statement);
+      writeFileSync(files.sigs, content);
+      expect(await sealed(c, ["submit", files.draft, "--signatures", files.sigs])).toBe(2);
+      expect(c.posts).toEqual([]);
+    }
+    const big = cli();
+    const files = submitFiles(big, statement);
+    writeFileSync(files.draft, "x".repeat(MAX_MANIFEST_BYTES + 1));
+    expect(await sealed(big, ["submit", files.draft, "--signatures", files.sigs, "--json"])).toBe(1);
+    expect(JSON.parse(big.out())).toMatchObject({ error: "sealed-statement-invalid" });
+    expect(big.posts).toEqual([]);
   });
 });

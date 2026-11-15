@@ -6192,8 +6192,18 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   file names account, path and reason and the RHEL `operator` limit; the signatures file is
   `{format: "groundnote-sealed-manifest-signatures/1", statement_sha256, signatures}`, bound to the draft by the
   SHA-256 of its bytes; on `409 sealed-head-moved` `submit` stops with exit 1 and names `verify` for the new draft, on
-  `409 sealed-chain-fork` it is the alarm with exit 3; the strings of a diff entry go through `shown()`, which passes
-  every string leaf and every object key through `visible()`. Tests: `test/ops/sealed-manifest.test.ts` (R17 among
+  `409 sealed-chain-fork` it is the alarm with exit 3; the strings of a diff entry go through `shown()`, which writes
+  every string leaf, every object key and every entry key as a JSON string and then passes it through `visible()`, so
+  a `"` of the host cannot close a string and forge the fields after it (S1 of the security review of 4f-1d-1). After
+  its review (review and security review condition, decided by the orchestrator, 2026-11-15): every file of the host
+  or the user is read only up to its bound and one byte more, the draft and the own last manifest up to
+  `MAX_MANIFEST_BYTES`, the signatures file up to 512 × 4352 bytes (S4); `submit` compares `seq` and
+  `statement_sha256` of the answer with the draft it sent, another value the alarm `sealed-manifest-mismatch` with
+  `reason` `answer`, exit 3 (S3); without an own last manifest `verify` and the doctor remedy say that `seq` is only
+  the host's word and the full content must be checked, since nothing writes `manifest.json` before 4f-1d-2 (S2); a
+  signatures file that is not UTF-8 is a usage error like one that is not JSON, a `seq` below the own last is named
+  so (R6); the `diff` of `--json` names `outside_store` (R4); help and messages name the signatures file's form and
+  `ssh-keygen -Y sign -n groundnote-sealed-manifest`, not `sign` (R2). Tests: `test/ops/sealed-manifest.test.ts` (R17 among
   them), `test/ops/doctor-manifest.test.ts`. Left for **4f-1d-2**: `sign` (per-group `ja`, the first `seq`'s own
   `ja`, `signingStart` per scope, one `sshSignWith`, `verifyManifestScope`, the lock `manifest.lock`, the own last
   manifest written after every signature was checked), `--expect` of `verify` and `sign`, the image digest file of

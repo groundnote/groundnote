@@ -95,6 +95,7 @@ describe("doctor sealed-manifest", () => {
     expect(finding.remedy).toContain("groundnote sealed manifest draft");
     expect(finding.remedy).toContain("groundnote sealed manifest submit");
     expect(finding.remedy).not.toContain("/ops/sealed/manifest");
+    expect(finding.remedy).toContain("check the full content");
   });
 
   it("fails when the report differs from the manifest, naming the fields and never a value", async () => {

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -24,11 +24,13 @@ import { ManifestAnswer } from "./doctor/manifest-checks.js";
 const NAMESPACE = "groundnote-sealed-manifest";
 /** The own last signed manifest, its signed bytes, in the pin store's directory of the instance (S5). */
 export const MANIFEST_FILE = "manifest.json";
-/** The file `sign` writes and `submit` reads: the signatures of one draft, bound to it by the hash of its bytes. */
+/** The file `submit` reads (and `sign` of 4f-1d-2 writes): the signatures of one draft, bound to it by the hash of its bytes. */
 export const SIGNATURES_FORMAT = "groundnote-sealed-manifest-signatures/1";
 /** The directories that hold a store's overlays (S13): the rule applies to them, not to the roots beside them. */
 const OVERLAY_DIRS = new Set(["overlay2", "io.containerd.snapshotter.v1.overlayfs"]);
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+/** A signatures file: at most 512 entries of a scope name and a signature of at most 4096 characters, with room for JSON. */
+const MAX_SIGNATURES_BYTES = 512 * 4_352;
 
 const DraftAnswer = z
   .object({
@@ -41,7 +43,7 @@ const DraftAnswer = z
 const SubmitAnswer = z.object({ seq: z.number().int().positive(), statement_sha256: Sha256 }).strict();
 export const SignaturesFile = z.object({ format: z.literal(SIGNATURES_FORMAT), statement_sha256: Sha256, signatures: z.array(ManifestSignature).min(1).max(512) }).strict();
 
-type AlarmReason = "refused" | "store";
+type AlarmReason = "refused" | "store" | "answer";
 
 /** Exit 3: the draft or the host's answer is not what the pins and the own last manifest allow. */
 export class ManifestAlarm extends Error {
@@ -67,11 +69,26 @@ function missing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-function readBytes(path: string, what: string): Buffer {
+/**
+ * A file of the host or the user read up to `max` bytes and one more, never whole (S4 of the review of 4f-1d-1): null
+ * when it holds more than `max`.
+ */
+function readBounded(path: string, what: string, max: number): Buffer | null {
+  let fd: number | undefined;
   try {
-    return readFileSync(path);
+    fd = openSync(path, "r");
+    const buffer = Buffer.alloc(max + 1);
+    let filled = 0;
+    let read = 1;
+    while (read > 0 && filled < buffer.length) {
+      read = readSync(fd, buffer, filled, buffer.length - filled, null);
+      filled += read;
+    }
+    return filled > max ? null : buffer.subarray(0, filled);
   } catch {
     throw new CommandUsageError(`cannot read the ${what} ${path}`);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -83,11 +100,19 @@ function utf8(bytes: Buffer, path: string): string {
   }
 }
 
-/** A host text as it looks, every string leaf through `visible()` (S2 of 4f-1a), so no character can hide an entry. */
+/**
+ * A host string as a JSON string made visible: quotes and backslashes escaped, so a `"` cannot close the string and
+ * forge the fields after it (S1 of the security review of 4f-1d-1), then every invisible code point as `[U+XXXX]`.
+ */
+function quoted(text: string): string {
+  return visible(JSON.stringify(text));
+}
+
+/** A host text as it looks, every string leaf and key through `quoted()` (S2 of 4f-1a), so no character can hide an entry. */
 export function shown(value: unknown): string {
-  if (typeof value === "string") return `"${visible(value)}"`;
+  if (typeof value === "string") return quoted(value);
   if (Array.isArray(value)) return `[${value.map(shown).join(", ")}]`;
-  if (isRecord(value)) return `{${Object.entries(value).map(([key, entry]) => `${visible(key)}: ${shown(entry)}`).join(", ")}}`;
+  if (isRecord(value)) return `{${Object.entries(value).map(([key, entry]) => `${quoted(key)}: ${shown(entry)}`).join(", ")}}`;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return "null";
 }
@@ -98,11 +123,21 @@ export function diffLines(diffs: readonly GroupDiff[]): string[] {
   const mark = (outside: boolean): string => (outside ? "  (a revision installed from a file outside the store)" : "");
   for (const diff of diffs) {
     lines.push(`${diff.group}: ${String(diff.added.length)} added, ${String(diff.removed.length)} removed, ${String(diff.changed.length)} changed`);
-    for (const entry of diff.added) lines.push(`  + ${visible(entry.key)} ${shown(entry.value)}${mark(entry.outsideStore)}`);
-    for (const entry of diff.removed) lines.push(`  - ${visible(entry.key)} ${shown(entry.value)}`);
-    for (const entry of diff.changed) lines.push(`  ~ ${visible(entry.key)} ${shown(entry.before)} -> ${shown(entry.after)}${mark(entry.outsideStore)}`);
+    for (const entry of diff.added) lines.push(`  + ${quoted(entry.key)} ${shown(entry.value)}${mark(entry.outsideStore)}`);
+    for (const entry of diff.removed) lines.push(`  - ${quoted(entry.key)} ${shown(entry.value)}`);
+    for (const entry of diff.changed) lines.push(`  ~ ${quoted(entry.key)} ${shown(entry.before)} -> ${shown(entry.after)}${mark(entry.outsideStore)}`);
   }
   return lines;
+}
+
+/** The diff of a `--json` line, its field names in the CLI's snake case (R4 of the review of 4f-1d-1). */
+function diffJson(diffs: readonly GroupDiff[]): unknown[] {
+  return diffs.map((diff) => ({
+    group: diff.group,
+    added: diff.added.map((entry) => ({ key: entry.key, value: entry.value, outside_store: entry.outsideStore })),
+    removed: diff.removed.map((entry) => ({ key: entry.key, value: entry.value, outside_store: entry.outsideStore })),
+    changed: diff.changed.map((entry) => ({ key: entry.key, before: entry.before, after: entry.after, outside_store: entry.outsideStore })),
+  }));
 }
 
 function parseManifest(bytes: Buffer): { ok: true; manifest: SealedManifest } | { ok: false; code: string } {
@@ -127,9 +162,9 @@ export function readOwnLast(root: string, instance: string): OwnLast | null {
   }
   checkPrivate(root, "dir");
   checkPrivate(join(root, instance), "dir");
-  const bytes = readFileSync(path);
-  const parsed = parseManifest(bytes);
-  if (!parsed.ok || parsed.manifest.instance !== instance) throw new PinStoreError("sealed-pin-store-corrupt", `${path} holds no signed manifest of ${instance}`);
+  const bytes = readBounded(path, "own last signed manifest", MAX_MANIFEST_BYTES);
+  const parsed = bytes === null ? null : parseManifest(bytes);
+  if (bytes === null || parsed === null || !parsed.ok || parsed.manifest.instance !== instance) throw new PinStoreError("sealed-pin-store-corrupt", `${path} holds no signed manifest of ${instance}`);
   return { manifest: parsed.manifest, sha256: sha256Hex(utf8(bytes, path)) };
 }
 
@@ -137,7 +172,10 @@ export function readOwnLast(root: string, instance: string): OwnLast | null {
 function checkSeq(last: OwnLast | null, next: SealedManifest, sha256: string): boolean {
   if (last === null) return false;
   const rule = manifestSeq({ seq: last.manifest.seq, sha256: last.sha256 }, { seq: next.seq, sha256 });
-  if (!rule.ok) throw new ManifestAlarm("sealed-manifest-seq", `the draft has seq ${String(next.seq)}, the own last signed manifest seq ${String(last.manifest.seq)} with other bytes`);
+  if (!rule.ok) {
+    const how = next.seq < last.manifest.seq ? "below the own last signed manifest" : "the seq of the own last signed manifest with other bytes";
+    throw new ManifestAlarm("sealed-manifest-seq", `the draft has seq ${String(next.seq)}, ${how} (seq ${String(last.manifest.seq)})`);
+  }
   if (next.seq > last.manifest.seq + 1) throw new ManifestAlarm("sealed-manifest-seq", `the draft has seq ${String(next.seq)}, more than one above the own last signed manifest (seq ${String(last.manifest.seq)}); a host cannot spend the seq range ahead`);
   return rule.repeat;
 }
@@ -248,7 +286,10 @@ function instanceOf(value: string | undefined): string {
 /** The checked draft on stderr: the `seq` rule, then only the changes against the own last signed manifest. */
 function showChecked(io: CommandIo, draft: CheckedDraft): void {
   const lines = [`draft seq ${String(draft.manifest.seq)} of ${draft.manifest.instance}, at ${visible(draft.manifest.at)}: epochs equal to the pins here, nothing refused`];
-  if (draft.first) lines.push(`FIRST manifest on this machine: no own last signed manifest to compare with, so every entry is shown; seq ${String(draft.manifest.seq)} is the host's word`);
+  if (draft.first) {
+    lines.push(`FIRST manifest on this machine: no own last signed manifest to compare with, so seq ${String(draft.manifest.seq)} is only the host's word and the seq bound does not hold`);
+    lines.push("every entry is shown: check the full content below entry by entry, not only what looks changed");
+  }
   else if (draft.repeat) lines.push("the same bytes as the own last signed manifest: nothing changed");
   else if (draft.diff.length === 0) lines.push("no change against the own last signed manifest");
   lines.push(...diffLines(draft.diff));
@@ -267,15 +308,16 @@ function verify(args: string[], io: CommandIo): number {
   if (positionals.length > 0 || values.file === undefined) throw new CommandUsageError("sealed manifest verify needs --file <draft> and --instance <name>");
   const instance = instanceOf(values.instance);
   const file = resolve(io.cwd, values.file);
-  const bytes = readBytes(file, "draft");
   let draft: CheckedDraft;
   try {
+    const bytes = readBounded(file, "draft", MAX_MANIFEST_BYTES);
+    if (bytes === null) throw new ManifestAlarm("sealed-statement-invalid", `the draft holds more than ${String(MAX_MANIFEST_BYTES)} bytes`);
     draft = checkDraft(bytes, instance, pinRoot(io, values["pin-dir"]));
   } catch (error) {
     if (error instanceof ManifestAlarm) return alarmOut(io, values.json, error);
     throw error;
   }
-  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, first: draft.first, repeat: draft.repeat, diff: draft.diff }, () => {
+  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, first: draft.first, repeat: draft.repeat, diff: diffJson(draft.diff) }, () => {
     showChecked(io, draft);
   });
   return EXIT.ok;
@@ -333,15 +375,17 @@ async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<
 }
 
 function readSignatures(path: string, statementSha256: string): z.infer<typeof SignaturesFile>["signatures"] {
+  const bytes = readBounded(path, "signatures file", MAX_SIGNATURES_BYTES);
+  if (bytes === null) throw new CommandUsageError(`${path} holds more than ${String(MAX_SIGNATURES_BYTES)} bytes`);
   let value: unknown;
   try {
-    value = JSON.parse(utf8(readBytes(path, "signatures file"), path));
-  } catch (error) {
-    if (error instanceof SyntaxError) throw new CommandUsageError(`${path} is not JSON`);
-    throw error;
+    value = JSON.parse(STRICT_UTF8.decode(bytes));
+  } catch {
+    // Not UTF-8 and not JSON alike (R6 of the review of 4f-1d-1): either way no signatures file.
+    throw new CommandUsageError(`${path} is not JSON`);
   }
   const parsed = SignaturesFile.safeParse(value);
-  if (!parsed.success) throw new CommandUsageError(`${path} is no signatures file of sealed manifest sign`);
+  if (!parsed.success) throw new CommandUsageError(`${path} is no signatures file {format: "${SIGNATURES_FORMAT}", statement_sha256, signatures: [{scope, signature}]}`);
   if (parsed.data.statement_sha256 !== statementSha256) throw new CommandUsageError(`${path} holds the signatures of another draft`);
   return parsed.data.signatures;
 }
@@ -354,8 +398,13 @@ async function submit(args: string[], io: CommandIo, ops: () => OpsCall): Promis
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, signatures: { type: "string" } } });
   if (positionals.length !== 1 || values.signatures === undefined) throw new CommandUsageError("sealed manifest submit needs the draft and --signatures <file>");
   const file = resolve(io.cwd, positionals[0] ?? "");
-  const statement = utf8(readBytes(file, "draft"), file);
-  const signatures = readSignatures(resolve(io.cwd, values.signatures), sha256Hex(statement));
+  const bytes = readBounded(file, "draft", MAX_MANIFEST_BYTES);
+  if (bytes === null) throw new CommandError("sealed-statement-invalid", `${file} holds more than ${String(MAX_MANIFEST_BYTES)} bytes; nothing sent`);
+  const parsed = parseManifest(bytes);
+  if (!parsed.ok) throw new CommandError(parsed.code, `${file} is no canonical integrity manifest; nothing sent`);
+  const statement = utf8(bytes, file);
+  const sha256 = sha256Hex(statement);
+  const signatures = readSignatures(resolve(io.cwd, values.signatures), sha256);
   let body: unknown;
   try {
     body = await callOps(ops, "sealedManifestSubmit", { body: { statement, signatures } });
@@ -370,6 +419,10 @@ async function submit(args: string[], io: CommandIo, ops: () => OpsCall): Promis
     throw error;
   }
   const answer = answerOf(SubmitAnswer, body, "submit");
+  // S3 of the review of 4f-1d-1: the host names what it stored; anything other than the draft sent is its word against ours.
+  if (answer.seq !== parsed.manifest.seq || answer.statement_sha256 !== sha256) {
+    return alarmOut(io, values.json, new ManifestAlarm("sealed-manifest-mismatch", `the host answers seq ${String(answer.seq)} and hash ${answer.statement_sha256} for the draft of seq ${String(parsed.manifest.seq)} and hash ${sha256}; check the stored manifest with groundnote sealed manifest show`, "answer"));
+  }
   emit(io, values.json, answer, () => {
     io.stderr(`stored integrity manifest seq ${String(answer.seq)} (${answer.statement_sha256})\n`);
   });

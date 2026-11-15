@@ -331,6 +331,7 @@ const STRINGIFY_ALLOWLIST: Readonly<Record<string, number>> = {
   "cli-ops-client.ts": 1, // request body to the ops socket
   "cli-sealed-create.ts": 1, // the subject as a form field
   "cli-sealed-dates.ts": 1, // the reader's pin file
+  "cli-sealed-manifest.ts": 1, // quoted(): a host string as a JSON string, then visible()
   "cli-sealed-op.ts": 2, // a host text quoted on stderr after visible(); the revocation file
   "cli-sealed.ts": 1, // the chain export: to a file, or to stdout through escapeInvisibleJson
 };
