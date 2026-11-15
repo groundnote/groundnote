@@ -5382,7 +5382,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2 and 4f-1d-1 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify` and 4f-1d-2 `sign`); 4f-1d-2 and 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1 and 4f-1e-1 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify` and 4f-1d-2 `sign`; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed); 4f-1d-2 and 4f-1e-2 proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6328,6 +6328,47 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   it names from the own pin history; `seq` durable before it counts,
   its lower bound after a fresh state shown at `resume`; `at` checked by the holder's own clock; events without content;
   the host cannot lift the stop.
+- **As built, 4f-1e-1** (2026-11-15; cut by the orchestrator's brief, proposed, not decided): 4f-1e is cut into
+  **4f-1e-1**, the check as a function, and **4f-1e-2**, the gate and its wiring. 4f-1e-1 adds `src/holder/integrity.ts`
+  with `checkIntegrity()` and `test/holder/integrity.test.ts`. It takes the answer of the request (a transport error or
+  status and body), the own instance and clock, the `seq` and hash of the last accepted manifest (null after a fresh
+  state), the pin history of every served scope and the holders' `auth_key`s, and answers `ok` (with `seq`, `at`, the
+  hash and `repeat`), `wait` (with the holder's own scope names), `deviation` (code, `reason`, `fields`) or `failed`
+  (transport only). It writes nothing and nothing calls it yet: without 4f-1e-2 no holder behaves differently.
+  Readings (proposed, for the coordinator):
+  1. A holder that serves no scope answers `wait` (S25) right after the answer's form and instance, before report and
+     manifest, since the channel serves such a holder `report: null, manifest: null`.
+  2. A `200` with `report: null` for a holder that serves a scope is unclear (`sealed-manifest-mismatch`, `reason`
+     `answer`), not a wait: the channel answers so only for a holder no stored epoch names, which a removal makes.
+  3. A `503` counts as a missing report only with `error` `sealed-manifest-report-missing` and one of the four reasons
+     of the reader (`absent`, `stale`, `unreadable`, `writable`); any other body is `answer`, so no text of the host
+     reaches `reason`. A manifest that `parseSignedStatement` refuses (not canonical, another schema) is `answer` too.
+  4. Within step 2: no manifest (`sealed-manifest-scope-signature`, `reason` `none`), then the manifest's form, its
+     `instance` (`reason` `instance`), then the report's `at` (`stale`, the bounds of the reader: 45 minutes, 5 minutes
+     ahead). `sealed-manifest-seq` has `reason` null.
+  5. A scope's state is the worse of its two tiers (`fork`, `ahead`, `behind`, `equal`); a standard tier `ahead` or
+     `behind` makes the scope wait, and a signature is checked only for a scope whose worse state is `equal` or
+     `behind` with its strict epoch named.
+  6. `behind` (R14): the signature is checked against every signer of the named strict epoch, less the holders' keys;
+     invalid there is the stop, valid by a signer the newest pinned strict epoch no longer names is a wait, as is none.
+     The `reason` of `sealed-manifest-scope-signature` is `missing` for no signature at `equal`, else the code of
+     `verifyManifestScope` (for example `sealed-not-a-signer`), a fixed code, never host text.
+  7. The keys that never count as a signer: the `signing_key` of every recipient of the newest pinned strict and
+     standard epochs of every served scope, beside the `auth_key`s the caller passes; where 4f-1e-2 takes those from
+     is open.
+  8. The values are compared after the signatures also when a scope waits (step 6 before the answer `wait`), so a
+     manifest with an `ahead` scope and other values is the deviation `values`. A host could stop the holder anyway
+     with a `500`, so this gives it no new power.
+  9. Two signed manifests of the same `seq` with other bytes: the second is `sealed-manifest-seq` (a stop in 4f-1e-2),
+     found before any signature; an epoch the holder pinned above the named one is `behind`, so `wait` (brief of the
+     coordinator, 2026-11-15; both held by tests).
+  Left for **4f-1e-2**: the request in `client.ts`, `manifest.json` in `state.ts` with the raised layout, the stop
+  and the events (`sealed-manifest-accepted`, `sealed-manifest-pin-skew`), the alarm once per process for each code
+  and reason, the 2 hours of b8, one spawn per manifest hash, scope and process, `run.ts` (start and every 60
+  minutes), `integrityGate()`, what `keyholder resume` shows, `docs/cli.md` and `STDERR_ALLOWLIST`. **Without
+  configuration** 4f-1e-2 must keep the gate off: the host answers a holder `503 sealed-manifest-report-missing`
+  `absent` without `sealed.integrity`, which is a stop by S4, so the holder needs a switch of its own, off by
+  default (open for the coordinator; (c3)).
 
 **Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1e follows
 4f-1d because both change `docs/cli.md` and `STDERR_ALLOWLIST` of `test/ops/cli-json.test.ts` (R2), its code may be
@@ -6347,7 +6388,8 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1b reporter, report reader | 4f-1a | – | `sealed.integrity.report_dir` | the reporter as root in the disposable VM (c1) |
 | 4f-1c host storage and routes | 4f-1a, 4f-1b | ops 0044 | – | – |
 | 4f-1d signer tool | 4f-1c, 4c | – | – | MacBook, Secretive, Touch ID (c2) |
-| 4f-1e holder check, gate | 4f-1c, 4d-2, 4f-1d (shared files) | – | – | with 4i on the always-on holder's machine (c3) |
+| 4f-1e-1 holder check as a function | 4f-1a | – | – | – |
+| 4f-1e-2 gate and wiring | 4f-1e-1, 4f-1c, 4d-2, 4f-1d (shared files) | – | the holder's own switch (open) | with 4i on the always-on holder's machine (c3) |
 
 **Residuals after 4f-1** (for the guide):
 
