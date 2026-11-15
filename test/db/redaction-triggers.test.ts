@@ -171,16 +171,39 @@ describe("P1 no update reaches a committed row", () => {
     return [...next.entries()].every(([k, v]) => k === "valid_to" || v === row[k]);
   }
 
-  /** The other allowed update: a person decides an open move request once, and its request text stays. */
-  function isDecideOnce(table: string, row: Row, next: Map<string, unknown>): boolean {
+  const after = (row: Row, next: Map<string, unknown>, column: string): unknown => (next.has(column) ? next.get(column) : row[column]);
+  const othersSame = (row: Row, next: Map<string, unknown>, free: readonly string[]): boolean => [...next.entries()].every(([k, v]) => free.includes(k) || v === row[k]);
+
+  /**
+   * The other allowed update: a person decides an open move request once, and its request text stays. Once an end
+   * of the request (entity, from or to parent) is redacted, the person's words are stored only as the marker
+   * (docs/redaction.md section 2), so a decision reason other than NULL or the marker is refused.
+   */
+  function isDecideOnce(table: string, row: Row, next: Map<string, unknown>, tombstoned: ReadonlySet<string>): boolean {
     if (table !== "move_request" || row.status !== "open") return false;
     const status = next.get("status");
     const decided = new Set(["status", "decided_by", "decided_by_identity", "decided_at", "decision_reason", "new_version"]);
-    return status !== undefined && status !== "open" && [...next.entries()].every(([k, v]) => decided.has(k) || v === (row[k] ?? null));
+    const words = after(row, next, "decision_reason");
+    const endRedacted = [row.entity_id, row.from_parent, row.to_parent].some((end) => end !== null && tombstoned.has(`entity/${String(end)}`));
+    const wordsAllowed = words === null || words === REDACTED_TEXT || !endRedacted;
+    return status !== undefined && status !== "open" && wordsAllowed && [...next.entries()].every(([k, v]) => decided.has(k) || v === (row[k] ?? null));
   }
 
-  const after = (row: Row, next: Map<string, unknown>, column: string): unknown => (next.has(column) ? next.get(column) : row[column]);
-  const othersSame = (row: Row, next: Map<string, unknown>, free: readonly string[]): boolean => [...next.entries()].every(([k, v]) => free.includes(k) || v === row[k]);
+  /** An update of the open request acme-q0001 by column name, in the shape the property draws. */
+  function onOpenRequest(redacted: string, values: Record<string, string>): { table: string; row: number; picks: { column: number; value: string }[]; redacted: string[] } {
+    const columns = columnsOf(db, "move_request").map((c) => c.name);
+    const row = allRows(db, "move_request").findIndex((r) => r.id === "acme-q0001");
+    return { table: "move_request", row, picks: Object.entries(values).map(([name, value]) => ({ column: columns.indexOf(name), value })), redacted: [redacted] };
+  }
+
+  const decline = { status: "declined", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT };
+  // Checked on every run besides the random ones: the counterexample of seed -1556489636 (an invalid status with
+  // words on a request whose entity is redacted), a decline with words and one with the marker, each with one end redacted.
+  const decideExamples: [ReturnType<typeof onOpenRequest>][] = [
+    [onOpenRequest("entity/acme-e0004", { status: "", decision_reason: "" })],
+    [onOpenRequest("entity/acme-e0001", { ...decline, decision_reason: "bleibt" })],
+    [onOpenRequest("entity/acme-e0003", { ...decline, decision_reason: REDACTED_TEXT })],
+  ];
 
   /** Package identity (0014): an open identifier is ended once, with who ended it, and nothing else of it changes. */
   function isIdentifierEndOnce(table: string, row: Row, next: Map<string, unknown>): boolean {
@@ -202,6 +225,7 @@ describe("P1 no update reaches a committed row", () => {
           for (const target of u.redacted) {
             if (target !== "source/jamie:m2") tombstone(db, target);
           }
+          const tombstoned = new Set((db.prepare("SELECT target FROM redaction").all() as { target: string }[]).map((r) => r.target));
           const columns = columnsOf(db, u.table);
           const rows = allRows(db, u.table);
           const row = pick(rows, u.row);
@@ -216,7 +240,7 @@ describe("P1 no update reaches a committed row", () => {
           const where = whereRow(db, u.table, row);
           const statement = db.prepare(`UPDATE "${u.table}" SET ${names.map((n) => `"${n}" = ?`).join(", ")} WHERE ${where.sql}`);
           const error = failure(() => statement.run(...names.map((n) => next.get(n)), ...where.values));
-          if (isEndOnce(u.table, row, next) || isDecideOnce(u.table, row, next) || isIdentifierEndOnce(u.table, row, next) || isHoldOpen(u.table, row, next)) {
+          if (isEndOnce(u.table, row, next) || isDecideOnce(u.table, row, next, tombstoned) || isIdentifierEndOnce(u.table, row, next) || isHoldOpen(u.table, row, next)) {
             // Allowed by the guard; only the column's own constraints may still refuse the value: a CHECK,
             // or NOT NULL for a NULL status, which the guard's `NEW.status <> 'open'` lets through as unknown.
             if (error !== null) {
@@ -229,7 +253,7 @@ describe("P1 no update reaches a committed row", () => {
           expect(allRows(db, u.table)).toEqual(rows);
         });
       }),
-      RUNS,
+      { ...RUNS, examples: decideExamples },
     );
   });
 
