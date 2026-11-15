@@ -331,7 +331,7 @@ const STRINGIFY_ALLOWLIST: Readonly<Record<string, number>> = {
   "cli-ops-client.ts": 1, // request body to the ops socket
   "cli-sealed-create.ts": 1, // the subject as a form field
   "cli-sealed-dates.ts": 1, // the reader's pin file
-  "cli-sealed-manifest.ts": 1, // quoted(): a host string as a JSON string, then visible()
+  "cli-sealed-manifest.ts": 2, // quoted(): a host string as a JSON string, then visible(); the signatures file written to disk
   "cli-sealed-op.ts": 2, // a host text quoted on stderr after visible(); the revocation file
   "cli-sealed.ts": 1, // the chain export: to a file, or to stdout through escapeInvisibleJson
 };
@@ -385,7 +385,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-create.ts": { count: 3, source: "signed days of the CLI's own statement; alarm messages after visible()" },
   "cli-sealed-dates.ts": { count: 8, source: "the CLI's own report from the pin; host text after visible()" },
   "cli-sealed-first-use.ts": { count: 2, source: "values of the expectation file and of the export checked by the statement schemas" },
-  "cli-sealed-manifest.ts": { count: 6, source: "the manifest's diff and the host's heads, every string leaf through visible() (shown()); alarms after visible()" },
+  "cli-sealed-manifest.ts": { count: 8, source: "the manifest's diff and the host's heads, every string leaf through visible() (shown()); alarms after visible(); the scopes sign signs for through quoted() and the CLI's own signatures path" },
   "cli-sealed-op.ts": { count: 8, source: "the operation rendered through visible(); alarm details after visible(); pinned fingerprints" },
   "cli-sealed-pin.ts": { count: 23, source: "statements checked by the statement schemas, fingerprints computed here, the draft through printable(); a stop after visible()" },
   "cli-sealed.ts": { count: 18, source: "instance, fingerprints, times and holders of the host after visible(); statements checked by the statement schemas" },
@@ -400,6 +400,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
 const PROMPT_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
   "cli-config.ts": { count: 1, source: "the CLI's own key name of cli.json" },
   "cli-io.ts": { count: 2, source: "the Stdin interface" },
+  "cli-sealed-manifest.ts": { count: 1, source: "a fixed prompt with the draft's seq and the CLI's own group names" },
   "cli-sealed-create.ts": { count: 1, source: "a fixed prompt" },
   "cli-sealed-op.ts": { count: 1, source: "a fixed prompt" },
   "cli-sealed-pin.ts": { count: 1, source: "ask: fixed prompts, and labels of typed values from a recipient's literal kind and its HolderId of the checked statement" },
