@@ -58,7 +58,7 @@ Those were scratch runs; the tests of section 13 now hold this (`test/db/redacti
 | | every `decision` of the rule | `reason` | all other columns |
 | `entity/<id>` | every `entity_version` | `name`, `aliases`, `evidence`, `reason` | `id`, `version`, `type`, `parent_id`, `status`, validity, `change`, `channel`, `changed_by`, `changed_at`; `entity_closure` |
 | | every `review` with target `entity/<id>@<n>` | `reason` | all other columns |
-| | every `move_request` with the entity as `entity_id`, `from_parent` or `to_parent` | `reason`, `decision_reason` | all other columns; a request on a redacted entity leaves the list, one to a redacted parent can only be declined (refused by `decideMoveRequest` and, since scope 0049, by `move_request_update_guard`), and a person's words on a request whose end is already redacted are stored as the marker, also in the `review` and `entity_version` the decision writes |
+| | every `move_request` with the entity as `entity_id`, `from_parent` or `to_parent` | `reason`, `decision_reason` | all other columns; a request on a redacted entity leaves the list and is no longer decided, neither applied nor declined (refused by `decideMoveRequest` and, since scope 0050, by `move_request_update_guard`), one to a redacted parent can only be declined (refused by `decideMoveRequest` and, since scope 0049, by `move_request_update_guard`), and a person's words on a request whose end is already redacted are stored as the marker, also in the `review` and `entity_version` the decision writes |
 | | every `sealed_version_subject` with `subject_ref` `entity/<id>` (scope 0040, D419) | `subject_label` | all other columns; the copies of the name inside signed statements (`sealed_operation.statement`, `sealed_event.statement`) stay until PR 8 (architecture.md §16.4, Q16) |
 | `link/<id>` | the `link` row | `reason`, `evidence` | `id`, ends, `type`, `origin`, `confidence`, validity, `created_*` |
 | | every `review` with target `link/<id>` | `reason` | all other columns |
@@ -652,6 +652,7 @@ filled file, and the guards of a new table stop direct updates and inserts.
 | `0009` agent UX | `rule_version.expires_on`: frame | The column in the registry; `DROP TRIGGER rule_version_redaction_only` and the new literal. `ALTER TABLE … ADD COLUMN` does not reach the guard's text (measured) |
 | `0031` heading path (D402) | `heading_path` on `source_segment` and `source_version_segment`, content | `NULLIFY` in both registry entries (token `name`, preview „Überschriften“, `jsonArray`); both `<t>_redaction_only` and `redaction_apply` read from `sqlite_master` and extended by `replaceOnce`; `current_source_segment` with the column |
 | `0049` move request to a redacted parent (section 2) | No column | `otherUpdate` of `move_request` also requires `NEW.status IS 'declined'` once `to_parent` is redacted; `DROP TRIGGER move_request_update_guard` and the new literal |
+| `0050` move request on a redacted entity (section 2) | No column | `otherUpdate` of `move_request` also requires that no redaction names `entity_id`, so no decision passes; `DROP TRIGGER move_request_update_guard` and the new literal |
 
 **The rebuild of `source` needs more than re-creating the triggers on `source`** (measured on this
 0006): `ALTER TABLE source_new RENAME TO source` fails with `error in trigger link_endpoints: no such
