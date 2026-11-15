@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { HolderConfig, HolderError } from "../../src/holder/config.js";
@@ -7,7 +7,7 @@ import { BoundedOnce } from "../../src/holder/events.js";
 import { cachedVerify, INTEGRITY_CHECK_MS, INTEGRITY_OVERDUE_MS, integrityGate, IntegrityGate } from "../../src/holder/integrity-gate.js";
 import type { IntegrityInput, IntegrityOutcome } from "../../src/holder/integrity.js";
 import { openState, type OpenedState, type OpenStateInput } from "../../src/holder/state.js";
-import { liftStops, readStops } from "../../src/holder/stop.js";
+import { liftStops, readStops, resetState } from "../../src/holder/stop.js";
 import type { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { tempDir } from "../support/db.js";
 
@@ -137,7 +137,7 @@ describe("the gate's outcomes (16.16 4f-1e, S4, b1, b8)", () => {
     h.clock.t += INTEGRITY_CHECK_MS;
     await h.gate.round(signal);
     expect(holderStops(h.state.dir)).toEqual([]);
-    expect(manifestJson(h.state.dir)).toEqual({ v: 1, seq: null, sha256: null, at: null, since: iso(START), seen_at: iso(START + INTEGRITY_CHECK_MS) });
+    expect(manifestJson(h.state.dir)).toEqual({ v: 1, seq: null, sha256: null, at: null, since: iso(START), seen_at: iso(START + INTEGRITY_CHECK_MS), after_fresh: true });
     expect(h.events).toEqual([
       { code: "sealed-manifest-pin-skew", scope: "acme" },
       { code: "sealed-manifest-pin-skew", scope: "beta" },
@@ -190,7 +190,7 @@ describe("accepting a manifest (b2, S15, R11/S19)", () => {
     const h = harness({ dir });
     h.next({ result: "ok", manifest: MANIFEST, repeat: false });
     expect(await integrityGate(h.gate, signal)).toBe("ok");
-    expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: iso(START), seen_at: iso(START) });
+    expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: iso(START), seen_at: iso(START), after_fresh: false });
     expect(h.events).toEqual([{ code: "sealed-manifest-accepted", reason: "after-fresh" }]);
     h.next({ result: "ok", manifest: MANIFEST, repeat: true });
     await h.gate.checkNow(signal);
@@ -242,7 +242,7 @@ describe("a restart never sets back the 2 hours of b8 (security check of 4f-1e-2
     first.next({ result: "ok", manifest: MANIFEST, repeat: false });
     await first.gate.round(signal);
     first.state.release();
-    expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: iso(okAt), seen_at: iso(okAt) });
+    expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: iso(okAt), seen_at: iso(okAt), after_fresh: false });
     const second = harness({ dir, t: okAt + INTEGRITY_OVERDUE_MS - 1 });
     await second.gate.round(signal);
     expect(holderStops(dir)).toEqual([]);
@@ -260,7 +260,7 @@ describe("a restart never sets back the 2 hours of b8 (security check of 4f-1e-2
     h.next({ result: "ok", manifest: MANIFEST, repeat: true });
     h.clock.t += INTEGRITY_CHECK_MS;
     await h.gate.round(signal);
-    expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: iso(START + INTEGRITY_CHECK_MS), seen_at: iso(START + INTEGRITY_CHECK_MS) });
+    expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: iso(START + INTEGRITY_CHECK_MS), seen_at: iso(START + INTEGRITY_CHECK_MS), after_fresh: false });
     expect(h.events).toHaveLength(1);
     h.state.release();
   });
@@ -277,7 +277,7 @@ describe("manifest.json only with the switch (decided by the orchestrator, 2026-
     const h = harness({ dir });
     await h.gate.round(signal);
     h.state.release();
-    expect(manifestJson(dir)).toEqual({ v: 1, seq: null, sha256: null, at: null, since: iso(START), seen_at: iso(START) });
+    expect(manifestJson(dir)).toEqual({ v: 1, seq: null, sha256: null, at: null, since: iso(START), seen_at: iso(START), after_fresh: true });
   });
 
   it("a manifest.json that does not parse is corrupt", () => {
@@ -309,7 +309,7 @@ describe("manifest.json only with the switch (decided by the orchestrator, 2026-
     const dir = stateDir();
     openState(stateInput(dir)).release();
     const ahead = iso(START + INTEGRITY_CHECK_MS);
-    writeFileSync(join(dir, "manifest.json"), `${JSON.stringify({ v: 1, seq: null, sha256: null, at: null, since: ahead, seen_at: iso(START) })}\n`, { mode: 0o600 });
+    writeFileSync(join(dir, "manifest.json"), `${JSON.stringify({ v: 1, seq: null, sha256: null, at: null, since: ahead, seen_at: iso(START), after_fresh: true })}\n`, { mode: 0o600 });
     const first = harness({ dir });
     await first.gate.round(signal);
     first.state.release();
@@ -323,9 +323,148 @@ describe("manifest.json only with the switch (decided by the orchestrator, 2026-
   });
 });
 
+const OK = { result: "ok", manifest: MANIFEST, repeat: false } as const;
+const accepted = (events: readonly EventInput[]): EventInput[] => events.filter((event) => event.code === "sealed-manifest-accepted");
+const writeManifest = (dir: string, value: object): void => {
+  writeFileSync(join(dir, "manifest.json"), `${JSON.stringify({ v: 1, seq: null, sha256: null, at: null, after_fresh: false, ...value })}\n`, { mode: 0o600 });
+};
+
+describe("after-fresh follows a fresh state and reset-state, not an empty manifest (R2 of the review of 4f-1e-2a)", () => {
+  it("a fresh start over a manifest.json left behind empties it, and the first ok raises after-fresh", async () => {
+    const dir = stateDir();
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeManifest(dir, { ...MANIFEST, since: iso(START), seen_at: iso(START) });
+    const h = harness({ dir });
+    expect(h.state.started).toBe("fresh");
+    expect(h.state.integrity()).toEqual({ manifest: null, since: iso(START), seen_at: iso(START), after_fresh: true });
+    h.next(OK);
+    await h.gate.round(signal);
+    expect(accepted(h.events)).toEqual([{ code: "sealed-manifest-accepted", reason: "after-fresh" }]);
+    h.state.release();
+  });
+
+  it("reset-state empties manifest.json, and the first ok after it raises after-fresh; without the file it writes none", async () => {
+    const dir = stateDir();
+    const first = harness({ dir });
+    first.next(OK);
+    await first.gate.round(signal);
+    first.next({ result: "ok", manifest: { ...MANIFEST, seq: 5 }, repeat: false });
+    await first.gate.checkNow(signal);
+    expect(accepted(first.events)).toEqual([{ code: "sealed-manifest-accepted", reason: "after-fresh" }, { code: "sealed-manifest-accepted" }]);
+    first.state.release();
+    await resetState(stateInput(dir));
+    expect(manifestJson(dir)).toMatchObject({ seq: null, after_fresh: true, since: iso(START) });
+    const second = harness({ dir });
+    second.next(OK);
+    await second.gate.round(signal);
+    expect(accepted(second.events)).toEqual([{ code: "sealed-manifest-accepted", reason: "after-fresh" }]);
+    second.state.release();
+    const none = stateDir();
+    openState(stateInput(none)).release();
+    await resetState(stateInput(none));
+    expect(existsSync(join(none, "manifest.json"))).toBe(false);
+  });
+});
+
+describe("the follow-ups of the review of 4f-1e-2a", () => {
+  it("S1: a check cut before manifest.json is written never opens the gate", async () => {
+    const dir = stateDir();
+    const state = openState(stateInput(dir));
+    const cut = new AbortController();
+    const gate = new IntegrityGate({
+      state,
+      instance: "inst-a",
+      keygen: "/invented/ssh-keygen",
+      now: () => new Date(START),
+      log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      fetch: () => Promise.resolve({ status: 200, body: {} }),
+      send: () => Promise.resolve(),
+      first: () => true,
+      holderKeys: [],
+      check: () => {
+        cut.abort();
+        return Promise.resolve(OK);
+      },
+    });
+    expect(await integrityGate(gate, cut.signal)).toBe("refused");
+    expect(state.integrity()?.manifest).toBeNull();
+    state.release();
+  });
+
+  it("R8: integrityGate refuses at a wait and at a deviation", async () => {
+    const h = harness();
+    h.next({ result: "wait", scopes: ["acme"] });
+    expect(await integrityGate(h.gate, signal)).toBe("refused");
+    h.next({ result: "deviation", code: "sealed-manifest-seq", reason: null, fields: [], verified: true });
+    expect(await integrityGate(h.gate, signal)).toBe("refused");
+    h.state.release();
+  });
+
+  it("R8: no second overdue stop in the rounds after it", async () => {
+    const h = harness();
+    await h.gate.round(signal);
+    h.clock.t += INTEGRITY_OVERDUE_MS;
+    await h.gate.round(signal);
+    for (let round = 0; round < 3; round += 1) {
+      h.clock.t += 60_000;
+      await h.gate.round(signal);
+    }
+    expect(holderStops(h.state.dir)).toEqual(["integrity sealed-manifest-report-missing overdue"]);
+    h.state.release();
+  });
+
+  it("S4: a since ahead of the own clock is overdue also when seen_at is more than 2 hours old", async () => {
+    const dir = stateDir();
+    openState(stateInput(dir)).release();
+    writeManifest(dir, { since: iso(START + INTEGRITY_CHECK_MS), seen_at: iso(START - 3 * INTEGRITY_OVERDUE_MS), after_fresh: true });
+    const h = harness({ dir });
+    await h.gate.round(signal);
+    expect(holderStops(dir)).toEqual(["integrity sealed-manifest-report-missing overdue"]);
+    expect(manifestJson(dir)).toMatchObject({ since: iso(START + INTEGRITY_CHECK_MS) });
+    h.state.release();
+  });
+
+  it("R8: a seen_at ahead of the own clock is no gap, so since stays", async () => {
+    const dir = stateDir();
+    openState(stateInput(dir)).release();
+    const since = START - INTEGRITY_OVERDUE_MS + 60_000;
+    writeManifest(dir, { since: iso(since), seen_at: iso(START + INTEGRITY_OVERDUE_MS), after_fresh: true });
+    const h = harness({ dir });
+    await h.gate.round(signal);
+    expect(holderStops(dir)).toEqual([]);
+    expect(manifestJson(dir)).toMatchObject({ since: iso(since), seen_at: iso(START) });
+    h.clock.t += 60_000;
+    await h.gate.round(signal);
+    expect(holderStops(dir)).toEqual(["integrity sealed-manifest-report-missing overdue"]);
+    h.state.release();
+  });
+
+  it("R8: manifest.json as a directory is a corrupt state, not a raw error", () => {
+    const dir = stateDir();
+    openState(stateInput(dir)).release();
+    mkdirSync(join(dir, "manifest.json"), { mode: 0o700 });
+    expect(() => openState(stateInput(dir))).toThrow(expect.objectContaining({ code: "sealed-holder-state-corrupt" }) as Error);
+    rmSync(join(dir, "manifest.json"), { recursive: true });
+  });
+});
+
 describe("one spawn per manifest hash, scope and process", () => {
+  it("only a valid signature is kept: a refusal or a rejection is asked again (R7/S3)", async () => {
+    const refused = vi.fn<typeof verifySshSignature>(() => Promise.resolve({ ok: false, code: "sealed-signature-invalid" } as Awaited<ReturnType<typeof verifySshSignature>>));
+    const rejected = vi.fn<typeof verifySshSignature>(() => Promise.reject(new Error("invented")));
+    const input = { keygen: "/invented/ssh-keygen", namespace: "groundnote-sealed-manifest", message: Buffer.from("{}"), signature: "sig-a", signers: ["ssh-ed25519 AAAA"] } as Parameters<typeof verifySshSignature>[0];
+    const once = cachedVerify(refused);
+    await once(input);
+    await once(input);
+    expect(refused).toHaveBeenCalledTimes(2);
+    const again = cachedVerify(rejected);
+    await expect(again(input)).rejects.toThrow("invented");
+    await expect(again(input)).rejects.toThrow("invented");
+    expect(rejected).toHaveBeenCalledTimes(2);
+  });
+
   it("the same manifest, signature and signers verify once; another signature spawns again", async () => {
-    const verify = vi.fn<typeof verifySshSignature>(() => Promise.resolve({ ok: false, code: "sealed-signature-invalid" } as Awaited<ReturnType<typeof verifySshSignature>>));
+    const verify = vi.fn<typeof verifySshSignature>(() => Promise.resolve({ ok: true, fingerprint: "SHA256:invented", key: "ssh-ed25519 AAAA" } as Awaited<ReturnType<typeof verifySshSignature>>));
     const cached = cachedVerify(verify);
     const input = { keygen: "/invented/ssh-keygen", namespace: "groundnote-sealed-manifest", message: Buffer.from("{}"), signature: "sig-a", signers: ["ssh-ed25519 AAAA"] } as Parameters<typeof verifySshSignature>[0];
     await cached(input);

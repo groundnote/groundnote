@@ -26,7 +26,9 @@ type Verify = typeof verifySshSignature;
 
 /**
  * One spawn of `ssh-keygen -Y verify` per manifest, signature and signer set in this process (16.16 4f-1e: one per
- * manifest hash, scope and process); at most `limit` results are kept, the oldest go first.
+ * manifest hash, scope and process); at most `limit` results are kept, the oldest go first. Only a valid signature is
+ * kept: a refusal, a timeout (exit null, which `verifySshSignature` cannot tell from an invalid one) or a rejection is
+ * asked again (R7/S3 of the review of 4f-1e-2a).
  */
 export function cachedVerify(verify: Verify, limit: number = MAX_ALARM_KEYS): Verify {
   const seen = new Map<string, ReturnType<Verify>>();
@@ -40,6 +42,12 @@ export function cachedVerify(verify: Verify, limit: number = MAX_ALARM_KEYS): Ve
     }
     const result = verify(input);
     seen.set(key, result);
+    const forget = (): void => {
+      if (seen.get(key) === result) seen.delete(key);
+    };
+    result.then((verified) => {
+      if (!verified.ok) forget();
+    }, forget);
     return result;
   };
 }
@@ -69,8 +77,6 @@ export class IntegrityGate {
   private readonly check: (input: IntegrityInput) => Promise<IntegrityOutcome>;
   /** The time of the last `ok`, or of the start that turned the gate on, from `manifest.json`: b8 counts from here. */
   private okAt: number | null = null;
-  /** When this process last wrote `seen_at`. */
-  private seenAt = Number.NEGATIVE_INFINITY;
   private dueAt: number;
 
   constructor(private readonly deps: IntegrityGateDeps) {
@@ -82,30 +88,27 @@ export class IntegrityGate {
   /**
    * The start of b8's 2 hours, read once per process from `manifest.json`, so a restart or a crash loop never sets them
    * back. They start anew where no start with the gate on wrote the file for more than 2 hours (`seen_at`): the gate was
-   * off in between, or no holder ran, and neither uses up the time. A `since` ahead of the own clock, or one that does
-   * not parse, counts as overdue (decided by the orchestrator, 2026-11-15).
+   * off in between, or no holder ran, and neither uses up the time. A `since` ahead of the own clock counts as overdue,
+   * whatever `seen_at` says (S4 of the review of 4f-1e-2a), and stays as it is (decided by the orchestrator, 2026-11-15).
    */
   private async since(): Promise<number> {
     if (this.okAt !== null) return this.okAt;
     const now = this.deps.now();
     const stored = this.deps.state.integrity();
+    const ahead = stored !== null && !(Date.parse(stored.since) <= now.getTime());
     const gap = stored === null ? Number.POSITIVE_INFINITY : now.getTime() - Date.parse(stored.seen_at);
-    const since = stored === null || gap > INTEGRITY_OVERDUE_MS ? now.toISOString() : stored.since;
-    await this.deps.state.writeIntegrity({ manifest: stored?.manifest ?? null, since, seen_at: now.toISOString() });
-    this.seenAt = now.getTime();
+    const since = stored !== null && (ahead || gap <= INTEGRITY_OVERDUE_MS) ? stored.since : now.toISOString();
+    await this.deps.state.writeIntegrity({ manifest: stored?.manifest ?? null, since, seen_at: now.toISOString(), after_fresh: stored?.after_fresh ?? true });
     const at = Date.parse(since);
     this.okAt = Number.isFinite(at) && at <= now.getTime() ? at : Number.NEGATIVE_INFINITY;
     return this.okAt;
   }
 
-  /** `seen_at` at most once per check interval while the gate runs, so a restart never reads a gap that is none. */
+  /** `seen_at` at every round while the gate runs (R6 of the review of 4f-1e-2a), so a restart never reads a gap that is none. */
   private async seen(): Promise<void> {
-    const now = this.deps.now();
-    if (now.getTime() - this.seenAt < INTEGRITY_CHECK_MS) return;
     const stored = this.deps.state.integrity();
     if (stored === null) return;
-    await this.deps.state.writeIntegrity({ ...stored, seen_at: now.toISOString() });
-    this.seenAt = now.getTime();
+    await this.deps.state.writeIntegrity({ ...stored, seen_at: this.deps.now().toISOString() });
   }
 
   /** One round of `run`: the check when it is due, then the 2 hours of b8, which are looked at every poll. */
@@ -124,16 +127,25 @@ export class IntegrityGate {
     return outcome;
   }
 
-  /** Reads or writes the start of b8 before a check outside `round`, as `integrityGate` runs one. */
+  /**
+   * Reads or writes the start of b8: at the run's start before the first poll, so a host that holds up that poll cannot
+   * make a gap of `seen_at` (S2 of the review of 4f-1e-2a), and before a check outside `round`, as `integrityGate` runs
+   * one. A failure is logged; `round` tries again.
+   */
   async prepare(): Promise<void> {
-    await this.since();
+    try {
+      await this.since();
+    } catch (error) {
+      this.deps.log.error("holder-integrity-error", { name: error instanceof Error ? error.name : "unknown" });
+    }
   }
 
   /** A check anew, with its consequences; never throws while the run goes on, an exception closes the gate. */
   async checkNow(signal: AbortSignal): Promise<IntegrityOutcome | { result: "error" }> {
     try {
       const outcome = await this.check(this.input(await this.fetched(signal)));
-      if (signal.aborted) return outcome;
+      // Cut before `apply`: an `ok` whose manifest.json is not written never opens the gate (S1 of the review of 4f-1e-2a).
+      if (signal.aborted) return { result: "error" };
       await this.apply(outcome);
       return outcome;
     } catch (error) {
@@ -200,11 +212,11 @@ export class IntegrityGate {
    */
   private async accept(outcome: Extract<IntegrityOutcome, { result: "ok" }>): Promise<void> {
     const now = this.deps.now();
-    const stored = this.deps.state.integrity()?.manifest ?? null;
-    const fresh = stored === null;
-    await this.deps.state.writeIntegrity({ manifest: outcome.repeat ? stored : outcome.manifest, since: now.toISOString(), seen_at: now.toISOString() });
+    const record = this.deps.state.integrity();
+    const fresh = record?.after_fresh ?? true;
+    const manifest = outcome.repeat ? (record?.manifest ?? null) : outcome.manifest;
+    await this.deps.state.writeIntegrity({ manifest, since: now.toISOString(), seen_at: now.toISOString(), after_fresh: fresh && outcome.repeat });
     this.okAt = now.getTime();
-    this.seenAt = now.getTime();
     if (outcome.repeat) return;
     this.deps.log.info("holder-integrity-accepted", { seq: outcome.manifest.seq, after_fresh: fresh });
     await this.deps.send([{ code: "sealed-manifest-accepted", ...(fresh ? { reason: "after-fresh" } : {}) }]);

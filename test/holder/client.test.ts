@@ -1,15 +1,20 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HolderClient, pinnedConnect } from "../../src/holder/client.js";
 import { HolderError, type HolderConfig } from "../../src/holder/config.js";
 import { SPOOL_FILE } from "../../src/holder/event-schema.js";
 import { httpsTransport } from "../../src/holder/https.js";
+import { INTEGRITY_PATH } from "../../src/holder/integrity-gate.js";
 import { firstUse, runHolder } from "../../src/holder/run.js";
 import { readSpool } from "../../src/holder/state.js";
+import { readStops } from "../../src/holder/stop.js";
 import { createKeyholderChannelApp } from "../../src/http/keyholder-channel.js";
 import { IDLE_TIMEOUT_MS, listen, type Listener } from "../../src/http/listen.js";
 import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
 import { ChannelPresence, NonceWindow, SpawnBudget } from "../../src/sealed/channel.js";
+import type { EpochOut } from "../../src/sealed/chain-store.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
@@ -25,6 +30,28 @@ let other: ChannelTls;
 let host: Listener;
 let presence: ChannelPresence;
 let reached = 0;
+/**
+ * Whether the host's store names the holder in an epoch of `acme`: only then does the integrity route read the report
+ * and answer `503 absent`; the invented epoch never pins, so the poll fails and the run goes on.
+ */
+let named = false;
+function namedEpoch(): EpochOut {
+  return {
+    tier: "strict",
+    epoch: 1,
+    statement: "{}",
+    signature: "invented",
+    signer_fingerprint: "SHA256:invented",
+    signer_role: "online",
+    received_at: "2026-11-15T09:00:00.000Z",
+    voided_by: null,
+    signers: { before: [], after: [] },
+    recipients: { before: [], after: [{ holder: HOLDER, kind: "always-on", recipient: "invented", fingerprint: "SHA256:invented" }] },
+    confirmations: [],
+  };
+}
+/** The paths the host was asked, in order. */
+const paths: string[] = [];
 
 function config(pin: string): HolderConfig {
   return holderConfig(HOLDER, auth, `https://127.0.0.1:${String(host.port)}`, pin);
@@ -52,8 +79,8 @@ beforeAll(async () => {
       chainKeys: () => new Set(),
     },
     presence,
-    scopes: [],
-    epochs: () => [],
+    scopes: ["acme"],
+    epochs: () => (named ? [namedEpoch()] : []),
     scopeDb: () => undefined,
     integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null },
     log: jsonLogger(() => undefined),
@@ -62,6 +89,7 @@ beforeAll(async () => {
   host = await listen(
     (request, env) => {
       reached += 1;
+      paths.push(new URL(request.url).pathname);
       return app.fetch(request, env);
     },
     "127.0.0.1",
@@ -146,4 +174,56 @@ describe("runHolder without a usable age (4e-2, R7 of the review)", () => {
       if (failUrl === undefined) expect(lines.join("\n")).toContain('"reason":"verify-off"');
     }, 60_000);
   }
+});
+
+describe("runHolder and the integrity gate against a host without sealed.integrity (R1/S5 of the review of 4f-1e-2a)", () => {
+  // The test host answers the route `503 sealed-manifest-report-missing` `absent`, as a host without sealed.integrity does.
+  async function runUntil(own: HolderConfig, until: () => void, settleMs = 0): Promise<void> {
+    const run = new AbortController();
+    const running = runHolder(
+      { config: own, signEnv: { HOME: tempDir("holder-run-home-") }, log: jsonLogger(() => undefined), transport: () => Promise.resolve({ ok: true, status: 200 }), now: () => new Date(), uid: process.getuid?.() ?? -1 },
+      run.signal,
+    );
+    try {
+      await vi.waitFor(until, { timeout: 30_000, interval: 50 });
+      await new Promise((done) => setTimeout(done, settleMs));
+    } finally {
+      run.abort();
+      await running;
+    }
+  }
+  beforeAll(() => {
+    named = true;
+  });
+  afterAll(() => {
+    named = false;
+  });
+  const holderStops = (dir: string): string[] => [...readStops(dir).stops.values()].flatMap((stop) => (stop?.by === "holder" ? [stop.reason] : []));
+
+  it("with the switch: manifest.json with since, and the stop integrity sealed-manifest-report-missing absent", async () => {
+    const own = { ...config(tls.spki_sha256), integrity_gate: true };
+    const before = paths.length;
+    await runUntil(own, () => {
+      expect(holderStops(own.state_dir)).toEqual(["integrity sealed-manifest-report-missing absent"]);
+    });
+    expect(paths.slice(before)).toContain(INTEGRITY_PATH);
+    const file = JSON.parse(readFileSync(join(own.state_dir, "manifest.json"), "utf8")) as Record<string, unknown>;
+    expect(file).toMatchObject({ v: 1, seq: null, after_fresh: true });
+    expect(typeof file.since).toBe("string");
+  }, 60_000);
+
+  it("without the switch: no request to the route and no manifest.json", async () => {
+    const own = config(tls.spki_sha256);
+    const before = paths.length;
+    await runUntil(
+      own,
+      () => {
+        expect(paths.slice(before)).toContain("/keyholder/v1/chains");
+      },
+      1_000,
+    );
+    expect(paths.slice(before)).not.toContain(INTEGRITY_PATH);
+    expect(existsSync(join(own.state_dir, "manifest.json"))).toBe(false);
+    expect(holderStops(own.state_dir)).toEqual([]);
+  }, 60_000);
 });

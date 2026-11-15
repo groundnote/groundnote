@@ -240,6 +240,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     const same = await hostOnThisMachine(channelAddress(config).host);
     if (same === null) runtime.log.warn("holder-self-check-unresolved", {});
     if (same === true) await send(loop, [{ code: "sealed-holder-same-machine" }]);
+    if (integrity !== null) await integrity.prepare();
     let offAlarmAt: number | null = null;
     // A call, not the property: SIGTERM may come during the poll, and the check after it must read it anew.
     const ended = (): boolean => signal.aborted;
