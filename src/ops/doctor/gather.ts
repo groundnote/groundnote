@@ -67,6 +67,7 @@ import { ChainAnswer } from "../cli-sealed.js";
 import { KeyholderList } from "../cli-keyholder.js";
 import { checkKeyholderChannel, type ChannelListFetch } from "./channel-checks.js";
 import { checkSealedIntegrityReport } from "./integrity-checks.js";
+import { checkSealedManifest, MANIFEST_UNKNOWN_SHAPE, ManifestAnswer, type ManifestFetch } from "./manifest-checks.js";
 import { readIntegrityReport, type ReportRead } from "../../sealed/integrity-report.js";
 import { checkSealedRecipients, HOLDERS_UNKNOWN_SHAPE, UNKNOWN_SHAPE, type ChainFetch, type HoldersFetch, type SealedScopeChain } from "./sealed-checks.js";
 import type { DoctorSystem } from "./system.js";
@@ -93,6 +94,8 @@ export interface DoctorRemote {
   sealedVerification(scope: string): Promise<unknown>;
   /** `GET /ops/keyholders` over the ops socket, once with the sealed block. */
   keyholders(): Promise<unknown>;
+  /** `GET /ops/sealed/manifest` over the ops socket, once while `sealed.channel` is set. */
+  sealedManifest(): Promise<unknown>;
   /** `GET /ops/grants` (active grants) over the ops socket; called only after `opsStatus` answered. */
   grants(): Promise<unknown>;
   /** `GET /health` at the credential's url. */
@@ -437,6 +440,18 @@ async function askHolders(io: GatherIo, chains: SealedScopeChain[] | null): Prom
   }
 }
 
+/** The newest integrity manifest, asked only when the chains were and `sealed.channel` is set; else the code of the refusal. */
+async function askManifest(io: GatherIo, config: Config | undefined, chains: SealedScopeChain[] | null): Promise<ManifestFetch | null> {
+  if (chains === null || config?.sealed?.channel === undefined) return null;
+  try {
+    const parsed = ManifestAnswer.safeParse(await io.remote.sealedManifest());
+    return parsed.success ? { ok: true, answer: parsed.data } : { ok: false, code: MANIFEST_UNKNOWN_SHAPE };
+  } catch (error) {
+    if (error instanceof CommandError) return { ok: false, code: error.code };
+    throw error;
+  }
+}
+
 function holdersOf(list: ChannelListFetch): HoldersFetch | null {
   if (!list?.ok) return list;
   return { ok: true, holders: list.list.holders };
@@ -549,17 +564,23 @@ async function askVerification(io: GatherIo, scope: string): Promise<Verificatio
   }
 }
 
-/** `sealed-recipients`, the three findings of the key-holder channel from one `keyholder list`, the four of verification and `sealed-integrity-report`. */
+/**
+ * `sealed-recipients`, the three findings of the key-holder channel from one `keyholder list`, the four of verification,
+ * `sealed-integrity-report` and `sealed-manifest`, the last two from one read of the report.
+ */
 async function sealedFindings(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding[]> {
   const chains = await sealedChains(io, config, status);
   const list = await askHolders(io, chains);
   const sealedScopes = config?.sealed === undefined ? [] : Object.keys(config.sealed.scopes);
   const verification = chains === null ? null : await Promise.all(sealedScopes.map((scope) => askVerification(io, scope)));
+  const manifest = await askManifest(io, config, chains);
+  const read = integrityRead(io, host, config);
   return [
     await checkSealedRecipients({ host, config, keygen: IMAGE_SSH_KEYGEN, chains, holders: holdersOf(list) }),
     ...checkKeyholderChannel({ host, config, list }),
     ...checkSealedVerification({ host, now: io.now, sealed: config?.sealed !== undefined, scopes: verification }),
-    checkSealedIntegrityReport({ host, config, read: integrityRead(io, host, config) }),
+    checkSealedIntegrityReport({ host, config, read }),
+    checkSealedManifest({ host, config, chains, manifest, holders: list?.ok === true ? { ok: true, holders: list.list.holders } : list, read }),
   ];
 }
 

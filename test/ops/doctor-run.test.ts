@@ -155,6 +155,7 @@ async function doctor(args: string[], env: Record<string, string>, cwd: string, 
       sealedChain: (scope) => remote.sealedChain?.(scope) ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       sealedVerification: (scope) => remote.sealedVerification?.(scope) ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       keyholders: () => remote.keyholders?.() ?? Promise.resolve({ holders: [], channel: { state: "off" } }),
+      sealedManifest: () => remote.sealedManifest?.() ?? Promise.reject(new CommandError("ops-unreachable", "none")),
       grants: () => (asked.push("grants"), remote.grants?.() ?? Promise.resolve({ grants: [] })),
       health: (c) => (asked.push("health"), remote.health?.(c) ?? Promise.resolve({ ok: true, service: "groundnote", instance: "example", version: "0.1.0" })),
       apiStatus: (c) => (asked.push("status"), remote.apiStatus?.(c) ?? Promise.resolve({ instance: "example" })),
@@ -227,6 +228,7 @@ describe("groundnote doctor", () => {
       "sealed-verify-failed": "skip",
       "sealed-blob-partly-readable": "skip",
       "sealed-integrity-report": "skip",
+      "sealed-manifest": "skip",
       "agent-grants": "ok",
     });
     expect(report.checks.find((f) => f.id === "stage-b-model")?.message).toBe("stage b is disabled");
@@ -406,6 +408,23 @@ describe("groundnote doctor", () => {
     let asked = 0;
     const silent = await doctor(["--json"], h.env, h.base, { keyholders: () => (asked++, Promise.resolve({ holders: [], channel: { state: "off" } })) });
     expect([asked, message(silent)]).toEqual([0, "the service did not answer (see ops-socket)"]);
+  });
+
+  it("asks the integrity manifest only after the chains and while the channel is open, and reads an unknown shape by its own code", async () => {
+    const h = await host();
+    const written = JSON.parse(readFileSync(join(h.base, "groundnote.json"), "utf8")) as { instance: string };
+    const sealed = { scopes: { acme: { tier: "strict" } }, kinds: {} };
+    const empty = { instance: written.instance, scope: "acme", tier: "strict", epochs: [], sealing_head: { strict: null, standard: null } };
+    let asked = 0;
+    const remote = { opsStatus: () => Promise.resolve(opsStatus(h)), sealedChain: () => Promise.resolve(empty), sealedManifest: () => (asked++, Promise.resolve({ manifest: "odd" })) };
+    const finding = (r: Result): Finding | undefined => DoctorReport.parse(JSON.parse(r.out)).checks.find((f) => f.id === "sealed-manifest");
+    writeFileSync(join(h.base, "groundnote.json"), JSON.stringify({ ...written, sealed }), { mode: 0o600 });
+    expect([finding(await doctor(["--json"], h.env, h.base, remote))?.status, asked]).toEqual(["skip", 0]);
+    writeFileSync(join(h.base, "groundnote.json"), JSON.stringify({ ...written, sealed: { ...sealed, channel: { listen: { host: "127.0.0.1", port: 8443 } } } }), { mode: 0o600 });
+    expect(finding(await doctor(["--json"], h.env, h.base, remote))).toMatchObject({ status: "fail", message: expect.stringContaining("the service gave no integrity manifest (manifest-answer-unknown)") as unknown });
+    expect(asked).toBe(1);
+    const refused = await doctor(["--json"], h.env, h.base, { ...remote, sealedManifest: () => Promise.reject(new CommandError("sealed-off", "409")) });
+    expect(finding(refused)).toMatchObject({ status: "fail", message: expect.stringContaining("the service gave no integrity manifest (sealed-off)") as unknown, remedy: expect.stringContaining("read the service log for the cause of `GET /ops/sealed/manifest`") as unknown });
   });
 
   it("reads the integrity report with doctor's own mount table and file system, only while the channel is open", async () => {

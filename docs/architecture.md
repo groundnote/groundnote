@@ -5380,7 +5380,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a, 4f-1b and 4f-1c built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, cut off as 4f-1c-2); 4f-1c-2, 4f-1d and 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a, 4f-1b, 4f-1c and 4f-1c-2 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2); 4f-1d and 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6070,7 +6070,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 - Proof: the tests. Security review: single writer and append-only; no secret in an answer; the channel route behind
   the pre-checks; nothing for a holder no epoch names.
 - As built (2026-11-15; readings decided by the orchestrator, 2026-11-15): migration, store, the three ops routes and
-  the channel route; doctor `sealed-manifest` with its follow-up point is cut off as 4f-1c-2 (proposed, not built). The
+  the channel route; doctor `sealed-manifest` with its follow-up point is cut off as 4f-1c-2 (built 2026-11-15, below). The
   follow-up point there names every signer of a stored strict head that is also a holder's key, not only an online one,
   since `verifyManifestScope` counts none of them (R5 of the review of 4f-1a). Readings: the host takes only the `seq`
   exactly one above the newest stored one, 1 for the first, anything else `409 sealed-manifest-seq`, the same bytes
@@ -6093,6 +6093,27 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `sealed-head-moved` 409, a locked scope `503 scope-locked`. The manifest routes are no route of the public app (401 or 404 with no token, the
   ops token or the dev token, S3) and no channel route (`keyholder-auth` or `not-found` there). Files beside the list
   above: `src/main.ts`, `test/db/migrations-ops-0044.test.ts`, `test/support/integrity.ts`.
+- As built 4f-1c-2 (2026-11-15; readings decided by the orchestrator, 2026-11-15): doctor `sealed-manifest` in
+  `src/ops/doctor/manifest-checks.ts`, asked by `gather.ts` over `GET /ops/sealed/manifest` only after the chains and
+  only while `sealed.channel` is set (skip without it), from the same read of the report as `sealed-integrity-report`.
+  Warn: no manifest stored; no report to compare with, naming that without Docker there is none and 4f-1 is not
+  available (b7); every signer of a stored strict head whose key is also the `auth_key` of a registered holder, revoked
+  ones included, or the `signing_key` of a recipient of a stored strict or standard head, online and recovery alike
+  (R5; standard epochs have no signers), each named with role, fingerprint and holder; every holder not revoked that a
+  stored epoch names while each epoch naming it is superseded, with `groundnote keyholder disable <id>` as the fix
+  (decided by the coordinator, 2026-11-15, S1 of the security review of 4f-1c: the channel route still serves it the
+  report, only the revocation protects). Fail: the manifest route refused (its code, `manifest-answer-unknown` for
+  another shape), a stored manifest that does not parse, `epochs` other than `headEpochs()` of the sealing heads (scopes
+  named), the report other than the manifest (`compareIntegrity`, field names only). Readings: a stored head is the
+  epoch at `sealing_head` of `GET /ops/sealed/:scope/chain`, as `headEpochs()` reads `sealingHead()`; an epoch is
+  superseded when it does not count (voided, or standard on a voided strict epoch) or lies below the sealing head of its
+  chain, so one waiting for its confirmation and every epoch of a chain without a sealing head is current; the epochs,
+  signer and holder lines only when every chain is consistent and of this instance (else `sealed-recipients` names it),
+  the `auth_key` comparison only with a holder list; signatures are not checked again (the store checked them, the
+  holders check them, 4f-1e); before the signer tool of 4f-1d the remedies name the ops routes. Files:
+  `src/ops/doctor/manifest-checks.ts` (new), `src/ops/doctor/gather.ts`, `src/ops/doctor/sealed-checks.ts` (`chainOf`,
+  `counts` exported), `src/ops/cli-commands.ts`, `src/ops/schemas.ts`, `docs/cli.md`, `docs/guide/host-integrity.md`;
+  tests `test/ops/doctor-manifest.test.ts` (new), `test/ops/doctor-run.test.ts`, `test/e2e/doctor.test.ts`.
 
 **4f-1d Signer tool `groundnote sealed manifest`** (needs 4f-1c and the signing path of 4c).
 
