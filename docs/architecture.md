@@ -5533,7 +5533,8 @@ const IntegrityValues = z.object({
     ca_keys: KeyFile.nullable(),                             // the file trustedusercakeys names
     login: z.array(z.object({ account: Account, uid: z.number().int().min(0), gid: z.number().int().min(0), shell: AbsPath.or(z.literal("")),
       key_files: z.array(KeyFile).max(8), principals: z.array(PrincipalsFile).max(512),
-      authorizedkeyscommand: z.string().max(1024), trustedusercakeys: z.string().max(1024),   // sshd -T -C user=<account> (Match blocks)
+      authorizedkeyscommand: z.string().max(1024), authorizedkeyscommanduser: z.string().max(1024),
+      authorizedprincipalscommand: z.string().max(1024), trustedusercakeys: z.string().max(1024),   // sshd -T -C user=<account> (Match blocks)
       ca_keys: KeyFile.nullable() }).strict()).max(256),  // login shell, key files or an own value; ca_keys only beside the global one
   }).strict(),
   files: z.object({ groundnote_json: Files, sshd: Files, pam: Files, sudoers: Files, polkit: Files,
@@ -6303,7 +6304,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   without JSON, a symlink and mode 000, a draft with `ca_keys` null against an expected CA key, `sign` with an invalid
   file (exit 1, nothing asked) (R2), and the digest file cases of S3.
 - **As built, Match blocks** (2026-11-15; security finding on 4f-1d-3, a small PR of its own as the coordinator
-  decided; every reading below proposed, for the coordinator): the reporter read `AuthorizedKeysCommand` and
+  decided; readings (a)–(e) decided by the orchestrator, 2026-11-16, as built, (f) added by its decision of the same
+  day): the reporter read `AuthorizedKeysCommand` and
   `TrustedUserCAKeys` only from `sshd -T`, so a `Match User` block could set either for one account unseen, and an
   expectation on the global `authorizedkeyscommand` could be passed by it. (a) **Per account by `sshd -T -C
   user=<account>`**, the call that already gives the key and principals files: each `login` entry carries
@@ -6311,28 +6313,34 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   counts exactly as sshd resolves it, and no parser of the reporter's own decides a value. (b) **`ca_keys` per
   account**: the file the account's `trustedusercakeys` names, read like the global `ca_keys`, when it is neither
   `none` nor the global value; else null, the global `ca_keys` holding it. `unsignable` refuses a refused one like
-  the global file. (c) **Listed whatever its shell**: an account whose `authorizedkeyscommand` or `trustedusercakeys`
-  differs from the global value, since sshd takes keys from that command or CA for it. (d) **Schema**: `LoginAccount`
-  gains the three fields; `v` stays 1, since no reporter runs on a host and no manifest is signed outside tests
-  (nothing switches on); once one is, such a change raises `v`. (e) **Connection criteria fail closed**: `sshd -T -C`
+  the global file. (c) **Listed whatever its shell**: an account whose `authorizedkeyscommand`,
+  `authorizedprincipalscommand` or `trustedusercakeys` differs from the global value, since sshd takes keys or
+  certificates through that command or CA for it. (d) **Schema**: `LoginAccount` gains `authorizedkeyscommand`,
+  `authorizedkeyscommanduser`, `authorizedprincipalscommand`, `trustedusercakeys` and `ca_keys`; `v` stays 1, since
+  no reporter runs on a host yet and no manifest is signed outside tests (nothing switches on); once one is, such a
+  change raises `v`. (f) **The two other commands** (decided by the orchestrator, 2026-11-16): `AuthorizedPrincipalsCommand` decides
+  which principals of a certificate count, so it opens a login like `AuthorizedKeysCommand`; it and
+  `AuthorizedKeysCommandUser` stand per account by the same `sshd -T -C user=<account>`, under the same rule (e). (e) **Connection criteria fail closed**: `sshd -T -C`
   with only `user=` skips a block on `Address`, `Host`, `LocalAddress`, `LocalPort`, `RDomain`, `Invalid-User` or
   `Version` (servconf.c, `match_cfg_line`: a missing field never matches), so a value set there holds for some
   connections and stands in no report. Before it reads anything else, the reporter reads `/etc/ssh/sshd_config` and
   every file directly in `/etc/ssh/sshd_config.d/` (the files of `files.sshd`, whether sshd's glob takes them or not)
   and stops with exit 9 and no report when, in a Match block whose criteria are not only `User`, `Group` or `All`,
-  a line sets `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `TrustedUserCAKeys` or `AuthorizedPrincipalsFile` or is
-  an `Include`; a Match line with a quote or a backslash counts as such a block, since only sshd's own splitting
+  a line sets `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `AuthorizedKeysCommandUser`, `TrustedUserCAKeys`,
+  `AuthorizedPrincipalsFile` or `AuthorizedPrincipalsCommand` or is an `Include`; a Match line with a quote or a backslash counts as such a block, since only sshd's own splitting
   knows its words. The same exit for an `Include` naming anything but entries directly in `/etc/ssh/sshd_config.d/`
   (relative ones below `/etc/ssh`, as sshd takes them) and for a `sshd_config.d` that is a symlink: those files would
   stand neither in `files.sshd` nor in the check. A block ends at the next Match line or at the end of its file, as
   sshd gives an included file's Match state back (servconf.c, `sInclude`). The configuration is root's, so no account
   can stop a run this way; the stricter rule (any such block stops, whatever it sets) was left aside, since `Match
   Address … PasswordAuthentication` is common and sets nothing the report holds. Tests:
-  `test/deploy/integrity-reporter.test.ts` (Match User and Group per account, the CA file of an account, an account
-  without a shell listed by its own command, six variants of exit 9, a connection block without the four values),
-  `test/ops/sealed-manifest.test.ts` (an account's refused CA file), `test/sealed/manifest.test.ts` (string leaves).
-  Open: `--expect` of 4f-1d-3 compares the global `authorizedkeyscommand` and `ca_keys` only; it needs the values per
-  account as well. `AuthorizedPrincipalsCommand` and `AuthorizedKeysCommandUser` stand in no report.
+  `test/deploy/integrity-reporter.test.ts` (Match User and Group per account, the CA file of an account, accounts
+  without a shell listed by their own keys or principals command, eight variants of exit 9, a connection block
+  without these values), `test/ops/sealed-manifest.test.ts` (an account's refused CA file),
+  `test/sealed/manifest.test.ts` (string leaves). Next, once 4f-1d-3 is on `main` (decided by the orchestrator,
+  2026-11-16): with `--expect`, an account's `authorizedkeyscommand` or `authorizedprincipalscommand` other than
+  `none` is the alarm `sealed-manifest-mismatch` (reason `expect`), and an account's `ca_keys` is compared with the
+  expectation like the global one.
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 
