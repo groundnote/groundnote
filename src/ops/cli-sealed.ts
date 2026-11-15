@@ -11,6 +11,7 @@ import { JSON_FLAG } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { sealedCreate } from "./cli-sealed-create.js";
 import { sealedDates } from "./cli-sealed-dates.js";
+import { sealedManifest } from "./cli-sealed-manifest.js";
 import { sealedOp } from "./cli-sealed-op.js";
 import { CHAIN_EXPORT_FORMAT, chainPinCommands } from "./cli-sealed-pin.js";
 import { CommandError, CommandUsageError, emit, escapeInvisibleJson, EXIT, type CommandIo, type OpsCall, visible } from "./cli-io.js";
@@ -226,5 +227,6 @@ export const SEALED_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   },
   "sealed create": (args, io) => sealedCreate(args, io),
   "sealed dates": (args, io) => sealedDates(args, io),
+  "sealed manifest": (args, io, ops) => sealedManifest(args, io, ops),
   "sealed op": (args, io) => sealedOp(args, io),
 };
