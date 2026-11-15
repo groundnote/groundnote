@@ -6286,7 +6286,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `JSON.stringify`, stdout, stderr or prompt. Tests: `test/ops/sealed-manifest.test.ts` (matching, image digest of
   another release, unexpected and missing keys and CA keys, a key under another account, a refused key file first,
   permissions, instance and form of the file, `sign` signing nothing on a mismatch), `test/scripts/release-notes.test.ts`
-  (new).
+  (new). Guide (decided by the orchestrator, 2026-11-15: in this sub-PR): step 7 of `docs/guide/host-integrity.md`
+  writes the expectation file on the operator's machine, `image_digest` from `image-digest.txt` or the release notes,
+  the fingerprints from the operator's own record of the setup (reading (b)), with expected output, check and way back.
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 

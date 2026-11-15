@@ -128,6 +128,47 @@ HMAC-SHA-256 with the reporter's own key.
    the report or the stored heads differ from it; it also names every signer whose key is a holder's key, and every
    holder that only superseded epochs name and that is not revoked (`groundnote keyholder disable <id>`).
 
+7. Before the first manifest is signed, write the expectation file on your own machine, never on the host.
+   `groundnote sealed manifest verify --expect` and `sign --expect` compare a draft with it
+   ([CLI reference](../cli.md)). The first manifest otherwise signs whatever the host reports. Every value comes from
+   outside the host:
+
+   - `image_digest`: the line of `image-digest.txt` attached to the release you installed. The same digest stands in
+     the release notes under "Image digest".
+   - `keys`: per login account, the fingerprint of every SSH key you put into that account's `authorized_keys` when
+     you set the host up. Take each from your own record of that setup, or with `ssh-keygen -lf` of the public key on
+     the machine that holds the private key. Never take one from the host, the report or a draft. List every account
+     that has keys, the admin and root included, and also deploy or backup accounts.
+   - `ca_keys`: the fingerprint of every CA key you put into `TrustedUserCAKeys`, from the same record; `[]` without
+     one.
+
+   ```sh
+   mkdir -m 700 ~/groundnote-expect
+   gh release download v<version> --repo groundnote/groundnote --pattern image-digest.txt --dir ~/groundnote-expect
+   cat ~/groundnote-expect/image-digest.txt
+   ssh-keygen -lf ~/.ssh/<admin-key>.pub
+   ```
+
+   Run `ssh-keygen -lf` for each further key and CA key. Then write the file, closed to group and others:
+
+   ```sh
+   (umask 077 && cat > ~/groundnote-expect/expect.json) <<'EOF'
+   {
+     "format": "groundnote-sealed-manifest-expect/1",
+     "instance": "<instance>",
+     "image_digest": "sha256:<64 hex from image-digest.txt>",
+     "keys": [
+       { "account": "<admin>", "fingerprint": "SHA256:<43 characters from ssh-keygen -lf>" },
+       { "account": "root", "fingerprint": "SHA256:<43 characters from ssh-keygen -lf>" }
+     ],
+     "ca_keys": []
+   }
+   EOF
+   ```
+
+   `<instance>` is the name you give `--instance`. Write each fingerprint whole, with `SHA256:`. A key the draft holds
+   that the file does not name, and a key the file names that the draft lacks, are both an alarm.
+
 ## Expected output
 
 The manual run in step 3 ends with `Finished groundnote-integrity-report.service` and nothing from the script. The report
@@ -140,6 +181,13 @@ sudo jq '.at, (.values | keys)' /var/lib/groundnote-integrity/report.json
 ```text
 "2026-11-15T09:30:00Z"
 ["accounts","containers","docker_group","docker_socket","files","image","overlays_unguarded","snaps","special","start","stores","units"]
+```
+
+In step 7, `cat` of `image-digest.txt` prints one line `sha256:` followed by 64 hex characters. `ssh-keygen -lf`
+prints one line per key, with the fingerprint as its second field:
+
+```text
+256 SHA256:<43 characters> <comment> (ED25519)
 ```
 
 ## Check
@@ -156,6 +204,22 @@ with an entry there is refused when it is signed. In `stores`, the directory tha
 `overlay2`, containerd's `io.containerd.snapshotter.v1.overlayfs`) belongs to root and gives others no `x`; one that
 breaks the rule above itself (a group with `x` that is not root-equal, or an ACL) stands in `overlays_unguarded` as
 well.
+
+For step 7, check the expectation file against a draft. On the host, `groundnote sealed manifest draft` writes the
+draft. Copy it to your machine and run:
+
+```sh
+ls -l ~/groundnote-expect/expect.json
+groundnote sealed manifest verify --file manifest-<seq>.json --instance <instance> --expect ~/groundnote-expect/expect.json
+```
+
+`ls` shows `-rw-------` and your own user. `verify` ends with exit 0 and prints the line `--expect: the image digest is
+the release's, every key and TrustedUserCAKeys fingerprint is expected and every expected one is there`. Exit 3 with
+`ALARM sealed-manifest-mismatch (expect)` names each difference: an image of another release, a key in the draft that
+is not expected, or an expected key that is not in the draft. Sign nothing then. Find out on the host which image runs
+and which keys sshd accepts. Correct the file only if your own record was wrong, never from the draft. Exit 1 with
+`sealed-expect-permissions` means the file is open to group or others (`chmod 600`). `sealed-expect-invalid` means
+another form or another instance.
 
 The report counts as stale when its `at` is older than 45 minutes or more than 5 minutes ahead of the container's
 clock; the report directory counts as writable when it is no read-only mount, when a read-write mount lies below it, or
@@ -211,6 +275,14 @@ sudo rm /usr/local/sbin/groundnote-integrity-report /etc/groundnote/integrity-re
 Remove `sealed.integrity.report_dir` and the `-v` option of step 4, and start the container again. The always-on holder
 then has no report to compare and waits. Keep the key in the backup if you return to the manifest later; a new key needs
 a new signature.
+
+Step 7 changes nothing on the host. To take it back, remove the directory on your machine:
+
+```sh
+rm -r ~/groundnote-expect
+```
+
+`verify` and `sign` without `--expect` compare no value from outside the host. On a first manifest they say so.
 
 ## What the report does not show
 
