@@ -38,6 +38,7 @@ function input(listen: OpenChannelInput["listen"], tls: () => ChannelTlsLoad, pr
       scopes: [],
       epochs: () => [],
       scopeDb: () => undefined,
+      integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null },
       log: jsonLogger(() => undefined),
     },
   };

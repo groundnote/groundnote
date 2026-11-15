@@ -55,6 +55,7 @@ beforeAll(async () => {
     scopes: [],
     epochs: () => [],
     scopeDb: () => undefined,
+    integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null },
     log: jsonLogger(() => undefined),
     peer: () => "127.0.0.1",
   });

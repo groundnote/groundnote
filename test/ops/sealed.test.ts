@@ -8,6 +8,7 @@ import { SEALED_COMMANDS } from "../../src/ops/cli-sealed.js";
 import { CHAIN_EXPORT_FORMAT } from "../../src/ops/cli-sealed-pin.js";
 import { VerificationAnswer } from "../../src/ops/doctor/verify-checks.js";
 import type { SealedOps } from "../../src/ops/sealed-app.js";
+import { nodeReportFs } from "../../src/sealed/integrity-report.js";
 import { epochSha256, recipientFingerprint } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, x25519Recipient, type SshTestKey } from "../helpers/sealed-keys.js";
@@ -53,6 +54,7 @@ const chain = (c: Cli, args: string[]): Promise<number> => Promise.resolve((SEAL
 const SEALED: SealedOps = {
   instance: "example",
   keygen: KEYGEN,
+  reportFs: nodeReportFs,
   config: { scopes: { acme: { tier: "strict", detection: "off" } }, kinds: { "tax-id": { form: "value", min_tier: "strict" } }, subject_types: ["person", "organisation"], max_document_bytes: 20_971_520, purposes: {}, release: { operation_max_days: 7 } },
 };
 

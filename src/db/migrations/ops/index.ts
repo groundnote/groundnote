@@ -12,5 +12,6 @@ import { migration as m0040 } from "./0040-sealed-holders.js";
 import { migration as m0041 } from "./0041-sealed-enroll.js";
 import { migration as m0042 } from "./0042-sealed-holder-unique.js";
 import { migration as m0043 } from "./0043-agent-grants.js";
+import { migration as m0044 } from "./0044-sealed-manifest.js";
 
-export const opsMigrations: readonly Migration[] = [m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0017, m0023, m0040, m0041, m0042, m0043];
+export const opsMigrations: readonly Migration[] = [m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0017, m0023, m0040, m0041, m0042, m0043, m0044];

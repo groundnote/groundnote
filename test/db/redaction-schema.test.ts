@@ -137,6 +137,9 @@ const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {
   quality_gate: ["scope", "metric", "kind", "effect", "since"],
   key_holder: ["id", "kind", "recipient", "auth_key", "enrolled_at", "revoked_at"],
   sealed_enroll_challenge: ["id", "holder_id", "kind", "recipient", "auth_key", "statement", "nonce_sha256", "issued_at", "expires_at", "consumed_at"],
+  // The host's integrity manifest (16.16, 4f-1c): host facts and scope names, never content of a target.
+  sealed_manifest: ["statement", "statement_sha256", "submitted_at"],
+  sealed_manifest_signature: ["scope", "signature"],
   schema_applied: ["applied_at"],
 };
 
