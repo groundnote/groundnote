@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -183,17 +183,21 @@ export function readOwnLast(root: string, instance: string): OwnLast | null {
 type SeqKind = "next" | "repeat" | "resign";
 
 /**
- * Every epoch per scope and tier of the own last also in `next`, none lower and at least one higher, of the same
+ * Every epoch per scope and tier of the own last also in `next`, none lower and at least one higher or new, of the same
  * instance: the host's heads moved after the own last was signed (`409 sealed-head-moved`), so the same `seq` comes
- * again with other bytes (R1 of the review of 4f-1d-2, decided by the orchestrator, 2026-11-15).
+ * again with other bytes (R1 of the review of 4f-1d-2, decided by the orchestrator, 2026-11-15). A scope and tier the
+ * own last did not name counts as higher, since the host answers a newly named head so too (S4 of the security review
+ * of 4f-1d-2, decided by the orchestrator, 2026-11-15); `checkEpochs` holds it to the pin here.
  */
 function headsMoved(last: SealedManifest, next: SealedManifest): boolean {
-  let higher = false;
   for (const old of last.epochs) {
     const now = next.epochs.find((entry) => entry.scope === old.scope && entry.tier === old.tier);
     if (now === undefined || now.epoch < old.epoch) return false;
-    if (now.epoch > old.epoch) higher = true;
   }
+  const higher = next.epochs.some((now) => {
+    const old = last.epochs.find((entry) => entry.scope === now.scope && entry.tier === now.tier);
+    return old === undefined || now.epoch > old.epoch;
+  });
   return higher && last.instance === next.instance;
 }
 
@@ -530,11 +534,6 @@ async function confirmShown(io: CommandIo, draft: CheckedDraft): Promise<void> {
   if (draft.diff.length === 0) await confirm(io, `sign seq ${seq} with no change against the own last signed manifest`);
 }
 
-/** The public key of `--key` (a key file or its `.pub`), which `signingStart` already found among the signers. */
-function publicKeyOf(keyFile: string): string {
-  return readFileSync(keyFile.endsWith(".pub") ? keyFile : `${keyFile}.pub`, "utf8").trim().split(" ").slice(0, 2).join(" ");
-}
-
 /**
  * The signatures file with this run's entries (R2 of the review of 4f-1d-2): the host takes exactly one per scope, so
  * an entry of the same scope by the same key is replaced (an ECDSA key signs anew each time), one by another key is a
@@ -597,7 +596,7 @@ async function sign(args: string[], io: CommandIo, sshSign: SignBytes): Promise<
   if (first === undefined) throw new Error("sealed: takers returned no scope");
   const future = notInFuture(draft.manifest.at, new Date());
   if (!future.ok) throw new CommandError(future.code, "the draft's at lies in the future of this clock; nothing signed");
-  const key = publicKeyOf(first.start.keyFile);
+  const key = first.start.publicKey;
   const path = resolve(io.cwd, values.signatures ?? join(dirname(file), `${basename(file, ".json")}.signatures.json`));
   // R7 of the review of 4f-1d-2: a signatures file that cannot take this run's entries is refused before anything is asked.
   mergeSignatures(path, draft.sha256, key, taken.map((entry) => ({ scope: entry.scope, signature: "" })));
@@ -614,8 +613,11 @@ async function sign(args: string[], io: CommandIo, sshSign: SignBytes): Promise<
     if (error instanceof ManifestAlarm) return alarmOut(io, values.json, error);
     throw error;
   }
-  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, scopes: entries.map((entry) => entry.scope), signatures: path, count: merged.length }, () => {
-    io.stderr(`signed seq ${String(draft.manifest.seq)} for ${entries.map((entry) => quoted(entry.scope)).join(", ")}; ${String(merged.length)} signature(s) in ${path}. On the host: groundnote sealed manifest submit <draft> --signatures <file>\n`);
+  // S5 of the security review of 4f-1d-2: only the entries checked here are counted; those of other signers are named apart.
+  const unchecked = merged.filter((old) => !entries.some((entry) => entry.scope === old.scope)).map((old) => old.scope);
+  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, scopes: entries.map((entry) => entry.scope), signatures: path, count: entries.length, not_checked_here: unchecked }, () => {
+    const others = unchecked.length === 0 ? "" : `; also in the file, not checked here: ${unchecked.map(quoted).join(", ")}`;
+    io.stderr(`signed seq ${String(draft.manifest.seq)} for ${entries.map((entry) => quoted(entry.scope)).join(", ")}; ${String(entries.length)} signature(s) checked here in ${path}${others}. On the host: groundnote sealed manifest submit <draft> --signatures <file>\n`);
   });
   return EXIT.ok;
 }

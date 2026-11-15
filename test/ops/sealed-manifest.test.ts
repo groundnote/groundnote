@@ -428,7 +428,7 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
   const sigsOf = (path: string): SigsFile => JSON.parse(readFileSync(path, "utf8")) as SigsFile;
   const own = (root: string): string => join(root, "inst-a", "manifest.json");
   const pinMore = (root: string, set: RecipientSet): void => {
-    writeFileSync(join(root, "inst-a", set.scope, `${set.tier}.jsonl`), `${JSON.stringify({ tier: set.tier, epoch: set.epoch, sha256: hashOf(set), set })}\n`, { flag: "a" });
+    writeFileSync(join(root, "inst-a", set.scope, `${set.tier}.jsonl`), `${JSON.stringify({ tier: set.tier, epoch: set.epoch, sha256: hashOf(set), set })}\n`, { flag: "a", mode: 0o600 });
   };
   /** A strict epoch of `beta` whose signers are two keys of its own. */
   const betaSet = (recipients?: StrictRecipientSet["recipients"]): { set: StrictRecipientSet; online: SshTestKey } => {
@@ -450,7 +450,7 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
     expect(r.err).toContain(`at "${AT}"`);
     expect(r.prompts[0]).toBe("accept seq 4, only the host's word, as the first manifest on this machine? type ja: ");
     expect(r.prompts.slice(1)).toEqual(entryDiff(null, draft).map((diff) => `sign the ${diff.group} shown above? type ja: `));
-    expect(JSON.parse(r.out)).toEqual({ instance: "inst-a", seq: 4, statement_sha256: sha256Hex(bytesOf(draft)), scopes: ["acme"], signatures: r.sigs, count: 1 });
+    expect(JSON.parse(r.out)).toEqual({ instance: "inst-a", seq: 4, statement_sha256: sha256Hex(bytesOf(draft)), scopes: ["acme"], signatures: r.sigs, count: 1, not_checked_here: [] });
     expect(sigsOf(r.sigs)).toMatchObject({ format: SIGNATURES_FORMAT, statement_sha256: sha256Hex(bytesOf(draft)), signatures: [{ scope: "acme" }] });
     expect(readFileSync(own(root), "utf8")).toBe(bytesOf(draft));
     expect(statSync(own(root)).mode & 0o777).toBe(0o600);
@@ -463,7 +463,7 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
   it("writes the signatures file beside the draft by default", async () => {
     const r = await sign(pins([strict1]), manifest(4), { defaultSigs: true });
     expect(r.code).toBe(0);
-    expect(r.err).toContain(`signature(s) in ${r.sigs}`);
+    expect(r.err).toContain(`1 signature(s) checked here in ${r.sigs}`);
     expect(sigsOf(r.sigs).signatures).toHaveLength(1);
   });
 
@@ -534,6 +534,40 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
     expect(sigsOf(r.sigs).statement_sha256).toBe(sha256Hex(bytesOf(again)));
   });
 
+  it("R10: verify names a re-sign after a moved head in its --json line", async () => {
+    const r = await verify(pins([strict1, strict2], manifest(4)), manifest(4, {}, [{ scope: "acme", tier: "strict", epoch: 2, sha256: hashOf(strict2) }]), true);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ seq: 4, first: false, repeat: false, resign: true });
+  });
+
+  it("S4, R11: a newly named head pinned here counts as moved: a first standard epoch or a new scope is signed as a re-sign", async () => {
+    const standard = standardSet(keys, 1, 1);
+    const root = pins([strict1]);
+    expect((await sign(root, manifest(4))).code).toBe(0);
+    pinMore(root, standard);
+    const withStandard = manifest(4, {}, [
+      { scope: "acme", tier: "standard", epoch: 1, sha256: hashOf(standard) },
+      { scope: "acme", tier: "strict", epoch: 1, sha256: hashOf(strict1) },
+    ]);
+    const r = await sign(root, withStandard);
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("re-sign of seq 4 after head moved");
+    expect(readFileSync(own(root), "utf8")).toBe(bytesOf(withStandard));
+
+    const beta: StrictRecipientSet = { ...strict1, scope: "beta" };
+    const scopes = pins([strict1]);
+    expect((await sign(scopes, manifest(4))).code).toBe(0);
+    const notPinned = await sign(scopes, manifest(4, {}, both(beta)));
+    expect([notPinned.code, notPinned.prompts.length]).toEqual([1, 0]);
+    expect(notPinned.err).toContain("sealed-pin-behind");
+    mkdirSync(join(scopes, "inst-a", "beta"), { mode: 0o700 });
+    pinMore(scopes, beta);
+    const added = await sign(scopes, manifest(4, {}, both(beta)));
+    expect(added.code).toBe(0);
+    expect(added.err).toContain("re-sign of seq 4 after head moved");
+    expect(sigsOf(added.sigs).signatures.map((entry) => entry.scope)).toEqual(["acme", "beta"]);
+  });
+
   for (const [name, last, draft, sets] of [
     ["the same epochs with other content", () => manifest(4, { docker_group: ["xaver"] }), () => manifest(4), () => [strict1]],
     ["a lower epoch", () => manifest(4, {}, [{ scope: "acme", tier: "strict", epoch: 2, sha256: hashOf(strict2) }]), () => manifest(4), () => [strict1]],
@@ -585,7 +619,11 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
     const second = await sign(root, draft, { key: betaSigner, sigs: first.sigs, file: first.file });
     expect(second.code).toBe(0);
     expect(second.prompts).toEqual(["sign seq 4 with no change against the own last signed manifest? type ja: "]);
+    // S5: only the own entry counts; the other signer's is named apart.
+    expect(second.err).toContain(`signed seq 4 for "beta"; 1 signature(s) checked here in ${first.sigs}; also in the file, not checked here: "acme"`);
     expect(sigsOf(first.sigs).signatures.map((entry) => entry.scope)).toEqual(["acme", "beta"]);
+    const third = await sign(root, draft, { key: betaSigner, sigs: first.sigs, file: first.file, json: true });
+    expect(JSON.parse(third.out)).toMatchObject({ scopes: ["beta"], count: 1, not_checked_here: ["acme"] });
     expect(readFileSync(own(root), "utf8")).toBe(bytesOf(draft));
 
     const before = readFileSync(first.sigs, "utf8");
@@ -655,6 +693,7 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
     expect(help).toContain("groundnote sealed manifest sign --file <draft> --instance <name> --key <file.pub>");
     expect(help).toContain("sealed-op-declined");
     expect(help).toContain("re-sign");
+    expect(help).toContain("refused with sealed-statement-future, exit 1");
     expect(help).not.toContain("made with ssh-keygen -Y sign");
   });
 });
