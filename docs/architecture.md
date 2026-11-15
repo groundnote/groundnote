@@ -6503,7 +6503,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      overdue stop.
   10. A holder that did not run for more than 2 hours starts `since` anew like a gate that was off, since a start
       without the switch writes nothing and the two cannot be told apart.
-  Proposed for the review:
+  Decided by the orchestrator, 2026-11-15, as built after the review of 4f-1e-2a:
   11. A stop by the holder is added unless one of the same text stands (`integrity <code> <reason>`, the reason left out
       where it is null); the alarm once per process for each code and reason. So after `keyholder resume` a cause that
       remains sets the stop again at the next check, without a second alarm, and an overdue stop is not added twice.
