@@ -6127,7 +6127,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   <path>] [--json]`.
 - `verify` and `sign`, in this order: an SSH session refused for `sign` (`sealed-op-forwarded-agent`); the draft parsed
   strict; `instance` equal to `--instance` (`sealed-instance-mismatch`); `seq` above that of the own last signed manifest
-  and at most one above it, so a host cannot spend the `seq` range ahead (`sealed-manifest-seq`, S5; the bound S5 of
+  and at most one above it, so a host cannot spend the `seq` range ahead, or the same `seq` again as a re-sign after a
+  moved head (every epoch of the own last kept, at least one higher; R1 of the review of 4f-1d-2, decided by the
+  orchestrator, 2026-11-15) (`sealed-manifest-seq`, S5; the bound S5 of
   the security review of 4f-1a, security review condition, decided by the orchestrator, 2026-11-15); without an own
   last manifest `seq` is shown and needs a `ja` of its own; per scope and tier the head against the own pin store as `comparePin` does it
   (`sealed-pin-behind` exit 1; `sealed-host-behind-pin`, `sealed-chain-fork` exit 3); `--expect` (the release's image
@@ -6153,7 +6155,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   checked. `submit` sends statement and signatures.
 - Follow-up point from 4f-1c (S5 of its security review, security review condition, decided by the orchestrator,
   2026-11-15): after `409 sealed-head-moved` the tool signs again only a new draft it has checked against its own pins
-  as above; after `409 sealed-chain-fork` it signs nothing and reports the fork.
+  as above, as a re-sign of the same `seq` (R1 of the review of 4f-1d-2, decided by the orchestrator, 2026-11-15);
+  after `409 sealed-chain-fork` it signs nothing and reports the fork.
 - **The image index digest** (b6, decided by the coordinator, 2026-11-15): the release names it in its notes and adds it
   as a file of the release (name proposed: `image-digest.txt`), from which `--expect` takes it; `release.yml` and
   `.github/scripts/release-notes.sh` change with this sub-PR.
@@ -6218,22 +6221,37 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   and the message after `409 sealed-head-moved` name `groundnote sealed manifest sign` instead of `ssh-keygen -Y sign`;
   the FIRST warning stays only while no own `manifest.json` exists. **Cut** (as the orchestrator's brief allows it,
   decided by the orchestrator, 2026-11-15): `--expect` of `verify` and `sign`, `release.yml` and `release-notes.sh`
-  with `image-digest.txt` (b6) move to **4f-1d-3**. Readings of the builder, proposed, not decided: (a) `signingStart`
-  runs only for scopes with a `strict` entry in the draft, since a scope without a strict chain has no signers;
-  (b) the SSH session check runs again at the start of `sign`, before the draft is read, so `signingStart` stays
-  unchanged; (c) the first `seq` gets its own `ja`, then one per changed group, a draft without a changed group (the
-  same bytes as the own last, a second signer on this machine) one `ja` for the whole; the prompts come under
-  `--json` too; (d) `holderKeys` of `verifyManifestScope` are the `signing_key`s of every recipient of the newest
-  pinned strict and standard epochs of every scope that took the key (the signer's machine knows no `auth_key`; doctor
-  names those, R5); (e) a failed check of the own signature is its code with exit 1, not an alarm; (f) the
-  signatures file defaults to `<draft>.signatures.json` beside the draft without its `.json`, an existing one is read
-  again under the lock, entries kept and new ones added unless the same `{scope, signature}` is there, more than 512
-  a usage error, written 0600 by `writeAtomically` before `manifest.json`; (g) under the lock the `seq` rule is
-  checked again against `manifest.json` read again; the same bytes leave it unchanged; (h) S5 of 4f-1c holds because
-  `sign` always runs `checkDraft` on the bytes it signs, so a draft after `sealed-head-moved` is checked against the
-  own pins and a fork is the alarm before any `ja`; (i) `--json` prints `{instance, seq, statement_sha256, scopes,
-  signatures, count}`. Tests: `test/ops/sealed-manifest.test.ts` (sign: first `seq`, per group, declined, SSH session,
-  R17, S5, two scopes, a key of neither, a second signer, a broken signature, the lock, help).
+  with `image-digest.txt` (b6) move to **4f-1d-3**. Readings of the builder, decided as built (decided by the
+  orchestrator, 2026-11-15): (a) `signingStart` runs only for scopes with a `strict` entry in the draft, since a scope
+  without a strict chain has no signers; (b) the SSH session check runs again at the start of `sign`, before the
+  draft is read, so `signingStart` stays unchanged; (c) the first `seq` gets its own `ja`, then one per changed group,
+  a draft without a changed group (the same bytes as the own last, a signer of other scopes on this machine) one `ja`
+  for the whole; the prompts come under `--json` too; (d) with R5 of the review of 4f-1d-2: `holderKeys` of
+  `verifyManifestScope` are the `signing_key`s of every recipient of the newest pinned strict and standard epochs of
+  every scope pinned here for the instance, as the host takes them from every stored head (the signer's machine knows
+  no `auth_key`; doctor names those); (e) a failed check of the own signature is its code with exit 1, not an alarm;
+  (g) under the lock the `seq` rule is checked again against `manifest.json` read again, and an alarm there is the
+  alarm of `verify`, exit 3 with its `--json` line (R3 of the review of 4f-1d-2); the same bytes leave
+  `manifest.json` unchanged; (i) `--json` prints `{instance, seq, statement_sha256, scopes, signatures, count}`.
+  After the review and the security review of 4f-1d-2 (review and security review condition, decided by the
+  orchestrator, 2026-11-15): (h) **re-sign after a moved head** (R1, S1): a draft with the `seq` of the own last and
+  other bytes passes when it passes `checkDraft` against the current pins, names every epoch per scope and tier of the
+  own last at the same or a higher epoch, at least one higher, and the same `instance`; it shows the diff against the
+  own last under the line "re-sign of seq N after head moved", and `verify` names it `resign` in its `--json` line.
+  Every other draft with that `seq` and other bytes (an epoch lower or missing, only equal epochs with other content,
+  another instance) stays `sealed-manifest-seq`; so S5 of 4f-1c holds without removing `manifest.json`. (f) **One
+  entry per scope** (R2): the host takes exactly one signature per scope, so an entry of the same scope by the same
+  key (its key blob read from the signature) is replaced, as an ECDSA key or Secretive signs anew each time, and an
+  entry by another key is a usage error (exit 2), as are a file of another draft and more than 512 entries; these are
+  checked before anything is asked (R7) and again under the lock; the file defaults to `<draft>.signatures.json`
+  beside the draft without its `.json`; signers of other scopes run `sign` one after another on the same file.
+  **Order of the writes** (S3): under the lock `manifest.json` first, then the signatures file, both by
+  `writeAtomically` (0600), so a failure between them leaves the anchor moved on and no signature out. An `at` in the
+  future of this clock is `sealed-statement-future`, exit 1, before anything is asked. Tests:
+  `test/ops/sealed-manifest.test.ts` (sign: first `seq` with the `--json` line, default signatures path, per group,
+  declined, SSH session, `at` in the future, R17, S5, the re-sign after a moved head and the three refused variants
+  before and under the lock, two scopes, a key of neither, one entry per scope, a holder's key of another pinned
+  scope, a file of another draft and 512, a broken signature, the lock, help).
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 
@@ -6350,8 +6368,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   its lower bound after a fresh state shown at `resume`; `at` checked by the holder's own clock; events without content;
   the host cannot lift the stop.
 
-**Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1e follows
-4f-1d because both change `docs/cli.md` and `STDERR_ALLOWLIST` of `test/ops/cli-json.test.ts` (R2), its code may be
+**Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1d runs as
+4f-1d-1 → 4f-1d-2 → 4f-1d-3 (`--expect` of `verify` and `sign`, `release.yml` and `release-notes.sh` with
+`image-digest.txt`; it shares `src/ops/cli-sealed-manifest.ts`, `src/ops/cli-help.ts` and `docs/cli.md` with 4f-1d-2
+and 4f-1e, R8 of the review of 4f-1d-2). 4f-1e follows 4f-1d because both change `docs/cli.md` and `STDERR_ALLOWLIST` of `test/ops/cli-json.test.ts` (R2), its code may be
 written beside 4f-1d. 4f-2 needs nothing of 4f-1; it shares `src/ops/cli-sealed.ts`, `src/ops/cli-help.ts`,
 `deploy/` and the guide index with 4f-1b and 4f-1d. 4g shares `src/http/keyholder-channel.ts` and `src/config/sealed.ts`
 with 4f-1b and 4f-1c; its scope 0051 and the ops 0044 count apart. 4h shares `src/holder/run.ts`,
@@ -6368,6 +6388,7 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1b reporter, report reader | 4f-1a | – | `sealed.integrity.report_dir` | the reporter as root in the disposable VM (c1) |
 | 4f-1c host storage and routes | 4f-1a, 4f-1b | ops 0044 | – | – |
 | 4f-1d signer tool | 4f-1c, 4c | – | – | MacBook, Secretive, Touch ID (c2) |
+| 4f-1d-3 `--expect`, image digest file | 4f-1d-2 | – | – | a release with `image-digest.txt` |
 | 4f-1e holder check, gate | 4f-1c, 4d-2, 4f-1d (shared files) | – | – | with 4i on the always-on holder's machine (c3) |
 
 **Residuals after 4f-1** (for the guide):
