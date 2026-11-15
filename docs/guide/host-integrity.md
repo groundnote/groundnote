@@ -62,7 +62,8 @@ HMAC-SHA-256 with the reporter's own key.
 - No secret in the container's arguments: put secrets into the environment or a file, never on the `docker run`
   command line after the image. The arguments are hashed, but a short value can be guessed from its hash.
 - No secret in the arguments of an `AuthorizedKeysCommand` either: the four key settings of `sshd -T` stand in plain in
-  the report.
+  the report, and `AuthorizedKeysCommand` and `TrustedUserCAKeys` once more for each login account, as a `Match User`
+  or `Match Group` block sets them for it.
 - On a host with snaps: `sudo snap refresh --hold` for the snaps you keep, or plan the refresh. A refreshed snap is a
   new revision in the report, and the always-on holders stop until a new manifest is signed.
 
@@ -242,6 +243,7 @@ the cause; the exit code tells its kind:
 | 6 | The walk of special files failed, passed its 300 s, passed its memory budget of 192 MiB (the line before names the path where it stood), or was killed from outside, most likely at `MemoryMax=256M` of the unit |
 | 7 | A list is longer than the report holds (the message names it), or `report.json` would exceed 64 KiB |
 | 8 | `fs.protected_hardlinks` is not 1: `sudo sysctl -w fs.protected_hardlinks=1`, and keep it in `/etc/sysctl.d/` if it was turned off there |
+| 9 | The sshd configuration sets `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `TrustedUserCAKeys` or `AuthorizedPrincipalsFile`, or has an `Include`, inside a `Match` block on another criterion than `User`, `Group` or `All` (the message names file and line); or an `Include` names files outside `/etc/ssh/sshd_config.d/`. Such a value holds for some connections only, and the report cannot show it: set it globally or in a `Match User` or `Match Group` block, and keep the configuration in `sshd_config` and `sshd_config.d/` |
 
 What an account controls never stops a run, since any local account could otherwise stop every holder:
 
