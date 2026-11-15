@@ -331,6 +331,7 @@ const STRINGIFY_ALLOWLIST: Readonly<Record<string, number>> = {
   "cli-ops-client.ts": 1, // request body to the ops socket
   "cli-sealed-create.ts": 1, // the subject as a form field
   "cli-sealed-dates.ts": 1, // the reader's pin file
+  "cli-sealed-manifest.ts": 1, // quoted(): a host string as a JSON string, then visible()
   "cli-sealed-op.ts": 2, // a host text quoted on stderr after visible(); the revocation file
   "cli-sealed.ts": 1, // the chain export: to a file, or to stdout through escapeInvisibleJson
 };
@@ -353,6 +354,7 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-run.ts": { count: 2, source: "report: jsonLine of the host's error body or the CLI's own error" },
   "cli-sealed-create.ts": { count: 2, source: "jsonLine of the CLI's own alarms with host text" },
   "cli-sealed-dates.ts": { count: 1, source: "jsonLine of the CLI's own report" },
+  "cli-sealed-manifest.ts": { count: 1, source: "jsonLine of the CLI's own alarm with host text" },
   "cli-sealed-op.ts": { count: 1, source: "jsonLine of the CLI's own error with host text" },
   "cli-sealed-pin.ts": { count: 1, source: "jsonLine of the CLI's own pin report" },
   "cli-sealed.ts": { count: 1, source: "the chain export through escapeInvisibleJson" },
@@ -383,6 +385,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-create.ts": { count: 3, source: "signed days of the CLI's own statement; alarm messages after visible()" },
   "cli-sealed-dates.ts": { count: 8, source: "the CLI's own report from the pin; host text after visible()" },
   "cli-sealed-first-use.ts": { count: 2, source: "values of the expectation file and of the export checked by the statement schemas" },
+  "cli-sealed-manifest.ts": { count: 6, source: "the manifest's diff and the host's heads, every string leaf through visible() (shown()); alarms after visible()" },
   "cli-sealed-op.ts": { count: 8, source: "the operation rendered through visible(); alarm details after visible(); pinned fingerprints" },
   "cli-sealed-pin.ts": { count: 23, source: "statements checked by the statement schemas, fingerprints computed here, the draft through printable(); a stop after visible()" },
   "cli-sealed.ts": { count: 18, source: "instance, fingerprints, times and holders of the host after visible(); statements checked by the statement schemas" },
