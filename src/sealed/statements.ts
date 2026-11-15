@@ -3,6 +3,7 @@ import { ScopeName } from "../config/scope-name.js";
 import { PurposeCode, SealedKind } from "../config/sealed.js";
 import { EntityRef } from "../contracts/kinds.js";
 import { Day, Instant } from "../domain/schemas.js";
+import { isInvisible } from "../security/untrusted.js";
 import { decodeAgeRecipient } from "./age-recipient.js";
 import { SEALED_REF } from "./ref.js";
 
@@ -382,6 +383,207 @@ export const SealedRevocationList = z.object({
   at: Instant,
 }).strict().superRefine(sortedOnce);
 
+/*
+ * The integrity manifest (16.16, 4f-1a): the reporter's values, its report and the instance-wide signed statement. They
+ * stand here, not in `manifest.ts`, because `SEALED_STATEMENTS` below needs `SealedManifest` while the manifest's
+ * functions need `parseSignedStatement`, which reads `SEALED_STATEMENTS`: a schema in `manifest.ts` would be an import cycle.
+ * No field takes a secret: keys only as fingerprints, files only as hashes, start arguments, environment values and
+ * volume options only inside one hash of the reporter: SHA-256 for arguments and environment, HMAC-SHA-256 with the
+ * reporter's key for the volume options (S7, S18, S20, S24; the key and its use in 4f-1b).
+ */
+
+type SortKey = readonly string[];
+
+/** Negative, zero or positive as `a` sorts before, with or after `b` by Unicode code point, as jq sorts. */
+function byCodePoint(a: string, b: string): number {
+  const left = Array.from(a);
+  const right = Array.from(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const difference = (left[i]?.codePointAt(0) ?? 0) - (right[i]?.codePointAt(0) ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return left.length - right.length;
+}
+
+function precedes(a: SortKey, b: SortKey): boolean {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const order = byCodePoint(a[i] ?? "", b[i] ?? "");
+    if (order !== 0) return order < 0;
+  }
+  return false;
+}
+
+/**
+ * Strictly ascending by `key`, compared by code point, not by UTF-16 unit (a path beyond the BMP sorts after one of
+ * U+E000–U+FFFF): sorted, and no entry twice, so one list has one spelling.
+ */
+function sortedBy<T>(key: (item: T) => SortKey) {
+  return (list: readonly T[], ctx: z.core.$RefinementCtx): void => {
+    if (list.every((item, i) => i === 0 || precedes(key(list[i - 1] as T), key(item)))) return;
+    ctx.addIssue({ code: "custom", message: "sealed-list-not-sorted" });
+  };
+}
+
+/**
+ * No control or invisible character in a value a person reads before Touch ID (S2): C0 with tab and line feed, DEL,
+ * C1, bidi controls, U+2028 and U+2029, every other default-ignorable code point and a lone surrogate (`\p{Cs}`, no
+ * character at all). A host name with one fails the schema, which fails closed.
+ */
+function printable(text: string): boolean {
+  for (const char of text) {
+    const point = char.codePointAt(0) ?? 0;
+    if (point === 0x09 || point === 0x0a || (point >= 0xd800 && point <= 0xdfff) || isInvisible(point)) return false;
+  }
+  return true;
+}
+
+const Text = (max: number) => z.string().max(max).refine(printable, { message: "sealed-manifest-invisible" });
+
+const AbsPath = z.string().regex(/^\/[^\0\n]{0,4095}$/).refine(printable, { message: "sealed-manifest-invisible" });
+const Account = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
+const Mode = z.string().regex(/^[0-7]{4}$/);
+const FileHash = z.object({ path: AbsPath, sha256: Sha256 }).strict();
+const Files = z.array(FileHash).max(512).superRefine(sortedBy((file: z.infer<typeof FileHash>) => [file.path]));
+/** S17: owned by root or a root-equal group, or with capabilities (b4). */
+const SpecialFile = z.object({ path: AbsPath, mode: Mode, owner: Account, group: Account, sha256: Sha256, caps: Text(256).nullable() }).strict();
+/** `type` and `device` for the driver `local` only, else null; every other option only inside `options_sha256` (S20). */
+const Volume = z.object({
+  name: Text(255),
+  driver: Text(128),
+  type: Text(64).nullable(),
+  device: Text(1024).nullable(),
+  options_sha256: Sha256.nullable(),
+}).strict();
+const Mount = z.object({ source: AbsPath, target: AbsPath, read_only: z.boolean(), volume: Volume.nullable() }).strict();
+const Device = z.object({ host: AbsPath, container: AbsPath, permissions: z.string().regex(/^[rwm]{1,3}$/) }).strict();
+const Port = z.object({ container: z.string().regex(/^\d{1,5}\/(tcp|udp)$/), host_ip: Text(45), host_port: z.string().regex(/^\d{1,5}$/) }).strict();
+const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+const RepoDigest = z.string().regex(/^[a-z0-9][a-z0-9./_-]{0,254}@sha256:[0-9a-f]{64}$/);
+const KeyFile = z.object({ path: AbsPath, owner: Account, mode: Mode, keys: z.array(SshFingerprint).max(64) }).strict();
+/** What `systemctl show` names: `FragmentPath`, `DropInPaths`, `EnvironmentFiles` (S2). */
+const Unit = z.object({ unit: Text(256), fragment: FileHash.nullable(), drop_ins: Files, environment_files: Files }).strict();
+const RootGroup = z.enum(["sudo", "wheel", "admin", "disk", "lxd", "incus", "kmem", "shadow"]);
+const ModeName = Text(64);
+const CapList = z.array(Text(64)).max(64);
+const SecurityOpt = z.array(Text(256)).max(32);
+
+const Start = z.object({
+  path: AbsPath,
+  args_sha256: Sha256,
+  user: Text(64),
+  privileged: z.boolean(),
+  read_only: z.boolean(),
+  network_mode: ModeName,
+  pid_mode: ModeName,
+  ipc_mode: ModeName,
+  userns_mode: ModeName,
+  cap_add: CapList,
+  cap_drop: CapList,
+  security_opt: SecurityOpt,
+  devices: z.array(Device).max(64),
+  sysctls: z.array(z.object({ name: Text(128), value: Text(256) }).strict()).max(64),
+  ports: z.array(Port).max(64),
+  mounts: z.array(Mount).max(64),
+  env_names: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)).max(256),
+  env_sha256: Sha256,
+}).strict();
+
+const LoginAccount = z.object({
+  account: Account,
+  uid: z.number().int().min(0),
+  gid: z.number().int().min(0),
+  shell: AbsPath,
+  key_files: z.array(KeyFile).max(8),
+  principals: Files,
+}).strict();
+
+/** S1, S14 (sorted, S6 of the review of 4f-1a): uid 0, the root-equal groups with primary members, the four values of `sshd -T`, every login account. */
+const Accounts = z.object({
+  uid0: z.array(Account).min(1).max(16).superRefine(sortedBy((account: string) => [account])),
+  root_groups: z.array(z.object({ group: RootGroup, members: z.array(Account).max(64) }).strict()).max(8).superRefine(sortedBy((entry: { group: string }) => [entry.group])),
+  sshd: z.object({
+    authorizedkeysfile: Text(1024),
+    authorizedkeyscommand: Text(1024),
+    trustedusercakeys: Text(1024),
+    authorizedprincipalsfile: Text(1024),
+  }).strict(),
+  ca_keys: KeyFile.nullable(),
+  login: z.array(LoginAccount).max(256).superRefine(sortedBy((entry: { account: string }) => [entry.account])),
+}).strict();
+
+/** S12, S22: the part of a running container's start that opens the host. */
+const Container = z.object({
+  name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
+  image_id: Digest,
+  repo_digest: RepoDigest.nullable(),
+  privileged: z.boolean(),
+  network_mode: ModeName,
+  pid_mode: ModeName,
+  ipc_mode: ModeName,
+  userns_mode: ModeName,
+  security_opt: SecurityOpt,
+  cap_add: CapList,
+  devices: z.array(Device).max(64),
+  ports: z.array(Port).max(64),
+  mounts: z.array(Mount).max(64),
+}).strict();
+
+const Store = z.object({ path: AbsPath, owner: Account, mode: Mode }).strict();
+const Snap = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/), revision: z.string().regex(/^x?\d{1,10}$/) }).strict();
+
+/** Every field is the reporter's, root on the host (16.16). */
+export const IntegrityValues = z.object({
+  image: z.object({ repo_digest: RepoDigest, id: Digest }).strict(),
+  start: Start,
+  accounts: Accounts,
+  files: z.object({ groundnote_json: Files, sshd: Files, pam: Files, sudoers: Files, polkit: Files, docker: Files, preload: Files, cron: Files, reporter: Files }).strict(),
+  units: z.array(Unit).max(64).superRefine(sortedBy((unit: { unit: string }) => [unit.unit])),
+  containers: z.array(Container).max(128).superRefine(sortedBy((container: { name: string }) => [container.name])),
+  stores: z.array(Store).max(4).superRefine(sortedBy((store: { path: string }) => [store.path])),
+  overlays_unguarded: z.array(AbsPath).max(64).superRefine(sortedBy((path: string) => [path])),
+  snaps: z.array(Snap).max(256).superRefine(sortedBy((snap: { name: string }) => [snap.name])),
+  docker_group: z.array(Account).max(64).superRefine(sortedBy((account: string) => [account])),
+  docker_socket: z.object({ owner: Account, group: Account, mode: Mode }).strict(),
+  special: z.array(SpecialFile).max(1024).superRefine(sortedBy((file: { path: string }) => [file.path])),
+}).strict();
+export type IntegrityValues = z.infer<typeof IntegrityValues>;
+/** A top-level key of `values`: what a comparison names, never a value (R8). */
+export const IntegrityField = IntegrityValues.keyof();
+export type IntegrityField = z.infer<typeof IntegrityField>;
+
+/** `report.json` of the report directory. */
+export const IntegrityReport = z.object({ v: z.literal(1), at: Instant, values: IntegrityValues }).strict();
+export type IntegrityReport = z.infer<typeof IntegrityReport>;
+
+/** `sha256` is `epochSha256` of the signed set. */
+export const ManifestEpoch = z.object({ scope: ScopeName, tier: z.enum(["strict", "standard"]), epoch: z.number().int().min(1), sha256: Sha256 }).strict();
+export type ManifestEpoch = z.infer<typeof ManifestEpoch>;
+
+/** A `standard` entry only beside the `strict` one of its scope: a standard chain is checked against the strict signers. */
+function standardBesideStrict(epochs: readonly ManifestEpoch[], ctx: z.core.$RefinementCtx): void {
+  const strict = new Set(epochs.filter((entry) => entry.tier === "strict").map((entry) => entry.scope));
+  if (epochs.every((entry) => entry.tier === "strict" || strict.has(entry.scope))) return;
+  ctx.addIssue({ code: "custom", message: "sealed-manifest-standard-without-strict" });
+}
+
+/** Instance-wide, without `scope` (16.1 S4, Q14); namespace `groundnote-sealed-manifest`. */
+export const SealedManifest = z.object({
+  v: z.literal(1),
+  instance: ScopeName,
+  seq: z.number().int().min(1).max(2 ** 31 - 1),
+  at: Instant,
+  values: IntegrityValues,
+  epochs: z.array(ManifestEpoch).min(1).max(512).superRefine(sortedBy((entry: ManifestEpoch) => [entry.scope, entry.tier])).superRefine(standardBesideStrict),
+}).strict();
+export type SealedManifest = z.infer<typeof SealedManifest>;
+
+/** The manifest's own bound beside `SignedText`, in UTF-8 bytes of its signed text, not in UTF-16 units (S11). */
+export const MAX_MANIFEST_BYTES = 32_768;
+export const ManifestText = z.string().min(1).refine((text) => Buffer.byteLength(text, "utf8") <= MAX_MANIFEST_BYTES, { message: "sealed-manifest-too-large" });
+/** One per scope the manifest's `epochs` name. */
+export const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).strict();
+export type ManifestSignature = z.infer<typeof ManifestSignature>;
+
 /**
  * Namespace → schema; `ssh-keygen -Y verify -n` binds a signature to exactly one of them. The channel
  * (`groundnote-sealed-channel`) and enrollment (`groundnote-sealed-enroll`) signatures are no statements and stay outside (D425);
@@ -405,6 +607,7 @@ export const SEALED_STATEMENTS = {
   "groundnote-sealed-reseal-end": SealedResealEnd,
   "groundnote-sealed-holder-state": SealedHolderState,
   "groundnote-sealed-revocation-list": SealedRevocationList,
+  "groundnote-sealed-manifest": SealedManifest,
 } as const;
 export type SealedNamespace = keyof typeof SEALED_STATEMENTS;
 export type SealedStatementOf<N extends SealedNamespace> = z.infer<(typeof SEALED_STATEMENTS)[N]>;
