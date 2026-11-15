@@ -4,7 +4,7 @@ import { ScopeName } from "../config/scope-name.js";
 import { FUTURE_SKEW_MS, parseSignedStatement, type PinnedEpoch } from "../sealed/chain.js";
 import { REPORT_MAX_AGE_MS, type ReportMissingReason } from "../sealed/integrity-report.js";
 import { sshFingerprint } from "../sealed/ssh-signature.js";
-import { compareIntegrity, manifestEpochs, manifestSeq, verifyManifestScope, type EpochAnswer, type ManifestContext, type ManifestMark, type PinnedHash } from "../sealed/manifest.js";
+import { compareIntegrity, manifestEpochs, manifestSeq, verifyManifestScope, type EpochAnswer, type ManifestContext, type ManifestMark, type ManifestScopeCode, type PinnedHash } from "../sealed/manifest.js";
 import type { IntegrityField, RecipientSet, SealedManifest, SshPublicKey, StrictRecipientSet } from "../sealed/statements.js";
 import { IntegrityReport, ManifestSignature, ManifestText } from "../sealed/statements.js";
 
@@ -49,18 +49,28 @@ export interface IntegrityInput {
 
 export type IntegrityCode = "sealed-manifest-mismatch" | "sealed-manifest-report-missing" | "sealed-manifest-seq" | "sealed-manifest-scope-signature";
 
+/** The fixed reasons of a deviation (R8): never a text of the host. */
+export type IntegrityReason = "answer" | "instance" | "epoch" | "values" | "none" | "missing" | ReportMissingReason | ManifestScopeCode | null;
+
 export type IntegrityOutcome =
   | { result: "ok"; manifest: { seq: number; at: string; sha256: string }; repeat: boolean }
   /** The gate stays closed without a stop (b1, R14, S25); the scopes are the holder's own names, never the host's. */
   | { result: "wait"; scopes: string[] }
-  /** `reason` and `fields` are fixed codes and field names, never a value of the host (R8). */
-  | { result: "deviation"; code: IntegrityCode; reason: string | null; fields: IntegrityField[] }
+  /**
+   * `fields` are field names, never a value of the host (R8). `verified`: whether a counting signature over the manifest
+   * was checked before the deviation; a `seq` or `values` deviation of an unverified manifest stops all the same.
+   */
+  | { result: "deviation"; code: IntegrityCode; reason: IntegrityReason; fields: IntegrityField[]; verified: boolean }
   | { result: "failed" };
 
-type ScopeState = "equal" | "behind" | "ahead" | "unnamed";
+/** The strict tier decides stop or wait at the signature; a standard tier `behind` or `ahead` only adds a wait (R1). */
+interface ScopeState {
+  strict: "equal" | "behind" | "ahead" | "unnamed";
+  standardWaits: boolean;
+}
 
-function deviation(code: IntegrityCode, reason: string | null, fields: IntegrityField[] = []): IntegrityOutcome {
-  return { result: "deviation", code, reason, fields };
+function deviation(code: IntegrityCode, reason: IntegrityReason, fields: IntegrityField[] = [], verified = false): IntegrityOutcome {
+  return { result: "deviation", code, reason, fields, verified };
 }
 
 const hashes = (history: readonly PinnedEpoch[]): PinnedHash[] => history.map((pin) => ({ epoch: pin.set.epoch, sha256: pin.sha256 }));
@@ -68,15 +78,13 @@ const isStrict = (pin: PinnedEpoch): pin is PinnedEpoch<StrictRecipientSet> => p
 function newest<P extends PinnedEpoch>(history: readonly P[]): P | undefined {
   return history.reduce<P | undefined>((top, pin) => (top === undefined || pin.set.epoch > top.set.epoch ? pin : top), undefined);
 }
-const RANK: Record<EpochAnswer, number> = { equal: 0, behind: 1, ahead: 2, fork: 3 };
-
-/** The scope's state over both tiers: the worse answer counts, a strict tier the manifest does not name is `unnamed`. */
+/** A fork in either tier is the deviation; a strict tier the manifest does not name is `unnamed`. */
 function scopeState(manifest: SealedManifest, pins: ServedPins): ScopeState | "fork" {
   const answers = manifestEpochs(manifest, pins.scope, { strict: hashes(pins.strict), standard: hashes(pins.standard) });
-  const worst = [answers.strict, answers.standard].reduce<EpochAnswer>((top, answer) => (answer !== null && RANK[answer] > RANK[top] ? answer : top), "equal");
-  if (worst === "fork") return "fork";
-  if (!manifest.epochs.some((entry) => entry.scope === pins.scope && entry.tier === "strict")) return "unnamed";
-  return worst;
+  if (answers.strict === "fork" || answers.standard === "fork") return "fork";
+  const named = manifest.epochs.some((entry) => entry.scope === pins.scope && entry.tier === "strict");
+  const strict: Exclude<EpochAnswer, "fork"> | "unnamed" = !named || answers.strict === null ? "unnamed" : answers.strict;
+  return { strict, standardWaits: answers.standard === "behind" || answers.standard === "ahead" };
 }
 
 /** Steps 1 and 2: the answer's form, the instances, the report's `at` by the own clock; the parsed manifest or the end. */
@@ -93,12 +101,13 @@ function readAnswer(input: IntegrityInput): IntegrityOutcome | { report: Integri
   const { report, manifest } = parsed.data;
   if (report === null) return deviation("sealed-manifest-mismatch", "answer");
   if (manifest === null) return deviation("sealed-manifest-scope-signature", "none");
+  if (new Set(manifest.signatures.map((entry) => entry.scope)).size !== manifest.signatures.length) return deviation("sealed-manifest-mismatch", "answer");
   const bytes = Buffer.from(manifest.statement, "utf8");
   const statement = parseSignedStatement(NAMESPACE, bytes);
   if (!statement.ok) return deviation("sealed-manifest-mismatch", "answer");
   if (statement.statement.instance !== ctx.instance) return deviation("sealed-manifest-mismatch", "instance");
   const age = ctx.now.getTime() - Date.parse(report.at);
-  if (age > REPORT_MAX_AGE_MS || -age > FUTURE_SKEW_MS) return deviation("sealed-manifest-report-missing", "stale");
+  if (!Number.isFinite(age) || age > REPORT_MAX_AGE_MS || -age > FUTURE_SKEW_MS) return deviation("sealed-manifest-report-missing", "stale");
   return { report, manifest: statement.statement, bytes, signatures: manifest.signatures };
 }
 
@@ -128,7 +137,7 @@ async function scopeSignature(input: IntegrityInput, manifest: SealedManifest, b
   return counts ? "counted" : "wait";
 }
 
-/** The check of 16.16 4f-1e in the order of R1; `ok` only with every served scope named and `equal` and the values equal. */
+/** The check of 16.16 4f-1e in the order of R1; `ok` only with every served scope named and `equal` in both tiers and the values equal. */
 export async function checkIntegrity(input: IntegrityInput): Promise<IntegrityOutcome> {
   const read = readAnswer(input);
   if ("result" in read) return read;
@@ -136,27 +145,27 @@ export async function checkIntegrity(input: IntegrityInput): Promise<IntegrityOu
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const seq = manifestSeq(input.last, { seq: manifest.seq, sha256 });
   if (!seq.ok) return deviation(seq.code, null);
-  const states = new Map<string, ScopeState>();
+  const states: [ServedPins, ScopeState][] = [];
   for (const pins of input.served) {
     const state = scopeState(manifest, pins);
     if (state === "fork") return deviation("sealed-manifest-mismatch", "epoch");
-    states.set(pins.scope, state);
+    states.push([pins, state]);
   }
   const waits = new Set<string>();
   let checked = 0;
-  for (const pins of input.served) {
-    const state = states.get(pins.scope);
-    if (state !== "equal" && state !== "behind") {
+  for (const [pins, state] of states) {
+    if (state.standardWaits || state.strict === "behind") waits.add(pins.scope);
+    if (state.strict !== "equal" && state.strict !== "behind") {
       waits.add(pins.scope);
       continue;
     }
-    const answer = await scopeSignature(input, manifest, bytes, signatures, pins, state);
-    if (typeof answer !== "string") return answer;
+    const answer = await scopeSignature(input, manifest, bytes, signatures, pins, state.strict);
+    if (typeof answer !== "string") return checked > 0 && answer.result === "deviation" ? { ...answer, verified: true } : answer;
     if (answer === "counted") checked += 1;
-    if (answer === "wait" || state === "behind") waits.add(pins.scope);
+    if (answer === "wait") waits.add(pins.scope);
   }
   const values = compareIntegrity(report, manifest);
-  if (!values.ok) return deviation(values.code, "values", values.fields);
+  if (!values.ok) return deviation(values.code, "values", values.fields, checked > 0);
   if (waits.size > 0 || checked === 0) return { result: "wait", scopes: [...waits].sort() };
   return { result: "ok", manifest: { seq: manifest.seq, at: manifest.at, sha256 }, repeat: seq.repeat };
 }

@@ -3,10 +3,10 @@ import { checkIntegrity, type IntegrityFetch, type IntegrityInput, type ServedPi
 import { canonicalJson, epochSha256, type PinnedEpoch } from "../../src/sealed/chain.js";
 import type { ManifestContext } from "../../src/sealed/manifest.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
-import type { IntegrityReport, IntegrityValues, ManifestSignature, SealedManifest, StrictRecipientSet } from "../../src/sealed/statements.js";
+import type { IntegrityReport, IntegrityValues, ManifestSignature, SealedManifest, StandardRecipientSet, StrictRecipientSet } from "../../src/sealed/statements.js";
 import { KEYGEN, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
 import { REPORT_VALUES } from "../support/integrity.js";
-import { chainKeys, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { chainKeys, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 
 // The holder's check of the integrity manifest (architecture.md §16.16, 4f-1e-1); keys from ssh-keygen, data invented.
 
@@ -65,7 +65,7 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
     const w = await world();
     const report: IntegrityReport = { v: 1, at: AT, values: change(REPORT_VALUES) };
     const outcome = await run(w, answer(w.manifest, signedBoth(w), report));
-    expect(outcome).toEqual({ result: "deviation", code: "sealed-manifest-mismatch", reason: "values", fields: [field] });
+    expect(outcome).toEqual({ result: "deviation", code: "sealed-manifest-mismatch", reason: "values", fields: [field], verified: true });
     expect(JSON.stringify(outcome)).not.toMatch(/mallory|authorized_keys|e{64}/);
   });
 
@@ -76,7 +76,7 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
     const last = { seq: 3, sha256: first.manifest.sha256 };
     const other: SealedManifest = { ...w.manifest, at: "2026-11-15T10:00:30Z" };
     const ctx = context();
-    expect(await checkIntegrity({ ctx, fetched: answer(other, signedBoth(w, other)), last, served: w.served, holderKeys: [] })).toEqual({ result: "deviation", code: "sealed-manifest-seq", reason: null, fields: [] });
+    expect(await checkIntegrity({ ctx, fetched: answer(other, signedBoth(w, other)), last, served: w.served, holderKeys: [] })).toEqual({ result: "deviation", code: "sealed-manifest-seq", reason: null, fields: [], verified: false });
     const lower: SealedManifest = { ...w.manifest, seq: 2 };
     expect(await checkIntegrity({ ctx, fetched: answer(lower, signedBoth(w, lower)), last, served: w.served, holderKeys: [] })).toMatchObject({ code: "sealed-manifest-seq" });
     expect(ctx.verify).not.toHaveBeenCalled();
@@ -86,7 +86,7 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
     const w = await world();
     const forked: SealedManifest = { ...w.manifest, epochs: [{ ...entry(w.acme), sha256: H("0") }, entry(w.beta)] };
     const ctx = context();
-    expect(await checkIntegrity({ ctx, fetched: answer(forked, signedBoth(w, forked)), last: null, served: w.served, holderKeys: [] })).toEqual({ result: "deviation", code: "sealed-manifest-mismatch", reason: "epoch", fields: [] });
+    expect(await checkIntegrity({ ctx, fetched: answer(forked, signedBoth(w, forked)), last: null, served: w.served, holderKeys: [] })).toEqual({ result: "deviation", code: "sealed-manifest-mismatch", reason: "epoch", fields: [], verified: false });
     expect(ctx.verify).not.toHaveBeenCalled();
   });
 
@@ -111,7 +111,7 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
     it("stops for a signature invalid against the epoch the manifest names", async () => {
       const w = await behind((x) => x.acme.set.signers);
       const wrong = [sign(sshKey("ed25519"), w.manifest, "acme"), sign(w.b.recovery, w.manifest, "beta")];
-      expect(await run(w, answer(w.manifest, wrong))).toEqual({ result: "deviation", code: "sealed-manifest-scope-signature", reason: "sealed-not-a-signer", fields: [] });
+      expect(await run(w, answer(w.manifest, wrong))).toEqual({ result: "deviation", code: "sealed-manifest-scope-signature", reason: "sealed-not-a-signer", fields: [], verified: false });
     });
   });
 
@@ -131,7 +131,7 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
 
   it("refuses an unsigned manifest, a wrongly signed one and one signed for only one served scope", async () => {
     const w = await world();
-    expect(await run(w, answer(w.manifest, []))).toEqual({ result: "deviation", code: "sealed-manifest-scope-signature", reason: "missing", fields: [] });
+    expect(await run(w, answer(w.manifest, []))).toEqual({ result: "deviation", code: "sealed-manifest-scope-signature", reason: "missing", fields: [], verified: false });
     const byHolder = [sign(w.a.interactiveKey, w.manifest, "acme"), sign(w.b.recovery, w.manifest, "beta")];
     expect(await run(w, answer(w.manifest, byHolder))).toMatchObject({ code: "sealed-manifest-scope-signature", reason: "sealed-not-a-signer" });
     expect(await run(w, answer(w.manifest, [sign(w.a.online, w.manifest, "acme")]))).toMatchObject({ code: "sealed-manifest-scope-signature", reason: "missing" });
@@ -144,6 +144,9 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
     ["a 200 of another instance", { kind: "answer", status: 200, body: { instance: "inst-b", report: null, manifest: null } }, { code: "sealed-manifest-mismatch", reason: "answer" }],
     ["a 503 with an unknown reason", { kind: "answer", status: 503, body: { error: "sealed-manifest-report-missing", reason: "elsewhere" } }, { code: "sealed-manifest-mismatch", reason: "answer" }],
     ["a missing report", { kind: "answer", status: 503, body: { error: "sealed-manifest-report-missing", reason: "absent" } }, { code: "sealed-manifest-report-missing", reason: "absent" }],
+    ["a stale report", { kind: "answer", status: 503, body: { error: "sealed-manifest-report-missing", reason: "stale" } }, { code: "sealed-manifest-report-missing", reason: "stale" }],
+    ["an unreadable report", { kind: "answer", status: 503, body: { error: "sealed-manifest-report-missing", reason: "unreadable" } }, { code: "sealed-manifest-report-missing", reason: "unreadable" }],
+    ["a writable report", { kind: "answer", status: 503, body: { error: "sealed-manifest-report-missing", reason: "writable" } }, { code: "sealed-manifest-report-missing", reason: "writable" }],
   ])("refuses %s (S4)", async (_name, fetched, expected) => {
     expect(await run(await world(), fetched)).toMatchObject({ result: "deviation", ...(expected as object) });
   });
@@ -162,5 +165,83 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
     expect(await run(w, answer(w.manifest, signedBoth(w), old))).toMatchObject({ code: "sealed-manifest-report-missing", reason: "stale" });
     const early: IntegrityReport = { v: 1, at: "2026-11-15T10:06:01Z", values: REPORT_VALUES };
     expect(await run(w, answer(w.manifest, signedBoth(w), early))).toMatchObject({ code: "sealed-manifest-report-missing", reason: "stale" });
+  });
+  it("refuses a 503 also for a holder that serves no scope", async () => {
+    const fetched: IntegrityFetch = { kind: "answer", status: 503, body: { error: "sealed-manifest-report-missing", reason: "absent" } };
+    expect(await run(await world(), fetched, { served: [] })).toMatchObject({ result: "deviation", code: "sealed-manifest-report-missing", reason: "absent" });
+  });
+
+  it("refuses a manifest parseSignedStatement refuses as answer", async () => {
+    const w = await world();
+    const fetched: IntegrityFetch = { kind: "answer", status: 200, body: { instance: "inst-a", report: { v: 1, at: AT, values: REPORT_VALUES }, manifest: { statement: JSON.stringify(w.manifest, null, 1), signatures: [] } } };
+    expect(await run(w, fetched)).toMatchObject({ code: "sealed-manifest-mismatch", reason: "answer" });
+  });
+
+  it("refuses two signatures for one scope as answer, in either order (S4)", async () => {
+    const w = await world();
+    const byOnline = sign(w.a.online, w.manifest, "acme");
+    const byRecovery = sign(w.a.recovery, w.manifest, "acme");
+    const beta = sign(w.b.recovery, w.manifest, "beta");
+    const ctx = context();
+    for (const signatures of [[byOnline, byRecovery, beta], [byRecovery, byOnline, beta]]) {
+      expect(await checkIntegrity({ ctx, fetched: answer(w.manifest, signatures), last: null, served: w.served, holderKeys: [] })).toMatchObject({ code: "sealed-manifest-mismatch", reason: "answer" });
+    }
+    expect(ctx.verify).not.toHaveBeenCalled();
+  });
+
+  it("takes a report exactly 45 minutes old or 5 minutes ahead, and refuses one second beyond (S10)", async () => {
+    const w = await world();
+    const at = (time: string): IntegrityReport => ({ v: 1, at: time, values: REPORT_VALUES });
+    expect(await run(w, answer(w.manifest, signedBoth(w), at("2026-11-15T09:16:00Z")))).toMatchObject({ result: "ok" });
+    expect(await run(w, answer(w.manifest, signedBoth(w), at("2026-11-15T10:06:00Z")))).toMatchObject({ result: "ok" });
+    expect(await run(w, answer(w.manifest, signedBoth(w), at("2026-11-15T09:15:59Z")))).toMatchObject({ reason: "stale" });
+    expect(await run(w, answer(w.manifest, signedBoth(w), at("2026-11-15T10:06:01Z")))).toMatchObject({ reason: "stale" });
+  });
+
+  describe("the standard tier", () => {
+    const stdPin = (set: StandardRecipientSet): PinnedEpoch => ({ set, sha256: epochSha256(canonicalJson(set)) });
+    const stdEntry = (p: PinnedEpoch): SealedManifest["epochs"][number] => ({ scope: p.set.scope, tier: "standard", epoch: p.set.epoch, sha256: p.sha256 });
+    const withStandard = (w: World, standard: PinnedEpoch[], epochs: SealedManifest["epochs"]): { w: World; manifest: SealedManifest } => ({
+      w: { ...w, served: [{ scope: "acme", strict: [w.acme], standard }, { scope: "beta", strict: [w.beta], standard: [] }] },
+      manifest: { ...w.manifest, epochs },
+    });
+
+    it("stops for strict equal without a signature when the host leaves the pinned standard entry out (R1)", async () => {
+      const base = await world();
+      const { w, manifest } = withStandard(base, [stdPin(standardSet(base.a, 1, 1))], [entry(base.acme), entry(base.beta)]);
+      expect(await run(w, answer(manifest, [sign(w.b.recovery, manifest, "beta")]))).toEqual({ result: "deviation", code: "sealed-manifest-scope-signature", reason: "missing", fields: [], verified: false });
+      expect(await run(w, answer(manifest, signedBoth(w, manifest)))).toEqual({ result: "wait", scopes: ["acme"] });
+    });
+
+    it("answers ok at equal, wait at ahead or behind with the strict signature still checked, and finds a standard fork first", async () => {
+      const base = await world();
+      const first = stdPin(standardSet(base.a, 1, 1));
+      const equal = withStandard(base, [first], [stdEntry(first), entry(base.acme), entry(base.beta)]);
+      expect(await run(equal.w, answer(equal.manifest, signedBoth(equal.w, equal.manifest)))).toMatchObject({ result: "ok" });
+      const ahead = withStandard(base, [], [stdEntry(first), entry(base.acme), entry(base.beta)]);
+      const aheadCtx = context();
+      expect(await checkIntegrity({ ctx: aheadCtx, fetched: answer(ahead.manifest, signedBoth(ahead.w, ahead.manifest)), last: null, served: ahead.w.served, holderKeys: [] })).toEqual({ result: "wait", scopes: ["acme"] });
+      expect(aheadCtx.verify).toHaveBeenCalledTimes(2);
+      expect(await run(ahead.w, answer(ahead.manifest, [sign(ahead.w.b.recovery, ahead.manifest, "beta")]))).toMatchObject({ code: "sealed-manifest-scope-signature", reason: "missing" });
+      const behind = withStandard(base, [first, stdPin(standardSet(base.a, 2, 1))], [stdEntry(first), entry(base.acme), entry(base.beta)]);
+      expect(await run(behind.w, answer(behind.manifest, signedBoth(behind.w, behind.manifest)))).toEqual({ result: "wait", scopes: ["acme"] });
+      const fork = withStandard(base, [first], [{ ...stdEntry(first), sha256: H("0") }, entry(base.acme), entry(base.beta)]);
+      const forkCtx = context();
+      expect(await checkIntegrity({ ctx: forkCtx, fetched: answer(fork.manifest, signedBoth(fork.w, fork.manifest)), last: null, served: fork.w.served, holderKeys: [] })).toMatchObject({ code: "sealed-manifest-mismatch", reason: "epoch" });
+      expect(forkCtx.verify).not.toHaveBeenCalled();
+    });
+  });
+
+  it("does not count a strict signer that is a pinned recipient's signing_key or one of holderKeys", async () => {
+    const base = await world();
+    const acme = pin({ ...strictSet(base.a, 1), signers: [{ key: base.b.interactiveKey.publicKey, role: "online" }, { key: base.a.recovery.publicKey, role: "recovery" }] });
+    const manifest: SealedManifest = { ...base.manifest, epochs: [entry(acme), entry(base.beta)] };
+    const both = [sign(base.b.interactiveKey, manifest, "acme"), sign(base.b.recovery, manifest, "beta")];
+    const w: World = { ...base, acme, served: [{ scope: "acme", strict: [acme], standard: [] }, { scope: "beta", strict: [base.beta], standard: [] }] };
+    expect(await run(w, answer(manifest, both))).toMatchObject({ code: "sealed-manifest-scope-signature", reason: "sealed-not-a-signer" });
+    const alone: SealedManifest = { ...manifest, epochs: [entry(acme)] };
+    const onlyAcme: World = { ...w, served: [{ scope: "acme", strict: [acme], standard: [] }] };
+    expect(await run(onlyAcme, answer(alone, [sign(base.b.interactiveKey, alone, "acme")]))).toMatchObject({ result: "ok" });
+    expect(await run(base, answer(base.manifest, signedBoth(base)), { holderKeys: [base.a.online.publicKey] })).toMatchObject({ code: "sealed-manifest-scope-signature", reason: "sealed-not-a-signer" });
   });
 });
