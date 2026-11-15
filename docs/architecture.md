@@ -5382,7 +5382,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2 and 4f-1d-1 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify` and 4f-1d-2 `sign`); 4f-1d-2 and 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1 and 4f-1d-2 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file); 4f-1d-3 and 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6112,8 +6112,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   chain, so one waiting for its confirmation and every epoch of a chain without a sealing head is current; the epochs,
   signer and holder lines only when every chain is consistent and of this instance (else `sealed-recipients` names it),
   the `auth_key` comparison only with a holder list; signatures are not checked again (the store checked them, the
-  holders check them, 4f-1e); since 4f-1d-1 the remedies name `groundnote sealed manifest draft`, `verify` and
-  `submit` and, until `sign` of 4f-1d-2, `ssh-keygen -Y sign -n groundnote-sealed-manifest`. Files:
+  holders check them, 4f-1e); since 4f-1d-2 the remedies name `groundnote sealed manifest draft`, `sign` and
+  `submit` (4f-1d-1 named `verify` and `ssh-keygen -Y sign -n groundnote-sealed-manifest` until `sign`). Files:
   `src/ops/doctor/manifest-checks.ts` (new), `src/ops/doctor/gather.ts`, `src/ops/doctor/sealed-checks.ts` (`chainOf`,
   `counts` exported), `src/ops/cli-commands.ts`, `src/ops/schemas.ts`, `docs/cli.md`, `docs/guide/host-integrity.md`;
   tests `test/ops/doctor-manifest.test.ts` (new), `test/ops/doctor-run.test.ts`, `test/e2e/doctor.test.ts`.
@@ -6213,6 +6213,27 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `ja`, `signingStart` per scope, one `sshSignWith`, `verifyManifestScope`, the lock `manifest.lock`, the own last
   manifest written after every signature was checked), `--expect` of `verify` and `sign`, the image digest file of
   the release (`release.yml`, `release-notes.sh`).
+- **As built, 4f-1d-2** (2026-11-15): `sign` in `src/ops/cli-sealed-manifest.ts`, with `checkDraft` and the display of
+  `verify` unchanged, the `at` line of both through `quoted()` (R10 of the review of 4f-1d-1); help, the doctor remedy
+  and the message after `409 sealed-head-moved` name `groundnote sealed manifest sign` instead of `ssh-keygen -Y sign`;
+  the FIRST warning stays only while no own `manifest.json` exists. **Cut** (as the orchestrator's brief allows it,
+  decided by the orchestrator, 2026-11-15): `--expect` of `verify` and `sign`, `release.yml` and `release-notes.sh`
+  with `image-digest.txt` (b6) move to **4f-1d-3**. Readings of the builder, proposed, not decided: (a) `signingStart`
+  runs only for scopes with a `strict` entry in the draft, since a scope without a strict chain has no signers;
+  (b) the SSH session check runs again at the start of `sign`, before the draft is read, so `signingStart` stays
+  unchanged; (c) the first `seq` gets its own `ja`, then one per changed group, a draft without a changed group (the
+  same bytes as the own last, a second signer on this machine) one `ja` for the whole; the prompts come under
+  `--json` too; (d) `holderKeys` of `verifyManifestScope` are the `signing_key`s of every recipient of the newest
+  pinned strict and standard epochs of every scope that took the key (the signer's machine knows no `auth_key`; doctor
+  names those, R5); (e) a failed check of the own signature is its code with exit 1, not an alarm; (f) the
+  signatures file defaults to `<draft>.signatures.json` beside the draft without its `.json`, an existing one is read
+  again under the lock, entries kept and new ones added unless the same `{scope, signature}` is there, more than 512
+  a usage error, written 0600 by `writeAtomically` before `manifest.json`; (g) under the lock the `seq` rule is
+  checked again against `manifest.json` read again; the same bytes leave it unchanged; (h) S5 of 4f-1c holds because
+  `sign` always runs `checkDraft` on the bytes it signs, so a draft after `sealed-head-moved` is checked against the
+  own pins and a fork is the alarm before any `ja`; (i) `--json` prints `{instance, seq, statement_sha256, scopes,
+  signatures, count}`. Tests: `test/ops/sealed-manifest.test.ts` (sign: first `seq`, per group, declined, SSH session,
+  R17, S5, two scopes, a key of neither, a second signer, a broken signature, the lock, help).
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 
