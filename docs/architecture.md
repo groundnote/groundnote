@@ -6466,25 +6466,32 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   the holder's own `auth_key` belongs to `holderKeys`; **without configuration** the gate stays off through a switch
   of the holder's own, off by default, since the host answers a holder `503 sealed-manifest-report-missing` `absent`
   without `sealed.integrity`, which is a stop by S4 ((c3)).
-- **As built, 4f-1e-2** (2026-11-15; proposed, the cut and the readings for the review): the switch, the gate and its
+- **As built, 4f-1e-2** (2026-11-15; the cut proposed, readings 1, 3, 5 and 6 decided by the orchestrator, 2026-11-15, the
+  rest proposed for the review): the switch, the gate and its
   wiring, cut once more into **4f-1e-2a** (built) and **4f-1e-2b** (open) for the budget of one sub-PR. 4f-1e-2a adds
-  `src/holder/integrity-gate.ts` (`IntegrityGate`, `integrityGate()`, `cachedVerify`), the core file `manifest.json` in
+  `src/holder/integrity-gate.ts` (`IntegrityGate`, `integrityGate()`, `cachedVerify`), the file `manifest.json` in
   `src/holder/state.ts`, the switch in `src/holder/config.ts`, the round in `src/holder/run.ts` and
   `test/holder/integrity-gate.test.ts`. Readings (proposed):
   1. The switch is `integrity_gate` in `groundnote-holder.json`, a boolean, off unless `true` (decided by the
      orchestrator, 2026-11-15: off by default, nothing turns it on). It is the holder's file, not `src/config/`, so no
      `groundnote.json` changes. Without it the holder neither asks the route nor writes `manifest.json` nor stops for
      the gate; `integrityGate()` answers `off`, and 4i decides what `off` means for a release.
-  2. The raised layout is the state's, not the gate's: every holder of this version gets the empty `manifest.json` at
-     its next start, switch or not, `manifest.json` first and `state.json` after it under the lock, so a start cut
-     between the two raises again over an empty file.
-  3. The 2 hours of b8 count from the last `ok` or, before any, from the first start with the gate on; that time stands
-     as `since` in `manifest.json` (empty form `{"v":1,"seq":null,"sha256":null,"at":null,"since":null}`), written at
-     that first start and at every `ok`, a repeat of the same bytes included, so a restart or a crash loop of the holder
-     never sets them back (security check of 4f-1e-2, asked by the coordinator, 2026-11-15). A `since` ahead of the own
-     clock counts as now. A gate turned off and on again after more than 2 hours stops at once unless its first check
-     ends in `ok`. They are looked at every poll round (60 seconds), not only at a check, so the stop `overdue` comes
-     within a minute of them. A wait writes nothing else: no manifest, no lower bound, no `after-fresh`.
+  2. Without the switch the holder writes nothing, no empty `manifest.json` either (decided by the orchestrator,
+     2026-11-15): `manifest.json` is no core file and the layout stays as it was; the first start with the switch makes
+     it, with no manifest and `since` (form `{"v":1,"seq":null,"sha256":null,"at":null,"since":<now>,"seen_at":<now>}`).
+     While it is missing, nothing was accepted (b2); one that does not parse is `sealed-holder-state-corrupt`. This
+     replaces the contract's core file and raised layout of 4f-1e above.
+  3. The 2 hours of b8 count from the last `ok` or, before any, from the start that turned the gate on; that time stands
+     as `since` in `manifest.json`, written at every `ok`, a repeat of the same bytes included, so a restart or a crash
+     loop of the holder with the switch on never sets them back (security check of 4f-1e-2, decided by the orchestrator,
+     2026-11-15). A gate that was off uses up none of them (decided by the orchestrator, 2026-11-15): each start with the
+     switch and each check interval while it runs write `seen_at`, and a start that finds `seen_at` more than 2 hours old
+     starts `since` anew, since the switch was off in between or no holder ran; a start without the switch cannot say
+     so itself, as it writes nothing. A `since` ahead of the own clock, or one that does not parse, counts as overdue and
+     stays as it is, never set to now (security check of 4f-1e-2, decided by the orchestrator, 2026-11-15); a form that
+     does not parse at all is the corrupt state of reading 2. They are looked at every poll round (60 seconds), not only
+     at a check, so the stop `overdue` comes within a minute of them. A wait writes nothing else: no manifest, no lower
+     bound, no `after-fresh`.
   4. A stop by the holder is added unless one of the same text stands (`integrity <code> <reason>`, the reason left out
      where it is null); the alarm once per process for each code and reason. So after `keyholder resume` a cause that
      remains sets the stop again at the next check, without a second alarm.
@@ -6492,8 +6499,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      holder's machine counts as a transport error, since no answer of the host exists. An exception adds no stop by
      itself and falls under b8.
   6. `after-fresh` is the reason of the first acceptance while `manifest.json` names no manifest, that is after a fresh
-     or reset state and after the raised layout alike; the same bytes again (`repeat`) write only `since` and raise no
-     event.
+     state and at the first switch-on alike; the same bytes again (`repeat`) write only `since` and `seen_at` and raise
+     no event.
   7. One spawn per manifest hash, scope and process: `cachedVerify` keeps the promise of `verifySshSignature` per
      namespace, manifest bytes, signature and signer set, at most 1024, the oldest first out.
   8. The gate's round runs after the poll, so it reads the pins the poll just applied, and while a stop stands.
@@ -6503,7 +6510,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   and `manifest` in `src/holder/event-schema.ts` (the events of 4f-1e-2a carry code, scope and reason only); what
   `keyholder resume` shows, `docs/cli.md` and `STDERR_ALLOWLIST`; a doctor line for the switch, which the host does
   not see today, since `doctor` runs at the host and the holder's file stays on its machine (the hello would have to
-  name it, as it names `verify`).
+  name it, as it names `verify`); whether `keyholder reset-state` empties `manifest.json`, which it keeps as it keeps the
+  other files.
 
 **Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1d runs as
 4f-1d-1 → 4f-1d-2 → 4f-1d-3 (`--expect` of `verify` and `sign`, `release.yml` and `release-notes.sh` with
@@ -6527,7 +6535,7 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1d signer tool | 4f-1c, 4c | – | – | MacBook, Secretive, Touch ID (c2) |
 | 4f-1d-3 `--expect`, image digest file | 4f-1d-2 | – | – | a release with `image-digest.txt` |
 | 4f-1e-1 holder check as a function | 4f-1a | – | – | – |
-| 4f-1e-2a gate and wiring | 4f-1e-1, 4f-1c, 4d-2 | – | `integrity_gate` in `groundnote-holder.json` (off by default) | with 4i on the always-on holder's machine (c3) |
+| 4f-1e-2a gate and wiring | 4f-1e-1, 4f-1c, 4d-2 | – | `integrity_gate` in `groundnote-holder.json` (off by default, decided by the orchestrator, 2026-11-15) | with 4i on the always-on holder's machine (c3) |
 | 4f-1e-2b `resume`, events, own `auth_key` | 4f-1e-2a, 4f-1d (shared files) | – | – | – |
 
 **Residuals after 4f-1** (for the guide):

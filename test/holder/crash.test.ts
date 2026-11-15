@@ -68,8 +68,8 @@ describe("a fault between the steps of a write", () => {
 
   it("a fresh start cut before the rename of state.json stays fresh: the next start completes it", () => {
     const dir = join(tempDir("holder-crash-"), "state");
-    // Six empty core files are renamed into place (date-pins.json since 4e-2, manifest.json since 4f-1e-2), the seventh rename is state.json.
-    faults.rename = 7;
+    // Five empty core files are renamed into place (date-pins.json since 4e-2), the sixth rename is state.json.
+    faults.rename = 6;
     expect(() => openState(input(dir))).toThrow("injected fault");
     expect(existsSync(join(dir, "state.json"))).toBe(false);
     expect(existsSync(join(dir, "revocations.jsonl"))).toBe(true);

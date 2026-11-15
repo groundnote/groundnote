@@ -67,8 +67,10 @@ export type GateRound = IntegrityOutcome | { result: "error" } | { result: "skip
 export class IntegrityGate {
   private readonly verify: Verify;
   private readonly check: (input: IntegrityInput) => Promise<IntegrityOutcome>;
-  /** The time of the last `ok`, or of the first start with the gate on, from `manifest.json`: b8 counts from here. */
+  /** The time of the last `ok`, or of the start that turned the gate on, from `manifest.json`: b8 counts from here. */
   private okAt: number | null = null;
+  /** When this process last wrote `seen_at`. */
+  private seenAt = Number.NEGATIVE_INFINITY;
   private dueAt: number;
 
   constructor(private readonly deps: IntegrityGateDeps) {
@@ -78,16 +80,32 @@ export class IntegrityGate {
   }
 
   /**
-   * The start of b8's 2 hours, read once per process from the state and written there at the first start with the gate
-   * on, so a restart or a crash loop never sets them back; a `since` ahead of the own clock counts as now.
+   * The start of b8's 2 hours, read once per process from `manifest.json`, so a restart or a crash loop never sets them
+   * back. They start anew where no start with the gate on wrote the file for more than 2 hours (`seen_at`): the gate was
+   * off in between, or no holder ran, and neither uses up the time. A `since` ahead of the own clock, or one that does
+   * not parse, counts as overdue (decided by the orchestrator, 2026-11-15).
    */
   private async since(): Promise<number> {
     if (this.okAt !== null) return this.okAt;
     const now = this.deps.now();
-    const stored = this.deps.state.integritySince();
-    if (stored === null) await this.deps.state.recordIntegrity(now);
-    this.okAt = stored === null ? now.getTime() : Math.min(Date.parse(stored), now.getTime());
+    const stored = this.deps.state.integrity();
+    const gap = stored === null ? Number.POSITIVE_INFINITY : now.getTime() - Date.parse(stored.seen_at);
+    const since = stored === null || gap > INTEGRITY_OVERDUE_MS ? now.toISOString() : stored.since;
+    await this.deps.state.writeIntegrity({ manifest: stored?.manifest ?? null, since, seen_at: now.toISOString() });
+    this.seenAt = now.getTime();
+    const at = Date.parse(since);
+    this.okAt = Number.isFinite(at) && at <= now.getTime() ? at : Number.NEGATIVE_INFINITY;
     return this.okAt;
+  }
+
+  /** `seen_at` at most once per check interval while the gate runs, so a restart never reads a gap that is none. */
+  private async seen(): Promise<void> {
+    const now = this.deps.now();
+    if (now.getTime() - this.seenAt < INTEGRITY_CHECK_MS) return;
+    const stored = this.deps.state.integrity();
+    if (stored === null) return;
+    await this.deps.state.writeIntegrity({ ...stored, seen_at: now.toISOString() });
+    this.seenAt = now.getTime();
   }
 
   /** One round of `run`: the check when it is due, then the 2 hours of b8, which are looked at every poll. */
@@ -98,6 +116,7 @@ export class IntegrityGate {
     if (signal.aborted) return outcome;
     if (outcome.result !== "skipped") this.dueAt = outcome.result === "failed" || outcome.result === "error" ? now : now + INTEGRITY_CHECK_MS;
     try {
+      await this.seen();
       await this.overdue();
     } catch (error) {
       this.deps.log.error("holder-integrity-error", { name: error instanceof Error ? error.name : "unknown" });
@@ -140,7 +159,7 @@ export class IntegrityGate {
       const store = state.pinStore(scope);
       return { scope, strict: store.history("strict"), standard: store.history("standard") };
     });
-    const last = state.acceptedManifest();
+    const last = state.integrity()?.manifest ?? null;
     return {
       ctx: { keygen: this.deps.keygen, instance: this.deps.instance, now: this.deps.now(), verify: this.verify },
       fetched,
@@ -181,9 +200,11 @@ export class IntegrityGate {
    */
   private async accept(outcome: Extract<IntegrityOutcome, { result: "ok" }>): Promise<void> {
     const now = this.deps.now();
-    const fresh = this.deps.state.acceptedManifest() === null;
-    await this.deps.state.recordIntegrity(now, outcome.repeat ? undefined : outcome.manifest);
+    const stored = this.deps.state.integrity()?.manifest ?? null;
+    const fresh = stored === null;
+    await this.deps.state.writeIntegrity({ manifest: outcome.repeat ? stored : outcome.manifest, since: now.toISOString(), seen_at: now.toISOString() });
     this.okAt = now.getTime();
+    this.seenAt = now.getTime();
     if (outcome.repeat) return;
     this.deps.log.info("holder-integrity-accepted", { seq: outcome.manifest.seq, after_fresh: fresh });
     await this.deps.send([{ code: "sealed-manifest-accepted", ...(fresh ? { reason: "after-fresh" } : {}) }]);

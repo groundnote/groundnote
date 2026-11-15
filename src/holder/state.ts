@@ -16,16 +16,14 @@ import { takeStateLock, type Host, type StateLock } from "./lock.js";
  * The durable state of the always-on holder in `state_dir` (docs/architecture.md §16.14 4d-2, B2, U1, U5, V2). Core
  * files of layout 1: `state.json` (written last at a fresh start, so it names the layout the start wrote),
  * `pins/` (the D424 pin store per scope and tier), `revocations.jsonl`, `lists/`, `hash-pins.json`, `highest-n.json`,
- * `confirm-at.json`, `date-pins.json` (4e-1b, written by the verification of 4e-2), `manifest.json` (16.16 4f-1e-2, the
- * last accepted integrity manifest; a state of the layout before it gets it empty at the next start). Besides them `stop.d/` (outside the lock, `stop.ts`), `spool/` (events not yet sent) and `lock`.
+ * `confirm-at.json`, `date-pins.json` (4e-1b, written by the verification of 4e-2). Besides them `manifest.json` (16.16
+ * 4f-1e-2), no core file: only a start with `integrity_gate` makes it, so a holder without the switch writes nothing.
+ * Besides them `stop.d/` (outside the lock, `stop.ts`), `spool/` (events not yet sent) and `lock`.
  * One `run` holds `lock`; every write passes one serial queue.
  */
 
-export const CORE_FILES = ["state.json", "pins", "revocations.jsonl", "lists", "hash-pins.json", "highest-n.json", "confirm-at.json", "date-pins.json", "manifest.json"] as const;
+export const CORE_FILES = ["state.json", "pins", "revocations.jsonl", "lists", "hash-pins.json", "highest-n.json", "confirm-at.json", "date-pins.json"] as const;
 export type CoreFile = (typeof CORE_FILES)[number];
-const MANIFEST_FILE = "manifest.json";
-/** The layout before 4f-1e-2: raised at the next start under the lock, since no manifest was accepted before it. */
-const LAYOUT_BEFORE_MANIFEST: readonly CoreFile[] = CORE_FILES.filter((file) => file !== MANIFEST_FILE);
 const CORE_DIRS: ReadonlySet<CoreFile> = new Set(["pins", "lists"]);
 export const STATE_FILE = "state.json";
 export const LOCK_FILE = "lock";
@@ -46,14 +44,32 @@ const DATE_PINS_FILE = "date-pins.json";
 /** The last accepted integrity manifest (16.16 4f-1e): written only at `ok`, before the acceptance counts. */
 export const AcceptedManifest = z.object({ seq: z.number().int().min(1), sha256: Sha256, at: Instant }).strict();
 export type AcceptedManifest = z.infer<typeof AcceptedManifest>;
+const MANIFEST_FILE = "manifest.json";
 /**
- * `since`: where the 2 hours of b8 count from, the last `ok` or, before any, the first start with the gate on; durable,
- * so a restart of the holder never sets them back.
+ * `since`: where the 2 hours of b8 count from, the last `ok` or the start that turned the gate on; `seen_at`: the last
+ * time a process with the gate on wrote it, so a gap tells that the gate was off in between (16.16 4f-1e-2).
  */
+const IntegrityTimes = { since: Instant, seen_at: Instant };
 const ManifestFile = z.union([
-  z.object({ v: z.literal(1), seq: z.null(), sha256: z.null(), at: z.null(), since: Instant.nullable() }).strict(),
-  AcceptedManifest.extend({ v: z.literal(1), since: Instant.nullable() }).strict(),
+  z.object({ v: z.literal(1), seq: z.null(), sha256: z.null(), at: z.null(), ...IntegrityTimes }).strict(),
+  AcceptedManifest.extend({ v: z.literal(1), ...IntegrityTimes }).strict(),
 ]);
+
+/** What `manifest.json` holds; null while no start with `integrity_gate` made it. */
+export interface IntegrityRecord {
+  manifest: AcceptedManifest | null;
+  since: string;
+  seen_at: string;
+}
+
+function readIntegrity(dir: string): IntegrityRecord | null {
+  const path = join(dir, MANIFEST_FILE);
+  if (statOrNull(path, lstatSync) === null) return null;
+  const parsed = ManifestFile.safeParse(readJson(path));
+  if (!parsed.success) throw corrupt(path, "does not parse");
+  const { seq, sha256, at, since, seen_at } = parsed.data;
+  return { manifest: seq === null ? null : { seq, sha256, at }, since, seen_at };
+}
 
 /** The empty form of every JSON core file; the start only checks that they parse. Writers: `date-pins.json` 4e-2, the rest 4h and 4i. */
 const JSON_CORE = {
@@ -61,7 +77,6 @@ const JSON_CORE = {
   "highest-n.json": { schema: z.object({ v: z.literal(1), highest: z.array(z.object({ scope: ScopeName, sid: Sid, n: N }).strict()) }).strict(), empty: { v: 1, highest: [] } },
   "confirm-at.json": { schema: z.object({ v: z.literal(1), confirm_at: z.array(z.object({ scope: ScopeName, sid: Sid, n: N, at: Instant }).strict()) }).strict(), empty: { v: 1, confirm_at: [] } },
   [DATE_PINS_FILE]: { schema: DatePins, empty: { v: 1, pins: [] } },
-  [MANIFEST_FILE]: { schema: ManifestFile, empty: { v: 1, seq: null, sha256: null, at: null, since: null } },
 } as const;
 /** A signed statement as the holder keeps it: its exact text and the armored signature (16.8: "as signed"). */
 const SignedLine = z.object({ statement: z.string().min(2), signature: z.string().min(1) }).strict();
@@ -175,26 +190,14 @@ function corrupt(path: string, why: string): HolderError {
   return new HolderError("sealed-holder-state-corrupt", `${path} ${why}; the holder does not start and never starts fresh over it`);
 }
 
-function sameLayout(layout: readonly CoreFile[], known: readonly CoreFile[]): boolean {
-  const names = new Set(layout);
-  return names.size === layout.length && names.size === known.length && known.every((file) => names.has(file));
-}
-
-/**
- * `state.json` and its layout; the layout before `manifest.json` is raised here, under the lock: `manifest.json` empty
- * first, then `state.json`, so a start cut between the two raises again over an empty file and loses nothing.
- */
 function readStateFile(dir: string): StateFile {
   const path = join(dir, STATE_FILE);
   if (statOrNull(path, lstatSync) === null) throw corrupt(path, "is missing while other core files are there");
   const parsed = StateFile.safeParse(readJson(path));
   if (!parsed.success) throw corrupt(path, "is no state file");
-  if (sameLayout(parsed.data.layout, CORE_FILES)) return parsed.data;
-  if (!sameLayout(parsed.data.layout, LAYOUT_BEFORE_MANIFEST)) throw corrupt(path, "names a layout this version does not know");
-  writeAtomically(dir, MANIFEST_FILE, `${JSON.stringify(JSON_CORE[MANIFEST_FILE].empty)}\n`);
-  const raised: StateFile = { ...parsed.data, layout: [...CORE_FILES] };
-  writeAtomically(dir, STATE_FILE, `${JSON.stringify(raised)}\n`);
-  return raised;
+  const layout = new Set(parsed.data.layout);
+  if (layout.size !== CORE_FILES.length || CORE_FILES.some((file) => !layout.has(file))) throw corrupt(path, "names a layout this version does not know");
+  return parsed.data;
 }
 
 function checkLines(path: string): void {
@@ -321,15 +324,10 @@ export interface OpenedState {
   datePins(): readonly DatePin[];
   /** Adds a date pin through the serial writer, durable when the promise resolves; a version pinned already is kept as it is. */
   pinDates(pin: DatePin): Promise<void>;
-  /** The last accepted integrity manifest, or null after a fresh state or a raised layout (b2). */
-  acceptedManifest(): AcceptedManifest | null;
-  /** Where the 2 hours of b8 count from, or null before the gate first ran. */
-  integritySince(): string | null;
-  /**
-   * Writes `manifest.json` through the serial writer, durable when the promise resolves: `since`, and at an `ok` that
-   * accepts a manifest that manifest too, before the acceptance counts.
-   */
-  recordIntegrity(since: Date, manifest?: AcceptedManifest): Promise<void>;
+  /** `manifest.json` as last written, or null while no start with `integrity_gate` made it. */
+  integrity(): IntegrityRecord | null;
+  /** Writes `manifest.json` through the serial writer, durable when the promise resolves, before an acceptance counts. */
+  writeIntegrity(record: IntegrityRecord): Promise<void>;
   /** Appends a line to `spool/<name>` through the serial writer. */
   appendSpool(name: string, line: string): Promise<void>;
   /** Replaces `spool/<name>` through the serial writer. */
@@ -372,9 +370,7 @@ export function openState(input: OpenStateInput): OpenedState {
     const pinStore = (scope: string): PinStore => openPinStore({ root: pinRoot, instance: input.instance, scope, create: false });
     // Parsed by `checkLayout` or written empty by `writeFresh` just before.
     let datePins = DatePins.parse(readJson(join(input.dir, DATE_PINS_FILE))).pins;
-    const stored = ManifestFile.parse(readJson(join(input.dir, MANIFEST_FILE)));
-    let accepted: AcceptedManifest | null = stored.seq === null ? null : { seq: stored.seq, sha256: stored.sha256, at: stored.at };
-    let since = stored.since;
+    let integrity = readIntegrity(input.dir);
     return {
       dir: input.dir,
       started,
@@ -406,16 +402,13 @@ export function openState(input: OpenStateInput): OpenedState {
           writeAtomically(input.dir, DATE_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
           datePins = next;
         }),
-      acceptedManifest: () => accepted,
-      integritySince: () => since,
-      recordIntegrity: (at, manifest) =>
+      integrity: () => integrity,
+      writeIntegrity: (record) =>
         writer.run(() => {
-          const next = manifest === undefined ? accepted : AcceptedManifest.parse(manifest);
-          const nextSince = at.toISOString();
-          const file = ManifestFile.parse({ v: 1, ...(next ?? { seq: null, sha256: null, at: null }), since: nextSince });
+          const { manifest, since, seen_at } = record;
+          const file = ManifestFile.parse({ v: 1, ...(manifest ?? { seq: null, sha256: null, at: null }), since, seen_at });
           writeAtomically(input.dir, MANIFEST_FILE, `${JSON.stringify(file)}\n`);
-          accepted = next;
-          since = nextSince;
+          integrity = { manifest: manifest === null ? null : AcceptedManifest.parse(manifest), since, seen_at };
         }),
       appendSpool: (name, line) =>
         writer.run(() => {

@@ -189,8 +189,9 @@ HMAC-SHA-256 with the reporter's own key.
    add a stop by the holder that only `groundnote keyholder resume` lifts. A manifest whose epochs differ from the
    holder's pins (a scope pinned since, an epoch the manifest does not name yet) closes the gate without a stop and
    raises `sealed-manifest-pin-skew`; sign a manifest that names the holder's pins within 2 hours. The 2 hours count
-   from the last accepted check, or from the first start with the gate on, and a restart of the holder does not set them
-   back; a gate turned off and on again later stops at once unless its first check is accepted.
+   from the last accepted check, or from the start that turned the gate on, and a restart of the holder does not set them
+   back; a gate that was off for more than 2 hours starts them anew when you turn it on again. A `since` in
+   `manifest.json` ahead of the holder's clock counts as overdue: set the clock right and let a check be accepted.
 
 ## Expected output
 
@@ -235,7 +236,8 @@ ls <state_dir>/stop.d
 ```
 
 `manifest.json` names the `seq` and `at` of the manifest you signed last and in `since` the time of the last accepted
-check, at most 60 minutes old, and `stop.d/` holds no stop. A
+check, at most 60 minutes old, and `stop.d/` holds no stop. The holder makes `manifest.json` at its first start with the
+gate on; without the gate there is none. A
 `manifest.json` with `seq` null means no manifest was accepted yet: look in the holder's log for
 `holder-integrity-wait` (pin skew) or `holder-integrity-deviation` with its code and reason.
 
@@ -317,7 +319,8 @@ sudo rm /usr/local/sbin/groundnote-integrity-report /etc/groundnote/integrity-re
 
 First turn the holder's gate off: set `"integrity_gate": false` in `groundnote-holder.json`, or remove the key, and
 restart the holder. It then asks nothing, writes nothing and stops for nothing of the integrity check, as before step 8;
-a stop the gate added stays until `groundnote keyholder resume`, and `manifest.json` stays for a later return. Then
+a stop the gate added stays until `groundnote keyholder resume`, and `manifest.json` stays as it is for a later
+return, which after more than 2 hours off starts the 2 hours anew. Then
 remove `sealed.integrity.report_dir` and the `-v` option of step 4, and start the container again. A holder with the gate
 still on would stop, since the host then answers `503 absent`. Keep the key in the backup if you return to the manifest later; a new key needs
 a new signature.
