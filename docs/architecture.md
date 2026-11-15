@@ -3789,7 +3789,7 @@ never touch the same files at the same time.
 | 4e-2 verification on the holder | 4e-1b | – | holder file: `identity`, `age` | by 4e-3 |
 | 4e-3 operator proof of 4d-2 and 4e | 4e-2 | – | – | always-on holder's machine: one run, `--nach-neustart` at the next due reboot |
 | 4e-4 reader's check of the days | 4c, 4e-1b, after 4e-2; before PR 5 | – | – | with the MacBook proof of 4c |
-| 4f-1 integrity manifest | 4c, 4d-2 | ops 0044 | – | MacBook, Touch ID |
+| 4f-1 integrity manifest (cut into 4f-1a–4f-1e, 16.16) | 4c, 4d-2 | ops 0044 | `sealed.integrity.report_dir` (proposed, 4f-1b) | MacBook, Touch ID; the reporter as root in the disposable VM (16.16) |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
 | 4g release on the host | 4b, 4d-1, 4e-1b | scope 0049 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
@@ -4746,7 +4746,11 @@ PR 5, which adds readers of the days.
   5a (16.15) for a UTF-8 terminal, which 5a presumes,
   before the readers of PR 5; until then a residual of S1.
 
-**4f-1 Integrity manifest** (proposal §3.1 item 2; R5).
+**4f-1 Integrity manifest** (proposal §3.1 item 2; R5). Cut into 4f-1a–4f-1e in 16.16 (D441). 16.16 replaces the
+points "Statement", "Report" and the holder's part of "Files" below (R6 of the review of the cut, review condition,
+decided by the orchestrator, 2026-11-15): the image digest and the start parameters come from the reporter, not from
+the service; the report directory is mounted, not the file; the served report is the service's word as well; and the
+values, the order of the holder's checks and its stop are those of 16.16.
 
 - Statement: `SealedManifest` in `groundnote-sealed-manifest`: `v`, `instance`, `seq`, the image digest from the
   release build and the start parameters (published ports included, 4d-1), the fingerprints of root's and the admin's
@@ -4943,7 +4947,7 @@ PR 5, which adds readers of the days.
   proposal §5.7 through `events.ts` (first release per entry and requester, every denial by cap or check).
 - Caps: per entry 3 and per scope 20 in 24 hours, per operation `max_releases` (proposal §5.7), set in the holder file
   only; the host cannot raise them.
-- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped` (also for `sealed-holder-fresh-unlisted`, V1), `pre-check`, `envelope-mismatch` (also for `sealed-dates-mismatch` and `sealed-dates-pin-behind`, which the journal and the event name, 4e-1b),
+- Migrations: none. Codes: the reasons of 16.10 `cap`, `stopped` (also for `sealed-holder-fresh-unlisted`, V1), `pre-check` (also for the integrity gate of 4f-1, whose code and reason the journal and the event name; proposed in 16.16 4f-1e), `envelope-mismatch` (also for `sealed-dates-mismatch` and `sealed-dates-pin-behind`, which the journal and the event name, 4e-1b),
   `label-mismatch`, `blob-mismatch`, `unconfirmed`, `replay`, `operation` (also for `sealed-operation-lifetime` and `sealed-operation-before-state`, which
   the journal and the event name); holder alarm `sealed-blob-floor`.
 - Tests against a fake host that approves everything (proposal §17 PR 4): no signed operation; ref, requester or sink
@@ -5371,3 +5375,687 @@ S3.3. These ids are the PR 5 cut review's own, apart from R1–R21 of 16.14.
 person at each call, and the list tells which subjects hold which sealed kinds and days); or
 opened for these two read operations only. **Current state until the answer: closed** (decided by the coordinator,
 2026-11-14); opening them would add the two operations to `AGENT_OPERATIONS` with a test, nothing else.
+
+### 16.16 Cut of 4f-1 (D441)
+
+**Status: proposed, not built** (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
+/keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
+code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
+lint`, `pnpm typecheck`, `pnpm test`, its docs and a security review before the code review. **Nothing switches on**: no
+sub-PR installs, enables or runs the reporter on a machine, runs anything as root, or points a holder outside tests at a
+manifest; those runs are the operator's (open points (c) below). The deviation is D441. Revised the same day: the
+coordinator answered b1–b3, b6 and b7, the orchestrator b4 and b5, and the security review of the cut added S1–S11,
+each marked where it stands; every choice without such a mark is proposed.
+
+**Checked against the code** (2026-11-15):
+
+- **Migrations.** Ops ends at `0043-agent-grants`, scope at `0048-sealed-version-dates`. Ops 0044 is free for 4f-1 as
+  16.14 reserves it; scope 0049 and 0050 stay with 4g and 4j. 4f-1 needs no scope migration.
+- **Statements.** `SEALED_STATEMENTS` (`src/sealed/statements.ts`) holds seventeen namespaces, not
+  `groundnote-sealed-manifest`. Every schema there spreads `Signed` = `{v, instance, scope}`; the manifest is
+  instance-wide (16.1 S4, Q14) and has no `scope`. `parseSignedStatement` of `src/sealed/chain.ts` parses against the
+  schema of its namespace alone and takes the manifest once that namespace is in `SEALED_STATEMENTS`. `bindingCode`
+  passes a statement without `scope`, but `verifyScopeStatement` takes a `ScopeNamespace` and binds one scope's chain;
+  the check per scope is therefore a function of its own (R10 of the review of the cut, review
+  condition, decided by the orchestrator, 2026-11-15). `SignedText` (at most
+  4096 characters) bounds a `SealedDates` and a signature and is too small for a manifest that lists files, keys and
+  setuid files; the manifest gets a bound of its own.
+- **Signer.** `src/ops/cli-sealed-sign.ts` is the shared signing start of 4c and 4e-1b (`sshSign` of
+  `src/sealed/ssh-signature.ts`, an SSH session refused, `HOME` and `SSH_AUTH_SOCK` only, the local check before
+  anything is sent); 4f-1d uses it unchanged. `comparePin` (`src/ops/cli-sealed-create.ts`) compares a head per kind
+  from the `next` answer; the manifest needs the same comparison per scope and tier. Every `--json` line goes through
+  `jsonLine` of 5a (built), whose allowlists in `test/ops/cli-json.test.ts` fail a new `JSON.stringify` or stdout print
+  until it is listed.
+- **Holder stop.** `addStop(stateDir, {reason, by, now})` of `src/holder/stop.ts` already takes `by: "holder"` (a reason
+  of up to 500 characters), and `run.ts` turns every new stop file into the event `sealed-holder-stop`; 4f-1e adds no stop
+  mechanism. The holder bounds every answer at 8 MiB (`MAX_ANSWER_BYTES`, `src/holder/client.ts`).
+- **Channel and ops routes.** `src/http/keyholder-channel.ts` serves `hello`, `chains`, `verify` and `attestations`;
+  `integrity` is new. The sealed ops routes are in `src/ops/sealed-app.ts` and `src/ops/cli-routes.ts`
+  (`sealedChain…`, `sealedVerification`).
+- **CLI.** `sealed chain draft|submit|show|export|pin|verify`, `sealed create`, `sealed dates`, `sealed op
+  new|show|sign|revoke`; no `sealed manifest`. `sealed chain` shows the flow 4f-1 follows: draft on the host's ops
+  socket, check and sign on the operator's machine, submit on the ops socket.
+- **`deploy/` does not exist.** The repository's systemd and launchd files lie under `examples/`
+  (`examples/systemd/groundnote-nightly.*`), samples an operator adapts. The reporter is no sample: root runs it as
+  shipped, and its review covers it as it stands; so it gets `deploy/integrity-reporter/` as 16.14 names it, and 4f-2
+  `deploy/pam/`.
+- **The container cannot read its own image digest**: an image cannot contain the digest of itself, and the service
+  sees no Docker. The image digest and the start parameters come from the reporter (`docker inspect` of the container),
+  not from the service as 16.14 4f-1 says; the service adds `instance` only.
+- **A file mount keeps the old file.** `docs/guide/install-docker.md` mounts `groundnote.json` as one file. A file the
+  reporter replaces by `rename` stays the old inode inside such a mount, so the report directory is mounted read-only,
+  never the file.
+- **The served report is the service's word**, `docker exec` included (residual S7 narrowed, decided by the
+  orchestrator, 2026-11-15). The read-only mount keeps the container user from changing the file, but the service that
+  reads and serves it runs as that user, and whoever reaches the container through `docker exec` acts as that service,
+  so a service taken over can serve any values. Residual S7 of 16.14 names what the mount shows; it holds against a
+  change of the file, not against the service. The check catches drift and a careless intruder within the configuration
+  it covers (selection below), not a compromised service and not an active root; "every change made through the
+  provider" of proposal §3.1 item 2 is the part of the later provider API check (F6), not of this report (S2, security
+  review condition, decided by the orchestrator, 2026-11-15). The epoch part, compared with the holder's own pins, is
+  what neither can answer for.
+- **`sshd_config` alone is not the configuration.** An `Include` of `/etc/ssh/sshd_config.d/` can set
+  `DisableForwarding no` without touching the file 16.14 names; the same holds for `sudoers.d`, unit drop-ins and the
+  Docker daemon's own configuration (a daemon listening on TCP is a root path the socket's mode does not show). The
+  manifest covers the directories.
+- **4i's layout.** 4i creates `journal.jsonl` "in a directory of the 4d-2 layout"; 4e-2 raised that layout already
+  (`date-pins.json`) and 4f-1e raises it once more, so 4i reads it as the layout before 4i.
+
+**Rules for every sub-PR** (those of 16.14, and):
+
+- **No secret in a report or a manifest.** Key fingerprints, never keys; file hashes, never contents; the names of
+  environment variables in plain and their values only inside one SHA-256, never in plain (S7, security review
+  condition, decided by the orchestrator, 2026-11-15); the start arguments only inside one SHA-256, never in plain
+  (S18, with R4 of the review, security review condition, decided by the orchestrator, 2026-11-15); a volume's options
+  other than driver, `type` and `device` only inside one SHA-256 (S20). **The reporter's canonical form** (S24 with
+  R13 of the review, security review condition and review condition, decided by the orchestrator, 2026-11-15): each
+  such hash is the SHA-256 of `jq -cSj` of its value, with no newline appended; the value holds string values only (the
+  arguments as an array in their order, the environment as an array of the `NAME=value` strings sorted by code point,
+  the options as an object of strings), its keys in the order jq writes them, by code point. It is not `canonicalJson`
+  of `src/sealed/chain.ts`, and nothing claims they are equal: only the reporter forms these hashes, and the service,
+  the signer tool and the holder only compare them. Plain values only where a person
+  judges them before Touch ID and they are short: image digest, ports, mounts, accounts, fingerprints, the socket's
+  owner and mode, the paths and capabilities of special files.
+- **Selection** (S2, security review condition, decided by the orchestrator, 2026-11-15): the manifest covers
+  configuration that opens a login, root or the container. Not covered, and named as residual: binaries, PAM modules,
+  units outside those listed, `/etc/shadow`.
+- **Every path shown is made visible** (S11, security review condition, decided by the orchestrator, 2026-11-15): each
+  path and host text of a report or manifest passes `visible()` (4c) wherever it is shown: `sealed manifest show` and
+  `draft`, doctor, and the display before Touch ID.
+- **Single writers.** The reporter is the only writer of the report directory and writes nothing else; nothing in
+  `src/` writes it. `src/sealed/manifest-store.ts` is the only writer of the two ops tables. `src/holder/integrity.ts`
+  writes `manifest.json` of `state_dir` through the serial writer of 4d-2 and adds stops through `addStop`.
+- **Nothing is installed.** The reporter's units are files of the repository; installing, enabling and starting them is
+  the operator's step in the guide, never a test's, a CI job's or a sub-PR's.
+- **Codes only on the ops socket and the channel.** No code of 4f-1 joins the error table of 16.10, which lists the
+  codes of `/v1/sealed/**`; so the table check of 5f is untouched.
+
+**Contract** (proposed; `src/sealed/manifest.ts`, pure, no key, no I/O). Owner of every field of `IntegrityValues` is
+the reporter (root on the host); of `instance` in the channel answer the service (its config); of `seq`, `at` and
+`epochs` the host's draft until a signer signs, then the signers, who sign only epochs equal to their own pins (4f-1d).
+
+```ts
+const AbsPath = z.string().regex(/^\/[^\0\n]{0,4095}$/);
+const Account = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
+const Mode = z.string().regex(/^[0-7]{4}$/);
+const FileHash = z.object({ path: AbsPath, sha256: Sha256 }).strict();                  // lists sorted by path, unique
+const Files = z.array(FileHash).max(512);
+const SpecialFile = z.object({ path: AbsPath, mode: Mode, owner: Account, group: Account, sha256: Sha256,
+  caps: z.string().max(256).nullable() }).strict();          // b4; S17: owned by root or a root-equal group, or with capabilities
+const Volume = z.object({ name: z.string().max(255), driver: z.string().max(128),
+  type: z.string().max(64).nullable(), device: z.string().max(1024).nullable(),   // driver local only, else null
+  options_sha256: Sha256.nullable() }).strict();             // S20: the other options only hashed (a CIFS `o` may hold a password)
+const Mount = z.object({ source: AbsPath, target: AbsPath, read_only: z.boolean(), volume: Volume.nullable() }).strict();
+const Device = z.object({ host: AbsPath, container: AbsPath, permissions: z.string().regex(/^[rwm]{1,3}$/) }).strict();
+const Port = z.object({ container: z.string().regex(/^\d{1,5}\/(tcp|udp)$/), host_ip: z.string().max(45),
+  host_port: z.string().regex(/^\d{1,5}$/) }).strict();
+const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+const RepoDigest = z.string().regex(/^[a-z0-9][a-z0-9./_-]{0,254}@sha256:[0-9a-f]{64}$/);
+const KeyFile = z.object({ path: AbsPath, owner: Account, mode: Mode, keys: z.array(SshFingerprint).max(64) }).strict();
+const Unit = z.object({ unit: z.string().max(256), fragment: FileHash.nullable(), drop_ins: Files,
+  environment_files: Files }).strict();                      // systemctl show: FragmentPath, DropInPaths, EnvironmentFiles (S2)
+const RootGroup = z.enum(["sudo", "wheel", "admin", "disk", "lxd", "incus", "kmem", "shadow"]);
+const IntegrityValues = z.object({
+  image: z.object({ repo_digest: RepoDigest, id: Digest }).strict(),   // the release's index digest, the local image id
+  start: z.object({ path: AbsPath, args_sha256: Sha256,      // S18, S24: the reporter's canonical form of the arguments
+    user: z.string().max(64), privileged: z.boolean(), read_only: z.boolean(), network_mode: z.string().max(64),
+    pid_mode: z.string().max(64), ipc_mode: z.string().max(64), userns_mode: z.string().max(64),
+    cap_add: z.array(z.string().max(64)).max(64), cap_drop: z.array(z.string().max(64)).max(64),
+    security_opt: z.array(z.string().max(256)).max(32), devices: z.array(Device).max(64),
+    sysctls: z.array(z.object({ name: z.string().max(128), value: z.string().max(256) }).strict()).max(64),
+    ports: z.array(Port).max(64),                            // 4d-1: the published address
+    mounts: z.array(Mount).max(64),
+    env_names: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)).max(256),
+    env_sha256: Sha256 }).strict(),                          // S7, S24: the reporter's canonical form of the sorted NAME=value strings
+  accounts: z.object({                                       // S1, S14
+    uid0: z.array(Account).min(1).max(16),
+    root_groups: z.array(z.object({ group: RootGroup, members: z.array(Account).max(64) }).strict()).max(8),
+    sshd: z.object({ authorizedkeysfile: z.string().max(1024), authorizedkeyscommand: z.string().max(1024),
+      trustedusercakeys: z.string().max(1024), authorizedprincipalsfile: z.string().max(1024) }).strict(),  // sshd -T
+    ca_keys: KeyFile.nullable(),                             // the file trustedusercakeys names
+    login: z.array(z.object({ account: Account, uid: z.number().int().min(0), gid: z.number().int().min(0), shell: AbsPath,
+      key_files: z.array(KeyFile).max(8), principals: Files }).strict()).max(256),     // every account with a login shell
+  }).strict(),
+  files: z.object({ groundnote_json: Files, sshd: Files, pam: Files, sudoers: Files, polkit: Files,
+    docker: Files, preload: Files, cron: Files, reporter: Files }).strict(),
+  units: z.array(Unit).max(64),
+  containers: z.array(z.object({ name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
+    image_id: Digest, repo_digest: RepoDigest.nullable(),
+    privileged: z.boolean(), network_mode: z.string().max(64), pid_mode: z.string().max(64), ipc_mode: z.string().max(64),
+    userns_mode: z.string().max(64), security_opt: z.array(z.string().max(256)).max(32),   // S22
+    cap_add: z.array(z.string().max(64)).max(64), devices: z.array(Device).max(64), ports: z.array(Port).max(64),
+    mounts: z.array(Mount).max(64) }).strict()).max(128),   // every running container, sorted by name, unique; S12
+  stores: z.array(z.object({ path: AbsPath, owner: Account, mode: Mode }).strict()).max(4),   // S13: Docker's and containerd's roots
+  overlays_unguarded: z.array(AbsPath).max(64),              // S23: overlay paths without a guarding level; expected empty
+  snaps: z.array(z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+    revision: z.string().regex(/^x?\d{1,10}$/) }).strict()).max(256),                  // the mounted snaps, sorted by name
+  docker_group: z.array(Account).max(64),
+  docker_socket: z.object({ owner: Account, group: Account, mode: Mode }).strict(),
+  special: z.array(SpecialFile).max(1024),
+}).strict();
+const IntegrityReport = z.object({ v: z.literal(1), at: Instant, values: IntegrityValues }).strict();   // report.json
+const ManifestEpoch = z.object({ scope: ScopeName, tier: z.enum(["strict", "standard"]), epoch: z.number().int().min(1),
+  sha256: Sha256 }).strict();                                                            // epochSha256 of the signed set
+const SealedManifest = z.object({ v: z.literal(1), instance: ScopeName, seq: z.number().int().min(1).max(2 ** 31 - 1),
+  at: Instant, values: IntegrityValues, epochs: z.array(ManifestEpoch).min(1).max(512) }).strict();  // -manifest
+const ManifestText = z.string().min(1)
+  .refine((text) => Buffer.byteLength(text, "utf8") <= 32_768);  // its signed bytes; counted in UTF-8 bytes (S11)
+const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).strict(); // one per scope of epochs
+```
+
+- `files`: `sshd` is `/etc/ssh/sshd_config` and every file under `/etc/ssh/sshd_config.d/`; `pam` every file under
+  `/etc/pam.d/`; `sudoers` `/etc/sudoers` and `/etc/sudoers.d/`; `polkit` `/etc/polkit-1/rules.d/` and
+  `/usr/share/polkit-1/rules.d/`; `docker` `/etc/docker/daemon.json`; `preload` `/etc/ld.so.preload`; `cron`
+  `/etc/crontab`, `/etc/cron.d/`, `/etc/cron.hourly/`, `/etc/cron.daily/`, `/etc/cron.weekly/`, `/etc/cron.monthly/` and
+  `/var/spool/cron/crontabs/` (S2, security review condition, decided by the orchestrator, 2026-11-15); `reporter` the
+  reporter's script and config; `groundnote_json` the host file mounted into the container. A file that does not exist
+  is absent from its list; an empty list is a value as well.
+- `units` (S2, security review condition, decided by the orchestrator, 2026-11-15): per unit of Groundnote, its backup,
+  Docker (`docker.service`, `docker.socket`, `containerd.service`), `ssh.service` and `ssh.socket` (socket
+  activation; added by the security follow-up round, security review condition, decided by the orchestrator,
+  2026-11-15) and the reporter's own two, the `FragmentPath`, `DropInPaths` and `EnvironmentFiles` that `systemctl show`
+  names, so a drop-in under `/run`, one of `system.control` and `/etc/default/docker` count as well (proposed: the rest
+  of this list of units).
+- `accounts` (S1, security review condition, decided by the orchestrator, 2026-11-15): the accounts with uid 0, the
+  members of the root-equal groups (`sudo`, `wheel`, `admin`, `disk`, `lxd`, `incus`, `kmem`, `shadow`; `docker` keeps
+  its own field), the four values of `sshd -T` (`authorizedkeysfile`, `authorizedkeyscommand`, `trustedusercakeys`,
+  `authorizedprincipalsfile`), and per account with a login shell the files they name for it, each with owner, mode and
+  the fingerprints in it (proposed: the paths as `sshd -T -C user=<account>` gives them, so a `Match User` block
+  counts). It replaces the two lists of root and admin of 16.14. **Primary groups** (S14, security review condition,
+  decided by the orchestrator, 2026-11-15): `login` carries `gid`, and the members of `root_groups` and `docker_group`
+  are those `getent group` names together with every account whose primary gid in `getent passwd` is that group.
+- `special` (S6, b4): every setuid or setgid file and every file with capabilities (`getcap`) on each mounted file
+  system without `nosuid`, limited to files owned by root, files whose group is root or a root-equal group (`docker`
+  included), and files with capabilities, so no local account can stop every holder with a setuid file of its own (S17,
+  security review condition, decided by the orchestrator, 2026-11-15). Left out of the walk and of `getcap`: the roots
+  of Docker and of containerd as whole directories, both image stores, the overlay mounts of the containers among them
+  (S13, security review condition, decided by the orchestrator, 2026-11-15; the overlay mounts decided by the
+  orchestrator, 2026-11-15), and the mounts of snaps (decided by the orchestrator, 2026-11-15, on a presumption of the
+  reviewer). **A snap's mount is known by its mount entry, never by a path prefix** (S21, security review condition,
+  decided by the orchestrator, 2026-11-15): file system type `squashfs`, target `/snap/<name>/<revision>`, source under
+  `/var/lib/snapd/snaps/`; any other mount under `/snap` is walked.
+- `containers` (decided by the orchestrator, 2026-11-15): instead of those roots, every running container with its
+  image id and image digest, sorted by name and canonical. The Groundnote image is bound by the release's digest (b6);
+  a foreign or changed container is a deviation, while an update changes the manifest only where a container's digest
+  changes, which then needs a new signature. **Per container the part of its start that matters** (S12, security review
+  condition, decided by the orchestrator, 2026-11-15): `privileged`, the mounts with source, target and read-only, the
+  network, pid and ipc modes, `cap_add`, `devices` and the ports, so a container with the Docker socket or `/` mounted
+  is seen (proposal §3.1 item 1); also `security_opt` and `userns_mode` (S22, security review condition, decided by
+  the orchestrator, 2026-11-15).
+- **Volumes** (S20, security review condition, decided by the orchestrator, 2026-11-15): every mount of a volume, in
+  `start.mounts` and in `containers`, carries `volume` with its name and driver, for the driver `local` also its
+  `type` and `device`, and every other option only inside `options_sha256`, the SHA-256 of the reporter's canonical
+  form of those options (S24), since a CIFS `o` can carry a password; a bind mount has `volume` null. Source: `docker volume inspect`.
+- `stores` (S13, security review condition, decided by the orchestrator, 2026-11-15): owner and mode of Docker's data
+  root (`docker info`) and of containerd's root (its config, by default `/var/lib/containerd`), each beside the
+  directory that holds its overlays (Docker: the storage driver's directory under its root, `overlay2`; containerd:
+  `io.containerd.snapshotter.v1.overlayfs`); at most four entries. **The rule applies to the directory that holds the
+  overlays, not to the root** (CVE-2021-41091): it must belong to root and give others no traversal. A default
+  containerd root may be 0711 while its snapshotter directory is 0700, so a root with an execute bit for others is
+  shown, never refused, and a default installation passes. `verify` and `sign` refuse a draft whose overlay directory
+  breaks the rule (`sealed-manifest-mismatch`, `reason` `store`, exit 3; proposed form), so the signed value is the
+  safe one and a later change a deviation. The default modes are measured by (c1); until then the expected values here
+  are proposed.
+- `overlays_unguarded` (S23, security review condition, decided by the orchestrator, 2026-11-15): the overlay rule holds
+  generally. For every `overlay` mount of the host's mount table, each of its paths (target, every `lowerdir`, the
+  `upperdir`) needs a level above it that belongs to root and gives others no `x`; the reporter lists every path
+  without one, sorted. The list is expected empty, so it does not change as containers start; `verify` and `sign`
+  refuse a draft with an entry (`reason` `store`), and an entry that appears later is a deviation. Measured in (c1).
+- `snaps` (decided by the orchestrator, 2026-11-15, on a presumption of the reviewer): every mounted snap with its
+  revision, sorted by name and canonical, on the pattern of `containers`, from the mount entries of S21, no `snap`
+  command needed. A revision with `x` (a snap installed from a file, outside the store) is marked by `entryDiff` when
+  it is added or changed (S21).
+- `epochs`: sorted by scope, then tier; per scope of `sealed.scopes` with a strict chain one `strict` entry, and one
+  `standard` entry where the scope has a standard chain.
+- Depth (decided by the orchestrator, 2026-11-15): the deepest path, `values.accounts.login[].key_files[].keys`,
+  reaches depth 8, exactly `MAX_STATEMENT_DEPTH` of `src/sealed/chain.ts` (the root counts 1). It stays so; nothing in
+  the manifest may nest deeper, and a test of 4f-1a holds the bound, so a further level fails there.
+- Functions: `compareIntegrity(report, manifest)` answers ok or `fields`, the top-level keys of `values` that differ
+  (`IntegrityField`, a `z.enum` of those keys; at most all of them, never a value). **The detail field is named
+  `fields`** (R8 of the review of the cut, review condition, decided by the orchestrator, 2026-11-15; the name
+  proposed): the holder's event form (`src/holder/event-schema.ts`) gains `fields: z.array(IntegrityField).nullable()`,
+  since `reason` is one `EventCode` and carries no list, and `manifest: z.object({ seq, at }).strict().nullable()` for
+  S15; both null for every other event. `entryDiff(old, new)` answers per group of `values` and for `epochs` the entries
+  added, removed and changed, an entry keyed by its path, account, unit, container, snap, store or (scope, tier) (S16).
+  `manifestEpochs(manifest, scope, pins)` answers `equal`, `behind`, `ahead` or `fork` per tier (`fork`: an epoch of the
+  own history with another hash, or one at or below the pin that the history lacks); `verifyManifestScope(ctx, strict,
+  statement, signature)` parses the canonical bytes, checks `instance` and `at` (`notInFuture`), then
+  `verifySshSignature` against the signers of `strict`, the spawn function exchangeable as in 4d-1. `groundnote-sealed-manifest` joins `SEALED_STATEMENTS`, and the comment on `SealedManifest` in 16.5 becomes this
+  schema.
+
+**4f-1a Contract** (needs 4a).
+
+- Content: the schemas and functions above; the namespace in `SEALED_STATEMENTS`. No route, migration or config key.
+- Files: `src/sealed/manifest.ts` (new), `src/sealed/statements.ts` (namespace), `test/sealed/manifest.test.ts`.
+- Codes (proposed): `sealed-manifest-mismatch` (`fields`), `sealed-manifest-seq`, `sealed-manifest-scope-signature`,
+  and the existing `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-wrong-instance`,
+  `sealed-statement-future`, `sealed-not-a-signer`, `sealed-signature-invalid`, `sealed-signature-malformed`.
+- Tests: strict schemas (an unknown key, a value past its bound, an unsorted or doubled list, a manifest over 32 KiB
+  counted in UTF-8 bytes, also one of fewer UTF-16 units but more bytes (S11), a `standard` entry without its `strict`
+  one, the deepest path at depth 8 accepted and the schema's deepest path measured at exactly 8, so a further level
+  fails the test; `containers`, `snaps` or `stores` unsorted or doubled refused, `start` with plain arguments refused);
+  canonical bytes; `compareIntegrity` names each top-level field that differs in `fields` and no value; `entryDiff`
+  names each entry added, removed and changed, marks a snap revision with `x` (S21), and no value outside the entries it shows; `manifestEpochs` for each
+  answer; per scope (Q14): a manifest signed for one of two scopes fails
+  for the other, a signer of B's strict chain does not count for A, a holder's `auth_key` or `signing_key` does not
+  count; the `seq` rule (above the last, or the same bytes again; a lower `seq`, or the same `seq` with other bytes, is
+  `sealed-manifest-seq`); the spawn function a counted test double that a failed cheap check never calls.
+- Noted for the build: the comment on `MAX_STATEMENT_DEPTH` (`src/sealed/chain.ts:150-154`) still says no statement
+  nests deeper than four; 4f-1a corrects it to the manifest's eight.
+- Proof: the tests. Security review: no field for a secret; canonical form and bounds; the binding per scope; the
+  comparison names fields, never values.
+
+**4f-1b Reporter and report reader** (needs 4f-1a).
+
+- Reporter, `deploy/integrity-reporter/`: `groundnote-integrity-report` (bash, `set -euo pipefail`, `umask 022`, a fixed
+  `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, no network, no `eval`, no `source`) reads its config
+  `/etc/groundnote/integrity-reporter.conf` with a strict `KEY=value` parser and refuses one not owned by root or
+  writable by anyone else (keys: the container's name, the unit names, the report directory). **The report directory**
+  (S3, security review condition, decided by the orchestrator, 2026-11-15): refused unless it and every level above it
+  belong to root and none is writable by group or others; the report is written to a file made by `mktemp` in that
+  directory and moved by `rename`. Sources: image and start parameters from `docker inspect` of the container (the
+  environment only as names and the one hash, S7; the arguments only as their hash, S18); `docker ps` and `docker
+  inspect` for `containers` (S12); `docker info` and containerd's config for `stores`, `stat` for their owner and mode
+  (S13); the host's mount table for `snaps`; `getent passwd` and `getent group` for `accounts`, the primary gids
+  included (S14), `sshd -T` for its four values, `ssh-keygen -lf` for the fingerprints; `systemctl show` for `units`;
+  `sha256sum` for the hashes; `stat` for the socket. **The walk of special files** (S6, security review condition,
+  decided by the orchestrator, 2026-11-15): every mounted file system without `nosuid` as `findmnt` lists it
+  (proposed: from the host's mount table, `/proc/1/mountinfo`, since the unit's sandbox adds mounts of its own),
+  `find <mount> -xdev ( -path <docker root> -o -path <containerd root> ) -prune -o -type f ( -perm -4000 -o -perm
+  -2000 ) -printf` with device, inode, owner and group, never following a symlink, keeping only the files of S17; each file is opened with `O_NOFOLLOW`, device
+  and inode of the opened file compared with those of `find`, and hashed from that opened file, another inode being an
+  error of the run; `getcap` over the same mounts (b4); the walk under a timeout (proposed: 300 s), a run past it writes
+  no report, so the old one goes stale. Docker's and containerd's roots (S13) and the snap mounts known by their mount
+  entry (S21) are left out of the walk and of `getcap`, the overlay mounts of the containers with them; `containers`,
+  `stores` and `snaps` stand for them (above). `docker volume inspect` gives the volumes (S20). JSON is rendered with
+  `jq -n`; the hashes of S7, S18 and S20 in the reporter's canonical form (S24, R13: `jq -cSj`, no newline appended). `groundnote-integrity-report.service` (`Type=oneshot`,
+  `ProtectSystem=strict`, `ReadWritePaths=` the report directory only, `ProtectHome=read-only`, `PrivateTmp=no` so the
+  walk sees `/tmp` (S6), `PrivateNetwork=yes`, which leaves the Docker socket reachable as a path, `NoNewPrivileges=yes`,
+  and `PrivateDevices=yes`, `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`, `ProtectControlGroups=yes`,
+  `TimeoutStartSec=` (proposed: 600 s), S3) and `.timer` (`OnBootSec=2min`, `OnUnitActiveSec=15min`), and a sample
+  config.
+- Service: the config key `sealed.integrity.report_dir` (an absolute path inside the container; admitted here,
+  `pnpm docs:config:check`); `src/sealed/integrity-report.ts` reads `report.json` at each request: at most 64 KiB, the
+  strict schema, `at` at most 45 minutes old (S10, security review condition, decided by the orchestrator, 2026-11-15)
+  and at most 5 minutes ahead; otherwise `sealed-manifest-report-missing` with `reason` ∈ `absent`, `stale`,
+  `unreadable`. **The mount check** (S3, security review condition, decided by the orchestrator, 2026-11-15): a test of
+  `access` with `W_OK` proves nothing and is no protection, so the service checks the mount itself: the report
+  directory must be a mount point with the option `ro` in its own `/proc/self/mountinfo`, and `report.json` must belong
+  to uid 0 and be writable by nobody else; otherwise `reason` `writable` (proposed form). It guards against a mistake
+  in the setup, not against a service taken over, whose word the report is anyway. Doctor `sealed-integrity-report`
+  (fail while `sealed.channel` is set and the report is missing, stale, unreadable or `writable`).
+- Guide `docs/guide/host-integrity.md` (new; `docs/guide/README.md` lists it): install the reporter, `jq` and `getcap`
+  (`libcap2-bin`); `AuthorizedKeysFile .ssh/authorized_keys` in `sshd_config`, so the hash of `sshd` binds that line
+  (S1, security review condition, decided by the orchestrator, 2026-11-15); the sentence "no secret in arguments" for
+  the container's start (S18, with R4 of the review, security review condition, decided by the orchestrator,
+  2026-11-15); `snap refresh --hold` as the way to keep an automatic refresh of a snap from stopping the holders (S21,
+  security review condition, decided by the orchestrator, 2026-11-15); the directory mount `-v <dir>:<dir>:ro` beside
+  the existing ones; the check with `groundnote doctor`; the way back; the honest limit and the residuals of this
+  section stated.
+- Files (R7 of the review of the cut, review condition, decided by the orchestrator, 2026-11-15):
+  `deploy/integrity-reporter/groundnote-integrity-report`, `groundnote-integrity-report.service`, `.timer` and the
+  sample config; `src/config/sealed.ts` (`sealed.integrity.report_dir`) and the generated config reference;
+  `src/sealed/integrity-report.ts` (new); `src/ops/doctor/` (`sealed-integrity-report`); `docs/guide/host-integrity.md`
+  (new), `docs/guide/README.md`; `test/deploy/integrity-reporter.test.ts` and `test/sealed/integrity-report.test.ts`
+  (new; names proposed).
+- Migration: none.
+- Tests: the script with `--fixture <dir>` (a fake root tree, a recorded `docker inspect`, `sshd -T`, `systemctl show`,
+  `findmnt` and `getcap` answer; refused when run as uid 0, so no root run takes a fixture): each field from the tree, a
+  symlink in a hashed directory not followed, a file swapped between `find` and the open refused, a setgid file and a
+  file with capabilities listed, a setuid file of a plain account left out (S17), a mount with `nosuid`, Docker's and
+  containerd's roots and a snap's squashfs mount skipped, while a mount under `/snap` of another type or source is
+  walked (S21), `containers` sorted with image id, digest and the start part of S12 and S22 (a container with the
+  Docker socket mounted seen), a `local` volume with `type` and `device` and an invented CIFS password absent from the
+  output and seen only through `options_sha256` (S20), `stores` with owner and mode of root and overlay directory,
+  `snaps` with revision, an invented environment value and an invented argument absent from the output (searched) and
+  their change seen in `env_sha256` and `args_sha256` (S18), the reporter's canonical form against fixed test vectors
+  with their expected SHA-256: a value with DEL (U+007F), one with a key beyond U+FFFF placed by code point, and the
+  bytes ending without a newline (S24, R13), an overlay whose target, `lowerdir` or `upperdir` has no guarding level
+  listed in `overlays_unguarded` (S23), a uid-0 account, a member of `disk` and an account whose primary gid is `docker`
+  listed (S14), a key file named by
+  `sshd -T` read with owner and mode, a drop-in under `/run` and an `EnvironmentFiles` entry in `units`, a report
+  directory with a level writable by group refused, a missing file absent from its list, no partial `report.json` when
+  `jq` fails, the walk's timeout. The script uses GNU tools and runs on the Linux CI; elsewhere its test is skipped with
+  that reason named. The reader: each reason, the 45 minutes, the bound, a directory that is no `ro` mount and a file
+  not owned by uid 0 refused as `writable`.
+- Proof: the tests. A run as root: (c1).
+- Security review: the root script's surface (fixed `PATH`, quoting, no `eval` or `source`, the config's and the report
+  directory's owners up to the root, symlinks and the inode check, no network, one file written by `mktemp` and
+  `rename`, the timeouts, the unit's sandbox); no secret in the report, the environment's values and the arguments only
+  hashed; the container cannot write the directory; the served report is the service's word (above).
+
+**4f-1c Host: storage, ops routes, channel route** (needs 4f-1a, 4f-1b).
+
+- Migration ops `0044-sealed-manifest`: `sealed_manifest` (`seq` INTEGER PRIMARY KEY, `statement` the signed bytes,
+  `statement_sha256`, `submitted_at`) and `sealed_manifest_signature` (`seq` referencing it, `scope`, `signature`,
+  primary key (`seq`, `scope`)), both append-only by trigger and written in one transaction, so every row is complete at
+  its insert (16.1 S5). An ops table: no scope export carries it.
+- `src/sealed/manifest-store.ts`, their only writer. Ops routes (`src/ops/sealed-app.ts`, `src/ops/cli-routes.ts`; the
+  public app and the channel do not answer them): `POST /ops/sealed/manifest/draft` answers the canonical draft from the
+  report of that moment, the next `seq` and per scope its strict and standard head (`sealingHead()`), `503
+  sealed-manifest-report-missing` without a valid report; `POST /ops/sealed/manifest` takes `{statement, signatures}`
+  and checks canonical bytes, `instance`, `at`, a `seq` above the stored one (`409 sealed-manifest-seq`), the scopes of
+  `epochs` equal to those of `sealed.scopes` with a strict chain and one signature for each (`400
+  sealed-manifest-scope-signature`), each against the signers of that scope's stored strict head (the signature codes),
+  and reads the heads again in its write transaction (`409 sealed-head-moved`); one submit at a time. The host is no
+  trust anchor here: it refuses early what a holder refuses. `GET /ops/sealed/manifest` answers the newest with its
+  signatures.
+- Channel `GET /keyholder/v1/integrity` (no query, else `400 validation-failed`; behind the pre-checks of 4d-1, no
+  spawn): `{instance, report, manifest: {statement, signatures} | null}`, the report read in that request and the newest
+  manifest of the store, whose `seq` is a holder's lower bound after a fresh state (b2, below), `503
+  sealed-manifest-report-missing` with its `reason`; a holder no stored epoch names gets `report` and `manifest` null,
+  as `chains` gives it nothing.
+- Doctor `sealed-manifest`: warn while `sealed.channel` is set and no manifest is stored; fail when the newest
+  manifest's `values` differ from the report (fields named, paths through `visible()`, S11) or its epochs from the
+  stored heads. Without Docker 4f-1 is not available (b7): doctor names it, and the gate of every holder stays closed.
+- Files (R7 of the review of the cut, review condition, decided by the orchestrator, 2026-11-15):
+  `src/db/migrations/ops/0044-sealed-manifest.ts` (new) and `src/db/migrations/ops/index.ts`;
+  `src/sealed/manifest-store.ts` (new); `src/ops/sealed-app.ts`, `src/ops/cli-routes.ts`; `src/http/keyholder-channel.ts`;
+  `src/config/sealed.ts` only where the routes read `sealed.scopes` and `sealed.integrity` (no new key); `src/ops/doctor/`
+  (`sealed-manifest`); `test/sealed/manifest-store.test.ts`, `test/ops/sealed-manifest-routes.test.ts`,
+  `test/sealed/channel.test.ts` (names proposed).
+- Codes: `409 sealed-manifest-seq`, `400 sealed-manifest-scope-signature`, `503 sealed-manifest-report-missing`, the
+  statement and signature codes, `409 sealed-head-moved`, `409 sealed-off`; doctor `sealed-manifest`.
+- Tests: the migration (append-only, a signature without its manifest refused, a manifest without signatures never
+  stored); the draft from a fixture report; submit with each code, a scope missing, a scope too many, a signer of
+  another scope, a lower `seq`, a head moved between the check and the write; `integrity` for a named holder, each
+  missing reason, `401 keyholder-auth` before anything is read, no spawn; the ops routes absent from the public app and
+  the channel.
+- Proof: the tests. Security review: single writer and append-only; no secret in an answer; the channel route behind
+  the pre-checks; nothing for a holder no epoch names.
+
+**4f-1d Signer tool `groundnote sealed manifest`** (needs 4f-1c and the signing path of 4c).
+
+- On the ops socket: `sealed manifest draft [--out <file>] [--json]`, `sealed manifest show [--json]`, `sealed manifest
+  submit <file> --signatures <file> [--json]`. On the operator's machine: `sealed manifest verify --file <draft>
+  --instance <name> [--expect <file>] [--pin-dir <dir>] [--ssh-keygen <path>] [--json]` and `sealed manifest sign --file
+  <draft> --instance <name> --key <file.pub> [--signatures <file>] [--expect <file>] [--pin-dir <dir>] [--ssh-keygen
+  <path>] [--json]`.
+- `verify` and `sign`, in this order: an SSH session refused for `sign` (`sealed-op-forwarded-agent`); the draft parsed
+  strict; `instance` equal to `--instance` (`sealed-instance-mismatch`); `seq` above that of the own last signed manifest
+  (`sealed-manifest-seq`, S5); per scope and tier the head against the own pin store as `comparePin` does it
+  (`sealed-pin-behind` exit 1; `sealed-host-behind-pin`, `sealed-chain-fork` exit 3); `--expect` (the release's image
+  index digest, the fingerprints the setup guide lists) compared, another value `sealed-manifest-mismatch` with `reason`
+  `expect`, exit 3. **Only the changes are shown** (S5, security review condition, decided by the orchestrator,
+  2026-11-15): against the own last signed manifest, which `sign` keeps in the pin store's directory of the instance
+  (`--pin-dir`; proposed `<pin-dir>/<instance>/manifest.json` with the signed bytes, 0600), `entryDiff` shows per
+  changed group the entries added, removed and changed (S16, security review condition, decided by the orchestrator,
+  2026-11-15), host text and paths through `visible()` (S11), and `sign` asks for `ja` per changed group (top-level
+  field of `values`, and `epochs`; `sealed-op-declined` at the first refusal); the first manifest shows every entry of
+  every group.
+- **Several scopes** (R3 of the review of the cut, review condition, decided by the orchestrator, 2026-11-15): `sign`
+  calls `signingStart` of `src/ops/cli-sealed-sign.ts` once per scope of the draft, with that scope's pin store;
+  `sealed-operation-signer` there means only "not a signer of this scope", every other code ends the run, and a key no
+  scope takes is `sealed-operation-signer`. `signingStart` stays as it is, so its file is not in the list. Then one
+  `sshSignWith` (one Touch ID per key), the signature checked with `verifyManifestScope` against the `strict` of every
+  scope that took the key and attached to each of them; the signers of several scopes run `sign` one after another on
+  the same signatures file. **Lock**: `manifest.json` and the signatures file are read again and written under
+  `withLock(<pin-dir>/<instance>, "manifest", …)` of `src/sealed/pin-store.ts` (lock file `manifest.lock`,
+  `sealed-pin-store-busy`; proposed), each by `writeAtomically`, the own last manifest only after every signature was
+  checked. `submit` sends statement and signatures.
+- **The image index digest** (b6, decided by the coordinator, 2026-11-15): the release names it in its notes and adds it
+  as a file of the release (name proposed: `image-digest.txt`), from which `--expect` takes it; `release.yml` and
+  `.github/scripts/release-notes.sh` change with this sub-PR.
+- Files: `src/ops/cli-sealed-manifest.ts` (new), `src/ops/cli-sealed.ts` (dispatch), `src/ops/cli-help.ts`,
+  `src/ops/cli-routes.ts`, `.github/workflows/release.yml`, `.github/scripts/release-notes.sh`, `docs/cli.md`,
+  `test/ops/sealed-manifest.test.ts`, the allowlists of `test/ops/cli-json.test.ts` (`STRINGIFY_ALLOWLIST`,
+  `STDOUT_ALLOWLIST`, `STDERR_ALLOWLIST`, `PROMPT_ALLOWLIST`). `docs/cli.md` and `STDERR_ALLOWLIST` are shared with 4f-1e.
+- Codes: reused `sealed-pin-behind`, `sealed-host-behind-pin`, `sealed-chain-fork`, `sealed-instance-mismatch`,
+  `sealed-operation-signer`, `sealed-op-forwarded-agent`, `sealed-op-declined`, `sealed-op-sign-failed`,
+  `sealed-ssh-keygen-untrusted` and the pin store codes; `sealed-manifest-mismatch` (`reason` `expect` or `store`) and
+  `sealed-manifest-seq` (against the own last manifest, S5).
+- Tests (an ed25519 test signer, a stubbed ops socket): pin behind, host behind and fork; a `seq` not above the own
+  last refused; after a first manifest only the changed groups shown, each with its entries added, removed and changed
+  (S16) and each needing its `ja`, a refused group signing nothing; a store not owned by root or traversable by others
+  refused (`reason` `store`) by its overlay directory, a default containerd root of 0711 beside a snapshotter
+  directory of 0700 passing (S13); two runs at once, one getting `sealed-pin-store-busy`; host text and paths made visible; an SSH session refused before anything is read; without `ja` nothing
+  signed; the own last manifest kept only after the signatures checked; one signature per key for
+  two scopes; a key of neither scope; a broken signature caught before the file is written; the `--json` line of each
+  end through `jsonLine`; the exit codes in `--help`.
+- Proof: the tests; manual on the MacBook (c2).
+- Security review: it signs only what it showed, from the bytes it signs, and shows the changes against its own last
+  manifest, never against one the host names; the epochs from the own pins; `seq` against its own last; no forwarded
+  agent; the local check before anything leaves.
+
+**4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
+
+- `src/holder/integrity.ts`, `checkIntegrity()`, in this order (R1 of the review of the cut, review condition, decided
+  by the orchestrator, 2026-11-15), the first deviation deciding:
+  1. `GET /keyholder/v1/integrity`; the answer as below (S4).
+  2. The manifest's `instance` equal to its own; the report's `at` by the holder's own clock, at most 45 minutes old
+     and at most 5 minutes ahead (S10, security review condition, decided by the orchestrator, 2026-11-15).
+  3. `seq` against `manifest.json` (a lower one, or the same with other bytes: `sealed-manifest-seq`).
+  4. `manifestEpochs` for every served scope the manifest names, **before any signature**: `fork` is the deviation
+     (`sealed-manifest-mismatch`, `reason` `epoch`); `ahead` is a wait for that scope, its signature not checked, since
+     the epoch it names is not in the own history yet.
+  5. Signatures only for the served scopes the manifest names with `equal` or `behind`, each against the signers of
+     the strict epoch the manifest names for that scope, taken from the own pin history (one spawn per manifest hash,
+     scope and process). **A signer counts only if the holder's newest pinned strict epoch of that scope still names
+     it** (R11/S19, review and security review condition, decided by the orchestrator, 2026-11-15): a signer a later
+     epoch removed, which is how a signer is revoked (16.5), does not count, so for `behind` only the signers both
+     epochs name count; for `equal` the two are one. **What stops** (R14, fix A, decided by the coordinator,
+     2026-11-15): for `equal`, a missing or invalid signature is `sealed-manifest-scope-signature` and the stop; for
+     `behind`, only a signature invalid against the epoch the manifest names is that stop, while a `behind` scope
+     without a counting signature (none, or only one by a signer removed since) answers `wait` without a stop, and
+     that wait too falls under the 2 hours of b8, so a change of keys never stays open silently. Scopes the holder does
+     not serve are not checked.
+  6. `compareIntegrity`; another value is `sealed-manifest-mismatch` with `reason` `values` and `fields`.
+  The answer is `deviation` at the first failure; otherwise `wait` where a served scope is `behind`, `ahead` or not
+  named in the manifest, and for a holder that serves no scope at all (S25, security review condition, decided by the
+  orchestrator, 2026-11-15; under b8 as well); otherwise `ok`. **`ok`** (R11/S19, review and security review condition, decided by the
+  orchestrator, 2026-11-15) needs every named served scope `equal` or `behind` with a valid signature and at least one
+  signature checked; with the waits above it is, in effect, every served scope named and `equal` with a valid
+  signature, the `seq` rule met and `values` equal. A `behind` scope passes its signature check and still answers
+  `wait` (b1).
+- **Pin skew** (b1, decided by the coordinator, 2026-11-15): only a `fork` of step 4 is a deviation; `behind`, `ahead`
+  and a served scope the manifest does not name answer `wait`: the gate is closed without a stop at first, with the
+  event `sealed-manifest-pin-skew` (R9 of the review of the cut, review condition, decided by the orchestrator,
+  2026-11-15; the name proposed), until a manifest names the holder's pins. A manifest that names none of the served
+  scopes is such a wait, not an unclear answer. **`wait` is no successful check** (b8, decided by the coordinator,
+  2026-11-15; R12 of the review): after the 2 hours of S4 without an `ok` the event and the stop follow as for a
+  missing report (below), so there is no silent lasting closure, also for a served scope the manifest never names or
+  names only `ahead`. **`wait` writes nothing** (R11/S19): it accepts no manifest, writes no `manifest.json`, sets no
+  lower bound and raises no `after-fresh`.
+- **What fails and what is unclear** (S4, security review condition, decided by the orchestrator, 2026-11-15): only a
+  transport error (no connection, no TLS, the deadline of 4d-2) counts as failed; it sets no stop, the check is
+  repeated at the next poll, and the gate refuses meanwhile. Every answer other than a valid `200` and `503
+  sealed-manifest-report-missing` is unclear (`sealed-manifest-mismatch`, `reason` `answer`): another status, another
+  form, another instance. A deviation, an unclear answer, a report the host answers as missing or a stale `at`, and no
+  manifest at all, each add a stop with `addStop` (`by: "holder"`, `reason` `integrity <code> <reason>`) and raise the
+  alarm with code, `reason` and `fields` (never a value), once per process for each code and reason. After 2 hours
+  without a successful check, which is one that ended in `ok` (b8, decided by the coordinator, 2026-11-15), transport
+  errors and waits included, the holder raises the event and adds the stop (`sealed-manifest-report-missing`, `reason`
+  `overdue`), as proposal §3.1 item 2 names a missing report. The pattern of `src/holder/run.ts:74`, which logs another status of `chains` as
+  `sealed-holder-channel-failed` and asks again, must not be taken over: an answer other than those two is never quiet
+  here.
+- **Accepting a manifest**: only at `ok` (R11/S19, review and security review condition, decided by the orchestrator,
+  2026-11-15), a manifest above the last `seq` is written to `manifest.json` (`{v: 1, seq, sha256, at}`) through the
+  serial writer before it counts, with the event `sealed-manifest-accepted` (name proposed) carrying `manifest: {seq,
+  at}`; the first acceptance after `fresh` raises it with `reason` `after-fresh` (S15, security review condition,
+  decided by the orchestrator, 2026-11-15).
+  **After a fresh or reset state** (b2, decided by the coordinator, 2026-11-15) `manifest.json` is empty, and the `seq`
+  of the newest accepted manifest that `integrity` serves from the store is the lower bound (the orchestrator's reading
+  of b2, decided by the orchestrator, 2026-11-15): the first that reaches `ok` is accepted and binds from then on; a
+  manifest that only reaches `wait`, whatever its `seq`, binds nothing. `keyholder resume` shows `seq` and `at` of the accepted manifest, or that none is
+  (S8, security review condition, decided by the orchestrator, 2026-11-15), so the person sees which one bound.
+- `run.ts`: the check at start and every 60 minutes, apart from the poll of 60 seconds; it goes on while a stop stands,
+  as verification does. `integrityGate()` for 4i runs a check anew before each release and passes only `ok`; 4i places
+  it as its order names it and refuses with reason `pre-check`, the code in journal and event. The gate does not depend
+  on the optional `pre_release_check` of 4i (S4): it runs whether or not that is configured.
+- `state.ts`: the core file `manifest.json` (empty form `{"v":1,"seq":null,"sha256":null,"at":null}`) joins `CORE_FILES` and `JSON_CORE` and the
+  fresh start; a `state_dir` of the layout before 4f-1e gets it empty under the lock and the raised layout, as 4i does
+  with `journal.jsonl`, since nothing was accepted before; missing in the raised layout, or unparsable, it is
+  `sealed-holder-state-corrupt`.
+- Files: `src/holder/integrity.ts` (new), `src/holder/run.ts`, `src/holder/state.ts`, `src/holder/client.ts`,
+  `src/holder/event-schema.ts` (`fields`, `manifest`), `src/holder/stop.ts` and `src/ops/cli-holder.ts` (what `resume`
+  shows), `test/holder/integrity.test.ts`; shared with 4f-1d (R2 of the review of the cut, review condition, decided by
+  the orchestrator, 2026-11-15): `docs/cli.md` (`keyholder resume`) and `STDERR_ALLOWLIST` of `test/ops/cli-json.test.ts`
+  (the new lines of `resume`), so 4f-1e lands after 4f-1d. AT-S3 holds (`src/sealed/manifest.ts` is pure).
+- Codes: holder alarms `sealed-manifest-mismatch` (`reason` `values` with `fields`, `epoch` for a fork, `instance` or
+  `answer`), `sealed-manifest-report-missing` (the host's `reason`, `stale` for the holder's own look at `at`,
+  `overdue`), `sealed-manifest-seq`, `sealed-manifest-scope-signature` (`reason` `none` without a manifest); the events
+  `sealed-manifest-accepted` (`reason` null or `after-fresh`, with `manifest`) and `sealed-manifest-pin-skew`;
+  `sealed-holder-stop` as before.
+- Tests (acceptance of proposal §17 PR 4): an image digest, `sshd_config` (and a file of `sshd_config.d/`), a key file
+  of `authorized_keys`, a published port, a pinned epoch fingerprint that differs (a fork), and a missing report each
+  add a stop file by the holder and raise the event; an unsigned manifest that names the served scopes at their pins, a
+  wrongly signed one, a lower `seq`, the same `seq` with other bytes, and one that names both served scopes with a valid
+  signature for only one of them, each refused with a stop (`sealed-manifest-scope-signature` for the first and the
+  last), and no manifest at all likewise; a change of sudoers, polkit, the `docker` members, the socket's mode, a setuid
+  or setgid file, a file's capabilities, a foreign container, a container with another digest or with the Docker
+  socket mounted, a volume's driver or options, a store's mode and a snap's revision each detected; the fork found
+  before any signature is checked (the spawn function not called), an `ahead` scope's signature not checked, a
+  `behind` scope's checked against the signers of the epoch the manifest names that the newest pin still names; for a
+  `behind` scope a signature by a signer removed since, or none, answers `wait` without a stop, and a signature invalid
+  against the named epoch adds the stop (R14); a manifest behind or ahead of the pins, one that does not name a served
+  scope (a scope pinned since, or none of them), and a holder that serves no scope (S25) close the gate with
+  `sealed-manifest-pin-skew` and add no stop at first (b1, R1), and every such wait, R14's included, adds the stop with
+  `overdue` after 2 hours without `ok` (b8); **nothing written by a
+  wait** (R11/S19): an unsigned manifest with a high `seq` that names a scope `ahead`, or no served scope, leaves
+  `manifest.json`, the lower bound and the events unchanged (no `after-fresh`), and a correct manifest after it is
+  accepted; a `500`, a `404`, a `200` of another form and a report `at` older than 45 minutes each add a stop, a
+  transport error adds none and the gate refuses, and 2 hours of transport errors add the stop with `overdue` (S4,
+  S10); after a fresh state the newest stored manifest is accepted at `ok` with the event `after-fresh` and its `seq` and
+  `at`, and a lower one refused, `resume` showing its `seq` and `at` (b2, S8, S15); the stop stays after the deviation
+  is gone until `keyholder resume`;
+  `manifest.json` written before the accept counts, kept over a restart; the layout raised; no value in an event;
+  `integrityGate` refuses at each failure and runs without `pre_release_check` (the function, 4i calls it).
+- Proof: the tests; manual with 4i on the always-on holder's machine (c3).
+- Security review: every outcome fails closed, only a transport error is quiet and only for 2 hours; the epoch part
+  against the own pins before any signature; signatures per served scope the manifest names, against the strict epoch
+  it names from the own pin history; `seq` durable before it counts,
+  its lower bound after a fresh state shown at `resume`; `at` checked by the holder's own clock; events without content;
+  the host cannot lift the stop.
+
+**Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1e follows
+4f-1d because both change `docs/cli.md` and `STDERR_ALLOWLIST` of `test/ops/cli-json.test.ts` (R2), its code may be
+written beside 4f-1d. 4f-2 needs nothing of 4f-1; it shares `src/ops/cli-sealed.ts`, `src/ops/cli-help.ts`,
+`deploy/` and the guide index with 4f-1b and 4f-1d. 4g shares `src/http/keyholder-channel.ts` and `src/config/sealed.ts`
+with 4f-1b and 4f-1c; its scope 0049 and the ops 0044 count apart. 4h shares `src/holder/run.ts`,
+`src/http/keyholder-channel.ts`, `src/ops/cli-sealed.ts` and `src/ops/cli-help.ts`. 4i needs 4f-1e (the gate) and takes
+the layout 4f-1e raised; its manual proof needs (c1)–(c3). 4j needs nothing of 4f-1: a stop halts a re-seal already
+(4d-2), and a re-seal lets no plaintext leave the holder's machine. Of the open PR 5 sub-PRs, 5b and 5c share no file
+with 4f-1 (`src/http/routes/sealed.ts`, `src/auth/scope-check.ts`, `src/mcp/**`); 5e's manual proof waits for 4i, so for
+4f-1e and (c1)–(c3); 5f is untouched (no row of 16.10); 5g needs nothing of it. 5a is built and binds every `--json`
+print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
+
+| Sub-PR | Needs | Migration | Config keys admitted | Manual proof |
+|---|---|---|---|---|
+| 4f-1a contract | 4a | – | – | – |
+| 4f-1b reporter, report reader | 4f-1a | – | `sealed.integrity.report_dir` | the reporter as root in the disposable VM (c1) |
+| 4f-1c host storage and routes | 4f-1a, 4f-1b | ops 0044 | – | – |
+| 4f-1d signer tool | 4f-1c, 4c | – | – | MacBook, Secretive, Touch ID (c2) |
+| 4f-1e holder check, gate | 4f-1c, 4d-2, 4f-1d (shared files) | – | – | with 4i on the always-on holder's machine (c3) |
+
+**Residuals after 4f-1** (for the guide):
+
+1. The served report is the service's word, `docker exec` included, and the reporter's values are root's (residual
+   S7, decided by the orchestrator, 2026-11-15); a change made and taken back within one interval of the timer is never
+   reported (S10, security review condition, decided by the orchestrator, 2026-11-15).
+2. Not covered by the selection (S2): binaries, PAM modules, units outside the list, `/etc/shadow`; inside Docker's and
+   containerd's roots and the snaps' mounts no file is walked, a container is bound by its image digest and the start
+   part of S12, a snap by its revision (decided by the orchestrator, 2026-11-15; S12, S13); a setuid file of a plain
+   account is left out (S17) and grants only that account.
+3. The first manifest signs what the host reports at the draft: a change made before it is signed unless the person
+   checks the values, `--expect` covering the image digest and the fingerprints only; from the second on the signer
+   shows the changes against its own last manifest, entry by entry (S5, S16).
+4. After a fresh or reset state the newest `seq` of the host's store is the holder's lower bound (b2): a host restored
+   from a snapshot at the provider after the holder's reset serves an older store, whose newest manifest then binds;
+   `keyholder resume` shows its `seq` and `at`, so the person can see it (S8, security review condition, decided by the
+   orchestrator, 2026-11-15).
+5. Every holder sees the names and epochs of every scope in the manifest (b3, decided by the coordinator, 2026-11-15),
+   and every holder a stored epoch names sees the host's topology (ports, mounts, accounts, special files), a holder
+   taken out of the sets but not revoked as well (S9, security review condition, decided by the orchestrator,
+   2026-11-15); whoever may no longer see it is revoked (`keyholder disable`).
+6. Without Docker 4f-1 is not available and the gate stays closed (b7, decided by the coordinator, 2026-11-15).
+7. The provider API check is a PR of its own after PR 4 (F6); the interactive holder checks before its own releases in
+   PR 6.
+8. A served scope the manifest never names, or names only `ahead`, holds the gate closed, and after 2 hours without
+   `ok` the event and the stop follow (b8, decided by the coordinator, 2026-11-15; R12 of the review): a lasting pin
+   skew, honest or not, needs a person on the holder, and no closure stays silent.
+
+**Answers** of 2026-11-15:
+
+- b1 (decided by the coordinator, 2026-11-15): with pin skew the holder stops only for a fork; otherwise the gate closes
+  without a stop (4f-1e), until b8 applies.
+- b2 (decided by the coordinator, 2026-11-15): the `seq` of the host's store is the holder's lower bound after a fresh
+  state (4f-1e; residual 4); read as the `seq` of the newest accepted manifest that `integrity` serves from the store
+  (the orchestrator's reading of b2, decided by the orchestrator, 2026-11-15).
+- Three questions of the revision (decided by the orchestrator, 2026-11-15): Docker's overlay mounts leave the walk and
+  `containers` lists every running container with its image digest; the depth of 8 stays and 4f-1a holds it by a test;
+  the reading of b2 above.
+- b3 (decided by the coordinator, 2026-11-15): the holder sees every scope of the manifest (residual 5).
+- b4 (decided by the orchestrator, 2026-11-15): file capabilities join the manifest (`special.caps`, 4f-1b).
+- b5 (decided by the orchestrator, 2026-11-15): residual S7 narrowed; the served report is the service's word, `docker
+  exec` included ("Checked against the code", residual 1).
+- b6 (decided by the coordinator, 2026-11-15): the image index digest stands in the release notes and as a file of the
+  release (4f-1d).
+- b7 (decided by the coordinator, 2026-11-15): without Docker 4f-1 is not available, the gate stays closed (residual 6).
+- b8 (decided by the coordinator, 2026-11-15; R12 of the review): `wait` is no successful check; after the 2 hours of
+  S4 the event and the stop follow as for a missing report; there is no silent lasting closure (4f-1e, residual 8).
+
+**Security review of the cut** (2026-11-15): one blocker, S1, rejected by the security verifier and carried on as a
+"should" (R5 of the review of the cut); S1–S7 and the optional S8–S11 taken into the cut above, each marked (security
+review condition, decided by the orchestrator, 2026-11-15): S1 `AuthorizedKeysFile` in the guide, uid-0 accounts, the root-equal groups and the key files from `sshd
+-T`; S2 the narrower honest limit, the selection and its residuals, `/etc/ld.so.preload`, the cron places and the
+units from `systemctl show`; S3 the report directory's owners, `mktemp` and `rename`, the unit's sandbox, the mount
+check instead of `access`; S4 only a transport error is quiet, every other answer unclear, the stop after 2 hours, the
+gate apart from `pre_release_check`; S5 the signer's own last manifest, its changes and `seq`; S6 every mount without
+`nosuid`, `PrivateTmp=no`, the inode check, `getcap`, a timeout; S7 the further start parameters and the environment's
+hash; S8 the snapshot residual and `resume`; S9 the topology residual; S10 45 minutes and the holder's own look at
+`at`; S11 `visible()` for every path and the bound in bytes.
+
+**Security follow-up round** (2026-11-15), taken into the cut above, each marked (security review condition, decided
+by the orchestrator, 2026-11-15): S12 the start part per container; S13 Docker's and containerd's roots left out,
+their owner and mode reported (CVE-2021-41091); S14 primary gids, `login.gid`; S15 the event of the first acceptance
+after `fresh`; S16 the diff entry by entry; S17 `special` limited to root, root-equal groups and capabilities; S18 the
+arguments only hashed, with R4 of the review; `ssh.socket` with its drop-ins among the units. Snaps: the squashfs
+mounts under `/snap` left out and `snaps` listed with their revision (decided by the orchestrator, 2026-11-15, on a
+presumption of the reviewer).
+
+**Review of the cut** (2026-11-15), taken into the cut above, each marked (review condition, decided by the
+orchestrator, 2026-11-15): R1 the order of 4f-1e, the epochs before the signatures, signatures only for named served
+scopes against the named epoch, a manifest naming no served scope a wait, the tests made to agree, the remaining gap
+named and since answered by b8; R2 the shared files of 4f-1d and 4f-1e and their order; R3 several scopes, `signingStart` unchanged,
+the lock of `manifest.json`; R4 with S18; R5 the wording of S1; R6 the pointer in 16.14; R7 the files of 4f-1b and
+4f-1c; R8 the detail field `fields`; R9 the event `sealed-manifest-pin-skew`; R10 the inference about
+`parseSignedStatement`. Noted for 4f-1a: the comment on `MAX_STATEMENT_DEPTH`.
+
+**Third round** (2026-11-15): R11 with S19 (review and security review condition, decided by the orchestrator,
+2026-11-15): `manifest.json` written and a manifest accepted only at `ok`, a `behind` scope checked against the signers
+of the named epoch that the newest pin still names, a wait writing, accepting and binding nothing, and the tests for
+it; R12 the label b8 for the coordinator's answer above. Security review condition, decided by the orchestrator,
+2026-11-15: S20 name, driver, `type`, `device` and hashed options of every volume; S21 a snap's mount known by its
+mount entry, `x` revisions marked, `snap refresh --hold` in the guide; S22 `security_opt` and `userns_mode` per
+container; S13 made precise: the rule on the overlay directory, not the root. Review condition, decided by the
+orchestrator, 2026-11-15: R10 the half-sentence on `bindingCode` struck.
+
+**Fourth round** (2026-11-15): R14, fix A (decided by the coordinator, 2026-11-15): a `behind` scope without a
+counting signature answers `wait`, a stop follows only for a signature invalid against the named epoch, and that wait
+falls under b8. Security review condition, decided by the orchestrator, 2026-11-15: S23 the overlay rule for every
+overlay path of the mount table (`overlays_unguarded`); S24 with R13 (review condition, decided by the orchestrator,
+2026-11-15) the reporter's canonical form `jq -cSj` with fixed test vectors, formed only by the reporter, replacing
+the earlier claim that it equals `canonicalJson`; S25 a holder that serves no scope answers `wait`, under b8.
+
+**Open points.** (a) Proposed in this cut, for the review: the cut into 4f-1a–4f-1e and its order; plain values where
+short and file hashes per path over the directories; image digest and start parameters from the reporter; the
+manifest's own bound in `SEALED_STATEMENTS` without `scope`; one signature per scope with one Touch ID per key; the host
+takes a `seq` above the stored one, the holder one above its last or the same bytes again, kept in the core file
+`manifest.json` raised without a reset; the list of units, the paths of `sshd -T -C user=<account>`, the host's mount
+table for the walk, the timeouts, the timer every 15 minutes; the reporter in bash with `jq`, no `eval` or `source`,
+its fixture mode refused as uid 0; the mount check by `ro` and the owner of `report.json`; `deploy/` as a new top-level
+directory; the gate's refusal as reason `pre-check` in 4i; the names of the events and the codes' reasons; the
+sources of `stores`, `snaps` and the volumes; the overlay directories named in `stores`; the refusal of an unsafe
+overlay directory at signing; the lock file `manifest.lock`.
+
+(b) For the coordinator: none open. b1–b3 and b6–b8 are answered (above, decided by the coordinator, 2026-11-15), b4
+and b5 by the orchestrator.
+
+(c) For the operator, everything on a real machine, as root or a switch: (c1) the reporter's run as root in the
+disposable VM on the operator's machine as for 4f-2 (F5), never the production host, `jq` and `libcap2-bin` installed
+there, the report read through the directory mount; (c2) the manual proof of 16.14 on the MacBook: a manifest signed
+with Secretive and Touch ID after the values were shown; (c3) whether and when the test instance's always-on holder
+runs 4f-1e: from then on it stops at once until the reporter runs on that test host and a signed manifest is stored, and
+after 2 hours without a successful check (S4), so it is a switch on a real machine; (c4) installing the reporter on any
+host beyond the disposable VM, which needs root and comes not before 4i's proof.
