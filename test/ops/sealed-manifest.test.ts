@@ -1,12 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { commandHelp } from "../../src/ops/cli-help.js";
 import { type CommandIo, type OpsCall, type OpsReply } from "../../src/ops/cli-io.js";
 import { runCommand } from "../../src/ops/cli-run.js";
-import { diffLines, SIGNATURES_FORMAT } from "../../src/ops/cli-sealed-manifest.js";
+import { diffLines, sealedManifest, SIGNATURES_FORMAT } from "../../src/ops/cli-sealed-manifest.js";
+import { sshSignWith } from "../../src/ops/cli-sealed-sign.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
-import type { GroupDiff } from "../../src/sealed/manifest.js";
+import { entryDiff, type GroupDiff } from "../../src/sealed/manifest.js";
+import { sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
 import { MAX_MANIFEST_BYTES, type IntegrityValues, type RecipientSet, type SealedManifest, type StrictRecipientSet } from "../../src/sealed/statements.js";
 import { tempDir } from "../support/db.js";
 import { REPORT_VALUES } from "../support/integrity.js";
@@ -192,7 +194,7 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
   });
 
   it("names the exit codes in --help", () => {
-    expect(commandHelp("sealed manifest")).toMatch(/Exit codes: 0 checked; 1 .*; 2 usage; 3 an alarm/u);
+    expect(commandHelp("sealed manifest")).toMatch(/Exit codes: 0 checked or signed; 1 .*; 2 usage; 3 an alarm/u);
   });
 
   it("S1 of the review: a quote in a host string or an entry key cannot close it and forge fields after it", async () => {
@@ -307,7 +309,7 @@ describe("groundnote sealed manifest draft|show|submit (16.16 4f-1d)", () => {
     const moved = cli();
     const a = submitFiles(moved, statement);
     expect(await sealed(moved, ["submit", a.draft, "--signatures", a.sigs], { "POST /ops/sealed/manifest": { status: 409, body: { error: "sealed-head-moved" } } })).toBe(1);
-    expect(moved.err()).toContain("sealed-head-moved: the host's heads moved since the draft; nothing stored. Draft anew and check the new draft with groundnote sealed manifest verify");
+    expect(moved.err()).toContain("sealed-head-moved: the host's heads moved since the draft; nothing stored. Draft anew and sign the new draft with groundnote sealed manifest sign, which checks it against the pins here");
     const fork = cli();
     const b = submitFiles(fork, statement);
     expect(await sealed(fork, ["submit", b.draft, "--signatures", b.sigs, "--json"], { "POST /ops/sealed/manifest": { status: 409, body: { error: "sealed-chain-fork" } } })).toBe(3);
@@ -356,5 +358,180 @@ describe("groundnote sealed manifest draft|show|submit (16.16 4f-1d)", () => {
     expect(await sealed(big, ["submit", files.draft, "--signatures", files.sigs, "--json"])).toBe(3);
     expect(JSON.parse(big.out())).toMatchObject({ error: "sealed-statement-invalid" });
     expect(big.posts).toEqual([]);
+  });
+});
+
+describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
+  // verifyManifestScope refuses an `at` in the future: the clock stands after AT.
+  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-15T12:00:00Z") }));
+  afterEach(() => vi.useRealTimers());
+
+  interface Run {
+    code: number;
+    out: string;
+    err: string;
+    prompts: string[];
+    signed: number;
+    sigs: string;
+  }
+
+  interface SignOptions {
+    key?: SshTestKey;
+    typed?: string[];
+    env?: Record<string, string>;
+    sigs?: string;
+    file?: string;
+    json?: boolean;
+    sshSign?: typeof sshSignWith;
+  }
+
+  /** `sign` with the typed answers in order (missing ones empty), `key` the test signer, every `ssh-keygen -Y sign` counted. */
+  async function sign(root: string, draft: SealedManifest, opts: SignOptions = {}): Promise<Run> {
+    const c = cli();
+    const prompts: string[] = [];
+    const typed = [...(opts.typed ?? Array.from({ length: 20 }, () => "ja"))];
+    const readLine = (prompt: string): Promise<string> => {
+      prompts.push(prompt);
+      return Promise.resolve(typed.shift() ?? "");
+    };
+    c.io = { ...c.io, env: opts.env ?? {}, stdin: { ...c.io.stdin, readLine } };
+    const file = opts.file ?? join(c.io.cwd, "manifest-4.json");
+    if (opts.file === undefined) writeFileSync(file, bytesOf(draft));
+    const sigs = opts.sigs ?? join(c.io.cwd, "manifest-4.signatures.json");
+    let signed = 0;
+    const counted: typeof sshSignWith = (...args) => {
+      signed += 1;
+      return (opts.sshSign ?? sshSignWith)(...args);
+    };
+    const args = ["sign", "--file", file, "--instance", "inst-a", "--key", `${(opts.key ?? keys.recovery).path}.pub`, "--pin-dir", root, "--signatures", sigs, ...(opts.json === true ? ["--json"] : [])];
+    const code = await sealedManifest(args, c.io, () => () => Promise.reject(new Error("sign uses no socket")), counted).catch((error: unknown) => {
+      c.io.stderr(`${error instanceof Error && "code" in error ? String(error.code) : String(error)}\n`);
+      return -1;
+    });
+    return { code, out: c.out(), err: c.err(), prompts, signed, sigs };
+  }
+
+  const sigsOf = (path: string): { format: string; statement_sha256: string; signatures: { scope: string; signature: string }[] } =>
+    JSON.parse(readFileSync(path, "utf8")) as { format: string; statement_sha256: string; signatures: { scope: string; signature: string }[] };
+  const own = (root: string): string => join(root, "inst-a", "manifest.json");
+
+  it("signs the first manifest after a ja for its seq and one per group, checks it, then keeps it 0600", async () => {
+    const root = pins([strict1]);
+    const draft = manifest(4);
+    const r = await sign(root, draft);
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("FIRST manifest on this machine");
+    expect(r.err).toContain(`at "${AT}"`);
+    expect(r.prompts[0]).toBe("accept seq 4, only the host's word, as the first manifest on this machine? type ja: ");
+    expect(r.prompts.slice(1)).toEqual(entryDiff(null, draft).map((diff) => `sign the ${diff.group} shown above? type ja: `));
+    expect(r.signed).toBe(1);
+    const file = sigsOf(r.sigs);
+    expect(file).toMatchObject({ format: SIGNATURES_FORMAT, statement_sha256: sha256Hex(bytesOf(draft)) });
+    expect(file.signatures.map((entry) => entry.scope)).toEqual(["acme"]);
+    expect(readFileSync(own(root), "utf8")).toBe(bytesOf(draft));
+    expect(statSync(own(root)).mode & 0o777).toBe(0o600);
+    // The FIRST warning stays only where no own manifest.json exists.
+    const next = await verify(root, manifest(5, { docker_group: ["anna"] }));
+    expect(next.code).toBe(0);
+    expect(next.err).not.toContain("FIRST manifest");
+  });
+
+  it("after an own last manifest asks ja only per changed group; a refused group signs nothing", async () => {
+    const last = manifest(3, { docker_group: ["anna", "bert"] });
+    const draft = manifest(4, { docker_group: ["anna", "carla"], docker_socket: { owner: "root", group: "docker", mode: "0666" } });
+    const ok = await sign(pins([strict1], last), draft);
+    expect(ok.code).toBe(0);
+    expect(ok.prompts).toEqual(["sign the docker_group shown above? type ja: ", "sign the docker_socket shown above? type ja: "]);
+    const root = pins([strict1], last);
+    const no = await sign(root, draft, { typed: ["ja", "nein"] });
+    expect([no.code, no.signed]).toEqual([-1, 0]);
+    expect(no.err).toContain("sealed-op-declined");
+    expect(existsSync(no.sigs)).toBe(false);
+    expect(readFileSync(own(root), "utf8")).toBe(bytesOf(last));
+  });
+
+  it("without a ja for the first seq nothing is signed", async () => {
+    const root = pins([strict1]);
+    const r = await sign(root, manifest(4), { typed: ["nein"] });
+    expect([r.code, r.signed, r.prompts.length]).toEqual([-1, 0, 1]);
+    expect(existsSync(own(root))).toBe(false);
+  });
+
+  it("refuses an SSH session before anything is read", async () => {
+    const r = await sign(pins([strict1]), manifest(4), { env: { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" }, file: "/nonexistent/draft.json" });
+    expect(r.err).toContain("sealed-op-forwarded-agent");
+    expect(r.err).not.toContain("cannot read");
+  });
+
+  it("R17: a draft with a refused key file is refused, nothing shown to sign (RHEL operator)", async () => {
+    const r = await sign(pins([strict1]), manifest(4, { accounts: operatorRefused }), { json: true });
+    expect(r.code).toBe(3);
+    expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "refused" });
+    expect([r.prompts.length, r.signed]).toEqual([0, 0]);
+  });
+
+  it("S5 of 4f-1c: a draft after a moved head is checked against the pins again, a fork signs nothing", async () => {
+    const moved = await sign(pins([strict1]), manifest(4, {}, [{ scope: "acme", tier: "strict", epoch: 2, sha256: hashOf(strict2) }]));
+    expect([moved.signed, moved.prompts.length]).toEqual([0, 0]);
+    expect(moved.err).toContain("sealed-pin-behind");
+    const fork = await sign(pins([strict1]), manifest(4, {}, [{ scope: "acme", tier: "strict", epoch: 1, sha256: "f".repeat(64) }]), { json: true });
+    expect(fork.code).toBe(3);
+    expect(JSON.parse(fork.out)).toMatchObject({ error: "sealed-chain-fork" });
+    expect([fork.signed, fork.prompts.length]).toEqual([0, 0]);
+  });
+
+  it("one signature per key for two scopes; a key of neither scope is refused", async () => {
+    const beta: StrictRecipientSet = { ...strict1, scope: "beta" };
+    const draft = manifest(4, {}, [
+      { scope: "acme", tier: "strict", epoch: 1, sha256: hashOf(strict1) },
+      { scope: "beta", tier: "strict", epoch: 1, sha256: hashOf(beta) },
+    ]);
+    const r = await sign(pins([strict1, beta]), draft);
+    expect([r.code, r.signed]).toEqual([0, 1]);
+    const entries = sigsOf(r.sigs).signatures;
+    expect(entries.map((entry) => entry.scope)).toEqual(["acme", "beta"]);
+    expect(entries[0]?.signature).toBe(entries[1]?.signature);
+    const neither = await sign(pins([strict1, beta]), draft, { key: keys.interactiveKey });
+    expect([neither.signed, neither.prompts.length]).toEqual([0, 0]);
+    expect(neither.err).toContain("sealed-operation-signer");
+  });
+
+  it("a second signer on the same machine adds its signature to the same file, the own last manifest unchanged", async () => {
+    const root = pins([strict1]);
+    const draft = manifest(4);
+    const first = await sign(root, draft);
+    const c = cli();
+    const file = join(c.io.cwd, "manifest-4.json");
+    writeFileSync(file, bytesOf(draft));
+    const second = await sign(root, draft, { key: keys.online, sigs: first.sigs, file });
+    expect(second.code).toBe(0);
+    expect(second.prompts).toEqual(["sign seq 4 with no change against the own last signed manifest? type ja: "]);
+    expect(sigsOf(first.sigs).signatures).toHaveLength(2);
+    expect(readFileSync(own(root), "utf8")).toBe(bytesOf(draft));
+  });
+
+  it("a broken signature is caught before any file is written", async () => {
+    const root = pins([strict1]);
+    const r = await sign(root, manifest(4), { sshSign: (_keygen, _file, namespace, bytes) => Promise.resolve(sshSign(keys.interactiveKey, namespace, bytes)) });
+    expect(r.signed).toBe(1);
+    expect(r.err).toContain("sealed-not-a-signer");
+    expect(existsSync(r.sigs)).toBe(false);
+    expect(existsSync(own(root))).toBe(false);
+  });
+
+  it("two runs at once: the one finding manifest.lock gets sealed-pin-store-busy and writes nothing", async () => {
+    const root = pins([strict1]);
+    writeFileSync(join(root, "inst-a", "manifest.lock"), "", { mode: 0o600 });
+    const r = await sign(root, manifest(4));
+    expect(r.err).toContain("sealed-pin-store-busy");
+    expect(existsSync(r.sigs)).toBe(false);
+    expect(existsSync(own(root))).toBe(false);
+  });
+
+  it("names sign in the help, with its exit codes", () => {
+    const help = commandHelp("sealed manifest");
+    expect(help).toContain("groundnote sealed manifest sign --file <draft> --instance <name> --key <file.pub>");
+    expect(help).toContain("sealed-op-declined");
+    expect(help).not.toContain("made with ssh-keygen -Y sign");
   });
 });

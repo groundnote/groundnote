@@ -24,7 +24,7 @@ const ID = "sealed-manifest";
 const NAMESPACE = "groundnote-sealed-manifest";
 
 /** How a new manifest is made: the signer tool of 4f-1d, draft and submit on the host, verify and sign on the signer's machine. */
-const RESIGN = "draft a new manifest on the host (`groundnote sealed manifest draft`), check it on the signer's own machine (`groundnote sealed manifest verify`), sign it there for every scope with a strict head (`ssh-keygen -Y sign -n groundnote-sealed-manifest`) and submit it on the host (`groundnote sealed manifest submit`, architecture.md §16.16); without an own last signed manifest its seq is only the host's word: check the full content";
+const RESIGN = "draft a new manifest on the host (`groundnote sealed manifest draft`), sign it on the signer's own machine (`groundnote sealed manifest sign`, which checks it against the own pins and the own last signed manifest first) and submit it on the host (`groundnote sealed manifest submit`, architecture.md §16.16); on a machine without an own last signed manifest yet its seq is only the host's word: check the full content";
 
 /** `GET /ops/sealed/manifest`: the newest stored manifest with its signatures, or null before the first. */
 export const ManifestAnswer = z
