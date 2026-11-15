@@ -92,7 +92,9 @@ describe("doctor sealed-manifest", () => {
   it("warns while no manifest is stored, naming how one is made", async () => {
     const finding = checkSealedManifest(facts(await pinned(strictSet(keys, 1)), {}, null));
     expect(finding).toMatchObject({ status: "warn", message: "sealed.channel is set, but no integrity manifest is stored, so the gate of every holder stays closed" });
-    expect(finding.remedy).toContain("POST /ops/sealed/manifest/draft");
+    expect(finding.remedy).toContain("groundnote sealed manifest draft");
+    expect(finding.remedy).toContain("groundnote sealed manifest submit");
+    expect(finding.remedy).not.toContain("/ops/sealed/manifest");
   });
 
   it("fails when the report differs from the manifest, naming the fields and never a value", async () => {

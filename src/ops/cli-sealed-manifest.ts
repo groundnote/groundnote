@@ -1,0 +1,391 @@
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { ScopeName } from "../config/scope-name.js";
+import { parseSignedStatement } from "../sealed/chain.js";
+import { entryDiff, manifestEpochs, manifestSeq, type EpochAnswer, type GroupDiff, type ManifestPins } from "../sealed/manifest.js";
+import { checkPrivate, openPinStore, PinStoreError } from "../sealed/pin-store.js";
+import { MAX_MANIFEST_BYTES, ManifestSignature, Sha256, type IntegrityValues, type SealedManifest } from "../sealed/statements.js";
+import { sha256Hex } from "./cli-sealed-dates.js";
+import { JSON_FLAG } from "./cli-args.js";
+import { cliConfigPath } from "./cli-credentials.js";
+import { callOps } from "./cli-grants.js";
+import { CommandError, CommandUsageError, emit, EXIT, isRecord, jsonLine, type CommandIo, type OpsCall, visible } from "./cli-io.js";
+import { ManifestAnswer } from "./doctor/manifest-checks.js";
+
+/**
+ * `groundnote sealed manifest draft|show|submit|verify` (architecture.md §16.16, 4f-1d-1). The host drafts the integrity
+ * manifest from its report and stores it after the signatures; `verify` runs on the operator's machine and checks a draft
+ * against the own pins and the own last signed manifest before anyone signs it, showing only the changes, every string
+ * made visible. `sign` follows in 4f-1d-2 and reuses `checkDraft`.
+ */
+
+const NAMESPACE = "groundnote-sealed-manifest";
+/** The own last signed manifest, its signed bytes, in the pin store's directory of the instance (S5). */
+export const MANIFEST_FILE = "manifest.json";
+/** The file `sign` writes and `submit` reads: the signatures of one draft, bound to it by the hash of its bytes. */
+export const SIGNATURES_FORMAT = "groundnote-sealed-manifest-signatures/1";
+/** The directories that hold a store's overlays (S13): the rule applies to them, not to the roots beside them. */
+const OVERLAY_DIRS = new Set(["overlay2", "io.containerd.snapshotter.v1.overlayfs"]);
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+const DraftAnswer = z
+  .object({
+    namespace: z.literal(NAMESPACE),
+    seq: z.number().int().positive(),
+    statement: z.string(),
+    heads: z.array(z.object({ scope: z.string(), strict: z.number().int().nullable(), standard: z.number().int().nullable() }).strict()),
+  })
+  .strict();
+const SubmitAnswer = z.object({ seq: z.number().int().positive(), statement_sha256: Sha256 }).strict();
+export const SignaturesFile = z.object({ format: z.literal(SIGNATURES_FORMAT), statement_sha256: Sha256, signatures: z.array(ManifestSignature).min(1).max(512) }).strict();
+
+type AlarmReason = "refused" | "store";
+
+/** Exit 3: the draft or the host's answer is not what the pins and the own last manifest allow. */
+export class ManifestAlarm extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly reason: AlarmReason | null = null,
+  ) {
+    super(message);
+  }
+}
+
+function fromStore<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof PinStoreError) throw new CommandError(error.code, error.detail);
+    throw error;
+  }
+}
+
+function missing(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+function readBytes(path: string, what: string): Buffer {
+  try {
+    return readFileSync(path);
+  } catch {
+    throw new CommandUsageError(`cannot read the ${what} ${path}`);
+  }
+}
+
+function utf8(bytes: Buffer, path: string): string {
+  try {
+    return STRICT_UTF8.decode(bytes);
+  } catch {
+    throw new CommandError("sealed-statement-not-canonical", `${path} is not UTF-8`);
+  }
+}
+
+/** A host text as it looks, every string leaf through `visible()` (S2 of 4f-1a), so no character can hide an entry. */
+export function shown(value: unknown): string {
+  if (typeof value === "string") return `"${visible(value)}"`;
+  if (Array.isArray(value)) return `[${value.map(shown).join(", ")}]`;
+  if (isRecord(value)) return `{${Object.entries(value).map(([key, entry]) => `${visible(key)}: ${shown(entry)}`).join(", ")}}`;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "null";
+}
+
+/** The lines of `entryDiff` per group: added, removed and changed entries (S16), a snap from outside the store marked (S21). */
+export function diffLines(diffs: readonly GroupDiff[]): string[] {
+  const lines: string[] = [];
+  const mark = (outside: boolean): string => (outside ? "  (a revision installed from a file outside the store)" : "");
+  for (const diff of diffs) {
+    lines.push(`${diff.group}: ${String(diff.added.length)} added, ${String(diff.removed.length)} removed, ${String(diff.changed.length)} changed`);
+    for (const entry of diff.added) lines.push(`  + ${visible(entry.key)} ${shown(entry.value)}${mark(entry.outsideStore)}`);
+    for (const entry of diff.removed) lines.push(`  - ${visible(entry.key)} ${shown(entry.value)}`);
+    for (const entry of diff.changed) lines.push(`  ~ ${visible(entry.key)} ${shown(entry.before)} -> ${shown(entry.after)}${mark(entry.outsideStore)}`);
+  }
+  return lines;
+}
+
+function parseManifest(bytes: Buffer): { ok: true; manifest: SealedManifest } | { ok: false; code: string } {
+  if (bytes.byteLength > MAX_MANIFEST_BYTES) return { ok: false, code: "sealed-statement-invalid" };
+  const parsed = parseSignedStatement(NAMESPACE, bytes);
+  return parsed.ok ? { ok: true, manifest: parsed.statement } : { ok: false, code: parsed.code };
+}
+
+export interface OwnLast {
+  manifest: SealedManifest;
+  sha256: string;
+}
+
+/** The own last signed manifest of `instance` under the pin root (0600 in a 0700 directory), or null before the first. */
+export function readOwnLast(root: string, instance: string): OwnLast | null {
+  const path = join(root, instance, MANIFEST_FILE);
+  try {
+    checkPrivate(path, "file");
+  } catch (error) {
+    if (missing(error)) return null;
+    throw error;
+  }
+  checkPrivate(root, "dir");
+  checkPrivate(join(root, instance), "dir");
+  const bytes = readFileSync(path);
+  const parsed = parseManifest(bytes);
+  if (!parsed.ok || parsed.manifest.instance !== instance) throw new PinStoreError("sealed-pin-store-corrupt", `${path} holds no signed manifest of ${instance}`);
+  return { manifest: parsed.manifest, sha256: sha256Hex(utf8(bytes, path)) };
+}
+
+/** `seq` exactly one above the own last, or the same bytes again (a second signer on this machine); S5 of 4f-1a. */
+function checkSeq(last: OwnLast | null, next: SealedManifest, sha256: string): boolean {
+  if (last === null) return false;
+  const rule = manifestSeq({ seq: last.manifest.seq, sha256: last.sha256 }, { seq: next.seq, sha256 });
+  if (!rule.ok) throw new ManifestAlarm("sealed-manifest-seq", `the draft has seq ${String(next.seq)}, the own last signed manifest seq ${String(last.manifest.seq)} with other bytes`);
+  if (next.seq > last.manifest.seq + 1) throw new ManifestAlarm("sealed-manifest-seq", `the draft has seq ${String(next.seq)}, more than one above the own last signed manifest (seq ${String(last.manifest.seq)}); a host cannot spend the seq range ahead`);
+  return rule.repeat;
+}
+
+/** Every scope the draft names and every scope pinned here for `instance`: a pinned scope the draft leaves out is behind. */
+function scopesOf(root: string, instance: string, manifest: SealedManifest): string[] {
+  const named = manifest.epochs.map((entry) => entry.scope);
+  let pinned: string[] = [];
+  try {
+    pinned = readdirSync(join(root, instance), { withFileTypes: true }).filter((entry) => entry.isDirectory() && ScopeName.safeParse(entry.name).success).map((entry) => entry.name);
+  } catch (error) {
+    if (!missing(error)) throw error;
+  }
+  return [...new Set([...named, ...pinned])].sort();
+}
+
+/** Per scope and tier the draft's epoch against the own pin history (`manifestEpochs`): fork and host behind are alarms, pin behind a stop. */
+function checkEpochs(root: string, instance: string, manifest: SealedManifest): void {
+  const found: { answer: EpochAnswer; text: string }[] = [];
+  for (const scope of scopesOf(root, instance, manifest)) {
+    const store = fromStore(() => openPinStore({ root, instance, scope, create: false }));
+    const history = (tier: "strict" | "standard"): ManifestPins["strict"] => fromStore(() => store.history(tier)).map((pin) => ({ epoch: pin.set.epoch, sha256: pin.sha256 }));
+    const pins: ManifestPins = { strict: history("strict"), standard: history("standard") };
+    const answers = manifestEpochs(manifest, scope, pins);
+    for (const tier of ["strict", "standard"] as const) {
+      const answer = answers[tier];
+      if (answer === null || answer === "equal") continue;
+      const named = manifest.epochs.find((entry) => entry.scope === scope && entry.tier === tier)?.epoch;
+      const pin = pins[tier].reduce((top, entry) => Math.max(top, entry.epoch), 0);
+      found.push({ answer, text: `${scope} ${tier}: the draft names ${named === undefined ? "no epoch" : `epoch ${String(named)}`}, the pin here is ${pin === 0 ? "empty" : `at epoch ${String(pin)}`}` });
+    }
+  }
+  const of = (answer: EpochAnswer): string[] => found.filter((entry) => entry.answer === answer).map((entry) => entry.text);
+  if (of("fork").length > 0) throw new ManifestAlarm("sealed-chain-fork", `${of("fork").join("; ")}, with another hash than the pin history here`);
+  if (of("behind").length > 0) throw new ManifestAlarm("sealed-host-behind-pin", of("behind").join("; "));
+  if (of("ahead").length > 0) throw new CommandError("sealed-pin-behind", `${of("ahead").join("; ")}; run groundnote sealed chain pin first`);
+}
+
+/**
+ * What no signature may cover: a key or principals file the reporter refused (sshd may read a key the report does not
+ * show), a store's overlay directory not root's or traversable by others (S13) and every entry of `overlays_unguarded`
+ * (S23, S28). Each line names the place, made visible.
+ */
+export function unsignable(values: IntegrityValues): { reason: AlarmReason; lines: string[] } | null {
+  const refused: string[] = [];
+  const file = (account: string, path: string, why: string | undefined): void => {
+    if (why !== undefined) refused.push(`${visible(account)}: ${visible(path)} refused (${why})`);
+  };
+  if (values.accounts.ca_keys !== null) file("TrustedUserCAKeys", values.accounts.ca_keys.path, values.accounts.ca_keys.refused);
+  for (const login of values.accounts.login) {
+    for (const key of login.key_files) file(login.account, key.path, key.refused);
+    for (const principals of login.principals) file(login.account, principals.path, principals.refused);
+  }
+  if (refused.length > 0) return { reason: "refused", lines: refused };
+  const store = values.stores
+    .filter((entry) => OVERLAY_DIRS.has(basename(entry.path)) && (entry.owner !== "root" || (Number.parseInt(entry.mode, 8) & 0o001) !== 0))
+    .map((entry) => `store ${visible(entry.path)} is ${visible(entry.owner)} ${entry.mode}; the directory that holds the overlays must be root's without x for others`);
+  const overlays = values.overlays_unguarded.map((path) => `overlay path ${visible(path)} has no level above it that is root's without x for others`);
+  return store.length + overlays.length > 0 ? { reason: "store", lines: [...store, ...overlays] } : null;
+}
+
+const REFUSED_HINT =
+  "a refused key or principals file is no file without keys: sshd may read a key there that the report cannot show, so this report cannot be signed. Fix owner, mode or place of each file (on RHEL-like systems the account operator, gid 0, has the home /root and shows root's authorized_keys as refused unreadable: give operator another home or remove root's authorized_keys there), let the reporter run again and draft anew (docs/guide/host-integrity.md)";
+const STORE_HINT = "a container could reach another container's files through such a path (CVE-2021-41091); make the directories root's without x for others, let the reporter run again and draft anew (docs/guide/host-integrity.md)";
+
+export interface CheckedDraft {
+  manifest: SealedManifest;
+  bytes: Buffer;
+  sha256: string;
+  /** No own last signed manifest: the `seq` is shown and needs its own confirmation. */
+  first: boolean;
+  /** The same bytes as the own last signed manifest. */
+  repeat: boolean;
+  diff: GroupDiff[];
+}
+
+/**
+ * The checks of `verify` and `sign` before anything is shown (16.16 4f-1d): the bytes parsed strict, `instance`, `seq`
+ * against the own last, the epochs per scope and tier against the own pins, then what no signature may cover; the diff
+ * against the own last signed manifest, never against one the host names.
+ */
+export function checkDraft(bytes: Buffer, instance: string, root: string): CheckedDraft {
+  const parsed = parseManifest(bytes);
+  if (!parsed.ok) throw new ManifestAlarm(parsed.code, "the draft is no canonical integrity manifest");
+  const manifest = parsed.manifest;
+  if (manifest.instance !== instance) throw new ManifestAlarm("sealed-instance-mismatch", `the draft names instance ${visible(manifest.instance)}, --instance is ${instance}`);
+  const sha256 = sha256Hex(utf8(bytes, "the draft"));
+  const last = fromStore(() => readOwnLast(root, instance));
+  const repeat = checkSeq(last, manifest, sha256);
+  checkEpochs(root, instance, manifest);
+  const refused = unsignable(manifest.values);
+  if (refused !== null) {
+    throw new ManifestAlarm("sealed-manifest-mismatch", `${refused.lines.join("; ")}; ${refused.reason === "refused" ? REFUSED_HINT : STORE_HINT}`, refused.reason);
+  }
+  return { manifest, bytes, sha256, first: last === null, repeat, diff: entryDiff(last?.manifest ?? null, manifest) };
+}
+
+function pinRoot(io: CommandIo, given: string | undefined): string {
+  return given === undefined ? join(dirname(cliConfigPath(io)), "sealed-pins") : resolve(io.cwd, given);
+}
+
+function instanceOf(value: string | undefined): string {
+  const name = ScopeName.safeParse(value);
+  if (!name.success) throw new CommandUsageError("--instance <name> with the instance's name is required");
+  return name.data;
+}
+
+/** The checked draft on stderr: the `seq` rule, then only the changes against the own last signed manifest. */
+function showChecked(io: CommandIo, draft: CheckedDraft): void {
+  const lines = [`draft seq ${String(draft.manifest.seq)} of ${draft.manifest.instance}, at ${visible(draft.manifest.at)}: epochs equal to the pins here, nothing refused`];
+  if (draft.first) lines.push(`FIRST manifest on this machine: no own last signed manifest to compare with, so every entry is shown; seq ${String(draft.manifest.seq)} is the host's word`);
+  else if (draft.repeat) lines.push("the same bytes as the own last signed manifest: nothing changed");
+  else if (draft.diff.length === 0) lines.push("no change against the own last signed manifest");
+  lines.push(...diffLines(draft.diff));
+  lines.push("control, bidi and invisible characters are shown as [U+XXXX]; look-alike letters and private use characters are shown as they look");
+  io.stderr(lines.map((line) => `${line}\n`).join(""));
+}
+
+function alarmOut(io: CommandIo, json: boolean | undefined, alarm: ManifestAlarm): number {
+  io.stderr(`ALARM ${visible(alarm.code)}${alarm.reason === null ? "" : ` (${alarm.reason})`}: ${visible(alarm.message)}\n`);
+  if (json === true) io.stdout(`${jsonLine({ error: alarm.code, message: alarm.message, ...(alarm.reason === null ? {} : { reason: alarm.reason }) })}\n`);
+  return EXIT.verifyFailed;
+}
+
+function verify(args: string[], io: CommandIo): number {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, file: { type: "string" }, instance: { type: "string" }, "pin-dir": { type: "string" } } });
+  if (positionals.length > 0 || values.file === undefined) throw new CommandUsageError("sealed manifest verify needs --file <draft> and --instance <name>");
+  const instance = instanceOf(values.instance);
+  const file = resolve(io.cwd, values.file);
+  const bytes = readBytes(file, "draft");
+  let draft: CheckedDraft;
+  try {
+    draft = checkDraft(bytes, instance, pinRoot(io, values["pin-dir"]));
+  } catch (error) {
+    if (error instanceof ManifestAlarm) return alarmOut(io, values.json, error);
+    throw error;
+  }
+  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, first: draft.first, repeat: draft.repeat, diff: draft.diff }, () => {
+    showChecked(io, draft);
+  });
+  return EXIT.ok;
+}
+
+/** Never overwrites: a drafted file may be what a person is about to check and sign. */
+function writeNew(path: string, content: string): void {
+  try {
+    writeFileSync(path, content, { flag: "wx", mode: 0o644 });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new CommandError("target-exists", `${path} exists; sealed manifest never overwrites`);
+    throw error;
+  }
+}
+
+function answerOf<T>(schema: z.ZodType<T>, answer: unknown, what: string): T {
+  const parsed = schema.safeParse(answer);
+  if (!parsed.success) throw new CommandError("unexpected-response", `the ${what} answer has an unknown shape`);
+  return parsed.data;
+}
+
+async function draft(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, out: { type: "string" } } });
+  if (positionals.length > 0) throw new CommandUsageError("sealed manifest draft takes no argument");
+  const answer = answerOf(DraftAnswer, await callOps(ops, "sealedManifestDraft"), "draft");
+  const out = resolve(io.cwd, values.out ?? `manifest-${String(answer.seq)}.json`);
+  writeNew(out, answer.statement);
+  emit(io, values.json, { ...answer, file: out }, () => {
+    const head = (epoch: number | null): string => (epoch === null ? "none" : `epoch ${String(epoch)}`);
+    const lines = [`drafted integrity manifest seq ${String(answer.seq)} to ${out}`];
+    for (const entry of answer.heads) lines.push(`  ${visible(entry.scope)}: strict ${head(entry.strict)}, standard ${head(entry.standard)}`);
+    lines.push(`check it on your own machine first: groundnote sealed manifest verify --file ${out} --instance <name>`);
+    io.stderr(lines.map((line) => `${line}\n`).join(""));
+  });
+  return EXIT.ok;
+}
+
+async function show(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: JSON_FLAG });
+  if (positionals.length > 0) throw new CommandUsageError("sealed manifest show takes no argument");
+  const answer = answerOf(ManifestAnswer, await callOps(ops, "sealedManifest"), "manifest");
+  emit(io, values.json, answer, () => {
+    const stored = answer.manifest;
+    if (stored === null) {
+      io.stderr("no integrity manifest is stored\n");
+      return;
+    }
+    const lines = [`integrity manifest seq ${String(stored.seq)}, submitted ${visible(stored.submitted_at)}, signed for ${stored.signatures.map((entry) => visible(entry.scope)).join(", ")}`];
+    const parsed = parseManifest(Buffer.from(stored.statement, "utf8"));
+    if (parsed.ok) lines.push(...diffLines(entryDiff(null, parsed.manifest)));
+    else lines.push(`the stored statement does not parse (${parsed.code}): compare nothing from it`);
+    io.stderr(lines.map((line) => `${line}\n`).join(""));
+  });
+  return EXIT.ok;
+}
+
+function readSignatures(path: string, statementSha256: string): z.infer<typeof SignaturesFile>["signatures"] {
+  let value: unknown;
+  try {
+    value = JSON.parse(utf8(readBytes(path, "signatures file"), path));
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new CommandUsageError(`${path} is not JSON`);
+    throw error;
+  }
+  const parsed = SignaturesFile.safeParse(value);
+  if (!parsed.success) throw new CommandUsageError(`${path} is no signatures file of sealed manifest sign`);
+  if (parsed.data.statement_sha256 !== statementSha256) throw new CommandUsageError(`${path} holds the signatures of another draft`);
+  return parsed.data.signatures;
+}
+
+/**
+ * Sends statement and signatures (16.16 4f-1d). After `409 sealed-head-moved` nothing is stored and a new draft is
+ * signed only after `verify` against the own pins; after `409 sealed-chain-fork` nothing is signed again (S5 of 4f-1c).
+ */
+async function submit(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, signatures: { type: "string" } } });
+  if (positionals.length !== 1 || values.signatures === undefined) throw new CommandUsageError("sealed manifest submit needs the draft and --signatures <file>");
+  const file = resolve(io.cwd, positionals[0] ?? "");
+  const statement = utf8(readBytes(file, "draft"), file);
+  const signatures = readSignatures(resolve(io.cwd, values.signatures), sha256Hex(statement));
+  let body: unknown;
+  try {
+    body = await callOps(ops, "sealedManifestSubmit", { body: { statement, signatures } });
+  } catch (error) {
+    if (!(error instanceof CommandError) || error.status !== 409) throw error;
+    if (error.code === "sealed-chain-fork") {
+      return alarmOut(io, values.json, new ManifestAlarm("sealed-chain-fork", "the host holds another epoch at a head this draft names: a fork; nothing stored, sign nothing again and compare the chains with groundnote sealed chain verify"));
+    }
+    if (error.code === "sealed-head-moved") {
+      throw new CommandError("sealed-head-moved", "the host's heads moved since the draft; nothing stored. Draft anew and check the new draft with groundnote sealed manifest verify against the pins here before anyone signs it");
+    }
+    throw error;
+  }
+  const answer = answerOf(SubmitAnswer, body, "submit");
+  emit(io, values.json, answer, () => {
+    io.stderr(`stored integrity manifest seq ${String(answer.seq)} (${answer.statement_sha256})\n`);
+  });
+  return EXIT.ok;
+}
+
+const SUBCOMMANDS: Readonly<Record<string, (args: string[], io: CommandIo, ops: () => OpsCall) => Promise<number>>> = {
+  draft,
+  show,
+  submit,
+  verify: (args, io) => Promise.resolve(verify(args, io)),
+};
+
+export function sealedManifest(args: string[], io: CommandIo, ops: () => OpsCall): Promise<number> {
+  const [name = "", ...rest] = args;
+  const run = Object.hasOwn(SUBCOMMANDS, name) ? SUBCOMMANDS[name] : undefined;
+  if (run === undefined) throw new CommandUsageError("sealed manifest needs draft, show, submit or verify");
+  return run(rest, io, ops);
+}
