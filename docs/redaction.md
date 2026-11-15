@@ -58,7 +58,7 @@ Those were scratch runs; the tests of section 13 now hold this (`test/db/redacti
 | | every `decision` of the rule | `reason` | all other columns |
 | `entity/<id>` | every `entity_version` | `name`, `aliases`, `evidence`, `reason` | `id`, `version`, `type`, `parent_id`, `status`, validity, `change`, `channel`, `changed_by`, `changed_at`; `entity_closure` |
 | | every `review` with target `entity/<id>@<n>` | `reason` | all other columns |
-| | every `move_request` with the entity as `entity_id`, `from_parent` or `to_parent` | `reason`, `decision_reason` | all other columns; a request on a redacted entity leaves the list, one to a redacted parent can only be declined, and a person's words on a request whose end is already redacted are stored as the marker, also in the `review` and `entity_version` the decision writes |
+| | every `move_request` with the entity as `entity_id`, `from_parent` or `to_parent` | `reason`, `decision_reason` | all other columns; a request on a redacted entity leaves the list, one to a redacted parent can only be declined (refused by `decideMoveRequest` and, since scope 0049, by `move_request_update_guard`), and a person's words on a request whose end is already redacted are stored as the marker, also in the `review` and `entity_version` the decision writes |
 | | every `sealed_version_subject` with `subject_ref` `entity/<id>` (scope 0040, D419) | `subject_label` | all other columns; the copies of the name inside signed statements (`sealed_operation.statement`, `sealed_event.statement`) stay until PR 8 (architecture.md §16.4, Q16) |
 | `link/<id>` | the `link` row | `reason`, `evidence` | `id`, ends, `type`, `origin`, `confidence`, validity, `created_*` |
 | | every `review` with target `link/<id>` | `reason` | all other columns |
@@ -651,6 +651,7 @@ filled file, and the guards of a new table stop direct updates and inserts.
 | `0008` feeders | Content tables `source_version`, `source_version_segment`, `source_version_attachment`, `source_participant`, `source_lane`, all under `covers.source` (their columns are defined by that migration); rebuild of `source` for the kind `chat` | One registry entry per table; `<t>_redaction_only`, `<t>_no_delete`, `<t>_not_redacted` after the backfill; new `redaction_apply` literal; `source_redaction_only` again if `source` gets a new column |
 | `0009` agent UX | `rule_version.expires_on`: frame | The column in the registry; `DROP TRIGGER rule_version_redaction_only` and the new literal. `ALTER TABLE … ADD COLUMN` does not reach the guard's text (measured) |
 | `0031` heading path (D402) | `heading_path` on `source_segment` and `source_version_segment`, content | `NULLIFY` in both registry entries (token `name`, preview „Überschriften“, `jsonArray`); both `<t>_redaction_only` and `redaction_apply` read from `sqlite_master` and extended by `replaceOnce`; `current_source_segment` with the column |
+| `0049` move request to a redacted parent (section 2) | No column | `otherUpdate` of `move_request` also requires `NEW.status IS 'declined'` once `to_parent` is redacted; `DROP TRIGGER move_request_update_guard` and the new literal |
 
 **The rebuild of `source` needs more than re-creating the triggers on `source`** (measured on this
 0006): `ALTER TABLE source_new RENAME TO source` fails with `error in trigger link_endpoints: no such
