@@ -6264,7 +6264,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   scope, a file of another draft and 512, a broken signature, the lock, help).
 - **As built, 4f-1d-3** (2026-11-15): `--expect <file>` of `verify` and `sign` in `src/ops/cli-sealed-manifest.ts`
   (`readManifestExpect`, `expectMismatch`, checked in `checkDraft`), `release.yml` and `release-notes.sh` with
-  `image-digest.txt` (b6). Readings of the builder, **proposed** (for the orchestrator): (a) the expectation file is
+  `image-digest.txt` (b6). Readings of the builder, decided as built (decided by the orchestrator, 2026-11-15): (a) the expectation file is
   `groundnote-sealed-manifest-expect/1` = `{format, instance, image_digest, keys: [{account, fingerprint}], ca_keys:
   [fingerprint]}`, all fields required, a regular file of the own user closed to group and others, read up to 1 MiB,
   with the codes of `sealed chain verify --expect` (`sealed-expect-permissions`, `sealed-expect-invalid`, exit 1); the
@@ -6289,6 +6289,17 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   (new). Guide (decided by the orchestrator, 2026-11-15: in this sub-PR): step 7 of `docs/guide/host-integrity.md`
   writes the expectation file on the operator's machine, `image_digest` from `image-digest.txt` or the release notes,
   the fingerprints from the operator's own record of the setup (reading (b)), with expected output, check and way back.
+  After its review and security review (review and security review condition, decided by the orchestrator,
+  2026-11-15): the line of `--expect` stands on its own before the lines of the `seq` rule, so a re-sign, the same bytes
+  and no change are still named with `--expect` (R1, S1); with `--expect` an `authorizedkeyscommand` other than `none`
+  in `accounts.sshd` is `sealed-manifest-mismatch` with `reason` `expect`, exit 3, since sshd accepts keys from it that
+  no key file shows (S2, decided by the orchestrator); the expectation file is opened with `O_NOFOLLOW` and owner, type
+  and mode are checked by `fstat` on that descriptor, a symlink is `sealed-expect-permissions` and a file that cannot be
+  read (mode 000 included) `sealed-expect-invalid`, both exit 1 (S4); `release-notes.sh` takes exactly
+  `sha256:<64 hex>` with at most one newline, 71 or 72 bytes, so no second line passes (S3); step 7 fetches
+  `image-digest.txt` with `curl` instead of `gh`. Tests: R1 with `--expect` in `verify` and `sign`, S2, a missing file, one
+  without JSON, a symlink and mode 000, a draft with `ca_keys` null against an expected CA key, `sign` with an invalid
+  file (exit 1, nothing asked) (R2), and the digest file cases of S3.
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 

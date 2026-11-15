@@ -142,10 +142,14 @@ HMAC-SHA-256 with the reporter's own key.
    - `ca_keys`: the fingerprint of every CA key you put into `TrustedUserCAKeys`, from the same record; `[]` without
      one.
 
+   With `--expect`, an `AuthorizedKeysCommand` other than `none` is an alarm. sshd accepts keys from such a command
+   that no key file shows, so the fingerprints could not cover them.
+
    ```sh
    mkdir -m 700 ~/groundnote-expect
-   gh release download v<version> --repo groundnote/groundnote --pattern image-digest.txt --dir ~/groundnote-expect
-   cat ~/groundnote-expect/image-digest.txt
+   cd ~/groundnote-expect
+   curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v<version>/image-digest.txt
+   cat image-digest.txt
    ssh-keygen -lf ~/.ssh/<admin-key>.pub
    ```
 
@@ -183,7 +187,7 @@ sudo jq '.at, (.values | keys)' /var/lib/groundnote-integrity/report.json
 ["accounts","containers","docker_group","docker_socket","files","image","overlays_unguarded","snaps","special","start","stores","units"]
 ```
 
-In step 7, `cat` of `image-digest.txt` prints one line `sha256:` followed by 64 hex characters. `ssh-keygen -lf`
+In step 7, `cat image-digest.txt` prints one line `sha256:` followed by 64 hex characters. `ssh-keygen -lf`
 prints one line per key, with the fingerprint as its second field:
 
 ```text
@@ -214,12 +218,13 @@ groundnote sealed manifest verify --file manifest-<seq>.json --instance <instanc
 ```
 
 `ls` shows `-rw-------` and your own user. `verify` ends with exit 0 and prints the line `--expect: the image digest is
-the release's, every key and TrustedUserCAKeys fingerprint is expected and every expected one is there`. Exit 3 with
-`ALARM sealed-manifest-mismatch (expect)` names each difference: an image of another release, a key in the draft that
-is not expected, or an expected key that is not in the draft. Sign nothing then. Find out on the host which image runs
-and which keys sshd accepts. Correct the file only if your own record was wrong, never from the draft. Exit 1 with
-`sealed-expect-permissions` means the file is open to group or others (`chmod 600`). `sealed-expect-invalid` means
-another form or another instance.
+the release's, no AuthorizedKeysCommand, every key and TrustedUserCAKeys fingerprint is expected and every expected one
+is there`. Exit 3 with `ALARM sealed-manifest-mismatch (expect)` names each difference: an image of another release, an
+`AuthorizedKeysCommand`, a key in the draft that is not expected, or an expected key that is not in the draft. Sign
+nothing then. Find out on the host which image runs and which keys sshd accepts. Correct the file only if your own
+record was wrong, never from the draft. Exit 1 with `sealed-expect-permissions` means a symlink, another owner or a file
+open to group or others (`chmod 600`). `sealed-expect-invalid` means a file that is missing or cannot be read, is not
+JSON, or has another form or another instance.
 
 The report counts as stale when its `at` is older than 45 minutes or more than 5 minutes ahead of the container's
 clock; the report directory counts as writable when it is no read-only mount, when a read-write mount lies below it, or
