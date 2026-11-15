@@ -38,8 +38,10 @@ import { modelSpec } from "./search/semantic/models.js";
 import { SemanticStage } from "./search/semantic/stage-b.js";
 import { loadTransformersEmbedder } from "./search/semantic/transformers-embedder.js";
 import type { VectorIndexOps } from "./ops/app.js";
-import type { SealedOps } from "./ops/sealed-app.js";
+import { readSealedReport, type SealedOps } from "./ops/sealed-app.js";
 import { chainKeys, listEpochs, type EpochOut } from "./sealed/chain-store.js";
+import { nodeReportFs } from "./sealed/integrity-report.js";
+import { newestManifest } from "./sealed/manifest-store.js";
 import { ChannelPresence, NonceWindow, SpawnBudget, type KeyholderChannelView } from "./sealed/channel.js";
 import { removedSealedScopes } from "./sealed/scope-guard.js";
 import { IMAGE_SSH_KEYGEN, resolveSshKeygen, verifySshSignature } from "./sealed/ssh-signature.js";
@@ -292,6 +294,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
             scopes: Object.keys(sealed.config.scopes),
             epochs: epochsOf,
             scopeDb: (scope) => (scopes.exists(scope) ? scopes.open(scope) : undefined),
+            integrity: { report: () => readSealedReport(sealed, now()), manifest: () => newestManifest(ops.db) },
             log,
           },
         });
@@ -404,7 +407,7 @@ function sealedOps(config: Config, sshKeygen: string): SealedOps | null {
   const sealed = config.sealed;
   if (sealed === undefined) return null;
   try {
-    return { config: sealed, instance: config.instance, keygen: resolveSshKeygen(sshKeygen) };
+    return { config: sealed, instance: config.instance, keygen: resolveSshKeygen(sshKeygen), reportFs: nodeReportFs };
   } catch (error) {
     throw new StartupError("sealed-ssh-keygen-missing", `sealed: no executable ssh-keygen at ${sshKeygen}`, { cause: error });
   }

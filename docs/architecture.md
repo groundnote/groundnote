@@ -1368,6 +1368,7 @@ Body `ErrorBody`. Codes are stable API.
 | 500 | `internal` | logged with a request id, no details in the body |
 | ops | `scope-not-configured` (400) · `scope-exists` (409) · `scope-unknown` (400) · `grant-exists` (409) · `agent-bearer-needs-dev-token` (400) · `not-found` (404) · `backup-running` (409) · `backup-directory-invalid` (409) · `export-directory-invalid` (409) · `not-refreshable` (409) | section 11 |
 | ops | `sealed-off` (409) · `sealed-scope-off` (409) · `sealed-epoch-unknown` (404) · every other refusal of an epoch or a pin confirmation (409, codes of 16.5) | `sealed chain …` (16.5) |
+| ops | `sealed-off` (409) · `sealed-manifest-report-missing` with `reason` (503) · `sealed-no-sealing-head`, `sealed-statement-invalid` (409, draft) · `sealed-manifest-scope-signature`, the statement and signature codes (400) · `sealed-manifest-seq`, `sealed-chain-fork`, `sealed-head-moved` (409) · `scope-locked` (503) | `/ops/sealed/manifest` and `/ops/sealed/manifest/draft` (16.16, 4f-1c) |
 
 `issues`, on every code of every route of the public and the ops listener (JSON and the approval pages, the structure
 review included), lists at most the first 20; with more, `issues_total` counts all of them and `truncated` is `true`
@@ -5379,7 +5380,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a and 4f-1b built** (2026-11-15); 4f-1c–4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a, 4f-1b and 4f-1c built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, cut off as 4f-1c-2); 4f-1c-2, 4f-1d and 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6036,9 +6037,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   public app and the channel do not answer them): `POST /ops/sealed/manifest/draft` answers the canonical draft from the
   report of that moment, the next `seq` and per scope its strict and standard head (`sealingHead()`), `503
   sealed-manifest-report-missing` without a valid report; `POST /ops/sealed/manifest` takes `{statement, signatures}`
-  and checks canonical bytes, `instance`, `at`, a `seq` above the stored one (`409 sealed-manifest-seq`), the scopes of
-  `epochs` equal to those of `sealed.scopes` with a strict chain and one signature for each (`400
-  sealed-manifest-scope-signature`), each against the signers of that scope's stored strict head (the signature codes),
+  and checks canonical bytes, `instance`, `at`, a `seq` above the stored one (`409 sealed-manifest-seq`), each strict
+  scope of `epochs` with a stored strict head and one signature for each (`400 sealed-manifest-scope-signature`; a
+  scope with a strict head that `epochs` lacks is a moved head, as built below), each against the signers of that scope's stored strict head (the signature codes),
   and reads the heads again in its write transaction (`409 sealed-head-moved`); one submit at a time. The host is no
   trust anchor here: it refuses early what a holder refuses. `GET /ops/sealed/manifest` answers the newest with its
   signatures.
@@ -6068,6 +6069,30 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   the channel.
 - Proof: the tests. Security review: single writer and append-only; no secret in an answer; the channel route behind
   the pre-checks; nothing for a holder no epoch names.
+- As built (2026-11-15; readings decided by the orchestrator, 2026-11-15): migration, store, the three ops routes and
+  the channel route; doctor `sealed-manifest` with its follow-up point is cut off as 4f-1c-2 (proposed, not built). The
+  follow-up point there names every signer of a stored strict head that is also a holder's key, not only an online one,
+  since `verifyManifestScope` counts none of them (R5 of the review of 4f-1a). Readings: the host takes only the `seq`
+  exactly one above the newest stored one, 1 for the first, anything else `409 sealed-manifest-seq`, the same bytes
+  again included, so a signed manifest with a far `seq` (up to 2^31−1) cannot close the range for every later one (the
+  security review's point); a trigger of 0044 holds the same rule, a second refuses a signature for any manifest but
+  the newest (`sealed-manifest-signature-newest`); that a manifest is never stored without its signatures is the
+  store's single transaction, which SQLite cannot check per row. Without `sealed.integrity` the draft, the submit (S2)
+  and the channel answer `503 sealed-manifest-report-missing` with `reason` `absent`. A draft without any strict head is
+  `409 sealed-no-sealing-head`, one over 32 KiB `409 sealed-statement-invalid`; the draft names `at` as the host's time
+  of the draft and answers `heads` per scope with a scope file (`strict`, `standard`, null without one). The submit
+  checks a statement over 32 KiB itself as well (`sealed-statement-invalid`, beside the route's schema, S4) and
+  compares every entry of `epochs`, standard ones included, with the heads before any spawn (R2) and again in its write
+  transaction, both times alike (R7): an entry at the scope, tier and epoch of a stored head with another `sha256` is
+  `409 sealed-chain-fork`, another, a missing or an added epoch of a scope with a stored strict head `409
+  sealed-head-moved`, a scope whose first strict head came after the draft included (R8); the fork goes first, so a
+  fork in one scope beside a moved head in another is `sealed-chain-fork` (R9). A strict entry for a scope without a
+  stored strict head stays `400 sealed-manifest-scope-signature` (R10). Its keys of holders are every `auth_key` of `key_holder` and every `signing_key` of a
+  recipient of a stored head, read again in the write transaction: a signer that became a holder's key meanwhile is `400
+  sealed-not-a-signer`. Statement and signature codes answer 400, `sealed-manifest-seq`, `sealed-chain-fork` and
+  `sealed-head-moved` 409, a locked scope `503 scope-locked`. The manifest routes are no route of the public app (401 or 404 with no token, the
+  ops token or the dev token, S3) and no channel route (`keyholder-auth` or `not-found` there). Files beside the list
+  above: `src/main.ts`, `test/db/migrations-ops-0044.test.ts`, `test/support/integrity.ts`.
 
 **4f-1d Signer tool `groundnote sealed manifest`** (needs 4f-1c and the signing path of 4c).
 
@@ -6102,6 +6127,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `withLock(<pin-dir>/<instance>, "manifest", …)` of `src/sealed/pin-store.ts` (lock file `manifest.lock`,
   `sealed-pin-store-busy`; proposed), each by `writeAtomically`, the own last manifest only after every signature was
   checked. `submit` sends statement and signatures.
+- Follow-up point from 4f-1c (S5 of its security review, security review condition, decided by the orchestrator,
+  2026-11-15): after `409 sealed-head-moved` the tool signs again only a new draft it has checked against its own pins
+  as above; after `409 sealed-chain-fork` it signs nothing and reports the fork.
 - **The image index digest** (b6, decided by the coordinator, 2026-11-15): the release names it in its notes and adds it
   as a file of the release (name proposed: `image-digest.txt`), from which `--expect` takes it; `release.yml` and
   `.github/scripts/release-notes.sh` change with this sub-PR.

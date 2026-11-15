@@ -11,6 +11,8 @@ import { Instant } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
 import { nextVerifyTask, submitAttestation } from "../sealed/attestations.js";
 import type { EpochOut } from "../sealed/chain-store.js";
+import type { ReportRead } from "../sealed/integrity-report.js";
+import type { StoredManifest } from "../sealed/manifest-store.js";
 import type { SshSignatureCode } from "../sealed/ssh-signature.js";
 import {
   AttestationBody,
@@ -46,6 +48,8 @@ export interface KeyholderChannelDeps {
   epochs(scope: string): EpochOut[];
   /** The scope file of a scope; undefined without one; it may throw for a locked scope. Asked only for a scope of `scopes`. */
   scopeDb(scope: string): Db | undefined;
+  /** The host's integrity report read at this call, and the newest stored manifest (16.16, 4f-1c). */
+  integrity: { report(): ReportRead; manifest(): StoredManifest | null };
   log: Logger;
   /** The peer address of the connection from the server's bindings (`c.env`), or null where none is known. */
   peer(bindings: unknown): string | null;
@@ -146,6 +150,19 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     const parsed = Since.safeParse(c.req.query());
     if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
     return c.json({ scopes: chainsFor(deps, c.get("holder"), parsed.data.since) });
+  });
+
+  // The report read in this request and the newest manifest of the store (16.16, 4f-1c); a holder no stored epoch names
+  // gets nothing, as `chains` gives it nothing, and reads no report.
+  app.get("/keyholder/v1/integrity", (c) => {
+    if (new URL(c.req.url).search !== "") return Response.json({ error: "validation-failed" }, { status: 400 });
+    const holder = c.get("holder");
+    const instance = deps.gate.instance;
+    if (!deps.scopes.some((scope) => deps.epochs(scope).some((epoch) => names(epoch, holder)))) return c.json({ instance, report: null, manifest: null });
+    const read = deps.integrity.report();
+    if (!read.ok) return Response.json({ error: read.code, reason: read.reason }, { status: 503 });
+    const stored = deps.integrity.manifest();
+    return c.json({ instance, report: read.report, manifest: stored === null ? null : { statement: stored.statement, signatures: stored.signatures } });
   });
 
   // One blob of the holder's chains without its `full` attestation, the oldest over every scope first (16.14 4e-1),

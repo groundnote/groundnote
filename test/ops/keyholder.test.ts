@@ -7,6 +7,7 @@ import { KEYHOLDER_COMMANDS } from "../../src/ops/cli-keyholder.js";
 import type { CommandIo, OpsCall } from "../../src/ops/cli-io.js";
 import { ENROLL_TTL_MS } from "../../src/ops/keyholder-app.js";
 import type { SealedOps } from "../../src/ops/sealed-app.js";
+import { nodeReportFs } from "../../src/sealed/integrity-report.js";
 import { canonicalJson, recipientFingerprint } from "../../src/sealed/chain.js";
 import { ChannelPresence, type KeyholderChannelView } from "../../src/sealed/channel.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
@@ -18,7 +19,7 @@ import { FIXTURE_NOW, opsFixture, type OpsFixture } from "../support/ops.js";
 // `groundnote keyholder …` over the ops socket (D425). Keys by ssh-keygen and typage in a tmpdir; every value is invented.
 
 const NS = "groundnote-sealed-enroll";
-const SEALED: SealedOps = { instance: "example", keygen: KEYGEN, config: { scopes: {}, kinds: {}, subject_types: ["person", "organisation"], max_document_bytes: 20_971_520, purposes: {}, release: { operation_max_days: 7 } } };
+const SEALED: SealedOps = { instance: "example", keygen: KEYGEN, reportFs: nodeReportFs, config: { scopes: {}, kinds: {}, subject_types: ["person", "organisation"], max_document_bytes: 20_971_520, purposes: {}, release: { operation_max_days: 7 } } };
 
 interface Started {
   challenge: string;

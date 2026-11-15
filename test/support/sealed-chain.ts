@@ -52,8 +52,9 @@ export function standardSet(keys: ChainKeys, epoch: number, strictEpoch: number)
 
 /** Stores the epoch, signed by the online signer, and its interactive holder's pin confirmation. */
 export async function pinEpoch(db: Db, keys: ChainKeys, set: RecipientSet): Promise<void> {
-  expect((await submitEpoch({ db, ctx: CHAIN_CTX, scopeTier: "standard", signed: signStatement(keys.online, SET, set), now: NOW })).ok).toBe(true);
-  const confirm = { v: 1, instance: "inst-a", scope: "acme", tier: set.tier, epoch: set.epoch, set_sha256: epochSha256(canonicalJson(set)), holder: keys.interactive.holder, at: AT };
+  const ctx = { ...CHAIN_CTX, scope: set.scope };
+  expect((await submitEpoch({ db, ctx, scopeTier: "standard", signed: signStatement(keys.online, SET, set), now: NOW })).ok).toBe(true);
+  const confirm = { v: 1, instance: "inst-a", scope: set.scope, tier: set.tier, epoch: set.epoch, set_sha256: epochSha256(canonicalJson(set)), holder: keys.interactive.holder, at: AT };
   const signed = signStatement(keys.interactiveKey, PIN, confirm);
-  expect((await submitPinConfirm({ db, ctx: CHAIN_CTX, tier: set.tier, epoch: set.epoch, signed, now: NOW })).ok).toBe(true);
+  expect((await submitPinConfirm({ db, ctx, tier: set.tier, epoch: set.epoch, signed, now: NOW })).ok).toBe(true);
 }
