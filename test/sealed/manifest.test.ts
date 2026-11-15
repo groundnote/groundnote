@@ -17,6 +17,7 @@ const DIGEST = `sha256:${H("1")}`;
 const REPO = `example/groundnote@sha256:${H("2")}`;
 const AT = "2026-11-15T10:00:00Z";
 const NOW = new Date("2026-11-15T10:01:00Z");
+const SSHD_NONE = { authorizedkeyscommand: "none", trustedusercakeys: "none", ca_keys: null };
 const PROXY = {
   name: "proxy", image_id: `sha256:${H("c")}`, repo_digest: null, privileged: false, network_mode: "bridge", pid_mode: "", ipc_mode: "private",
   userns_mode: "", security_opt: [], cap_add: [], devices: [], ports: [{ container: "443/tcp", host_ip: "0.0.0.0", host_port: "443" }], mounts: [],
@@ -40,8 +41,8 @@ const VALUES: IntegrityValues = {
     sshd: { authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "none", authorizedprincipalsfile: "none" },
     ca_keys: null,
     login: [
-      { account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/erika/.ssh/authorized_keys", owner: "erika", mode: "0600", keys: [FP_A] }], principals: [] },
-      { account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [] },
+      { account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/erika/.ssh/authorized_keys", owner: "erika", mode: "0600", keys: [FP_A] }], principals: [], ...SSHD_NONE },
+      { account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [], ...SSHD_NONE },
     ],
   },
   files: {
@@ -76,7 +77,10 @@ const FULL: IntegrityValues = {
     root_groups: [{ group: "sudo", members: ["erika"] }],
     sshd: VALUES.accounts.sshd,
     ca_keys: { ...KEY_FILE, keys: [], refused: "too-large" },
-    login: [{ account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ ...KEY_FILE, path: "/home/erika/.ssh/authorized_keys", owner: "erika" }], principals: file("/etc/ssh/principals/erika") }],
+    login: [{
+      account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ ...KEY_FILE, path: "/home/erika/.ssh/authorized_keys", owner: "erika" }], principals: file("/etc/ssh/principals/erika"),
+      authorizedkeyscommand: "/usr/local/bin/erfunden-keys %u", trustedusercakeys: "/etc/ssh/ca-erika.pub", ca_keys: { ...KEY_FILE, path: "/etc/ssh/ca-erika.pub" },
+    }],
   },
   files: {
     groundnote_json: file("/srv/groundnote/groundnote.json"), sshd: file("/etc/ssh/sshd_config"), pam: file("/etc/pam.d/sshd"), sudoers: file("/etc/sudoers"),
@@ -280,9 +284,9 @@ describe("SealedManifest, IntegrityValues and IntegrityReport", () => {
   it("refuses a control or invisible character in every string field, and takes printable non-ASCII text (S2)", () => {
     expect(SealedManifest.safeParse(manifestWith(FULL)).error).toBeUndefined();
     const leaves = stringLeaves(FULL);
-    // `refused` excludes `keys` in each of the two key files and `sha256` of a principals file, so one value holds
-    // three string leaves fewer than the schema names: FULL takes `refused` once (ca_keys) and `keys` and `sha256` once.
-    expect(leaves).toHaveLength(stringLeafCount(IntegrityValues) - 3);
+    // `refused` excludes `keys` in each of the three key files and `sha256` of a principals file, so one value holds
+    // four string leaves fewer than the schema names: FULL takes `refused` once (ca_keys), `keys` twice and `sha256` once.
+    expect(leaves).toHaveLength(stringLeafCount(IntegrityValues) - 4);
     for (const path of leaves) {
       for (const bad of BAD_CHARS) {
         const values = withLeaf(FULL, path, (text) => `${text}${bad}`);

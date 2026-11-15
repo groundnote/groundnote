@@ -268,6 +268,7 @@ export function unsignable(values: IntegrityValues): { reason: AlarmReason; line
   };
   if (values.accounts.ca_keys !== null) file("TrustedUserCAKeys", values.accounts.ca_keys.path, values.accounts.ca_keys.refused);
   for (const login of values.accounts.login) {
+    if (login.ca_keys !== null) file(login.account, login.ca_keys.path, login.ca_keys.refused);
     for (const key of login.key_files) file(login.account, key.path, key.refused);
     for (const principals of login.principals) file(login.account, principals.path, principals.refused);
   }

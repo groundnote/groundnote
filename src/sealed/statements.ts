@@ -520,6 +520,15 @@ const LoginAccount = z.object({
   shell: AbsPath.or(z.literal("")),
   key_files: z.array(KeyFile).max(8),
   principals: PrincipalsFiles,
+  /**
+   * As `sshd -T -C user=<account>` gives them, so a `Match User` or `Group` block counts (as built, Match blocks); an
+   * account whose value differs from `accounts.sshd` is listed whatever its shell. A Match block on a connection's
+   * criterion that sets one of the four values stops the reporter instead (exit 9).
+   */
+  authorizedkeyscommand: Text(1024),
+  trustedusercakeys: Text(1024),
+  /** The file its `trustedusercakeys` names when that is neither `none` nor the global value; else null. */
+  ca_keys: KeyFile.nullable(),
 }).strict();
 
 /** S1, S14 (sorted, S6 of the review of 4f-1a): uid 0, the root-equal groups with primary members, the four values of `sshd -T`, every login account. */

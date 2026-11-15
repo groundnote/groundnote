@@ -243,7 +243,7 @@ describe("groundnote sealed manifest verify --expect (16.16 4f-1d-3, b6)", () =>
 const operatorRefused: IntegrityValues["accounts"] = {
   ...REPORT_VALUES.accounts,
   login: [
-    { account: "operator", uid: 11, gid: 0, shell: "/sbin/nologin", key_files: [{ path: "/root/.ssh/authorized_keys", owner: null, mode: null, keys: [], refused: "unreadable" }], principals: [] },
+    { account: "operator", uid: 11, gid: 0, shell: "/sbin/nologin", key_files: [{ path: "/root/.ssh/authorized_keys", owner: null, mode: null, keys: [], refused: "unreadable" }], principals: [], authorizedkeyscommand: "none", trustedusercakeys: "none", ca_keys: null },
     ...REPORT_VALUES.accounts.login,
   ],
 };
@@ -315,7 +315,7 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
   });
 
   it("refuses a refused principals file the same way", async () => {
-    const accounts = { ...REPORT_VALUES.accounts, login: [{ ...REPORT_VALUES.accounts.login[0], account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [{ path: "/etc/ssh/principals/root", sha256: null, refused: "unsafe-path" as const }] }] };
+    const accounts = { ...REPORT_VALUES.accounts, login: [{ ...REPORT_VALUES.accounts.login[0], account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [{ path: "/etc/ssh/principals/root", sha256: null, refused: "unsafe-path" as const }], authorizedkeyscommand: "none", trustedusercakeys: "none", ca_keys: null }] };
     const r = await verify(pins([strict1]), manifest(1, { accounts }), true);
     expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "refused" });
   });
@@ -362,6 +362,11 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
     const ca = await verify(pins([strict1]), manifest(1, { accounts }), true);
     expect([ca.code, JSON.parse(ca.out)]).toEqual([3, expect.objectContaining({ error: "sealed-manifest-mismatch", reason: "refused" })]);
     expect(ca.err).toContain(`"TrustedUserCAKeys": "/etc/ssh/ca.pub" refused (unsafe-path)`);
+    // As built, Match blocks: an account's own CA file from a Match User block is refused the same way.
+    const own = { ...REPORT_VALUES.accounts, login: REPORT_VALUES.accounts.login.map((entry) => ({ ...entry, trustedusercakeys: "/etc/ssh/ca-own.pub", ca_keys: { path: "/etc/ssh/ca-own.pub", owner: "root", mode: "0644", keys: [], refused: "too-large" as const } })) };
+    const ownCa = await verify(pins([strict1]), manifest(1, { accounts: own }), true);
+    expect([ownCa.code, JSON.parse(ownCa.out)]).toEqual([3, expect.objectContaining({ error: "sealed-manifest-mismatch", reason: "refused" })]);
+    expect(ownCa.err).toContain(`"root": "/etc/ssh/ca-own.pub" refused (too-large)`);
     const owned = await verify(pins([strict1]), manifest(1, { stores: [{ path: "/var/lib/docker", owner: "root", mode: "0710" }, { path: "/var/lib/docker/overlay2", owner: "dockremap", mode: "0700" }] }), true);
     expect(JSON.parse(owned.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "store" });
     expect(owned.err).toContain(`store "/var/lib/docker/overlay2" is "dockremap" 0700`);
@@ -401,7 +406,7 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
 
   it("S5 of the review: a refused path that imitates the alarm line is shown as one quoted string", async () => {
     const path = "/root/.ssh/a refused (timeout); root: /y";
-    const accounts = { ...REPORT_VALUES.accounts, login: [{ account: "root", uid: 0, gid: 0, shell: "/bin/bash", principals: [], key_files: [{ path, owner: null, mode: null, keys: [], refused: "unreadable" as const }] }] };
+    const accounts = { ...REPORT_VALUES.accounts, login: [{ account: "root", uid: 0, gid: 0, shell: "/bin/bash", principals: [], authorizedkeyscommand: "none", trustedusercakeys: "none", ca_keys: null, key_files: [{ path, owner: null, mode: null, keys: [], refused: "unreadable" as const }] }] };
     const r = await verify(pins([strict1]), manifest(1, { accounts }));
     expect(r.code).toBe(3);
     expect(r.err).toContain(`"root": "/root/.ssh/a refused (timeout); root: /y" refused (unreadable)`);
