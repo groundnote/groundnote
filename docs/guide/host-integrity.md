@@ -124,7 +124,9 @@ HMAC-SHA-256 with the reporter's own key.
 6. After every update of the container (and after setting `sealed.channel`), run `groundnote doctor` once more.
    `sealed-integrity-report` fails while `sealed.channel` is set and no valid report is there: with the channel open,
    the reporter is required, so install it before the update that opens the channel, or expect this line red until
-   its first run (step 3 runs it at once).
+   its first run (step 3 runs it at once). `sealed-manifest` warns until a signed manifest is stored and fails once
+   the report or the stored heads differ from it; it also names every signer whose key is a holder's key, and every
+   holder that only superseded epochs name and that is not revoked (`groundnote keyholder disable <id>`).
 
 ## Expected output
 

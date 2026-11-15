@@ -56,7 +56,7 @@ interface Line {
   remedy: string;
 }
 
-type Verified = ChainEntry<PinnedEpoch> & { statement: string; signature: string };
+export type Verified = ChainEntry<PinnedEpoch> & { statement: string; signature: string };
 
 function keygenUsable(path: string): boolean {
   try {
@@ -69,7 +69,7 @@ function keygenUsable(path: string): boolean {
 }
 
 /** One chain as stored, parsed and with what voids it (D423); a text naming the problem when it is not consistent. */
-function chainOf(answer: ChainAnswer, tier: Tier): { ok: true; epochs: Verified[] } | { ok: false; problem: string } {
+export function chainOf(answer: ChainAnswer, tier: Tier): { ok: true; epochs: Verified[] } | { ok: false; problem: string } {
   const rows = answer.epochs.filter((e) => e.tier === tier).sort((a, b) => a.epoch - b.epoch);
   const parsed: (PinnedEpoch & { statement: string; signature: string })[] = [];
   for (const row of rows) {
@@ -106,7 +106,7 @@ function pinnedFor(set: RecipientSet, strict: readonly Verified[], standard: rea
  * Whether an epoch still counts, as `voided()` in `chain-store.ts` (D423): not when a rebase voided it or, for standard,
  * the strict epoch it was checked against. The host takes no confirmation for such an epoch and gives it no pin evidence.
  */
-function counts(entry: Verified, strict: readonly Verified[]): boolean {
+export function counts(entry: Verified, strict: readonly Verified[]): boolean {
   if (entry.voidedBy !== null) return false;
   return entry.set.tier === "strict" || strict[entry.set.strict_epoch - 1]?.voidedBy === null;
 }

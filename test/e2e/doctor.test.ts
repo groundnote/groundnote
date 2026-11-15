@@ -43,6 +43,7 @@ describe("groundnote doctor against the real ops listener", () => {
         sealedChain: async (scope) => (await stack.opsGet(`/ops/sealed/${scope}/chain`)).json(),
         sealedVerification: async (scope) => (await stack.opsGet(`/ops/sealed/${scope}/verification`)).json(),
         keyholders: async () => (await stack.opsGet("/ops/keyholders")).json(),
+        sealedManifest: async () => (await stack.opsGet("/ops/sealed/manifest")).json(),
         grants: async () => (await stack.opsGet("/ops/grants")).json(),
         health: () => Promise.reject(new CommandError("not-used", "no api credential in this test")),
         apiStatus: () => Promise.reject(new CommandError("not-used", "no api credential in this test")),
