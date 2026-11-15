@@ -17,7 +17,7 @@ const DIGEST = `sha256:${H("1")}`;
 const REPO = `example/groundnote@sha256:${H("2")}`;
 const AT = "2026-11-15T10:00:00Z";
 const NOW = new Date("2026-11-15T10:01:00Z");
-const SSHD_NONE = { authorizedkeyscommand: "none", authorizedkeyscommanduser: "none", authorizedprincipalscommand: "none", trustedusercakeys: "none", ca_keys: null };
+const SSHD_NONE = { authorizedkeyscommand: "none", authorizedkeyscommanduser: "none", authorizedprincipalscommand: "none", authorizedprincipalscommanduser: "none", trustedusercakeys: "none", ca_keys: null };
 const PROXY = {
   name: "proxy", image_id: `sha256:${H("c")}`, repo_digest: null, privileged: false, network_mode: "bridge", pid_mode: "", ipc_mode: "private",
   userns_mode: "", security_opt: [], cap_add: [], devices: [], ports: [{ container: "443/tcp", host_ip: "0.0.0.0", host_port: "443" }], mounts: [],
@@ -38,7 +38,7 @@ const VALUES: IntegrityValues = {
   accounts: {
     uid0: ["root"],
     root_groups: [{ group: "sudo", members: ["erika"] }],
-    sshd: { authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "none", authorizedprincipalsfile: "none" },
+    sshd: { authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "none", authorizedprincipalsfile: "none", authorizedkeyscommanduser: "none", authorizedprincipalscommand: "none", authorizedprincipalscommanduser: "none" },
     ca_keys: null,
     login: [
       { account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/erika/.ssh/authorized_keys", owner: "erika", mode: "0600", keys: [FP_A] }], principals: [], ...SSHD_NONE },
@@ -80,7 +80,7 @@ const FULL: IntegrityValues = {
     login: [{
       account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ ...KEY_FILE, path: "/home/erika/.ssh/authorized_keys", owner: "erika" }], principals: file("/etc/ssh/principals/erika"),
       authorizedkeyscommand: "/usr/local/bin/erfunden-keys %u", authorizedkeyscommanduser: "erfunden-keys",
-      authorizedprincipalscommand: "/usr/local/bin/erfunden-principals %u", trustedusercakeys: "/etc/ssh/ca-erika.pub", ca_keys: { ...KEY_FILE, path: "/etc/ssh/ca-erika.pub" },
+      authorizedprincipalscommand: "/usr/local/bin/erfunden-principals %u", authorizedprincipalscommanduser: "erfunden-principals", trustedusercakeys: "/etc/ssh/ca-erika.pub", ca_keys: { ...KEY_FILE, path: "/etc/ssh/ca-erika.pub" },
     }],
   },
   files: {

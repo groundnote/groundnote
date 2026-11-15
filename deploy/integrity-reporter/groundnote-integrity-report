@@ -784,14 +784,14 @@ scan_sshd_file() {
         include_inside "$line" || die 9 "$path line $n: an Include of files outside /etc/ssh/sshd_config.d/ the report does not read, no report written"
         ;;
       authorizedkeysfile | authorizedkeyscommand | authorizedkeyscommanduser | trustedusercakeys | \
-        authorizedprincipalsfile | authorizedprincipalscommand)
+        authorizedprincipalsfile | authorizedprincipalscommand | authorizedprincipalscommanduser)
         [[ -z $block ]] || die 9 "$path line $n: $keyword in the Match block of $block, on another criterion than User, Group or All; sshd -T -C user=<account> cannot resolve it, no report written"
         ;;
     esac
   done <<<"$text"
 }
 
-# The sshd values of the report (the four global ones, AuthorizedKeysCommandUser and AuthorizedPrincipalsCommand) hold
+# The sshd values of the report (the four of S1, both commands and the users they run as) hold
 # for every connection only if no Match block on a connection's criterion sets one: `sshd -T -C user=<account>` gives no
 # connection and skips such a block. A value set there, an Include in such a block and an Include of files outside
 # /etc/ssh/sshd_config.d/ stop the run, fail closed (exit 9; as built, Match blocks, decided by the orchestrator,
@@ -901,14 +901,14 @@ key_file_json() {
       + (if $refused == "" then {} else {refused: $refused} end)'
 }
 
-# AuthorizedKeysCommand, AuthorizedKeysCommandUser, AuthorizedPrincipalsCommand and TrustedUserCAKeys as `sshd -T -C
+# AuthorizedKeysCommand, AuthorizedPrincipalsCommand, the users they run as and TrustedUserCAKeys as `sshd -T -C
 # user=<account>` gives them, so a `Match User` or `Group` block counts, and the CA file of the account when it is
-# neither `none` nor the global one (as built, Match blocks, decided by the orchestrator, 2026-11-16). An account whose
-# keys command, principals command or CA differs from the global one is listed whatever its shell: sshd takes its keys
-# or certificates through it.
+# neither `none` nor the global one (as built, Match blocks, decided by the orchestrator, 2026-11-16). An account with
+# any of these values other than the global one is listed whatever its shell, and every account while a global keys
+# or principals command is not `none`: sshd takes keys or certificates through it for an account without key files.
 login_json() {
-  local account=$1 uid=$2 gid=$3 home=$4 shell=$5 global_akc=$6 global_tuc=$7 global_apc=$8 config path principals
-  local apf akf akc akcu apc tuc rights ca_json=null
+  local account=$1 uid=$2 gid=$3 home=$4 shell=$5 global=$6 global_tuc=$7 config path principals
+  local apf akf akc akcu apc apcu tuc rights ca_json=null
   config=$(sshd -T -C "user=$account")
   rights=$(account_rights "$account" "$uid" "$gid")
   # Each command substitution its own assignment, so a killed child stops the run rather than giving an empty value.
@@ -917,6 +917,7 @@ login_json() {
   akc=$(sshd_value "$config" authorizedkeyscommand)
   akcu=$(sshd_value "$config" authorizedkeyscommanduser)
   apc=$(sshd_value "$config" authorizedprincipalscommand)
+  apcu=$(sshd_value "$config" authorizedprincipalscommanduser)
   tuc=$(sshd_value "$config" trustedusercakeys)
   if [[ -n $tuc && $tuc != none && $tuc != "$global_tuc" ]]; then
     ca_json=$(key_file_json "$tuc" 0 -)
@@ -927,41 +928,50 @@ login_json() {
   expand_paths "$akf" "$account" "$uid" "$home" |
     while IFS= read -r -d '' path; do key_file_json "$path" "$uid" "$rights"; done |
     jq -cs --arg account "$account" --argjson uid "$uid" --argjson gid "$gid" --arg shell "$shell" --argjson principals "$principals" \
-      --arg akc "$akc" --arg akcu "$akcu" --arg apc "$apc" --arg tuc "$tuc" --argjson ca "$ca_json" \
-      --arg global_akc "$global_akc" --arg global_tuc "$global_tuc" --arg global_apc "$global_apc" \
+      --arg akc "$akc" --arg akcu "$akcu" --arg apc "$apc" --arg apcu "$apcu" --arg tuc "$tuc" --argjson ca "$ca_json" \
+      --argjson global "$global" \
       '{account: $account, uid: $uid, gid: $gid, shell: $shell, key_files: ., principals: $principals,
         authorizedkeyscommand: $akc, authorizedkeyscommanduser: $akcu, authorizedprincipalscommand: $apc,
-        trustedusercakeys: $tuc, ca_keys: $ca}
+        authorizedprincipalscommanduser: $apcu, trustedusercakeys: $tuc, ca_keys: $ca}
+        | ["authorizedkeyscommand", "authorizedkeyscommanduser", "authorizedprincipalscommand",
+            "authorizedprincipalscommanduser", "trustedusercakeys"] as $own
         | select(($shell | IN("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false") | not)
           or (.key_files | length > 0) or (.principals | length > 0)
-          or $akc != $global_akc or $apc != $global_apc or $tuc != $global_tuc)'
+          or $global.authorizedkeyscommand != "none" or $global.authorizedprincipalscommand != "none"
+          or ([$own[] as $k | .[$k]] != [$own[] as $k | $global[$k]]))'
 }
 
-# S1, S14: uid 0, the root-equal groups and `docker` with their primary members, sshd's four values, every account with
+# S1, S14: uid 0, the root-equal groups and `docker` with their primary members, sshd's four values and the commands with
+# their users (as built, Match blocks, decided by the orchestrator, 2026-11-16), every account with
 # a login shell or with key or principals files: sshd takes keys of an account without a shell too, as for `ssh -N -L`
 # (decided by the orchestrator, 2026-11-15); the shell stays information. An empty shell is /bin/sh (passwd(5)), a login
 # shell (R40).
 collect_accounts() {
-  local passwd groups config ca account uid gid home shell logins ca_json=null akf akc apf apc
+  local passwd groups config ca account uid gid home shell logins ca_json=null akf akc akcu apf apc apcu sshd_json
   passwd=$(getent passwd)
   groups=$(getent group)
   config=$(sshd -T)
   akf=$(sshd_value "$config" authorizedkeysfile)
   akc=$(sshd_value "$config" authorizedkeyscommand)
+  akcu=$(sshd_value "$config" authorizedkeyscommanduser)
   apf=$(sshd_value "$config" authorizedprincipalsfile)
   apc=$(sshd_value "$config" authorizedprincipalscommand)
+  apcu=$(sshd_value "$config" authorizedprincipalscommanduser)
   ca=$(sshd_value "$config" trustedusercakeys)
+  sshd_json=$(jq -cn --arg akf "$akf" --arg akc "$akc" --arg tuc "$ca" --arg apf "$apf" --arg akcu "$akcu" \
+    --arg apc "$apc" --arg apcu "$apcu" \
+    '{authorizedkeysfile: $akf, authorizedkeyscommand: $akc, trustedusercakeys: $tuc, authorizedprincipalsfile: $apf,
+      authorizedkeyscommanduser: $akcu, authorizedprincipalscommand: $apc, authorizedprincipalscommanduser: $apcu}')
   logins=$(printf '%s\n' "$passwd" | while IFS=: read -r account _ uid gid _ home shell; do
     [[ -n $account ]] || continue
     [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || die 5 "the passwd entry of $account has no numeric uid or gid"
-    login_json "$account" "$uid" "$gid" "$home" "$shell" "$akc" "$ca" "$apc"
+    login_json "$account" "$uid" "$gid" "$home" "$shell" "$sshd_json" "$ca"
   done | jq -cs 'sort_by(.account)')
   if [[ -n $ca && $ca != none ]]; then
     ca_json=$(key_file_json "$ca" 0 -)
     [[ -n $ca_json ]] || ca_json=null
   fi
-  printf '%s\n%s' "$logins" "$ca_json" | jq -cn --arg passwd "$passwd" --arg groups "$groups" \
-    --arg akf "$akf" --arg akc "$akc" --arg tuc "$ca" --arg apf "$apf" '
+  printf '%s\n%s' "$logins" "$ca_json" | jq -cn --arg passwd "$passwd" --arg groups "$groups" --argjson sshd "$sshd_json" '
     input as $logins | input as $ca
     | ($passwd | split("\n") | map(select(length > 0) | split(":"))) as $pw
     | ($groups | split("\n") | map(select(length > 0) | split(":"))) as $gr
@@ -971,7 +981,7 @@ collect_accounts() {
     {uid0: ([$pw[] | select(.[2] == "0") | .[0]] | unique),
      root_groups: ([$ARGS.positional[] as $name | members($name) as $m | select($m != null) | {group: $name, members: $m}]
        | sort_by(.group)),
-     sshd: {authorizedkeysfile: $akf, authorizedkeyscommand: $akc, trustedusercakeys: $tuc, authorizedprincipalsfile: $apf},
+     sshd: $sshd,
      ca_keys: $ca, login: $logins, docker_group: (members("docker") // [])}' --args "${ROOT_GROUPS[@]}"
 }
 
