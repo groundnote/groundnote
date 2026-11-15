@@ -5382,7 +5382,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a, 4f-1b, 4f-1c and 4f-1c-2 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2); 4f-1d and 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2 and 4f-1d-1 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify` and 4f-1d-2 `sign`); 4f-1d-2 and 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6112,7 +6112,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   chain, so one waiting for its confirmation and every epoch of a chain without a sealing head is current; the epochs,
   signer and holder lines only when every chain is consistent and of this instance (else `sealed-recipients` names it),
   the `auth_key` comparison only with a holder list; signatures are not checked again (the store checked them, the
-  holders check them, 4f-1e); before the signer tool of 4f-1d the remedies name the ops routes. Files:
+  holders check them, 4f-1e); since 4f-1d-1 the remedies name `groundnote sealed manifest draft`, `verify` and
+  `submit` and, until `sign` of 4f-1d-2, `ssh-keygen -Y sign -n groundnote-sealed-manifest`. Files:
   `src/ops/doctor/manifest-checks.ts` (new), `src/ops/doctor/gather.ts`, `src/ops/doctor/sealed-checks.ts` (`chainOf`,
   `counts` exported), `src/ops/cli-commands.ts`, `src/ops/schemas.ts`, `docs/cli.md`, `docs/guide/host-integrity.md`;
   tests `test/ops/doctor-manifest.test.ts` (new), `test/ops/doctor-run.test.ts`, `test/e2e/doctor.test.ts`.
@@ -6180,6 +6181,23 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 - Security review: it signs only what it showed, from the bytes it signs, and shows the changes against its own last
   manifest, never against one the host names; the epochs from the own pins; `seq` against its own last; no forwarded
   agent; the local check before anything leaves.
+- **As built, 4f-1d-1** (2026-11-15; cut by the orchestrator's brief, decided by the orchestrator, 2026-11-15):
+  `src/ops/cli-sealed-manifest.ts` with `draft`, `show`, `submit` and `verify`; `checkDraft` holds every check of
+  `verify` in the order above, for `sign` to reuse. Readings (decided by the orchestrator, 2026-11-15): `seq` exactly
+  one above the own last or the same bytes again (`manifestSeq` with `repeat`), so a second signer on the same
+  machine passes; every scope pinned here for the instance is compared too, one the draft leaves out is
+  `sealed-host-behind-pin`; an alarm (exit 3) prints `{error, message, reason?}` under `--json`; `verify` checks no
+  signature and takes no `--ssh-keygen`; the overlay directory of S13 is a `stores` entry named `overlay2` or
+  `io.containerd.snapshotter.v1.overlayfs`, refused when not root's or with `x` for others; the refusal of a refused
+  file names account, path and reason and the RHEL `operator` limit; the signatures file is
+  `{format: "groundnote-sealed-manifest-signatures/1", statement_sha256, signatures}`, bound to the draft by the
+  SHA-256 of its bytes; on `409 sealed-head-moved` `submit` stops with exit 1 and names `verify` for the new draft, on
+  `409 sealed-chain-fork` it is the alarm with exit 3; the strings of a diff entry go through `shown()`, which passes
+  every string leaf and every object key through `visible()`. Tests: `test/ops/sealed-manifest.test.ts` (R17 among
+  them), `test/ops/doctor-manifest.test.ts`. Left for **4f-1d-2**: `sign` (per-group `ja`, the first `seq`'s own
+  `ja`, `signingStart` per scope, one `sshSignWith`, `verifyManifestScope`, the lock `manifest.lock`, the own last
+  manifest written after every signature was checked), `--expect` of `verify` and `sign`, the image digest file of
+  the release (`release.yml`, `release-notes.sh`).
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 
