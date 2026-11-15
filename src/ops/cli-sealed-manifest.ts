@@ -207,7 +207,7 @@ function checkSeq(last: OwnLast | null, next: SealedManifest, sha256: string): S
   const rule = manifestSeq({ seq: last.manifest.seq, sha256: last.sha256 }, { seq: next.seq, sha256 });
   if (!rule.ok) {
     if (next.seq === last.manifest.seq && headsMoved(last.manifest, next)) return "resign";
-    const how = next.seq < last.manifest.seq ? "below the own last signed manifest" : "the seq of the own last signed manifest with other bytes, and no re-sign after a moved head (every epoch of it kept, at least one higher)";
+    const how = next.seq < last.manifest.seq ? "below the own last signed manifest" : "the seq of the own last signed manifest with other bytes, and no re-sign after a moved head (every epoch of it kept, at least one higher or newly named and pinned here)";
     throw new ManifestAlarm("sealed-manifest-seq", `the draft has seq ${String(next.seq)}, ${how} (seq ${String(last.manifest.seq)})`);
   }
   if (next.seq > last.manifest.seq + 1) throw new ManifestAlarm("sealed-manifest-seq", `the draft has seq ${String(next.seq)}, more than one above the own last signed manifest (seq ${String(last.manifest.seq)}); a host cannot spend the seq range ahead`);
@@ -330,7 +330,7 @@ function showChecked(io: CommandIo, draft: CheckedDraft): void {
     lines.push("every entry is shown: check the full content below entry by entry, not only what looks changed");
   }
   else if (draft.repeat) lines.push("the same bytes as the own last signed manifest: nothing changed");
-  else if (draft.resign) lines.push(`re-sign of seq ${String(draft.manifest.seq)} after head moved: the own last signed manifest has this seq with other bytes, every epoch of it is kept here and at least one is higher; the changes against it below`);
+  else if (draft.resign) lines.push(`re-sign of seq ${String(draft.manifest.seq)} after head moved: the own last signed manifest has this seq with other bytes, every epoch of it is kept here and at least one is higher or newly named and pinned here; the changes against it below`);
   else if (draft.diff.length === 0) lines.push("no change against the own last signed manifest");
   lines.push(...diffLines(draft.diff));
   lines.push("every host string is shown as a JSON string: quotes and control characters escaped (\\\" and \\u001b), bidi, zero-width and other invisible characters as [U+XXXX]; look-alike letters and private use characters are shown as they look");
