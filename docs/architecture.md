@@ -2411,7 +2411,7 @@ const SealedPinConfirm = z.object({ ...Signed, tier: z.enum(["standard", "strict
   // previous one, for a rebase its base; standard epoch 1: of the pinned strict epoch; strict epoch 1 and base 0: of the epoch
   // itself, as evidence for the host, not a trust anchor, D423), after the person confirmed old and new fingerprints in its
   // window; stored from PR 2b (scope migration 0041)
-// SealedOperation: -op (16.8). SealedManifest: -manifest, instance-wide with a `seq` (PR 4); a holder accepts it only with, for
+// SealedOperation: -op (16.8). SealedManifest: -manifest, instance-wide with a `seq` (PR 4), its schema in 16.16; a holder accepts it only with, for
 // every scope it serves, a signature of a signer of that scope's strict chain over the same bytes, and only with a seq above the last it accepted (Q14)
 // Holder statements of PR 4 (4a; names, ids and fields proposed), each signed with the signing_key of the holder it names (S6):
 const ReleaseId = z.string().regex(/^rel-[a-z0-9]{12}$/);  const ResealRunId = z.string().regex(/^rs-[a-z0-9]{12}$/);
@@ -5378,7 +5378,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: proposed, not built** (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a built** (2026-11-15); 4f-1b–4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -5448,9 +5448,15 @@ each marked where it stands; every choice without such a mark is proposed.
   environment variables in plain and their values only inside one SHA-256, never in plain (S7, security review
   condition, decided by the orchestrator, 2026-11-15); the start arguments only inside one SHA-256, never in plain
   (S18, with R4 of the review, security review condition, decided by the orchestrator, 2026-11-15); a volume's options
-  other than driver, `type` and `device` only inside one SHA-256 (S20). **The reporter's canonical form** (S24 with
+  other than driver, `type` and `device` only inside one HMAC-SHA-256 (S20; keyed since the security review of 4f-1a,
+  S1, security review condition, decided by the orchestrator, 2026-11-15): its key is 32 random bytes made at the installation as the guide
+  shows (4f-1b), kept on the host, root, 0600, beside the reporter's config, and never in a process's arguments, so a short CIFS password cannot be guessed from
+  the hash; the schema stays `Sha256`. A lost key changes every `options_sha256` and needs a new signature (residual
+  9). `args_sha256` and `env_sha256` stay unkeyed: the container knows its arguments and its environment anyway, so a
+  key would hide nothing from it, and whoever else sees the manifest sees no plain value. **The reporter's canonical form** (S24 with
   R13 of the review, security review condition and review condition, decided by the orchestrator, 2026-11-15): each
-  such hash is the SHA-256 of `jq -cSj` of its value, with no newline appended; the value holds string values only (the
+  such hash is taken over `jq -cSj` of its value (SHA-256, for the options HMAC-SHA-256 with the reporter's key), with
+  no newline appended; the value holds string values only (the
   arguments as an array in their order, the environment as an array of the `NAME=value` strings sorted by code point,
   the options as an object of strings), its keys in the order jq writes them, by code point. It is not `canonicalJson`
   of `src/sealed/chain.ts`, and nothing claims they are equal: only the reporter forms these hashes, and the service,
@@ -5471,7 +5477,8 @@ each marked where it stands; every choice without such a mark is proposed.
 - **Codes only on the ops socket and the channel.** No code of 4f-1 joins the error table of 16.10, which lists the
   codes of `/v1/sealed/**`; so the table check of 5f is untouched.
 
-**Contract** (proposed; `src/sealed/manifest.ts`, pure, no key, no I/O). Owner of every field of `IntegrityValues` is
+**Contract** (built in 4f-1a; the schemas in `src/sealed/statements.ts`, the functions in `src/sealed/manifest.ts`, pure,
+no key, no I/O). Owner of every field of `IntegrityValues` is
 the reporter (root on the host); of `instance` in the channel answer the service (its config); of `seq`, `at` and
 `epochs` the host's draft until a signer signs, then the signers, who sign only epochs equal to their own pins (4f-1d).
 
@@ -5585,8 +5592,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   the orchestrator, 2026-11-15).
 - **Volumes** (S20, security review condition, decided by the orchestrator, 2026-11-15): every mount of a volume, in
   `start.mounts` and in `containers`, carries `volume` with its name and driver, for the driver `local` also its
-  `type` and `device`, and every other option only inside `options_sha256`, the SHA-256 of the reporter's canonical
-  form of those options (S24), since a CIFS `o` can carry a password; a bind mount has `volume` null. Source: `docker volume inspect`.
+  `type` and `device`, and every other option only inside `options_sha256`, the HMAC-SHA-256 with the reporter's key
+  over the reporter's canonical form of those options (S24; keyed by S1 of the security review of 4f-1a, review
+  condition R1, decided by the orchestrator, 2026-11-15), since a CIFS `o` can carry a password; a bind mount has `volume` null. Source: `docker volume inspect`.
 - `stores` (S13, security review condition, decided by the orchestrator, 2026-11-15): owner and mode of Docker's data
   root (`docker info`) and of containerd's root (its config, by default `/var/lib/containerd`), each beside the
   directory that holds its overlays (Docker: the storage driver's directory under its root, `overlay2`; containerd:
@@ -5619,17 +5627,69 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   S15; both null for every other event. `entryDiff(old, new)` answers per group of `values` and for `epochs` the entries
   added, removed and changed, an entry keyed by its path, account, unit, container, snap, store or (scope, tier) (S16).
   `manifestEpochs(manifest, scope, pins)` answers `equal`, `behind`, `ahead` or `fork` per tier (`fork`: an epoch of the
-  own history with another hash, or one at or below the pin that the history lacks); `verifyManifestScope(ctx, strict,
-  statement, signature)` parses the canonical bytes, checks `instance` and `at` (`notInFuture`), then
-  `verifySshSignature` against the signers of `strict`, the spawn function exchangeable as in 4d-1. `groundnote-sealed-manifest` joins `SEALED_STATEMENTS`, and the comment on `SealedManifest` in 16.5 becomes this
+  own history with another hash, or one at or below the pin that the history lacks); `verifyManifestScope(ctx, named,
+  newestSigners, holderKeys, statement, signature)` parses the canonical bytes, checks `instance` and `at`
+  (`notInFuture`), then `verifySshSignature` against the signers that count (4f-1a below), the spawn function
+  exchangeable as in 4d-1. `groundnote-sealed-manifest` joins `SEALED_STATEMENTS`, and the comment on `SealedManifest` in 16.5 becomes this
   schema.
 
-**4f-1a Contract** (needs 4a).
+**4f-1a Contract** (needs 4a; built 2026-11-15).
 
 - Content: the schemas and functions above; the namespace in `SEALED_STATEMENTS`. No route, migration or config key.
-- Files: `src/sealed/manifest.ts` (new), `src/sealed/statements.ts` (namespace), `test/sealed/manifest.test.ts`.
+- Files: the schemas in `src/sealed/statements.ts` beside `SEALED_STATEMENTS`, the functions in `src/sealed/manifest.ts`
+  (new), `test/sealed/manifest.test.ts` (decided by the orchestrator, 2026-11-15). A schema in `manifest.ts` would be an
+  import cycle: `SEALED_STATEMENTS` needs `SealedManifest` when its module loads, the functions need
+  `parseSignedStatement`, and `src/sealed/chain.ts` imports `statements.ts`.
+- As built (each decided by the orchestrator, 2026-11-15):
+  - Sorted and unique, strictly ascending, sorted by code point as jq sorts, so a path beyond the BMP sorts after one of
+    U+E000–U+FFFF (issue `sealed-list-not-sorted`; V1 of the security follow-up round, security review condition,
+    decided by the orchestrator, 2026-11-15): every `Files` list,
+    `containers`, `snaps`, `stores`, `overlays_unguarded` and `epochs` (in `epochs` the tier compares as text, so
+    `standard` before `strict`), and the lists whose entries `entryDiff` keys: `special` by path, `units` by unit,
+    `accounts.login` by account, `accounts.uid0`, `accounts.root_groups` by group and `docker_group`, so one report has
+    one spelling and `compareIntegrity` raises no false alarm (S6 of the security review of 4f-1a, security review
+    condition, decided by the orchestrator, 2026-11-15).
+  - No control or invisible character (S2 of the security review of 4f-1a, security review condition, decided by the
+    orchestrator, 2026-11-15): `AbsPath` and every free string of `IntegrityValues` (unit names, `security_opt`,
+    `sysctls`, a volume's name, driver, `type` and `device`, the `sshd -T` values, `caps`, `user`, the modes,
+    capabilities and `host_ip`) refuse C0 with tab and line feed, DEL, C1, the bidi controls, U+2028, U+2029, every
+    other default-ignorable code point and a lone surrogate (`\p{Cs}`; V2 of the security follow-up round, security
+    review condition, decided by the orchestrator, 2026-11-15) (`isInvisible` of `src/security/untrusted.ts`; issue `sealed-manifest-invisible`).
+    A report with such a name fails the schema, which fails closed; a strange name of a setuid file is a finding
+    anyway. Printable non-ASCII text passes.
+  - `entryDiff(old | null, next)`: null is the first manifest, every entry added; only groups with a change are
+    answered, in the order of the schema, then `epochs`. Keys: `<list>:<path>` in `files` (`sshd:/etc/ssh/sshd_config`),
+    `uid0:<account>`, `root_groups:<group>`, `login:<account>`, `sshd` and `ca_keys` in `accounts`; the path in
+    `special`, `stores` and `overlays_unguarded`; the unit, container or snap name; the account in `docker_group`;
+    `<scope>/<tier>` in `epochs`; `image`, `start` and `docker_socket` are one entry each. `outsideStore` marks a snap
+    added or changed to an `x` revision, never a removed one.
+  - `manifestEpochs` per tier: `equal` at the pin; `behind` below it with the own hash, or pinned but not named;
+    `ahead` beyond the pin, or named with nothing pinned; `fork` as above; `null` where neither names the tier. In
+    4f-1e both readings are a `wait` (b1): a served scope not named is a wait whatever the tier answers, and step 5
+    checks signatures only for the scopes the manifest names; `ahead` is a wait without a signature check.
+  - `manifestSeq(last | null, next)` over `{seq, sha256}` of the signed bytes: `{ok, repeat: false}` above the last or
+    with none, `{ok, repeat: true}` for the same bytes again (nothing to write), else `sealed-manifest-seq`.
+  - `verifyManifestScope(ctx, named, newestSigners, holderKeys, statement, signature)`, `ctx` = `{keygen, instance,
+    now, verify}`; `named` the strict epoch the manifest names for the scope as the caller pinned it (`PinnedEpoch`,
+    set and SHA-256 of its signed bytes); a `named` of another instance throws as a caller's bug. Before `ctx.verify`
+    spawns, in this order: at most 32 KiB of bytes (more is `sealed-statement-invalid`), canonical bytes, `instance`,
+    `at` by `notInFuture`, an entry `strict` of the scope at the epoch of `named` (Q14: a signature counts only for a
+    scope and epoch the manifest names; else `sealed-manifest-scope-signature`), and that entry's `sha256` equal to
+    the pinned hash (S3 of the security review of 4f-1a, else `sealed-chain-fork`). Then `verifySshSignature` against
+    the signers of `named` that count: only those `newestSigners`, the signers of the newest pinned strict epoch of the
+    scope, still name (S4 with S19; for `equal` both are one), and none whose key is also a holder's: the `signing_key`
+    of a recipient of `named` and each key of `holderKeys`, the `auth_key` of every holder the caller knows and the
+    `signing_key` of holders of the scope's other chains (security review condition, decided by the orchestrator,
+    2026-11-15, each; keys compared by their blob). The host (4f-1c) and the signer tool (4f-1d) pass the stored or
+    pinned head as `named` and its signers as `newestSigners`.
+  - Issues of the schemas, not codes: `sealed-manifest-standard-without-strict`, `sealed-manifest-invisible`,
+    `sealed-manifest-too-large` (`ManifestText`).
+  - The security review of 4f-1a (2026-11-15): safe with conditions, no blocker. S2, S3, S4, S6 and the overlap of
+    signer and holder keys are built above; S1 binds 4f-1b, S2 and S5 bind 4f-1d, and its residual on a missing epoch
+    binds 4f-1e (each in its sub-PR below; security review condition, decided by the orchestrator, 2026-11-15).
 - Codes (proposed): `sealed-manifest-mismatch` (`fields`), `sealed-manifest-seq`, `sealed-manifest-scope-signature`,
-  and the existing `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-wrong-instance`,
+  and the existing `sealed-chain-fork` (S3: the named epoch with another hash than the pin; review condition R2,
+  decided by the orchestrator, 2026-11-15), `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-wrong-instance`,
   `sealed-statement-future`, `sealed-not-a-signer`, `sealed-signature-invalid`, `sealed-signature-malformed`.
 - Tests: strict schemas (an unknown key, a value past its bound, an unsorted or doubled list, a manifest over 32 KiB
   counted in UTF-8 bytes, also one of fewer UTF-16 units but more bytes (S11), a `standard` entry without its `strict`
@@ -5640,9 +5700,12 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   answer; per scope (Q14): a manifest signed for one of two scopes fails
   for the other, a signer of B's strict chain does not count for A, a holder's `auth_key` or `signing_key` does not
   count; the `seq` rule (above the last, or the same bytes again; a lower `seq`, or the same `seq` with other bytes, is
-  `sealed-manifest-seq`); the spawn function a counted test double that a failed cheap check never calls.
-- Noted for the build: the comment on `MAX_STATEMENT_DEPTH` (`src/sealed/chain.ts:150-154`) still says no statement
-  nests deeper than four; 4f-1a corrects it to the manifest's eight.
+  `sealed-manifest-seq`); the spawn function a counted test double that a failed cheap check never calls. After its
+  security review: every string field with each control or invisible character refused (S2), another hash of the
+  named epoch `sealed-chain-fork` before any spawn (S3), a signer removed by the newest epoch not counting (S4), each
+  keyed list in reversed order refused (S6), a strict signer that is also a holder's key not counting.
+- Noted for the build: the comment on `MAX_STATEMENT_DEPTH` (`src/sealed/chain.ts:150-154`) said no statement nested
+  deeper than four; 4f-1a corrected it to the manifest's eight.
 - Proof: the tests. Security review: no field for a secret; canonical form and bounds; the binding per scope; the
   comparison names fields, never values.
 
@@ -5669,7 +5732,16 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   no report, so the old one goes stale. Docker's and containerd's roots (S13) and the snap mounts known by their mount
   entry (S21) are left out of the walk and of `getcap`, the overlay mounts of the containers with them; `containers`,
   `stores` and `snaps` stand for them (above). `docker volume inspect` gives the volumes (S20). JSON is rendered with
-  `jq -n`; the hashes of S7, S18 and S20 in the reporter's canonical form (S24, R13: `jq -cSj`, no newline appended). `groundnote-integrity-report.service` (`Type=oneshot`,
+  `jq -n`; the hashes of S7, S18 and S20 in the reporter's canonical form (S24, R13: `jq -cSj`, no newline appended),
+  `options_sha256` as HMAC-SHA-256 with the reporter's key (`/etc/groundnote/integrity-reporter.key`, 32 random bytes,
+  root, 0600; name proposed; S1 of the security review of 4f-1a, security review condition, decided by the
+  orchestrator, 2026-11-15), a key not owned by root or readable by anyone else refused. **The key** (security review
+  condition, decided by the orchestrator, 2026-11-15): made at the installation as the guide shows, never by a run,
+  since `ProtectSystem=strict` keeps `/etc` read-only and `ReadWritePaths=` stays the report directory alone; never in
+  a process's arguments (no `openssl … -hmac <key>`), read by the hashing tool from the file or a descriptor.
+  **seccomp** (security review condition, decided by the orchestrator, 2026-11-15): an own seccomp profile in
+  `security_opt` (`seccomp=<JSON>` as `docker inspect` gives it) is reported as `seccomp=sha256:<hex>` of its bytes,
+  so the bound of 256 characters holds; `seccomp=unconfined` and the default stay in plain. `groundnote-integrity-report.service` (`Type=oneshot`,
   `ProtectSystem=strict`, `ReadWritePaths=` the report directory only, `ProtectHome=read-only`, `PrivateTmp=no` so the
   walk sees `/tmp` (S6), `PrivateNetwork=yes`, which leaves the Docker socket reachable as a path, `NoNewPrivileges=yes`,
   and `PrivateDevices=yes`, `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`, `ProtectControlGroups=yes`,
@@ -5689,7 +5761,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   (`libcap2-bin`); `AuthorizedKeysFile .ssh/authorized_keys` in `sshd_config`, so the hash of `sshd` binds that line
   (S1, security review condition, decided by the orchestrator, 2026-11-15); the sentence "no secret in arguments" for
   the container's start (S18, with R4 of the review, security review condition, decided by the orchestrator,
-  2026-11-15); `snap refresh --hold` as the way to keep an automatic refresh of a snap from stopping the holders (S21,
+  2026-11-15); no secret in the arguments of `AuthorizedKeysCommand` either, since the values of `sshd -T` stand in
+  plain in the manifest (security review condition of 4f-1a, decided by the orchestrator, 2026-11-15); making the
+  reporter's key at the installation (root, 0600, from the system's random source, never as an argument), its place in
+  the host's backup, and that losing it needs a new signature (residual 9); `snap refresh --hold` as the way to keep an automatic refresh of a snap from stopping the holders (S21,
   security review condition, decided by the orchestrator, 2026-11-15); the directory mount `-v <dir>:<dir>:ro` beside
   the existing ones; the check with `groundnote doctor`; the way back; the honest limit and the residuals of this
   section stated.
@@ -5711,7 +5786,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `snaps` with revision, an invented environment value and an invented argument absent from the output (searched) and
   their change seen in `env_sha256` and `args_sha256` (S18), the reporter's canonical form against fixed test vectors
   with their expected SHA-256: a value with DEL (U+007F), one with a key beyond U+FFFF placed by code point, and the
-  bytes ending without a newline (S24, R13), an overlay whose target, `lowerdir` or `upperdir` has no guarding level
+  bytes ending without a newline (S24, R13), `options_sha256` against a fixed test vector with a fixed test key, a
+  second key giving another hash, a key file not owned by root or readable by others refused (S1 of 4f-1a), the key's
+  bytes in the argv of no child process (every child's argv recorded in the fixture run and searched), a missing key
+  refused rather than made, an own seccomp profile reported only as `seccomp=sha256:<hex>`, an overlay whose target, `lowerdir` or `upperdir` has no guarding level
   listed in `overlays_unguarded` (S23), a uid-0 account, a member of `disk` and an account whose primary gid is `docker`
   listed (S14), a key file named by
   `sshd -T` read with owner and mode, a drop-in under `/run` and an `EnvironmentFiles` entry in `units`, a report
@@ -5749,6 +5827,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 - Doctor `sealed-manifest`: warn while `sealed.channel` is set and no manifest is stored; fail when the newest
   manifest's `values` differ from the report (fields named, paths through `visible()`, S11) or its epochs from the
   stored heads. Without Docker 4f-1 is not available (b7): doctor names it, and the gate of every holder stays closed.
+  Follow-up point (security review condition, decided by the orchestrator, 2026-11-15): warn when an online signer of a
+  stored strict head is also the `signing_key` of a holder, since `verifyManifestScope` does not count such a key and
+  that signer can sign no manifest.
 - Files (R7 of the review of the cut, review condition, decided by the orchestrator, 2026-11-15):
   `src/db/migrations/ops/0044-sealed-manifest.ts` (new) and `src/db/migrations/ops/index.ts`;
   `src/sealed/manifest-store.ts` (new); `src/ops/sealed-app.ts`, `src/ops/cli-routes.ts`; `src/http/keyholder-channel.ts`;
@@ -5774,14 +5855,18 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   <path>] [--json]`.
 - `verify` and `sign`, in this order: an SSH session refused for `sign` (`sealed-op-forwarded-agent`); the draft parsed
   strict; `instance` equal to `--instance` (`sealed-instance-mismatch`); `seq` above that of the own last signed manifest
-  (`sealed-manifest-seq`, S5); per scope and tier the head against the own pin store as `comparePin` does it
+  and at most one above it, so a host cannot spend the `seq` range ahead (`sealed-manifest-seq`, S5; the bound S5 of
+  the security review of 4f-1a, security review condition, decided by the orchestrator, 2026-11-15); without an own
+  last manifest `seq` is shown and needs a `ja` of its own; per scope and tier the head against the own pin store as `comparePin` does it
   (`sealed-pin-behind` exit 1; `sealed-host-behind-pin`, `sealed-chain-fork` exit 3); `--expect` (the release's image
   index digest, the fingerprints the setup guide lists) compared, another value `sealed-manifest-mismatch` with `reason`
   `expect`, exit 3. **Only the changes are shown** (S5, security review condition, decided by the orchestrator,
   2026-11-15): against the own last signed manifest, which `sign` keeps in the pin store's directory of the instance
   (`--pin-dir`; proposed `<pin-dir>/<instance>/manifest.json` with the signed bytes, 0600), `entryDiff` shows per
   changed group the entries added, removed and changed (S16, security review condition, decided by the orchestrator,
-  2026-11-15), host text and paths through `visible()` (S11), and `sign` asks for `ja` per changed group (top-level
+  2026-11-15), host text and paths through `visible()` (S11): every string leaf of `key`, `value`, `before` and
+  `after`, walked recursively (S2 of the security review of 4f-1a, security review condition, decided by the
+  orchestrator, 2026-11-15), and `sign` asks for `ja` per changed group (top-level
   field of `values`, and `epochs`; `sealed-op-declined` at the first refusal); the first manifest shows every entry of
   every group.
 - **Several scopes** (R3 of the review of the cut, review condition, decided by the orchestrator, 2026-11-15): `sign`
@@ -5806,7 +5891,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `sealed-ssh-keygen-untrusted` and the pin store codes; `sealed-manifest-mismatch` (`reason` `expect` or `store`) and
   `sealed-manifest-seq` (against the own last manifest, S5).
 - Tests (an ed25519 test signer, a stubbed ops socket): pin behind, host behind and fork; a `seq` not above the own
-  last refused; after a first manifest only the changed groups shown, each with its entries added, removed and changed
+  last refused, and one more than one above it (S5 of 4f-1a); the first `seq` shown and needing its own `ja`; a
+  control sequence in every string field of a diff entry shown visible (S2 of 4f-1a); after a first manifest only the changed groups shown, each with its entries added, removed and changed
   (S16) and each needing its `ja`, a refused group signing nothing; a store not owned by root or traversable by others
   refused (`reason` `store`) by its overlay directory, a default containerd root of 0711 beside a snapshotter
   directory of 0700 passing (S13); two runs at once, one getting `sealed-pin-store-busy`; host text and paths made visible; an SSH session refused before anything is read; without `ja` nothing
@@ -5921,6 +6007,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   is gone until `keyholder resume`;
   `manifest.json` written before the accept counts, kept over a restart; the layout raised; no value in an event;
   `integrityGate` refuses at each failure and runs without `pre_release_check` (the function, 4i calls it).
+- Follow-up point (residual of the security review of 4f-1a, security review condition, decided by the orchestrator,
+  2026-11-15): an epoch at or below the pin that the own history lacks, as after a fresh holder state that pinned from
+  a later epoch on, is `fork` (`manifestEpochs`) and so a stop, not a wait. It costs availability only, never a false
+  `ok`; 4f-1e decides whether it stays so, with the operator's way out (a manifest that names the holder's pins) in
+  the guide.
 - Proof: the tests; manual with 4i on the always-on holder's machine (c3).
 - Security review: every outcome fails closed, only a transport error is quiet and only for 2 hours; the epoch part
   against the own pins before any signature; signatures per served scope the manifest names, against the strict epoch
@@ -5974,6 +6065,15 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 8. A served scope the manifest never names, or names only `ahead`, holds the gate closed, and after 2 hours without
    `ok` the event and the stop follow (b8, decided by the coordinator, 2026-11-15; R12 of the review): a lasting pin
    skew, honest or not, needs a person on the holder, and no closure stays silent.
+9. A lost key of the reporter changes every `options_sha256`, so every holder sees a deviation until a new manifest is
+   signed (S1 of the security review of 4f-1a, security review condition, decided by the orchestrator, 2026-11-15); a
+   backup of the key belongs to the host's backup, never to the manifest or the report.
+10. An epoch the holder's own history lacks at or below its pin answers `fork` and stops instead of waiting (residual
+    of the security review of 4f-1a, decided by the orchestrator, 2026-11-15; follow-up point of 4f-1e).
+11. `visible()` does not mark a look-alike character (U+2215 for `/`, a Cyrillic letter in a Latin name) or a code
+    point of a private use area, so the signer tool (4f-1d) shows such a path as it looks; the schema takes them, as
+    they are printable (residual of the security follow-up round, security review condition, decided by the
+    orchestrator, 2026-11-15).
 
 **Answers** of 2026-11-15:
 

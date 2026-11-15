@@ -148,7 +148,8 @@ export function canonicalJson(value: unknown): string {
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
- * No statement nests deeper than four (an operation, its `refs`, one ref, its `subject`); `canonicalJson` recurses, so a signed
+ * No statement nests deeper than eight, the root counting 1: the integrity manifest's `values.accounts.login[].key_files[].keys`
+ * reaches exactly that (16.16), and a test of `test/sealed/manifest.test.ts` measures it. `canonicalJson` recurses, so a signed
  * text from an untrusted host or remote with thousands of brackets would overflow the stack before any check.
  */
 const MAX_STATEMENT_DEPTH = 8;
