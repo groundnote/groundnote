@@ -9,7 +9,7 @@ import { entryDiff, manifestEpochs, manifestSeq, verifyManifestScope, type Epoch
 import { notInFuture } from "../sealed/operation.js";
 import { checkPrivate, openPinStore, PinStoreError, withLock } from "../sealed/pin-store.js";
 import { signatureKeyBlob, verifySshSignature } from "../sealed/ssh-signature.js";
-import { MAX_MANIFEST_BYTES, ManifestSignature, Sha256, sshKeyBlob, type IntegrityValues, type SealedManifest, type SshPublicKey } from "../sealed/statements.js";
+import { Account, Digest, MAX_MANIFEST_BYTES, ManifestSignature, Sha256, SshFingerprint, sshKeyBlob, type IntegrityValues, type SealedManifest, type SshPublicKey } from "../sealed/statements.js";
 import { sha256Hex } from "./cli-sealed-dates.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { cliConfigPath } from "./cli-credentials.js";
@@ -48,7 +48,7 @@ const DraftAnswer = z
 const SubmitAnswer = z.object({ seq: z.number().int().positive(), statement_sha256: Sha256 }).strict();
 export const SignaturesFile = z.object({ format: z.literal(SIGNATURES_FORMAT), statement_sha256: Sha256, signatures: z.array(ManifestSignature).min(1).max(512) }).strict();
 
-type AlarmReason = "refused" | "store" | "answer";
+type AlarmReason = "refused" | "store" | "answer" | "expect";
 
 /** Exit 3: the draft or the host's answer is not what the pins and the own last manifest allow. */
 export class ManifestAlarm extends Error {
@@ -278,6 +278,79 @@ const REFUSED_HINT =
   "a refused key or principals file is no file without keys: sshd may read a key there that the report cannot show, so this report cannot be signed. Fix owner, mode or place of each file (on RHEL-like systems the account operator, gid 0, has the home /root and shows root's authorized_keys as refused unreadable: give operator another home or remove root's authorized_keys there), let the reporter run again and draft anew (docs/guide/host-integrity.md)";
 const STORE_HINT = "a container could reach another container's files through such a path (CVE-2021-41091); make the directories root's without x for others, let the reporter run again and draft anew (docs/guide/host-integrity.md)";
 
+/** The expectation file of `--expect` for a manifest (16.16 4f-1d-3, b6). */
+export const MANIFEST_EXPECT_FORMAT = "groundnote-sealed-manifest-expect/1";
+const MAX_EXPECT_BYTES = 1024 * 1024;
+const ManifestExpectFile = z
+  .object({
+    format: z.literal(MANIFEST_EXPECT_FORMAT),
+    instance: ScopeName,
+    image_digest: Digest,
+    keys: z.array(z.object({ account: Account, fingerprint: SshFingerprint }).strict()).max(4096),
+    ca_keys: z.array(SshFingerprint).max(64),
+  })
+  .strict();
+export type ManifestExpect = z.infer<typeof ManifestExpectFile>;
+
+/**
+ * Reads `--expect`: a regular file of the own user, closed to group and others, of this instance, as the expectation of
+ * `sealed chain verify` is; the image digest comes from the release's `image-digest.txt`, the fingerprints from the
+ * person's own keys, never from the host.
+ */
+export function readManifestExpect(path: string, instance: string): ManifestExpect {
+  try {
+    checkPrivate(path, "file");
+  } catch (error) {
+    if (error instanceof PinStoreError) throw new CommandError("sealed-expect-permissions", error.detail);
+    if (missing(error)) throw new CommandError("sealed-expect-invalid", `cannot read the expectation ${path}`);
+    throw error;
+  }
+  const bytes = readBounded(path, "expectation", MAX_EXPECT_BYTES);
+  if (bytes === null) throw new CommandError("sealed-expect-invalid", `${path} holds more than ${String(MAX_EXPECT_BYTES)} bytes`);
+  let value: unknown;
+  try {
+    value = JSON.parse(STRICT_UTF8.decode(bytes));
+  } catch {
+    throw new CommandError("sealed-expect-invalid", `${path} is not JSON`);
+  }
+  const parsed = ManifestExpectFile.safeParse(value);
+  if (!parsed.success) throw new CommandError("sealed-expect-invalid", `${path} is no ${MANIFEST_EXPECT_FORMAT}`);
+  if (parsed.data.instance !== instance) throw new CommandError("sealed-expect-invalid", `${path} is for instance ${parsed.data.instance}, --instance is ${instance}`);
+  return parsed.data;
+}
+
+/** Both directions of a set comparison, each map from an entry's key to its text: in the draft and not expected, expected and not in the draft. */
+function setLines(what: string, actual: ReadonlyMap<string, string>, expected: ReadonlyMap<string, string>): string[] {
+  return [
+    ...[...actual].filter(([key]) => !expected.has(key)).map(([, text]) => `${what} in the draft, not expected: ${text}`),
+    ...[...expected].filter(([key]) => !actual.has(key)).map(([, text]) => `${what} expected, not in the draft: ${text}`),
+  ];
+}
+
+/** Neither an account nor a fingerprint holds a space (their schemas), so the pair joined by one is unambiguous. */
+function keyed(account: string, fingerprint: string): [string, string] {
+  return [`${account} ${fingerprint}`, `${quoted(account)} ${quoted(fingerprint)}`];
+}
+
+/**
+ * The draft against `--expect` (b6): the digest of `image.repo_digest` equal to the release's image index digest, and
+ * the SSH key fingerprints of every login account's key files and of TrustedUserCAKeys compared as sets, so a key
+ * nobody expected and an expected key the draft lacks are both named. Empty when everything matches.
+ */
+export function expectMismatch(values: IntegrityValues, expected: ManifestExpect): string[] {
+  const lines: string[] = [];
+  const digest = values.image.repo_digest.slice(values.image.repo_digest.indexOf("@") + 1);
+  if (digest !== expected.image_digest) lines.push(`image: the draft names ${quoted(values.image.repo_digest)}, the release's image index digest is ${expected.image_digest}`);
+  const actualKeys = new Map(values.accounts.login.flatMap((login) => login.key_files.flatMap((file) => file.keys.map((key) => keyed(login.account, key)))));
+  const expectedKeys = new Map(expected.keys.map((key) => keyed(key.account, key.fingerprint)));
+  lines.push(...setLines("key", actualKeys, expectedKeys));
+  const ca = (keys: readonly string[]): Map<string, string> => new Map(keys.map((key) => [key, quoted(key)]));
+  lines.push(...setLines("TrustedUserCAKeys key", ca(values.accounts.ca_keys?.keys ?? []), ca(expected.ca_keys)));
+  return lines;
+}
+
+const EXPECT_HINT = "the draft is not what the release and your own keys say; sign nothing, find out on the host which image runs and which keys sshd accepts (docs/guide/host-integrity.md)";
+
 export interface CheckedDraft {
   manifest: SealedManifest;
   bytes: Buffer;
@@ -288,15 +361,18 @@ export interface CheckedDraft {
   repeat: boolean;
   /** The same `seq` as the own last with other bytes after the host's heads moved (R1 of the review of 4f-1d-2). */
   resign: boolean;
+  /** `--expect` given and matched: image digest and key fingerprints compared with values from outside the host. */
+  expected: boolean;
   diff: GroupDiff[];
 }
 
 /**
  * The checks of `verify` and `sign` before anything is shown (16.16 4f-1d): the bytes parsed strict, `instance`, `seq`
- * against the own last, the epochs per scope and tier against the own pins, then what no signature may cover; the diff
- * against the own last signed manifest, never against one the host names.
+ * against the own last, the epochs per scope and tier against the own pins, then what no signature may cover, then
+ * `--expect`; the diff against the own last signed manifest, never against one the host names. A refused key file comes
+ * before `--expect`, since its keys are unknown and would read as missing.
  */
-export function checkDraft(bytes: Buffer, instance: string, root: string): CheckedDraft {
+export function checkDraft(bytes: Buffer, instance: string, root: string, expect: ManifestExpect | null = null): CheckedDraft {
   const parsed = parseManifest(bytes);
   if (!parsed.ok) throw new ManifestAlarm(parsed.code, "the draft is no canonical integrity manifest");
   const manifest = parsed.manifest;
@@ -309,7 +385,9 @@ export function checkDraft(bytes: Buffer, instance: string, root: string): Check
   if (refused !== null) {
     throw new ManifestAlarm("sealed-manifest-mismatch", `${refused.lines.join("; ")}; ${refused.reason === "refused" ? REFUSED_HINT : STORE_HINT}`, refused.reason);
   }
-  return { manifest, bytes, sha256, first: last === null, repeat: kind === "repeat", resign: kind === "resign", diff: entryDiff(last?.manifest ?? null, manifest) };
+  const unexpected = expect === null ? [] : expectMismatch(manifest.values, expect);
+  if (unexpected.length > 0) throw new ManifestAlarm("sealed-manifest-mismatch", `${unexpected.join("; ")}; ${EXPECT_HINT}`, "expect");
+  return { manifest, bytes, sha256, first: last === null, repeat: kind === "repeat", resign: kind === "resign", expected: expect !== null, diff: entryDiff(last?.manifest ?? null, manifest) };
 }
 
 function pinRoot(io: CommandIo, given: string | undefined): string {
@@ -328,7 +406,9 @@ function showChecked(io: CommandIo, draft: CheckedDraft): void {
   if (draft.first) {
     lines.push(`FIRST manifest on this machine: no own last signed manifest to compare with, so seq ${String(draft.manifest.seq)} is only the host's word and the seq bound does not hold`);
     lines.push("every entry is shown: check the full content below entry by entry, not only what looks changed");
+    if (!draft.expected) lines.push("without --expect neither the image digest nor the key fingerprints were compared with the release's image-digest.txt and your own keys");
   }
+  if (draft.expected) lines.push("--expect: the image digest is the release's, every key and TrustedUserCAKeys fingerprint is expected and every expected one is there; the rest only you can judge");
   else if (draft.repeat) lines.push("the same bytes as the own last signed manifest: nothing changed");
   else if (draft.resign) lines.push(`re-sign of seq ${String(draft.manifest.seq)} after head moved: the own last signed manifest has this seq with other bytes, every epoch of it is kept here and at least one is higher or newly named and pinned here; the changes against it below`);
   else if (draft.diff.length === 0) lines.push("no change against the own last signed manifest");
@@ -344,20 +424,21 @@ function alarmOut(io: CommandIo, json: boolean | undefined, alarm: ManifestAlarm
 }
 
 function verify(args: string[], io: CommandIo): number {
-  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, file: { type: "string" }, instance: { type: "string" }, "pin-dir": { type: "string" } } });
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, file: { type: "string" }, instance: { type: "string" }, expect: { type: "string" }, "pin-dir": { type: "string" } } });
   if (positionals.length > 0 || values.file === undefined) throw new CommandUsageError("sealed manifest verify needs --file <draft> and --instance <name>");
   const instance = instanceOf(values.instance);
   const file = resolve(io.cwd, values.file);
+  const expect = values.expect === undefined ? null : readManifestExpect(resolve(io.cwd, values.expect), instance);
   let draft: CheckedDraft;
   try {
     const bytes = readBounded(file, "draft", MAX_MANIFEST_BYTES);
     if (bytes === null) throw new ManifestAlarm("sealed-statement-invalid", `the draft holds more than ${String(MAX_MANIFEST_BYTES)} bytes`);
-    draft = checkDraft(bytes, instance, pinRoot(io, values["pin-dir"]));
+    draft = checkDraft(bytes, instance, pinRoot(io, values["pin-dir"]), expect);
   } catch (error) {
     if (error instanceof ManifestAlarm) return alarmOut(io, values.json, error);
     throw error;
   }
-  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, first: draft.first, repeat: draft.repeat, resign: draft.resign, diff: diffJson(draft.diff) }, () => {
+  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, first: draft.first, repeat: draft.repeat, resign: draft.resign, expected: draft.expected, diff: diffJson(draft.diff) }, () => {
     showChecked(io, draft);
   });
   return EXIT.ok;
@@ -575,18 +656,19 @@ function keep(root: string, instance: string, draft: CheckedDraft, path: string,
  * 4f-1c).
  */
 async function sign(args: string[], io: CommandIo, sshSign: SignBytes): Promise<number> {
-  const options = { ...JSON_FLAG, file: { type: "string" }, instance: { type: "string" }, key: { type: "string" }, signatures: { type: "string" }, "pin-dir": { type: "string" }, "ssh-keygen": { type: "string" } } as const;
+  const options = { ...JSON_FLAG, file: { type: "string" }, instance: { type: "string" }, key: { type: "string" }, signatures: { type: "string" }, expect: { type: "string" }, "pin-dir": { type: "string" }, "ssh-keygen": { type: "string" } } as const;
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options });
   if (io.env.SSH_CONNECTION !== undefined || io.env.SSH_CLIENT !== undefined) throw new CommandError("sealed-op-forwarded-agent", "this runs in an SSH session; sign on the signer's own machine, never through a forwarded agent");
   if (positionals.length > 0 || values.file === undefined || values.key === undefined) throw new CommandUsageError("sealed manifest sign needs --file <draft>, --instance <name> and --key <file.pub>");
   const instance = instanceOf(values.instance);
   const file = resolve(io.cwd, values.file);
   const root = pinRoot(io, values["pin-dir"]);
+  const expect = values.expect === undefined ? null : readManifestExpect(resolve(io.cwd, values.expect), instance);
   let draft: CheckedDraft;
   try {
     const bytes = readBounded(file, "draft", MAX_MANIFEST_BYTES);
     if (bytes === null) throw new ManifestAlarm("sealed-statement-invalid", `the draft holds more than ${String(MAX_MANIFEST_BYTES)} bytes`);
-    draft = checkDraft(bytes, instance, root);
+    draft = checkDraft(bytes, instance, root, expect);
   } catch (error) {
     if (error instanceof ManifestAlarm) return alarmOut(io, values.json, error);
     throw error;
@@ -615,7 +697,7 @@ async function sign(args: string[], io: CommandIo, sshSign: SignBytes): Promise<
   }
   // S5 of the security review of 4f-1d-2: only the entries checked here are counted; those of other signers are named apart.
   const unchecked = merged.filter((old) => !entries.some((entry) => entry.scope === old.scope)).map((old) => old.scope);
-  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, scopes: entries.map((entry) => entry.scope), signatures: path, count: entries.length, not_checked_here: unchecked }, () => {
+  emit(io, values.json, { instance, seq: draft.manifest.seq, statement_sha256: draft.sha256, scopes: entries.map((entry) => entry.scope), signatures: path, count: entries.length, not_checked_here: unchecked, expected: draft.expected }, () => {
     const others = unchecked.length === 0 ? "" : `; also in the file, not checked here: ${unchecked.map(quoted).join(", ")}`;
     io.stderr(`signed seq ${String(draft.manifest.seq)} for ${entries.map((entry) => quoted(entry.scope)).join(", ")}; ${String(entries.length)} signature(s) checked here in ${path}${others}. On the host: groundnote sealed manifest submit <draft> --signatures <file>\n`);
   });

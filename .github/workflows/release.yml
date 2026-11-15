@@ -2,7 +2,8 @@ name: Release image
 
 # Prepared for the first release: checks the tag against the version files, pushes a
 # multi-arch image to GHCR with provenance and SBOM attestations, then creates the
-# GitHub Release with the notes from CHANGELOG.md. See docs/releasing.md.
+# GitHub Release with the notes from CHANGELOG.md and the image index digest,
+# which it also attaches as image-digest.txt. See docs/releasing.md.
 # Publishes only for version tags (v*); a manual run must select a tag as ref, a
 # branch run is skipped.
 on:
@@ -47,6 +48,9 @@ jobs:
     permissions:
       contents: read
       packages: write # push the image to ghcr.io/groundnote/groundnote
+    outputs:
+      # The image index digest of the push, for image-digest.txt (architecture.md §16.16, b6).
+      digest: ${{ steps.build.outputs.digest }}
     env:
       IMAGE: ghcr.io/groundnote/groundnote
     steps:
@@ -70,6 +74,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -94,13 +99,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Create release with notes from CHANGELOG.md
+      - name: Create release with notes from CHANGELOG.md and image-digest.txt
         env:
           GH_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          .github/scripts/release-notes.sh "$version" > release-notes.md
+          # The digest goes through the environment, never into the script text; release-notes.sh
+          # refuses a file that is not one line sha256:<64 hex>, so no release names a wrong one.
+          printf '%s\n' "$IMAGE_DIGEST" > image-digest.txt
+          .github/scripts/release-notes.sh "$version" CHANGELOG.md image-digest.txt > release-notes.md
           prerelease=()
           case "$version" in *-*) prerelease=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Groundnote $version" --notes-file release-notes.md "${prerelease[@]}"
+            --title "Groundnote $version" --notes-file release-notes.md "${prerelease[@]}" image-digest.txt
