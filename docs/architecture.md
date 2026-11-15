@@ -5378,7 +5378,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a built** (2026-11-15); 4f-1b–4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a and 4f-1b built** (2026-11-15); 4f-1c–4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -5499,7 +5499,13 @@ const Port = z.object({ container: z.string().regex(/^\d{1,5}\/(tcp|udp)$/), hos
   host_port: z.string().regex(/^\d{1,5}$/) }).strict();
 const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const RepoDigest = z.string().regex(/^[a-z0-9][a-z0-9./_-]{0,254}@sha256:[0-9a-f]{64}$/);
-const KeyFile = z.object({ path: AbsPath, owner: Account, mode: Mode, keys: z.array(SshFingerprint).max(64) }).strict();
+const FileRefusal = z.enum(["not-regular", "unsafe-path", "too-large", "timeout", "unreadable", "unparsed"]);   // 4f-1b, below
+const KeyFile = z.object({ path: AbsPath, owner: Account.nullable(), mode: Mode.nullable(),
+  keys: z.array(SshFingerprint).max(64), refused: FileRefusal.optional() }).strict();
+  // refused only with no keys; owner and mode null together, only with refused "unreadable" (a file the account cannot
+  // stat, open or read) or "unsafe-path" (a magic link or symlink loop on a level, before the stat)
+const PrincipalsFile = z.object({ path: AbsPath, sha256: Sha256.nullable(),
+  refused: FileRefusal.optional() }).strict();               // sha256 null exactly when refused; lists sorted by path
 const Unit = z.object({ unit: z.string().max(256), fragment: FileHash.nullable(), drop_ins: Files,
   environment_files: Files }).strict();                      // systemctl show: FragmentPath, DropInPaths, EnvironmentFiles (S2)
 const RootGroup = z.enum(["sudo", "wheel", "admin", "disk", "lxd", "incus", "kmem", "shadow"]);
@@ -5521,11 +5527,11 @@ const IntegrityValues = z.object({
     sshd: z.object({ authorizedkeysfile: z.string().max(1024), authorizedkeyscommand: z.string().max(1024),
       trustedusercakeys: z.string().max(1024), authorizedprincipalsfile: z.string().max(1024) }).strict(),  // sshd -T
     ca_keys: KeyFile.nullable(),                             // the file trustedusercakeys names
-    login: z.array(z.object({ account: Account, uid: z.number().int().min(0), gid: z.number().int().min(0), shell: AbsPath,
-      key_files: z.array(KeyFile).max(8), principals: Files }).strict()).max(256),     // every account with a login shell
+    login: z.array(z.object({ account: Account, uid: z.number().int().min(0), gid: z.number().int().min(0), shell: AbsPath.or(z.literal("")),
+      key_files: z.array(KeyFile).max(8), principals: z.array(PrincipalsFile).max(512) }).strict()).max(256),  // login shell or key files
   }).strict(),
   files: z.object({ groundnote_json: Files, sshd: Files, pam: Files, sudoers: Files, polkit: Files,
-    docker: Files, preload: Files, cron: Files, reporter: Files }).strict(),
+    docker: Files, preload: Files, fuse: Files, cron: Files, reporter: Files }).strict(),
   units: z.array(Unit).max(64),
   containers: z.array(z.object({ name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
     image_id: Digest, repo_digest: RepoDigest.nullable(),
@@ -5553,8 +5559,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 
 - `files`: `sshd` is `/etc/ssh/sshd_config` and every file under `/etc/ssh/sshd_config.d/`; `pam` every file under
   `/etc/pam.d/`; `sudoers` `/etc/sudoers` and `/etc/sudoers.d/`; `polkit` `/etc/polkit-1/rules.d/` and
-  `/usr/share/polkit-1/rules.d/`; `docker` `/etc/docker/daemon.json`; `preload` `/etc/ld.so.preload`; `cron`
-  `/etc/crontab`, `/etc/cron.d/`, `/etc/cron.hourly/`, `/etc/cron.daily/`, `/etc/cron.weekly/`, `/etc/cron.monthly/` and
+  `/usr/share/polkit-1/rules.d/`; `docker` `/etc/docker/daemon.json`; `preload` `/etc/ld.so.preload`; `fuse`
+  `/etc/fuse.conf`, whose `user_allow_other` decides whether other processes see an account's FUSE mount at all
+  (residual R29, decided by the orchestrator, 2026-11-15); `cron` `/etc/crontab`, `/etc/cron.d/`, `/etc/cron.hourly/`,
+  `/etc/cron.daily/`, `/etc/cron.weekly/`, `/etc/cron.monthly/` and
   `/var/spool/cron/crontabs/` (S2, security review condition, decided by the orchestrator, 2026-11-15); `reporter` the
   reporter's script and config; `groundnote_json` the host file mounted into the container. A file that does not exist
   is absent from its list; an empty list is a value as well.
@@ -5567,7 +5575,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 - `accounts` (S1, security review condition, decided by the orchestrator, 2026-11-15): the accounts with uid 0, the
   members of the root-equal groups (`sudo`, `wheel`, `admin`, `disk`, `lxd`, `incus`, `kmem`, `shadow`; `docker` keeps
   its own field), the four values of `sshd -T` (`authorizedkeysfile`, `authorizedkeyscommand`, `trustedusercakeys`,
-  `authorizedprincipalsfile`), and per account with a login shell the files they name for it, each with owner, mode and
+  `authorizedprincipalsfile`), and per account with a login shell or with such files the files they name, each with owner, mode and
   the fingerprints in it (proposed: the paths as `sshd -T -C user=<account>` gives them, so a `Match User` block
   counts). It replaces the two lists of root and admin of 16.14. **Primary groups** (S14, security review condition,
   decided by the orchestrator, 2026-11-15): `login` carries `gid`, and the members of `root_groups` and `docker_group`
@@ -5709,7 +5717,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 - Proof: the tests. Security review: no field for a secret; canonical form and bounds; the binding per scope; the
   comparison names fields, never values.
 
-**4f-1b Reporter and report reader** (needs 4f-1a).
+**4f-1b Reporter and report reader** (needs 4f-1a; built 2026-11-15).
 
 - Reporter, `deploy/integrity-reporter/`: `groundnote-integrity-report` (bash, `set -euo pipefail`, `umask 022`, a fixed
   `PATH=/usr/sbin:/usr/bin:/sbin:/bin`, no network, no `eval`, no `source`) reads its config
@@ -5757,8 +5765,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   to uid 0 and be writable by nobody else; otherwise `reason` `writable` (proposed form). It guards against a mistake
   in the setup, not against a service taken over, whose word the report is anyway. Doctor `sealed-integrity-report`
   (fail while `sealed.channel` is set and the report is missing, stale, unreadable or `writable`).
-- Guide `docs/guide/host-integrity.md` (new; `docs/guide/README.md` lists it): install the reporter, `jq` and `getcap`
-  (`libcap2-bin`); `AuthorizedKeysFile .ssh/authorized_keys` in `sshd_config`, so the hash of `sshd` binds that line
+- Guide `docs/guide/host-integrity.md` (new; `docs/guide/README.md` lists it): install the reporter, `jq` and `getfacl`
+  (`acl`; `getcap` is no longer needed, see "As built"); `AuthorizedKeysFile .ssh/authorized_keys` in `sshd_config`, so the hash of `sshd` binds that line
   (S1, security review condition, decided by the orchestrator, 2026-11-15); the sentence "no secret in arguments" for
   the container's start (S18, with R4 of the review, security review condition, decided by the orchestrator,
   2026-11-15); no secret in the arguments of `AuthorizedKeysCommand` either, since the values of `sshd -T` stand in
@@ -5776,7 +5784,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   (new; names proposed).
 - Migration: none.
 - Tests: the script with `--fixture <dir>` (a fake root tree, a recorded `docker inspect`, `sshd -T`, `systemctl show`,
-  `findmnt` and `getcap` answer; refused when run as uid 0, so no root run takes a fixture): each field from the tree, a
+  `findmnt` and `getfacl` answer and `security.capability` values; refused when run as uid 0, so no root run takes a fixture): each field from the tree, a
   symlink in a hashed directory not followed, a file swapped between `find` and the open refused, a setgid file and a
   file with capabilities listed, a setuid file of a plain account left out (S17), a mount with `nosuid`, Docker's and
   containerd's roots and a snap's squashfs mount skipped, while a mount under `/snap` of another type or source is
@@ -5798,6 +5806,220 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   that reason named. The reader: each reason, the 45 minutes, the bound, a directory that is no `ro` mount and a file
   not owned by uid 0 refused as `writable`.
 - Proof: the tests. A run as root: (c1).
+- As built (2026-11-15; each a reading of the build, decided by the orchestrator, 2026-11-15, where no other mark
+  stands):
+  - **S28** (security review condition, decided by the orchestrator, 2026-11-15): a level guards an overlay path only
+    if it belongs to root, gives others no `x`, gives its group no `x` unless the group is root or root-equal
+    (`docker` included), and `getfacl --skip-base` is empty. A store's overlay directory (`overlay2`,
+    `io.containerd.snapshotter.v1.overlayfs`) that breaks this rule itself is listed in `overlays_unguarded` too, since
+    `stores` carries no group and no ACL; the schema stays, and signing refuses the entry.
+  - **R17** (review condition, decided by the orchestrator, 2026-11-15): more than 64 unguarded overlay paths stop the
+    run with exit 4 and `<n> overlay paths have no guarding level, more than the 64 a report holds; no report written`,
+    rather than a report the service would refuse as `unreadable`. Past any other bound the run stops with exit 7 and
+    names the list. Exit codes: 2 usage, 3 config, key or report directory, 4 R17, 5 a host value, 6 the walk or its
+    timeout, 7 a bound, 8 `fs.protected_hardlinks` not 1 (B2 below); every failed run writes nothing.
+  - **Refused files of an account** (security review condition, decided by the orchestrator, 2026-11-15): a key file
+    is read by a bounded helper, a symlink followed only when every level of the path belongs to root or the account,
+    only a regular file outside `/proc`, `/sys` and `/dev`, at most 1 MiB, each line fed to `ssh-keygen` on its own
+    (B3 below), 10 s in all. A
+    refused key file stands with owner, mode, no keys and `refused` (`FileRefusal`); a principals file with `sha256`
+    null and `refused`. A refusal never stops the run (an account could stop every holder) and is never a file
+    without keys (sshd may read a key behind 1 MiB of filler); `compareIntegrity` sees it, `sign` refuses it (4f-1d).
+    The new field nests no deeper than `keys`, so the depth of 8 holds.
+  - **S17 before the inode check** (security review condition, decided by the orchestrator, 2026-11-15): the walk's
+    own uid, gid and group decide first; a file of a plain account without capabilities is skipped whatever happens
+    to it, and only a file that would be reported and changed stops the run. All records of the walk are read before
+    the first is checked.
+  - **B1, the walk** (security review blocker, verified, decided by the orchestrator, 2026-11-15): GNU `find` exits
+    non-zero when a directory vanishes between its listing and its opening, even with `-ignore_readdir_race`, so an
+    account that makes and removes directories in its home stopped every run. An own Perl walker replaces `find` and
+    `getcap`: it enters each directory by a descriptor opened with `O_NOFOLLOW` and `fchdir`, compares device and inode
+    with its `lstat`, never follows a symlink, stays on the start's device and prunes Docker's and containerd's roots
+    and every nested mount. An entry gone meanwhile (`ENOENT`, `ENOTDIR`) or a directory swapped since its `lstat` is
+    skipped; every other error stops the run (exit 6). Its output separates fields by NUL. No level holds a
+    descriptor, so an account's tree deeper than the soft limit of nofile allows is walked whole, with no depth bound:
+    the walker closes a directory's descriptor once it is in it, returns by `chdir("..")` and compares device and inode
+    of where it lands with the parent it left; at most two descriptors are open at a time. A parent that differs
+    (the directory was renamed elsewhere during the walk) stops the run with exit 6 and no report, fail closed, as does
+    `EMFILE` or `ENFILE` anywhere; a directory removed while the walker is in it still leads back to its old parent
+    (security review finding, decided by the orchestrator, 2026-11-15). `KEY_PL` holds one descriptor, and the level
+    check of a key file's path runs one `stat` per level of a path from `sshd -T`, so neither has this pattern.
+  - **S30, what a walk can miss** (decided by the orchestrator, 2026-11-15): the earlier sentence "no subtree is left
+    out" did not hold and is withdrawn. A directory an account renames within the same parent after the walker listed
+    that parent is not found under its old name and not listed under its new one, so it is missing from this run.
+    Accepted: under S17 and `fs.protected_hardlinks` = 1 an account owns no file that would be reported, and the next
+    run lists the directory again.
+  - **S29, memory and time** (security review finding, verified, decided by the orchestrator, 2026-11-15): the walker
+    kept the full path in every frame of its recursion, so names of 255 characters over thousands of levels took
+    memory and system time growing with the square of the depth (measured: 1000 levels 148 MB and 1.2 s, 2000 levels
+    548 MB and 4.5 s). It now walks iteratively with a stack of its own: a frame holds device, inode and the names of
+    the subdirectories still to walk, the path is one buffer that grows and shrinks, a full path is built only for a
+    hit, and a prune path is compared only at its own length. Memory grows with the names an account made, time with
+    the depth. Every 256 directories the walker reads its resident size and stops at 192 MiB with exit 6, naming the
+    path where it stood (shortened by `shown()`); SIGTERM, at the timeout or a stop of the unit, names it too. The unit
+    has `MemoryMax=256M` (192 MiB for the walk, the rest for bash and jq; a run needs a few dozen MiB) and
+    `MemorySwapMax=0`; a kill from outside with time left is named as such, "most likely at the MemoryMax of the
+    unit", never as the timeout. A reported file whose path exceeds the 4095 bytes `AbsPath` takes stops the run (S32).
+  - **Residual: renaming in a loop** (decided by the orchestrator, 2026-11-15): an account that renames its own
+    directories between parents in a loop can stop every run, fail closed; there is then no report, `doctor` and the
+    service answer `stale`, and the holders wait and stop after 2 h. Accepted because the stop is loud, not silent.
+    The same class holds a key file, principals file or crontab that turns unreadable (`EACCES`) or into a symlink
+    loop (`ELOOP`) in a race between its check and its `stat`: the run stops with exit 5 (S34, decided by the
+    orchestrator, 2026-11-15). A FUSE mount an account makes in its home only while the run is under way stops the run
+    with exit 6: root gets `EACCES` on its root, and only mounts of the mount table read at the start are pruned, by their name
+    before the `lstat` (R18, decided by the orchestrator, 2026-11-15); a FUSE mount that exists at the start stops
+    nothing.
+  - **S32, only reported files leave the walker** (security review blocker, decided by the orchestrator, 2026-11-15):
+    the walker built and wrote the full path of every setuid or setgid file, an account's own ones included, and bash
+    held all records before S17 filtered them; 1300 levels of 255-character names with an own `u+s` file on each made
+    about 216 MB and an OOM kill without a path. S17 (uid 0, gid 0 or a root-equal group, capabilities that count, in a
+    fixture the owners table) now runs in the walker before a full path is built, so bash receives reported files
+    only, and a reported path past 4095 bytes stops the walk there, named by `shown()`, with exit 6.
+  - **S33, wide directories** (security review, decided by the orchestrator, 2026-11-15): the walker also reads its
+    memory every 4096 entries of a listing, so a single very wide directory is named before the kernel ends the run.
+    Residual: from about 350 000 subdirectories in one tree of an account the walk passes its 192 MiB, and the run
+    ends with exit 6, no report and the path in the journal. Accepted: loud, and costly in space for the account.
+  - **OOMPolicy**: systemd logs a kill by the kernel's OOM killer under every policy; with the default `stop` it would
+    also end the script at once and the journal would lack the script's own line. The unit sets `OOMPolicy=continue`:
+    when the walk is killed, the script names the mount and the `MemoryMax` as the likely cause and exits 6 (decided by
+    the orchestrator, 2026-11-15). Under `continue` the script must notice every other killed child too (S35, decided
+    by the orchestrator, 2026-11-15): a command substitution passed on as an argument loses its exit status, so a
+    killed `jq` in `collect_files "$(… | jq -r '.groundnote_json')"` would have left `groundnote_json` out without a
+    word. Every command substitution is now an assignment of its own, every pipeline runs under `pipefail` and every
+    function under `errexit` with `inherit_errexit`, so a killed process stops the run with no `report.json`
+    written; only a kill of the script itself ends it without its own line, and then too without a report. Two
+    places turn a failed child into a value on purpose (R20, decided by the orchestrator, 2026-11-15): a killed
+    `KEY_PL` gives its key file or principals file `refused` `timeout`, and a killed `presence` check
+    `unreadable`. That names the wrong cause but stays fail closed:
+    signing refuses a manifest with a `refused` entry.
+  - **S36, the fixture's owners table** (decided by the orchestrator, 2026-11-15): bash, `KEY_PL` and the walker each
+    read it; each refuses a line other than `<absolute path>\t<uid>\t<gid>\t<user>\t<group>`, so all three read it
+    alike (the script with exit 2 before anything else).
+  - **Residual: hard links from before** (decided by the orchestrator, 2026-11-15): a hard link to a root setuid file
+    that an account made while `fs.protected_hardlinks` was still 0 stays possible; the guide has the operator search
+    for setuid and setgid files with more than one link before the installation.
+  - **S31, exit codes of the helpers** (security review, decided by the orchestrator, 2026-11-15): Perl's `die` exits
+    with errno, so an open failing with errno 66 (`EREMOTE`) would have read as "gone". Every error of `OPEN_PL` and
+    `KEY_PL` exits 70 and of the walker 5, through explicit calls and a `__DIE__` handler for dies outside an `eval`;
+    66 stays reserved for `ENOENT` and `ENOTDIR`. The script's own `die` passes fixed codes only.
+  - **EACCES** (security review, decided by the orchestrator, 2026-11-15): `-e` and `-L` take a path the reporter
+    cannot `stat` for a missing one. A key file is now checked with `lstat` and its errno: gone (`ENOENT`, `ENOTDIR`)
+    is absent, anything else stands with `owner` and `mode` null, no keys and `refused` `unreadable`; a principals file
+    likewise with `sha256` null; a file root manages stops the run with exit 5. `KeyFile` takes `owner` and `mode` null
+    only together and only with `refused` `unreadable` or, from a magic link or symlink loop on a level, `unsafe-path`
+    (decided by the orchestrator, 2026-11-15).
+  - **B2, capabilities** (security review blocker, verified, decided by the orchestrator, 2026-11-15): `getcap` printed
+    one line per file, so a name with a line feed stopped the run or forged a line that gave a root file the caps of
+    an account's file, and a v3 entry an account set with `setcap` in its own user namespace counted. The walker reads
+    `security.capability` by `lgetxattr` (x86_64 and aarch64; any other architecture stops the walk) and decodes it;
+    a v3 entry with a rootid other than 0 has no effect on the host and is not counted, so such a file falls under the
+    owner rule of S17. A file that would be reported and whose name the schema refuses (a control or invisible
+    character) stops the run with exit 5 and its name quoted: only root can make one, since a plain account's file is
+    skipped by S17 first and its caps from a user namespace do not count. This holds while `fs.protected_hardlinks` is 1
+    (the default on Debian and Ubuntu), so an account cannot link a root setuid file under such a name; the reporter
+    reads `/proc/sys/fs/protected_hardlinks` first and stops with exit 8 and no report when it is not 1, which only root
+    can cause (decided by the orchestrator, 2026-11-15). `fs.protected_symlinks` is not needed: the walk and every file
+    root manages are opened without following a symlink, and a key file's symlink is followed only along levels and to
+    a target of root or its account (S6). The earlier
+    finding about `getcap`'s `(No such file or directory)` lines no longer applies: `getcap` 2.66 writes that to stderr,
+    and the reporter calls it no more.
+  - **B3, key lines** (security review blocker, verified, decided by the orchestrator, 2026-11-15): given a whole file,
+    `ssh-keygen -lf` takes one whose first line holds `PRIVATE KEY` for a private key and prints one fingerprint, while
+    sshd reads every line. The helper splits the file into lines, skips empty and comment lines as sshd does and has
+    `ssh-keygen -lf -` fingerprint each line on its own, options included; a line that gives no single fingerprint with
+    exit 0 and nothing on stderr refuses the file as `unparsed` (new value of `FileRefusal`).
+  - **S4, files gone** (security review, decided by the orchestrator, 2026-11-15): a key file, a principals file or a
+    crontab in the spool that is gone between its listing and its `stat` or open is left out; only root's own files
+    stop the run when they vanish.
+  - **S5, bounds** (security review, decided by the orchestrator, 2026-11-15): a key file with more than 64 keys is
+    refused as `too-large` rather than stopping the run, since its account writes it; a `report.json` over the 64 KiB
+    the service reads stops the run with exit 7 and keeps the old report.
+  - **S6, followed key files** (security review, decided by the orchestrator, 2026-11-15): a symlink is followed only
+    to a file that itself belongs to root or the account; any other target is refused as `unsafe-path`.
+  - **Levels of the resolved path** (security review finding, decided by the orchestrator, 2026-11-15): `O_NOFOLLOW`
+    guards the last level only, so an account could make `~/.ssh` a symlink into a directory of another account and
+    have the report show the hash of a principals file it cannot read. Principals files now go through `KEY_PL` like
+    key files, which hashes them instead of fingerprinting: a symlink is followed only along levels of root or the
+    account, and the resolved file and every directory of its resolved path must belong to root or the account, as
+    sshd's `StrictModes` demands; otherwise the file stands with `sha256` null and `refused` `unsafe-path`, and the run
+    goes on. A principals file over 1 MiB is now `too-large`. The crontabs of the spool lie below directories of root
+    only, and no other file of an account is read, so no other path has this gap.
+  - **Read with the rights of the account** (security review findings R23, R27, R28, R29 and V1, decided by the
+    orchestrator, 2026-11-15): root reading paths an account controls was the cause of a hash oracle, since an account
+    could point its key or principals file at a file only root may read and find its hash or fingerprints in the
+    report, which every account can read. Rules on symlinks, mounts and owners did not close it (a swap race after
+    the open, FUSE mounts set up or lazily unmounted around the read, a user namespace). So `KEY_PL` opens every key
+    and principals file an account pattern names (`%u`, `%h`, `~`), below `/etc/ssh` too, as sshd opens it
+    (`temporarily_use_uid`, decided by the orchestrator, 2026-11-15, replacing a run of the whole reader under
+    `setpriv`): it stays root, takes egid, groups (`id -G`, as initgroups gives them) and then euid of the account, and
+    checks that `CapEff` is 0 (S39). With these rights it checks every level of the path, the file included, opens the
+    file, takes its `fstat` and reads its bytes (S37, S38): owner, mode and existence come from the account's view, gone
+    (ENOENT, ENOTDIR) is absent, any other error is `refused` `unreadable` with owner and mode null, so a file the
+    account cannot see gives nothing away. Every path is resolved by `openat2` with `RESOLVE_NO_MAGICLINKS` (S41,
+    decided by the orchestrator, 2026-11-15), each level as `O_PATH` without following its last symlink and its owner
+    and mode by `fstat` of that descriptor, the file itself with `O_RDONLY`, `O_NONBLOCK` and `O_NOCTTY`: a magic link
+    below `/proc` (`/proc/self/root/…`, `/proc/<pid>/root/…`), the way into a mount namespace of the account and an
+    overlay over its own FUSE mount that could hang the reader past `SIGKILL`, gives ELOOP, `refused` `unsafe-path`;
+    on a level, so a symlink loop `~/.ssh → ~/.ssh` too, it comes before owner and mode, which then stay null, and
+    the run goes on (decided by the orchestrator, 2026-11-15). Whether `openat2` is there at all decides one probe of
+    `/` as root before the switch: a kernel without it (before Linux 5.6) or a seccomp filter refusing it (ENOSYS,
+    EPERM) exits 70, fail closed. Any error of an account path afterwards other than gone (ENOENT, ENOTDIR) and ELOOP,
+    EPERM included (a link onto `/proc/<pid>/map_files/…` without `CAP_CHECKPOINT_RESTORE`, `/dev/kmsg` under
+    `dmesg_restrict`, a foreign `/proc/<pid>` under `hidepid`), is that path's own (S43, S44),
+    `refused` `unreadable` (decided by the orchestrator, 2026-11-15), so an account cannot stop the run with it. Whether a symlink is followed, only along levels of root or the account, is decided by this level check
+    with the account's rights too, not by a `stat` as root (S40). The line with owner and mode is flushed at once, so a
+    read that hangs into the timeout keeps them (R35); a run of the reader that ends without that line is a stop with
+    exit 5 unless it was `unreadable`, `unsafe-path` or a timeout, the only refusals before the stat (R36); in
+    `key_files` owner and mode are null only with `unreadable` (a timeout before the stat included) or `unsafe-path`. Only then it returns to root, checks euid and
+    groups, and hashes or starts ssh-keygen on the bytes in memory; a failed change, return or capability check exits
+    70, fail closed (R31). Real and saved uid stay root, so the account can neither signal nor trace the process (a
+    whole run as the account let it kill the reader, a stop, or trace it to hide a key), and the exit codes keep their
+    meaning: the file itself can only give 0, 3, 66 or a timeout. A file root keeps for an account below `/etc/ssh` with
+    mode 0600 is `unreadable` as well, as sshd cannot read it either. Known limit: on RHEL-like systems the account
+    `operator` (gid 0) has the home `/root`; if root keeps an `authorized_keys` there, `operator` shows it as `refused`
+    `unreadable`, and signing (4f-1d) refuses a report with `refused`. Known limit too: `login` holds at most 256
+    accounts, so on a host with more NSS accounts with a login shell, key files or principals files the service refuses the report,
+    loudly (decided by the orchestrator, 2026-11-15). Only files sshd reads as root are read as root:
+    the CA key file (`TrustedUserCAKeys`) and the configuration. Owner and mode in `key_files` are those of the last
+    level as the account sees it, as `StrictModes` sees them. Every account with a login shell or with key or principals files is
+    listed, since sshd takes keys of an account without a shell too (`ssh -N -L`); `shell` stays information and may
+    be empty, which passwd(5) reads as `/bin/sh`, so such an account counts as one with a login shell (R40, decided by
+    the orchestrator, 2026-11-15). Struck with this: the rule that a file behind a symlink of the account must be the account's
+    (`account_link_on_way`), the list of account mounts handed to `KEY_PL` in argv (FUSE, `user_id=`, `user=`), with
+    which R28 (argv past `ARG_MAX`) goes too, and the exception that read files root manages as root, whose `lstat` a
+    FUSE mount of the account could fake (each decided by the orchestrator, 2026-11-15). A plain runner of a fixture
+    cannot change its euid; the tests that prove the switch run as root in the container and in a CI step of their own
+    (`GROUNDNOTE_REQUIRE_REPORTER_ROOT=1`), note real, effective and saved uid and the groups at each `openat2` and
+    read and at the end, refuse a symlink through `/proc/self/root` as `unsafe-path`, and show that a runner keeping
+    `CAP_SETUID` and `CAP_SETGID` as a plain uid stops at the capability check.
+  - **Residual: a snapshot** (decided by the orchestrator, 2026-11-15): a run can be seen from outside (timer, process
+    list, inotify), and an account can show a harmless `authorized_keys` while it runs; the report holds what was
+    there at that moment.
+  - **Residual R29** (decided by the orchestrator, 2026-11-15): a FUSE daemon of an account may answer every process
+    differently, so the reporter, now reading as the account, may still see another file than sshd does, and an entry
+    may be missing without a word. Root and processes of other accounts see an account's FUSE mount directly only when
+    `/etc/fuse.conf` holds `user_allow_other`; the guide advises against setting it, and the report binds the file in
+    `files.fuse` (decided by the orchestrator, 2026-11-15). That is not the only way: a mount namespace of the
+    account, reached through a magic link below `/proc`, could show its FUSE mount without the option, and
+    `RESOLVE_NO_MAGICLINKS` closes that way (S41, decided by the orchestrator, 2026-11-15).
+  - `KEY_PL` reads a principals file itself, at most 1 MiB, and hands the bytes it read to `sha256sum`, never the
+    file: a read error, as EIO from a FUSE mount of the account, makes it `refused` `unreadable` instead of stopping
+    the run (R24), and so does an opened file whose path cannot be resolved, which no longer fails open (R25) (each
+    decided by the orchestrator, 2026-11-15). `Digest::SHA` stays unused because Debian ships it outside `perl-base`.
+  - Files root manages are opened with `O_NOFOLLOW` as regular files; a symlink in a hashed directory stands with the
+    SHA-256 of its target text, never followed. An account's principals file has its hash under a timeout.
+  - A relative `lowerdir` (Docker's overlay2 names layers relative to its storage directory) is taken from
+    `<docker root>/overlay2`; several mounted revisions of one snap give the one `/snap/<name>/current` names; the
+    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1).
+  - jq 1.6 (Debian 12) drops the last field of a `split` on NUL, so every record is its own jq call.
+  - The reader (as built): a report more than 5 minutes ahead counts as `stale`; a `rw` mount below the report
+    directory counts as `writable`. Doctor `sealed-integrity-report` fails while `sealed.channel` is set and no valid
+    report is there, as the contract says, so an update that sets the channel needs the reporter first (guide).
+  - CI: `GROUNDNOTE_REQUIRE_REPORTER=1` in the Linux test job turns every skipped reporter test into a failure, the
+    tests that need `prlimit`, `setcap`, `getcap` or a user namespace included (R19, decided by the orchestrator,
+    2026-11-15). The job installs `libcap2-bin` and `util-linux` and sets
+    `kernel.apparmor_restrict_unprivileged_userns=0`, since Ubuntu's AppArmor otherwise keeps a plain account out of
+    user namespaces; a runner that refuses the setting fails the job at that step.
 - Security review: the root script's surface (fixed `PATH`, quoting, no `eval` or `source`, the config's and the report
   directory's owners up to the root, symlinks and the inode check, no network, one file written by `mktemp` and
   `rename`, the timeouts, the unit's sandbox); no secret in the report, the environment's values and the arguments only
@@ -5888,14 +6110,17 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `STDOUT_ALLOWLIST`, `STDERR_ALLOWLIST`, `PROMPT_ALLOWLIST`). `docs/cli.md` and `STDERR_ALLOWLIST` are shared with 4f-1e.
 - Codes: reused `sealed-pin-behind`, `sealed-host-behind-pin`, `sealed-chain-fork`, `sealed-instance-mismatch`,
   `sealed-operation-signer`, `sealed-op-forwarded-agent`, `sealed-op-declined`, `sealed-op-sign-failed`,
-  `sealed-ssh-keygen-untrusted` and the pin store codes; `sealed-manifest-mismatch` (`reason` `expect` or `store`) and
-  `sealed-manifest-seq` (against the own last manifest, S5).
+  `sealed-ssh-keygen-untrusted` and the pin store codes; `sealed-manifest-mismatch` (`reason` `expect`, `store` or
+  `refused`) and `sealed-manifest-seq` (against the own last manifest, S5). `verify` and `sign` refuse a draft with a
+  key file or principals file the reporter refused (`refused` set, 4f-1b) as they refuse an entry of
+  `overlays_unguarded` (`reason` `refused`, proposed form; security review condition, decided by the orchestrator,
+  2026-11-15): sshd may read a key the reporter did not.
 - Tests (an ed25519 test signer, a stubbed ops socket): pin behind, host behind and fork; a `seq` not above the own
   last refused, and one more than one above it (S5 of 4f-1a); the first `seq` shown and needing its own `ja`; a
   control sequence in every string field of a diff entry shown visible (S2 of 4f-1a); after a first manifest only the changed groups shown, each with its entries added, removed and changed
   (S16) and each needing its `ja`, a refused group signing nothing; a store not owned by root or traversable by others
   refused (`reason` `store`) by its overlay directory, a default containerd root of 0711 beside a snapshotter
-  directory of 0700 passing (S13); two runs at once, one getting `sealed-pin-store-busy`; host text and paths made visible; an SSH session refused before anything is read; without `ja` nothing
+  directory of 0700 passing (S13); a draft with a `refused` key or principals file refused (`reason` `refused`); two runs at once, one getting `sealed-pin-store-busy`; host text and paths made visible; an SSH session refused before anything is read; without `ja` nothing
   signed; the own last manifest kept only after the signatures checked; one signature per key for
   two scopes; a key of neither scope; a broken signature caught before the file is written; the `--json` line of each
   end through `jsonLine`; the exit codes in `--help`.
@@ -6153,7 +6378,7 @@ overlay directory at signing; the lock file `manifest.lock`.
 and b5 by the orchestrator.
 
 (c) For the operator, everything on a real machine, as root or a switch: (c1) the reporter's run as root in the
-disposable VM on the operator's machine as for 4f-2 (F5), never the production host, `jq` and `libcap2-bin` installed
+disposable VM on the operator's machine as for 4f-2 (F5), never the production host, `jq` and `acl` installed
 there, the report read through the directory mount; (c2) the manual proof of 16.14 on the MacBook: a manifest signed
 with Secretive and Touch ID after the values were shown; (c3) whether and when the test instance's always-on holder
 runs 4f-1e: from then on it stops at once until the reporter runs on that test host and a signed manifest is stored, and

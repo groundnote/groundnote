@@ -1,0 +1,223 @@
+# Report the host's integrity
+
+> The sealed store is not for production data yet: the `sealed` block stays out of a production `groundnote.json`
+> until it is complete ([architecture.md §16.14](../architecture.md)). This guide is for a test instance with
+> invented values.
+
+The integrity reporter is a root script on the Docker host. Every 15 minutes it writes `report.json`: the image and
+start parameters of the Groundnote container, every running container, the accounts that reach root or a login, the
+hashes of the configuration that opens one, the setuid, setgid and capability files, and the overlay stores. The
+service serves that report to the always-on holder, which compares it with the signed manifest and stops on a
+deviation ([architecture.md §16.16](../architecture.md), 4f-1b).
+
+It writes no secret. Files appear as SHA-256 hashes, key files as fingerprints, the container's start arguments and its
+environment values only inside one SHA-256 each, and a volume's options (a CIFS password among them) only inside an
+HMAC-SHA-256 with the reporter's own key.
+
+## Prerequisites
+
+- A Linux host with systemd, Docker and the Groundnote container from [Install with Docker](install-docker.md),
+  started by the release's image digest (`ghcr.io/groundnote/groundnote@sha256:<digest>`), not by a tag: the report
+  needs the digest, and a run without one writes no report.
+- `jq` and `getfacl`. On Debian and Ubuntu:
+
+  ```sh
+  sudo apt-get install jq acl
+  ```
+
+  `perl`, GNU `find` and coreutils are part of every Debian and Ubuntu installation. The reporter reads file
+  capabilities itself on x86_64 and aarch64; on another architecture the walk stops with exit 6.
+- `fs.protected_hardlinks` at 1, the default on Debian and Ubuntu (`sysctl fs.protected_hardlinks` shows it), so no
+  account can link a root setuid file under a name of its choice. The reporter checks it and writes no report without
+  it (exit 8). A link an account made while the setting was still 0 stays, so before the installation list every
+  setuid or setgid file with more than one name, per mounted file system (`-xdev` stays on one):
+
+  ```sh
+  sudo find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -links +1 -exec ls -li {} +
+  ```
+
+  The first column is the inode; `sudo find / -xdev -inum <inode>` shows every name of it. Remove a name that lies in
+  a directory of an account (`sudo rm <path>`); a file listed here only by names in root's directories is fine.
+- In `/etc/ssh/sshd_config` the line `AuthorizedKeysFile .ssh/authorized_keys`, so the hash of `sshd_config` binds
+  where sshd looks for keys.
+- The reporter reads every account's key and principals files with the rights of that account, as sshd does, also
+  those below `/etc/ssh`: a file there the account cannot read stands as `refused` `unreadable` without owner and
+  mode, as sshd cannot read it either. `id` gives it the account's groups. An account without a shell is listed too
+  once it has such a file, since sshd takes its keys for tunnels. Leave `user_allow_other` out of `/etc/fuse.conf`
+  (`grep -n '^[[:space:]]*user_allow_other' /etc/fuse.conf` shows nothing): with it, an account's FUSE mount is
+  visible to other processes, and its daemon may answer the reporter otherwise than sshd. The report binds
+  `/etc/fuse.conf` under `files.fuse`, so a later change shows. A key file reached through a magic link below
+  `/proc` (such as `/proc/self/root/…`) stands as `refused` `unsafe-path`; when the link or a symlink loop is a
+  directory on the way, such as `~/.ssh`, owner and mode stay empty as well. Other paths below `/proc` the account
+  may not open, such as `map_files` or a process hidden by `hidepid`, stand as `refused` `unreadable`. None of these stops the run. An empty shell in `/etc/passwd` counts as `/bin/sh`, a
+  login shell.
+- Linux 5.6 or newer, with `openat2` not refused by a seccomp filter: the reporter resolves every account path with
+  it and writes no report without it (exit 5).
+- On RHEL-like systems the account `operator` (gid 0) has the home `/root`. If root keeps an `authorized_keys`
+  there, `operator` shows it as `refused` `unreadable`, and signing refuses a report with `refused`.
+- The report lists at most 256 accounts under `login`. On a host with more accounts with a login shell, key files or principals files,
+  say through NSS from a directory service, the service refuses the report and says so.
+- The report is a snapshot: a run can be seen from outside (timer, process list, inotify), and an account can show a
+  harmless `authorized_keys` while it runs.
+- No secret in the container's arguments: put secrets into the environment or a file, never on the `docker run`
+  command line after the image. The arguments are hashed, but a short value can be guessed from its hash.
+- No secret in the arguments of an `AuthorizedKeysCommand` either: the four key settings of `sshd -T` stand in plain in
+  the report.
+- On a host with snaps: `sudo snap refresh --hold` for the snaps you keep, or plan the refresh. A refreshed snap is a
+  new revision in the report, and the always-on holders stop until a new manifest is signed.
+
+## Steps
+
+1. Install the script and its configuration. Run these from a checkout of the release you install:
+
+   ```sh
+   sudo install -o root -g root -m 0755 deploy/integrity-reporter/groundnote-integrity-report /usr/local/sbin/
+   sudo install -d -o root -g root -m 0755 /etc/groundnote /var/lib/groundnote-integrity
+   sudo install -o root -g root -m 0644 deploy/integrity-reporter/integrity-reporter.conf.example /etc/groundnote/integrity-reporter.conf
+   sudoedit /etc/groundnote/integrity-reporter.conf
+   ```
+
+   Set `CONTAINER=<container>` to the name `docker run --name` gave the container, and `UNITS` to Groundnote's own
+   units and those of its backup. Keep `REPORT_DIR=/var/lib/groundnote-integrity`, or change it here and in the
+   service's `ReadWritePaths=` together. The reporter refuses a configuration that does not belong to root or that
+   group or others may write, an unknown or repeated key and a quoted value; it refuses a report directory unless that
+   directory and every level above it belong to root and only root may write them.
+
+2. Make the reporter's key once, from the system's random source, never as an argument of a command:
+
+   ```sh
+   sudo sh -c 'umask 077 && head -c 32 /dev/urandom > /etc/groundnote/integrity-reporter.key'
+   ```
+
+   The key is 32 bytes, root, 0600. A run never makes it: without it the reporter stops and names the missing file.
+   Put the key into the host's backup beside `/etc/groundnote`. A lost key changes every `options_sha256`, and the
+   manifest needs a new signature.
+
+3. Install the units and run the reporter once by hand:
+
+   ```sh
+   sudo install -o root -g root -m 0644 deploy/integrity-reporter/groundnote-integrity-report.service deploy/integrity-reporter/groundnote-integrity-report.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl start groundnote-integrity-report.service
+   sudo journalctl -u groundnote-integrity-report.service -n 20
+   ```
+
+   The service runs with `ProtectSystem=strict`, no network and `ReadWritePaths=` for the report directory alone.
+
+4. Mount the report directory into the container, read-only. Add this beside the existing `-v` options of the
+   `docker run` command and start the container again:
+
+   ```sh
+   -v /var/lib/groundnote-integrity:/var/lib/groundnote-integrity:ro
+   ```
+
+   Mount the directory, never the file: the reporter replaces `report.json` by `rename`, and a file mount keeps the
+   old file. Name the directory inside the container as `sealed.integrity.report_dir` in `groundnote.json`
+   ([Configuration reference](configuration-reference.md)).
+
+5. Start the timer:
+
+   ```sh
+   sudo systemctl enable --now groundnote-integrity-report.timer
+   ```
+
+6. After every update of the container (and after setting `sealed.channel`), run `groundnote doctor` once more.
+   `sealed-integrity-report` fails while `sealed.channel` is set and no valid report is there: with the channel open,
+   the reporter is required, so install it before the update that opens the channel, or expect this line red until
+   its first run (step 3 runs it at once).
+
+## Expected output
+
+The manual run in step 3 ends with `Finished groundnote-integrity-report.service` and nothing from the script. The report
+is one line of JSON:
+
+```sh
+sudo jq '.at, (.values | keys)' /var/lib/groundnote-integrity/report.json
+```
+
+```text
+"2026-11-15T09:30:00Z"
+["accounts","containers","docker_group","docker_socket","files","image","overlays_unguarded","snaps","special","start","stores","units"]
+```
+
+## Check
+
+```sh
+docker exec <container> groundnote doctor
+sudo jq '.values.stores, .values.overlays_unguarded' /var/lib/groundnote-integrity/report.json
+```
+
+`doctor` shows `sealed-integrity-report` green. `overlays_unguarded` is `[]`: every overlay path of the host has a level
+above it that belongs to root, gives others no `x`, gives its group no `x` unless the group is `root` or a root-equal one
+(`sudo`, `wheel`, `admin`, `disk`, `lxd`, `incus`, `kmem`, `shadow`, `docker`), and carries no extended ACL. A manifest
+with an entry there is refused when it is signed. In `stores`, the directory that holds the overlays (Docker's
+`overlay2`, containerd's `io.containerd.snapshotter.v1.overlayfs`) belongs to root and gives others no `x`; one that
+breaks the rule above itself (a group with `x` that is not root-equal, or an ACL) stands in `overlays_unguarded` as
+well.
+
+The report counts as stale when its `at` is older than 45 minutes or more than 5 minutes ahead of the container's
+clock; the report directory counts as writable when it is no read-only mount, when a read-write mount lies below it, or
+when `report.json` does not belong to root.
+
+When a run fails it writes nothing; the old report goes stale after 45 minutes and `doctor` says so. The journal names
+the cause; the exit code tells its kind:
+
+| Exit | Cause |
+|---|---|
+| 2 | A wrong argument, or a run not as root |
+| 3 | Configuration, key or report directory refused (owner, mode, missing key, unknown key) |
+| 4 | More than 64 overlay paths without a guarding level: fix the modes of the store directories, then run again |
+| 5 | A host value could not be read, a file changed between the walk and its check, or a reported special file has a control or invisible character in its name (the message quotes it; rename the file) |
+| 6 | The walk of special files failed, passed its 300 s, passed its memory budget of 192 MiB (the line before names the path where it stood), or was killed from outside, most likely at `MemoryMax=256M` of the unit |
+| 7 | A list is longer than the report holds (the message names it), or `report.json` would exceed 64 KiB |
+| 8 | `fs.protected_hardlinks` is not 1: `sudo sysctl -w fs.protected_hardlinks=1`, and keep it in `/etc/sysctl.d/` if it was turned off there |
+
+What an account controls never stops a run, since any local account could otherwise stop every holder:
+
+- A setuid or setgid file of a plain account, swapped, removed or oddly named during the run, is left out like every
+  such file of a plain account; so are directories an account makes and removes while the walk passes, and
+  capabilities an account set in its own user namespace, which have no effect on the host.
+- A tree of any depth is walked, with no depth bound. One exception stops the run, fail closed: a directory moved to
+  another parent while the walk is in it ends the run with exit 6 and no report, since the walk can no longer tell
+  what it saw; the next run, 15 minutes later, walks again. An account that does this in a loop stops every run: the
+  report goes stale, `doctor` says so, and the holders stop after 2 hours. Find the account by the path in the
+  journal. A directory an account renames within the same directory while the walk passes may be missing from that
+  one run; nothing in it would be reported, since an account owns no such file.
+- A FUSE mount of an account (`fusermount`) is skipped like every other mount. One made only while a run is under way
+  stops that run with exit 6, since root may not look into it; the next run skips it (decided by the orchestrator,
+  2026-11-15).
+- A key file, principals file or crontab that is gone between its listing and its reading is left out.
+- A key file the reporter does not read (not a regular file, below `/proc`, `/sys` or `/dev`, larger than 1 MiB or
+  more than 64 keys, past 10 s, a symlink along a directory of another account or to a file of another account, or a
+  line `ssh-keygen` takes for no single key, or one it cannot even `stat`, where owner and mode are null) stands in
+  the report with owner, mode, no keys and `refused` with its
+  reason (`not-regular`, `unsafe-path`, `too-large`, `timeout`, `unreadable`, `unparsed`), and the journal names
+  it with `warning:`. sshd may still accept a key in such a file, so signing refuses a manifest with a `refused` entry:
+  fix the file (`sudo jq '.values.accounts' report.json` shows which) and sign after the next run.
+- An authorized principals file is read under the same rules as a key file, the levels of its resolved path included,
+  and one the reporter does not read is listed with `sha256` null and `refused` in the same way.
+
+## Roll back
+
+```sh
+sudo systemctl disable --now groundnote-integrity-report.timer
+sudo rm /etc/systemd/system/groundnote-integrity-report.service /etc/systemd/system/groundnote-integrity-report.timer
+sudo systemctl daemon-reload
+sudo rm /usr/local/sbin/groundnote-integrity-report /etc/groundnote/integrity-reporter.conf
+```
+
+Remove `sealed.integrity.report_dir` and the `-v` option of step 4, and start the container again. The always-on holder
+then has no report to compare and waits. Keep the key in the backup if you return to the manifest later; a new key needs
+a new signature.
+
+## What the report does not show
+
+- **The served report is the service's word.** The read-only mount keeps the container from changing the file, but the
+  service reads and serves it, so a service taken over, or whoever reaches it through `docker exec`, can serve any
+  values. The report catches drift and a careless intruder within what it covers, not a compromised service and not an
+  active root.
+- **It covers what opens a login, root or the container**, not everything: binaries, PAM modules, units outside the
+  listed ones and `/etc/shadow` are not in it.
+- **Docker's and containerd's roots, the containers' overlays and the snaps' mounts are not walked.** They stand in the
+  report as the list of running containers, the store directories and the snaps with their revisions.
+- **A change between two runs** shows up only at the next run, at most 15 minutes later.

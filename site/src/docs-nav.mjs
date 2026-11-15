@@ -146,6 +146,13 @@ export const DOCS_NAV = [
         summaryDe: "Den Kanal der Schlüsselhalter des versiegelten Speichers öffnen und den ständig laufenden Halter betreiben, mit Stopp und Wiederaufnahme (nur Testinstanzen).",
       },
       {
+        file: "guide/host-integrity.md",
+        label: "Host integrity",
+        labelDe: "Integrität des Hosts",
+        summary: "Install the root reporter whose report the always-on holder compares with the signed manifest (test instances only).",
+        summaryDe: "Den Melder als root einrichten, dessen Bericht der ständig laufende Halter mit dem signierten Manifest vergleicht (nur Testinstanzen).",
+      },
+      {
         file: "guide/operations.md",
         label: "Operations",
         labelDe: "Betrieb im Alltag",

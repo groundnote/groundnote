@@ -459,7 +459,28 @@ const Device = z.object({ host: AbsPath, container: AbsPath, permissions: z.stri
 const Port = z.object({ container: z.string().regex(/^\d{1,5}\/(tcp|udp)$/), host_ip: Text(45), host_port: z.string().regex(/^\d{1,5}$/) }).strict();
 const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const RepoDigest = z.string().regex(/^[a-z0-9][a-z0-9./_-]{0,254}@sha256:[0-9a-f]{64}$/);
-const KeyFile = z.object({ path: AbsPath, owner: Account, mode: Mode, keys: z.array(SshFingerprint).max(64) }).strict();
+/**
+ * Why the reporter did not read a file an account controls (security review condition, decided by the orchestrator,
+ * 2026-11-15): not a regular file, a symlink along a level of another account, into /proc, /sys or /dev or to a file of
+ * another account, over 1 MiB or 64 keys, past its time, not openable, or a line ssh-keygen gives no single fingerprint
+ * for (`unparsed`, security review blocker B3, verified, decided by the orchestrator, 2026-11-15). A refused file is a value of its own, never one without keys, since sshd may still
+ * read a key the reporter did not; signing refuses a draft with one (4f-1d).
+ */
+export const FileRefusal = z.enum(["not-regular", "unsafe-path", "too-large", "timeout", "unreadable", "unparsed"]);
+/**
+ * An account's key file. Owner and mode are null only with `unreadable`, a file the account could not stat, open or
+ * read (EACCES, EPERM or another error, or a time out before the stat), or with `unsafe-path` from a magic link or
+ * symlink loop on a level before the stat (security review, decided by the orchestrator, 2026-11-15), never a guess.
+ */
+const KeyFile = z.object({ path: AbsPath, owner: Account.nullable(), mode: Mode.nullable(), keys: z.array(SshFingerprint).max(64), refused: FileRefusal.optional() })
+  .strict()
+  .refine((file) => file.refused === undefined || file.keys.length === 0, { message: "sealed-manifest-refused-with-keys" })
+  .refine((file) => (file.owner === null) === (file.mode === null) && (file.owner !== null || file.refused === "unreadable" || file.refused === "unsafe-path"), { message: "sealed-manifest-unknown-owner" });
+/** An account's principals file: its hash, or null with the reason the reporter refused it. */
+const PrincipalsFile = z.object({ path: AbsPath, sha256: Sha256.nullable(), refused: FileRefusal.optional() })
+  .strict()
+  .refine((file) => (file.sha256 === null) === (file.refused !== undefined), { message: "sealed-manifest-refused-with-hash" });
+const PrincipalsFiles = z.array(PrincipalsFile).max(512).superRefine(sortedBy((file: z.infer<typeof PrincipalsFile>) => [file.path]));
 /** What `systemctl show` names: `FragmentPath`, `DropInPaths`, `EnvironmentFiles` (S2). */
 const Unit = z.object({ unit: Text(256), fragment: FileHash.nullable(), drop_ins: Files, environment_files: Files }).strict();
 const RootGroup = z.enum(["sudo", "wheel", "admin", "disk", "lxd", "incus", "kmem", "shadow"]);
@@ -492,9 +513,13 @@ const LoginAccount = z.object({
   account: Account,
   uid: z.number().int().min(0),
   gid: z.number().int().min(0),
-  shell: AbsPath,
+  /**
+   * Information only: an account without a login shell (nologin, false) is listed too once it has key or principals
+   * files; an empty shell is /bin/sh (passwd(5)), a login shell (R40).
+   */
+  shell: AbsPath.or(z.literal("")),
   key_files: z.array(KeyFile).max(8),
-  principals: Files,
+  principals: PrincipalsFiles,
 }).strict();
 
 /** S1, S14 (sorted, S6 of the review of 4f-1a): uid 0, the root-equal groups with primary members, the four values of `sshd -T`, every login account. */
@@ -536,7 +561,7 @@ export const IntegrityValues = z.object({
   image: z.object({ repo_digest: RepoDigest, id: Digest }).strict(),
   start: Start,
   accounts: Accounts,
-  files: z.object({ groundnote_json: Files, sshd: Files, pam: Files, sudoers: Files, polkit: Files, docker: Files, preload: Files, cron: Files, reporter: Files }).strict(),
+  files: z.object({ groundnote_json: Files, sshd: Files, pam: Files, sudoers: Files, polkit: Files, docker: Files, preload: Files, fuse: Files, cron: Files, reporter: Files }).strict(),
   units: z.array(Unit).max(64).superRefine(sortedBy((unit: { unit: string }) => [unit.unit])),
   containers: z.array(Container).max(128).superRefine(sortedBy((container: { name: string }) => [container.name])),
   stores: z.array(Store).max(4).superRefine(sortedBy((store: { path: string }) => [store.path])),

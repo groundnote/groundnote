@@ -1,0 +1,14 @@
+# Starts groundnote-integrity-report.service two minutes after boot and every 15 minutes after its last start, so the
+# service's report is never older than its 45 minutes while the reporter runs (docs/guide/host-integrity.md).
+#
+# Enable: systemctl enable --now groundnote-integrity-report.timer
+
+[Unit]
+Description=Groundnote integrity report every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target

@@ -65,10 +65,25 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: sudo apt-get install -y age
+      # libcap2-bin brings setcap and getcap, util-linux prlimit and unshare, for the root reporter's tests.
+      - run: sudo apt-get install -y age libcap2-bin util-linux
+      # Ubuntu's AppArmor keeps a plain account out of user namespaces; the reporter's tests use one to reach uid 0 and
+      # to set capabilities as an account would, so the runner allows it. A runner without the setting needs nothing.
+      - name: Allow unprivileged user namespaces
+        run: |
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - run: pnpm test
         env:
           GROUNDNOTE_REQUIRE_AGE: "1"
+          # Every root reporter test, those with prlimit, setcap and a user namespace included, must run here; a skip
+          # fails the job.
+          GROUNDNOTE_REQUIRE_REPORTER: "1"
+      # The reporter reads an account's key and principals files with the account's euid; only a run that may change
+      # its uid shows that, so those tests run once more as root, where a skip fails the job.
+      - name: Reporter test as root
+        run: sudo env "PATH=$PATH" GROUNDNOTE_REQUIRE_REPORTER=1 GROUNDNOTE_REQUIRE_REPORTER_ROOT=1 pnpm exec vitest run test/deploy/integrity-reporter.test.ts -t "fixture as root"
 
   docker:
     name: docker build

@@ -66,6 +66,8 @@ import { IMAGE_SSH_KEYGEN } from "../../sealed/ssh-signature.js";
 import { ChainAnswer } from "../cli-sealed.js";
 import { KeyholderList } from "../cli-keyholder.js";
 import { checkKeyholderChannel, type ChannelListFetch } from "./channel-checks.js";
+import { checkSealedIntegrityReport } from "./integrity-checks.js";
+import { readIntegrityReport, type ReportRead } from "../../sealed/integrity-report.js";
 import { checkSealedRecipients, HOLDERS_UNKNOWN_SHAPE, UNKNOWN_SHAPE, type ChainFetch, type HoldersFetch, type SealedScopeChain } from "./sealed-checks.js";
 import type { DoctorSystem } from "./system.js";
 import { checkSealedVerification, VERIFICATION_UNKNOWN_SHAPE, VerificationAnswer, type VerificationFetch } from "./verify-checks.js";
@@ -547,7 +549,7 @@ async function askVerification(io: GatherIo, scope: string): Promise<Verificatio
   }
 }
 
-/** `sealed-recipients`, the three findings of the key-holder channel from one `keyholder list`, and the four of verification. */
+/** `sealed-recipients`, the three findings of the key-holder channel from one `keyholder list`, the four of verification and `sealed-integrity-report`. */
 async function sealedFindings(io: GatherIo, host: boolean, config: Config | undefined, status: OpsStatus | undefined): Promise<Finding[]> {
   const chains = await sealedChains(io, config, status);
   const list = await askHolders(io, chains);
@@ -557,5 +559,13 @@ async function sealedFindings(io: GatherIo, host: boolean, config: Config | unde
     await checkSealedRecipients({ host, config, keygen: IMAGE_SSH_KEYGEN, chains, holders: holdersOf(list) }),
     ...checkKeyholderChannel({ host, config, list }),
     ...checkSealedVerification({ host, now: io.now, sealed: config?.sealed !== undefined, scopes: verification }),
+    checkSealedIntegrityReport({ host, config, read: integrityRead(io, host, config) }),
   ];
+}
+
+/** The report as the service would read it, only on a host whose config opens the channel and names the directory. */
+function integrityRead(io: GatherIo, host: boolean, config: Config | undefined): ReportRead | null {
+  const dir = config?.sealed?.integrity?.report_dir;
+  if (!host || config?.sealed?.channel === undefined || dir === undefined) return null;
+  return readIntegrityReport(dir, io.system.integrity, io.now);
 }

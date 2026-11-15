@@ -47,7 +47,7 @@ const VALUES: IntegrityValues = {
   files: {
     groundnote_json: [{ path: "/srv/groundnote/groundnote.json", sha256: H("5") }],
     sshd: [{ path: "/etc/ssh/sshd_config", sha256: H("6") }, { path: "/etc/ssh/sshd_config.d/10-erfunden.conf", sha256: H("7") }],
-    pam: [], sudoers: [{ path: "/etc/sudoers", sha256: H("8") }], polkit: [], docker: [], preload: [],
+    pam: [], sudoers: [{ path: "/etc/sudoers", sha256: H("8") }], polkit: [], docker: [], preload: [], fuse: [],
     cron: [{ path: "/etc/crontab", sha256: H("9") }], reporter: [{ path: "/etc/groundnote/integrity-reporter.conf", sha256: H("a") }],
   },
   units: [{ unit: "docker.service", fragment: { path: "/usr/lib/systemd/system/docker.service", sha256: H("b") }, drop_ins: [], environment_files: [] }],
@@ -75,12 +75,12 @@ const FULL: IntegrityValues = {
     uid0: ["root"],
     root_groups: [{ group: "sudo", members: ["erika"] }],
     sshd: VALUES.accounts.sshd,
-    ca_keys: KEY_FILE,
+    ca_keys: { ...KEY_FILE, keys: [], refused: "too-large" },
     login: [{ account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ ...KEY_FILE, path: "/home/erika/.ssh/authorized_keys", owner: "erika" }], principals: file("/etc/ssh/principals/erika") }],
   },
   files: {
     groundnote_json: file("/srv/groundnote/groundnote.json"), sshd: file("/etc/ssh/sshd_config"), pam: file("/etc/pam.d/sshd"), sudoers: file("/etc/sudoers"),
-    polkit: file("/etc/polkit-1/rules.d/50-erfunden.rules"), docker: file("/etc/docker/daemon.json"), preload: file("/etc/ld.so.preload"), cron: file("/etc/crontab"),
+    polkit: file("/etc/polkit-1/rules.d/50-erfunden.rules"), docker: file("/etc/docker/daemon.json"), preload: file("/etc/ld.so.preload"), fuse: file("/etc/fuse.conf"), cron: file("/etc/crontab"),
     reporter: file("/etc/groundnote/integrity-reporter.conf"),
   },
   units: [{ unit: "docker.service", fragment: { path: "/usr/lib/systemd/system/docker.service", sha256: H("b") }, drop_ins: file("/run/systemd/system/docker.service.d/x.conf"), environment_files: file("/etc/default/docker") }],
@@ -117,6 +117,8 @@ function stringLeafCount(schema: z.core.$ZodType): number {
   if (schema instanceof z.ZodNullable || schema instanceof z.ZodOptional) return stringLeafCount(schema.unwrap());
   if (schema instanceof z.ZodObject) return Object.values(schema.shape).map((inner: z.core.$ZodType) => stringLeafCount(inner)).reduce((sum, count) => sum + count, 0);
   if (schema instanceof z.ZodArray) return stringLeafCount(schema.element);
+  // A union is one field however many forms it takes (`shell`: a path or empty).
+  if (schema instanceof z.ZodUnion) return Math.max(...schema.options.map((inner: z.core.$ZodType) => stringLeafCount(inner)));
   return schema._zod.def.type === "string" || schema._zod.def.type === "enum" ? 1 : 0;
 }
 
@@ -142,6 +144,7 @@ function containerDepth(schema: z.core.$ZodType, depth: number): number {
   if (schema instanceof z.ZodNullable || schema instanceof z.ZodOptional) return containerDepth(schema.unwrap(), depth);
   if (schema instanceof z.ZodObject) return Math.max(depth, ...Object.values(schema.shape).map((inner: z.core.$ZodType) => containerDepth(inner, depth + 1)));
   if (schema instanceof z.ZodArray) return Math.max(depth, containerDepth(schema.element, depth + 1));
+  if (schema instanceof z.ZodUnion) return Math.max(...schema.options.map((inner: z.core.$ZodType) => containerDepth(inner, depth)));
   if (LEAVES.has(schema._zod.def.type)) return 0;
   throw new Error(`containerDepth: schema type ${schema._zod.def.type} not measured`);
 }
@@ -151,6 +154,12 @@ describe("SealedManifest, IntegrityValues and IntegrityReport", () => {
     expect(SEALED_STATEMENTS[NAMESPACE]).toBe(SealedManifest);
     expect(SealedManifest.safeParse(MANIFEST).error).toBeUndefined();
     expect(IntegrityReport.safeParse({ v: 1, at: AT, values: VALUES }).success).toBe(true);
+  });
+
+  it("takes an account without a shell, listed for its key files", () => {
+    const login = VALUES.accounts.login.map((entry) => ({ ...entry, shell: entry.account === "erika" ? "" : entry.shell }));
+    expect(parses(manifestWith({ accounts: { ...VALUES.accounts, login } }))).toBe(true);
+    expect(parses(manifestWith({ accounts: { ...VALUES.accounts, login: login.map((entry) => ({ ...entry, shell: "bash" })) } }))).toBe(false);
   });
 
   it("refuses an unknown key at every level", () => {
@@ -169,6 +178,26 @@ describe("SealedManifest, IntegrityValues and IntegrityReport", () => {
     ];
     for (const value of cases) expect(parses(value), JSON.stringify(value).slice(0, 200)).toBe(false);
     expect(IntegrityReport.safeParse({ v: 1, at: AT, values: VALUES, instance: "inst-a" }).success).toBe(false);
+  });
+
+  it("takes a refused key or principals file only without keys or hash", () => {
+    const login = VALUES.accounts.login[0];
+    if (login === undefined) throw new Error("fixture");
+    const keyFile = { path: "/home/erika/.ssh/authorized_keys", owner: "erika", mode: "0600" };
+    const withLogin = (changes: Record<string, unknown>): unknown => ({ ...MANIFEST, values: { ...VALUES, accounts: { ...VALUES.accounts, login: [{ ...login, ...changes }, ...VALUES.accounts.login.slice(1)] } } });
+    expect(parses(withLogin({ key_files: [{ ...keyFile, keys: [], refused: "too-large" }] }))).toBe(true);
+    expect(parses(withLogin({ key_files: [{ ...keyFile, keys: [FP_A], refused: "too-large" }] }))).toBe(false);
+    expect(parses(withLogin({ key_files: [{ ...keyFile, keys: [], refused: "erfunden" }] }))).toBe(false);
+    const unseen = { path: keyFile.path, owner: null, mode: null, keys: [] };
+    expect(parses(withLogin({ key_files: [{ ...unseen, refused: "unreadable" }] }))).toBe(true);
+    expect(parses(withLogin({ key_files: [{ ...unseen, refused: "unsafe-path" }] }))).toBe(true);
+    for (const refused of ["too-large", "timeout", "not-regular", "unparsed"]) expect(parses(withLogin({ key_files: [{ ...unseen, refused }] })), refused).toBe(false);
+    expect(parses(withLogin({ key_files: [{ ...unseen, keys: [] }] }))).toBe(false);
+    expect(parses(withLogin({ key_files: [{ ...unseen, mode: "0600", refused: "unreadable" }] }))).toBe(false);
+    expect(parses(manifestWith({ accounts: { ...VALUES.accounts, ca_keys: { path: "/etc/ssh/ca.pub", owner: "root", mode: "0644", keys: [FP_A], refused: "timeout" } } } as unknown as Partial<IntegrityValues>))).toBe(false);
+    expect(parses(withLogin({ principals: [{ path: "/home/erika/.ssh/principals", sha256: null, refused: "not-regular" }] }))).toBe(true);
+    expect(parses(withLogin({ principals: [{ path: "/home/erika/.ssh/principals", sha256: H("1"), refused: "not-regular" }] }))).toBe(false);
+    expect(parses(withLogin({ principals: [{ path: "/home/erika/.ssh/principals", sha256: null }] }))).toBe(false);
   });
 
   it("refuses start with its arguments or environment in plain (S7, S18)", () => {
@@ -251,7 +280,9 @@ describe("SealedManifest, IntegrityValues and IntegrityReport", () => {
   it("refuses a control or invisible character in every string field, and takes printable non-ASCII text (S2)", () => {
     expect(SealedManifest.safeParse(manifestWith(FULL)).error).toBeUndefined();
     const leaves = stringLeaves(FULL);
-    expect(leaves).toHaveLength(stringLeafCount(IntegrityValues));
+    // `refused` excludes `keys` in each of the two key files and `sha256` of a principals file, so one value holds
+    // three string leaves fewer than the schema names: FULL takes `refused` once (ca_keys) and `keys` and `sha256` once.
+    expect(leaves).toHaveLength(stringLeafCount(IntegrityValues) - 3);
     for (const path of leaves) {
       for (const bad of BAD_CHARS) {
         const values = withLeaf(FULL, path, (text) => `${text}${bad}`);

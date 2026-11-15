@@ -39,6 +39,7 @@ the CLI runs as `docker exec groundnote groundnote …`. On a machine without Do
 | Check that tokens, keys and data are protected | [Security checklist](security.md) |
 | Back up, restore, move and upgrade | [Backup, restore, upgrade](backup-restore-upgrade.md) |
 | Open the key-holder channel of the sealed store and run the always-on holder, with its stop and resume (test instances only) | [Key-holder channel](keyholder-channel.md) |
+| Install the root reporter that tells the always-on holder the host's integrity (test instances only) | [Host integrity](host-integrity.md) |
 | Read `doctor`, the nightly runs and the common failures | [Operations](operations.md) |
 | Extraction profiles and stored tokens | [Profiles and vault](profiles-and-vault.md) |
 | Quick answers | [FAQ](faq.md) |

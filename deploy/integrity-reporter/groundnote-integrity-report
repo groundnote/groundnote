@@ -1,0 +1,1410 @@
+#!/bin/bash
+# groundnote-integrity-report: the root-owned reporter of the integrity manifest (docs/architecture.md §16.16, 4f-1b).
+#
+# Root runs it as shipped, started by groundnote-integrity-report.timer. It reads the host (Docker, accounts, sshd, units,
+# setuid, setgid and capability files, mounts) and writes one file, report.json in the report directory, by mktemp and
+# rename. It writes no secret: file contents and key files only as hashes or fingerprints, the container's arguments and
+# environment values only inside one SHA-256, a volume's options only inside one HMAC-SHA-256 with the reporter's key.
+# A run that fails writes nothing, so the old report goes stale and the service answers `stale`.
+#
+# Exit codes: 2 usage, 3 config, key or report directory refused, 4 more unguarded overlay paths than a report holds,
+# 5 a host value could not be read, 6 the walk failed or passed its timeout, 7 a list past its bound,
+# 8 fs.protected_hardlinks is not 1.
+#
+# --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
+# for uid 0, so no root run ever takes a fixture.
+set -euo pipefail
+shopt -s inherit_errexit
+umask 022
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+export LC_ALL=C
+# The Docker CLI talks to the local socket only, never to a context or a TCP address from the environment.
+export DOCKER_HOST=unix:///run/docker.sock
+unset DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_CERT_PATH BASH_ENV ENV
+
+readonly SCRIPT_PATH=/usr/local/sbin/groundnote-integrity-report
+readonly CONFIG=/etc/groundnote/integrity-reporter.conf
+readonly KEY=/etc/groundnote/integrity-reporter.key
+readonly DOCKER_SOCKET=/run/docker.sock
+readonly CONTAINERD_CONFIG=/etc/containerd/config.toml
+readonly REPORTER_UNITS=(containerd.service docker.service docker.socket groundnote-integrity-report.service
+  groundnote-integrity-report.timer ssh.service ssh.socket)
+# Root-equal groups (S1, S17, S28); `docker` is root-equal on the host as well and keeps its own field in the report.
+readonly ROOT_GROUPS=(admin disk incus kmem lxd shadow sudo wheel)
+readonly ROOTISH_GROUPS=(root "${ROOT_GROUPS[@]}" docker)
+readonly OVERLAYS_MAX=64
+readonly REPORT_MAX=65536
+# The walk's own memory budget, below MemoryMax=256M of the unit (S29).
+readonly WALK_MEMORY_MIB=192
+
+# Opens one file and runs a command on it as stdin: O_NOFOLLOW for the walk and the hashed files, O_NONBLOCK and
+# O_NOCTTY always, so a FIFO or a terminal swapped in neither blocks nor attaches; the opened file must be a regular file
+# and, where the walk saw it, the same device and inode (S6). A file gone before the open exits 66, so a caller that
+# tolerates it can tell "gone" from every other error, which exits 70. No Perl helper here lets `die` choose its exit
+# code: it would exit with errno, and errno 66 (EREMOTE) would read as gone (S31 of the security review, decided by the
+# orchestrator, 2026-11-15); a `__DIE__` handler fixes the code of every die, also from a module.
+# shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
+readonly OPEN_PL='
+use strict; use Fcntl;
+$SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
+sub fail { print STDERR "$_[0]\n"; exit 70; }
+my ($how, $path, $dev, $ino, @cmd) = @ARGV;
+my $flags = O_RDONLY | O_NONBLOCK | O_NOCTTY | ($how eq "nofollow" ? O_NOFOLLOW : 0);
+my $fh;
+unless (sysopen($fh, $path, $flags)) { exit 66 if $!{ENOENT} || $!{ENOTDIR}; fail("cannot open: $!"); }
+my @st = stat($fh);
+@st or fail("cannot stat the opened file");
+-f _ or fail("not a regular file");
+if ($dev ne "-" && ($st[0] != $dev || $st[1] != $ino)) { fail("another inode than the walk saw"); }
+open(STDIN, "<&", $fh) or fail("cannot pass the file on");
+close($fh);
+exec { $cmd[0] } @cmd or fail("cannot run $cmd[0]");
+'
+
+# Reads a key file an account controls: never blocking, a regular file only, not below /proc, /sys or /dev once
+# resolved, owned by root or the account (S6 of the review; in a fixture the runner stands for root and the owners
+# table names others), at most $max bytes. It splits the file into lines itself and has `ssh-keygen -lf -` fingerprint
+# each line that is neither empty nor a comment on its own (security review blocker B3, verified, decided by the
+# orchestrator, 2026-11-15): given the whole file, ssh-keygen takes one whose first line holds "PRIVATE KEY" for a
+# private key and prints one fingerprint, while sshd reads every line. A line that does not give exactly one
+# fingerprint, with exit 0 and nothing on stderr, refuses the file as `unparsed`. Once the file could be stat-ed, its
+# first line is `meta<TAB>uid<TAB>gid<TAB>user<TAB>group<TAB>mode`, flushed at once, so a timeout after it still has
+# owner and mode. Then it prints one fingerprint per line and exits 0; a refusal is `refused <code> <reason>` on stdout
+# and exit 3, the code one of FileRefusal; gone exits 66. In the mode `hash` it reads an account's principals file
+# under the same checks and prints its SHA-256.
+# Arguments: the path, the bound, the account's uid, the uid that stands for root, the fixture's owners table or `-`,
+# the fixture's root prefix, `keys` or `hash`, and `-` or the account's `<gid>:<group>,…` to read the file with the
+# rights of the account.
+# shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
+readonly KEY_PL='
+use strict; use Fcntl; use POSIX (); use IPC::Open3; use Symbol qw(gensym);
+$| = 1;
+$SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
+my ($path, $max, $uid, $root_uid, $owners, $root, $what, $as) = @ARGV;
+$what eq "keys" || $what eq "hash" or die "unknown mode $what\n";
+$as =~ m{^(-|[0-9]+:[0-9]+(,[0-9]+)*)\z} or die "malformed rights of the account\n";
+my @as = $as eq "-" ? () : map { split /,/ } split /:/, $as;
+sub refuse { print "refused $_[0] $_[1]\n"; exit 3; }
+my @table;
+if ($owners ne "-") {
+  open(my $t, "<", $owners) or refuse("unreadable", "no owners table");
+  while (my $line = <$t>) {
+    chomp $line;
+    $line =~ m{^/[^\t]*\t[0-9]+\t[0-9]+\t[^\t]+\t[^\t]+\z} or do { print STDERR "malformed owners line\n"; exit 70; };
+    push @table, [split /\t/, $line];
+  }
+}
+# The owner of a resolved path as S17 and the fixture see it: the uid that stands for root is root, the owners table
+# names others.
+sub owner_of {
+  my ($real, $owner) = @_;
+  $owner = 0 if $owner == $root_uid;
+  return $owner unless @table && index($real, $root) == 0;
+  my $host = substr($real, length($root));
+  for my $f (@table) { $owner = $f->[1] if $f->[0] eq $host || ($f->[0] =~ m{/$} && index($host, $f->[0]) == 0); }
+  return $owner;
+}
+# An account file is read as sshd reads it (temporarily_use_uid): egid, groups and euid of the account for the check
+# of every level, the open, fstat and every read, then back to root; only hashing and ssh-keygen run as root, on the bytes in memory.
+# Real and saved uid stay root, so the account can neither signal nor trace this process. The account can have seen
+# only what it may see itself, owner, mode and existence included, whatever symlinks, races, FUSE mounts, namespaces or
+# pseudo files below /proc of its own it sets up (security review, decided by the orchestrator, 2026-11-15). A failed
+# change or return, or a capability left to the account, exits 70: fail closed.
+my $euid = $>;
+# Perl sets the groups only from a second number on, so root without groups returns to its egid as its one group.
+my @groups = split / /, $);
+my $egid = @groups > 1 ? join(" ", @groups) : "$groups[0] $groups[0]";
+sub become {
+  $! = 0;
+  $) = join(" ", @as);
+  !$! && (split / /, $))[0] == $as[0] or die "cannot take the groups of the account: $!\n";
+  $> = $uid;
+  !$! && $> == $uid or die "cannot take the uid of the account: $!\n";
+  open(my $s, "<", "/proc/self/status") or die "cannot read the status: $!\n";
+  my ($cap) = map { m{^CapEff:\s*([0-9a-f]+)\s*\z} ? $1 : () } <$s>;
+  defined $cap && $cap =~ m{^0+\z} or die "the uid of the account keeps capabilities\n";
+}
+# Back to the euid the reader started with, 0 on a host.
+sub unbecome {
+  $! = 0;
+  $> = $euid;
+  !$! && $> == $euid or die "cannot return to the uid of root: $!\n";
+  $) = $egid;
+  !$! && $) eq $egid or die "cannot return to the groups of root: $!\n";
+}
+# Every path is resolved by openat2 (437 on x86_64 and aarch64) with RESOLVE_NO_MAGICLINKS: a magic link below /proc
+# leads into a mount namespace of the account, where overlayfs over its own FUSE could hang the reader beyond SIGKILL
+# (S41, security review, decided by the orchestrator, 2026-11-15); it gives ELOOP instead. Returns the descriptor, or
+# -1 with $! set.
+sub open2 {
+  my ($name, $how) = ($_[0], pack("QQQ", $_[1], 0, 0x02));
+  return syscall(437, -100, $name, $how, 24);
+}
+# Only openat2 of / as root decides that openat2 is missing (ENOSYS, or EPERM from seccomp) and exits 70; an error of a
+# path of the account afterwards, EPERM included, belongs to that path alone (decided by the orchestrator, 2026-11-15).
+my $probe = open2("/", 0x200000);
+$probe >= 0 or die "openat2 is refused: $!\n";
+POSIX::close($probe);
+become() if @as;
+# fstat of one level, opened as a path (O_PATH) without following a symlink it ends in; empty with $! when it fails.
+sub level_stat {
+  my $fd = open2($_[0], 0x200000 | O_NOFOLLOW);
+  return () if $fd < 0;
+  my @s = POSIX::fstat($fd);
+  my $errno = $! + 0;
+  POSIX::close($fd);
+  $! = $errno;
+  return @s;
+}
+sub level_error {
+  exit 66 if $!{ENOENT} || $!{ENOTDIR};
+  refuse("unsafe-path", "a magic link or a symlink loop on the way") if $!{ELOOP};
+  refuse("unreadable", $_[0]);
+}
+# A symlink is followed only when every level of the path, the file included, belongs to root or the account, since
+# nobody else can swap one; decided here with the rights of the account, not as root (S40). The last level gives owner
+# and mode as StrictModes sees them.
+my ($trusted, $level, @meta) = (1, "");
+my @parts = grep { length } split m{/}, $path;
+for my $i (0 .. $#parts) {
+  $level .= "/$parts[$i]";
+  my @l = level_stat($level);
+  @l or level_error("cannot stat it");
+  my $level_owner = owner_of($level, $l[4]);
+  $trusted = 0 unless $level_owner == 0 || $level_owner == $uid;
+  @meta = @l if $i == $#parts;
+}
+@meta or refuse("unreadable", "no file in the path");
+my ($user, $group) = (scalar(getpwuid($meta[4])) // "UNKNOWN", scalar(getgrgid($meta[5])) // "UNKNOWN");
+printf "meta\t%d\t%d\t%s\t%s\t%04o\n", $meta[4], $meta[5], $user, $group, $meta[2] & 07777;
+!$trusted && ($meta[2] & 0170000) == 0120000 and refuse("unsafe-path", "a symlink along a level of another account");
+my $fd = open2($path, O_RDONLY | O_NONBLOCK | O_NOCTTY | ($trusted ? 0 : O_NOFOLLOW));
+$fd >= 0 or level_error("cannot open");
+open(my $fh, "<&=", $fd) or die "cannot take the descriptor: $!\n";
+my @st = stat($fh);
+-f _ or refuse("not-regular", "not a regular file");
+my $real = readlink("/proc/self/fd/" . fileno($fh)) // refuse("unreadable", "cannot resolve the opened file");
+$real =~ m{^/(proc|sys|dev)(/|$)} and refuse("unsafe-path", "below /proc, /sys or /dev");
+my $owner = owner_of($real, $st[4]);
+$owner == 0 || $owner == $uid or refuse("unsafe-path", "owned by another account");
+# Every directory of the resolved path belongs to root or the account too, as sshd demands: O_NOFOLLOW guards the
+# last level only, so an account could point a symlinked ~/.ssh into a directory of another account (security review,
+# decided by the orchestrator, 2026-11-15).
+$level = "";
+for my $part (grep { length } split m{/}, substr($real, 0, rindex($real, "/"))) {
+  $level .= "/$part";
+  my @l = level_stat($level);
+  @l or level_error("cannot stat a level");
+  my $level_owner = owner_of($level, $l[4]);
+  $level_owner == 0 || $level_owner == $uid or refuse("unsafe-path", "a level of another account");
+}
+$st[7] <= $max or refuse("too-large", "larger than $max bytes");
+my $data = "";
+while (length($data) <= $max) {
+  my $n = sysread($fh, $data, 65536, length($data));
+  defined $n or refuse("unreadable", "cannot read");
+  last if $n == 0;
+}
+length($data) <= $max or refuse("too-large", "larger than $max bytes");
+close($fh);
+unbecome() if @as;
+$SIG{PIPE} = "IGNORE";
+# A principals file is hashed, never fingerprinted. sha256sum gets the bytes read above, not the file: a read error, as
+# EIO from a FUSE mount of the account, is a refusal here and never stops the run (security review R24, decided by the
+# orchestrator, 2026-11-15). Digest::SHA is not used because Debian ships it outside perl-base.
+if ($what eq "hash") {
+  my $pid = open3(my $in, my $out, ">&STDERR", "sha256sum", "-b");
+  print $in $data;
+  close($in);
+  my $sum = <$out> // "";
+  waitpid($pid, 0);
+  $? == 0 && $sum =~ m{^([0-9a-f]{64}) } or die "sha256sum failed\n";
+  print "$1\n";
+  exit 0;
+}
+my @prints;
+for my $line (split /\n/, $data) {
+  $line =~ s/\r$//;
+  next if $line =~ /^\s*(#|$)/;
+  my $err = gensym;
+  my $pid = open3(my $in, my $out, $err, "ssh-keygen", "-lf", "-");
+  print $in "$line\n";
+  close($in);
+  my @lines = <$out>;
+  my @errs = <$err>;
+  waitpid($pid, 0);
+  my $ok = $? == 0 && !@errs && @lines == 1 && $lines[0] =~ m{^\d+ (SHA256:[A-Za-z0-9+/]{43}) };
+  $ok or refuse("unparsed", "a line ssh-keygen gives no single fingerprint for");
+  push @prints, $1;
+}
+print "$_\n" for @prints;
+exit 0;
+'
+readonly KEY_FILE_MAX=1048576
+readonly KEY_FILE_SECONDS=10
+
+ROOT=""
+FIXTURE=""
+FIXTURE_UID=""
+FIXTURE_GID=""
+WALK_TIMEOUT=300
+WALK_DEADLINE=0
+WALK_FN=""
+CONTAINER=""
+UNITS=()
+REPORT_DIR=""
+KEY_HEX=""
+TMP_REPORT=""
+MOUNTS=""
+DOCKER_ROOT=""
+CONTAINERD_ROOT=/var/lib/containerd
+
+die() {
+  printf 'groundnote-integrity-report: %s\n' "$2" >&2
+  exit "$1"
+}
+
+cleanup() {
+  if [[ -n $TMP_REPORT && -e $TMP_REPORT ]]; then rm -f -- "$TMP_REPORT"; fi
+}
+trap cleanup EXIT
+
+parse_args() {
+  while (($# > 0)); do
+    case $1 in
+      --fixture)
+        (($# >= 2)) || die 2 "--fixture needs a directory"
+        FIXTURE=$2
+        shift 2
+        ;;
+      --walk-timeout)
+        (($# >= 2)) || die 2 "--walk-timeout needs seconds"
+        WALK_TIMEOUT=$2
+        shift 2
+        ;;
+      *) die 2 "unknown argument" ;;
+    esac
+  done
+  [[ $WALK_TIMEOUT =~ ^[1-9][0-9]{0,3}$ ]] || die 2 "--walk-timeout takes 1 to 9999 seconds"
+  if [[ -z $FIXTURE ]]; then
+    ((EUID == 0)) || die 2 "runs as root only"
+    [[ $WALK_TIMEOUT == 300 ]] || die 2 "--walk-timeout is taken with --fixture only"
+    return 0
+  fi
+  ((EUID != 0)) || die 2 "--fixture is refused for uid 0: a root run reads the host, never a fixture"
+  [[ $FIXTURE == /* && -d $FIXTURE/root && -d $FIXTURE/bin ]] || die 2 "--fixture needs an absolute directory with root/ and bin/"
+  ROOT=$FIXTURE/root
+  # Every command of a fixture run comes from the fixture's bin/, which records each child's argv.
+  PATH=$FIXTURE/bin
+  FIXTURE_UID=$EUID
+  FIXTURE_GID=$(stat -c %g -- "$FIXTURE")
+  check_owners_table
+}
+
+# bash, KEY_PL and the walker each read fixture/owners; every line must be `<absolute path>\t<uid>\t<gid>\t<user>\t<group>`
+# with no further tab, so all three read it alike, and each refuses any other line (S36).
+readonly OWNERS_LINE=$'^/[^\t]*\t[0-9]+\t[0-9]+\t[^\t]+\t[^\t]+$'
+check_owners_table() {
+  local line n=0
+  [[ -f $FIXTURE/owners ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    [[ $line =~ $OWNERS_LINE ]] || die 2 "line $n of the fixture's owners table is malformed"
+  done <"$FIXTURE/owners"
+}
+
+# lstat of a host path into M_*.
+# With `maybe` (a file an account controls, S4 of the review), a file gone since the caller saw it returns 1 instead of
+# stopping the run.
+meta() {
+  local out format='%u|%g|%a|%U|%G|%F|%d|%i|%s'
+  if [[ ${2:-} == maybe ]]; then
+    if ! out=$(stat -c "$format" -- "$ROOT$1" 2>/dev/null); then
+      local present=0
+      presence "$1" || present=$?
+      ((present != 1)) || return 1
+      die 5 "$1: cannot stat it"
+    fi
+  elif ! out=$(stat -c "$format" -- "$ROOT$1"); then
+    die 5 "$1: cannot stat it"
+  fi
+  IFS='|' read -r M_UID M_GID M_MODE M_USER M_GROUP M_TYPE M_DEV M_INO M_SIZE <<<"$out"
+  printf -v M_MODE '%04o' "$((8#$M_MODE))"
+  if [[ $M_TYPE == "regular empty file" ]]; then M_TYPE="regular file"; fi
+  fixture_owner "$1"
+}
+
+# In a fixture the runner stands for root and fixture/owners names other owners of M_UID, M_GID, M_USER and M_GROUP;
+# an entry ending in / names the owner of everything below it, also of names the line-based table cannot hold.
+fixture_owner() {
+  local override_path uid gid user group
+  [[ -n $FIXTURE ]] || return 0
+  if [[ $M_UID == "$FIXTURE_UID" ]]; then M_UID=0 M_USER=root; fi
+  if [[ $M_GID == "$FIXTURE_GID" ]]; then M_GID=0 M_GROUP=root; fi
+  [[ -f $FIXTURE/owners ]] || return 0
+  while IFS=$'\t' read -r override_path uid gid user group; do
+    if [[ $override_path == "$1" || ($override_path == */ && $1 == "$override_path"*) ]]; then
+      M_UID=$uid M_GID=$gid M_USER=$user M_GROUP=$group
+    fi
+  done <"$FIXTURE/owners"
+}
+
+exists() { [[ -e $ROOT$1 || -L $ROOT$1 ]]; }
+
+# Whether a path is there (0), gone (1: ENOENT, ENOTDIR) or not to be told (2: EACCES or any other error); `exists`
+# takes the third for the second, so a file the reporter cannot see would be missing without a word (security review,
+# decided by the orchestrator, 2026-11-15).
+presence() {
+  exists "$1" && return 0
+  local rc=0
+  # shellcheck disable=SC2016 # Perl code, not shell.
+  perl -e 'lstat($ARGV[0]) and exit 0; exit(($!{ENOENT} || $!{ENOTDIR}) ? 1 : 2);' -- "$ROOT$1" || rc=$?
+  if ((rc == 0 || rc == 1)); then return "$rc"; fi
+  return 2
+}
+
+in_list() {
+  local item=$1 entry
+  shift
+  for entry in "$@"; do [[ $entry == "$item" ]] && return 0; done
+  return 1
+}
+
+# A plain absolute path: no empty, `.` or `..` component, so the walk to the root below names every level.
+plain_path() { [[ $1 =~ ^(/[A-Za-z0-9_.@:+-]+)+$ && ! $1 =~ /\.\.?(/|$) ]]; }
+
+# S3: the path and every level above it a directory of root that neither group nor others may write.
+check_tree() {
+  local path=$1 what=$2
+  while :; do
+    exists "$path" || die 3 "$what: $path does not exist"
+    meta "$path"
+    [[ $M_TYPE == directory ]] || die 3 "$what: $path is no directory (a symlink is refused)"
+    [[ $M_UID == 0 ]] || die 3 "$what: $path does not belong to root"
+    (((8#$M_MODE & 8#022) == 0)) || die 3 "$what: $path is writable by group or others"
+    [[ $path != / ]] || return 0
+    path=${path%/*}
+    [[ -n $path ]] || path=/
+  done
+}
+
+read_config() {
+  local line key value n=0 unit seen=" "
+  exists "$CONFIG" || die 3 "config $CONFIG is missing"
+  check_tree "${CONFIG%/*}" "config directory"
+  meta "$CONFIG"
+  [[ $M_TYPE == "regular file" ]] || die 3 "config $CONFIG is no regular file"
+  [[ $M_UID == 0 ]] || die 3 "config $CONFIG does not belong to root"
+  (((8#$M_MODE & 8#022) == 0)) || die 3 "config $CONFIG is writable by group or others"
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    [[ -n $line && $line != \#* ]] || continue
+    [[ $line =~ ^([A-Z_]+)=(.*)$ ]] || die 3 "config line $n is not KEY=value"
+    key=${BASH_REMATCH[1]}
+    value=${BASH_REMATCH[2]}
+    [[ $seen != *" $key "* ]] || die 3 "config line $n repeats $key"
+    seen+="$key "
+    case $key in
+      CONTAINER)
+        [[ $value =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$ ]] || die 3 "config line $n: CONTAINER is no container name"
+        CONTAINER=$value
+        ;;
+      UNITS)
+        read -r -a UNITS <<<"$value"
+        for unit in "${UNITS[@]}"; do
+          [[ $unit =~ ^[A-Za-z0-9@_.:-]{1,240}\.(service|socket|timer|path|mount)$ ]] || die 3 "config line $n: UNITS holds no unit name"
+        done
+        ;;
+      REPORT_DIR)
+        plain_path "$value" || die 3 "config line $n: REPORT_DIR is no plain absolute path"
+        REPORT_DIR=$value
+        ;;
+      *) die 3 "config line $n: unknown key $key" ;;
+    esac
+  done <"$ROOT$CONFIG"
+  [[ -n $CONTAINER ]] || die 3 "config names no CONTAINER"
+  [[ -n $REPORT_DIR ]] || die 3 "config names no REPORT_DIR"
+}
+
+# S1 of 4f-1a: 32 bytes, root, 0600 at most; made at the installation, never by a run. The key stays in this shell's memory:
+# `od` reads it from its stdin, and no child process sees it in its arguments.
+read_key() {
+  local hex
+  exists "$KEY" || die 3 "key $KEY is missing; make it as docs/guide/host-integrity.md shows, a run never makes it"
+  meta "$KEY"
+  [[ $M_TYPE == "regular file" ]] || die 3 "key $KEY is no regular file"
+  [[ $M_UID == 0 ]] || die 3 "key $KEY does not belong to root"
+  (((8#$M_MODE & 8#077) == 0)) || die 3 "key $KEY is open to group or others"
+  [[ $M_SIZE == 32 ]] || die 3 "key $KEY does not hold 32 bytes"
+  hex=$(od -An -v -tx1 <"$ROOT$KEY")
+  KEY_HEX=${hex//[$' \n']/}
+  [[ $KEY_HEX =~ ^[0-9a-f]{64}$ ]] || die 3 "key $KEY could not be read"
+}
+
+sha256_stdin() {
+  local out
+  out=$(sha256sum -b)
+  printf '%s' "${out%% *}"
+}
+
+# HMAC-SHA-256 (RFC 2104) of stdin with the reporter's key. The padded key goes to sha256sum through a pipe from the
+# printf builtin, so it is in no child's arguments (S1 of 4f-1a); the format strings hold only \xHH escapes built here.
+hmac_stdin() {
+  local ipad="" opad="" inner_hex inner="" i byte
+  for ((i = 0; i < 64; i++)); do
+    byte=0
+    if ((i < 32)); then byte=$((16#${KEY_HEX:i*2:2})); fi
+    printf -v ipad '%s\\x%02x' "$ipad" "$((byte ^ 0x36))"
+    printf -v opad '%s\\x%02x' "$opad" "$((byte ^ 0x5c))"
+  done
+  # shellcheck disable=SC2059 # the format strings are the \xHH escapes built above, never data.
+  inner_hex=$({ printf "$ipad"; cat; } | sha256_stdin)
+  for ((i = 0; i < 64; i += 2)); do inner+="\\x${inner_hex:i:2}"; done
+  # shellcheck disable=SC2059 # as above.
+  { printf "$opad"; printf "$inner"; } | sha256_stdin
+}
+
+# S24, R13: the reporter's canonical form, `jq -cSj` of the value, no newline appended.
+canonical_sha256() { jq -cSj . | sha256_stdin; }
+canonical_hmac() { jq -cSj . | hmac_stdin; }
+
+warn() { printf 'groundnote-integrity-report: warning: %s\n' "$1" >&2; }
+
+# One file as a JSON line of path and hash: a regular file opened without following a symlink and hashed from the opened
+# file; a symlink by the hash of its target text, never followed. Anything else, or a file swapped for a symlink before
+# the open, is an error of the run. An account's own file goes through principals_file_json instead. Each record is its
+# own jq call, never a split on NUL: jq 1.6 (Debian 12) drops the last field of such a split.
+# Modes: empty for a file root manages; `vanish` for one that may be replaced or removed meanwhile (the cron spool,
+# where `crontab -e` renames, below directories of root only), gone then being absent (S4 of the review).
+emit_file() {
+  local path=$1 mode=${2:-} sha="" target rc=0 present=0
+  presence "$path" || present=$?
+  ((present != 1)) || return 0
+  ((present == 0)) || die 5 "$path: cannot stat it"
+  if [[ -n $mode ]]; then meta "$path" maybe || return 0; else meta "$path"; fi
+  case $M_TYPE in
+    "regular file")
+      sha=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$path" - - sha256sum -b) || rc=$?
+      sha=${sha%% *}
+      if ((rc == 66)) && [[ -n $mode ]]; then return 0; fi
+      ((rc == 0)) || sha=""
+      ;;
+    "symbolic link")
+      if ! target=$(readlink -- "$ROOT$path"); then
+        rc=0
+        presence "$path" || rc=$?
+        if [[ -n $mode ]] && ((rc == 1)); then return 0; fi
+        die 5 "$path: cannot read the symlink"
+      fi
+      sha=$(printf '%s' "$target" | sha256_stdin)
+      ;;
+  esac
+  [[ -n $sha ]] || die 5 "$path: neither a regular file nor a symlink, or swapped before its open"
+  jq -cn --arg path "$path" --arg sha "$sha" '{path: $path, sha256: $sha}'
+}
+
+# Splits KEY_PL's output into its meta line (KEY_META, empty when the stat of the last level failed or never came) and
+# the rest (KEY_OUT).
+split_meta() {
+  KEY_META="" KEY_OUT=$1
+  [[ $KEY_OUT == meta$'\t'* ]] || return 0
+  KEY_META=${KEY_OUT%%$'\n'*}
+  if [[ $KEY_OUT == *$'\n'* ]]; then KEY_OUT=${KEY_OUT#*$'\n'}; else KEY_OUT=""; fi
+}
+
+# An account's principals file (AuthorizedPrincipalsFile), read by KEY_PL like a key file and hashed instead of
+# fingerprinted: a symlink followed only along levels of root or the account, the resolved file and every directory
+# of it of root or the account, at most 1 MiB, 10 s in all (security review, decided by the orchestrator, 2026-11-15:
+# O_NOFOLLOW guards the last level only, so a symlinked ~/.ssh could show the hash of another account's file). A file
+# refused stands with `sha256` null and `refused`, named in the journal, and never stops the run; gone is absent.
+principals_file_json() {
+  local path=$1 uid=$2 rights=$3 out="" rc=0 refused="" root_uid=0 owners=-
+  if [[ -n $FIXTURE ]]; then root_uid=$FIXTURE_UID owners=$FIXTURE/owners; fi
+  out=$(timeout --kill-after=2 "$KEY_FILE_SECONDS" perl -e "$KEY_PL" -- "$ROOT$path" "$KEY_FILE_MAX" "$uid" \
+    "$root_uid" "$owners" "$ROOT" hash "$rights") || rc=$?
+  split_meta "$out"
+  out=$KEY_OUT
+  if ((rc == 66)); then
+    return 0
+  elif ((rc == 124 || rc == 137)); then
+    refused=timeout out="past ${KEY_FILE_SECONDS} s"
+  elif ((rc == 3)) && [[ $out =~ ^refused\ ([a-z-]+)\ (.*)$ ]]; then
+    refused=${BASH_REMATCH[1]} out=${BASH_REMATCH[2]}
+  elif ((rc != 0)) || [[ ! $out =~ ^[0-9a-f]{64}$ ]]; then
+    die 5 "$path: reading the principals file failed"
+  fi
+  no_meta "$path" "$refused"
+  if [[ -n $refused ]]; then
+    warn "$path: principals file refused as $refused ($out)"
+    jq -cn --arg path "$path" --arg refused "$refused" '{path: $path, sha256: null, refused: $refused}'
+    return 0
+  fi
+  jq -cn --arg path "$path" --arg sha "${out:0:64}" '{path: $path, sha256: $sha}'
+}
+
+# The entries directly in a directory (regular files and symlinks), each by emit_file.
+emit_dir() {
+  local dir=$1 mode=${2:-} entry
+  [[ -d $ROOT$dir && ! -L $ROOT$dir ]] || return 0
+  find "$ROOT$dir" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0 | while IFS= read -r -d '' entry; do
+    emit_file "${entry#"$ROOT"}" "$mode"
+  done
+}
+
+# The lines of emit_file → a Files list sorted by path (by code point, as jq sorts).
+files_json() { jq -cs 'sort_by(.path)'; }
+
+# Each argument a file, or with a trailing slash the files directly in that directory; a leading `vanish:` reads it in
+# the mode `vanish` of emit_file.
+files_value() {
+  local spec mode
+  for spec in "$@"; do
+    mode=""
+    if [[ $spec == vanish:* ]]; then mode=vanish spec=${spec#vanish:}; fi
+    if [[ $spec == */ ]]; then emit_dir "${spec%/}" "$mode"; else emit_file "$spec" "$mode"; fi
+  done | files_json
+}
+
+collect_files() {
+  local -a gj=()
+  if [[ -n $1 ]]; then gj=("$1"); fi
+  {
+    printf '{"groundnote_json":'
+    files_value "${gj[@]}"
+    printf ',"sshd":'
+    files_value /etc/ssh/sshd_config /etc/ssh/sshd_config.d/
+    printf ',"pam":'
+    files_value /etc/pam.d/
+    printf ',"sudoers":'
+    files_value /etc/sudoers /etc/sudoers.d/
+    printf ',"polkit":'
+    files_value /etc/polkit-1/rules.d/ /usr/share/polkit-1/rules.d/
+    printf ',"docker":'
+    files_value /etc/docker/daemon.json
+    printf ',"preload":'
+    files_value /etc/ld.so.preload
+    # Only with user_allow_other here do root and other accounts see an account's FUSE mount at all (R29).
+    printf ',"fuse":'
+    files_value /etc/fuse.conf
+    printf ',"cron":'
+    files_value /etc/crontab /etc/cron.d/ /etc/cron.hourly/ /etc/cron.daily/ /etc/cron.weekly/ /etc/cron.monthly/ vanish:/var/spool/cron/crontabs/
+    printf ',"reporter":'
+    files_value "$SCRIPT_PATH" "$CONFIG"
+    printf '}'
+  } | jq -c .
+}
+
+# --- Docker ---------------------------------------------------------------------------------------------------------
+
+# Every value below is rendered from `docker inspect` read on stdin, never from an argument: the inspect holds the
+# environment's values and a volume's options, which stay out of every argv and out of the report.
+# shellcheck disable=SC2016 # jq code, not shell: its variables are jq's.
+readonly JQ_DEFS='
+def own_seccomp: startswith("seccomp=") and . != "seccomp=unconfined" and . != "seccomp=builtin";
+def seccomp_profiles: [.[] | (.HostConfig.SecurityOpt // [])[] | select(own_seccomp) | ltrimstr("seccomp=")] | unique;
+def security_opt($profiles; $hashes): [(.HostConfig.SecurityOpt // [])[]
+  | if own_seccomp then "seccomp=sha256:" + $hashes[$profiles | index(ltrimstr("seccomp="))] else . end];
+def volume($volumes): if .Type == "volume" then ($volumes[.Name] // error("a volume without its inspect")) else null end;
+def mounts($volumes): [(.Mounts // [])[] | select(.Type != "tmpfs")
+  | {source: .Source, target: .Destination, read_only: (.RW | not), volume: volume($volumes)}] | sort_by(.target, .source);
+def devices: [(.HostConfig.Devices // [])[] | {host: .PathOnHost, container: .PathInContainer, permissions: .CgroupPermissions}]
+  | sort_by(.container, .host);
+def ports: [(.NetworkSettings.Ports // {}) | to_entries[] | .key as $c | (.value // [])[]
+  | {container: $c, host_ip: .HostIp, host_port: .HostPort}] | sort_by(.container, .host_ip, .host_port);
+def repo_digest($digests): .Config.Image as $ref | ($digests[.Image] // []) as $all
+  | if ($ref | test("@sha256:[0-9a-f]{64}$")) then ($ref | sub(":[^/@]*@"; "@"))
+    else ($ref | sub(":[^/]*$"; "")) as $repo
+      | ([$all[] | select(startswith($repo + "@"))] + (if ($all | length) == 1 then $all else [] end)) | first end;
+def modes: {network_mode: (.HostConfig.NetworkMode // ""), pid_mode: (.HostConfig.PidMode // ""),
+  ipc_mode: (.HostConfig.IpcMode // ""), userns_mode: (.HostConfig.UsernsMode // "")};
+'
+
+docker_inspect_all() {
+  local text
+  local -a ids=()
+  text=$(docker ps --no-trunc --format '{{.ID}}')
+  if [[ -z $text ]]; then
+    printf '[]'
+    return 0
+  fi
+  mapfile -t ids <<<"$text"
+  docker inspect --type container -- "${ids[@]}"
+}
+
+# An own seccomp profile is shown as the SHA-256 of its bytes, so the 256 characters of `security_opt` hold; the list
+# of hashes is in the order of seccomp_profiles.
+seccomp_hashes() {
+  local profile
+  printf '%s' "$1" | jq -j "$JQ_DEFS"' seccomp_profiles | .[] | . + "\u0000"' | while IFS= read -r -d '' profile; do
+    printf '%s' "$profile" | sha256_stdin
+    printf '\n'
+  done | jq -Rcs 'split("\n") | .[:-1]'
+}
+
+# S20: per volume its name and driver, for `local` its type and device, every other option only inside the HMAC.
+volumes_json() {
+  local name inspect driver others sha
+  printf '%s' "$1" | jq -j '[.[] | (.Mounts // [])[] | select(.Type == "volume") | .Name] | unique | .[] | . + "\u0000"' |
+    while IFS= read -r -d '' name; do
+      inspect=$(docker volume inspect -- "$name")
+      driver=$(printf '%s' "$inspect" | jq -r '.[0].Driver')
+      others=$(printf '%s' "$inspect" | jq -c --arg driver "$driver" '.[0].Options // {} | if $driver == "local" then del(.type, .device) else . end')
+      sha=null
+      if [[ $others != "{}" ]]; then sha="\"$(printf '%s' "$others" | canonical_hmac)\""; fi
+      printf '%s' "$inspect" | jq -c --arg name "$name" --argjson sha "$sha" '.[0] as $v | ($v.Driver == "local") as $local
+        | {key: $name, value: {name: $name, driver: $v.Driver, type: (if $local then $v.Options.type // null else null end),
+            device: (if $local then $v.Options.device // null else null end), options_sha256: $sha}}'
+    done | jq -cs 'from_entries'
+}
+
+repo_digests_json() {
+  local image digests
+  printf '%s' "$1" | jq -j '[.[] | .Image] | unique | .[] | select(test("^sha256:[0-9a-f]{64}$")) | . + "\u0000"' |
+    while IFS= read -r -d '' image; do
+      digests=$(docker image inspect --format '{{json .RepoDigests}}' -- "$image")
+      printf '%s' "$digests" | jq -c --arg image "$image" '{key: $image, value: (. // [])}'
+    done | jq -cs 'from_entries'
+}
+
+# image, start and containers from the configured container's inspect and that of every running one (S7, S12, S18, S22).
+collect_docker() {
+  local own all both hashes volumes digests args_sha env_sha
+  own=$(docker inspect --type container -- "$CONTAINER")
+  all=$(docker_inspect_all)
+  both=$(printf '%s\n%s' "$own" "$all" | jq -cs 'add')
+  hashes=$(seccomp_hashes "$both")
+  volumes=$(volumes_json "$both")
+  digests=$(repo_digests_json "$both")
+  args_sha=$(printf '%s' "$own" | jq -c '.[0].Args // []' | canonical_sha256)
+  env_sha=$(printf '%s' "$own" | jq -c '.[0].Config.Env // [] | sort' | canonical_sha256)
+  printf '%s\n%s\n%s\n%s\n%s' "$hashes" "$volumes" "$digests" "$own" "$all" | jq -cn --arg args "$args_sha" --arg env "$env_sha" \
+    "$JQ_DEFS"'
+    input as $hashes | input as $volumes | input as $digests | input as $own | input as $all
+    | (($own + $all) | seccomp_profiles) as $profiles
+    | $own[0] as $c
+    | ($c | repo_digest($digests)) as $rd
+    | if $rd == null then error("the container has no repo digest; start it by the release digest (b6)") else . end
+    | {image: {repo_digest: $rd, id: $c.Image},
+       start: ({path: $c.Path, args_sha256: $args, user: ($c.Config.User // ""), privileged: ($c.HostConfig.Privileged // false),
+         read_only: ($c.HostConfig.ReadonlyRootfs // false)} + ($c | modes) + {
+         cap_add: ($c.HostConfig.CapAdd // []), cap_drop: ($c.HostConfig.CapDrop // []),
+         security_opt: ($c | security_opt($profiles; $hashes)), devices: ($c | devices),
+         sysctls: ([($c.HostConfig.Sysctls // {}) | to_entries[] | {name: .key, value: .value}] | sort_by(.name)),
+         ports: ($c | ports), mounts: ($c | mounts($volumes)),
+         env_names: ([($c.Config.Env // [])[] | capture("^(?<n>[^=]*)").n] | unique),
+         env_sha256: $env}),
+       containers: ([$all[] | {name: (.Name | ltrimstr("/")), image_id: .Image, repo_digest: repo_digest($digests),
+         privileged: (.HostConfig.Privileged // false)} + modes + {security_opt: security_opt($profiles; $hashes),
+         cap_add: (.HostConfig.CapAdd // []), devices: devices, ports: ports, mounts: mounts($volumes)}] | unique_by(.name)),
+       groundnote_json: ([($c.Mounts // [])[] | select(.Type == "bind" and (.Source | endswith("/groundnote.json"))) | .Source]
+         | first // "")}'
+}
+
+# --- accounts ---------------------------------------------------------------------------------------------------------
+
+sshd_value() {
+  local text=$1 name=$2 line
+  while IFS= read -r line; do
+    if [[ $line == "$name "* ]]; then
+      printf '%s' "${line#"$name "}"
+      return 0
+    fi
+  done <<<"$text"
+}
+
+# The paths an sshd value names for an account: %% %h %u %U expanded, a relative path below the home, `none` none.
+expand_paths() {
+  local value=$1 account=$2 uid=$3 home=$4 word
+  local -a words=()
+  read -r -a words <<<"$value"
+  for word in "${words[@]}"; do
+    [[ $word != none ]] || continue
+    word=${word//%%/$'\x01'}
+    word=${word//%h/$home}
+    word=${word//%u/$account}
+    word=${word//%U/$uid}
+    word=${word//$'\x01'/%}
+    [[ $word == /* ]] || word=$home/$word
+    printf '%s\0' "$word"
+  done
+}
+
+# KEY_PL prints its meta line before anything else it reports once its stat succeeded: a result without one is only
+# a file it could not stat (`unreadable`), a magic link or symlink loop on a level (`unsafe-path`), or one past its time
+# before the stat (R36). An account can set up each of these, so none stops the run (decided by the orchestrator,
+# 2026-11-15).
+no_meta() {
+  [[ -z $KEY_META ]] || return 0
+  [[ $2 == unreadable || $2 == unsafe-path || $2 == timeout ]] || die 5 "$1: the reader gave no owner and mode"
+}
+
+# The rights KEY_PL opens an account's key and principals files with, `<gid>:<group>,…` as initgroups gives them (`id
+# -G`), for every file an account pattern names, below /etc/ssh too, exactly as sshd (decided by the orchestrator,
+# 2026-11-15); `-` for root. A plain runner of a fixture cannot change its uid, so a fixture takes them only when its
+# run may (fixture/switch).
+account_rights() {
+  local account=$1 uid=$2 gid=$3 groups
+  if ((uid == 0)) || [[ -n $FIXTURE && ! -e $FIXTURE/switch ]]; then
+    printf -- '-'
+    return 0
+  fi
+  groups=$(id -G -- "$account")
+  [[ $groups =~ ^[0-9]+(\ [0-9]+)*$ ]] || die 5 "$account: id -G gave no groups"
+  printf '%s:%s' "$gid" "${groups// /,}"
+}
+
+# A key file sshd reads: owner and mode of the path as the account sees it, and the fingerprints `ssh-keygen -lf` gives. The account
+# controls it, so it is read under KEY_PL's bounds and a timeout. A symlink is followed only along levels of root or the
+# account. A file refused there (not a regular file, below /proc, /sys or /dev, over 1 MiB, past its time) is listed
+# with owner, mode, no keys and `refused` with its code (security review condition, decided by the orchestrator,
+# 2026-11-15), and named in the journal. A refusal never stops the run, since an account could stop every holder with
+# its own key file; and it is never a file without keys, since sshd may read a key the reporter did not.
+key_file_json() {
+  local path=$1 uid=$2 rights=$3 out rc=0 list="" owner="" mode="" refused="" root_uid=0 owners=- tag
+  if [[ -n $FIXTURE ]]; then root_uid=$FIXTURE_UID owners=$FIXTURE/owners; fi
+  out=$(timeout --kill-after=2 "$KEY_FILE_SECONDS" perl -e "$KEY_PL" -- "$ROOT$path" "$KEY_FILE_MAX" "$uid" \
+    "$root_uid" "$owners" "$ROOT" keys "$rights") || rc=$?
+  split_meta "$out"
+  out=$KEY_OUT
+  if ((rc == 66)); then
+    return 0
+  elif ((rc == 124 || rc == 137)); then
+    refused=timeout out="past ${KEY_FILE_SECONDS} s"
+  elif ((rc == 3)) && [[ $out =~ ^refused\ ([a-z-]+)\ (.*)$ ]]; then
+    refused=${BASH_REMATCH[1]} out=${BASH_REMATCH[2]}
+  elif ((rc != 0)); then
+    die 5 "$path: reading the key file failed"
+  fi
+  # Owner and mode come from KEY_PL's stat with the rights of the account, as StrictModes sees them. A file the account
+  # cannot stat or open, or one past its time before the stat, has none to show and stands as unreadable; a magic link
+  # or symlink loop on a level stays unsafe-path, without owner and mode (security review, decided by the orchestrator,
+  # 2026-11-15).
+  no_meta "$path" "$refused"
+  if [[ -z $KEY_META && $refused != unsafe-path ]]; then refused=unreadable; fi
+  if [[ -n $KEY_META && $refused != unreadable ]]; then
+    IFS=$'\t' read -r tag M_UID M_GID M_USER M_GROUP M_MODE <<<"$KEY_META"
+    [[ $tag == meta && $M_UID =~ ^[0-9]+$ && $M_GID =~ ^[0-9]+$ && $M_MODE =~ ^[0-7]{4}$ ]] ||
+      die 5 "$path: malformed owner and mode"
+    fixture_owner "$path"
+    owner=$M_USER mode=$M_MODE
+  fi
+  # S5 of the review: past the 64 keys a key file holds in the report, the file is refused like one too large, since an
+  # account writes it and must not be able to stop the run.
+  local -a fps=()
+  if [[ -z $refused && -n $out ]]; then mapfile -t fps <<<"$out"; fi
+  if ((${#fps[@]} > 64)); then refused=too-large out="more than 64 keys"; fi
+  if [[ -n $refused ]]; then
+    warn "$path: key file refused as $refused ($out)"
+    out=""
+  fi
+  local fingerprints=$out
+  while [[ $fingerprints =~ SHA256:[A-Za-z0-9+/]{43} ]]; do
+    list+="${BASH_REMATCH[0]}"$'\n'
+    fingerprints=${fingerprints#*"${BASH_REMATCH[0]}"}
+  done
+  printf '%s' "$list" | jq -Rcs --arg path "$path" --arg owner "$owner" --arg mode "$mode" --arg refused "$refused" \
+    '{path: $path, owner: (if $owner == "" then null else $owner end), mode: (if $mode == "" then null else $mode end),
+      keys: (split("\n") | map(select(length > 0)))}
+      + (if $refused == "" then {} else {refused: $refused} end)'
+}
+
+login_json() {
+  local account=$1 uid=$2 gid=$3 home=$4 shell=$5 config path principals apf akf rights
+  config=$(sshd -T -C "user=$account")
+  rights=$(account_rights "$account" "$uid" "$gid")
+  # Each command substitution its own assignment, so a killed child stops the run rather than giving an empty value.
+  apf=$(sshd_value "$config" authorizedprincipalsfile)
+  akf=$(sshd_value "$config" authorizedkeysfile)
+  principals=$(expand_paths "$apf" "$account" "$uid" "$home" |
+    while IFS= read -r -d '' path; do principals_file_json "$path" "$uid" "$rights"; done | files_json)
+  expand_paths "$akf" "$account" "$uid" "$home" |
+    while IFS= read -r -d '' path; do key_file_json "$path" "$uid" "$rights"; done |
+    jq -cs --arg account "$account" --argjson uid "$uid" --argjson gid "$gid" --arg shell "$shell" --argjson principals "$principals" \
+      '{account: $account, uid: $uid, gid: $gid, shell: $shell, key_files: ., principals: $principals}
+        | select(($shell | IN("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false") | not)
+          or (.key_files | length > 0) or (.principals | length > 0))'
+}
+
+# S1, S14: uid 0, the root-equal groups and `docker` with their primary members, sshd's four values, every account with
+# a login shell or with key or principals files: sshd takes keys of an account without a shell too, as for `ssh -N -L`
+# (decided by the orchestrator, 2026-11-15); the shell stays information. An empty shell is /bin/sh (passwd(5)), a login
+# shell (R40).
+collect_accounts() {
+  local passwd groups config ca account uid gid home shell logins ca_json=null akf akc apf
+  passwd=$(getent passwd)
+  groups=$(getent group)
+  config=$(sshd -T)
+  akf=$(sshd_value "$config" authorizedkeysfile)
+  akc=$(sshd_value "$config" authorizedkeyscommand)
+  apf=$(sshd_value "$config" authorizedprincipalsfile)
+  logins=$(printf '%s\n' "$passwd" | while IFS=: read -r account _ uid gid _ home shell; do
+    [[ -n $account ]] || continue
+    [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || die 5 "the passwd entry of $account has no numeric uid or gid"
+    login_json "$account" "$uid" "$gid" "$home" "$shell"
+  done | jq -cs 'sort_by(.account)')
+  ca=$(sshd_value "$config" trustedusercakeys)
+  if [[ -n $ca && $ca != none ]]; then
+    ca_json=$(key_file_json "$ca" 0 -)
+    [[ -n $ca_json ]] || ca_json=null
+  fi
+  printf '%s\n%s' "$logins" "$ca_json" | jq -cn --arg passwd "$passwd" --arg groups "$groups" \
+    --arg akf "$akf" --arg akc "$akc" --arg tuc "$ca" --arg apf "$apf" '
+    input as $logins | input as $ca
+    | ($passwd | split("\n") | map(select(length > 0) | split(":"))) as $pw
+    | ($groups | split("\n") | map(select(length > 0) | split(":"))) as $gr
+    | def members($name): ([$gr[] | select(.[0] == $name)] | first) as $g
+        | if $g == null then null else ((($g[3] // "") | split(",") | map(select(length > 0)))
+            + [$pw[] | select(.[3] == $g[2]) | .[0]]) | unique end;
+    {uid0: ([$pw[] | select(.[2] == "0") | .[0]] | unique),
+     root_groups: ([$ARGS.positional[] as $name | members($name) as $m | select($m != null) | {group: $name, members: $m}]
+       | sort_by(.group)),
+     sshd: {authorizedkeysfile: $akf, authorizedkeyscommand: $akc, trustedusercakeys: $tuc, authorizedprincipalsfile: $apf},
+     ca_keys: $ca, login: $logins, docker_group: (members("docker") // [])}' --args "${ROOT_GROUPS[@]}"
+}
+
+# --- units --------------------------------------------------------------------------------------------------------------
+
+unit_json() {
+  local unit=$1 show line fragment="" drop_ins="" env_files="" path fragment_json=null drops_json envs_json
+  local -a drops=() envs=()
+  show=$(systemctl show --property=FragmentPath,DropInPaths,EnvironmentFiles -- "$unit")
+  while IFS= read -r line; do
+    case $line in
+      FragmentPath=*) fragment=${line#FragmentPath=} ;;
+      DropInPaths=*) drop_ins=${line#DropInPaths=} ;;
+      EnvironmentFiles=*)
+        path=${line#EnvironmentFiles=}
+        env_files+="${path%% (*} "
+        ;;
+    esac
+  done <<<"$show"
+  if [[ -n $fragment ]] && exists "$fragment"; then fragment_json=$(emit_file "$fragment" | files_json | jq -c '.[0]'); fi
+  read -r -a drops <<<"$drop_ins"
+  read -r -a envs <<<"$env_files"
+  drops_json=$(files_value "${drops[@]}")
+  envs_json=$(files_value "${envs[@]}")
+  printf '%s\n%s\n%s' "$fragment_json" "$drops_json" "$envs_json" |
+    jq -cs --arg unit "$unit" '{unit: $unit, fragment: .[0], drop_ins: .[1], environment_files: .[2]}'
+}
+
+collect_units() {
+  local unit
+  for unit in "${REPORTER_UNITS[@]}" "${UNITS[@]}"; do unit_json "$unit"; done | jq -cs 'unique_by(.unit)'
+}
+
+# --- mounts, stores, overlays, snaps, special files --------------------------------------------------------------------
+
+read_mounts() {
+  local info line in_section=0
+  # The host's mount table (PID 1), not the unit's: its sandbox adds mounts of its own (S6).
+  MOUNTS=$(findmnt --task 1 --json --list --output TARGET,SOURCE,FSTYPE,VFS-OPTIONS,FS-OPTIONS | jq -c '.filesystems')
+  info=$(docker info --format '{{json .}}')
+  DOCKER_ROOT=$(printf '%s' "$info" | jq -r '.DockerRootDir')
+  plain_path "$DOCKER_ROOT" || die 5 "Docker's root is no plain absolute path"
+  if exists "$CONTAINERD_CONFIG"; then
+    while IFS= read -r line; do
+      if [[ $line =~ ^[[:space:]]*\[ ]]; then in_section=1; fi
+      if ((in_section == 0)) && [[ $line =~ ^[[:space:]]*root[[:space:]]*=[[:space:]]*\"([^\"]+)\" ]]; then
+        CONTAINERD_ROOT=${BASH_REMATCH[1]}
+      fi
+    done <"$ROOT$CONTAINERD_CONFIG"
+  fi
+  plain_path "$CONTAINERD_ROOT" || die 5 "containerd's root is no plain absolute path"
+}
+
+# S13: owner and mode of both roots and of the directories that hold their overlays.
+collect_stores() {
+  local path
+  for path in "$DOCKER_ROOT" "$DOCKER_ROOT/overlay2" "$CONTAINERD_ROOT" "$CONTAINERD_ROOT/io.containerd.snapshotter.v1.overlayfs"; do
+    exists "$path" || continue
+    meta "$path"
+    printf '%s\t%s\t%s\n' "$path" "$M_USER" "$M_MODE"
+  done | jq -Rcs 'split("\n") | map(select(length > 0) | split("\t") | {path: .[0], owner: .[1], mode: .[2]}) | unique_by(.path)'
+}
+
+# S28 (security review condition, decided by the orchestrator, 2026-11-15): a level guards when it belongs to root,
+# gives others no x, gives its group no x unless that group is root or root-equal, and has no extended ACL.
+declare -A GUARD_CACHE=()
+guards() {
+  local level=$1 acl
+  if [[ -z ${GUARD_CACHE[$level]+set} ]]; then
+    GUARD_CACHE[$level]=no
+    if exists "$level"; then
+      meta "$level"
+      if [[ $M_TYPE == directory && $M_UID == 0 ]] && (((8#$M_MODE & 8#001) == 0)) &&
+        { in_list "$M_GROUP" "${ROOTISH_GROUPS[@]}" || (((8#$M_MODE & 8#010) == 0)); }; then
+        acl=$(getfacl --skip-base --absolute-names --omit-header -- "$ROOT$level") || die 5 "$level: getfacl failed"
+        if [[ -z $acl ]]; then GUARD_CACHE[$level]=yes; fi
+      fi
+    fi
+  fi
+  [[ ${GUARD_CACHE[$level]} == yes ]]
+}
+
+guarded() {
+  local path=$1
+  while [[ $path != / ]]; do
+    path=${path%/*}
+    [[ -n $path ]] || path=/
+    if guards "$path"; then return 0; fi
+  done
+  return 1
+}
+
+# S23: every path of every overlay mount (target, each lowerdir, the upperdir) without a guarding level above it.
+# Docker's overlay2 names its lower layers relative to its storage directory, so a relative path is taken from there.
+collect_overlays() {
+  local path list count
+  list=$({
+    printf '%s' "$MOUNTS" | jq -j '[.[] | select(.fstype == "overlay") | .target,
+        ((.["fs-options"] // "") | split(",")[] | select(startswith("lowerdir=") or startswith("upperdir="))
+          | sub("^(lowerdir|upperdir)="; "") | split(":")[])] | unique | .[] | . + "\u0000"' |
+      while IFS= read -r -d '' path; do
+        [[ $path == /* ]] || path=$DOCKER_ROOT/overlay2/$path
+        if ! guarded "$path"; then jq -cn --arg path "$path" '$path'; fi
+      done
+    # S28 for the stores (decided by the orchestrator, 2026-11-15): a directory that holds a store's overlays and breaks
+    # the rule itself is listed here too, since `stores` carries no group and no ACL; signing refuses the entry.
+    for path in "$DOCKER_ROOT/overlay2" "$CONTAINERD_ROOT/io.containerd.snapshotter.v1.overlayfs"; do
+      exists "$path" || continue
+      if ! guards "$path"; then jq -cn --arg path "$path" '$path'; fi
+    done
+  } | jq -cs 'unique')
+  count=$(printf '%s' "$list" | jq 'length')
+  # R17 (review condition, decided by the orchestrator, 2026-11-15): more than a report holds is no report at all, its
+  # cause named here, rather than a report the service refuses as unreadable.
+  ((count <= OVERLAYS_MAX)) || die 4 "$count overlay paths have no guarding level, more than the $OVERLAYS_MAX a report holds; no report written. Fix the modes of the store directories (docs/guide/host-integrity.md)"
+  printf '%s' "$list"
+}
+
+# S21: a snap is known by its mount entry only: squashfs, /snap/<name>/<revision>, source under /var/lib/snapd/snaps/.
+readonly JQ_SNAP='def snap_mount: .fstype == "squashfs" and (.target | test("^/snap/[a-z0-9][a-z0-9-]{0,39}/x?[0-9]{1,10}$"))
+  and ((.source // "") | startswith("/var/lib/snapd/snaps/"));'
+
+collect_snaps() {
+  local name revision current
+  printf '%s' "$MOUNTS" | jq -j "$JQ_SNAP"' [.[] | select(snap_mount) | .target | split("/") | [.[2], .[3]]] | group_by(.[0])[]
+      | .[0][0] + "\u0000" + (map(.[1]) | join(" ")) + "\u0000"' |
+    while IFS= read -r -d '' name && IFS= read -r -d '' revision; do
+      if [[ $revision == *" "* ]]; then
+        # snapd keeps earlier revisions mounted; the one `current` names is the snap's revision.
+        current=$(readlink -- "$ROOT/snap/$name/current") || current=""
+        [[ -n $current && " $revision " == *" $current "* ]] || die 5 "snap $name has several revisions mounted and none named by current"
+        revision=$current
+      fi
+      printf '%s\t%s\n' "$name" "$revision"
+    done | jq -Rcs 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], revision: .[1]}) | sort_by(.name)'
+}
+
+# The walk of special files over one mount (S6, b4; security review blocker, verified, decided by the orchestrator,
+# 2026-11-15): GNU find stops with an error when a directory vanishes before it is opened, and getcap's lines cannot
+# carry a name with a line feed, so an account could stop every run or forge a line. This walker enters each directory
+# by a descriptor opened with O_NOFOLLOW and fchdir, compares device and inode with its lstat, reads every entry
+# relative to it, never follows a symlink and stays on the start's device (-xdev). An entry gone meanwhile (ENOENT,
+# ENOTDIR) or a directory swapped since its lstat is skipped; every other error stops it (exit 5). It reads
+# `security.capability` itself (lgetxattr, x86_64 and aarch64) and counts capabilities only with rootid 0: a v3 entry an
+# account set in its own user namespace has no effect on the host. Per setuid, setgid or capability file it writes
+# path, device, inode, uid, gid, group, mode and the capabilities as text, each field ended by NUL.
+# No level holds a descriptor (security review finding, decided by the orchestrator, 2026-11-15): an account could nest
+# more directories than the soft limit of nofile allows, and no depth bound may leave a subtree out, whoever owns it
+# (S30 names what a walk can still miss). The walker closes a directory's descriptor once it is in it and its listing once read, so at most two are open at
+# a time; it returns by chdir("..") and compares device and inode of where it lands with the parent it left. A parent
+# that differs (the directory was renamed elsewhere during the walk) stops the run, fail closed, as does EMFILE or
+# ENFILE. A directory removed while the walker is in it still leads back to its old parent.
+# It walks iteratively with a stack of its own (S29 of the security review, decided by the orchestrator, 2026-11-15):
+# a frame holds the subdirectories still to walk, never a full path, and the path is one buffer, so the memory grows
+# with the names an account made, not with the square of its depth.
+# It writes only files S17 reports (S32, security review blocker, decided by the orchestrator, 2026-11-15): uid 0, gid
+# 0 or a root-equal group, or capabilities that count. An account could otherwise make it write a long path for each
+# of its own setuid files and make bash hold them all; a reported path past the 4095 bytes of the schema stops the walk
+# here, named. It also reads its memory every 4096 entries of a listing (S33), so a single very wide directory is named
+# too before the kernel ends the run.
+# Arguments: walk, the fixture's root prefix (empty on a host), a fixture table of xattrs (`-` on a host), the memory
+# budget in MiB, the fixture's owners table (`-` on a host), the uid and gid that stand for root (0 on a host), the
+# root-equal groups separated by commas, the start, the paths to prune.
+# shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
+readonly WALK_PL='
+use strict; use Fcntl qw(:DEFAULT :mode); use Config; use POSIX ();
+$SIG{__DIE__} = sub { return if $^S; print STDERR "walk: $_[0]"; exit 5; };
+my (undef, $root, $table_file, $budget_mib, $owners_file, $root_uid, $root_gid, $rootish_groups, $start, @prune) = @ARGV;
+my %prune = map { $_ => 1 } @prune;
+my %prune_len = map { length($_) => 1 } @prune;
+my $path = $start;
+my $seen = 0;
+my $page_size = POSIX::sysconf(POSIX::_SC_PAGESIZE());
+$SIG{TERM} = sub { fail(shown($path) . ": stopped by SIGTERM, the timeout or a stop of the unit"); };
+# Every 256 directories the walker reads its own resident size and stops below the MemoryMax of the unit, naming where
+# it stood, rather than being killed by the kernel without a word.
+sub check_memory {
+  open(my $m, "<", "/proc/self/statm") or fail("cannot read /proc/self/statm: $!");
+  my (undef, $resident) = split / /, scalar <$m>;
+  close($m);
+  $resident * $page_size <= $budget_mib * 1048576
+    or fail(shown($path) . ": the walk passed its memory budget of $budget_mib MiB");
+}
+sub shown {
+  my ($s) = @_;
+  $s = substr($s, 0, 200) . "..." . substr($s, -200) if length($s) > 400;
+  $s =~ s/([\x00-\x1f\x7f])/sprintf("\\x%02x", ord($1))/ge;
+  return $s;
+}
+sub no_fds { return $!{EMFILE} || $!{ENFILE}; }
+my ($arch) = $Config{archname} =~ /^(x86_64|aarch64)-/;
+my %lgetxattr = (x86_64 => 192, aarch64 => 9);
+defined $arch or fail("unsupported architecture $Config{archname}");
+my @names = qw(chown dac_override dac_read_search fowner fsetid kill setgid setuid setpcap linux_immutable
+  net_bind_service net_broadcast net_admin net_raw ipc_lock ipc_owner sys_module sys_rawio sys_chroot sys_ptrace
+  sys_pacct sys_admin sys_boot sys_nice sys_resource sys_time sys_tty_config mknod lease audit_write audit_control
+  setfcap mac_override mac_admin syslog wake_alarm block_suspend audit_read perfmon bpf checkpoint_restore);
+my (%table, %table_len);
+if ($table_file ne "-") {
+  open(my $t, "<", $table_file) or fail("cannot read $table_file");
+  while (my $line = <$t>) {
+    chomp $line; my ($p, $hex) = split /\t/, $line, 2;
+    $table{$p} = pack("H*", $hex);
+    $table_len{length($root . $p)} = 1;
+  }
+}
+my @owners;
+if ($owners_file ne "-") {
+  open(my $t, "<", $owners_file) or fail("cannot read $owners_file");
+  while (my $line = <$t>) {
+    chomp $line;
+    $line =~ m{^/[^\t]*\t[0-9]+\t[0-9]+\t[^\t]+\t[^\t]+\z} or fail("malformed owners line");
+    my @f = split /\t/, $line;
+    push @owners, [$root . $f[0], @f[1, 2, 4]];
+  }
+}
+my %rootish = map { $_ => 1 } split /,/, $rootish_groups;
+sub fail { print STDERR "walk: $_[0]\n"; exit 5; }
+sub gone { return $!{ENOENT} || $!{ENOTDIR}; }
+sub slash { return substr($path, -1) eq "/" ? "" : "/"; }
+sub full { return $path . slash() . $_[0]; }
+sub full_len { return length($path) + length(slash()) + length($_[0]); }
+# Owner, group id and group name of an entry for S17, as the script decides it after the walk: in a fixture the runner
+# stands for root and the owners table names others, an entry ending in / for everything below it. Compared against
+# the path buffer, so no full path is built for a file that is not reported (S32).
+sub owner_of {
+  my ($entry, $uid, $gid) = @_;
+  my $group = getgrgid($gid) // $gid;
+  $uid = 0 if $uid == $root_uid;
+  ($gid, $group) = (0, "root") if $gid == $root_gid;
+  for my $o (@owners) {
+    my ($p, $ouid, $ogid, $ogroup) = @$o;
+    my $hit;
+    if (substr($p, -1) eq "/") {
+      my $dir = substr($p, 0, -1);
+      $hit = substr($path, 0, length($dir)) eq $dir && (length($path) == length($dir) || substr($path, length($dir), 1) eq "/");
+    } else {
+      $hit = full_len($entry) == length($p) && full($entry) eq $p;
+    }
+    ($uid, $gid, $group) = ($ouid, $ogid, $ogroup) if $hit;
+  }
+  return ($uid, $gid, $group);
+}
+sub caps_text {
+  my ($raw) = @_;
+  return undef if length($raw) < 4;
+  my $magic = unpack("V", $raw);
+  my ($rev, $effective) = ($magic & 0xFF000000, $magic & 1);
+  my @w;
+  if ($rev == 0x01000000 && length($raw) == 12) { @w = (unpack("V2", substr($raw, 4)), 0, 0); }
+  elsif ($rev == 0x02000000 && length($raw) == 20) { @w = unpack("V4", substr($raw, 4)); }
+  elsif ($rev == 0x03000000 && length($raw) == 24) { my @v = unpack("V5", substr($raw, 4)); return undef if $v[4] != 0; @w = @v[0 .. 3]; }
+  else { return "malformed"; }
+  my %groups;
+  for my $cap (0 .. 63) {
+    my ($word, $bit) = ($cap < 32 ? 0 : 2, 1 << ($cap % 32));
+    my ($p, $i) = (($w[$word] & $bit) != 0, ($w[$word + 1] & $bit) != 0);
+    next unless $p || $i;
+    my $flags = ($effective && $p ? "e" : "") . ($i ? "i" : "") . ($p ? "p" : "");
+    push @{ $groups{$flags} }, "cap_" . ($names[$cap] // $cap);
+  }
+  return undef unless %groups;
+  return join(" ", map { join(",", @{ $groups{$_} }) . "=$_" } sort keys %groups);
+}
+sub caps_of {
+  my ($name) = @_;
+  if ($table_len{full_len($name)}) {
+    my $host = substr(full($name), length($root));
+    return caps_text($table{$host}) if exists $table{$host};
+  }
+  my ($attr, $buf) = ("security.capability", "\0" x 64);
+  my $n = syscall($lgetxattr{$arch}, $name, $attr, $buf, length($buf));
+  if ($n < 0) { return undef if $!{ENODATA} || $!{EOPNOTSUPP} || gone(); fail(shown(full($name)) . ": cannot read its capabilities: $!"); }
+  return caps_text(substr($buf, 0, $n));
+}
+# Enters a directory by its name in the one the walker is in, which $path already names; false when gone or swapped.
+sub enter {
+  my ($name, $dev, $ino) = @_;
+  my $dh;
+  unless (sysopen($dh, $name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK)) {
+    fail(shown($path) . ": out of file descriptors: $!") if no_fds();
+    return 0 if gone() || $!{ELOOP};
+    fail(shown($path) . ": $!");
+  }
+  my @s = stat($dh);
+  return 0 unless @s && $s[0] == $dev && $s[1] == $ino;
+  chdir($dh) or fail(shown($path) . ": cannot enter: $!");
+  close($dh);
+  return 1;
+}
+# Lists the directory the walker is in: writes its special files and returns its subdirectories still to walk as
+# [name, device, inode]. A full path is built only for a hit, and for a prune entry only at the length of a prune path.
+sub list {
+  my ($dev) = @_;
+  my @dirs;
+  my $d;
+  unless (opendir($d, ".")) {
+    fail(shown($path) . ": out of file descriptors: $!") if no_fds();
+    gone() or fail(shown($path) . ": cannot list: $!");
+    return \@dirs;
+  }
+  while (defined(my $entry = readdir($d))) {
+    next if $entry eq "." || $entry eq "..";
+    check_memory() if ++$seen % 4096 == 0;
+    # A pruned mount is skipped by its name before its lstat: root gets EACCES on the root of a FUSE mount of an
+    # account (R18 of the review, decided by the orchestrator, 2026-11-15).
+    next if $prune_len{full_len($entry)} && $prune{full($entry)};
+    my @l = lstat($entry);
+    if (!@l) { next if gone(); fail(shown(full($entry)) . ": $!"); }
+    if (S_ISDIR($l[2])) {
+      next if $l[0] != $dev;
+      push @dirs, [$entry, $l[0], $l[1]];
+    } elsif (S_ISREG($l[2])) {
+      my $caps = caps_of($entry);
+      next unless ($l[2] & (S_ISUID | S_ISGID)) || defined $caps;
+      my ($uid, $gid, $group) = owner_of($entry, $l[4], $l[5]);
+      next unless defined $caps || $uid == 0 || $gid == 0 || $rootish{$group};
+      my $hit = full($entry);
+      length($hit) - length($root) <= 4095
+        or fail(shown(substr($hit, length($root))) . ": a reported special file has a path longer than the 4095 bytes the schema takes");
+      my $name = getgrgid($l[5]) // $l[5];
+      print join("\0", $hit, $l[0], $l[1], $l[4], $l[5], $name, sprintf("%04o", $l[2] & 07777), $caps // ""), "\0";
+    }
+  }
+  closedir($d);
+  return \@dirs;
+}
+my @s = lstat($start);
+exit 0 if !@s && gone();
+@s or fail(shown($start) . ": $!");
+exit 0 unless S_ISDIR($s[2]);
+enter($start, $s[0], $s[1]) or exit 0;
+# A frame per level: the subdirectories still to walk, device and inode of the level, and the length of $path before
+# its name, so the path is one buffer that grows and shrinks, never a copy per level (S29).
+my @stack = ([list($s[0]), $s[0], $s[1], length($path)]);
+my $entered = 0;
+while (@stack) {
+  my $top = $stack[-1];
+  if (my $next = shift @{ $top->[0] }) {
+    my ($name, $dev, $ino) = @$next;
+    my $len = length($path);
+    $path .= slash() . $name;
+    if (enter($name, $dev, $ino)) {
+      check_memory() if ++$entered % 256 == 0;
+      push @stack, [list($dev), $dev, $ino, $len];
+      next;
+    }
+    substr($path, $len) = "";
+    next;
+  }
+  pop @stack;
+  last unless @stack;
+  chdir("..") or fail(shown($path) . ": cannot return to its parent: $!");
+  my @back = stat(".");
+  @back && $back[0] == $stack[-1][1] && $back[1] == $stack[-1][2]
+    or fail(shown($path) . ": moved to another parent during the walk; no report");
+  substr($path, $top->[3]) = "";
+}
+'
+
+# One walk over one mount within what is left of the walk's timeout; Docker's and containerd's roots and every mount
+# below it pruned (S13). The walker stops itself at WALK_MEMORY_MIB, below MemoryMax=256M of the unit, which leaves
+# room for bash and jq; a fixture may set a smaller budget in walk-memory-mib.
+walk_one() {
+  local target=$1 left rc=0 table=- budget=$WALK_MEMORY_MIB
+  shift
+  left=$((WALK_DEADLINE - SECONDS))
+  ((left > 0)) || die 6 "the walk passed its timeout of $WALK_TIMEOUT s; no report written"
+  if [[ -n $FIXTURE && -f $FIXTURE/xattrs ]]; then table=$FIXTURE/xattrs; fi
+  if [[ -n $FIXTURE && -f $FIXTURE/walk-memory-mib ]]; then read -r budget <"$FIXTURE/walk-memory-mib"; fi
+  local owners=- root_uid=0 root_gid=0 rootish
+  if [[ -n $FIXTURE ]]; then root_uid=$FIXTURE_UID root_gid=$FIXTURE_GID; fi
+  if [[ -n $FIXTURE && -f $FIXTURE/owners ]]; then owners=$FIXTURE/owners; fi
+  rootish=$(IFS=,; printf '%s' "${ROOTISH_GROUPS[*]}")
+  local -a prune=()
+  for skip in "$DOCKER_ROOT" "$CONTAINERD_ROOT" "$@"; do prune+=("$ROOT$skip"); done
+  timeout --kill-after=5 "$left" perl -e "$WALK_PL" -- walk "$ROOT" "$table" "$budget" "$owners" "$root_uid" "$root_gid" \
+    "$rootish" "$ROOT$target" "${prune[@]}" || rc=$?
+  ((rc != 0)) || return 0
+  # timeout exits 124 when it stopped the walk, 128+9 when SIGKILL had to follow; a signal with time left came from
+  # outside, most likely the kernel at the MemoryMax of the unit (S29).
+  if ((rc == 124 || (rc > 128 && SECONDS >= WALK_DEADLINE))); then
+    die 6 "the walk passed its timeout of $WALK_TIMEOUT s; no report written"
+  fi
+  if ((rc > 128)); then
+    die 6 "the walk of $target was killed by signal $((rc - 128)) before its timeout, most likely at the MemoryMax of the unit (the journal shows the kernel's line); no report written"
+  fi
+  die 6 "the walk of $target failed; no report written"
+}
+
+# Calls WALK_FN once per mount to walk: no nosuid, not below Docker's or containerd's root, not a store's overlay and
+# not a snap's squashfs mount (S6, S13, S21), with every other mount below it to prune.
+walk_mounts() {
+  local token target="" fd pid
+  local -a nested=()
+  exec {fd}< <(printf '%s' "$MOUNTS" | jq -j --arg docker "$DOCKER_ROOT" --arg containerd "$CONTAINERD_ROOT" "$JQ_SNAP"'
+    def under($root): . == $root or startswith($root + "/");
+    def store_overlay: .fstype == "overlay" and ([(.["fs-options"] // "") | split(",")[] | select(startswith("upperdir="))
+      | ltrimstr("upperdir=") | select(under($docker) or under($containerd))] | length > 0);
+    [.[] | .target] as $all
+    | .[] | select(((.["vfs-options"] // "") | split(",") | index("nosuid")) == null)
+    | select((.target | under($docker) or under($containerd)) | not) | select(store_overlay | not) | select(snap_mount | not)
+    | .target as $t | ["T", $t] + [$all[] | select(. != $t and ($t == "/" or startswith($t + "/")))] + ["E"]
+    | map(. + "\u0000") | add')
+  pid=$!
+  while IFS= read -r -d '' -u "$fd" token; do
+    case $token in
+      T) target="" nested=() ;;
+      E) "$WALK_FN" "$target" "${nested[@]}" ;;
+      *) if [[ -z $target ]]; then target=$token; else nested+=("$token"); fi ;;
+    esac
+  done
+  exec {fd}<&-
+  wait "$pid" || die 5 "reading the mount table failed"
+}
+
+# S17 on what the walk saw: owned by root, of a root or root-equal group, or with capabilities.
+reported() {
+  local path=$1 uid=$2 gid=$3 group=$4 caps=$5
+  [[ -z $caps ]] || return 0
+  M_UID=$uid M_GID=$gid M_USER="" M_GROUP=$group
+  fixture_owner "$path"
+  [[ $M_UID == 0 || $M_GID == 0 ]] || in_list "$M_GROUP" "${ROOTISH_GROUPS[@]}"
+}
+
+# A name the schema refuses (S2 of 4f-1a): C0, DEL, C1, bidi controls, the line and paragraph separators and the other
+# invisible code points. Only root can make a file with such a name that would be reported (root's, a root-equal
+# group's, or with capabilities that count), so the run stops and names it rather than writing a report the service
+# refuses as unreadable.
+readonly JQ_INVISIBLE='test("[\u0000-\u001f\u007f-\u009f­؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮ -  -⁯ㅤ︀-️﻿ﾠ￰-￸]")'
+
+# S6, S17: every setuid, setgid or capability file owned by root, of a root or root-equal group, or with capabilities;
+# hashed from the file opened with O_NOFOLLOW, whose device and inode must be those the walk saw. All records are read
+# before any is checked, and the filter runs on the walk's own data first, so a plain account that swaps, removes or
+# oddly names its own file cannot stop the run (S17); only a file that would be reported and changed stops it.
+collect_special() {
+  WALK_DEADLINE=$((SECONDS + WALK_TIMEOUT))
+  WALK_FN=walk_one walk_mounts | check_special | jq -cs 'sort_by(.path)'
+}
+
+check_special() {
+  local -a paths=() devs=() inos=() uids=() gids=() groups=() caps=()
+  local path dev ino uid gid group mode cap sha i rc
+  while IFS= read -r -d '' path && IFS= read -r -d '' dev && IFS= read -r -d '' ino && IFS= read -r -d '' uid &&
+    IFS= read -r -d '' gid && IFS= read -r -d '' group && IFS= read -r -d '' mode && IFS= read -r -d '' cap; do
+    paths+=("${path#"$ROOT"}") devs+=("$dev") inos+=("$ino") uids+=("$uid") gids+=("$gid") groups+=("$group") caps+=("$cap")
+  done
+  for i in "${!paths[@]}"; do
+    path=${paths[i]} dev=${devs[i]} ino=${inos[i]} cap=${caps[i]}
+    if ! reported "$path" "${uids[i]}" "${gids[i]}" "${groups[i]}" "$cap"; then continue; fi
+    rc=0
+    jq -en --arg path "$path" '$path | '"$JQ_INVISIBLE" >/dev/null || rc=$?
+    ((rc != 0)) || die 5 "a reported special file has a control or invisible character in its name: $(printf '%q' "$path")"
+    ((rc == 1)) || die 5 "checking the name of a special file failed"
+    if ! exists "$path"; then die 5 "$path changed between the walk and its check"; fi
+    meta "$path"
+    [[ "$M_DEV $M_INO" == "$dev $ino" ]] || die 5 "$path changed between the walk and its check"
+    sha=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$path" "$dev" "$ino" sha256sum -b) || die 5 "$path: refused, not the file the walk saw"
+    jq -cn --arg path "$path" --arg mode "$M_MODE" --arg owner "$M_USER" --arg group "$M_GROUP" --arg sha "${sha%% *}" \
+      --arg caps "$cap" '{path: $path, mode: $mode, owner: $owner, group: $group, sha256: $sha,
+        caps: (if $caps == "" then null else $caps end)}'
+  done
+}
+
+collect_socket() {
+  exists "$DOCKER_SOCKET" || die 5 "the Docker socket $DOCKER_SOCKET does not exist"
+  meta "$DOCKER_SOCKET"
+  jq -cn --arg owner "$M_USER" --arg group "$M_GROUP" --arg mode "$M_MODE" '{owner: $owner, group: $group, mode: $mode}'
+}
+
+# --- the report -----------------------------------------------------------------------------------------------------
+
+# Every bound of IntegrityValues a host can pass is checked here: past one, the run names the list and writes no report.
+# shellcheck disable=SC2016 # jq code, not shell: its variables are jq's.
+readonly JQ_RENDER='
+def bound($name; $max): if length > $max then error("\($name) holds \(length) entries, more than \($max)") else . end;
+input as $docker | input as $accounts | input as $files | input as $units | input as $stores | input as $overlays
+| input as $snaps | input as $special | input as $socket
+| ([$files | to_entries[] | .key as $k | .value | bound("files.\($k)"; 512)] | length) as $_
+| {v: 1, at: $at, values: {
+    image: $docker.image,
+    start: ($docker.start | .env_names |= bound("start.env_names"; 256) | .mounts |= bound("start.mounts"; 64)
+      | .ports |= bound("start.ports"; 64) | .security_opt |= bound("start.security_opt"; 32)),
+    accounts: ($accounts | del(.docker_group) | .uid0 |= bound("accounts.uid0"; 16)
+      | .login |= (bound("accounts.login"; 256) | map(.key_files |= bound("accounts.login.key_files"; 8)))),
+    files: $files,
+    units: ($units | bound("units"; 64)),
+    containers: ($docker.containers | bound("containers"; 128)),
+    stores: ($stores | bound("stores"; 4)),
+    overlays_unguarded: ($overlays | bound("overlays_unguarded"; 64)),
+    snaps: ($snaps | bound("snaps"; 256)),
+    docker_group: ($accounts.docker_group | bound("docker_group"; 64)),
+    docker_socket: $socket,
+    special: ($special | bound("special"; 1024))}}'
+
+write_report() {
+  local at
+  at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  TMP_REPORT=$(mktemp -p "$ROOT$REPORT_DIR" .report.XXXXXXXX)
+  printf '%s\n' "$@" | jq -cn --arg at "$at" "$JQ_RENDER" >"$TMP_REPORT" || die 7 "a list is past its bound; no report written"
+  # S5 of the review: the service reads at most 64 KiB, so a larger report is no report, its cause named here.
+  local size
+  size=$(stat -c %s -- "$TMP_REPORT")
+  ((size <= REPORT_MAX)) || die 7 "report.json holds $size bytes, more than the $REPORT_MAX the service reads; no report written"
+  chmod 0644 -- "$TMP_REPORT"
+  mv -fT -- "$TMP_REPORT" "$ROOT$REPORT_DIR/report.json"
+  TMP_REPORT=""
+}
+
+# A reported file with a name the schema refuses stops the run (B2), which only root can cause while
+# fs.protected_hardlinks is 1: otherwise an account could link a root setuid file under such a name and stop every run.
+# Only root sets the value, so a run without it stops here rather than at an account's will (decided by the
+# orchestrator, 2026-11-15). fs.protected_symlinks is not needed: the walk and every file root manages are opened
+# without following a symlink, and a key file's symlink is followed only along levels and to a target of root or its
+# account (S6).
+check_hardlinks() {
+  local value="" file=$ROOT/proc/sys/fs/protected_hardlinks
+  if [[ ! -r $file ]] || ! read -r value <"$file"; then die 8 "cannot read /proc/sys/fs/protected_hardlinks; no report written"; fi
+  [[ $value == 1 ]] || die 8 "fs.protected_hardlinks is ${value:-empty}, not 1, so an account could stop every run by a hard link to a root setuid file; set it to 1 (docs/guide/host-integrity.md); no report written"
+}
+
+main() {
+  local docker accounts files units stores overlays snaps special socket groundnote_json docker_values
+  parse_args "$@"
+  check_hardlinks
+  read_config
+  check_tree "$REPORT_DIR" "report directory"
+  # Bash's own temporary files (a large here-string) land in the one directory the unit lets it write.
+  export TMPDIR=$ROOT$REPORT_DIR
+  read_key
+  docker=$(collect_docker)
+  accounts=$(collect_accounts)
+  # A command substitution passed on as an argument loses its exit status; as its own assignment a killed jq stops the
+  # run under errexit instead of leaving groundnote_json out (S35).
+  groundnote_json=$(printf '%s' "$docker" | jq -r '.groundnote_json')
+  files=$(collect_files "$groundnote_json")
+  units=$(collect_units)
+  read_mounts
+  stores=$(collect_stores)
+  overlays=$(collect_overlays)
+  snaps=$(collect_snaps)
+  special=$(collect_special)
+  socket=$(collect_socket)
+  docker_values=$(printf '%s' "$docker" | jq -c 'del(.groundnote_json)')
+  write_report "$docker_values" "$accounts" "$files" "$units" "$stores" "$overlays" "$snaps" "$special" "$socket"
+}
+
+main "$@"
