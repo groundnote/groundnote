@@ -5382,7 +5382,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1 and 4f-1d-2 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file); 4f-1d-3 and 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2 and 4f-1d-3 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file); 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6262,6 +6262,31 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   declined, SSH session, `at` in the future, R17, S5, the re-sign after a moved head and the three refused variants
   before and under the lock, two scopes, a key of neither, one entry per scope, a holder's key of another pinned
   scope, a file of another draft and 512, a broken signature, the lock, help).
+- **As built, 4f-1d-3** (2026-11-15): `--expect <file>` of `verify` and `sign` in `src/ops/cli-sealed-manifest.ts`
+  (`readManifestExpect`, `expectMismatch`, checked in `checkDraft`), `release.yml` and `release-notes.sh` with
+  `image-digest.txt` (b6). Readings of the builder, **proposed** (for the orchestrator): (a) the expectation file is
+  `groundnote-sealed-manifest-expect/1` = `{format, instance, image_digest, keys: [{account, fingerprint}], ca_keys:
+  [fingerprint]}`, all fields required, a regular file of the own user closed to group and others, read up to 1 MiB,
+  with the codes of `sealed chain verify --expect` (`sealed-expect-permissions`, `sealed-expect-invalid`, exit 1); the
+  release's `image-digest.txt` is not itself the expectation, its line is copied into `image_digest`, since the
+  fingerprints belong in the same file; (b) "the fingerprints the setup guide lists" are read as the SSH key
+  fingerprints of 16.14 4f-1 (root's and the admin's `authorized_keys`), widened to every login account's key files and
+  to `TrustedUserCAKeys`, per account, compared as sets as `sealed chain verify` does: a key nobody expected and an
+  expected key the draft lacks are both `sealed-manifest-mismatch` with `reason` `expect`, exit 3; principals files
+  carry no fingerprint and are not compared; (c) only the digest after `@` of `image.repo_digest` is compared, not the
+  repository name, since the digest is the content address and a mirror names another repository; `containers` is not
+  compared; (d) `image-digest.txt` holds one line `sha256:<64 hex>`, the `digest` output of `docker/build-push-action`
+  (the index of the multi-arch push), passed to the release job as a job output and through the environment;
+  `release-notes.sh <version> [changelog] [image-digest-file]` refuses a file of another form (exit 1), so no release
+  names a wrong digest, and appends a section "Image digest"; (e) the order in `checkDraft`: after the refused files and
+  the stores, so a refused key file, whose keys are unknown, is named as refused, not as a missing key; `sign` reads
+  `--expect` after the SSH session check and compares before anything is asked; (f) `--json` of `verify` and `sign`
+  carries `expected` (true when `--expect` was compared), and without `--expect` a first manifest names that neither
+  the image digest nor the fingerprints were compared. No allowlist of `test/ops/cli-json.test.ts` changes: no new
+  `JSON.stringify`, stdout, stderr or prompt. Tests: `test/ops/sealed-manifest.test.ts` (matching, image digest of
+  another release, unexpected and missing keys and CA keys, a key under another account, a refused key file first,
+  permissions, instance and form of the file, `sign` signing nothing on a mismatch), `test/scripts/release-notes.test.ts`
+  (new).
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 
