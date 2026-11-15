@@ -189,16 +189,19 @@ describe("P1 no update reaches a committed row", () => {
   /**
    * The other allowed update: a person decides an open move request once, and its request text stays. Once an end
    * of the request (entity, from or to parent) is redacted, the person's words are stored only as the marker
-   * (docs/redaction.md section 2), so a decision reason other than NULL or the marker is refused.
+   * (docs/redaction.md section 2), so a decision reason other than NULL or the marker is refused. A request to a
+   * redacted parent can only be declined (scope 0049).
    */
   function isDecideOnce(table: string, row: Row, next: Map<string, unknown>, changed: ReadonlySet<string>, tombstoned: ReadonlySet<string>): boolean {
     if (table !== "move_request" || row.status !== "open") return false;
     const status = next.get("status");
     const decided = ["status", "decided_by", "decided_by_identity", "decided_at", "decision_reason", "new_version"];
     const words = after(row, next, "decision_reason");
-    const endRedacted = [row.entity_id, row.from_parent, row.to_parent].some((end) => end !== null && tombstoned.has(`entity/${String(end)}`));
+    const isRedacted = (end: Row[string] | undefined): boolean => end !== null && tombstoned.has(`entity/${String(end)}`);
+    const endRedacted = [row.entity_id, row.from_parent, row.to_parent].some(isRedacted);
     const wordsAllowed = words === null || words === REDACTED_TEXT || !endRedacted;
-    return status !== undefined && status !== "open" && wordsAllowed && onlyChanges(changed, decided);
+    const statusAllowed = status === "declined" || !isRedacted(row.to_parent);
+    return status !== undefined && status !== "open" && wordsAllowed && statusAllowed && onlyChanges(changed, decided);
   }
 
   /** An update of one row by column name, in the shape the property draws: column and row are looked up, not fixed. */
@@ -213,10 +216,13 @@ describe("P1 no update reaches a committed row", () => {
   // with words on a request whose entity is redacted), a decline with words and one with the marker, each with one
   // end redacted. Then allowed updates that write a frame column as text the column's affinity turns into the number
   // the row holds: `'1'` and `' 1'` on INTEGER columns of the open request, `'0.7'` on the REAL confidence of an open link.
+  // In between, an apply and a decline with the marker on a request whose target parent is redacted (scope 0049).
   const examples: [ReturnType<typeof byName>][] = [
     [byName("move_request", "acme-q0001", ["entity/acme-e0004"], { status: "", decision_reason: "" })],
     [byName("move_request", "acme-q0001", ["entity/acme-e0001"], { ...decline, decision_reason: "bleibt" })],
     [byName("move_request", "acme-q0001", ["entity/acme-e0003"], { ...decline, decision_reason: REDACTED_TEXT })],
+    [byName("move_request", "acme-q0001", ["entity/acme-e0001"], { ...decline, status: "applied", new_version: "2", decision_reason: REDACTED_TEXT })],
+    [byName("move_request", "acme-q0001", ["entity/acme-e0001"], { ...decline, decision_reason: REDACTED_TEXT })],
     [byName("move_request", "acme-q0001", [], { ...decline, decision_reason: "bleibt", base_version: "1" })],
     [byName("move_request", "acme-q0001", [], { ...decline, decision_reason: "bleibt", subtree_size: " 1" })],
     [byName("link", "acme-l0001", [], { valid_to: AT, confidence: "0.7" })],
@@ -282,6 +288,39 @@ describe("P1 no update reaches a committed row", () => {
       db.prepare("UPDATE link SET valid_to = ? WHERE id = 'acme-l0001'").run(AT);
       expect(db.prepare("SELECT reason, evidence, valid_to FROM link WHERE id = 'acme-l0001'").get()).toEqual({ reason: REDACTED_TEXT, evidence: null, valid_to: AT });
       expect(failure(() => db.prepare("UPDATE link SET valid_to = ? WHERE id = 'acme-l0001'").run("2026-11-07T12:00:00Z"))).toBe("append-only");
+    });
+  });
+});
+
+describe("P1 a move request to a redacted parent can only be declined (scope 0049)", () => {
+  const db = scope();
+  const decided = "decided_by = 'person:1', decided_by_identity = 'anna@example.org', decided_at = ?";
+  const apply = db.prepare(`UPDATE move_request SET status = 'applied', ${decided}, new_version = 2 WHERE id = 'acme-q0001'`);
+  const decline = db.prepare(`UPDATE move_request SET status = 'declined', ${decided}, decision_reason = ? WHERE id = 'acme-q0001'`);
+  const status = (): unknown => db.prepare("SELECT status FROM move_request WHERE id = 'acme-q0001'").pluck().get();
+
+  it("an apply aborts with append-only once the target parent is redacted", () => {
+    rolledBack(db, () => {
+      tombstone(db, "entity/acme-e0001");
+      expect(failure(() => apply.run(AT))).toBe("append-only");
+      expect(status()).toBe("open");
+    });
+  });
+
+  it("a decline with the marker passes on a redacted target parent, one with words does not", () => {
+    rolledBack(db, () => {
+      tombstone(db, "entity/acme-e0001");
+      expect(failure(() => decline.run(AT, "bleibt"))).toBe("append-only");
+      expect(failure(() => decline.run(AT, REDACTED_TEXT))).toBeNull();
+      expect(status()).toBe("declined");
+    });
+  });
+
+  it("an apply still passes when only the source parent is redacted", () => {
+    rolledBack(db, () => {
+      tombstone(db, "entity/acme-e0003");
+      expect(failure(() => apply.run(AT))).toBeNull();
+      expect(status()).toBe("applied");
     });
   });
 });
