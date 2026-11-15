@@ -42,6 +42,8 @@ export interface SigningStart {
   keyFile: string;
   strict: StrictRecipientSet;
   store: PinStore;
+  /** The public key of `key`, as parsed and found among the signers. */
+  publicKey: SshPublicKey;
 }
 
 /**
@@ -60,5 +62,5 @@ export function signingStart(io: CommandIo, input: { key: string; sshKeygen: str
   if (!publicKey.success || !pinned.set.signers.some((s) => s.key === publicKey.data)) {
     throw new CommandError("sealed-operation-signer", `the key is no signer of the pinned strict epoch ${String(pinned.set.epoch)} of ${input.scope}`);
   }
-  return { keygen: keygen.path, keyFile, strict: pinned.set, store };
+  return { keygen: keygen.path, keyFile, strict: pinned.set, store, publicKey: publicKey.data };
 }
