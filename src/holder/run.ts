@@ -10,6 +10,7 @@ import { ageDecrypter, trustedAge, type DecryptPort } from "./decrypt.js";
 import type { EventInput } from "./event-schema.js";
 import { alarmEvents, BoundedOnce, Notifier } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
+import { IntegrityGate, INTEGRITY_PATH } from "./integrity-gate.js";
 import { holderHost, readMachineId } from "./lock.js";
 import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
@@ -21,7 +22,7 @@ import { DeferredBlobs, VerifyMemory, verifyRound, type VerifyDeps } from "./ver
  * `groundnote keyholder run` and `first-use` (docs/architecture.md §16.14 4d-2): the always-on holder's process. It
  * holds the lock of `state_dir`, says hello with its `state_id`, polls its chains and pins, watches `stop.d/` on a
  * timer of its own, sends events and its heartbeat, and verifies the `standard` blobs the host serves (4e-2), also
- * while a stop stands. It releases and re-seals nothing yet: those gates come with 4i and 4j, and while `fresh` is true
+ * while a stop stands; with `integrity_gate` set it runs the integrity gate (16.16 4f-1e-2). It releases and re-seals nothing yet: those gates come with 4i and 4j, and while `fresh` is true
  * or a stop stands they stay shut.
  */
 
@@ -97,6 +98,8 @@ interface Loop {
   alarmed: BoundedOnce;
   /** Null when `age` of the holder's file did not pass its check: the holder runs, but attests nothing. */
   verify: { deps: VerifyDeps; deferred: DeferredBlobs } | null;
+  /** Null unless the holder's file sets `integrity_gate`: then the holder neither asks nor writes nor stops for it. */
+  integrity: IntegrityGate | null;
 }
 
 /** Spools and sends events without holding up the caller; a failure to spool is logged by its class, never lost silently. */
@@ -218,7 +221,14 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     typeof decrypt === "function"
       ? { deps: { keygen: ctx.keygen, instance: config.instance, holder: config.holder, signingKey: config.signing_key, signEnv: runtime.signEnv, state, decrypt, memory: new VerifyMemory(), now: runtime.now }, deferred: new DeferredBlobs() }
       : null;
-  const loop: Loop = { runtime, state, notifier, ctx, machine, verify, process: randomBytes(16).toString("hex"), alarmed: new BoundedOnce(), client: new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now }) };
+  const client = new HolderClient({ config, keygen: ctx.keygen, signEnv: runtime.signEnv, now: runtime.now });
+  const alarmed = new BoundedOnce();
+  const sendTo = (events: readonly EventInput[]): Promise<void> => send({ notifier, runtime }, events);
+  const integrity =
+    config.integrity_gate === true
+      ? new IntegrityGate({ state, instance: config.instance, keygen: ctx.keygen, now: runtime.now, log: runtime.log, fetch: (cut) => client.request("GET", INTEGRITY_PATH, undefined, cut), send: sendTo, first: (key) => alarmed.first(key), holderKeys: [] })
+      : null;
+  const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client };
   const stopWatching = watchStops(loop, () => {
     stopCheckAt = Date.now();
   });
@@ -239,6 +249,9 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
         await send(loop, [{ code: "sealed-holder-verify-off", reason: decrypt.code }]);
       }
       await poll(loop, signal);
+      if (ended()) break;
+      // After the poll, so the pins the check reads are the newest; the check runs while a stop stands, as verification does.
+      if (loop.integrity !== null) await loop.integrity.round(signal);
       if (ended()) break;
       await notifier.flush();
       await notifier.digestIfDue();

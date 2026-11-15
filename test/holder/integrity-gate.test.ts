@@ -1,0 +1,300 @@
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { HolderConfig, HolderError } from "../../src/holder/config.js";
+import type { EventInput } from "../../src/holder/event-schema.js";
+import { BoundedOnce } from "../../src/holder/events.js";
+import { cachedVerify, INTEGRITY_CHECK_MS, INTEGRITY_OVERDUE_MS, integrityGate, IntegrityGate } from "../../src/holder/integrity-gate.js";
+import type { IntegrityInput, IntegrityOutcome } from "../../src/holder/integrity.js";
+import { CORE_FILES, openState, type OpenedState, type OpenStateInput } from "../../src/holder/state.js";
+import { liftStops, readStops } from "../../src/holder/stop.js";
+import type { verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import { tempDir } from "../support/db.js";
+
+// The integrity gate of 16.16 4f-1e-2 around `checkIntegrity`, whose outcomes 4f-1e-1 tests; here a double gives them.
+// Every directory is a fresh tmpdir, every value invented.
+
+const UID = process.getuid?.() ?? -1;
+const START = new Date("2026-11-15T09:00:00.000Z").getTime();
+const MANIFEST = { seq: 4, at: "2026-11-15T08:50:00.000Z", sha256: "c".repeat(64) };
+
+function stateInput(dir: string): OpenStateInput {
+  return { dir, instance: "inst-a", holder: "h-abcd1234", now: new Date(START), uid: UID, host: { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) } };
+}
+
+function stateDir(): string {
+  return join(tempDir("holder-gate-"), "state");
+}
+
+interface Harness {
+  gate: IntegrityGate;
+  state: OpenedState;
+  events: EventInput[];
+  inputs: IntegrityInput[];
+  clock: { t: number };
+  next: (outcome: IntegrityOutcome | Error) => void;
+  fetches: () => number;
+}
+
+function harness(options: { dir?: string; fetchFails?: boolean; t?: number } = {}): Harness {
+  const dir = options.dir ?? stateDir();
+  const state = openState(stateInput(dir));
+  const clock = { t: options.t ?? START };
+  const events: EventInput[] = [];
+  const inputs: IntegrityInput[] = [];
+  const once = new BoundedOnce();
+  let outcome: IntegrityOutcome | Error = { result: "wait", scopes: [] };
+  let fetched = 0;
+  const gate = new IntegrityGate({
+    state,
+    instance: "inst-a",
+    keygen: "/invented/ssh-keygen",
+    now: () => new Date(clock.t),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    fetch: () => {
+      fetched += 1;
+      return options.fetchFails === true ? Promise.reject(new HolderError("sealed-holder-channel-failed", "invented")) : Promise.resolve({ status: 200, body: {} });
+    },
+    send: (sent) => {
+      events.push(...sent);
+      return Promise.resolve();
+    },
+    first: (key) => once.first(key),
+    holderKeys: [],
+    check: (input) => {
+      inputs.push(input);
+      if (outcome instanceof Error) return Promise.reject(outcome);
+      if (input.fetched.kind === "transport") return Promise.resolve({ result: "failed" });
+      return Promise.resolve(outcome);
+    },
+  });
+  return { gate, state, events, inputs, clock, next: (value) => (outcome = value), fetches: () => fetched };
+}
+
+const signal = new AbortController().signal;
+const holderStops = (dir: string): string[] => [...readStops(dir).stops.values()].flatMap((stop) => (stop?.by === "holder" ? [stop.reason] : []));
+const manifestJson = (dir: string): unknown => JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+
+describe("the switch integrity_gate (decided by the orchestrator, 2026-11-15)", () => {
+  const file = {
+    instance: "inst-a",
+    holder: "h-abcd1234",
+    kind: "always-on",
+    host: { url: "https://10.0.0.2:8443", channel_spki_sha256: "0".repeat(64) },
+    auth_key: "/invented/auth",
+    signing_key: "/invented/signing",
+    ssh_keygen: "/invented/ssh-keygen",
+    identity: "/invented/identity",
+    age: { bin: "/invented/age", plugin: "/invented/age-plugin-se" },
+    state_dir: "/invented/state",
+    heartbeat: { deadman_url: "https://10.0.0.3/ping" },
+    notifier_url: "https://10.0.0.3/events",
+  };
+
+  it("is off unless set to true, and only a boolean is taken", () => {
+    expect(HolderConfig.parse(file).integrity_gate).toBeUndefined();
+    expect(HolderConfig.parse({ ...file, integrity_gate: true }).integrity_gate).toBe(true);
+    expect(HolderConfig.safeParse({ ...file, integrity_gate: "yes" }).success).toBe(false);
+  });
+
+  it("off, integrityGate answers off without a request", async () => {
+    expect(await integrityGate(null, signal)).toBe("off");
+  });
+});
+
+describe("the gate's outcomes (16.16 4f-1e, S4, b1, b8)", () => {
+  it("a deviation adds one stop by the holder with code and reason and raises the alarm once per process", async () => {
+    const h = harness();
+    h.next({ result: "deviation", code: "sealed-manifest-mismatch", reason: "values", fields: ["image"], verified: true });
+    await h.gate.round(signal);
+    expect(holderStops(h.state.dir)).toEqual(["integrity sealed-manifest-mismatch values"]);
+    expect(h.events).toEqual([{ code: "sealed-manifest-mismatch", reason: "values" }]);
+    h.clock.t += INTEGRITY_CHECK_MS;
+    await h.gate.round(signal);
+    expect(holderStops(h.state.dir)).toHaveLength(1);
+    liftStops(h.state.dir, readStops(h.state.dir));
+    await h.gate.checkNow(signal);
+    expect(holderStops(h.state.dir)).toEqual(["integrity sealed-manifest-mismatch values"]);
+    expect(h.events).toHaveLength(1);
+    expect(JSON.stringify(h.events)).not.toContain("image");
+    h.state.release();
+  });
+
+  it("a deviation with reason null names the code alone", async () => {
+    const h = harness();
+    h.next({ result: "deviation", code: "sealed-manifest-seq", reason: null, fields: [], verified: false });
+    await h.gate.round(signal);
+    expect(holderStops(h.state.dir)).toEqual(["integrity sealed-manifest-seq"]);
+    expect(h.events).toEqual([{ code: "sealed-manifest-seq" }]);
+    h.state.release();
+  });
+
+  it("a wait adds no stop, writes nothing and raises sealed-manifest-pin-skew once per scope", async () => {
+    const h = harness();
+    h.next({ result: "wait", scopes: ["acme", "beta"] });
+    await h.gate.round(signal);
+    h.clock.t += INTEGRITY_CHECK_MS;
+    await h.gate.round(signal);
+    expect(holderStops(h.state.dir)).toEqual([]);
+    expect(manifestJson(h.state.dir)).toEqual({ v: 1, seq: null, sha256: null, at: null, since: new Date(START).toISOString() });
+    expect(h.events).toEqual([
+      { code: "sealed-manifest-pin-skew", scope: "acme" },
+      { code: "sealed-manifest-pin-skew", scope: "beta" },
+    ]);
+    h.state.release();
+  });
+
+  it("2 hours of waits without ok add the stop overdue (b8), checked at every round, not only at a check", async () => {
+    const h = harness();
+    h.next({ result: "wait", scopes: [] });
+    await h.gate.round(signal);
+    h.clock.t += INTEGRITY_OVERDUE_MS - 1;
+    await h.gate.round(signal);
+    expect(holderStops(h.state.dir)).toEqual([]);
+    h.clock.t += 1;
+    expect((await h.gate.round(signal)).result).toBe("skipped");
+    expect(holderStops(h.state.dir)).toEqual(["integrity sealed-manifest-report-missing overdue"]);
+    expect(h.events).toEqual([{ code: "sealed-manifest-pin-skew" }, { code: "sealed-manifest-report-missing", reason: "overdue" }]);
+    h.state.release();
+  });
+
+  it("a transport error adds no stop, asks again at the next round, and 2 hours of them add the stop overdue (S4)", async () => {
+    const h = harness({ fetchFails: true });
+    expect((await h.gate.round(signal)).result).toBe("failed");
+    expect((await h.gate.round(signal)).result).toBe("failed");
+    expect(h.fetches()).toBe(2);
+    expect(holderStops(h.state.dir)).toEqual([]);
+    expect(await integrityGate(h.gate, signal)).toBe("refused");
+    h.clock.t += INTEGRITY_OVERDUE_MS;
+    await h.gate.round(signal);
+    expect(holderStops(h.state.dir)).toEqual(["integrity sealed-manifest-report-missing overdue"]);
+    h.state.release();
+  });
+
+  it("an exception of the check closes the gate without a stop and is asked again at the next round", async () => {
+    const h = harness();
+    h.next(new Error("invented"));
+    expect((await h.gate.round(signal)).result).toBe("error");
+    expect(await integrityGate(h.gate, signal)).toBe("refused");
+    expect(holderStops(h.state.dir)).toEqual([]);
+    h.next({ result: "ok", manifest: MANIFEST, repeat: false });
+    expect((await h.gate.round(signal)).result).toBe("ok");
+    h.state.release();
+  });
+});
+
+describe("accepting a manifest (b2, S15, R11/S19)", () => {
+  it("ok writes manifest.json before the event, after-fresh only the first time, a repeat writes nothing, kept over a restart", async () => {
+    const dir = stateDir();
+    const h = harness({ dir });
+    h.next({ result: "ok", manifest: MANIFEST, repeat: false });
+    expect(await integrityGate(h.gate, signal)).toBe("ok");
+    expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: new Date(START).toISOString() });
+    expect(h.events).toEqual([{ code: "sealed-manifest-accepted", reason: "after-fresh" }]);
+    h.next({ result: "ok", manifest: MANIFEST, repeat: true });
+    await h.gate.checkNow(signal);
+    expect(h.events).toHaveLength(1);
+    const later = { seq: 5, at: "2026-11-15T09:30:00.000Z", sha256: "d".repeat(64) };
+    h.next({ result: "ok", manifest: later, repeat: false });
+    await h.gate.checkNow(signal);
+    expect(h.events[1]).toEqual({ code: "sealed-manifest-accepted" });
+    h.state.release();
+    const again = harness({ dir });
+    expect(again.state.acceptedManifest()).toEqual(later);
+    await again.gate.round(signal);
+    expect(again.inputs[0]?.last).toEqual({ seq: 5, sha256: "d".repeat(64) });
+    again.state.release();
+  });
+
+  it("ok resets the 2 hours of b8", async () => {
+    const h = harness();
+    h.next({ result: "ok", manifest: MANIFEST, repeat: false });
+    h.clock.t += INTEGRITY_OVERDUE_MS - 1;
+    await h.gate.round(signal);
+    h.clock.t += INTEGRITY_OVERDUE_MS - 1;
+    await h.gate.round(signal);
+    expect(holderStops(h.state.dir)).toEqual([]);
+    h.state.release();
+  });
+});
+
+describe("a restart never sets back the 2 hours of b8 (security check of 4f-1e-2)", () => {
+  it("never ok: they count from the first start with the gate on, over a restart", async () => {
+    const dir = stateDir();
+    const first = harness({ dir });
+    await first.gate.round(signal);
+    first.state.release();
+    const second = harness({ dir, t: START + INTEGRITY_OVERDUE_MS - 60_000 });
+    await second.gate.round(signal);
+    expect(holderStops(dir)).toEqual([]);
+    second.state.release();
+    const third = harness({ dir, t: START + INTEGRITY_OVERDUE_MS });
+    await third.gate.round(signal);
+    expect(holderStops(dir)).toEqual(["integrity sealed-manifest-report-missing overdue"]);
+    third.state.release();
+  });
+
+  it("after an ok: a restart within the 2 hours stops at the latest 2 hours after that ok", async () => {
+    const dir = stateDir();
+    const okAt = START + 30 * 60_000;
+    const first = harness({ dir, t: okAt });
+    first.next({ result: "ok", manifest: MANIFEST, repeat: false });
+    await first.gate.round(signal);
+    first.state.release();
+    expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: new Date(okAt).toISOString() });
+    const second = harness({ dir, t: okAt + INTEGRITY_OVERDUE_MS - 1 });
+    await second.gate.round(signal);
+    expect(holderStops(dir)).toEqual([]);
+    second.clock.t += 1;
+    await second.gate.round(signal);
+    expect(holderStops(dir)).toEqual(["integrity sealed-manifest-report-missing overdue"]);
+    second.state.release();
+  });
+
+  it("a repeat of the accepted bytes moves the start of the 2 hours and raises no event", async () => {
+    const dir = stateDir();
+    const h = harness({ dir });
+    h.next({ result: "ok", manifest: MANIFEST, repeat: false });
+    await h.gate.round(signal);
+    h.next({ result: "ok", manifest: MANIFEST, repeat: true });
+    h.clock.t += INTEGRITY_CHECK_MS;
+    await h.gate.round(signal);
+    expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: new Date(START + INTEGRITY_CHECK_MS).toISOString() });
+    expect(h.events).toHaveLength(1);
+    h.state.release();
+  });
+});
+
+describe("manifest.json in the state (16.16 4f-1e-2)", () => {
+  it("a state of the layout before it is raised under the lock with an empty manifest.json; unparsable is corrupt", () => {
+    const dir = stateDir();
+    openState(stateInput(dir)).release();
+    rmSync(join(dir, "manifest.json"));
+    const file = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(dir, "state.json"), `${JSON.stringify({ ...file, layout: CORE_FILES.filter((name) => name !== "manifest.json") })}\n`, { mode: 0o600 });
+    const raised = openState(stateInput(dir));
+    raised.release();
+    expect(raised.started).toBe("existing");
+    expect(raised.current().layout).toEqual([...CORE_FILES]);
+    expect(raised.acceptedManifest()).toBeNull();
+    expect(manifestJson(dir)).toEqual({ v: 1, seq: null, sha256: null, at: null, since: null });
+    for (const text of ["{", '{"v":1,"seq":3,"sha256":null,"at":null,"since":null}\n', '{"v":1,"seq":null,"sha256":null,"at":null}\n']) {
+      writeFileSync(join(dir, "manifest.json"), text, { mode: 0o600 });
+      expect(() => openState(stateInput(dir))).toThrow(expect.objectContaining({ code: "sealed-holder-state-corrupt" }) as Error);
+    }
+    rmSync(join(dir, "manifest.json"));
+    expect(() => openState(stateInput(dir))).toThrow(expect.objectContaining({ code: "sealed-holder-state-corrupt" }) as Error);
+  });
+});
+
+describe("one spawn per manifest hash, scope and process", () => {
+  it("the same manifest, signature and signers verify once; another signature spawns again", async () => {
+    const verify = vi.fn<typeof verifySshSignature>(() => Promise.resolve({ ok: false, code: "sealed-signature-invalid" } as Awaited<ReturnType<typeof verifySshSignature>>));
+    const cached = cachedVerify(verify);
+    const input = { keygen: "/invented/ssh-keygen", namespace: "groundnote-sealed-manifest", message: Buffer.from("{}"), signature: "sig-a", signers: ["ssh-ed25519 AAAA"] } as Parameters<typeof verifySshSignature>[0];
+    await cached(input);
+    await cached({ ...input, message: Buffer.from("{}") });
+    await cached({ ...input, signature: "sig-b" });
+    expect(verify).toHaveBeenCalledTimes(2);
+  });
+});

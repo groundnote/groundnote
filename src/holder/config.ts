@@ -7,7 +7,8 @@ import { HolderId, Sha256 } from "../sealed/statements.js";
 /**
  * The holder's file `groundnote-holder.json` (docs/architecture.md §16.14 4d-2), read on the always-on holder's machine
  * only. Strict: a key is admitted in the sub-PR that reads it (R11), so `direct`, `caps`, `endpoints` and
- * `pre_release_check` are refused until 4h and 4i; `identity` and `age` are read by the verification of 4e-2. Paths are
+ * `pre_release_check` are refused until 4h and 4i; `identity` and `age` are read by the verification of 4e-2,
+ * `integrity_gate` by the integrity gate of 16.16 4f-1e-2. Paths are
  * absolute; `state_dir` holds the durable state.
  */
 
@@ -81,6 +82,9 @@ export const HolderConfig = z
     // `fail_url`: the dead-man check's fail endpoint, pinged instead while verification is off (16.14 4e-2).
     heartbeat: z.object({ deadman_url: HttpsUrl, fail_url: HttpsUrl.optional() }).strict(),
     notifier_url: HttpsUrl,
+    // The integrity gate of 16.16 4f-1e-2, off unless `true`: the host answers a holder without `sealed.integrity`
+    // with `503 absent`, which stops it (S4), so the person turns it on once the host reports (decided by the orchestrator, 2026-11-15).
+    integrity_gate: z.boolean().optional(),
   })
   .strict();
 export type HolderConfig = z.infer<typeof HolderConfig>;
