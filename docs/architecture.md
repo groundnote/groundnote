@@ -6128,8 +6128,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 - `verify` and `sign`, in this order: an SSH session refused for `sign` (`sealed-op-forwarded-agent`); the draft parsed
   strict; `instance` equal to `--instance` (`sealed-instance-mismatch`); `seq` above that of the own last signed manifest
   and at most one above it, so a host cannot spend the `seq` range ahead, or the same `seq` again as a re-sign after a
-  moved head (every epoch of the own last kept, at least one higher; R1 of the review of 4f-1d-2, decided by the
-  orchestrator, 2026-11-15) (`sealed-manifest-seq`, S5; the bound S5 of
+  moved head (every epoch of the own last kept, at least one higher or newly named and pinned here; R1 of the review
+  of 4f-1d-2 and S4 of its follow-up round, decided by the orchestrator, 2026-11-15) (`sealed-manifest-seq`, S5; the bound S5 of
   the security review of 4f-1a, security review condition, decided by the orchestrator, 2026-11-15); without an own
   last manifest `seq` is shown and needs a `ja` of its own; per scope and tier the head against the own pin store as `comparePin` does it
   (`sealed-pin-behind` exit 1; `sealed-host-behind-pin`, `sealed-chain-fork` exit 3); `--expect` (the release's image
@@ -6232,14 +6232,24 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   no `auth_key`; doctor names those); (e) a failed check of the own signature is its code with exit 1, not an alarm;
   (g) under the lock the `seq` rule is checked again against `manifest.json` read again, and an alarm there is the
   alarm of `verify`, exit 3 with its `--json` line (R3 of the review of 4f-1d-2); the same bytes leave
-  `manifest.json` unchanged; (i) `--json` prints `{instance, seq, statement_sha256, scopes, signatures, count}`.
+  `manifest.json` unchanged; (i) `--json` prints `{instance, seq, statement_sha256, scopes, signatures, count}`, since
+  the follow-up round with `not_checked_here` (below).
   After the review and the security review of 4f-1d-2 (review and security review condition, decided by the
   orchestrator, 2026-11-15): (h) **re-sign after a moved head** (R1, S1): a draft with the `seq` of the own last and
   other bytes passes when it passes `checkDraft` against the current pins, names every epoch per scope and tier of the
-  own last at the same or a higher epoch, at least one higher, and the same `instance`; it shows the diff against the
+  own last at the same or a higher epoch, at least one higher, and the same `instance`; a scope and tier the own last
+  did not name, named now and pinned here (a first standard epoch, a first head of a scope), counts as higher, since
+  the host answers such a head with `sealed-head-moved` too, and `checkEpochs` holds it to the pin (S4 of the security
+  review of the follow-up round; scopes may join a re-sign, R11; both decided by the orchestrator, 2026-11-15); it
+  shows the diff against the
   own last under the line "re-sign of seq N after head moved", and `verify` names it `resign` in its `--json` line.
   Every other draft with that `seq` and other bytes (an epoch lower or missing, only equal epochs with other content,
-  another instance) stays `sealed-manifest-seq`; so S5 of 4f-1c holds without removing `manifest.json`. (f) **One
+  another instance) stays `sealed-manifest-seq`; so S5 of 4f-1c holds without removing `manifest.json`. After the
+  follow-up round (review and security review condition, decided by the orchestrator, 2026-11-15): `sign` counts only
+  the signatures it checked itself and names the entries of other signers in the file as "not checked here",
+  `--json` `count` and `not_checked_here` (S5); `signingStart` hands on the public key it parsed (`publicKey` of
+  `SigningStart`), so `sign` does not read the `.pub` again (R13); the help names `sealed-statement-future`, exit 1
+  (R12). (f) **One
   entry per scope** (R2): the host takes exactly one signature per scope, so an entry of the same scope by the same
   key (its key blob read from the signature) is replaced, as an ECDSA key or Secretive signs anew each time, and an
   entry by another key is a usage error (exit 2), as are a file of another draft and more than 512 entries; these are
