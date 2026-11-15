@@ -10,7 +10,7 @@ import { jsonLogger } from "../../src/log.js";
 import { bulkConfirm, parseBulk } from "../../src/structure/bulk.js";
 import { decideMoveRequest } from "../../src/structure/move-requests.js";
 import { groupBySource, openMoveRequests, pendingStructure, preselected } from "../../src/structure/pending.js";
-import { reclassify } from "../../src/structure/policy/classify.js";
+import { classifyMove, reclassify } from "../../src/structure/policy/classify.js";
 import { REDACTED_TEXT } from "../../src/db/redaction-columns.js";
 import { tombstone } from "../support/redaction.js";
 import { intakeCreate, intakeLink, intakeMove, intakeUpdate, type IntakeDeps } from "../../src/structure/policy/intake.js";
@@ -456,6 +456,26 @@ describe("waiting items (§6)", () => {
     expect(() => s.db.prepare("UPDATE move_request SET status = 'declined', decision_reason = 'frei' WHERE id = ?").run(second), "free text on an open row").toThrow("append-only");
     expect(openMoveRequests(s.db)).toEqual([]);
     expect(decideMoveRequest(s.db, second, { verdict: "decline", reason: "x" }, s.person)).toMatchObject({ ok: false, error: { code: "redacted" } });
+  });
+
+  it("a request on a redacted entity no longer holds a move above or below it as asked (docs/redaction.md section 2)", () => {
+    const s = setup("autonomous", { subtree_max_nodes: 3 });
+    const home = create(s, "Haus").entity.id;
+    const big = create(s, "Vertrieb", home).entity.id;
+    const team = create(s, "Team 1", big).entity.id;
+    for (const n of [2, 3]) create(s, `Team ${String(n)}`, big);
+    const place = create(s, "Zielbereich").entity.id;
+    intakeMove(s.deps, { id: big, parent_id: place, reason: "reorganisation" }, s.intake);
+    const asked = (id: string): boolean => {
+      const row = loadEntity(s.db, id);
+      if (row === undefined) throw new Error(`no entity ${id}`);
+      return classifyMove(s.db, { row, version: row.version, fromParent: row.parent_id, toParent: place, reason: "neu ordnen" }).exceptions.includes("large-subtree");
+    };
+    expect({ ancestor: asked(home), descendant: asked(team) }).toEqual({ ancestor: true, descendant: true });
+
+    // The redacted entity stays in entity_closure, and its request can never be decided again: it must not hold a move.
+    tombstone(s.db, `entity/${big}`);
+    expect({ ancestor: asked(home), descendant: asked(team) }).toEqual({ ancestor: false, descendant: false });
   });
 
   it("applying a request from a redacted parent keeps the person's words out of every row they would land in", () => {

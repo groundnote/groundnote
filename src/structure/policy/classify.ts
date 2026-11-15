@@ -187,9 +187,13 @@ function moveWasDeclined(db: Db, id: string, to: string | null): boolean {
   return db.prepare(`SELECT 1 AS hit FROM ${REQUESTS_OF_MOVED} AND m.status = 'declined' AND (m.to_parent IS @to OR (m.holds_below = 1 AND ${AT_OR_BELOW("m.to_parent")})) LIMIT 1`).get({ id, to }) !== undefined;
 }
 
-/** A person is being asked about a large move with a part of this in it: this move waits for that answer. */
+/**
+ * A person is being asked about a large move with a part of this in it: this move waits for that answer. A request on a
+ * redacted entity leaves the list and is never decided (docs/redaction.md §2), so no answer comes and it asks nothing.
+ */
 function moveIsAsked(db: Db, id: string): boolean {
-  return db.prepare(`SELECT 1 AS hit FROM ${REQUESTS_OF_MOVED} AND m.status = 'open' LIMIT 1`).get({ id }) !== undefined;
+  const open = `m.status = 'open' AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'entity/' || m.entity_id)`;
+  return db.prepare(`SELECT 1 AS hit FROM ${REQUESTS_OF_MOVED} AND ${open} LIMIT 1`).get({ id }) !== undefined;
 }
 
 function parentUnsettled(db: Db, parentId: string): boolean {
