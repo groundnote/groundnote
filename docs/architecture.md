@@ -6307,8 +6307,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   index digest with `actions/attest-build-provenance` (`subject-name` the image name in GHCR, `subject-digest` the
   `digest` output of the push, `push-to-registry`, no storage record), with `id-token: write` and
   `attestations: write` added to the job; the way to check it, `gh attestation verify
-  oci://ghcr.io/groundnote/groundnote@<digest> -R groundnote/groundnote --signer-workflow
-  groundnote/groundnote/.github/workflows/release.yml --source-ref refs/tags/v<version> --deny-self-hosted-runners`
+  oci://ghcr.io/groundnote/groundnote@<digest> -R groundnote/groundnote --cert-identity
+  https://github.com/groundnote/groundnote/.github/workflows/release.yml@refs/tags/v<version> --source-ref
+  refs/tags/v<version> --deny-self-hosted-runners`
   (every job of `release.yml` runs on `ubuntu-latest`), stands in `docs/releasing.md` and step 7 of the guide before
   the digest is copied into `image_digest`. Attestations need a public repository on the free plan
   (GitHub Enterprise Cloud for private ones), so the attestation applies from the first release after the repository
@@ -6333,7 +6334,15 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   the repository is public, and the release workflow creates no tag (`gh release create --verify-tag`); the immutable releases check reads `--jq .enabled` and
   expects `true` (R2); the image tags exist in GHCR before the attestation, so only a digest from a release counts
   (S3). Follow-up, not taken over (decided by the coordinator, 2026-11-17): the attestation in a job of its own, so
-  the build job holds no `id-token: write` (S4).
+  the build job holds no `id-token: write` (S4). Last round (review and security review condition, decided by the
+  coordinator, 2026-11-17): the verify takes the exact `--cert-identity` of `release.yml` at the release's tag in
+  place of `--signer-workflow`, since `gh` takes only one of them and no minimum `gh` version for the latter is on
+  record (S6); a missing `attestation.txt` proves nothing, only the verify decides (S7); a failed download in the
+  private case stops (R8); releases from the private time keep `attestation.txt` and serve no `--expect` after the
+  switch (R9); the setup check names the bypass "Repository admin" (`RepositoryRole` 5, R7). Residual (S5): the
+  verify proves the origin of a digest, not that it is current, and an older release passes it too; the guide has the
+  operator compare the version with the newest release (`gh release view --json tagName`) and stop on a difference
+  unless an older release is chosen on purpose, and then only the latest release receives security fixes.
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 

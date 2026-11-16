@@ -19,7 +19,9 @@ HMAC-SHA-256 with the reporter's own key.
 - A Linux host with systemd, Docker and the Groundnote container from [Install with Docker](install-docker.md),
   started by the release's image digest (`ghcr.io/groundnote/groundnote@sha256:<digest>`), not by a tag: the report
   needs the digest, and a run without one writes no report.
-- On your own machine, for step 7: the [GitHub CLI](https://cli.github.com/) `gh`, logged in (`gh auth status`), to
+- On your own machine, for step 7: the [GitHub CLI](https://cli.github.com/) `gh` with the command
+  `gh attestation verify` and its flags `--cert-identity`, `--source-ref` and `--deny-self-hosted-runners`
+  (`gh attestation verify --help` lists them), logged in (`gh auth status`), to
   check the release's image digest.
 - `jq` and `getfacl`. On Debian and Ubuntu:
 
@@ -172,16 +174,26 @@ HMAC-SHA-256 with the reporter's own key.
 
      ```sh
      gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote \
-       --signer-workflow groundnote/groundnote/.github/workflows/release.yml \
+       --cert-identity https://github.com/groundnote/groundnote/.github/workflows/release.yml@refs/tags/v<version> \
        --source-ref refs/tags/v<version> --deny-self-hosted-runners
      ```
 
      It prints `✓ Verification succeeded!` and exits 0. A line with `✗` or another exit code: do not take the
-     digest, and report the release as above.
+     digest, and report the release as above. A missing `attestation.txt` alone proves nothing; this check decides.
    - `PRIVATE`: releases are not attested, and `gh attestation verify` finds nothing. The second command prints one
-     line `not attested: <reason>`. `attestation.txt` counts only while the repository is private; the digest then
-     rests on `image-digest.txt` alone, an asset that cannot change after publication, so take it only from a release
-     you trust.
+     line `not attested: <reason>`. If it fails instead, stop and report the release as above. `attestation.txt`
+     counts only while the repository is private; the digest then rests on `image-digest.txt` alone, an asset that
+     cannot change after publication, so take it only from a release you trust.
+
+   The check proves where the digest comes from, not that it is current. Compare `<version>` with the newest release:
+
+   ```sh
+   gh release view --repo groundnote/groundnote --json tagName --jq .tagName
+   ```
+
+   It prints the tag of the newest release, for example `v<version>`. If it differs from yours, stop, unless you
+   choose an older release on purpose; then the residual risk is yours, since only the latest release receives
+   security fixes ([SECURITY.md](../../SECURITY.md)).
 
    These commands only read; there is no way back to take. If you stopped, write no expectation file and sign no
    manifest until the maintainers have answered.

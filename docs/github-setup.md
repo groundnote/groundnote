@@ -44,7 +44,7 @@ sign-off is checked by `dco.yml` instead. Release tags are signed.
 | Dependabot version updates               | `dependabot.yml` only on `integrate/phase1`                                  | active once on `main`                                           | same                                |
 | Workflow token                           | read-only, cannot approve PRs                                                | same                                                            | same                                |
 | GitHub Actions                           | enabled, no runs yet                                                         | disabled until the first release                                | disabled until the first release    |
-| Ruleset / branch protection on `main`    | none; API answers 403 "Upgrade to GitHub Pro or make this repository public" | not possible                                                    | `main` and `release-tags`           |
+| Ruleset / branch protection on `main`    | none; API answers 403 "Upgrade to GitHub Pro or make this repository public" | not possible                                                    | `main`, `release-tags` and `release-tag-creation` |
 | Private vulnerability reporting          | off (404)                                                                    | not possible                                                    | on                                  |
 | Secret scanning, push protection         | off (`security_and_analysis: null`)                                          | not possible (needs Secret Protection)                          | on                                  |
 | `release` environment                    | missing                                                                      | missing                                                         | reviewer `rubensyv`, `v*` tags only |
@@ -121,7 +121,10 @@ Going public (maintainer decision):
 2. Make the repository public.
 3. Run `.github/scripts/apply-public-settings.sh` and check the result with
    `gh api repos/groundnote/groundnote/rulesets` and
-   `gh api repos/groundnote/groundnote --jq .security_and_analysis`.
+   `gh api repos/groundnote/groundnote --jq .security_and_analysis`. The rulesets are `main`,
+   `release-tags` and `release-tag-creation`. In Settings → Rules → Rulesets, `release-tag-creation`
+   shows one bypass, "Repository admin" (`RepositoryRole` 5, the role IDs as the Terraform GitHub
+   provider documents them: maintain 2, write 4, admin 5), and `release-tags` shows none.
 4. Upload `assets/brand/social-preview.png` as social preview.
 
 Before the first release:

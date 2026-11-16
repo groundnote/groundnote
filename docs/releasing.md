@@ -151,7 +151,9 @@ gh repo view groundnote/groundnote --json visibility --jq .visibility
 - **`PUBLIC`**: every release must be attested. Check the digest with `gh attestation verify`
   as below; this is required. If the release has an `attestation.txt`, stop: do not take the
   digest, and report the release to the maintainers ([SECURITY.md](../SECURITY.md)). The workflow
-  never attaches that file while the repository is public.
+  never attaches that file while the repository is public. Releases from the time the repository
+  was private keep their `attestation.txt` after it became public, so they no longer serve for
+  `--expect`: take a release published after the switch.
 - Any other answer, or a failed command: treat it as `PUBLIC`.
 - **`PRIVATE`**: releases are not attested. Such a release has the asset
   `attestation.txt`, one line `not attested: <reason>`, and its notes have a section "Build
@@ -165,8 +167,9 @@ Read the file of a release:
 gh release download vX.Y.Z --repo groundnote/groundnote --pattern attestation.txt --output -
 ```
 
-An attested release has no such asset, and the command fails with `no assets match the file
-pattern`. A release without attestation prints:
+A release without `attestation.txt` makes the command fail with `no assets match the file
+pattern`. That alone proves nothing: only `gh attestation verify` below decides whether the digest
+is attested. A release without attestation prints:
 
 ```text
 not attested: the repository was private when this release was built, and GitHub attests only public repositories on the free plan
@@ -183,12 +186,13 @@ required while the repository is public:
 
 ```sh
 gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote \
-  --signer-workflow groundnote/groundnote/.github/workflows/release.yml \
+  --cert-identity https://github.com/groundnote/groundnote/.github/workflows/release.yml@refs/tags/vX.Y.Z \
   --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
 ```
 
-`--signer-workflow` accepts only an attestation signed by `release.yml`, not by another workflow
-of the repository; `--source-ref` only one built from the tag of this release; and
+`--cert-identity` accepts only an attestation whose certificate names exactly `release.yml` at
+the tag of this release, not another workflow of the repository; `gh` does not take it together
+with `--signer-workflow`. `--source-ref` accepts only one built from that tag; and
 `--deny-self-hosted-runners` only one made on a GitHub-hosted runner, as every job of
 `release.yml` is. Use the digest exactly as `image-digest.txt` gives it. Until the package is
 public, run `docker login ghcr.io` first. Expected output, shortened:
@@ -207,6 +211,17 @@ The following 1 attestation matched the policy criteria
 A line with `✗` (for example `✗ No attestations found for subject sha256:…`) and an exit code
 other than 0 mean the digest is not one this workflow attested from this tag: do not use it, and
 report the release to the maintainers. The command only reads; there is no way back to take.
+
+The check proves where a digest comes from, not that it is current: an older release passes it
+too. Compare the version with the newest release:
+
+```sh
+gh release view --repo groundnote/groundnote --json tagName --jq .tagName
+```
+
+It prints the tag of the newest release, for example `vX.Y.Z`. If your version differs, stop,
+unless you choose an older release on purpose. Then the residual risk is yours: only the newest
+release gets fixes ([SECURITY.md](../SECURITY.md)).
 
 ## Workflows and required checks
 
