@@ -21,8 +21,29 @@ holds the image and the release page until a maintainer approves the run.
 
 1. Make sure GitHub Actions is enabled on the repository. It is disabled until the first release
    (see [github-setup.md](github-setup.md#checklist)); without it no workflow runs, and a pushed tag
-   publishes nothing. Then make sure `main` is green.
-2. In a pull request:
+   publishes nothing. Then make sure `main` is green. The repository has to be public by now: the
+   build provenance attestation of step 5 is available on the free plan for public repositories
+   only (private ones need GitHub Enterprise Cloud), so on a private repository that step fails and
+   no release is created.
+2. Before the first release, this step is required: turn on immutable releases. In the
+   repository, open **Settings**, scroll to the section "Releases" and select **Enable release
+   immutability**. It applies only to releases published afterwards, never to earlier ones. Check
+   that it is on:
+
+   ```sh
+   gh api repos/groundnote/groundnote/immutable-releases
+   ```
+
+   The call needs admin rights on the repository. It answers `200` with a JSON object when
+   immutable releases are on, and `404` (`gh: Not Found`) when they are off.
+
+   Once a release is published, its assets (`image-digest.txt`) can neither be changed nor deleted,
+   and its tag stays on its commit and cannot be deleted while the release exists; a deleted
+   release's tag name cannot be used again. The title and the release notes stay editable, so the
+   digest in the notes is not protected, the attached `image-digest.txt` is. `gh release create`
+   in the workflow first creates a draft, uploads `image-digest.txt` and then publishes, so the
+   file is in place before the release becomes immutable.
+3. In a pull request:
    - set the version in `package.json`, and in `server.json` in the field `version` and in the tag
      of `packages[0].identifier`;
    - in `CHANGELOG.md`, move the entries under `[Unreleased]` into a new section
@@ -31,7 +52,7 @@ holds the image and the release page until a maintainer approves the run.
    - for 0.1.0 only: remove the "unreleased" wording from the badge and the Quickstart and Status
      sections of `README.md`, from `README.de.md`, and from the Quickstart and Status texts in
      `site/src/content/`. The Quickstart can then use the published image.
-3. After the merge, tag the merge commit and push the tag:
+4. After the merge, tag the merge commit and push the tag:
 
    ```sh
    git switch main && git pull --ff-only
@@ -39,25 +60,31 @@ holds the image and the release page until a maintainer approves the run.
    git push origin vX.Y.Z
    ```
 
-4. Approve the `release` environment in the Actions run. The workflow
+5. Approve the `release` environment in the Actions run. The workflow
    ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) first checks that the tag
    matches `package.json`, `server.json` and the changelog. Then it pushes
    `ghcr.io/groundnote/groundnote` for `linux/amd64` and `linux/arm64` with SBOM and provenance
-   attestations, and creates the GitHub Release with the notes from the changelog. The release
-   names the image index digest of the push in its notes and attaches it as `image-digest.txt`
-   (one line `sha256:<64 hex>`), the value `groundnote sealed manifest verify --expect` compares
+   attestations, attests the build provenance of the image index digest
+   ([`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance)), and
+   creates the GitHub Release with the notes from the changelog. The release names the image index
+   digest of the push in its notes and attaches it as `image-digest.txt` (one line
+   `sha256:<64 hex>`), the value `groundnote sealed manifest verify --expect` compares
    (architecture.md §16.16, b6).
-5. For the first release only, set the package to public in the organisation's Packages →
+6. For the first release only, set the package to public in the organisation's Packages →
    Package settings. Until then `docker pull` needs a login and the MCP Registry cannot read the
    image label.
-6. Check the result:
+7. Check the result:
 
    ```sh
    docker pull ghcr.io/groundnote/groundnote:X.Y.Z
    docker buildx imagetools inspect ghcr.io/groundnote/groundnote:X.Y.Z --format '{{json .Provenance}}'
+   gh release verify vX.Y.Z --repo groundnote/groundnote
    ```
 
-7. Publish the new version to the MCP Registry:
+   Then check the attestation of the digest as described in
+   [Checking the image digest](#checking-the-image-digest).
+
+8. Publish the new version to the MCP Registry:
 
    ```sh
    mcp-publisher login dns --domain groundnote.dev --private-key "$MCP_PUBLISHER_KEY"
@@ -75,9 +102,46 @@ holds the image and the release page until a maintainer approves the run.
   signed; the DCO sign-off (`git commit -s`) is.
 - **Images** carry a BuildKit SBOM and a `mode=max` provenance attestation, both attached to the
   image index in GHCR. Anyone can read them with `docker buildx imagetools inspect`.
+- **The image index digest** carries a GitHub build provenance attestation, signed with a
+  temporary Sigstore certificate issued to the release workflow and stored in the repository's
+  attestations API and beside the image in GHCR. It ties the digest to `groundnote/groundnote`,
+  `release.yml` and the tag. Attestations are available on the free plan for public repositories
+  only; private repositories need GitHub Enterprise Cloud. So the attestation applies from the
+  first release after the repository is public.
 - **Release tags are immutable.** The `release-tags` ruleset
   ([`.github/rulesets/release-tags.json`](../.github/rulesets/release-tags.json)) blocks deleting,
   moving or force-pushing a `v*` tag once the repository is public.
+- **Release assets are immutable** once immutable releases are on (step 2): `image-digest.txt`
+  cannot be replaced after the release is published. GitHub also creates a release attestation,
+  which `gh release verify vX.Y.Z` checks.
+
+### Checking the image digest
+
+Before you copy a digest from `image-digest.txt` or the release notes, for example into the
+expectation file of `groundnote sealed manifest verify --expect`
+([host integrity guide](guide/host-integrity.md), step 7), check that this repository's release
+workflow built it:
+
+```sh
+gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote
+```
+
+Use the digest exactly as `image-digest.txt` gives it. Until the package is public, run
+`docker login ghcr.io` first. Expected output, shortened:
+
+```text
+Loaded digest sha256:<64 hex> for oci://ghcr.io/groundnote/groundnote@sha256:<64 hex>
+…
+The following policy criteria will be enforced:
+…
+✓ Verification succeeded!
+
+The following 1 attestation matched the policy criteria
+…
+```
+
+A line with `✗` (for example `✗ No attestations found for subject sha256:…`) and an exit code
+other than 0 mean the digest is not one this workflow attested: do not use it.
 
 ## Workflows and required checks
 
@@ -90,7 +154,7 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
 | `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
 | `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
-| `release.yml`   | `v*` tag                             | version check, image with SBOM and provenance, GitHub Release with `image-digest.txt`                      |
+| `release.yml`   | `v*` tag                             | version check, image with SBOM, provenance and an attested digest, GitHub Release with `image-digest.txt`  |
 
 All actions are pinned to a commit SHA and updated by Dependabot. Code scanning (CodeQL and the
 Scorecard upload) needs a public repository on the free plan, so these two only become useful

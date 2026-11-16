@@ -153,6 +153,16 @@ HMAC-SHA-256 with the reporter's own key.
    ssh-keygen -lf ~/.ssh/<admin-key>.pub
    ```
 
+   Before you take the digest, check that the release workflow of `groundnote/groundnote` attested it
+   ([releasing.md](../releasing.md#checking-the-image-digest)), with the line `cat` printed:
+
+   ```sh
+   gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote
+   ```
+
+   It prints `✓ Verification succeeded!` and exits 0; otherwise do not take the digest. Releases
+   carry this attestation from the first one after the repository is public.
+
    Run `ssh-keygen -lf` for each further key and CA key. Then write the file, closed to group and others:
 
    ```sh

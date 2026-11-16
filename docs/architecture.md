@@ -6300,6 +6300,17 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `image-digest.txt` with `curl` instead of `gh`. Tests: R1 with `--expect` in `verify` and `sign`, S2, a missing file, one
   without JSON, a symlink and mode 000, a draft with `ca_keys` null against an expected CA key, `sign` with an invalid
   file (exit 1, nothing asked) (R2), and the digest file cases of S3.
+- **Release hardening of 4f-1d-3** (decided by the coordinator, 2026-11-16): (a) immutable releases are a required
+  repository setting before the first release (`docs/releasing.md` step 2), so `image-digest.txt` cannot be replaced
+  after publication and the tag stays on its commit; the release notes stay editable, so the attached file, not the
+  digest in the notes, is the protected value; (b) the `image` job of `release.yml` attests the build provenance of the
+  index digest with `actions/attest-build-provenance` (`subject-name` the image name in GHCR, `subject-digest` the
+  `digest` output of the push, `push-to-registry`, no storage record), with `id-token: write` and
+  `attestations: write` added to the job; the way to check it, `gh attestation verify
+  oci://ghcr.io/groundnote/groundnote@<digest> -R groundnote/groundnote`, stands in `docs/releasing.md` and step 7 of
+  the guide before the digest is copied into `image_digest`. Attestations need a public repository on the free plan
+  (GitHub Enterprise Cloud for private ones), so the attestation applies from the first release after the repository
+  is public; on a private repository the step fails and no release is created.
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 
