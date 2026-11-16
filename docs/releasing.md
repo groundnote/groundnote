@@ -43,7 +43,10 @@ holds the image and the release page until a maintainer approves the run.
    ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) first checks that the tag
    matches `package.json`, `server.json` and the changelog. Then it pushes
    `ghcr.io/groundnote/groundnote` for `linux/amd64` and `linux/arm64` with SBOM and provenance
-   attestations, and creates the GitHub Release with the notes from the changelog.
+   attestations, and creates the GitHub Release with the notes from the changelog. The release
+   names the image index digest of the push in its notes and attaches it as `image-digest.txt`
+   (one line `sha256:<64 hex>`), the value `groundnote sealed manifest verify --expect` compares
+   (architecture.md §16.16, b6).
 5. For the first release only, set the package to public in the organisation's Packages →
    Package settings. Until then `docker pull` needs a login and the MCP Registry cannot read the
    image label.
@@ -87,7 +90,7 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
 | `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
 | `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
-| `release.yml`   | `v*` tag                             | version check, image with SBOM and provenance, GitHub Release                                              |
+| `release.yml`   | `v*` tag                             | version check, image with SBOM and provenance, GitHub Release with `image-digest.txt`                      |
 
 All actions are pinned to a commit SHA and updated by Dependabot. Code scanning (CodeQL and the
 Scorecard upload) needs a public repository on the free plan, so these two only become useful

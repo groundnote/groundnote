@@ -1,0 +1,60 @@
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../support/db.js";
+
+/** .github/scripts/release-notes.sh with an invented changelog and an invented image digest (architecture.md §16.16, b6). */
+
+const SCRIPT = join(import.meta.dirname, "..", "..", ".github", "scripts", "release-notes.sh");
+const DIGEST = `sha256:${"3".repeat(64)}`;
+const CHANGELOG = ["# Changelog", "", "## [Unreleased]", "", "## [1.2.3] - 2026-11-15", "", "### Added", "", "- An invented entry.", "", "## [1.2.2] - 2026-11-01", "", "- Older.", "", "[1.2.3]: https://example.org/compare", ""].join("\n");
+
+function run(files: { digest?: string }, version = "1.2.3"): { code: number; out: string; err: string } {
+  const dir = tempDir("groundnote-release-notes-");
+  const changelog = join(dir, "CHANGELOG.md");
+  writeFileSync(changelog, CHANGELOG);
+  const args = [SCRIPT, version, changelog];
+  if (files.digest !== undefined) {
+    writeFileSync(join(dir, "image-digest.txt"), files.digest);
+    args.push(join(dir, "image-digest.txt"));
+  }
+  const result = spawnSync("bash", args, { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+  return { code: result.status ?? -1, out: result.stdout, err: result.stderr };
+}
+
+describe("release-notes.sh", () => {
+  it("prints the dated section of the version without its heading and without a digest file no digest", () => {
+    const r = run({});
+    expect(r.code).toBe(0);
+    expect(r.out).toBe("\n### Added\n\n- An invented entry.\n\n");
+    expect(r.out).not.toContain("Image digest");
+  });
+
+  it("fails for a version without a dated section", () => {
+    const r = run({}, "9.9.9");
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("has no section '## [9.9.9] - YYYY-MM-DD'");
+  });
+
+  it("appends the image index digest from image-digest.txt (b6)", () => {
+    const r = run({ digest: `${DIGEST}\n` });
+    expect(r.code).toBe(0);
+    expect(r.out.startsWith("\n### Added\n\n- An invented entry.\n\n")).toBe(true);
+    expect(r.out).toContain(`\n### Image digest\n\nImage index digest of this release: \`${DIGEST}\`, also attached as \`image-digest.txt\`.\n`);
+    expect(r.out).toContain("`groundnote sealed manifest verify --expect`");
+    const bare = run({ digest: DIGEST });
+    expect(bare.code).toBe(0);
+    expect(bare.out).toContain(`\`${DIGEST}\``);
+  });
+
+  it("refuses a digest file that is empty, of another form or of more than one line, so no release names a wrong digest", () => {
+    const second = `sha256:${"4".repeat(64)}`;
+    for (const digest of ["\n", "", `${DIGEST}\n${second}`, `${DIGEST}\n\n`, `\n${DIGEST}`, `${DIGEST}\r\n`, `${DIGEST}\0`, `sha256:\0${"3".repeat(64)}`, `sha256:${"3".repeat(63)}\n`, `${DIGEST.toUpperCase()}\n`, `${DIGEST}\nsha256:${"4".repeat(64)}\n`, `image@${DIGEST}\n`]) {
+      const r = run({ digest });
+      expect(r.code, JSON.stringify(digest)).toBe(1);
+      expect(r.out).toBe("");
+      expect(r.err).toContain("holds no single line sha256:<64 hex>");
+    }
+  });
+});

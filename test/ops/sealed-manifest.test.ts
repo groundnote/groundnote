@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { commandHelp } from "../../src/ops/cli-help.js";
@@ -82,13 +83,162 @@ async function sealed(c: Cli, args: string[], replies: Record<string, OpsReply> 
   return runCommand(["sealed", "manifest", ...args], c.io, () => call);
 }
 
-async function verify(root: string, draft: SealedManifest | string, json = false): Promise<{ code: number; out: string; err: string }> {
+async function verify(root: string, draft: SealedManifest | string, json = false, extra: string[] = []): Promise<{ code: number; out: string; err: string }> {
   const c = cli();
   const file = join(c.io.cwd, "draft.json");
   writeFileSync(file, typeof draft === "string" ? draft : bytesOf(draft));
-  const code = await sealed(c, ["verify", "--file", file, "--instance", "inst-a", "--pin-dir", root, ...(json ? ["--json"] : [])]);
+  const code = await sealed(c, ["verify", "--file", file, "--instance", "inst-a", "--pin-dir", root, ...(json ? ["--json"] : []), ...extra]);
   return { code, out: c.out(), err: c.err() };
 }
+
+// Invented digests and fingerprints of a valid form (4f-1d-3).
+const RELEASE_DIGEST = `sha256:${"2".repeat(64)}`;
+const FP_ADMIN = `SHA256:${"A".repeat(43)}`;
+const FP_ROOT = `SHA256:${"B".repeat(43)}`;
+const FP_CA = `SHA256:${"C".repeat(43)}`;
+const FP_OTHER = `SHA256:${"D".repeat(43)}`;
+
+/** Accounts with root's and the admin's authorized_keys and a TrustedUserCAKeys file, every key invented. */
+const keyedAccounts = (adminKeys: string[] = [FP_ADMIN]): IntegrityValues["accounts"] => ({
+  ...REPORT_VALUES.accounts,
+  ca_keys: { path: "/etc/ssh/user_ca.pub", owner: "root", mode: "0644", keys: [FP_CA] },
+  login: [
+    { account: "admin", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/admin/.ssh/authorized_keys", owner: "admin", mode: "0600", keys: adminKeys }], principals: [] },
+    { account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [{ path: "/root/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [FP_ROOT] }], principals: [] },
+  ],
+});
+
+/** An expectation file of the own user, 0600, with `override` over a matching default. */
+function expectFile(override: Record<string, unknown> = {}, mode = 0o600): string {
+  const path = join(tempDir("groundnote-manifest-expect-"), "expect.json");
+  const content = {
+    format: "groundnote-sealed-manifest-expect/1",
+    instance: "inst-a",
+    image_digest: RELEASE_DIGEST,
+    keys: [
+      { account: "admin", fingerprint: FP_ADMIN },
+      { account: "root", fingerprint: FP_ROOT },
+    ],
+    ca_keys: [FP_CA],
+    ...override,
+  };
+  writeFileSync(path, JSON.stringify(content), { mode });
+  chmodSync(path, mode);
+  return path;
+}
+
+describe("groundnote sealed manifest verify --expect (16.16 4f-1d-3, b6)", () => {
+  it("passes a draft with the release's image digest and exactly the expected fingerprints", async () => {
+    const r = await verify(pins([strict1]), manifest(1, { accounts: keyedAccounts() }), true, ["--expect", expectFile()]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ seq: 1, first: true, expected: true });
+    const human = await verify(pins([strict1]), manifest(1, { accounts: keyedAccounts() }), false, ["--expect", expectFile()]);
+    expect(human.err).toContain("--expect: the image digest is the release's");
+    expect(human.err).not.toContain("without --expect");
+  });
+
+  it("names on a first manifest without --expect that nothing was compared from outside the host", async () => {
+    const r = await verify(pins([strict1]), manifest(1), true);
+    expect(JSON.parse(r.out)).toMatchObject({ expected: false });
+    const human = await verify(pins([strict1]), manifest(1));
+    expect(human.err).toContain("without --expect neither the image digest nor the key fingerprints were compared");
+  });
+
+  it("raises sealed-manifest-mismatch (expect) for another image digest, exit 3", async () => {
+    const other = { ...REPORT_VALUES.image, repo_digest: `example/groundnote@sha256:${"9".repeat(64)}` };
+    const r = await verify(pins([strict1]), manifest(1, { image: other, accounts: keyedAccounts() }), true, ["--expect", expectFile()]);
+    expect(r.code).toBe(3);
+    expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "expect" });
+    expect(r.err).toContain(`image: the draft names "example/groundnote@sha256:${"9".repeat(64)}", the release's image index digest is ${RELEASE_DIGEST}`);
+  });
+
+  it("compares the key fingerprints as sets: a key nobody expected and an expected key that is missing are both named", async () => {
+    const r = await verify(pins([strict1]), manifest(1, { accounts: keyedAccounts([FP_ADMIN, FP_OTHER]) }), true, ["--expect", expectFile({ ca_keys: [FP_CA, FP_OTHER] })]);
+    expect(r.code).toBe(3);
+    expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "expect" });
+    expect(r.err).toContain(`key in the draft, not expected: "admin" "${FP_OTHER}"`);
+    expect(r.err).toContain(`TrustedUserCAKeys key expected, not in the draft: "${FP_OTHER}"`);
+    const moved = await verify(pins([strict1]), manifest(1, { accounts: keyedAccounts() }), false, ["--expect", expectFile({ keys: [{ account: "root", fingerprint: FP_ADMIN }, { account: "root", fingerprint: FP_ROOT }] })]);
+    expect(moved.code).toBe(3);
+    expect(moved.err).toContain(`key in the draft, not expected: "admin" "${FP_ADMIN}"`);
+    expect(moved.err).toContain(`key expected, not in the draft: "root" "${FP_ADMIN}"`);
+  });
+
+  it("names a refused key file before --expect, since its keys are unknown", async () => {
+    const r = await verify(pins([strict1]), manifest(1, { accounts: operatorRefused }), true, ["--expect", expectFile()]);
+    expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "refused" });
+  });
+
+  it("S2 of 4f-1d-3: an AuthorizedKeysCommand other than none is the alarm, since its keys are in no key file", async () => {
+    const accounts = keyedAccounts();
+    const withCommand = { ...accounts, sshd: { ...accounts.sshd, authorizedkeyscommand: "/usr/local/bin/keys %u" } };
+    const r = await verify(pins([strict1]), manifest(1, { accounts: withCommand }), true, ["--expect", expectFile()]);
+    expect(r.code).toBe(3);
+    expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "expect" });
+    expect(r.err).toContain('AuthorizedKeysCommand is "/usr/local/bin/keys %u": sshd accepts keys from it that no key file shows');
+  });
+
+  it("R2 of 4f-1d-3: a draft without TrustedUserCAKeys against an expected CA key names the missing CA key", async () => {
+    const r = await verify(pins([strict1]), manifest(1, { accounts: { ...keyedAccounts(), ca_keys: null } }), true, ["--expect", expectFile()]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain(`TrustedUserCAKeys key expected, not in the draft: "${FP_CA}"`);
+  });
+
+  it("R2 and S4 of 4f-1d-3: a missing file, one without JSON, a symlink and mode 000 end with exit 1", async () => {
+    const draft = manifest(1, { accounts: keyedAccounts() });
+    const dir = tempDir("groundnote-manifest-expect-");
+    const notJson = join(dir, "not-json.json");
+    writeFileSync(notJson, "{format:", { mode: 0o600 });
+    const link = join(dir, "link.json");
+    symlinkSync(expectFile(), link);
+    const closed = expectFile();
+    chmodSync(closed, 0o000);
+    const cases: [string, string][] = [
+      [join(dir, "missing.json"), "sealed-expect-invalid"],
+      [notJson, "sealed-expect-invalid"],
+      [link, "sealed-expect-permissions"],
+      [closed, "sealed-expect-invalid"],
+    ];
+    for (const [path, code] of cases) {
+      const r = await verify(pins([strict1]), draft, true, ["--expect", path]);
+      expect([path, r.code, (JSON.parse(r.out) as { error: string }).error]).toEqual([path, 1, code]);
+    }
+  });
+
+  it("R3 of 4f-1d-3: a FIFO under --expect is refused as no regular file without waiting for a writer", async () => {
+    const dir = tempDir("groundnote-manifest-expect-");
+    const fifo = join(dir, "expect.json");
+    const marker = join(dir, "writer-opened");
+    expect(spawnSync("mkfifo", ["-m", "600", fifo]).status).toBe(0);
+    // The bound of a blocking open: a writer opens the FIFO after 10 s and leaves a marker. A non-blocking open never
+    // meets it, so the marker stays absent; the writer then waits on its own open until it is killed.
+    const writer = spawn("sh", ["-c", 'sleep 10; : > "$1"; : > "$2"', "sh", fifo, marker], { stdio: "ignore" });
+    try {
+      const r = await verify(pins([strict1]), manifest(1, { accounts: keyedAccounts() }), true, ["--expect", fifo]);
+      expect([r.code, (JSON.parse(r.out) as { error: string }).error]).toEqual([1, "sealed-expect-permissions"]);
+      expect(r.err).toContain("is no regular file");
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      writer.kill();
+    }
+  }, 30_000);
+
+  it("R5 of 4f-1d-3: a draft with the next seq and nothing changed names no change against the own last", async () => {
+    const r = await verify(pins([strict1], manifest(3)), manifest(4));
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("no change against the own last signed manifest\n");
+  });
+
+  it("refuses an expectation open to group or others, of another instance or of another form", async () => {
+    const draft = manifest(1, { accounts: keyedAccounts() });
+    const open = await verify(pins([strict1]), draft, true, ["--expect", expectFile({}, 0o644)]);
+    expect([open.code, (JSON.parse(open.out) as { error: string }).error]).toEqual([1, "sealed-expect-permissions"]);
+    for (const override of [{ instance: "inst-b" }, { image_digest: "sha256:XYZ" }, { extra: true }, { keys: [{ account: "root", fingerprint: "SHA256:short" }] }]) {
+      const r = await verify(pins([strict1]), draft, true, ["--expect", expectFile(override)]);
+      expect([r.code, (JSON.parse(r.out) as { error: string }).error]).toEqual([1, "sealed-expect-invalid"]);
+    }
+  });
+});
 
 const operatorRefused: IntegrityValues["accounts"] = {
   ...REPORT_VALUES.accounts,
@@ -389,6 +539,7 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
     file?: string;
     json?: boolean;
     sshSign?: typeof sshSignWith;
+    extra?: string[];
   }
 
   /** `sign` through `runCommand` with the typed answers in order; with `sshSign` directly, every signing counted. */
@@ -404,7 +555,7 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
     const file = opts.file ?? join(c.io.cwd, "manifest-4.json");
     if (opts.file === undefined) writeFileSync(file, bytesOf(draft));
     const sigs = opts.sigs ?? join(c.io.cwd, "manifest-4.signatures.json");
-    const args = ["sign", "--file", file, "--instance", "inst-a", "--key", `${(opts.key ?? keys.recovery).path}.pub`, "--pin-dir", root, ...(opts.defaultSigs === true ? [] : ["--signatures", sigs]), ...(opts.json === true ? ["--json"] : [])];
+    const args = ["sign", "--file", file, "--instance", "inst-a", "--key", `${(opts.key ?? keys.recovery).path}.pub`, "--pin-dir", root, ...(opts.defaultSigs === true ? [] : ["--signatures", sigs]), ...(opts.json === true ? ["--json"] : []), ...(opts.extra ?? [])];
     const done = (code: number, signed: number | null): Run => ({ code, out: c.out(), err: c.err(), prompts, signed, sigs, file });
     const sshSign = opts.sshSign;
     if (sshSign === undefined) return done(await runCommand(["sealed", "manifest", ...args], c.io, () => noSocket), null);
@@ -450,7 +601,7 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
     expect(r.err).toContain(`at "${AT}"`);
     expect(r.prompts[0]).toBe("accept seq 4, only the host's word, as the first manifest on this machine? type ja: ");
     expect(r.prompts.slice(1)).toEqual(entryDiff(null, draft).map((diff) => `sign the ${diff.group} shown above? type ja: `));
-    expect(JSON.parse(r.out)).toEqual({ instance: "inst-a", seq: 4, statement_sha256: sha256Hex(bytesOf(draft)), scopes: ["acme"], signatures: r.sigs, count: 1, not_checked_here: [] });
+    expect(JSON.parse(r.out)).toEqual({ instance: "inst-a", seq: 4, statement_sha256: sha256Hex(bytesOf(draft)), scopes: ["acme"], signatures: r.sigs, count: 1, not_checked_here: [], expected: false });
     expect(sigsOf(r.sigs)).toMatchObject({ format: SIGNATURES_FORMAT, statement_sha256: sha256Hex(bytesOf(draft)), signatures: [{ scope: "acme" }] });
     expect(readFileSync(own(root), "utf8")).toBe(bytesOf(draft));
     expect(statSync(own(root)).mode & 0o777).toBe(0o600);
@@ -458,6 +609,21 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
     const next = await verify(root, manifest(5, { docker_group: ["anna"] }));
     expect(next.code).toBe(0);
     expect(next.err).not.toContain("FIRST manifest");
+  });
+
+  it("4f-1d-3: signs with a matching --expect, and an image digest of another release signs nothing and asks nothing", async () => {
+    const root = pins([strict1]);
+    const draft = manifest(4, { accounts: keyedAccounts() });
+    const ok = await sign(root, draft, { json: true, extra: ["--expect", expectFile()] });
+    expect(ok.code).toBe(0);
+    expect(JSON.parse(ok.out)).toMatchObject({ seq: 4, count: 1, expected: true });
+    const other = pins([strict1]);
+    const wrong = await sign(other, draft, { json: true, extra: ["--expect", expectFile({ image_digest: `sha256:${"9".repeat(64)}` })] });
+    expect(wrong.code).toBe(3);
+    expect(JSON.parse(wrong.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "expect" });
+    expect(wrong.prompts).toEqual([]);
+    expect(existsSync(own(other))).toBe(false);
+    expect(existsSync(wrong.sigs)).toBe(false);
   });
 
   it("writes the signatures file beside the draft by default", async () => {
@@ -532,6 +698,39 @@ describe("groundnote sealed manifest sign (16.16 4f-1d-2)", () => {
     expect(r.prompts).toEqual(["sign the epochs shown above? type ja: "]);
     expect(readFileSync(own(root), "utf8")).toBe(bytesOf(again));
     expect(sigsOf(r.sigs).statement_sha256).toBe(sha256Hex(bytesOf(again)));
+  });
+
+  it("R1 of the review of 4f-1d-3: with --expect, verify and sign still name a re-sign and the same bytes", async () => {
+    const accounts = keyedAccounts();
+    const root = pins([strict1]);
+    const first = manifest(4, { accounts });
+    expect((await sign(root, first, { extra: ["--expect", expectFile()] })).code).toBe(0);
+    const repeatVerify = await verify(root, first, false, ["--expect", expectFile()]);
+    expect(repeatVerify.code).toBe(0);
+    expect(repeatVerify.err).toContain("--expect: the image digest is the release's");
+    expect(repeatVerify.err).toContain("the same bytes as the own last signed manifest: nothing changed");
+    const repeatSign = await sign(root, first, { extra: ["--expect", expectFile()] });
+    expect(repeatSign.code).toBe(0);
+    expect(repeatSign.err).toContain("the same bytes as the own last signed manifest: nothing changed");
+    pinMore(root, strict2);
+    const again = manifest(4, { accounts }, [{ scope: "acme", tier: "strict", epoch: 2, sha256: hashOf(strict2) }]);
+    const resignVerify = await verify(root, again, false, ["--expect", expectFile()]);
+    expect(resignVerify.code).toBe(0);
+    expect(resignVerify.err).toContain("--expect: the image digest is the release's");
+    expect(resignVerify.err).toContain("re-sign of seq 4 after head moved");
+    const resignSign = await sign(root, again, { extra: ["--expect", expectFile()] });
+    expect(resignSign.code).toBe(0);
+    expect(resignSign.err).toContain("re-sign of seq 4 after head moved");
+    expect(resignSign.prompts).toEqual(["sign the epochs shown above? type ja: "]);
+  });
+
+  it("R2 of the review of 4f-1d-3: sign with an invalid expectation file ends with exit 1 and asks nothing", async () => {
+    const root = pins([strict1]);
+    const r = await sign(root, manifest(4, { accounts: keyedAccounts() }), { json: true, extra: ["--expect", expectFile({ image_digest: "sha256:XYZ" })] });
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-expect-invalid" });
+    expect(r.prompts).toEqual([]);
+    expect(existsSync(own(root))).toBe(false);
   });
 
   it("R10: verify names a re-sign after a moved head in its --json line", async () => {
