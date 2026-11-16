@@ -19,6 +19,8 @@ HMAC-SHA-256 with the reporter's own key.
 - A Linux host with systemd, Docker and the Groundnote container from [Install with Docker](install-docker.md),
   started by the release's image digest (`ghcr.io/groundnote/groundnote@sha256:<digest>`), not by a tag: the report
   needs the digest, and a run without one writes no report.
+- On your own machine, for step 7: the [GitHub CLI](https://cli.github.com/) `gh`, logged in (`gh auth status`), to
+  check the release's image digest.
 - `jq` and `getfacl`. On Debian and Ubuntu:
 
   ```sh
@@ -153,24 +155,36 @@ HMAC-SHA-256 with the reporter's own key.
    ssh-keygen -lf ~/.ssh/<admin-key>.pub
    ```
 
-   Before you take the digest, find out whether the release is attested
-   ([releasing.md](../releasing.md#releases-with-and-without-attestation)):
+   Before you take the digest, check it against the release workflow
+   ([releasing.md](../releasing.md#releases-with-and-without-attestation)). The repository's visibility decides
+   whether that check is required, not the files of the release: anyone who may write to the repository can attach
+   files of their own to a release made by hand.
 
    ```sh
+   gh repo view groundnote/groundnote --json visibility --jq .visibility
    gh release download v<version> --repo groundnote/groundnote --pattern attestation.txt --output -
    ```
 
-   - It fails with `no assets match the file pattern`: the release is attested. Check that the release workflow of
-     `groundnote/groundnote` attested the digest, with the line `cat` printed:
+   - `PUBLIC` (or any answer other than `PRIVATE`, or a failed command): the check is required. The second command
+     must fail with `no assets match the file pattern`. If it prints a line instead, stop: do not take the digest,
+     and report the release to the maintainers ([SECURITY.md](../../SECURITY.md)). Then check the digest, with the
+     line `cat` printed:
 
      ```sh
-     gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote
+     gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote \
+       --signer-workflow groundnote/groundnote/.github/workflows/release.yml \
+       --source-ref refs/tags/v<version> --deny-self-hosted-runners
      ```
 
-     It prints `✓ Verification succeeded!` and exits 0; otherwise do not take the digest.
-   - It prints one line `not attested: <reason>`: the release was built while the repository was private and has
-     no attestation, so `gh attestation verify` finds nothing. The digest then rests on `image-digest.txt` alone,
-     an asset that cannot change after publication; take it only from a release you trust.
+     It prints `✓ Verification succeeded!` and exits 0. A line with `✗` or another exit code: do not take the
+     digest, and report the release as above.
+   - `PRIVATE`: releases are not attested, and `gh attestation verify` finds nothing. The second command prints one
+     line `not attested: <reason>`. `attestation.txt` counts only while the repository is private; the digest then
+     rests on `image-digest.txt` alone, an asset that cannot change after publication, so take it only from a release
+     you trust.
+
+   These commands only read; there is no way back to take. If you stopped, write no expectation file and sign no
+   manifest until the maintainers have answered.
 
    Run `ssh-keygen -lf` for each further key and CA key. Then write the file, closed to group and others:
 

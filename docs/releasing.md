@@ -31,18 +31,20 @@ holds the image and the release page until a maintainer approves the run.
    that it is on:
 
    ```sh
-   gh api repos/groundnote/groundnote/immutable-releases
+   gh api repos/groundnote/groundnote/immutable-releases --jq .enabled
    ```
 
-   The call needs admin rights on the repository. It answers `200` with a JSON object when
-   immutable releases are on, and `404` (`gh: Not Found`) when they are off.
+   The call needs admin rights on the repository. Expected output: `true`. `false`, or a `404`
+   (`gh: Not Found`), means immutable releases are off; select the setting again and repeat the
+   check. Way back: clear the same checkbox; releases published while it was on stay immutable.
 
-   Once a release is published, its assets (`image-digest.txt`) can neither be changed nor deleted,
-   and its tag stays on its commit and cannot be deleted while the release exists; a deleted
-   release's tag name cannot be used again. The title and the release notes stay editable, so the
-   digest in the notes is not protected, the attached `image-digest.txt` is. `gh release create`
-   in the workflow first creates a draft, uploads `image-digest.txt` and then publishes, so the
-   file is in place before the release becomes immutable.
+   Once a release is published, its assets (`image-digest.txt` and, on a release without
+   attestation, `attestation.txt`) can neither be changed nor deleted, and its tag stays on its
+   commit and cannot be deleted while the release exists; a deleted release's tag name cannot be
+   used again. The title and the release notes stay editable, so the digest in the notes is not
+   protected, the attached `image-digest.txt` is. `gh release create` in the workflow first
+   creates a draft, uploads both files and then publishes, so they are in place before the release
+   becomes immutable.
 3. In a pull request:
    - set the version in `package.json`, and in `server.json` in the field `version` and in the tag
      of `packages[0].identifier`;
@@ -71,6 +73,10 @@ holds the image and the release page until a maintainer approves the run.
    image index digest of the push in its notes and attaches it as `image-digest.txt` (one line
    `sha256:<64 hex>`), the value `groundnote sealed manifest verify --expect` compares
    (architecture.md §16.16, b6). A release without attestation also gets `attestation.txt`.
+
+   The image tags `X.Y.Z`, `X.Y` and `sha-…` are in GHCR as soon as the push is done, before the
+   attestation. If the attestation fails, an image without attestation stays under these tags and
+   there is no release. Only a digest from a release counts; never take one from a tag.
 6. For the first release only, set the package to public in the organisation's Packages →
    Package settings. Until then `docker pull` needs a login and the MCP Registry cannot read the
    image label.
@@ -82,7 +88,10 @@ holds the image and the release page until a maintainer approves the run.
    gh release verify vX.Y.Z --repo groundnote/groundnote
    ```
 
-   Then check the attestation of the digest as described in
+   `gh release verify` prints `Resolved tag vX.Y.Z to …`, then `✓ Release vX.Y.Z verified!` and
+   a table `Assets` with `image-digest.txt` (and `attestation.txt` on a release without
+   attestation). An error such as `no attestations found for release vX.Y.Z` means the release is
+   not immutable: check step 2. Then check the digest as described in
    [Checking the image digest](#checking-the-image-digest).
 
 8. Publish the new version to the MCP Registry:
@@ -113,7 +122,8 @@ holds the image and the release page until a maintainer approves the run.
   before any release is created.
 - **Release tags are immutable.** The `release-tags` ruleset
   ([`.github/rulesets/release-tags.json`](../.github/rulesets/release-tags.json)) blocks deleting,
-  moving or force-pushing a `v*` tag once the repository is public.
+  moving or force-pushing a `v*` tag once the repository is public, and creating one for anyone
+  but the lead maintainer from [MAINTAINERS.md](../MAINTAINERS.md), its only bypass actor.
 - **Release assets are immutable** once immutable releases are on (step 2): `image-digest.txt`
   and `attestation.txt` cannot be replaced after the release is published. GitHub also creates a
   release attestation, which `gh release verify vX.Y.Z` checks.
@@ -121,16 +131,27 @@ holds the image and the release page until a maintainer approves the run.
 ### Releases with and without attestation
 
 The attached `image-digest.txt` is the authoritative digest of a release; the digest in the
-release notes is only a reading aid, since the notes stay editable. Whether the digest is attested
-is stated the same way:
+release notes is only a reading aid, since the notes stay editable.
 
-- **Attested** (repository public): the release has no `attestation.txt`, and the notes have no
-  section "Build provenance". Check the digest as below before you use it.
-- **Not attested** (repository private when the release was built): the release has the asset
-  `attestation.txt`, one line `not attested: <reason>`, and the notes have a section "Build
+`attestation.txt` counts only while the repository is private. Anyone who may write to the
+repository can create a release by hand, with an `image-digest.txt` and an `attestation.txt` of
+their own, and immutable releases then protect that release too. So the repository's visibility
+decides, not the files of a release. First check it:
+
+```sh
+gh repo view groundnote/groundnote --json visibility --jq .visibility
+```
+
+- **`PUBLIC`**: every release must be attested. Check the digest with `gh attestation verify`
+  as below; this is required. If the release has an `attestation.txt`, stop: do not take the
+  digest, and report the release to the maintainers ([SECURITY.md](../SECURITY.md)). The workflow
+  never attaches that file while the repository is public.
+- Any other answer, or a failed command: treat it as `PUBLIC`.
+- **`PRIVATE`**: releases are not attested. Such a release has the asset
+  `attestation.txt`, one line `not attested: <reason>`, and its notes have a section "Build
   provenance" with the same line. The file stays fixed after publication, so it counts even when
-  the notes were changed. `gh attestation verify` finds nothing for such a digest; take it only
-  from `image-digest.txt` of a release you trust.
+  the notes were changed. `gh attestation verify` finds nothing for such a digest; the digest rests
+  on `image-digest.txt` alone, so take it only from a release you trust.
 
 Read the file of a release:
 
@@ -145,19 +166,26 @@ pattern`. A release without attestation prints:
 not attested: the repository was private when this release was built, and GitHub attests only public repositories on the free plan
 ```
 
+Nothing here changes the release; there is no way back to take.
+
 ### Checking the image digest
 
 Before you copy a digest from `image-digest.txt`, for example into the expectation file of
 `groundnote sealed manifest verify --expect` ([host integrity guide](guide/host-integrity.md),
-step 7), check that this repository's release workflow built it. This applies to attested
-releases only:
+step 7), check that this repository's release workflow built it from the release's tag. This is
+required while the repository is public:
 
 ```sh
-gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote
+gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote \
+  --signer-workflow groundnote/groundnote/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
 ```
 
-Use the digest exactly as `image-digest.txt` gives it. Until the package is public, run
-`docker login ghcr.io` first. Expected output, shortened:
+`--signer-workflow` accepts only an attestation signed by `release.yml`, not by another workflow
+of the repository; `--source-ref` only one built from the tag of this release; and
+`--deny-self-hosted-runners` only one made on a GitHub-hosted runner, as every job of
+`release.yml` is. Use the digest exactly as `image-digest.txt` gives it. Until the package is
+public, run `docker login ghcr.io` first. Expected output, shortened:
 
 ```text
 Loaded digest sha256:<64 hex> for oci://ghcr.io/groundnote/groundnote@sha256:<64 hex>
@@ -171,7 +199,8 @@ The following 1 attestation matched the policy criteria
 ```
 
 A line with `✗` (for example `✗ No attestations found for subject sha256:…`) and an exit code
-other than 0 mean the digest is not one this workflow attested: do not use it.
+other than 0 mean the digest is not one this workflow attested from this tag: do not use it, and
+report the release to the maintainers. The command only reads; there is no way back to take.
 
 ## Workflows and required checks
 

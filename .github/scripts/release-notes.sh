@@ -38,14 +38,15 @@ fi
 
 not_attested=""
 if [ -n "$attestation_file" ]; then
-  # One line "not attested: <reason>" of printable ASCII without a backtick, at most
+  # One line "not attested: <reason>" of printable ASCII without a backtick, the reason
+  # starting with a visible character, at most
   # 256 bytes and one newline; NUL bytes are counted as for the digest file.
   size="$(wc -c < "$attestation_file" | tr -d ' ')"
   size_without_nul="$(tr -d '\000' < "$attestation_file" | wc -c | tr -d ' ')"
   not_attested="$(cat "$attestation_file")"
   newlines="$(tr -cd '\n' < "$attestation_file" | wc -c | tr -d ' ')"
   if [ "$size" -gt 256 ] || [ "$size" != "$size_without_nul" ] || [ "$newlines" -gt 1 ] \
-    || ! [[ "$not_attested" =~ ^not\ attested:\ [[:print:]]+$ ]] || [[ "$not_attested" == *'`'* ]]; then
+    || ! [[ "$not_attested" =~ ^not\ attested:\ [[:graph:]][[:print:]]*$ ]] || [[ "$not_attested" == *'`'* ]]; then
     echo "$attestation_file holds no single line 'not attested: <reason>'" >&2
     exit 1
   fi

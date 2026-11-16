@@ -81,8 +81,15 @@ describe("release-notes.sh", () => {
     expect(run({ digest: DIGEST, attestation: NOT_ATTESTED }).code).toBe(0);
   });
 
+  it("takes an attestation file of exactly 256 bytes and refuses one of 257", () => {
+    const line = (bytes: number) => `not attested: ${"x".repeat(bytes - "not attested: ".length - 1)}\n`;
+    expect(line(256).length).toBe(256);
+    expect(run({ digest: `${DIGEST}\n`, attestation: line(256) }).code).toBe(0);
+    expect(run({ digest: `${DIGEST}\n`, attestation: line(257) }).code).toBe(1);
+  });
+
   it("refuses an attestation file of another form, so no release states a wrong reason", () => {
-    for (const attestation of ["", "\n", "attested\n", "not attested: \n", "not attested:x\n", `${NOT_ATTESTED}\n\n`, `\n${NOT_ATTESTED}`, `${NOT_ATTESTED}\r\n`, `${NOT_ATTESTED}\0`, `${NOT_ATTESTED}\nsecond line\n`, "not attested: a `b`\n", "not attested: ümlaut\n", `not attested: ${"x".repeat(250)}\n`]) {
+    for (const attestation of ["", "\n", "attested\n", "not attested: \n", "not attested:    \n", "not attested:  reason after a space\n", "not attested:x\n", `${NOT_ATTESTED}\n\n`, `\n${NOT_ATTESTED}`, `${NOT_ATTESTED}\r\n`, `${NOT_ATTESTED}\0`, `${NOT_ATTESTED}\nsecond line\n`, "not attested: a `b`\n", "not attested: ümlaut\n", `not attested: ${"x".repeat(250)}\n`]) {
       const r = run({ digest: `${DIGEST}\n`, attestation });
       expect(r.code, JSON.stringify(attestation)).toBe(1);
       expect(r.out).toBe("");

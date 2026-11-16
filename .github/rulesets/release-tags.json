@@ -5,8 +5,9 @@
   "conditions": {
     "ref_name": { "include": ["refs/tags/v*"], "exclude": [] }
   },
-  "bypass_actors": [],
+  "bypass_actors": [{ "actor_id": 142183424, "actor_type": "User", "bypass_mode": "always" }],
   "rules": [
+    { "type": "creation" },
     { "type": "deletion" },
     { "type": "non_fast_forward" },
     { "type": "update" }
