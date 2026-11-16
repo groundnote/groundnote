@@ -84,7 +84,7 @@ const FULL: IntegrityValues = {
     }],
   },
   files: {
-    groundnote_json: file("/srv/groundnote/groundnote.json"), sshd: file("/etc/ssh/sshd_config"), pam: file("/etc/pam.d/sshd"), sudoers: file("/etc/sudoers"),
+    groundnote_json: file("/srv/groundnote/groundnote.json"), sshd: [{ path: "/etc/ssh/sshd_config.d/30-erfunden.conf", sha256: H("6"), content_sha256: H("7") }], pam: file("/etc/pam.d/sshd"), sudoers: file("/etc/sudoers"),
     polkit: file("/etc/polkit-1/rules.d/50-erfunden.rules"), docker: file("/etc/docker/daemon.json"), preload: file("/etc/ld.so.preload"), fuse: file("/etc/fuse.conf"), cron: file("/etc/crontab"),
     reporter: file("/etc/groundnote/integrity-reporter.conf"),
   },

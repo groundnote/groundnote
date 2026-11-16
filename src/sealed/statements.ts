@@ -444,6 +444,9 @@ export const Account = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
 const Mode = z.string().regex(/^[0-7]{4}$/);
 const FileHash = z.object({ path: AbsPath, sha256: Sha256 }).strict();
 const Files = z.array(FileHash).max(512).superRefine(sortedBy((file: z.infer<typeof FileHash>) => [file.path]));
+/** A symlink in sshd_config.d also stands with the hash of the file it leads to (S3 of the review of the Match blocks). */
+const SshdFile = FileHash.extend({ content_sha256: Sha256.optional() }).strict();
+const SshdFiles = z.array(SshdFile).max(512).superRefine(sortedBy((file: z.infer<typeof SshdFile>) => [file.path]));
 /** S17: owned by root or a root-equal group, or with capabilities (b4). */
 const SpecialFile = z.object({ path: AbsPath, mode: Mode, owner: Account, group: Account, sha256: Sha256, caps: Text(256).nullable() }).strict();
 /** `type` and `device` for the driver `local` only, else null; every other option only inside `options_sha256` (S20). */
@@ -589,7 +592,7 @@ export const IntegrityValues = z.object({
   image: z.object({ repo_digest: RepoDigest, id: Digest }).strict(),
   start: Start,
   accounts: Accounts,
-  files: z.object({ groundnote_json: Files, sshd: Files, pam: Files, sudoers: Files, polkit: Files, docker: Files, preload: Files, fuse: Files, cron: Files, reporter: Files }).strict(),
+  files: z.object({ groundnote_json: Files, sshd: SshdFiles, pam: Files, sudoers: Files, polkit: Files, docker: Files, preload: Files, fuse: Files, cron: Files, reporter: Files }).strict(),
   units: z.array(Unit).max(64).superRefine(sortedBy((unit: { unit: string }) => [unit.unit])),
   containers: z.array(Container).max(128).superRefine(sortedBy((container: { name: string }) => [container.name])),
   stores: z.array(Store).max(4).superRefine(sortedBy((store: { path: string }) => [store.path])),

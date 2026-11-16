@@ -120,7 +120,8 @@ const CORPUS: Record<string, Case> = {
   "PubkeyAuthentication under Match Address": { main: "Match Address 203.0.113.5\n  PubkeyAuthentication no\n", scanner: 9, sshd: true },
   "HostbasedAuthentication under Match Host": { main: "Match Host *.invented.example\n  HostbasedAuthentication yes\n", scanner: 9, sshd: true },
   "IgnoreRhosts under Match LocalAddress": { main: "Match LocalAddress 192.0.2.1\n  IgnoreRhosts no\n", scanner: 9, sshd: true },
-  // sshd refuses this keyword in any Match block, so its own test mode already stops the reporter.
+  // sshd refuses this keyword in any Match block; in the reporter the reader stops first (check_sshd_match runs before
+  // any sshd -T), with exit 9.
   "IgnoreUserKnownHosts under Match Address": { main: "Match Address 198.51.100.7\n  IgnoreUserKnownHosts yes\n", scanner: 9, sshd: "refused" },
   // Without GSSAPI in the build sshd ignores the keyword, so the value can stay the same.
   "GSSAPIAuthentication under Match Address": { main: "Match Address 203.0.113.5\n  GSSAPIAuthentication yes\n", scanner: 9, sshd: "either" },

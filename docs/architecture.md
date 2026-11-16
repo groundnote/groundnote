@@ -6354,15 +6354,21 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   6. in such a block a line sets `HostbasedAuthentication`, `IgnoreRhosts`, `IgnoreUserKnownHosts`,
      `GSSAPIAuthentication` or `PubkeyAuthentication`: each decides how a key or a host is accepted, so one that holds
      for some connections only is no less a gap, though the report does not carry these five (decided by the
-     orchestrator, 2026-11-16). sshd itself refuses `IgnoreUserKnownHosts` in any Match block (OpenSSH 10.5), so there
-     its own `sshd -T` stops the run before the reader;
+     orchestrator, 2026-11-16). sshd itself refuses `IgnoreUserKnownHosts` in any Match block (OpenSSH 10.5 and 9.2),
+     but the reader stops first with exit 9, since `check_sshd_match` runs before any `sshd -T` (R8 of the review,
+     2026-11-17);
   7. an `Include` names anything but entries directly in `/etc/ssh/sshd_config.d/` (relative ones below `/etc/ssh`,
      as sshd takes them; no `..`, no subdirectory);
   8. `sshd_config.d` is a symlink: those files would stand neither in `files.sshd` nor in the check; or an entry
-     directly in it is neither a regular file, a symlink (whose target `OPEN_PL` checks) nor a directory, such as a
-     FIFO or a device, which sshd's glob would load and the report could neither hash nor read without blocking (S5 of
-     the security review of the Match blocks, decided by the orchestrator, 2026-11-16; `check_sshd_match` and
-     `emit_dir` both check it, as `sshd_dir_plain`);
+     directly in it is neither a regular file, a symlink nor a directory, such as a FIFO or a device, which sshd's glob
+     would load and the report could neither hash nor read without blocking (S5 of the security review of the Match
+     blocks, decided by the orchestrator, 2026-11-16; `check_sshd_match` and `emit_dir` both check it, as
+     `sshd_dir_plain`); or a symlink in it leads to anything but a regular file (S4), or to a file that root does not
+     own or that group or others may write (S3; each decided by the orchestrator, 2026-11-17): `OPEN_PL` exits 65 for a
+     FIFO, device or directory it opened, and `SSHD_PL` checks owner and mode on the same opened file by `stat(STDIN)`,
+     so no swap between check and read passes. `files.sshd` pins such a symlink by its target text (`sha256`) and by
+     the content it leads to (`content_sha256`, only in `files.sshd`; `v` stays 1 as in (d)), since a target text
+     alone lets root's other file change unseen;
   9. the output of `sshd -T`, global or for an account, lacks one of the seven keywords of the report; the message
      names it and whose output it is (decided by the orchestrator, 2026-11-16). `sshd_value` compares keywords
      without regard to case, since OpenSSH 10 prints them in CamelCase (`AuthorizedKeysCommand`) and older versions
@@ -6406,7 +6412,12 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `authorizedprincipalscommand` other than `none` is the alarm `sealed-manifest-mismatch` (reason `expect`), as the
   global ones are, the global `AuthorizedPrincipalsCommand` now included, since sshd accepts certificates through it
   that no principals file shows; an account's own `ca_keys` is compared with the expectation's `ca_keys` as a set,
-  like the global one.
+  like the global one. **Residual, follow-up point** (decided by the orchestrator, 2026-11-17): the report carries no
+  value of `HostbasedAuthentication`, `GSSAPIAuthentication`, `IgnoreRhosts` or `IgnoreUserKnownHosts`, globally or in
+  a `Match User` or `Match Group` block, nor their files (`/etc/hosts.equiv`, `/etc/ssh/shosts.equiv`,
+  `/etc/ssh/ssh_known_hosts`, `~/.rhosts`, `~/.shosts`, `/etc/krb5.keytab`, `~/.k5login`); rule 6 only keeps them
+  out of blocks on a connection's criterion. A residual of the same class as PAM and passwords, which the report does
+  not cover either.
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 

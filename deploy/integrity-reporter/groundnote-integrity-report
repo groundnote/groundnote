@@ -9,9 +9,11 @@
 #
 # Exit codes: 2 usage, 3 config, key or report directory refused, 4 more unguarded overlay paths than a report holds,
 # 5 a host value could not be read, 6 the walk failed or passed its timeout, 7 a list past its bound,
-# 8 fs.protected_hardlinks is not 1, 9 an sshd configuration the report cannot vouch for: one of its seven sshd values
-# or an Include in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/, a symlinked
-# sshd_config.d or one holding a FIFO or device, a line outside the grammar of SSHD_PL, or a keyword sshd -T lacks.
+# 8 fs.protected_hardlinks is not 1, 9 an sshd configuration the report cannot vouch for: one of its seven sshd values,
+# HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication or an Include
+# in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/, a symlinked sshd_config.d
+# or one holding a FIFO or device, a symlink in it to a FIFO, device or directory or to a file not root's alone, a
+# line outside the grammar of SSHD_PL, or a keyword sshd -T lacks.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -43,7 +45,8 @@ readonly WALK_MEMORY_MIB=192
 # Opens one file and runs a command on it as stdin: O_NOFOLLOW for the walk and the hashed files, O_NONBLOCK and
 # O_NOCTTY always, so a FIFO or a terminal swapped in neither blocks nor attaches; the opened file must be a regular file
 # and, where the walk saw it, the same device and inode (S6). A file gone before the open exits 66, so a caller that
-# tolerates it can tell "gone" from every other error, which exits 70. No Perl helper here lets `die` choose its exit
+# tolerates it can tell "gone" from every other error, which exits 70; an opened file that is not a regular file exits
+# 65, so the sshd configuration can name a FIFO, device or directory behind a symlink (S4). No Perl helper here lets `die` choose its exit
 # code: it would exit with errno, and errno 66 (EREMOTE) would read as gone (S31 of the security review, decided by the
 # orchestrator, 2026-11-15); a `__DIE__` handler fixes the code of every die, also from a module.
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
@@ -57,7 +60,7 @@ my $fh;
 unless (sysopen($fh, $path, $flags)) { exit 66 if $!{ENOENT} || $!{ENOTDIR}; fail("cannot open: $!"); }
 my @st = stat($fh);
 @st or fail("cannot stat the opened file");
--f _ or fail("not a regular file");
+-f _ or do { print STDERR "not a regular file\n"; exit 65; };
 if ($dev ne "-" && ($st[0] != $dev || $st[1] != $ino)) { fail("another inode than the walk saw"); }
 open(STDIN, "<&", $fh) or fail("cannot pass the file on");
 close($fh);
@@ -75,16 +78,24 @@ exec { $cmd[0] } @cmd or fail("cannot run $cmd[0]");
 # ways in (HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication;
 # decided by the orchestrator, 2026-11-16). A block holds until the next Match line or the end of its file: sshd gives
 # an included file's Match state back (servconf.c, sInclude). Empty lines and `#` comment lines pass. Exit 0 when
-# nothing of this holds. A path in a reason shows every byte outside printable ASCII as \xHH.
+# nothing of this holds. A path in a reason shows every byte outside printable ASCII as \xHH. With an owner uid as the
+# second argument (the path is a symlink), the opened target must belong to it and be writable by neither group nor
+# others (S3 of the review of the Match blocks, decided by the orchestrator, 2026-11-17): what sshd reads through a
+# symlink is root's word only when only root can change it.
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
 readonly SSHD_PL='
 use strict; use warnings;
 $SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
-my ($path) = @ARGV;
+my ($path, $owner) = @ARGV;
 (my $shown = $path) =~ s/([^\x21-\x7e])/sprintf("\\x%02x", ord $1)/ge;
+sub stop { print "$_[0]\n"; exit 9; }
+if (defined $owner) {
+  my @st = stat(STDIN) or stop(": cannot stat the target of its symlink");
+  $st[4] == $owner && !($st[2] & 022)
+    or stop(": a symlink to a file that root does not own or that group or others may write");
+}
 binmode STDIN;
 my $text = do { local $/; <STDIN> } // "";
-sub stop { print "$_[0]\n"; exit 9; }
 my $connection = ", on another criterion than User, Group or All; sshd -T -C user=<account> cannot resolve it";
 $text =~ /[\0\r]/ and stop(": a NUL or CR byte, where sshd and the report could split the lines apart");
 my %watched = map { $_ => 1 } qw(authorizedkeysfile authorizedkeyscommand authorizedkeyscommanduser trustedusercakeys
@@ -548,32 +559,39 @@ warn() { printf 'groundnote-integrity-report: warning: %s\n' "$1" >&2; }
 # the open, is an error of the run. An account's own file goes through principals_file_json instead. Each record is its
 # own jq call, never a split on NUL: jq 1.6 (Debian 12) drops the last field of such a split.
 # Modes: empty for a file root manages; `vanish` for one that may be replaced or removed meanwhile (the cron spool,
-# where `crontab -e` renames, below directories of root only), gone then being absent (S4 of the review).
+# where `crontab -e` renames, below directories of root only), gone then being absent (S4 of the review); `sshd` for
+# sshd_config.d, where a symlink also stands with `content_sha256`, the hash of the file it leads to, which
+# check_sshd_match found root's alone (S3 of the review of the Match blocks, decided by the orchestrator, 2026-11-17).
 emit_file() {
-  local path=$1 mode=${2:-} sha="" target rc=0 present=0
+  local path=$1 mode=${2:-} sha="" target content="" rc=0 present=0
   presence "$path" || present=$?
   ((present != 1)) || return 0
   ((present == 0)) || die 5 "$(printf '%q' "$path"): cannot stat it"
-  if [[ -n $mode ]]; then meta "$path" maybe || return 0; else meta "$path"; fi
+  if [[ $mode == vanish ]]; then meta "$path" maybe || return 0; else meta "$path"; fi
   case $M_TYPE in
     "regular file")
       sha=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$path" - - sha256sum -b) || rc=$?
       sha=${sha%% *}
-      if ((rc == 66)) && [[ -n $mode ]]; then return 0; fi
+      if ((rc == 66)) && [[ $mode == vanish ]]; then return 0; fi
       ((rc == 0)) || sha=""
       ;;
     "symbolic link")
       if ! target=$(readlink -- "$ROOT$path"); then
         rc=0
         presence "$path" || rc=$?
-        if [[ -n $mode ]] && ((rc == 1)); then return 0; fi
+        if [[ $mode == vanish ]] && ((rc == 1)); then return 0; fi
         die 5 "$(printf '%q' "$path"): cannot read the symlink"
       fi
       sha=$(printf '%s' "$target" | sha256_stdin)
+      if [[ $mode == sshd ]]; then
+        content=$(perl -e "$OPEN_PL" -- follow "$ROOT$path" - - sha256sum -b) || die 5 "$(printf '%q' "$path"): cannot hash the file the symlink leads to"
+        content=${content%% *}
+      fi
       ;;
   esac
   [[ -n $sha ]] || die 5 "$(printf '%q' "$path"): neither a regular file nor a symlink, or swapped before its open"
-  jq -cn --arg path "$path" --arg sha "$sha" '{path: $path, sha256: $sha}'
+  jq -cn --arg path "$path" --arg sha "$sha" --arg content "$content" \
+    '{path: $path, sha256: $sha} + if $content == "" then {} else {content_sha256: $content} end'
 }
 
 # Splits KEY_PL's output into its meta line (KEY_META, empty when the stat of the last level failed or never came) and
@@ -619,7 +637,7 @@ principals_file_json() {
 emit_dir() {
   local dir=$1 mode=${2:-} entry
   [[ -d $ROOT$dir && ! -L $ROOT$dir ]] || return 0
-  if [[ $dir == /etc/ssh/sshd_config.d ]]; then sshd_dir_plain; fi
+  if [[ $dir == /etc/ssh/sshd_config.d ]]; then sshd_dir_plain; mode=sshd; fi
   find "$ROOT$dir" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0 | while IFS= read -r -d '' entry; do
     emit_file "${entry#"$ROOT"}" "$mode"
   done
@@ -794,10 +812,15 @@ sshd_value() {
 
 # One file of the sshd configuration through SSHD_PL, opened as OPEN_PL opens a file root manages (a regular file, never
 # blocking), its bytes passed on unchanged: a command substitution would drop a NUL that sshd ends its line at (S1).
+# A symlink's target must be root's and writable by root only (S3), and a FIFO, device or directory behind it stops the
+# run as one in the directory does (S4 of the review of the Match blocks, decided by the orchestrator, 2026-11-17).
 scan_sshd_file() {
   local path=$1 out="" rc=0
-  out=$(perl -e "$OPEN_PL" -- follow "$ROOT$path" - - perl -e "$SSHD_PL" -- "$path") || rc=$?
+  local -a link_owner=()
+  if [[ -L $ROOT$path ]]; then link_owner=("${FIXTURE_UID:-0}"); fi
+  out=$(perl -e "$OPEN_PL" -- follow "$ROOT$path" - - perl -e "$SSHD_PL" -- "$path" "${link_owner[@]}") || rc=$?
   ((rc != 66)) || return 0
+  ((rc != 65)) || die 9 "$(printf '%q' "$path"): neither a regular file nor a symlink to one, and sshd would still open it; no report written"
   ((rc != 9)) || die 9 "$(printf '%q' "$path")$out; no report written"
   ((rc == 0)) || die 5 "$(printf '%q' "$path"): cannot read the sshd configuration"
 }
