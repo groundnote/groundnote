@@ -5584,8 +5584,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   of this list of units).
 - `accounts` (S1, security review condition, decided by the orchestrator, 2026-11-15): the accounts with uid 0, the
   members of the root-equal groups (`sudo`, `wheel`, `admin`, `disk`, `lxd`, `incus`, `kmem`, `shadow`; `docker` keeps
-  its own field), the four values of `sshd -T` (`authorizedkeysfile`, `authorizedkeyscommand`, `trustedusercakeys`,
-  `authorizedprincipalsfile`), and per account with a login shell or with such files the files they name, each with owner, mode and
+  its own field), the seven values of `sshd -T` (`authorizedkeysfile`, `authorizedkeyscommand`, `trustedusercakeys`,
+  `authorizedprincipalsfile`, and since "As built, Match blocks" both commands' users and
+  `authorizedprincipalscommand`), and per account with a login shell or with such files the files they name, each with owner, mode and
   the fingerprints in it (proposed: the paths as `sshd -T -C user=<account>` gives them, so a `Match User` block
   counts). It replaces the two lists of root and admin of 16.14. **Primary groups** (S14, security review condition,
   decided by the orchestrator, 2026-11-15): `login` carries `gid`, and the members of `root_groups` and `docker_group`
@@ -5739,7 +5740,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   environment only as names and the one hash, S7; the arguments only as their hash, S18); `docker ps` and `docker
   inspect` for `containers` (S12); `docker info` and containerd's config for `stores`, `stat` for their owner and mode
   (S13); the host's mount table for `snaps`; `getent passwd` and `getent group` for `accounts`, the primary gids
-  included (S14), `sshd -T` for its four values, `ssh-keygen -lf` for the fingerprints; `systemctl show` for `units`;
+  included (S14), `sshd -T` for its seven values, `ssh-keygen -lf` for the fingerprints; `systemctl show` for `units`;
   `sha256sum` for the hashes; `stat` for the socket. **The walk of special files** (S6, security review condition,
   decided by the orchestrator, 2026-11-15): every mounted file system without `nosuid` as `findmnt` lists it
   (proposed: from the host's mount table, `/proc/1/mountinfo`, since the unit's sandbox adds mounts of its own),
@@ -5827,7 +5828,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     run with exit 4 and `<n> overlay paths have no guarding level, more than the 64 a report holds; no report written`,
     rather than a report the service would refuse as `unreadable`. Past any other bound the run stops with exit 7 and
     names the list. Exit codes: 2 usage, 3 config, key or report directory, 4 R17, 5 a host value, 6 the walk or its
-    timeout, 7 a bound, 8 `fs.protected_hardlinks` not 1 (B2 below); every failed run writes nothing.
+    timeout, 7 a bound, 8 `fs.protected_hardlinks` not 1 (B2 below), 9 an sshd configuration the report cannot vouch
+    for ("As built, Match blocks" below, rule (e)); every failed run writes nothing.
   - **Refused files of an account** (security review condition, decided by the orchestrator, 2026-11-15): a key file
     is read by a bounded helper, a symlink followed only when every level of the path belongs to root or the account,
     only a regular file outside `/proc`, `/sys` and `/dev`, at most 1 MiB, each line fed to `ssh-keygen` on its own
@@ -6317,27 +6319,52 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   account**: the file the account's `trustedusercakeys` names, read like the global `ca_keys`, when it is neither
   `none` nor the global value; else null, the global `ca_keys` holding it. `unsignable` refuses a refused one like
   the global file. (c) **Listed whatever its shell**: an account with any per-account value of (a), (f) and (g)
-  other than the global one, and every account while the global `authorizedkeyscommand` or
-  `authorizedprincipalscommand` is not `none` (g), since sshd takes keys or certificates through that command or CA
-  for an account without key files too. (d) **Schema**: `LoginAccount` gains `authorizedkeyscommand`,
-  `authorizedkeyscommanduser`, `authorizedprincipalscommand`, `authorizedprincipalscommanduser`, `trustedusercakeys`
-  and `ca_keys`, `accounts.sshd` gains `authorizedkeyscommanduser`, `authorizedprincipalscommand` and
+  other than the global one, and every account sshd may let in without a key or principals file of its own: its
+  `authorizedkeyscommand` or `authorizedprincipalscommand` is not `none` (g), or its `trustedusercakeys` is not
+  `none` while its `authorizedprincipalsfile` is `none`, where a certificate naming the account counts (S4 of the
+  security review of the Match blocks, decided by the orchestrator, 2026-11-16). Past 256 accounts so listed the
+  run stops with exit 7, and a report past 64 KiB names the cause as well: "a global command lists every account".
+  (d) **Schema**: `LoginAccount` gains `authorizedkeyscommand`, `authorizedkeyscommanduser`,
+  `authorizedprincipalscommand`, `authorizedprincipalscommanduser` and `trustedusercakeys`, each null where it
+  equals the global value in `accounts.sshd` (R3/S3, decided by the orchestrator, 2026-11-16: the report never
+  repeats it, so 30 system accounts of a Debian host under a global command stay far below the manifest's 32 KiB;
+  a repeated value fails the schema, `sealed-manifest-login-repeats-global`, so a report has one spelling), and
+  `ca_keys`; `accounts.sshd` gains `authorizedkeyscommanduser`, `authorizedprincipalscommand` and
   `authorizedprincipalscommanduser` (g); `v` stays 1, since no reporter runs on a host yet and no manifest is signed
-  outside tests (nothing switches on); once one is, such a change raises `v`. (e) **Connection criteria fail closed**: `sshd -T -C`
-  with only `user=` skips a block on `Address`, `Host`, `LocalAddress`, `LocalPort`, `RDomain`, `Invalid-User` or
-  `Version` (servconf.c, `match_cfg_line`: a missing field never matches), so a value set there holds for some
+  outside tests (nothing switches on); once one is, such a change raises `v`. (e) **Connection criteria fail
+  closed**: `sshd -T -C` with only `user=` skips a block on `Address`, `Host`, `LocalAddress`, `RDomain`,
+  `Invalid-User` or `Version` (servconf.c, `match_cfg_line`: a missing field never matches; on `LocalPort` sshd
+  refuses the test without `lport`, so the reporter's own `sshd -T` stops it), so a value set there holds for some
   connections and stands in no report. Before it reads anything else, the reporter reads `/etc/ssh/sshd_config` and
-  every file directly in `/etc/ssh/sshd_config.d/` (the files of `files.sshd`, whether sshd's glob takes them or not)
-  and stops with exit 9 and no report when, in a Match block whose criteria are not only `User`, `Group` or `All`,
-  a line sets `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `AuthorizedKeysCommandUser`, `TrustedUserCAKeys`,
-  `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand` or `AuthorizedPrincipalsCommandUser` or is an
-  `Include`; a Match line with a quote or a backslash counts as such a block, since only sshd's own splitting
-  knows its words. The same exit for an `Include` naming anything but entries directly in `/etc/ssh/sshd_config.d/`
-  (relative ones below `/etc/ssh`, as sshd takes them) and for a `sshd_config.d` that is a symlink: those files would
-  stand neither in `files.sshd` nor in the check. A block ends at the next Match line or at the end of its file, as
-  sshd gives an included file's Match state back (servconf.c, `sInclude`). The configuration is root's, so no account
-  can stop a run this way; the stricter rule (any such block stops, whatever it sets) was left aside, since `Match
-  Address … PasswordAuthentication` is common and sets nothing the report holds. (f) **The principals command and the
+  every file directly in `/etc/ssh/sshd_config.d/` (the files of `files.sshd`, whether sshd's glob takes them or
+  not) as raw bytes, under a grammar stricter than sshd's (S1 of the security review of the Match blocks, verified,
+  decided by the orchestrator, 2026-11-16: sshd splits a line's words itself, and quotes, `#`, a leading `=` and a
+  NUL that ends its line early let the earlier reading part from sshd's), and stops with exit 9 and no report when
+  1. a NUL or CR byte stands anywhere in the file;
+  2. a line begins with `=` after its leading blanks;
+  3. a line with the keyword `Match` or `Include` (in any case, also in the form `Match=` or `Include=`) holds `'`,
+     `"`, `\` or `#` anywhere behind the keyword;
+  4. a keyword does not follow the pattern `^[ \t]*[A-Za-z]+([ \t]+|[ \t]*=[ \t]*)`; empty lines and `#` comment lines
+     pass;
+  5. in a Match block whose criteria are not only `User`, `Group` (each with a value, or as `user=`, `group=`) or a
+     lone `All`, a line sets `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `AuthorizedKeysCommandUser`,
+     `TrustedUserCAKeys`, `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand` or
+     `AuthorizedPrincipalsCommandUser`, or is an `Include`;
+  6. an `Include` names anything but entries directly in `/etc/ssh/sshd_config.d/` (relative ones below `/etc/ssh`,
+     as sshd takes them; no `..`, no subdirectory);
+  7. `sshd_config.d` is a symlink: those files would stand neither in `files.sshd` nor in the check.
+
+  The reader is `SSHD_PL`, Perl on the bytes as `OPEN_PL` opens them, never a command substitution, which drops a
+  NUL. A block ends at the next Match line or at the end of its file, as sshd gives an included file's Match state
+  back (servconf.c, `sInclude`). The configuration is root's, so no account can stop a run this way; the stricter
+  rule (any such block stops, whatever it sets) was left aside, since `Match Address … PasswordAuthentication` is
+  common and sets nothing the report holds. **Differential test** (S2, decided by the orchestrator, 2026-11-16):
+  `test/deploy/sshd-match-scan.test.ts` runs `SSHD_PL` and the real `sshd -T -f <file> -C …` (without root) on a
+  corpus of the four ways of S1, their controls, harmless Address and LocalPort blocks, Match User, Group and All,
+  Includes relative, with `..` and into a subdirectory, and the end of a Match block at the end of an included file
+  (R1); wherever sshd gives one of the seven values otherwise for some `addr`, `host`, `laddr` and `lport` than for
+  `user=` alone, the reader must stop. It runs where an sshd is found and is skipped with its reason elsewhere.
+  (f) **The principals command and the
   keys command's user** (decided by the orchestrator, 2026-11-16): `AuthorizedPrincipalsCommand` decides which
   principals of a certificate count, so it opens a login like `AuthorizedKeysCommand`; it and
   `AuthorizedKeysCommandUser` stand per account by the same `sshd -T -C user=<account>`, under rule (e). (g) **The
@@ -6347,8 +6374,12 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   and under rule (e) as well. Tests:
   `test/deploy/integrity-reporter.test.ts` (Match User and Group per account, the CA file of an account, accounts
   without a shell listed by their own command, command user or CA, every account listed while a global keys or
-  principals command is set, nine variants of exit 9, a connection block without these values), `test/ops/sealed-manifest.test.ts` (an account's refused CA file),
-  `test/sealed/manifest.test.ts` (string leaves). Next, once 4f-1d-3 is on `main` (decided by the orchestrator,
+  principals command or a CA without principals file is set, 30 system accounts under 32 KiB, the cause past 256
+  accounts, the four ways of S1 and every rule of (e) with exit 9, a connection block without these values),
+  `test/deploy/sshd-match-scan.test.ts` (S2 above), `test/ops/sealed-manifest.test.ts` (an account's refused CA
+  file), `test/sealed/manifest.test.ts` (string leaves, a repeated global value). **R4**: the tests that build
+  chains past `PATH_MAX` (`nest()`) take them down themselves, level by level and relative to each, so the teardown
+  of the test directory no longer fails with `ENAMETOOLONG` under Linux. Next, once 4f-1d-3 is on `main` (decided by the orchestrator,
   2026-11-16): with `--expect`, an account's `authorizedkeyscommand` or `authorizedprincipalscommand` other than
   `none` is the alarm `sealed-manifest-mismatch` (reason `expect`), and an account's `ca_keys` is compared with the
   expectation like the global one.
