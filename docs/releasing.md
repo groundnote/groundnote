@@ -54,7 +54,9 @@ holds the image and the release page until a maintainer approves the run.
    - for 0.1.0 only: remove the "unreleased" wording from the badge and the Quickstart and Status
      sections of `README.md`, from `README.de.md`, and from the Quickstart and Status texts in
      `site/src/content/`. The Quickstart can then use the published image.
-4. After the merge, tag the merge commit and push the tag:
+4. After the merge, tag the merge commit and push the tag. Once the repository is public, only
+   someone with the admin role on the repository can push a `v*` tag (ruleset
+   `release-tag-creation`); for anyone else the push is refused, and nothing is released:
 
    ```sh
    git switch main && git pull --ff-only
@@ -122,8 +124,12 @@ holds the image and the release page until a maintainer approves the run.
   before any release is created.
 - **Release tags are immutable.** The `release-tags` ruleset
   ([`.github/rulesets/release-tags.json`](../.github/rulesets/release-tags.json)) blocks deleting,
-  moving or force-pushing a `v*` tag once the repository is public, and creating one for anyone
-  but the lead maintainer from [MAINTAINERS.md](../MAINTAINERS.md), its only bypass actor.
+  moving or force-pushing a `v*` tag once the repository is public, without any bypass. The
+  `release-tag-creation` ruleset
+  ([`.github/rulesets/release-tag-creation.json`](../.github/rulesets/release-tag-creation.json))
+  blocks creating a `v*` tag for everyone but the repository admin role, its only bypass actor.
+  The release workflow creates no tag: `gh release create --verify-tag` aborts when the tag does
+  not exist yet.
 - **Release assets are immutable** once immutable releases are on (step 2): `image-digest.txt`
   and `attestation.txt` cannot be replaced after the release is published. GitHub also creates a
   release attestation, which `gh release verify vX.Y.Z` checks.

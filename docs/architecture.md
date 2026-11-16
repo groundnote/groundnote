@@ -6326,9 +6326,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   2026-11-17): `attestation.txt` counts only while the repository is private, since anyone with write access can
   create a release by hand with files of their own; the operator reads the visibility (`gh repo view --json
   visibility`), and with `PUBLIC` the verify is required and an `attestation.txt` is a reason to stop and report
-  (S1); the verify binds signer workflow, source ref and GitHub-hosted runners (R1, S2); the `release-tags` ruleset
-  adds the rule `creation` with the lead maintainer as its only bypass actor (`User`), applied by
-  `apply-public-settings.sh` once the repository is public; the immutable releases check reads `--jq .enabled` and
+  (S1); the verify binds signer workflow, source ref and GitHub-hosted runners (R1, S2); a ruleset of its own,
+  `release-tag-creation`, holds only the rule `creation` for `refs/tags/v*` with the repository admin role
+  (`RepositoryRole` 5) as its only bypass actor, while `release-tags` keeps no bypass, so nobody deletes or moves a `v*`
+  tag (the stricter model, decided by the coordinator, 2026-11-17); both are applied by `apply-public-settings.sh` once
+  the repository is public, and the release workflow creates no tag (`gh release create --verify-tag`); the immutable releases check reads `--jq .enabled` and
   expects `true` (R2); the image tags exist in GHCR before the attestation, so only a digest from a release counts
   (S3). Follow-up, not taken over (decided by the coordinator, 2026-11-17): the attestation in a job of its own, so
   the build job holds no `id-token: write` (S4).
