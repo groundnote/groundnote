@@ -402,6 +402,18 @@ describe("compareIntegrity", () => {
     });
   }
 
+  // S9 of the review of the Match blocks: a symlink in sshd_config.d whose target text stays while the file it leads to
+  // changes differs by content_sha256 alone.
+  it("names files when only the content behind a symlink of sshd changed", () => {
+    const link = { path: "/etc/ssh/sshd_config.d/30-erfunden.conf", sha256: H("6") };
+    const before = { ...VALUES, files: { ...VALUES.files, sshd: [...VALUES.files.sshd, { ...link, content_sha256: H("7") }] } };
+    const after = { ...VALUES, files: { ...VALUES.files, sshd: [...VALUES.files.sshd, { ...link, content_sha256: H("8") }] } };
+    const manifest = manifestWith(before);
+    expect(compareIntegrity({ v: 1, at: AT, values: before }, manifest)).toEqual({ ok: true });
+    expect(IntegrityReport.safeParse({ v: 1, at: AT, values: after }).success).toBe(true);
+    expect(compareIntegrity({ v: 1, at: AT, values: after }, manifest)).toEqual({ ok: false, code: "sealed-manifest-mismatch", fields: ["files"] });
+  });
+
   it("names every field that differs in the order of the schema", () => {
     const values = CHANGES.special(CHANGES.image(CHANGES.docker_socket(VALUES)));
     expect(compareIntegrity({ v: 1, at: AT, values }, MANIFEST)).toEqual({ ok: false, code: "sealed-manifest-mismatch", fields: ["image", "docker_socket", "special"] });

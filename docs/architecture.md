@@ -5492,6 +5492,8 @@ const Account = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
 const Mode = z.string().regex(/^[0-7]{4}$/);
 const FileHash = z.object({ path: AbsPath, sha256: Sha256 }).strict();                  // lists sorted by path, unique
 const Files = z.array(FileHash).max(512);
+const SshdFile = FileHash.extend({ content_sha256: Sha256.optional() }).strict(); // a symlink: the bytes it leads to (Match blocks, S3)
+const SshdFiles = z.array(SshdFile).max(512);                                     // sorted by path, unique
 const SpecialFile = z.object({ path: AbsPath, mode: Mode, owner: Account, group: Account, sha256: Sha256,
   caps: z.string().max(256).nullable() }).strict();          // b4; S17: owned by root or a root-equal group, or with capabilities
 const Volume = z.object({ name: z.string().max(255), driver: z.string().max(128),
@@ -5540,7 +5542,7 @@ const IntegrityValues = z.object({
       trustedusercakeys: z.string().max(1024),                 // sshd -T -C user=<account> (Match blocks)
       ca_keys: KeyFile.nullable() }).strict()).max(256),  // login shell, key files or an own value; ca_keys only beside the global one
   }).strict(),
-  files: z.object({ groundnote_json: Files, sshd: Files, pam: Files, sudoers: Files, polkit: Files,
+  files: z.object({ groundnote_json: Files, sshd: SshdFiles, pam: Files, sudoers: Files, polkit: Files,
     docker: Files, preload: Files, fuse: Files, cron: Files, reporter: Files }).strict(),
   units: z.array(Unit).max(64),
   containers: z.array(z.object({ name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
@@ -6363,19 +6365,28 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      directly in it is neither a regular file, a symlink nor a directory, such as a FIFO or a device, which sshd's glob
      would load and the report could neither hash nor read without blocking (S5 of the security review of the Match
      blocks, decided by the orchestrator, 2026-11-16; `check_sshd_match` and `emit_dir` both check it, as
-     `sshd_dir_plain`); or a symlink in it leads to anything but a regular file (S4), or to a file that root does not
-     own or that group or others may write (S3; each decided by the orchestrator, 2026-11-17): `OPEN_PL` exits 65 for a
-     FIFO, device or directory it opened, and `SSHD_PL` checks owner and mode on the same opened file by `stat(STDIN)`,
-     so no swap between check and read passes. `files.sshd` pins such a symlink by its target text (`sha256`) and by
-     the content it leads to (`content_sha256`, only in `files.sshd`; `v` stays 1 as in (d)), since a target text
-     alone lets root's other file change unseen;
+     `sshd_dir_plain`); or a symlink in it, or `/etc/ssh/sshd_config` as a symlink (S7), leads to anything but a
+     regular file (S4), to a file that root does not own or that group or others may write (S3), or along a way that
+     is not root's alone (S6; each decided by the orchestrator, 2026-11-17, option A). `SSHD_PL` resolves such a path
+     itself, level by level as the kernel does, up to 40 symlinks: every symlink on the way belongs to root, every
+     directory belongs to root and is writable by root alone or carries the sticky bit, nothing lies below `/proc`,
+     `/sys` or `/dev`. A directory with the sticky bit passes, since there nobody but root can rename or remove the
+     root entry the walk goes on with; `KEY_PL` has no rule on modes, so this reading is the reporter's own, not
+     sshd's `safe_path`, which refuses such a directory. The resolved path is then opened by `openat2` with
+     `RESOLVE_NO_SYMLINKS`, never a FIFO or device, and must be the file the walk saw (device and inode); with no other
+     writer on the way nothing can be swapped between check and read. `files.sshd` pins such a symlink by its target
+     text (`sha256`) and by `content_sha256`, the SHA-256 of the very bytes `SSHD_PL` read and checked (S8), which
+     `emit_file` takes over without opening the file again (`SshdFile`, only in `files.sshd`; `v` stays 1 as in (d)),
+     since a target text alone lets the file behind it change unseen. A regular file and `sshd_config` that is no
+     symlink are opened by `OPEN_PL` without following a symlink, exit 65 for anything but a regular file, and that is
+     exit 9 too;
   9. the output of `sshd -T`, global or for an account, lacks one of the seven keywords of the report; the message
      names it and whose output it is (decided by the orchestrator, 2026-11-16). `sshd_value` compares keywords
      without regard to case, since OpenSSH 10 prints them in CamelCase (`AuthorizedKeysCommand`) and older versions
      in lower case, so an empty value never stands in a report and never passes for `none`.
 
-  The reader is `SSHD_PL`, Perl on the bytes as `OPEN_PL` opens them, never a command substitution, which drops a
-  NUL. A file name in any of these messages stands as the reporter shows other paths, so a name with a line feed
+  The reader is `SSHD_PL`, Perl on the bytes as `OPEN_PL` opens them (or, for a symlink, as it opens them itself),
+  never a command substitution, which drops a NUL. A file name in any of these messages stands as the reporter shows other paths, so a name with a line feed
   cannot forge a line of the journal (decided by the orchestrator, 2026-11-16): bash shows it by `printf '%q'`,
   `SSHD_PL` every byte outside `!` to `~` as `\xHH`. A block ends at the next Match line or at the end of its file, as sshd gives an included file's Match state
   back (servconf.c, `sInclude`). The configuration is root's, so no account can stop a run this way; the stricter
@@ -6403,9 +6414,14 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   principals command or a CA without principals file is set, 30 system accounts under 32 KiB, the cause past 256
   accounts, the four ways of S1 and every rule of (e) with exit 9, a FIFO in `sshd_config.d` and a file name with a
   line feed shown masked, a connection block without these values, Debian 12's `sshd_config` written,
-  `sshd -T` in CamelCase giving the same accounts as in lower case),
+  `sshd -T` in CamelCase giving the same accounts as in lower case; a symlink in `sshd_config.d`, as `sshd_config`
+  and through a root symlink in a root directory pinned with `content_sha256`, and exit 9 for a symlink to a file
+  group or others may write, to a file of another account (by the fixture's owners table), to a file in a 0777
+  directory, through a symlink in a 0777 directory, through a symlink of another account, to a FIFO, a directory or a
+  device, and for `sshd_config` as a symlink to a file group may write),
   `test/deploy/sshd-match-scan.test.ts` (S2 above), `test/ops/sealed-manifest.test.ts` (an account's refused CA
-  file, `--expect` per account), `test/sealed/manifest.test.ts` (string leaves, a repeated global value). **R4**: the
+  file, `--expect` per account), `test/sealed/manifest.test.ts` (string leaves, a repeated global value, a changed
+  `content_sha256` alone named as `files`). **R4**: the
   tests that build chains past `PATH_MAX` (`nest()`) take them down themselves, level by level and relative to each,
   so the teardown of the test directory no longer fails with `ENAMETOOLONG` under Linux. (h) **`--expect` per
   account** (decided by the orchestrator, 2026-11-16, built on 4f-1d-3): an account's own `authorizedkeyscommand` or

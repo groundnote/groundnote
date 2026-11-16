@@ -125,8 +125,8 @@ interface FixtureOptions {
   sshdConfName?: string;
   /** A FIFO of this name in /etc/ssh/sshd_config.d. */
   sshdFifo?: string;
-  /** /etc/ssh/sshd_config.d/30-invented.conf as a symlink to /etc/ssh/invented-target, of this kind and mode. */
-  sshdLink?: { kind: "file" | "fifo" | "dir" | "device"; mode?: number };
+  /** /etc/ssh/sshd_config.d/30-invented.conf (or with `main` /etc/ssh/sshd_config) as a symlink to a file of this kind and mode. */
+  sshdLink?: { kind?: "file" | "fifo" | "dir" | "device"; mode?: number; way?: "plain" | "open-dir" | "hop"; closed?: boolean; main?: boolean };
   /** `sshd -T -C user=<account>` answers per account, as a Match User block gives them. */
   sshdAnswers?: Record<string, string>;
   /** /etc/ssh/sshd_config with this text instead of the default. */
@@ -151,6 +151,8 @@ const SSHD_GLOBAL_REST = "authorizedkeyscommand none\nauthorizedkeyscommanduser 
 
 /** The text of the file a symlink in sshd_config.d leads to (`sshdLink`). */
 const SSHD_LINK_TEXT = "PermitRootLogin no\n";
+/** The fixture's /etc/ssh/sshd_config unless `sshdMain` names another. */
+const SSHD_MAIN_DEFAULT = "AuthorizedKeysFile .ssh/authorized_keys\nInclude /etc/ssh/sshd_config.d/*.conf\n";
 
 interface Run {
   dir: string;
@@ -302,19 +304,27 @@ function tree(root: string, options: FixtureOptions): void {
   if (key !== null) put(root, "/etc/groundnote/integrity-reporter.key", key, options.keyMode ?? 0o600);
   if (options.oldReport !== undefined) put(root, "/var/lib/groundnote-integrity/report.json", options.oldReport);
   put(root, "/usr/local/sbin/groundnote-integrity-report", "#!/bin/bash\n# invented copy\n", 0o755);
-  put(root, "/etc/ssh/sshd_config", options.sshdMain ?? "AuthorizedKeysFile .ssh/authorized_keys\nInclude /etc/ssh/sshd_config.d/*.conf\n");
+  const sshdMain = options.sshdMain ?? SSHD_MAIN_DEFAULT;
+  if (options.sshdLink?.main !== true) put(root, "/etc/ssh/sshd_config", sshdMain);
   const confDir = options.sshdDirLink === true ? "/etc/ssh/invented-conf.d" : "/etc/ssh/sshd_config.d";
   put(root, `${confDir}/10-invented.conf`, "PasswordAuthentication no\n");
   if (options.sshdDirLink === true) symlinkSync("invented-conf.d", join(root, "etc/ssh/sshd_config.d"));
   if (options.sshdConf !== undefined) put(root, `${confDir}/${options.sshdConfName ?? "20-invented.conf"}`, options.sshdConf);
   if (options.sshdFifo !== undefined) expect(spawnSync("mkfifo", ["-m", "0644", join(root, confDir, options.sshdFifo)]).status).toBe(0);
   if (options.sshdLink !== undefined) {
-    const { kind, mode = 0o644 } = options.sshdLink;
-    const target = join(root, "etc/ssh/invented-target");
-    if (kind === "file") put(root, "/etc/ssh/invented-target", SSHD_LINK_TEXT, mode);
-    if (kind === "fifo") expect(spawnSync("mkfifo", ["-m", "0644", target]).status).toBe(0);
-    if (kind === "dir") mkdirSync(target);
-    symlinkSync(kind === "device" ? "/dev/null" : "../invented-target", join(root, confDir, "30-invented.conf"));
+    const { kind = "file", mode = 0o644, way = "plain", closed = false, main = false } = options.sshdLink;
+    // The file sits in /etc/ssh, or in /etc/ssh/invented-open (0777, no sticky bit; 0755 when `closed`) for `open-dir`;
+    // `hop` leads to /etc/ssh/invented-target through a symlink in that directory.
+    const file = way === "open-dir" ? "/etc/ssh/invented-open/target" : "/etc/ssh/invented-target";
+    if (way !== "plain") mkdirSync(join(root, "etc/ssh/invented-open"));
+    if (kind === "file") put(root, file, main ? sshdMain : SSHD_LINK_TEXT, mode);
+    if (kind === "fifo") expect(spawnSync("mkfifo", ["-m", "0644", join(root, file)]).status).toBe(0);
+    if (kind === "dir") mkdirSync(join(root, file));
+    if (way === "hop") symlinkSync("../invented-target", join(root, "etc/ssh/invented-open/hop"));
+    if (way !== "plain") chmodSync(join(root, "etc/ssh/invented-open"), closed ? 0o755 : 0o777);
+    const up = main ? "" : "../";
+    const text = kind === "device" ? "/dev/null" : `${up}${{ plain: "invented-target", "open-dir": "invented-open/target", hop: "invented-open/hop" }[way]}`;
+    symlinkSync(text, join(root, main ? "etc/ssh/sshd_config" : join(confDir, "30-invented.conf")));
   }
   put(root, "/etc/pam.d/sshd", "@include common-auth\n");
   put(root, "/etc/shadow-fake", "invented-shadow-content\n", 0o600);
@@ -1371,24 +1381,38 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
 
   // S3 and S4 of the review of the Match blocks: what sshd reads through a symlink in sshd_config.d is root's alone and
   // a regular file, and the report pins its content beside the target text.
-  it("pins a symlink in sshd_config.d by its target text and by the content it leads to (S3)", () => {
-    const result = run(makeFixture({ sshdLink: { kind: "file" } }));
+  it.each([
+    ["in sshd_config.d (S3)", {}, "/etc/ssh/sshd_config.d/30-invented.conf", "../invented-target", SSHD_LINK_TEXT],
+    ["as sshd_config itself (S7)", { main: true }, "/etc/ssh/sshd_config", "invented-target", SSHD_MAIN_DEFAULT],
+    ["through a symlink of root in a directory of root (S6)", { way: "hop", closed: true }, "/etc/ssh/sshd_config.d/30-invented.conf", "../invented-open/hop", SSHD_LINK_TEXT],
+  ] as const)("pins a symlink %s by its target text and by the content it leads to", (_name, sshdLink, path, text, content) => {
+    const result = run(makeFixture({ sshdLink }));
     expect(result.status, result.stderr).toBe(0);
-    const entry = parsed(result).values.files.sshd.find((f) => f.path === "/etc/ssh/sshd_config.d/30-invented.conf");
-    expect(entry).toEqual({ path: "/etc/ssh/sshd_config.d/30-invented.conf", sha256: sha("../invented-target"), content_sha256: sha(SSHD_LINK_TEXT) });
-    expect(parsed(result).values.files.sshd.filter((f) => "content_sha256" in f)).toHaveLength(1);
+    const files = parsed(result).values.files.sshd;
+    expect(files.find((f) => f.path === path)).toEqual({ path, sha256: sha(text), content_sha256: sha(content) });
+    expect(files.filter((f) => "content_sha256" in f)).toHaveLength(1);
   });
 
+  // R13: the owners table stands for another owner, as a run without root cannot chown.
+  const NOT_ROOTS = ": a symlink to a file that root does not own or that group or others may write";
+  const OPEN_DIR = ": a directory on its way that group or others may write, without the sticky bit";
+  const NOT_REGULAR = ": neither a regular file nor a symlink to one, and sshd would still open it";
   it.each([
-    ["a file group may write (S3)", { kind: "file", mode: 0o664 }, ": a symlink to a file that root does not own or that group or others may write"],
-    ["a file others may write (S3)", { kind: "file", mode: 0o646 }, ": a symlink to a file that root does not own or that group or others may write"],
-    ["a FIFO (S4)", { kind: "fifo" }, ": neither a regular file nor a symlink to one, and sshd would still open it"],
-    ["a directory (S4)", { kind: "dir" }, ": neither a regular file nor a symlink to one, and sshd would still open it"],
-    ["a device (S4)", { kind: "device" }, ": neither a regular file nor a symlink to one, and sshd would still open it"],
-  ] as const)("stops without a report at a symlink in sshd_config.d to %s", (_name, sshdLink, message) => {
-    const result = run(makeFixture({ sshdLink, oldReport: "old\n" }));
-    expect(result.status).toBe(9);
-    expect(result.stderr).toContain(`/etc/ssh/sshd_config.d/30-invented.conf${message}; no report written`);
+    ["a file group may write (S3)", { sshdLink: { mode: 0o664 } }, NOT_ROOTS],
+    ["a file others may write (S3)", { sshdLink: { mode: 0o646 } }, NOT_ROOTS],
+    ["a file of another account (R13)", { sshdLink: {}, owners: ["/etc/ssh/invented-target\t1000\t1000\talice\talice"] }, NOT_ROOTS],
+    ["a file in a directory others may write (S6)", { sshdLink: { way: "open-dir" } }, OPEN_DIR],
+    ["a file through a symlink in a directory others may write (S6)", { sshdLink: { way: "hop" } }, OPEN_DIR],
+    ["a file through a symlink of another account (S6)", { sshdLink: { way: "hop", closed: true }, owners: ["/etc/ssh/invented-open/hop\t1000\t1000\talice\talice"] }, ": a symlink on its way that root does not own"],
+    ["a FIFO (S4)", { sshdLink: { kind: "fifo" } }, NOT_REGULAR],
+    ["a directory (S4)", { sshdLink: { kind: "dir" } }, NOT_REGULAR],
+    ["a device (S4, S6)", { sshdLink: { kind: "device" } }, ": it leads below /proc, /sys or /dev"],
+    ["sshd_config itself, to a file group may write (S7)", { sshdLink: { main: true, mode: 0o664 } }, NOT_ROOTS],
+  ] as const)("stops without a report at a symlink to %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    const path = "main" in options.sshdLink ? "/etc/ssh/sshd_config" : "/etc/ssh/sshd_config.d/30-invented.conf";
+    expect(result.status, result.stderr).toBe(9);
+    expect(result.stderr).toContain(`${path}${message}; no report written`);
     expect(result.report).toBe("old\n");
   });
 

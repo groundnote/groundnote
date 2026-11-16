@@ -12,8 +12,9 @@
 # 8 fs.protected_hardlinks is not 1, 9 an sshd configuration the report cannot vouch for: one of its seven sshd values,
 # HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication or an Include
 # in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/, a symlinked sshd_config.d
-# or one holding a FIFO or device, a symlink in it to a FIFO, device or directory or to a file not root's alone, a
-# line outside the grammar of SSHD_PL, or a keyword sshd -T lacks.
+# or one holding a FIFO or device, a symlink there or as sshd_config to a FIFO, device or directory, to a file not
+# root's alone or along a level or symlink not root's alone, a line outside the grammar of SSHD_PL, or a keyword
+# sshd -T lacks.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -78,24 +79,83 @@ exec { $cmd[0] } @cmd or fail("cannot run $cmd[0]");
 # ways in (HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication;
 # decided by the orchestrator, 2026-11-16). A block holds until the next Match line or the end of its file: sshd gives
 # an included file's Match state back (servconf.c, sInclude). Empty lines and `#` comment lines pass. Exit 0 when
-# nothing of this holds. A path in a reason shows every byte outside printable ASCII as \xHH. With an owner uid as the
-# second argument (the path is a symlink), the opened target must belong to it and be writable by neither group nor
-# others (S3 of the review of the Match blocks, decided by the orchestrator, 2026-11-17): what sshd reads through a
-# symlink is root's word only when only root can change it.
+# nothing of this holds. A path in a reason shows every byte outside printable ASCII as \xHH.
+# A symlink (sshd_config itself or an entry of sshd_config.d) it opens itself, given the full path, the uid that stands
+# for root, the fixture's owners table or `-` and the fixture's root prefix (S3, S4, S6 and S7 of the review of the
+# Match blocks, decided by the orchestrator, 2026-11-17): it resolves the path level by level as the kernel would, and
+# every level, every symlink on the way and the file must be root's, every directory writable by root alone or carry
+# the sticky bit (then nobody but root can replace a root entry in it), the file writable by root alone and a regular
+# file, nothing below /proc, /sys or /dev; then it opens the resolved path without following any symlink and checks
+# that it is the file the walk saw. With no other writer on the way, nothing can be swapped between check and read. On
+# success it prints the SHA-256 of the bytes it read, as `sha256sum -b` does, for `content_sha256` (S8).
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
 readonly SSHD_PL='
-use strict; use warnings;
+use strict; use warnings; use Fcntl; use POSIX ();
 $SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
-my ($path, $owner) = @ARGV;
+my ($path, $real, $root_uid, $owners, $root) = @ARGV;
 (my $shown = $path) =~ s/([^\x21-\x7e])/sprintf("\\x%02x", ord $1)/ge;
 sub stop { print "$_[0]\n"; exit 9; }
-if (defined $owner) {
-  my @st = stat(STDIN) or stop(": cannot stat the target of its symlink");
-  $st[4] == $owner && !($st[2] & 022)
-    or stop(": a symlink to a file that root does not own or that group or others may write");
+my @table;
+# The owner as the fixture sees it, as in KEY_PL: the uid that stands for root is root, the owners table names others.
+sub owner_of {
+  my ($p, $o) = @_;
+  $o = 0 if $o == $root_uid;
+  return $o unless @table && index($p, $root) == 0;
+  my $host = substr($p, length($root));
+  for my $f (@table) { $o = $f->[1] if $f->[0] eq $host || ($f->[0] =~ m{/$} && index($host, $f->[0]) == 0); }
+  return $o;
 }
-binmode STDIN;
-my $text = do { local $/; <STDIN> } // "";
+sub read_link_target {
+  if ($owners ne "-") {
+    open(my $t, "<", $owners) or die "no owners table\n";
+    while (my $line = <$t>) {
+      chomp $line;
+      $line =~ m{^/[^\t]*\t[0-9]+\t[0-9]+\t[^\t]+\t[^\t]+\z} or die "malformed owners line\n";
+      push @table, [split /\t/, $line];
+    }
+  }
+  my @todo = grep { length } split m{/}, $real;
+  my ($cur, $hops, @last) = ("", 0);
+  while (@todo) {
+    my $part = shift @todo;
+    next if $part eq ".";
+    if ($part eq "..") { $cur =~ s{/[^/]*\z}{}; next; }
+    my $next = "$cur/$part";
+    $next =~ m{^/(proc|sys|dev)(/|\z)} and stop(": it leads below /proc, /sys or /dev");
+    my @s = lstat($next) or stop(": it leads to no file, at a level that cannot be read: $!");
+    my $owner = owner_of($next, $s[4]);
+    if (-l _) {
+      $owner == 0 or stop(": a symlink on its way that root does not own");
+      ++$hops <= 40 or stop(": more than 40 symlinks on its way");
+      my $target = readlink($next) // stop(": a symlink on its way that cannot be read: $!");
+      $cur = "" if $target =~ m{^/};
+      unshift @todo, grep { length } split m{/}, $target;
+      next;
+    }
+    if (@todo) {
+      -d _ or stop(": a level on its way that is not a directory");
+      $owner == 0 or stop(": a directory on its way that root does not own");
+      ($s[2] & 022) && !($s[2] & 01000) and stop(": a directory on its way that group or others may write, without the sticky bit");
+    } else {
+      -f _ or stop(": neither a regular file nor a symlink to one, and sshd would still open it");
+      $owner == 0 && !($s[2] & 022) or stop(": a symlink to a file that root does not own or that group or others may write");
+    }
+    ($cur, @last) = ($next, @s);
+  }
+  @last or stop(": it leads to no file");
+  # openat2 (437) with RESOLVE_NO_SYMLINKS and RESOLVE_NO_MAGICLINKS: the resolved path holds no symlink any more.
+  # syscall passes a string as a pointer it may write through, so the struct is a variable, not a temporary.
+  my $how = pack("QQQ", O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW, 0, 0x04 | 0x02);
+  my $fd = syscall(437, -100, $cur, $how, 24);
+  $fd >= 0 or stop(": cannot open the file it leads to: $!");
+  open(my $fh, "<&=", $fd) or die "cannot take the descriptor: $!\n";
+  my @st = stat($fh);
+  @st && -f _ && $st[0] == $last[0] && $st[1] == $last[1] or stop(": the file it leads to changed during the check");
+  binmode $fh;
+  return do { local $/; <$fh> } // "";
+}
+my $text;
+if (defined $real) { $text = read_link_target(); } else { binmode STDIN; $text = do { local $/; <STDIN> } // ""; }
 my $connection = ", on another criterion than User, Group or All; sshd -T -C user=<account> cannot resolve it";
 $text =~ /[\0\r]/ and stop(": a NUL or CR byte, where sshd and the report could split the lines apart");
 my %watched = map { $_ => 1 } qw(authorizedkeysfile authorizedkeyscommand authorizedkeyscommanduser trustedusercakeys
@@ -139,6 +199,12 @@ for my $line (split /\n/, $text) {
   } elsif ($watched{$key}) {
     $block eq "" or stop(" line $n: $keyword in the Match block of $block$connection");
   }
+}
+if (defined $real) {
+  open(my $h, "|-", "sha256sum", "-b") or die "cannot run sha256sum: $!\n";
+  binmode $h;
+  print $h $text;
+  close($h) or die "sha256sum failed\n";
 }
 exit 0;
 '
@@ -339,6 +405,8 @@ KEY_HEX=""
 TMP_REPORT=""
 # Named with a bound the report passes while a global command lists every account (as built, Match blocks).
 REPORT_CAUSE=""
+# The SHA-256 of what a symlink of the sshd configuration leads to, by its path, as check_sshd_match read it (S8).
+declare -A SSHD_CONTENT=()
 MOUNTS=""
 DOCKER_ROOT=""
 CONTAINERD_ROOT=/var/lib/containerd
@@ -560,8 +628,9 @@ warn() { printf 'groundnote-integrity-report: warning: %s\n' "$1" >&2; }
 # own jq call, never a split on NUL: jq 1.6 (Debian 12) drops the last field of such a split.
 # Modes: empty for a file root manages; `vanish` for one that may be replaced or removed meanwhile (the cron spool,
 # where `crontab -e` renames, below directories of root only), gone then being absent (S4 of the review); `sshd` for
-# sshd_config.d, where a symlink also stands with `content_sha256`, the hash of the file it leads to, which
-# check_sshd_match found root's alone (S3 of the review of the Match blocks, decided by the orchestrator, 2026-11-17).
+# sshd_config and sshd_config.d, where a symlink also stands with `content_sha256`, the hash of the bytes
+# check_sshd_match read behind it along levels of root alone (S3, S7, S8 of the review of the Match blocks, decided by
+# the orchestrator, 2026-11-17).
 emit_file() {
   local path=$1 mode=${2:-} sha="" target content="" rc=0 present=0
   presence "$path" || present=$?
@@ -584,8 +653,8 @@ emit_file() {
       fi
       sha=$(printf '%s' "$target" | sha256_stdin)
       if [[ $mode == sshd ]]; then
-        content=$(perl -e "$OPEN_PL" -- follow "$ROOT$path" - - sha256sum -b) || die 5 "$(printf '%q' "$path"): cannot hash the file the symlink leads to"
-        content=${content%% *}
+        content=${SSHD_CONTENT[$path]:-}
+        [[ -n $content ]] || die 5 "$(printf '%q' "$path"): a symlink the check of the sshd configuration did not read"
       fi
       ;;
   esac
@@ -637,7 +706,7 @@ principals_file_json() {
 emit_dir() {
   local dir=$1 mode=${2:-} entry
   [[ -d $ROOT$dir && ! -L $ROOT$dir ]] || return 0
-  if [[ $dir == /etc/ssh/sshd_config.d ]]; then sshd_dir_plain; mode=sshd; fi
+  if [[ $dir == /etc/ssh/sshd_config.d ]]; then sshd_dir_plain; fi
   find "$ROOT$dir" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0 | while IFS= read -r -d '' entry; do
     emit_file "${entry#"$ROOT"}" "$mode"
   done
@@ -646,13 +715,13 @@ emit_dir() {
 # The lines of emit_file → a Files list sorted by path (by code point, as jq sorts).
 files_json() { jq -cs 'sort_by(.path)'; }
 
-# Each argument a file, or with a trailing slash the files directly in that directory; a leading `vanish:` reads it in
-# the mode `vanish` of emit_file.
+# Each argument a file, or with a trailing slash the files directly in that directory; a leading `vanish:` or `sshd:`
+# reads it in that mode of emit_file.
 files_value() {
   local spec mode
   for spec in "$@"; do
     mode=""
-    if [[ $spec == vanish:* ]]; then mode=vanish spec=${spec#vanish:}; fi
+    if [[ $spec == vanish:* || $spec == sshd:* ]]; then mode=${spec%%:*} spec=${spec#*:}; fi
     if [[ $spec == */ ]]; then emit_dir "${spec%/}" "$mode"; else emit_file "$spec" "$mode"; fi
   done | files_json
 }
@@ -664,7 +733,7 @@ collect_files() {
     printf '{"groundnote_json":'
     files_value "${gj[@]}"
     printf ',"sshd":'
-    files_value /etc/ssh/sshd_config /etc/ssh/sshd_config.d/
+    files_value sshd:/etc/ssh/sshd_config sshd:/etc/ssh/sshd_config.d/
     printf ',"pam":'
     files_value /etc/pam.d/
     printf ',"sudoers":'
@@ -811,14 +880,21 @@ sshd_value() {
 }
 
 # One file of the sshd configuration through SSHD_PL, opened as OPEN_PL opens a file root manages (a regular file, never
-# blocking), its bytes passed on unchanged: a command substitution would drop a NUL that sshd ends its line at (S1).
-# A symlink's target must be root's and writable by root only (S3), and a FIFO, device or directory behind it stops the
-# run as one in the directory does (S4 of the review of the Match blocks, decided by the orchestrator, 2026-11-17).
+# blocking, no symlink), its bytes passed on unchanged: a command substitution would drop a NUL that sshd ends its line
+# at (S1). A symlink SSHD_PL opens itself along levels of root alone (S3, S4, S6, S7 of the review of the Match blocks,
+# decided by the orchestrator, 2026-11-17) and hands back the SHA-256 of the bytes it read, kept in SSHD_CONTENT for
+# `content_sha256` (S8), so the hash is of the very bytes checked.
 scan_sshd_file() {
-  local path=$1 out="" rc=0
-  local -a link_owner=()
-  if [[ -L $ROOT$path ]]; then link_owner=("${FIXTURE_UID:-0}"); fi
-  out=$(perl -e "$OPEN_PL" -- follow "$ROOT$path" - - perl -e "$SSHD_PL" -- "$path" "${link_owner[@]}") || rc=$?
+  local path=$1 out="" rc=0 owners=-
+  if [[ -L $ROOT$path ]]; then
+    if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
+    out=$(perl -e "$SSHD_PL" -- "$path" "$ROOT$path" "${FIXTURE_UID:-0}" "$owners" "$ROOT") || rc=$?
+    ((rc != 9)) || die 9 "$(printf '%q' "$path")$out; no report written"
+    [[ $rc == 0 && $out =~ ^([0-9a-f]{64})\ \*-$ ]] || die 5 "$(printf '%q' "$path"): cannot read the sshd configuration"
+    SSHD_CONTENT[$path]=${BASH_REMATCH[1]}
+    return 0
+  fi
+  out=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$path" - - perl -e "$SSHD_PL" -- "$path") || rc=$?
   ((rc != 66)) || return 0
   ((rc != 65)) || die 9 "$(printf '%q' "$path"): neither a regular file nor a symlink to one, and sshd would still open it; no report written"
   ((rc != 9)) || die 9 "$(printf '%q' "$path")$out; no report written"
@@ -827,7 +903,7 @@ scan_sshd_file() {
 
 # S5 of the security review of the Match blocks (decided by the orchestrator, 2026-11-16): sshd loads whatever its
 # Include glob names, a FIFO or a device too, while the listings take regular files and symlinks only. Any other entry
-# of /etc/ssh/sshd_config.d than a regular file, a symlink (its target goes through OPEN_PL) or a directory stops the
+# of /etc/ssh/sshd_config.d than a regular file, a symlink (SSHD_PL checks its way and target) or a directory stops the
 # run (exit 9), its name shown as printf %q shows it.
 sshd_dir_plain() {
   local entry
@@ -849,8 +925,10 @@ check_sshd_match() {
   scan_sshd_file /etc/ssh/sshd_config
   [[ -d $ROOT/etc/ssh/sshd_config.d ]] || return 0
   sshd_dir_plain
-  find "$ROOT/etc/ssh/sshd_config.d" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0 |
-    while IFS= read -r -d '' entry; do scan_sshd_file "${entry#"$ROOT"}"; done
+  # A process substitution, not a pipe, so SSHD_CONTENT stays in this shell; `wait` takes find's exit status.
+  while IFS= read -r -d '' entry; do scan_sshd_file "${entry#"$ROOT"}"; done \
+    < <(find "$ROOT/etc/ssh/sshd_config.d" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0)
+  wait "$!" || die 5 "/etc/ssh/sshd_config.d: cannot list it"
 }
 
 # The paths an sshd value names for an account: %% %h %u %U expanded, a relative path below the home, `none` none.
