@@ -119,6 +119,8 @@ describe.skipIf(SKIP !== null)(`SSHD_PL against sshd -T${SKIP === null ? "" : ` 
     for (const verdict of verdicts) expect([0, 9], name).toContain(verdict);
     const scanner = verdicts.includes(9) ? 9 : 0;
     const base = sshdValues(main, `user=${USER}`);
+    // The reporter stops at a keyword sshd -T lacks (exit 9); this sshd prints all seven, in whatever case.
+    if (base !== null) expect(Object.keys(base).sort(), `${name}: keywords`).toEqual([...VALUES].sort());
     const differs = base === null ? null : VARIANTS.some((variant) => {
       const other = sshdValues(main, `user=${USER},${variant}`);
       return other === null || VALUES.some((key) => other[key] !== base[key]);

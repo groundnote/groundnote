@@ -770,14 +770,20 @@ collect_docker() {
 
 # --- accounts ---------------------------------------------------------------------------------------------------------
 
+# The value of one keyword (given in lower case) in the output of `sshd -T`, its keyword compared without regard to
+# case: OpenSSH 10 prints `AuthorizedKeysCommand`, older versions `authorizedkeyscommand`. A keyword the output lacks
+# stops the run (exit 9), so an empty value never stands in a report and never passes for `none` (as built, Match
+# blocks, decided by the orchestrator, 2026-11-16). The caller names whose output it is.
 sshd_value() {
-  local text=$1 name=$2 line
+  local text=$1 name=$2 whose=$3 line key
   while IFS= read -r line; do
-    if [[ $line == "$name "* ]]; then
-      printf '%s' "${line#"$name "}"
+    key=${line%% *}
+    if [[ ${key,,} == "$name" && $line == *" "* ]]; then
+      printf '%s' "${line#* }"
       return 0
     fi
   done <<<"$text"
+  die 9 "$whose gives no $name; no report written"
 }
 
 # One file of the sshd configuration through SSHD_PL, opened as OPEN_PL opens a file root manages (a regular file, never
@@ -918,13 +924,13 @@ login_json() {
   config=$(sshd -T -C "user=$account")
   rights=$(account_rights "$account" "$uid" "$gid")
   # Each command substitution its own assignment, so a killed child stops the run rather than giving an empty value.
-  apf=$(sshd_value "$config" authorizedprincipalsfile)
-  akf=$(sshd_value "$config" authorizedkeysfile)
-  akc=$(sshd_value "$config" authorizedkeyscommand)
-  akcu=$(sshd_value "$config" authorizedkeyscommanduser)
-  apc=$(sshd_value "$config" authorizedprincipalscommand)
-  apcu=$(sshd_value "$config" authorizedprincipalscommanduser)
-  tuc=$(sshd_value "$config" trustedusercakeys)
+  apf=$(sshd_value "$config" authorizedprincipalsfile "sshd -T -C user=$account")
+  akf=$(sshd_value "$config" authorizedkeysfile "sshd -T -C user=$account")
+  akc=$(sshd_value "$config" authorizedkeyscommand "sshd -T -C user=$account")
+  akcu=$(sshd_value "$config" authorizedkeyscommanduser "sshd -T -C user=$account")
+  apc=$(sshd_value "$config" authorizedprincipalscommand "sshd -T -C user=$account")
+  apcu=$(sshd_value "$config" authorizedprincipalscommanduser "sshd -T -C user=$account")
+  tuc=$(sshd_value "$config" trustedusercakeys "sshd -T -C user=$account")
   if [[ -n $tuc && $tuc != none && $tuc != "$global_tuc" ]]; then
     ca_json=$(key_file_json "$tuc" 0 -)
     [[ -n $ca_json ]] || ca_json=null
@@ -960,13 +966,13 @@ collect_accounts() {
   passwd=$(getent passwd)
   groups=$(getent group)
   config=$(sshd -T)
-  akf=$(sshd_value "$config" authorizedkeysfile)
-  akc=$(sshd_value "$config" authorizedkeyscommand)
-  akcu=$(sshd_value "$config" authorizedkeyscommanduser)
-  apf=$(sshd_value "$config" authorizedprincipalsfile)
-  apc=$(sshd_value "$config" authorizedprincipalscommand)
-  apcu=$(sshd_value "$config" authorizedprincipalscommanduser)
-  ca=$(sshd_value "$config" trustedusercakeys)
+  akf=$(sshd_value "$config" authorizedkeysfile "sshd -T")
+  akc=$(sshd_value "$config" authorizedkeyscommand "sshd -T")
+  akcu=$(sshd_value "$config" authorizedkeyscommanduser "sshd -T")
+  apf=$(sshd_value "$config" authorizedprincipalsfile "sshd -T")
+  apc=$(sshd_value "$config" authorizedprincipalscommand "sshd -T")
+  apcu=$(sshd_value "$config" authorizedprincipalscommanduser "sshd -T")
+  ca=$(sshd_value "$config" trustedusercakeys "sshd -T")
   sshd_json=$(jq -cn --arg akf "$akf" --arg akc "$akc" --arg tuc "$ca" --arg apf "$apf" --arg akcu "$akcu" \
     --arg apc "$apc" --arg apcu "$apcu" \
     '{authorizedkeysfile: $akf, authorizedkeyscommand: $akc, trustedusercakeys: $tuc, authorizedprincipalsfile: $apf,

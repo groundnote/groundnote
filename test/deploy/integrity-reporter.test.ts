@@ -1303,6 +1303,31 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
     expect(leftovers(result)).toEqual([]);
   });
 
+  // OpenSSH 10 prints its keywords in CamelCase; the report reads them without regard to case (decided by the
+  // orchestrator, 2026-11-16).
+  it("reads sshd -T in CamelCase as in lower case", () => {
+    const camel = (text: string): string => text
+      .replace(/^authorizedkeysfile /gm, "AuthorizedKeysFile ").replace(/^authorizedkeyscommand /gm, "AuthorizedKeysCommand ")
+      .replace(/^authorizedkeyscommanduser /gm, "AuthorizedKeysCommandUser ").replace(/^trustedusercakeys /gm, "TrustedUserCAKeys ")
+      .replace(/^authorizedprincipalsfile /gm, "AuthorizedPrincipalsFile ").replace(/^authorizedprincipalscommand /gm, "AuthorizedPrincipalsCommand ")
+      .replace(/^authorizedprincipalscommanduser /gm, "AuthorizedPrincipalsCommandUser ").replace(/^port /gm, "Port ");
+    const alice = `authorizedkeysfile .ssh/authorized_keys /etc/ssh/keys/%u\nauthorizedprincipalsfile none\n${SSHD_GLOBAL_REST}`;
+    expect(camel(alice)).not.toMatch(/^[a-z]/m);
+    const accounts = parsed(run(makeFixture({ sshdGlobal: camel(SSHD_GLOBAL), sshdAnswers: { alice: camel(alice) } }))).values.accounts;
+    expect(accounts).toEqual(report.values.accounts);
+  });
+
+  // A keyword the output of sshd -T lacks never stands as an empty value that could pass for none.
+  it.each([
+    ["the global output", { sshdGlobal: SSHD_GLOBAL.replace("authorizedprincipalscommanduser none\n", "") }, "sshd -T gives no authorizedprincipalscommanduser"],
+    ["an account's output", { sshdAnswers: { alice: `authorizedkeysfile .ssh/authorized_keys\nauthorizedprincipalsfile none\n${SSHD_GLOBAL_REST.replace("authorizedkeyscommand none\n", "")}` } }, "sshd -T -C user=alice gives no authorizedkeyscommand"],
+  ] as const)("stops without a report when %s lacks a keyword of the report", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.status).toBe(9);
+    expect(result.stderr).toContain(`${message}; no report written`);
+    expect(result.report).toBe("old\n");
+  });
+
   // R1: a Match block in sshd_config itself, and an sshd_config.d the report does not follow.
   it.each([
     ["a Match block on Address in sshd_config", { sshdMain: "AuthorizedKeysFile .ssh/authorized_keys\nMatch Address 203.0.113.5\n  AuthorizedKeysCommand /usr/local/bin/invented-keys\n" }, "/etc/ssh/sshd_config line 3: AuthorizedKeysCommand in the Match block of /etc/ssh/sshd_config line 2"],
