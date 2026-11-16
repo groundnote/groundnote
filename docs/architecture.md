@@ -6352,7 +6352,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      `AuthorizedPrincipalsCommandUser`, or is an `Include`;
   6. an `Include` names anything but entries directly in `/etc/ssh/sshd_config.d/` (relative ones below `/etc/ssh`,
      as sshd takes them; no `..`, no subdirectory);
-  7. `sshd_config.d` is a symlink: those files would stand neither in `files.sshd` nor in the check.
+  7. `sshd_config.d` is a symlink: those files would stand neither in `files.sshd` nor in the check;
+  8. the output of `sshd -T`, global or for an account, lacks one of the seven keywords of the report; the message
+     names it and whose output it is (decided by the orchestrator, 2026-11-16). `sshd_value` compares keywords
+     without regard to case, since OpenSSH 10 prints them in CamelCase (`AuthorizedKeysCommand`) and older versions
+     in lower case, so an empty value never stands in a report and never passes for `none`.
 
   The reader is `SSHD_PL`, Perl on the bytes as `OPEN_PL` opens them, never a command substitution, which drops a
   NUL. A block ends at the next Match line or at the end of its file, as sshd gives an included file's Match state
@@ -6375,7 +6379,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `test/deploy/integrity-reporter.test.ts` (Match User and Group per account, the CA file of an account, accounts
   without a shell listed by their own command, command user or CA, every account listed while a global keys or
   principals command or a CA without principals file is set, 30 system accounts under 32 KiB, the cause past 256
-  accounts, the four ways of S1 and every rule of (e) with exit 9, a connection block without these values),
+  accounts, the four ways of S1 and every rule of (e) with exit 9, a connection block without these values,
+  `sshd -T` in CamelCase giving the same accounts as in lower case),
   `test/deploy/sshd-match-scan.test.ts` (S2 above), `test/ops/sealed-manifest.test.ts` (an account's refused CA
   file), `test/sealed/manifest.test.ts` (string leaves, a repeated global value). **R4**: the tests that build
   chains past `PATH_MAX` (`nest()`) take them down themselves, level by level and relative to each, so the teardown
