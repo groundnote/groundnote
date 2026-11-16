@@ -440,7 +440,7 @@ function printable(text: string): boolean {
 const Text = (max: number) => z.string().max(max).refine(printable, { message: "sealed-manifest-invisible" });
 
 const AbsPath = z.string().regex(/^\/[^\0\n]{0,4095}$/).refine(printable, { message: "sealed-manifest-invisible" });
-const Account = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
+export const Account = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
 const Mode = z.string().regex(/^[0-7]{4}$/);
 const FileHash = z.object({ path: AbsPath, sha256: Sha256 }).strict();
 const Files = z.array(FileHash).max(512).superRefine(sortedBy((file: z.infer<typeof FileHash>) => [file.path]));
@@ -457,7 +457,7 @@ const Volume = z.object({
 const Mount = z.object({ source: AbsPath, target: AbsPath, read_only: z.boolean(), volume: Volume.nullable() }).strict();
 const Device = z.object({ host: AbsPath, container: AbsPath, permissions: z.string().regex(/^[rwm]{1,3}$/) }).strict();
 const Port = z.object({ container: z.string().regex(/^\d{1,5}\/(tcp|udp)$/), host_ip: Text(45), host_port: z.string().regex(/^\d{1,5}$/) }).strict();
-const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+export const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const RepoDigest = z.string().regex(/^[a-z0-9][a-z0-9./_-]{0,254}@sha256:[0-9a-f]{64}$/);
 /**
  * Why the reporter did not read a file an account controls (security review condition, decided by the orchestrator,
