@@ -98,13 +98,16 @@ const FP_ROOT = `SHA256:${"B".repeat(43)}`;
 const FP_CA = `SHA256:${"C".repeat(43)}`;
 const FP_OTHER = `SHA256:${"D".repeat(43)}`;
 
+/** A login account's own sshd values, all as the global ones (never repeated). */
+const OWN_AS_GLOBAL = { authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null };
+
 /** Accounts with root's and the admin's authorized_keys and a TrustedUserCAKeys file, every key invented. */
 const keyedAccounts = (adminKeys: string[] = [FP_ADMIN]): IntegrityValues["accounts"] => ({
   ...REPORT_VALUES.accounts,
   ca_keys: { path: "/etc/ssh/user_ca.pub", owner: "root", mode: "0644", keys: [FP_CA] },
   login: [
-    { account: "admin", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/admin/.ssh/authorized_keys", owner: "admin", mode: "0600", keys: adminKeys }], principals: [] },
-    { account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [{ path: "/root/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [FP_ROOT] }], principals: [] },
+    { account: "admin", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/admin/.ssh/authorized_keys", owner: "admin", mode: "0600", keys: adminKeys }], principals: [], ...OWN_AS_GLOBAL },
+    { account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [{ path: "/root/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [FP_ROOT] }], principals: [], ...OWN_AS_GLOBAL },
   ],
 });
 
@@ -176,6 +179,38 @@ describe("groundnote sealed manifest verify --expect (16.16 4f-1d-3, b6)", () =>
     expect(r.code).toBe(3);
     expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "expect" });
     expect(r.err).toContain('AuthorizedKeysCommand is "/usr/local/bin/keys %u": sshd accepts keys from it that no key file shows');
+  });
+
+  // As built, Match blocks (decided by the orchestrator, 2026-11-16): an account's own command is the alarm as well.
+  it.each([
+    ["keys", { authorizedkeyscommand: "/usr/local/bin/keys %u" }, 'AuthorizedKeysCommand of "admin" is "/usr/local/bin/keys %u": sshd accepts keys from it that no key file shows'],
+    ["principals", { authorizedprincipalscommand: "/usr/local/bin/principals %u" }, 'AuthorizedPrincipalsCommand of "admin" is "/usr/local/bin/principals %u": sshd accepts certificates through it that no principals file shows'],
+  ] as const)("an account's own %s command other than none is the alarm", async (_name, own, line) => {
+    const accounts = keyedAccounts();
+    const withOwn = { ...accounts, login: accounts.login.map((entry) => (entry.account === "admin" ? { ...entry, ...own } : entry)) };
+    const r = await verify(pins([strict1]), manifest(1, { accounts: withOwn }), true, ["--expect", expectFile()]);
+    expect(r.code).toBe(3);
+    expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "expect" });
+    expect(r.err).toContain(line);
+  });
+
+  it("a global AuthorizedPrincipalsCommand other than none is the alarm", async () => {
+    const accounts = keyedAccounts();
+    const r = await verify(pins([strict1]), manifest(1, { accounts: { ...accounts, sshd: { ...accounts.sshd, authorizedprincipalscommand: "/usr/local/bin/principals %u" } } }), true, ["--expect", expectFile()]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('AuthorizedPrincipalsCommand is "/usr/local/bin/principals %u": sshd accepts certificates through it');
+  });
+
+  it("holds an account's own CA file to the expected CA keys as the global one", async () => {
+    const accounts = keyedAccounts();
+    const own = (keys: string[]) => ({ ...accounts, login: accounts.login.map((entry) => (entry.account === "admin" ? { ...entry, trustedusercakeys: "/etc/ssh/ca-admin.pub", ca_keys: { path: "/etc/ssh/ca-admin.pub", owner: "root", mode: "0644", keys } } : entry)) });
+    const same = await verify(pins([strict1]), manifest(1, { accounts: own([FP_CA]) }), true, ["--expect", expectFile()]);
+    expect(same.code).toBe(0);
+    const other = await verify(pins([strict1]), manifest(1, { accounts: own([FP_OTHER]) }), true, ["--expect", expectFile()]);
+    expect(other.code).toBe(3);
+    expect(JSON.parse(other.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "expect" });
+    expect(other.err).toContain(`TrustedUserCAKeys key of "admin" in the draft, not expected: "${FP_OTHER}"`);
+    expect(other.err).toContain(`TrustedUserCAKeys key of "admin" expected, not in the draft: "${FP_CA}"`);
   });
 
   it("R2 of 4f-1d-3: a draft without TrustedUserCAKeys against an expected CA key names the missing CA key", async () => {

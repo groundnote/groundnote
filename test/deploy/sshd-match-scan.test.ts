@@ -1,30 +1,36 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
+import { DEBIAN_SSHD_CONFIG } from "../support/debian-sshd-config.js";
+import { requireReporterTools } from "../support/reporter-tools.js";
 
 /*
  * S2 of the security review of the Match blocks (decided by the orchestrator, 2026-11-16): the reporter's own reading of
  * the sshd configuration (SSHD_PL) against the real `sshd -T -f <file> -C …`. Rule: when sshd gives any of the seven
- * sshd values of the report otherwise for some connection than for `user=` alone, the reader stops (exit 9). The corpus
+ * sshd values of the report, or one of the five keywords of how a key or host is accepted, otherwise for some connection
+ * than for `user=` alone, the reader stops (exit 9). The corpus
  * holds the four ways of S1, their controls, harmless Address blocks, Match User, Group and All, Includes (relative,
- * with `..`, into a subdirectory) and the end of a Match block at the end of an included file (R1). sshd's test mode
- * runs without root; where no sshd is found or it refuses the test mode, the test is skipped with its reason. Every
- * value is invented.
+ * with `..`, into a subdirectory), the end of a Match block at the end of an included file (R1) and Debian 12's own
+ * sshd_config (R5). sshd's test mode runs without root; where no sshd is found or it refuses the test mode, the test is
+ * skipped with its reason, and with GROUNDNOTE_REQUIRE_REPORTER=1 (CI) the skip fails the run (R6). Every value is
+ * invented.
  */
 
 const SCRIPT = join(import.meta.dirname, "../../deploy/integrity-reporter/groundnote-integrity-report");
 const SSHD_PL = /^readonly SSHD_PL='([^']*)'$/m.exec(readFileSync(SCRIPT, "utf8"))?.[1] ?? "";
 const VALUES = ["authorizedkeysfile", "authorizedkeyscommand", "authorizedkeyscommanduser", "trustedusercakeys", "authorizedprincipalsfile", "authorizedprincipalscommand", "authorizedprincipalscommanduser"];
-const VARIANTS = ["addr=203.0.113.5,host=a.invented.example,laddr=192.0.2.1,lport=2222", "addr=198.51.100.7,host=b.invented.org,laddr=192.0.2.2,lport=22"];
+// sshd prints gssapiauthentication only when built with GSSAPI, so the check for every keyword takes the seven alone.
+const WATCHED = [...VALUES, "hostbasedauthentication", "ignorerhosts", "ignoreuserknownhosts", "gssapiauthentication", "pubkeyauthentication"];
+const VARIANTS = ["addr=203.0.113.5,host=a.invented.example,laddr=192.0.2.1,lport=2222", "addr=198.51.100.7,host=b.invented.invalid,laddr=192.0.2.2,lport=22"];
 const USER = userInfo().username;
 const GROUP = spawnSync("id", ["-gn"], { encoding: "utf8" }).stdout.trim();
 const SSHD = ["/usr/sbin/sshd", "/usr/bin/sshd", "/sbin/sshd"].find((path) => existsSync(path)) ?? null;
 const DIR = mkdtempSync(join(tmpdir(), "sshd-scan-"));
 const HOST_KEY = join(DIR, "host-key");
 
-/** The seven values as sshd prints them (its keywords in any case), or null when sshd refuses the file. */
+/** The twelve watched values as sshd prints them (its keywords in any case), or null when sshd refuses the file. */
 function sshdValues(file: string, spec: string): Record<string, string> | null {
   if (SSHD === null) return null;
   const result = spawnSync(SSHD, ["-T", "-f", file, "-C", spec], { encoding: "utf8", timeout: 10_000 });
@@ -33,23 +39,27 @@ function sshdValues(file: string, spec: string): Record<string, string> | null {
   for (const line of result.stdout.split("\n")) {
     const space = line.indexOf(" ");
     const key = line.slice(0, space).toLowerCase();
-    if (VALUES.includes(key)) values[key] = line.slice(space + 1);
+    if (WATCHED.includes(key)) values[key] = line.slice(space + 1);
   }
   return values;
 }
 
 function skipReason(): string | null {
-  if (SSHD_PL === "") return "SSHD_PL not found in the reporter";
-  if (SSHD === null) return "no sshd on this machine";
+  if (SSHD_PL === "") return "needs SSHD_PL in the reporter";
+  if (SSHD === null) return "needs sshd (openssh-server)";
   const keygen = spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", HOST_KEY], { encoding: "utf8" });
-  if (keygen.status !== 0) return `ssh-keygen failed: ${keygen.stderr.trim()}`;
+  if (keygen.status !== 0) return `needs ssh-keygen, which failed: ${keygen.stderr.trim()}`;
   const probe = join(DIR, "probe.conf");
   writeFileSync(probe, `HostKey ${HOST_KEY}\n`);
   const result = spawnSync(SSHD, ["-T", "-f", probe, "-C", `user=${USER}`], { encoding: "utf8", timeout: 10_000 });
-  return result.status === 0 ? null : `sshd -T refuses its test mode here: ${result.stderr.trim()}`;
+  return result.status === 0 ? null : `needs sshd's test mode, which it refuses here: ${result.stderr.trim()}`;
 }
 
-const SKIP = skipReason();
+const SKIP = requireReporterTools(process.env, skipReason());
+
+afterAll(() => {
+  rmSync(DIR, { recursive: true, force: true });
+});
 
 /** The reader's verdict on one file, as the reporter runs it: 9 stops the run. */
 function scan(file: string): number | null {
@@ -105,6 +115,15 @@ const CORPUS: Record<string, Case> = {
     passes: ["end.conf"],
   },
   "a CR byte": { main: "PasswordAuthentication no\r\n", scanner: 9, sshd: "either" },
+  // R5: its one Include reads the host's own sshd_config.d, so what sshd gives is the host's.
+  "Debian 12's default sshd_config (R5)": { main: DEBIAN_SSHD_CONFIG, scanner: 0, sshd: "either" },
+  "PubkeyAuthentication under Match Address": { main: "Match Address 203.0.113.5\n  PubkeyAuthentication no\n", scanner: 9, sshd: true },
+  "HostbasedAuthentication under Match Host": { main: "Match Host *.invented.example\n  HostbasedAuthentication yes\n", scanner: 9, sshd: true },
+  "IgnoreRhosts under Match LocalAddress": { main: "Match LocalAddress 192.0.2.1\n  IgnoreRhosts no\n", scanner: 9, sshd: true },
+  // sshd refuses this keyword in any Match block, so its own test mode already stops the reporter.
+  "IgnoreUserKnownHosts under Match Address": { main: "Match Address 198.51.100.7\n  IgnoreUserKnownHosts yes\n", scanner: 9, sshd: "refused" },
+  // Without GSSAPI in the build sshd ignores the keyword, so the value can stay the same.
+  "GSSAPIAuthentication under Match Address": { main: "Match Address 203.0.113.5\n  GSSAPIAuthentication yes\n", scanner: 9, sshd: "either" },
 };
 
 describe.skipIf(SKIP !== null)(`SSHD_PL against sshd -T${SKIP === null ? "" : ` (skipped: ${SKIP})`}`, () => {
@@ -120,10 +139,10 @@ describe.skipIf(SKIP !== null)(`SSHD_PL against sshd -T${SKIP === null ? "" : ` 
     const scanner = verdicts.includes(9) ? 9 : 0;
     const base = sshdValues(main, `user=${USER}`);
     // The reporter stops at a keyword sshd -T lacks (exit 9); this sshd prints all seven, in whatever case.
-    if (base !== null) expect(Object.keys(base).sort(), `${name}: keywords`).toEqual([...VALUES].sort());
+    if (base !== null) expect(Object.keys(base).filter((key) => VALUES.includes(key)).sort(), `${name}: keywords`).toEqual([...VALUES].sort());
     const differs = base === null ? null : VARIANTS.some((variant) => {
       const other = sshdValues(main, `user=${USER},${variant}`);
-      return other === null || VALUES.some((key) => other[key] !== base[key]);
+      return other === null || WATCHED.some((key) => other[key] !== base[key]);
     });
     if (differs === true) expect(scanner, `${name}: sshd gives another value for some connection`).toBe(9);
     expect(scanner, name).toBe(entry.scanner);

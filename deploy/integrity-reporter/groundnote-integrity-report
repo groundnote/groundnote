@@ -11,7 +11,7 @@
 # 5 a host value could not be read, 6 the walk failed or passed its timeout, 7 a list past its bound,
 # 8 fs.protected_hardlinks is not 1, 9 an sshd configuration the report cannot vouch for: one of its seven sshd values
 # or an Include in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/, a symlinked
-# sshd_config.d, or a line outside the grammar of SSHD_PL.
+# sshd_config.d or one holding a FIFO or device, a line outside the grammar of SSHD_PL, or a keyword sshd -T lacks.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -68,23 +68,28 @@ exec { $cmd[0] } @cmd or fail("cannot run $cmd[0]");
 # than sshd's (S1 of the security review of the Match blocks, decided by the orchestrator, 2026-11-16): sshd splits
 # words itself (quotes, backslashes, `#`, a leading `=`, a NUL that ends its line early), and every form where its
 # reading and this one could part stops the run. Exit 9 with the reason on stdout: a NUL or CR byte; a line that
-# begins with `=`; a keyword that is not letters followed by blanks or one `=`; a quote, backslash or `#` in a Match or
-# Include line; an Include of anything but entries directly in /etc/ssh/sshd_config.d/; and, in a Match block on
-# another criterion than User, Group or All, an Include or one of the seven values of the report. A block holds until
-# the next Match line or the end of its file: sshd gives an included file's Match state back (servconf.c, sInclude).
-# Empty lines and `#` comment lines pass. Exit 0 when nothing of this holds.
+# begins with `=`; a keyword that is not a letter, then letters or digits, followed by blanks or one `=` (R5:
+# X11Forwarding stands in every Debian sshd_config); a quote, backslash or `#` in a Match or Include line; an Include
+# of anything but entries directly in /etc/ssh/sshd_config.d/; and, in a Match block on another criterion than User,
+# Group or All, an Include, one of the seven values of the report or one of five keywords that open or change other
+# ways in (HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication;
+# decided by the orchestrator, 2026-11-16). A block holds until the next Match line or the end of its file: sshd gives
+# an included file's Match state back (servconf.c, sInclude). Empty lines and `#` comment lines pass. Exit 0 when
+# nothing of this holds. A path in a reason shows every byte outside printable ASCII as \xHH.
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
 readonly SSHD_PL='
 use strict; use warnings;
 $SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
 my ($path) = @ARGV;
+(my $shown = $path) =~ s/([^\x21-\x7e])/sprintf("\\x%02x", ord $1)/ge;
 binmode STDIN;
 my $text = do { local $/; <STDIN> } // "";
 sub stop { print "$_[0]\n"; exit 9; }
 my $connection = ", on another criterion than User, Group or All; sshd -T -C user=<account> cannot resolve it";
 $text =~ /[\0\r]/ and stop(": a NUL or CR byte, where sshd and the report could split the lines apart");
 my %watched = map { $_ => 1 } qw(authorizedkeysfile authorizedkeyscommand authorizedkeyscommanduser trustedusercakeys
-  authorizedprincipalsfile authorizedprincipalscommand authorizedprincipalscommanduser);
+  authorizedprincipalsfile authorizedprincipalscommand authorizedprincipalscommanduser hostbasedauthentication
+  ignorerhosts ignoreuserknownhosts gssapiauthentication pubkeyauthentication);
 # Only User, Group (as a pair or as user=, group=) and a lone All, which sshd -T -C user=<account> resolves.
 sub account_only {
   my @w = @_;
@@ -103,8 +108,8 @@ for my $line (split /\n/, $text) {
   $n++;
   next if $line =~ /^[ \t]*(#|\z)/;
   $line =~ /^[ \t]*=/ and stop(" line $n: a line that begins with =");
-  $line =~ /^[ \t]*([A-Za-z]+)(?:[ \t]*=[ \t]*|[ \t]+)(.*)\z/
-    or stop(" line $n: a keyword that is not letters followed by blanks or one =");
+  $line =~ /^[ \t]*([A-Za-z][A-Za-z0-9]*)(?:[ \t]*=[ \t]*|[ \t]+)(.*)\z/
+    or stop(" line $n: a keyword that is not a letter, then letters or digits, followed by blanks or one =");
   my ($keyword, $rest) = ($1, $2);
   my $key = lc $keyword;
   if ($key eq "match" || $key eq "include") {
@@ -112,7 +117,7 @@ for my $line (split /\n/, $text) {
   }
   my @words = split /[ \t]+/, $rest;
   if ($key eq "match") {
-    $block = account_only(@words) ? "" : "$path line $n";
+    $block = account_only(@words) ? "" : "$shown line $n";
   } elsif ($key eq "include") {
     $block eq "" or stop(" line $n: an Include in the Match block of $block$connection");
     @words or stop(" line $n: an Include without a file");
@@ -548,7 +553,7 @@ emit_file() {
   local path=$1 mode=${2:-} sha="" target rc=0 present=0
   presence "$path" || present=$?
   ((present != 1)) || return 0
-  ((present == 0)) || die 5 "$path: cannot stat it"
+  ((present == 0)) || die 5 "$(printf '%q' "$path"): cannot stat it"
   if [[ -n $mode ]]; then meta "$path" maybe || return 0; else meta "$path"; fi
   case $M_TYPE in
     "regular file")
@@ -562,12 +567,12 @@ emit_file() {
         rc=0
         presence "$path" || rc=$?
         if [[ -n $mode ]] && ((rc == 1)); then return 0; fi
-        die 5 "$path: cannot read the symlink"
+        die 5 "$(printf '%q' "$path"): cannot read the symlink"
       fi
       sha=$(printf '%s' "$target" | sha256_stdin)
       ;;
   esac
-  [[ -n $sha ]] || die 5 "$path: neither a regular file nor a symlink, or swapped before its open"
+  [[ -n $sha ]] || die 5 "$(printf '%q' "$path"): neither a regular file nor a symlink, or swapped before its open"
   jq -cn --arg path "$path" --arg sha "$sha" '{path: $path, sha256: $sha}'
 }
 
@@ -614,6 +619,7 @@ principals_file_json() {
 emit_dir() {
   local dir=$1 mode=${2:-} entry
   [[ -d $ROOT$dir && ! -L $ROOT$dir ]] || return 0
+  if [[ $dir == /etc/ssh/sshd_config.d ]]; then sshd_dir_plain; fi
   find "$ROOT$dir" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0 | while IFS= read -r -d '' entry; do
     emit_file "${entry#"$ROOT"}" "$mode"
   done
@@ -792,22 +798,34 @@ scan_sshd_file() {
   local path=$1 out="" rc=0
   out=$(perl -e "$OPEN_PL" -- follow "$ROOT$path" - - perl -e "$SSHD_PL" -- "$path") || rc=$?
   ((rc != 66)) || return 0
-  ((rc != 9)) || die 9 "$path$out; no report written"
-  ((rc == 0)) || die 5 "$path: cannot read the sshd configuration"
+  ((rc != 9)) || die 9 "$(printf '%q' "$path")$out; no report written"
+  ((rc == 0)) || die 5 "$(printf '%q' "$path"): cannot read the sshd configuration"
+}
+
+# S5 of the security review of the Match blocks (decided by the orchestrator, 2026-11-16): sshd loads whatever its
+# Include glob names, a FIFO or a device too, while the listings take regular files and symlinks only. Any other entry
+# of /etc/ssh/sshd_config.d than a regular file, a symlink (its target goes through OPEN_PL) or a directory stops the
+# run (exit 9), its name shown as printf %q shows it.
+sshd_dir_plain() {
+  local entry
+  entry=$(find "$ROOT/etc/ssh/sshd_config.d" -mindepth 1 -maxdepth 1 -ignore_readdir_race ! -type f ! -type l ! -type d -print -quit)
+  [[ -z $entry ]] || die 9 "$(printf '%q' "${entry#"$ROOT"}") is neither a regular file, a symlink nor a directory, and sshd would load it; no report written"
 }
 
 # The seven sshd values of the report (AuthorizedKeysFile, AuthorizedKeysCommand and its user, TrustedUserCAKeys,
 # AuthorizedPrincipalsFile, AuthorizedPrincipalsCommand and its user) hold for every connection only if no Match block
 # on a connection's criterion sets one: `sshd -T -C user=<account>` gives no connection and skips such a block. A value
 # set there, an Include in such a block, an Include of files outside /etc/ssh/sshd_config.d/ (relative ones below
-# /etc/ssh, without `..` or a subdirectory), a `sshd_config.d` that is a symlink and every line SSHD_PL's stricter
-# grammar refuses stop the run, fail closed (exit 9; as built, Match blocks, decided by the orchestrator, 2026-11-16).
+# /etc/ssh, without `..` or a subdirectory), a `sshd_config.d` that is a symlink or holds a FIFO or device
+# (sshd_dir_plain) and every line SSHD_PL's stricter grammar refuses stop the run, fail closed (exit 9; as built, Match
+# blocks, decided by the orchestrator, 2026-11-16).
 # Every file directly in the directory counts, as in `files.sshd`, whether sshd's glob takes it or not.
 check_sshd_match() {
   local entry
-  [[ ! -L $ROOT/etc/ssh/sshd_config.d ]] || die 9 "/etc/ssh/sshd_config.d is a symlink the report does not follow, no report written"
+  [[ ! -L $ROOT/etc/ssh/sshd_config.d ]] || die 9 "/etc/ssh/sshd_config.d is a symlink the report does not follow; no report written"
   scan_sshd_file /etc/ssh/sshd_config
   [[ -d $ROOT/etc/ssh/sshd_config.d ]] || return 0
+  sshd_dir_plain
   find "$ROOT/etc/ssh/sshd_config.d" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0 |
     while IFS= read -r -d '' entry; do scan_sshd_file "${entry#"$ROOT"}"; done
 }

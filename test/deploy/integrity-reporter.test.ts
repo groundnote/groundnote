@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished, type TestContext } from "vitest";
 import { IntegrityReport } from "../../src/sealed/statements.js";
+import { DEBIAN_SSHD_CONFIG } from "../support/debian-sshd-config.js";
 import { requireReporterTools } from "../support/reporter-tools.js";
 
 /**
@@ -118,8 +119,12 @@ interface FixtureOptions {
   oldReport?: string;
   /** Further `<host path>\t<ACL entry>` answers of getfacl. */
   acl?: readonly string[];
-  /** /etc/ssh/sshd_config.d/20-invented.conf with this text. */
+  /** /etc/ssh/sshd_config.d/20-invented.conf (or `sshdConfName`) with this text. */
   sshdConf?: string;
+  /** Another name in /etc/ssh/sshd_config.d for `sshdConf`. */
+  sshdConfName?: string;
+  /** A FIFO of this name in /etc/ssh/sshd_config.d. */
+  sshdFifo?: string;
   /** `sshd -T -C user=<account>` answers per account, as a Match User block gives them. */
   sshdAnswers?: Record<string, string>;
   /** /etc/ssh/sshd_config with this text instead of the default. */
@@ -296,7 +301,8 @@ function tree(root: string, options: FixtureOptions): void {
   const confDir = options.sshdDirLink === true ? "/etc/ssh/invented-conf.d" : "/etc/ssh/sshd_config.d";
   put(root, `${confDir}/10-invented.conf`, "PasswordAuthentication no\n");
   if (options.sshdDirLink === true) symlinkSync("invented-conf.d", join(root, "etc/ssh/sshd_config.d"));
-  if (options.sshdConf !== undefined) put(root, `${confDir}/20-invented.conf`, options.sshdConf);
+  if (options.sshdConf !== undefined) put(root, `${confDir}/${options.sshdConfName ?? "20-invented.conf"}`, options.sshdConf);
+  if (options.sshdFifo !== undefined) expect(spawnSync("mkfifo", ["-m", "0644", join(root, confDir, options.sshdFifo)]).status).toBe(0);
   put(root, "/etc/pam.d/sshd", "@include common-auth\n");
   put(root, "/etc/shadow-fake", "invented-shadow-content\n", 0o600);
   symlinkSync("/etc/shadow-fake", join(root, "etc/pam.d/evil"));
@@ -1293,8 +1299,15 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
     ["a CR byte", "PasswordAuthentication no\r\n", ": a NUL or CR byte"],
     ["a # comment behind Match", "Match User alice # invented\n", "line 1: a quote, backslash or # in the Match line"],
     ["a backslash in an Include line", "Include sshd_config.d/a\\ b.conf\n", "line 1: a quote, backslash or # in the Include line"],
-    ["a keyword with a hyphen", "Authorized-KeysCommand /usr/local/bin/invented-keys\n", "line 1: a keyword that is not letters followed by blanks or one ="],
-    ["a keyword followed by a form feed", "Match\fAddress 203.0.113.5\n", "line 1: a keyword that is not letters followed by blanks or one ="],
+    ["a keyword with a hyphen", "Authorized-KeysCommand /usr/local/bin/invented-keys\n", "line 1: a keyword that is not a letter, then letters or digits, followed by blanks or one ="],
+    ["a keyword followed by a form feed", "Match\fAddress 203.0.113.5\n", "line 1: a keyword that is not a letter, then letters or digits, followed by blanks or one ="],
+    ["a keyword that begins with a digit (R5)", "11Forwarding yes\n", "line 1: a keyword that is not a letter, then letters or digits, followed by blanks or one ="],
+    // Five keywords of how a key or host is accepted, decided by the orchestrator, 2026-11-16.
+    ["PubkeyAuthentication under Match Address", "Match Address 203.0.113.5\n  PubkeyAuthentication no\n", "line 2: PubkeyAuthentication in the Match block"],
+    ["HostbasedAuthentication under Match Host", "Match Host *.invented.example\n  HostbasedAuthentication yes\n", "line 2: HostbasedAuthentication in the Match block"],
+    ["IgnoreRhosts under Match LocalAddress", "Match LocalAddress 192.0.2.1\n  IgnoreRhosts no\n", "line 2: IgnoreRhosts in the Match block"],
+    ["IgnoreUserKnownHosts under Match Address", "Match Address 198.51.100.7\n  IgnoreUserKnownHosts yes\n", "line 2: IgnoreUserKnownHosts in the Match block"],
+    ["GSSAPIAuthentication under Match RDomain", "Match RDomain invented\n  GSSAPIAuthentication yes\n", "line 2: GSSAPIAuthentication in the Match block"],
   ] as const)("stops without a report when %s (as built, Match blocks)", (_name, text, message) => {
     const result = run(makeFixture({ sshdConf: text, oldReport: "old\n" }));
     expect(result.status).toBe(9);
@@ -1332,11 +1345,21 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
   it.each([
     ["a Match block on Address in sshd_config", { sshdMain: "AuthorizedKeysFile .ssh/authorized_keys\nMatch Address 203.0.113.5\n  AuthorizedKeysCommand /usr/local/bin/invented-keys\n" }, "/etc/ssh/sshd_config line 3: AuthorizedKeysCommand in the Match block of /etc/ssh/sshd_config line 2"],
     ["a symlinked sshd_config.d", { sshdDirLink: true }, "/etc/ssh/sshd_config.d is a symlink the report does not follow"],
+    // S5: sshd would read a FIFO or device the report cannot hash; a name shows as printf %q shows it.
+    ["a FIFO in sshd_config.d (S5)", { sshdFifo: "30-invented.conf" }, "/etc/ssh/sshd_config.d/30-invented.conf is neither a regular file, a symlink nor a directory, and sshd would load it; no report written"],
+    ["a FIFO with a line feed in its name (S5)", { sshdFifo: "30-invented\n.conf" }, "$'/etc/ssh/sshd_config.d/30-invented\\n.conf' is neither a regular file"],
+    ["a refused file with a line feed in its name", { sshdConfName: "20-invented\n.conf", sshdConf: "Match Address 203.0.113.5\n  PubkeyAuthentication no\n" }, "$'/etc/ssh/sshd_config.d/20-invented\\n.conf' line 2: PubkeyAuthentication in the Match block of /etc/ssh/sshd_config.d/20-invented\\x0a.conf line 1"],
   ] as const)("stops without a report at %s (as built, Match blocks)", (_name, options, message) => {
     const result = run(makeFixture({ ...options, oldReport: "old\n" }));
     expect(result.status).toBe(9);
     expect(result.stderr).toContain(message);
     expect(result.report).toBe("old\n");
+  });
+
+  it("writes its report over Debian 12's default sshd_config (R5)", () => {
+    const result = run(makeFixture({ sshdMain: DEBIAN_SSHD_CONFIG }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(parsed(result).values.files.sshd.map((f) => f.path)).toContain("/etc/ssh/sshd_config");
   });
 
   it("writes its report when a Match block on a connection's criterion sets none of the seven values", () => {
