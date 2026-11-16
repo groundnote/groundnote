@@ -6309,8 +6309,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   without JSON, a symlink and mode 000, a draft with `ca_keys` null against an expected CA key, `sign` with an invalid
   file (exit 1, nothing asked) (R2), and the digest file cases of S3.
 - **As built, Match blocks** (2026-11-15; security finding on 4f-1d-3, a small PR of its own as the coordinator
-  decided; readings (a)–(e) decided by the orchestrator, 2026-11-16, as built, (f) and (g) added by its decisions of
-  the same day, (g) on the automatic security check): the reporter read `AuthorizedKeysCommand` and
+  decided; readings (a)–(e) decided by the orchestrator, 2026-11-16, as built, (f), (g) and (h) added by its decisions
+  of the same day, (g) on the automatic security check): the reporter read `AuthorizedKeysCommand` and
   `TrustedUserCAKeys` only from `sshd -T`, so a `Match User` block could set either for one account unseen, and an
   expectation on the global `authorizedkeyscommand` could be passed by it. (a) **Per account by `sshd -T -C
   user=<account>`**, the call that already gives the key and principals files: each `login` entry carries
@@ -6344,30 +6344,46 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   2. a line begins with `=` after its leading blanks;
   3. a line with the keyword `Match` or `Include` (in any case, also in the form `Match=` or `Include=`) holds `'`,
      `"`, `\` or `#` anywhere behind the keyword;
-  4. a keyword does not follow the pattern `^[ \t]*[A-Za-z]+([ \t]+|[ \t]*=[ \t]*)`; empty lines and `#` comment lines
-     pass;
+  4. a keyword does not follow the pattern `^[ \t]*[A-Za-z][A-Za-z0-9]*([ \t]+|[ \t]*=[ \t]*)`, a letter, then
+     letters or digits, as in `X11Forwarding` of Debian's own `sshd_config` (R5 of the review of the Match blocks,
+     decided by the orchestrator, 2026-11-16); empty lines and `#` comment lines pass;
   5. in a Match block whose criteria are not only `User`, `Group` (each with a value, or as `user=`, `group=`) or a
      lone `All`, a line sets `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `AuthorizedKeysCommandUser`,
      `TrustedUserCAKeys`, `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand` or
      `AuthorizedPrincipalsCommandUser`, or is an `Include`;
-  6. an `Include` names anything but entries directly in `/etc/ssh/sshd_config.d/` (relative ones below `/etc/ssh`,
+  6. in such a block a line sets `HostbasedAuthentication`, `IgnoreRhosts`, `IgnoreUserKnownHosts`,
+     `GSSAPIAuthentication` or `PubkeyAuthentication`: each decides how a key or a host is accepted, so one that holds
+     for some connections only is no less a gap, though the report does not carry these five (decided by the
+     orchestrator, 2026-11-16). sshd itself refuses `IgnoreUserKnownHosts` in any Match block (OpenSSH 10.5), so there
+     its own `sshd -T` stops the run before the reader;
+  7. an `Include` names anything but entries directly in `/etc/ssh/sshd_config.d/` (relative ones below `/etc/ssh`,
      as sshd takes them; no `..`, no subdirectory);
-  7. `sshd_config.d` is a symlink: those files would stand neither in `files.sshd` nor in the check;
-  8. the output of `sshd -T`, global or for an account, lacks one of the seven keywords of the report; the message
+  8. `sshd_config.d` is a symlink: those files would stand neither in `files.sshd` nor in the check; or an entry
+     directly in it is neither a regular file, a symlink (whose target `OPEN_PL` checks) nor a directory, such as a
+     FIFO or a device, which sshd's glob would load and the report could neither hash nor read without blocking (S5 of
+     the security review of the Match blocks, decided by the orchestrator, 2026-11-16; `check_sshd_match` and
+     `emit_dir` both check it, as `sshd_dir_plain`);
+  9. the output of `sshd -T`, global or for an account, lacks one of the seven keywords of the report; the message
      names it and whose output it is (decided by the orchestrator, 2026-11-16). `sshd_value` compares keywords
      without regard to case, since OpenSSH 10 prints them in CamelCase (`AuthorizedKeysCommand`) and older versions
      in lower case, so an empty value never stands in a report and never passes for `none`.
 
   The reader is `SSHD_PL`, Perl on the bytes as `OPEN_PL` opens them, never a command substitution, which drops a
-  NUL. A block ends at the next Match line or at the end of its file, as sshd gives an included file's Match state
+  NUL. A file name in any of these messages stands as the reporter shows other paths, so a name with a line feed
+  cannot forge a line of the journal (decided by the orchestrator, 2026-11-16): bash shows it by `printf '%q'`,
+  `SSHD_PL` every byte outside `!` to `~` as `\xHH`. A block ends at the next Match line or at the end of its file, as sshd gives an included file's Match state
   back (servconf.c, `sInclude`). The configuration is root's, so no account can stop a run this way; the stricter
   rule (any such block stops, whatever it sets) was left aside, since `Match Address … PasswordAuthentication` is
   common and sets nothing the report holds. **Differential test** (S2, decided by the orchestrator, 2026-11-16):
   `test/deploy/sshd-match-scan.test.ts` runs `SSHD_PL` and the real `sshd -T -f <file> -C …` (without root) on a
   corpus of the four ways of S1, their controls, harmless Address and LocalPort blocks, Match User, Group and All,
-  Includes relative, with `..` and into a subdirectory, and the end of a Match block at the end of an included file
-  (R1); wherever sshd gives one of the seven values otherwise for some `addr`, `host`, `laddr` and `lport` than for
-  `user=` alone, the reader must stop. It runs where an sshd is found and is skipped with its reason elsewhere.
+  Includes relative, with `..` and into a subdirectory, the end of a Match block at the end of an included file
+  (R1), Debian 12's own `sshd_config` (R5, the reader passes it) and the five keywords of rule 6; wherever sshd gives
+  one of the seven values or of these five otherwise for some `addr`, `host`, `laddr` and `lport` than for `user=`
+  alone, the reader must stop. It runs where an sshd is found and is skipped with its reason elsewhere; with
+  `GROUNDNOTE_REQUIRE_REPORTER=1`, as in CI, whose test job installs `openssh-server`, the skip fails the run (R6,
+  decided by the orchestrator, 2026-11-16). Its connections name only reserved domains, and it removes its own
+  directory at the end (R7).
   (f) **The principals command and the
   keys command's user** (decided by the orchestrator, 2026-11-16): `AuthorizedPrincipalsCommand` decides which
   principals of a certificate count, so it opens a login like `AuthorizedKeysCommand`; it and
@@ -6379,15 +6395,18 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `test/deploy/integrity-reporter.test.ts` (Match User and Group per account, the CA file of an account, accounts
   without a shell listed by their own command, command user or CA, every account listed while a global keys or
   principals command or a CA without principals file is set, 30 system accounts under 32 KiB, the cause past 256
-  accounts, the four ways of S1 and every rule of (e) with exit 9, a connection block without these values,
+  accounts, the four ways of S1 and every rule of (e) with exit 9, a FIFO in `sshd_config.d` and a file name with a
+  line feed shown masked, a connection block without these values, Debian 12's `sshd_config` written,
   `sshd -T` in CamelCase giving the same accounts as in lower case),
   `test/deploy/sshd-match-scan.test.ts` (S2 above), `test/ops/sealed-manifest.test.ts` (an account's refused CA
-  file), `test/sealed/manifest.test.ts` (string leaves, a repeated global value). **R4**: the tests that build
-  chains past `PATH_MAX` (`nest()`) take them down themselves, level by level and relative to each, so the teardown
-  of the test directory no longer fails with `ENAMETOOLONG` under Linux. Next, once 4f-1d-3 is on `main` (decided by the orchestrator,
-  2026-11-16): with `--expect`, an account's `authorizedkeyscommand` or `authorizedprincipalscommand` other than
-  `none` is the alarm `sealed-manifest-mismatch` (reason `expect`), and an account's `ca_keys` is compared with the
-  expectation like the global one.
+  file, `--expect` per account), `test/sealed/manifest.test.ts` (string leaves, a repeated global value). **R4**: the
+  tests that build chains past `PATH_MAX` (`nest()`) take them down themselves, level by level and relative to each,
+  so the teardown of the test directory no longer fails with `ENAMETOOLONG` under Linux. (h) **`--expect` per
+  account** (decided by the orchestrator, 2026-11-16, built on 4f-1d-3): an account's own `authorizedkeyscommand` or
+  `authorizedprincipalscommand` other than `none` is the alarm `sealed-manifest-mismatch` (reason `expect`), as the
+  global ones are, the global `AuthorizedPrincipalsCommand` now included, since sshd accepts certificates through it
+  that no principals file shows; an account's own `ca_keys` is compared with the expectation's `ca_keys` as a set,
+  like the global one.
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 
