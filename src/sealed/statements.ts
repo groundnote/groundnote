@@ -521,22 +521,32 @@ const LoginAccount = z.object({
   key_files: z.array(KeyFile).max(8),
   principals: PrincipalsFiles,
   /**
-   * As `sshd -T -C user=<account>` gives them, so a `Match User` or `Group` block counts (as built, Match blocks); an
-   * account whose value differs from the global one is listed whatever its shell, and every account while a global
-   * keys or principals command is not `none`. A Match block on a
-   * connection's criterion that sets one of these values or a key or principals file stops the reporter instead (exit 9).
+   * As `sshd -T -C user=<account>` gives them, so a `Match User` or `Group` block counts (as built, Match blocks); null
+   * where it equals the global value in `accounts.sshd`, which the report never repeats (R3/S3). An account whose value
+   * differs from the global one is listed whatever its shell, and so is every account sshd may let in without a file
+   * of its own (a keys or principals command, or a CA without a principals file, S4). A Match block on a connection's
+   * criterion that sets one of the seven sshd values stops the reporter instead (exit 9).
    */
-  authorizedkeyscommand: Text(1024),
-  authorizedkeyscommanduser: Text(1024),
+  authorizedkeyscommand: Text(1024).nullable(),
+  authorizedkeyscommanduser: Text(1024).nullable(),
   /** Decides which principals of a certificate count, so it opens a login like `authorizedkeyscommand`. */
-  authorizedprincipalscommand: Text(1024),
-  authorizedprincipalscommanduser: Text(1024),
-  trustedusercakeys: Text(1024),
+  authorizedprincipalscommand: Text(1024).nullable(),
+  authorizedprincipalscommanduser: Text(1024).nullable(),
+  trustedusercakeys: Text(1024).nullable(),
   /** The file its `trustedusercakeys` names when that is neither `none` nor the global value; else null. */
   ca_keys: KeyFile.nullable(),
 }).strict();
 
-/** S1, S14 (sorted, S6 of the review of 4f-1a): uid 0, the root-equal groups with primary members, the four values of `sshd -T`, every login account. */
+/** The values a login account carries only where they differ from `accounts.sshd`. */
+const OWN_SSHD_VALUES = ["authorizedkeyscommand", "authorizedkeyscommanduser", "authorizedprincipalscommand", "authorizedprincipalscommanduser", "trustedusercakeys"] as const;
+
+/** One spelling per report (R3/S3): a login account's value equal to the global one stands as null, never repeated. */
+function ownValuesDiffer(accounts: { sshd: Record<(typeof OWN_SSHD_VALUES)[number], string>; login: readonly Record<(typeof OWN_SSHD_VALUES)[number], string | null>[] }, ctx: z.core.$RefinementCtx): void {
+  if (accounts.login.every((entry) => OWN_SSHD_VALUES.every((key) => entry[key] === null || entry[key] !== accounts.sshd[key]))) return;
+  ctx.addIssue({ code: "custom", message: "sealed-manifest-login-repeats-global" });
+}
+
+/** S1, S14 (sorted, S6 of the review of 4f-1a): uid 0, the root-equal groups with primary members, the seven sshd values of `sshd -T`, every login account. */
 const Accounts = z.object({
   uid0: z.array(Account).min(1).max(16).superRefine(sortedBy((account: string) => [account])),
   root_groups: z.array(z.object({ group: RootGroup, members: z.array(Account).max(64) }).strict()).max(8).superRefine(sortedBy((entry: { group: string }) => [entry.group])),
@@ -545,14 +555,14 @@ const Accounts = z.object({
     authorizedkeyscommand: Text(1024),
     trustedusercakeys: Text(1024),
     authorizedprincipalsfile: Text(1024),
-    /** The global commands and their users, pinned like the four values above (as built, Match blocks). */
+    /** The global commands and their users, pinned like the four values above: seven in all (as built, Match blocks). */
     authorizedkeyscommanduser: Text(1024),
     authorizedprincipalscommand: Text(1024),
     authorizedprincipalscommanduser: Text(1024),
   }).strict(),
   ca_keys: KeyFile.nullable(),
   login: z.array(LoginAccount).max(256).superRefine(sortedBy((entry: { account: string }) => [entry.account])),
-}).strict();
+}).strict().superRefine(ownValuesDiffer);
 
 /** S12, S22: the part of a running container's start that opens the host. */
 const Container = z.object({

@@ -17,7 +17,7 @@ const DIGEST = `sha256:${H("1")}`;
 const REPO = `example/groundnote@sha256:${H("2")}`;
 const AT = "2026-11-15T10:00:00Z";
 const NOW = new Date("2026-11-15T10:01:00Z");
-const SSHD_NONE = { authorizedkeyscommand: "none", authorizedkeyscommanduser: "none", authorizedprincipalscommand: "none", authorizedprincipalscommanduser: "none", trustedusercakeys: "none", ca_keys: null };
+const SSHD_NONE = { authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null };
 const PROXY = {
   name: "proxy", image_id: `sha256:${H("c")}`, repo_digest: null, privileged: false, network_mode: "bridge", pid_mode: "", ipc_mode: "private",
   userns_mode: "", security_opt: [], cap_add: [], devices: [], ports: [{ container: "443/tcp", host_ip: "0.0.0.0", host_port: "443" }], mounts: [],
@@ -295,6 +295,17 @@ describe("SealedManifest, IntegrityValues and IntegrityReport", () => {
       }
     }
     expect(parses(manifestWith({ ...FULL, units: [{ unit: "dienst-ä.service", fragment: null, drop_ins: [], environment_files: [] }] }))).toBe(true);
+  });
+
+  it("refuses a login account's sshd value that repeats the global one, so a report has one spelling (R3/S3)", () => {
+    const login = VALUES.accounts.login[0];
+    if (login === undefined) throw new Error("fixture");
+    const withOwn = (changes: Record<string, unknown>): unknown => ({ ...MANIFEST, values: { ...VALUES, accounts: { ...VALUES.accounts, login: [{ ...login, ...changes }, ...VALUES.accounts.login.slice(1)] } } });
+    for (const key of ["authorizedkeyscommand", "authorizedkeyscommanduser", "authorizedprincipalscommand", "authorizedprincipalscommanduser", "trustedusercakeys"]) {
+      expect(parses(withOwn({ [key]: "none" })), key).toBe(false);
+      expect(SealedManifest.safeParse(withOwn({ [key]: "none" })).error?.issues.map((issue) => issue.message), key).toContain("sealed-manifest-login-repeats-global");
+      expect(parses(withOwn({ [key]: "/usr/local/bin/erfunden" })), key).toBe(true);
+    }
   });
 
   it("sorts by code point as jq does: a path beyond the BMP after one of U+E000–U+FFFF", () => {

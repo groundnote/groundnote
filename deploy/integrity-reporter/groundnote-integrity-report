@@ -9,7 +9,9 @@
 #
 # Exit codes: 2 usage, 3 config, key or report directory refused, 4 more unguarded overlay paths than a report holds,
 # 5 a host value could not be read, 6 the walk failed or passed its timeout, 7 a list past its bound,
-# 8 fs.protected_hardlinks is not 1, 9 an sshd value of the report set where `sshd -T -C user=<account>` cannot resolve it.
+# 8 fs.protected_hardlinks is not 1, 9 an sshd configuration the report cannot vouch for: one of its seven sshd values
+# or an Include in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/, a symlinked
+# sshd_config.d, or a line outside the grammar of SSHD_PL.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -60,6 +62,69 @@ if ($dev ne "-" && ($st[0] != $dev || $st[1] != $ino)) { fail("another inode tha
 open(STDIN, "<&", $fh) or fail("cannot pass the file on");
 close($fh);
 exec { $cmd[0] } @cmd or fail("cannot run $cmd[0]");
+'
+
+# Reads one file of the sshd configuration as raw bytes on stdin, its path as the argument, under a grammar stricter
+# than sshd's (S1 of the security review of the Match blocks, decided by the orchestrator, 2026-11-16): sshd splits
+# words itself (quotes, backslashes, `#`, a leading `=`, a NUL that ends its line early), and every form where its
+# reading and this one could part stops the run. Exit 9 with the reason on stdout: a NUL or CR byte; a line that
+# begins with `=`; a keyword that is not letters followed by blanks or one `=`; a quote, backslash or `#` in a Match or
+# Include line; an Include of anything but entries directly in /etc/ssh/sshd_config.d/; and, in a Match block on
+# another criterion than User, Group or All, an Include or one of the seven values of the report. A block holds until
+# the next Match line or the end of its file: sshd gives an included file's Match state back (servconf.c, sInclude).
+# Empty lines and `#` comment lines pass. Exit 0 when nothing of this holds.
+# shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
+readonly SSHD_PL='
+use strict; use warnings;
+$SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
+my ($path) = @ARGV;
+binmode STDIN;
+my $text = do { local $/; <STDIN> } // "";
+sub stop { print "$_[0]\n"; exit 9; }
+my $connection = ", on another criterion than User, Group or All; sshd -T -C user=<account> cannot resolve it";
+$text =~ /[\0\r]/ and stop(": a NUL or CR byte, where sshd and the report could split the lines apart");
+my %watched = map { $_ => 1 } qw(authorizedkeysfile authorizedkeyscommand authorizedkeyscommanduser trustedusercakeys
+  authorizedprincipalsfile authorizedprincipalscommand authorizedprincipalscommanduser);
+# Only User, Group (as a pair or as user=, group=) and a lone All, which sshd -T -C user=<account> resolves.
+sub account_only {
+  my @w = @_;
+  return 1 if @w == 1 && lc $w[0] eq "all";
+  return 0 unless @w;
+  while (@w) {
+    my $c = lc shift @w;
+    next if $c =~ /^(user|group)=./;
+    return 0 unless ($c eq "user" || $c eq "group") && @w;
+    shift @w;
+  }
+  return 1;
+}
+my ($n, $block) = (0, "");
+for my $line (split /\n/, $text) {
+  $n++;
+  next if $line =~ /^[ \t]*(#|\z)/;
+  $line =~ /^[ \t]*=/ and stop(" line $n: a line that begins with =");
+  $line =~ /^[ \t]*([A-Za-z]+)(?:[ \t]*=[ \t]*|[ \t]+)(.*)\z/
+    or stop(" line $n: a keyword that is not letters followed by blanks or one =");
+  my ($keyword, $rest) = ($1, $2);
+  my $key = lc $keyword;
+  if ($key eq "match" || $key eq "include") {
+    $rest =~ /[\x27"\\#]/ and stop(" line $n: a quote, backslash or # in the $keyword line, whose words only sshd splits");
+  }
+  my @words = split /[ \t]+/, $rest;
+  if ($key eq "match") {
+    $block = account_only(@words) ? "" : "$path line $n";
+  } elsif ($key eq "include") {
+    $block eq "" or stop(" line $n: an Include in the Match block of $block$connection");
+    @words or stop(" line $n: an Include without a file");
+    for my $word (@words) {
+      $word =~ m{^(?:/etc/ssh/)?sshd_config\.d/([^/]+)\z} && $1 ne "." && $1 ne ".."
+        or stop(" line $n: an Include of files outside /etc/ssh/sshd_config.d/ the report does not read");
+    }
+  } elsif ($watched{$key}) {
+    $block eq "" or stop(" line $n: $keyword in the Match block of $block$connection");
+  }
+}
+exit 0;
 '
 
 # Reads a key file an account controls: never blocking, a regular file only, not below /proc, /sys or /dev once
@@ -256,6 +321,8 @@ UNITS=()
 REPORT_DIR=""
 KEY_HEX=""
 TMP_REPORT=""
+# Named with a bound the report passes while a global command lists every account (as built, Match blocks).
+REPORT_CAUSE=""
 MOUNTS=""
 DOCKER_ROOT=""
 CONTAINERD_ROOT=/var/lib/containerd
@@ -713,89 +780,23 @@ sshd_value() {
   done <<<"$text"
 }
 
-# The words of an sshd line after its keyword (one `=` or whitespace between them), in WORDS; 1 for a quote or a
-# backslash, whose words only sshd's own splitting knows.
-sshd_words() {
-  local rest=$1
-  WORDS=()
-  [[ $rest != *[\"\\]* ]] || return 1
-  rest=${rest#"${rest%%[![:space:]]*}"}
-  rest=${rest#=}
-  read -r -a WORDS <<<"$rest"
-}
-
-# 0 when the criteria of a Match line name only User, Group or All, which `sshd -T -C user=<account>` resolves as sshd
-# does. sshd's test skips a block on any other criterion (Address, Host, LocalAddress, LocalPort, RDomain, Invalid-User,
-# Version: servconf.c, match_cfg_line), and so does every form this cannot read.
-account_match() {
-  local word expect=name
-  sshd_words "$1" || return 1
-  for word in "${WORDS[@]}"; do
-    [[ $word != '#'* ]] || break
-    if [[ $expect == value ]]; then expect=name; continue; fi
-    case ${word,,} in
-      all) return 0 ;;
-      user | group) expect=value ;;
-      user=?* | group=?*) ;;
-      *) return 1 ;;
-    esac
-  done
-  [[ $expect == name && ${#WORDS[@]} -gt 0 ]]
-}
-
-# 0 when every argument of an Include names entries directly in /etc/ssh/sshd_config.d/, the files `files.sshd` lists
-# and check_sshd_match reads; sshd takes a relative one below /etc/ssh.
-include_inside() {
-  local word rel
-  sshd_words "$1" || return 1
-  ((${#WORDS[@]} > 0)) || return 1
-  for word in "${WORDS[@]}"; do
-    [[ $word != '#'* ]] || break
-    case $word in
-      /etc/ssh/sshd_config.d/*) rel=${word#/etc/ssh/sshd_config.d/} ;;
-      sshd_config.d/*) rel=${word#sshd_config.d/} ;;
-      *) return 1 ;;
-    esac
-    [[ -n $rel && $rel != */* && $rel != . && $rel != .. ]] || return 1
-  done
-}
-
-# One file of the sshd configuration. A Match block holds until the next Match line or the end of its file: sshd gives
-# an included file's Match state back to the file that includes it (servconf.c, sInclude).
+# One file of the sshd configuration through SSHD_PL, opened as OPEN_PL opens a file root manages (a regular file, never
+# blocking), its bytes passed on unchanged: a command substitution would drop a NUL that sshd ends its line at (S1).
 scan_sshd_file() {
-  local path=$1 text="" line keyword rc=0 n=0 block=""
-  text=$(perl -e "$OPEN_PL" -- follow "$ROOT$path" - - cat) || rc=$?
+  local path=$1 out="" rc=0
+  out=$(perl -e "$OPEN_PL" -- follow "$ROOT$path" - - perl -e "$SSHD_PL" -- "$path") || rc=$?
   ((rc != 66)) || return 0
+  ((rc != 9)) || die 9 "$path$out; no report written"
   ((rc == 0)) || die 5 "$path: cannot read the sshd configuration"
-  while IFS= read -r line; do
-    n=$((n + 1))
-    line=${line#"${line%%[![:space:]]*}"}
-    [[ -n $line && $line != '#'* ]] || continue
-    keyword=${line%%[[:space:]=]*}
-    line=${line:${#keyword}}
-    keyword=${keyword//\"/}
-    case ${keyword,,} in
-      match)
-        block=""
-        account_match "$line" || block="$path line $n"
-        ;;
-      include)
-        [[ -z $block ]] || die 9 "$path line $n: an Include in the Match block of $block, on another criterion than User, Group or All; sshd -T -C user=<account> cannot resolve it, no report written"
-        include_inside "$line" || die 9 "$path line $n: an Include of files outside /etc/ssh/sshd_config.d/ the report does not read, no report written"
-        ;;
-      authorizedkeysfile | authorizedkeyscommand | authorizedkeyscommanduser | trustedusercakeys | \
-        authorizedprincipalsfile | authorizedprincipalscommand | authorizedprincipalscommanduser)
-        [[ -z $block ]] || die 9 "$path line $n: $keyword in the Match block of $block, on another criterion than User, Group or All; sshd -T -C user=<account> cannot resolve it, no report written"
-        ;;
-    esac
-  done <<<"$text"
 }
 
-# The sshd values of the report (the four of S1, both commands and the users they run as) hold
-# for every connection only if no Match block on a connection's criterion sets one: `sshd -T -C user=<account>` gives no
-# connection and skips such a block. A value set there, an Include in such a block and an Include of files outside
-# /etc/ssh/sshd_config.d/ stop the run, fail closed (exit 9; as built, Match blocks, decided by the orchestrator,
-# 2026-11-16). Every file directly in the directory counts, as in `files.sshd`, whether sshd's glob takes it or not.
+# The seven sshd values of the report (AuthorizedKeysFile, AuthorizedKeysCommand and its user, TrustedUserCAKeys,
+# AuthorizedPrincipalsFile, AuthorizedPrincipalsCommand and its user) hold for every connection only if no Match block
+# on a connection's criterion sets one: `sshd -T -C user=<account>` gives no connection and skips such a block. A value
+# set there, an Include in such a block, an Include of files outside /etc/ssh/sshd_config.d/ (relative ones below
+# /etc/ssh, without `..` or a subdirectory), a `sshd_config.d` that is a symlink and every line SSHD_PL's stricter
+# grammar refuses stop the run, fail closed (exit 9; as built, Match blocks, decided by the orchestrator, 2026-11-16).
+# Every file directly in the directory counts, as in `files.sshd`, whether sshd's glob takes it or not.
 check_sshd_match() {
   local entry
   [[ ! -L $ROOT/etc/ssh/sshd_config.d ]] || die 9 "/etc/ssh/sshd_config.d is a symlink the report does not follow, no report written"
@@ -901,11 +902,16 @@ key_file_json() {
       + (if $refused == "" then {} else {refused: $refused} end)'
 }
 
+# Whether sshd may let an account in without a key or principals file of its own, given its values: a keys or
+# principals command, or a CA without a principals file, where a certificate naming the account counts (S4).
+readonly JQ_OPEN_WITHOUT_FILES='def open_without_files: .authorizedkeyscommand != "none"
+  or .authorizedprincipalscommand != "none" or (.trustedusercakeys != "none" and .authorizedprincipalsfile == "none");'
+
 # AuthorizedKeysCommand, AuthorizedPrincipalsCommand, the users they run as and TrustedUserCAKeys as `sshd -T -C
-# user=<account>` gives them, so a `Match User` or `Group` block counts, and the CA file of the account when it is
-# neither `none` nor the global one (as built, Match blocks, decided by the orchestrator, 2026-11-16). An account with
-# any of these values other than the global one is listed whatever its shell, and every account while a global keys
-# or principals command is not `none`: sshd takes keys or certificates through it for an account without key files.
+# user=<account>` gives them, so a `Match User` or `Group` block counts, each null where it equals the global value
+# (R3/S3: the report never repeats it), and the CA file of the account when it is neither `none` nor the global one
+# (as built, Match blocks, decided by the orchestrator, 2026-11-16). An account with any of these values other than the
+# global one is listed whatever its shell, and so is every account sshd may let in without files (open_without_files).
 login_json() {
   local account=$1 uid=$2 gid=$3 home=$4 shell=$5 global=$6 global_tuc=$7 config path principals
   local apf akf akc akcu apc apcu tuc rights ca_json=null
@@ -929,25 +935,28 @@ login_json() {
     while IFS= read -r -d '' path; do key_file_json "$path" "$uid" "$rights"; done |
     jq -cs --arg account "$account" --argjson uid "$uid" --argjson gid "$gid" --arg shell "$shell" --argjson principals "$principals" \
       --arg akc "$akc" --arg akcu "$akcu" --arg apc "$apc" --arg apcu "$apcu" --arg tuc "$tuc" --argjson ca "$ca_json" \
-      --argjson global "$global" \
-      '{account: $account, uid: $uid, gid: $gid, shell: $shell, key_files: ., principals: $principals,
-        authorizedkeyscommand: $akc, authorizedkeyscommanduser: $akcu, authorizedprincipalscommand: $apc,
-        authorizedprincipalscommanduser: $apcu, trustedusercakeys: $tuc, ca_keys: $ca}
-        | ["authorizedkeyscommand", "authorizedkeyscommanduser", "authorizedprincipalscommand",
-            "authorizedprincipalscommanduser", "trustedusercakeys"] as $own
-        | select(($shell | IN("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false") | not)
-          or (.key_files | length > 0) or (.principals | length > 0)
-          or $global.authorizedkeyscommand != "none" or $global.authorizedprincipalscommand != "none"
-          or ([$own[] as $k | .[$k]] != [$own[] as $k | $global[$k]]))'
+      --arg apf "$apf" --argjson global "$global" "$JQ_OPEN_WITHOUT_FILES"'
+      ["authorizedkeyscommand", "authorizedkeyscommanduser", "authorizedprincipalscommand",
+        "authorizedprincipalscommanduser", "trustedusercakeys"] as $own
+      | {authorizedkeyscommand: $akc, authorizedkeyscommanduser: $akcu, authorizedprincipalscommand: $apc,
+          authorizedprincipalscommanduser: $apcu, trustedusercakeys: $tuc} as $values
+      | select(($shell | IN("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false") | not)
+          or length > 0 or ($principals | length > 0)
+          or ($values + {authorizedprincipalsfile: $apf} | open_without_files)
+          or ([$own[] as $k | $values[$k]] != [$own[] as $k | $global[$k]]))
+      | {account: $account, uid: $uid, gid: $gid, shell: $shell, key_files: ., principals: $principals}
+        + ($values | with_entries(if .value == $global[.key] then .value = null else . end))
+        + {ca_keys: $ca}'
 }
 
-# S1, S14: uid 0, the root-equal groups and `docker` with their primary members, sshd's four values and the commands with
-# their users (as built, Match blocks, decided by the orchestrator, 2026-11-16), every account with
+# S1, S14: uid 0, the root-equal groups and `docker` with their primary members, sshd's seven values (the four of S1,
+# both commands' users and the principals command; as built, Match blocks, decided by the orchestrator, 2026-11-16),
+# every account with
 # a login shell or with key or principals files: sshd takes keys of an account without a shell too, as for `ssh -N -L`
 # (decided by the orchestrator, 2026-11-15); the shell stays information. An empty shell is /bin/sh (passwd(5)), a login
 # shell (R40).
 collect_accounts() {
-  local passwd groups config ca account uid gid home shell logins ca_json=null akf akc akcu apf apc apcu sshd_json
+  local passwd groups config ca account uid gid home shell logins ca_json=null akf akc akcu apf apc apcu sshd_json count every
   passwd=$(getent passwd)
   groups=$(getent group)
   config=$(sshd -T)
@@ -967,6 +976,11 @@ collect_accounts() {
     [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || die 5 "the passwd entry of $account has no numeric uid or gid"
     login_json "$account" "$uid" "$gid" "$home" "$shell" "$sshd_json" "$ca"
   done | jq -cs 'sort_by(.account)')
+  count=$(printf '%s' "$logins" | jq 'length')
+  every=$(printf '%s' "$sshd_json" | jq "$JQ_OPEN_WITHOUT_FILES"' open_without_files')
+  if ((count > 256)) && [[ $every == true ]]; then
+    die 7 "$count login accounts, more than the 256 a report holds: a global command lists every account (AuthorizedKeysCommand, AuthorizedPrincipalsCommand, or TrustedUserCAKeys without AuthorizedPrincipalsFile); no report written"
+  fi
   if [[ -n $ca && $ca != none ]]; then
     ca_json=$(key_file_json "$ca" 0 -)
     [[ -n $ca_json ]] || ca_json=null
@@ -1485,7 +1499,7 @@ write_report() {
   # S5 of the review: the service reads at most 64 KiB, so a larger report is no report, its cause named here.
   local size
   size=$(stat -c %s -- "$TMP_REPORT")
-  ((size <= REPORT_MAX)) || die 7 "report.json holds $size bytes, more than the $REPORT_MAX the service reads; no report written"
+  ((size <= REPORT_MAX)) || die 7 "report.json holds $size bytes, more than the $REPORT_MAX the service reads$REPORT_CAUSE; no report written"
   chmod 0644 -- "$TMP_REPORT"
   mv -fT -- "$TMP_REPORT" "$ROOT$REPORT_DIR/report.json"
   TMP_REPORT=""
@@ -1504,7 +1518,7 @@ check_hardlinks() {
 }
 
 main() {
-  local docker accounts files units stores overlays snaps special socket groundnote_json docker_values
+  local docker accounts files units stores overlays snaps special socket groundnote_json docker_values every
   parse_args "$@"
   check_hardlinks
   read_config
@@ -1515,6 +1529,8 @@ main() {
   check_sshd_match
   docker=$(collect_docker)
   accounts=$(collect_accounts)
+  every=$(printf '%s' "$accounts" | jq "$JQ_OPEN_WITHOUT_FILES"' .sshd | open_without_files')
+  if [[ $every == true ]]; then REPORT_CAUSE=": a global command lists every account"; fi
   # A command substitution passed on as an argument loses its exit status; as its own assignment a killed jq stops the
   # run under errexit instead of leaving groundnote_json out (S35).
   groundnote_json=$(printf '%s' "$docker" | jq -r '.groundnote_json')
