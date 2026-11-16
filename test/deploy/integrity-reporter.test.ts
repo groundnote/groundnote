@@ -126,7 +126,11 @@ interface FixtureOptions {
   /** A FIFO of this name in /etc/ssh/sshd_config.d. */
   sshdFifo?: string;
   /** /etc/ssh/sshd_config.d/30-invented.conf (or with `main` /etc/ssh/sshd_config) as a symlink to a file of this kind and mode. */
-  sshdLink?: { kind?: "file" | "fifo" | "dir" | "device"; mode?: number; way?: "plain" | "open-dir" | "hop"; closed?: boolean; main?: boolean };
+  sshdLink?: { kind?: "file" | "fifo" | "dir" | "device"; mode?: number; way?: "plain" | "open-dir" | "hop"; closed?: boolean; sticky?: boolean; main?: boolean };
+  /** Perl code put before SSHD_PL when it reads a symlink (fixture/sshd-hook). */
+  sshdHook?: string;
+  /** The listing of sshd_config.d in check_sshd_match ends with 3 (fixture/find-fails). */
+  findFails?: boolean;
   /** `sshd -T -C user=<account>` answers per account, as a Match User block gives them. */
   sshdAnswers?: Record<string, string>;
   /** /etc/ssh/sshd_config with this text instead of the default. */
@@ -241,11 +245,19 @@ function shim(bin: string, log: string, name: string, body: string): void {
 function fakes(fixture: string, bin: string, log: string): void {
   const jq = real("jq");
   const answers = join(fixture, "answers");
-  for (const tool of REAL_TOOLS.filter((name) => !["bash", "perl", "stat", "sleep"].includes(name))) shim(bin, log, tool, `exec ${real(tool)} "$@"`);
+  for (const tool of REAL_TOOLS.filter((name) => !["bash", "perl", "stat", "sleep", "find"].includes(name))) shim(bin, log, tool, `exec ${real(tool)} "$@"`);
+  // find-fails: the listing of sshd_config.d that check_sshd_match reads through a process substitution ends with 3.
+  shim(bin, log, "find", [
+    `${real("find")} "$@"; rc=$?`,
+    `if [[ -e '${fixture}/find-fails' && "$1" == '${fixture}/root/etc/ssh/sshd_config.d' && "\${!#}" == -print0 ]]; then exit 3; fi`,
+    "exit $rc",
+  ].join("\n"));
   // The walk is `perl -e <walker> -- walk …`: slow makes it hang, swap moves a file once it is done. KEY_PL is
-  // `perl -e <code> -- <path> … keys|hash <rights>`: key-hook puts code of the fixture before it.
+  // `perl -e <code> -- <path> … keys|hash <rights>`: key-hook puts code of the fixture before it. SSHD_PL on a symlink
+  // is `perl -e <code> -- <path> <full path> <uid> <owners> <root>`: sshd-hook puts code before it.
   shim(bin, log, "perl", [
     `if [[ -e '${fixture}/key-hook' && "$3" == "--" && ( "\${10}" == keys || "\${10}" == hash ) ]]; then exec ${real("perl")} -e "$(<'${fixture}/key-hook')" "$@"; fi`,
+    `if [[ -e '${fixture}/sshd-hook' && "$3" == "--" && $# -eq 8 && "$8" == '${fixture}/root' ]]; then exec ${real("perl")} -e "$(<'${fixture}/sshd-hook')" "$@"; fi`,
     'if [[ "$3" != "--" || "$4" != "walk" ]]; then exec ' + real("perl") + ' "$@"; fi',
     `if [[ -e '${fixture}/slow' ]]; then exec ${real("sleep")} 600; fi`,
     `if [[ -e '${fixture}/kill-walk' ]]; then kill -KILL $$; fi`,
@@ -312,8 +324,8 @@ function tree(root: string, options: FixtureOptions): void {
   if (options.sshdConf !== undefined) put(root, `${confDir}/${options.sshdConfName ?? "20-invented.conf"}`, options.sshdConf);
   if (options.sshdFifo !== undefined) expect(spawnSync("mkfifo", ["-m", "0644", join(root, confDir, options.sshdFifo)]).status).toBe(0);
   if (options.sshdLink !== undefined) {
-    const { kind = "file", mode = 0o644, way = "plain", closed = false, main = false } = options.sshdLink;
-    // The file sits in /etc/ssh, or in /etc/ssh/invented-open (0777, no sticky bit; 0755 when `closed`) for `open-dir`;
+    const { kind = "file", mode = 0o644, way = "plain", closed = false, sticky = false, main = false } = options.sshdLink;
+    // The file sits in /etc/ssh, or in /etc/ssh/invented-open (0777, 1777 when `sticky`, 0755 when `closed`) for `open-dir`;
     // `hop` leads to /etc/ssh/invented-target through a symlink in that directory.
     const file = way === "open-dir" ? "/etc/ssh/invented-open/target" : "/etc/ssh/invented-target";
     if (way !== "plain") mkdirSync(join(root, "etc/ssh/invented-open"));
@@ -321,7 +333,7 @@ function tree(root: string, options: FixtureOptions): void {
     if (kind === "fifo") expect(spawnSync("mkfifo", ["-m", "0644", join(root, file)]).status).toBe(0);
     if (kind === "dir") mkdirSync(join(root, file));
     if (way === "hop") symlinkSync("../invented-target", join(root, "etc/ssh/invented-open/hop"));
-    if (way !== "plain") chmodSync(join(root, "etc/ssh/invented-open"), closed ? 0o755 : 0o777);
+    if (way !== "plain") chmodSync(join(root, "etc/ssh/invented-open"), closed ? 0o755 : sticky ? 0o1777 : 0o777);
     const up = main ? "" : "../";
     const text = kind === "device" ? "/dev/null" : `${up}${{ plain: "invented-target", "open-dir": "invented-open/target", hop: "invented-open/hop" }[way]}`;
     symlinkSync(text, join(root, main ? "etc/ssh/sshd_config" : join(confDir, "30-invented.conf")));
@@ -423,6 +435,8 @@ function makeFixture(options: FixtureOptions = {}): string {
   if (options.killWalk === true) writeFileSync(join(fixture, "kill-walk"), "");
   if (options.switchRights === true) writeFileSync(join(fixture, "switch"), "");
   if (options.keyHook !== undefined) writeFileSync(join(fixture, "key-hook"), options.keyHook);
+  if (options.sshdHook !== undefined) writeFileSync(join(fixture, "sshd-hook"), options.sshdHook);
+  if (options.findFails === true) writeFileSync(join(fixture, "find-fails"), "");
   if (options.killJq !== undefined) writeFileSync(join(fixture, "kill-jq"), `${options.killJq}\n`);
   if (options.walkMemoryMib !== undefined) writeFileSync(join(fixture, "walk-memory-mib"), `${String(options.walkMemoryMib)}\n`);
   if (options.swapAfterWalk !== undefined) writeFileSync(join(fixture, "swap"), `${options.swapAfterWalk.join(" ")}\n`);
@@ -1395,13 +1409,17 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
 
   // R13: the owners table stands for another owner, as a run without root cannot chown.
   const NOT_ROOTS = ": a symlink to a file that root does not own or that group or others may write";
-  const OPEN_DIR = ": a directory on its way that group or others may write, without the sticky bit";
+  const OPEN_DIR = ": a directory on its way that group or others may write, sticky bit or not";
   const NOT_REGULAR = ": neither a regular file nor a symlink to one, and sshd would still open it";
   it.each([
     ["a file group may write (S3)", { sshdLink: { mode: 0o664 } }, NOT_ROOTS],
     ["a file others may write (S3)", { sshdLink: { mode: 0o646 } }, NOT_ROOTS],
     ["a file of another account (R13)", { sshdLink: {}, owners: ["/etc/ssh/invented-target\t1000\t1000\talice\talice"] }, NOT_ROOTS],
     ["a file in a directory others may write (S6)", { sshdLink: { way: "open-dir" } }, OPEN_DIR],
+    // As sshd's safe_path: a sticky bit does not make such a directory root's alone (decided by the orchestrator, 2026-11-17).
+    ["a file in a directory others may write, with the sticky bit (S6)", { sshdLink: { way: "open-dir", sticky: true } }, OPEN_DIR],
+    // No openat2 (Linux before 5.6, or a seccomp filter): the run stops, never opens without the checks.
+    ...(["ENOSYS", "EPERM"] as const).map((errno) => [`a file, with openat2 failing with ${errno}`, { sshdLink: {}, sshdHook: `BEGIN { use POSIX (); *CORE::GLOBAL::syscall = sub { if ($_[0] == 437) { $! = POSIX::${errno}(); return -1; } return CORE::syscall($_[0], @_[1 .. $#_]); }; }` }, ": openat2 is refused ("] as const),
     ["a file through a symlink in a directory others may write (S6)", { sshdLink: { way: "hop" } }, OPEN_DIR],
     ["a file through a symlink of another account (S6)", { sshdLink: { way: "hop", closed: true }, owners: ["/etc/ssh/invented-open/hop\t1000\t1000\talice\talice"] }, ": a symlink on its way that root does not own"],
     ["a FIFO (S4)", { sshdLink: { kind: "fifo" } }, NOT_REGULAR],
@@ -1412,7 +1430,20 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
     const result = run(makeFixture({ ...options, oldReport: "old\n" }));
     const path = "main" in options.sshdLink ? "/etc/ssh/sshd_config" : "/etc/ssh/sshd_config.d/30-invented.conf";
     expect(result.status, result.stderr).toBe(9);
-    expect(result.stderr).toContain(`${path}${message}; no report written`);
+    expect(result.stderr).toContain(`${path}${message}`);
+    expect(result.stderr).toMatch(/; no report written\n/);
+    expect(result.report).toBe("old\n");
+  });
+
+  // The loop over sshd_config.d reads find through a process substitution: a reader that ends otherwise than with 0 or
+  // 9 and a listing that fails both stop the run with exit 5 (its exit 9 the cases above show).
+  it.each([
+    ["the reader of a symlink ends with another code", { sshdLink: {}, sshdHook: "BEGIN { exit 70; }" }, "/etc/ssh/sshd_config.d/30-invented.conf: cannot read the sshd configuration"],
+    ["the listing of sshd_config.d fails", { findFails: true }, "/etc/ssh/sshd_config.d: cannot list it"],
+  ] as const)("stops with exit 5 and no report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.status, result.stderr).toBe(5);
+    expect(result.stderr).toContain(message);
     expect(result.report).toBe("old\n");
   });
 

@@ -6369,12 +6369,16 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      regular file (S4), to a file that root does not own or that group or others may write (S3), or along a way that
      is not root's alone (S6; each decided by the orchestrator, 2026-11-17, option A). `SSHD_PL` resolves such a path
      itself, level by level as the kernel does, up to 40 symlinks: every symlink on the way belongs to root, every
-     directory belongs to root and is writable by root alone or carries the sticky bit, nothing lies below `/proc`,
-     `/sys` or `/dev`. A directory with the sticky bit passes, since there nobody but root can rename or remove the
-     root entry the walk goes on with; `KEY_PL` has no rule on modes, so this reading is the reporter's own, not
-     sshd's `safe_path`, which refuses such a directory. The resolved path is then opened by `openat2` with
-     `RESOLVE_NO_SYMLINKS`, never a FIFO or device, and must be the file the walk saw (device and inode); with no other
-     writer on the way nothing can be swapped between check and read. `files.sshd` pins such a symlink by its target
+     directory belongs to root and is writable by root alone, nothing lies below `/proc`, `/sys` or `/dev`. A directory
+     group or others may write stops the run with the sticky bit too, as sshd's `safe_path` refuses it: the report
+     refuses what sshd refuses, and no sshd configuration lies in such a directory (decided by the orchestrator,
+     2026-11-17). In a fixture only the levels below its root prefix count, which stands for `/`. The resolved path is
+     then opened by `openat2` with `RESOLVE_NO_SYMLINKS`, never a FIFO or device, and must be the file the walk saw
+     (device and inode); with no other writer on the way nothing can be swapped between check and read. Without
+     `openat2` (Linux before 5.6, or `ENOSYS` or `EPERM` from a seccomp filter) the run stops with exit 9 and names
+     it, never falling back to an open without these checks. `check_sshd_match` reads the listing of `sshd_config.d`
+     through a process substitution and `wait`s for it: a failed listing stops the run with exit 5, as does a reader
+     that ends otherwise than with 0 or 9. `files.sshd` pins such a symlink by its target
      text (`sha256`) and by `content_sha256`, the SHA-256 of the very bytes `SSHD_PL` read and checked (S8), which
      `emit_file` takes over without opening the file again (`SshdFile`, only in `files.sshd`; `v` stays 1 as in (d)),
      since a target text alone lets the file behind it change unseen. A regular file and `sshd_config` that is no
@@ -6417,8 +6421,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `sshd -T` in CamelCase giving the same accounts as in lower case; a symlink in `sshd_config.d`, as `sshd_config`
   and through a root symlink in a root directory pinned with `content_sha256`, and exit 9 for a symlink to a file
   group or others may write, to a file of another account (by the fixture's owners table), to a file in a 0777
-  directory, through a symlink in a 0777 directory, through a symlink of another account, to a FIFO, a directory or a
-  device, and for `sshd_config` as a symlink to a file group may write),
+  directory, with the sticky bit too, with `openat2` failing with `ENOSYS` or `EPERM`, through a symlink in a 0777
+  directory, through a symlink of another account, to a FIFO, a directory or a
+  device, and for `sshd_config` as a symlink to a file group may write; exit 5 for a reader of a symlink that ends with
+  another code and for a failed listing of `sshd_config.d`),
   `test/deploy/sshd-match-scan.test.ts` (S2 above), `test/ops/sealed-manifest.test.ts` (an account's refused CA
   file, `--expect` per account), `test/sealed/manifest.test.ts` (string leaves, a repeated global value, a changed
   `content_sha256` alone named as `files`). **R4**: the
