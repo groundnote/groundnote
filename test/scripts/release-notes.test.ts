@@ -10,7 +10,9 @@ const SCRIPT = join(import.meta.dirname, "..", "..", ".github", "scripts", "rele
 const DIGEST = `sha256:${"3".repeat(64)}`;
 const CHANGELOG = ["# Changelog", "", "## [Unreleased]", "", "## [1.2.3] - 2026-11-15", "", "### Added", "", "- An invented entry.", "", "## [1.2.2] - 2026-11-01", "", "- Older.", "", "[1.2.3]: https://example.org/compare", ""].join("\n");
 
-function run(files: { digest?: string }, version = "1.2.3"): { code: number; out: string; err: string } {
+const NOT_ATTESTED = "not attested: the repository was private when this release was built";
+
+function run(files: { digest?: string; attestation?: string }, version = "1.2.3"): { code: number; out: string; err: string } {
   const dir = tempDir("groundnote-release-notes-");
   const changelog = join(dir, "CHANGELOG.md");
   writeFileSync(changelog, CHANGELOG);
@@ -18,6 +20,10 @@ function run(files: { digest?: string }, version = "1.2.3"): { code: number; out
   if (files.digest !== undefined) {
     writeFileSync(join(dir, "image-digest.txt"), files.digest);
     args.push(join(dir, "image-digest.txt"));
+  }
+  if (files.attestation !== undefined) {
+    writeFileSync(join(dir, "attestation.txt"), files.attestation);
+    args.push(join(dir, "attestation.txt"));
   }
   const result = spawnSync("bash", args, { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" });
   return { code: result.status ?? -1, out: result.stdout, err: result.stderr };
@@ -55,6 +61,32 @@ describe("release-notes.sh", () => {
       expect(r.code, JSON.stringify(digest)).toBe(1);
       expect(r.out).toBe("");
       expect(r.err).toContain("holds no single line sha256:<64 hex>");
+    }
+  });
+
+  it("names nothing about provenance without an attestation file, as for an attested release", () => {
+    const r = run({ digest: `${DIGEST}\n` });
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain("Build provenance");
+    expect(r.out).not.toContain("attestation.txt");
+  });
+
+  it("says visibly that a release without attestation is not attested, with the reason of attestation.txt", () => {
+    const r = run({ digest: `${DIGEST}\n`, attestation: `${NOT_ATTESTED}\n` });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`\`${DIGEST}\``);
+    expect(r.out).toContain("\n### Build provenance\n\nThis release has no build provenance attestation;");
+    expect(r.out).toContain(`\`attestation.txt\` says why: \`${NOT_ATTESTED}\`.\n`);
+    expect(r.out.indexOf("### Image digest")).toBeLessThan(r.out.indexOf("### Build provenance"));
+    expect(run({ digest: DIGEST, attestation: NOT_ATTESTED }).code).toBe(0);
+  });
+
+  it("refuses an attestation file of another form, so no release states a wrong reason", () => {
+    for (const attestation of ["", "\n", "attested\n", "not attested: \n", "not attested:x\n", `${NOT_ATTESTED}\n\n`, `\n${NOT_ATTESTED}`, `${NOT_ATTESTED}\r\n`, `${NOT_ATTESTED}\0`, `${NOT_ATTESTED}\nsecond line\n`, "not attested: a `b`\n", "not attested: ümlaut\n", `not attested: ${"x".repeat(250)}\n`]) {
+      const r = run({ digest: `${DIGEST}\n`, attestation });
+      expect(r.code, JSON.stringify(attestation)).toBe(1);
+      expect(r.out).toBe("");
+      expect(r.err).toContain("holds no single line 'not attested: <reason>'");
     }
   });
 });

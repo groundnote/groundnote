@@ -21,10 +21,10 @@ holds the image and the release page until a maintainer approves the run.
 
 1. Make sure GitHub Actions is enabled on the repository. It is disabled until the first release
    (see [github-setup.md](github-setup.md#checklist)); without it no workflow runs, and a pushed tag
-   publishes nothing. Then make sure `main` is green. The repository has to be public by now: the
-   build provenance attestation of step 5 is available on the free plan for public repositories
-   only (private ones need GitHub Enterprise Cloud), so on a private repository that step fails and
-   no release is created.
+   publishes nothing. Then make sure `main` is green. The build provenance attestation of step 5
+   is available on the free plan for public repositories only (private ones need GitHub
+   Enterprise Cloud). A release from a private repository is published without it and is marked
+   as not attested ([Releases with and without attestation](#releases-with-and-without-attestation)).
 2. Before the first release, this step is required: turn on immutable releases. In the
    repository, open **Settings**, scroll to the section "Releases" and select **Enable release
    immutability**. It applies only to releases published afterwards, never to earlier ones. Check
@@ -64,12 +64,13 @@ holds the image and the release page until a maintainer approves the run.
    ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) first checks that the tag
    matches `package.json`, `server.json` and the changelog. Then it pushes
    `ghcr.io/groundnote/groundnote` for `linux/amd64` and `linux/arm64` with SBOM and provenance
-   attestations, attests the build provenance of the image index digest
-   ([`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance)), and
-   creates the GitHub Release with the notes from the changelog. The release names the image index
-   digest of the push in its notes and attaches it as `image-digest.txt` (one line
+   attestations, asks the API for the repository's visibility and, unless the answer is
+   `private`, attests the build provenance of the image index digest
+   ([`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance)).
+   Then it creates the GitHub Release with the notes from the changelog. The release names the
+   image index digest of the push in its notes and attaches it as `image-digest.txt` (one line
    `sha256:<64 hex>`), the value `groundnote sealed manifest verify --expect` compares
-   (architecture.md §16.16, b6).
+   (architecture.md §16.16, b6). A release without attestation also gets `attestation.txt`.
 6. For the first release only, set the package to public in the organisation's Packages →
    Package settings. Until then `docker pull` needs a login and the MCP Registry cannot read the
    image label.
@@ -107,20 +108,49 @@ holds the image and the release page until a maintainer approves the run.
   attestations API and beside the image in GHCR. It ties the digest to `groundnote/groundnote`,
   `release.yml` and the tag. Attestations are available on the free plan for public repositories
   only; private repositories need GitHub Enterprise Cloud. So the attestation applies from the
-  first release after the repository is public.
+  first release after the repository is public; only a visibility of exactly `private` skips it,
+  any other answer or a failed query keeps it required, and a failed attestation stops the run
+  before any release is created.
 - **Release tags are immutable.** The `release-tags` ruleset
   ([`.github/rulesets/release-tags.json`](../.github/rulesets/release-tags.json)) blocks deleting,
   moving or force-pushing a `v*` tag once the repository is public.
 - **Release assets are immutable** once immutable releases are on (step 2): `image-digest.txt`
-  cannot be replaced after the release is published. GitHub also creates a release attestation,
-  which `gh release verify vX.Y.Z` checks.
+  and `attestation.txt` cannot be replaced after the release is published. GitHub also creates a
+  release attestation, which `gh release verify vX.Y.Z` checks.
+
+### Releases with and without attestation
+
+The attached `image-digest.txt` is the authoritative digest of a release; the digest in the
+release notes is only a reading aid, since the notes stay editable. Whether the digest is attested
+is stated the same way:
+
+- **Attested** (repository public): the release has no `attestation.txt`, and the notes have no
+  section "Build provenance". Check the digest as below before you use it.
+- **Not attested** (repository private when the release was built): the release has the asset
+  `attestation.txt`, one line `not attested: <reason>`, and the notes have a section "Build
+  provenance" with the same line. The file stays fixed after publication, so it counts even when
+  the notes were changed. `gh attestation verify` finds nothing for such a digest; take it only
+  from `image-digest.txt` of a release you trust.
+
+Read the file of a release:
+
+```sh
+gh release download vX.Y.Z --repo groundnote/groundnote --pattern attestation.txt --output -
+```
+
+An attested release has no such asset, and the command fails with `no assets match the file
+pattern`. A release without attestation prints:
+
+```text
+not attested: the repository was private when this release was built, and GitHub attests only public repositories on the free plan
+```
 
 ### Checking the image digest
 
-Before you copy a digest from `image-digest.txt` or the release notes, for example into the
-expectation file of `groundnote sealed manifest verify --expect`
-([host integrity guide](guide/host-integrity.md), step 7), check that this repository's release
-workflow built it:
+Before you copy a digest from `image-digest.txt`, for example into the expectation file of
+`groundnote sealed manifest verify --expect` ([host integrity guide](guide/host-integrity.md),
+step 7), check that this repository's release workflow built it. This applies to attested
+releases only:
 
 ```sh
 gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote
@@ -154,7 +184,7 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
 | `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
 | `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
-| `release.yml`   | `v*` tag                             | version check, image with SBOM, provenance and an attested digest, GitHub Release with `image-digest.txt`  |
+| `release.yml`   | `v*` tag                             | version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt` |
 
 All actions are pinned to a commit SHA and updated by Dependabot. Code scanning (CodeQL and the
 Scorecard upload) needs a public repository on the free plan, so these two only become useful

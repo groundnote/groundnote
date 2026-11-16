@@ -133,8 +133,8 @@ HMAC-SHA-256 with the reporter's own key.
    ([CLI reference](../cli.md)). The first manifest otherwise signs whatever the host reports. Every value comes from
    outside the host:
 
-   - `image_digest`: the line of `image-digest.txt` attached to the release you installed. The same digest stands in
-     the release notes under "Image digest".
+   - `image_digest`: the line of `image-digest.txt` attached to the release you installed. The file is authoritative;
+     the same digest in the release notes under "Image digest" is only a reading aid, since notes can be edited.
    - `keys`: per login account, the fingerprint of every SSH key you put into that account's `authorized_keys` when
      you set the host up. Take each from your own record of that setup, or with `ssh-keygen -lf` of the public key on
      the machine that holds the private key. Never take one from the host, the report or a draft. List every account
@@ -153,15 +153,24 @@ HMAC-SHA-256 with the reporter's own key.
    ssh-keygen -lf ~/.ssh/<admin-key>.pub
    ```
 
-   Before you take the digest, check that the release workflow of `groundnote/groundnote` attested it
-   ([releasing.md](../releasing.md#checking-the-image-digest)), with the line `cat` printed:
+   Before you take the digest, find out whether the release is attested
+   ([releasing.md](../releasing.md#releases-with-and-without-attestation)):
 
    ```sh
-   gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote
+   gh release download v<version> --repo groundnote/groundnote --pattern attestation.txt --output -
    ```
 
-   It prints `✓ Verification succeeded!` and exits 0; otherwise do not take the digest. Releases
-   carry this attestation from the first one after the repository is public.
+   - It fails with `no assets match the file pattern`: the release is attested. Check that the release workflow of
+     `groundnote/groundnote` attested the digest, with the line `cat` printed:
+
+     ```sh
+     gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote
+     ```
+
+     It prints `✓ Verification succeeded!` and exits 0; otherwise do not take the digest.
+   - It prints one line `not attested: <reason>`: the release was built while the repository was private and has
+     no attestation, so `gh attestation verify` finds nothing. The digest then rests on `image-digest.txt` alone,
+     an asset that cannot change after publication; take it only from a release you trust.
 
    Run `ssh-keygen -lf` for each further key and CA key. Then write the file, closed to group and others:
 

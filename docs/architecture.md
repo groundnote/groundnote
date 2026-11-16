@@ -6310,7 +6310,16 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   oci://ghcr.io/groundnote/groundnote@<digest> -R groundnote/groundnote`, stands in `docs/releasing.md` and step 7 of
   the guide before the digest is copied into `image_digest`. Attestations need a public repository on the free plan
   (GitHub Enterprise Cloud for private ones), so the attestation applies from the first release after the repository
-  is public; on a private repository the step fails and no release is created.
+  is public. Release without attestation (decided by the coordinator, 2026-11-17, option B with two conditions): the
+  `image` job asks `gh api repos/$GITHUB_REPOSITORY --jq .visibility` and skips the attestation only when the answer
+  is exactly `private`; any other answer or a failed query keeps it required (fail closed), and a failed attestation
+  fails the job before any release. The job output `attested` is `true` only when the step succeeded; otherwise the
+  release job attaches `attestation.txt`, one line `not attested: <reason>`, and `release-notes.sh <version>
+  [changelog] [image-digest-file] [attestation-file]` appends a section "Build provenance" with that line, refusing a
+  file of another form (one line of printable ASCII without a backtick, at most 256 bytes, exit 1). An attested
+  release has no `attestation.txt` and no such section. `image-digest.txt` stays the authoritative digest, the notes a
+  reading aid. Tests: `test/scripts/release-notes.test.ts` (no section without the file, the section with it, the
+  refused forms).
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 

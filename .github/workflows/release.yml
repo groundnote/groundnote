@@ -2,7 +2,8 @@ name: Release image
 
 # Prepared for the first release: checks the tag against the version files, pushes a
 # multi-arch image to GHCR with provenance and SBOM attestations and a GitHub build
-# provenance attestation of its index digest, then creates the
+# provenance attestation of its index digest (skipped only on a private repository, then
+# marked by attestation.txt), then creates the
 # GitHub Release with the notes from CHANGELOG.md and the image index digest,
 # which it also attaches as image-digest.txt. See docs/releasing.md.
 # Publishes only for version tags (v*); a manual run must select a tag as ref, a
@@ -54,6 +55,8 @@ jobs:
     outputs:
       # The image index digest of the push, for image-digest.txt (architecture.md §16.16, b6).
       digest: ${{ steps.build.outputs.digest }}
+      # "true" only when the attestation step ran and succeeded; a failed one fails the job.
+      attested: ${{ steps.attest.outcome == 'success' }}
     env:
       IMAGE: ghcr.io/groundnote/groundnote
     steps:
@@ -90,11 +93,27 @@ jobs:
           sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Free plans attest only public repositories. Only an explicit "private" skips the
+      # attestation; any other answer or a failed query keeps it required (fail closed), and the
+      # release job then marks a release without one (attestation.txt, docs/releasing.md).
+      - name: Repository visibility
+        id: visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          visibility="$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" || visibility="query failed"
+          echo "Repository visibility: $visibility"
+          if [ "$visibility" = private ]; then
+            echo "attest=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "attest=true" >> "$GITHUB_OUTPUT"
+          fi
       # Build provenance of the index digest, signed through Sigstore and checked with
-      # `gh attestation verify` (docs/releasing.md). Free plans attest only public repositories,
-      # so on a private repository this step fails and no release is created. No storage record:
-      # it would need artifact-metadata: write for the organisation's linked artifacts page only.
+      # `gh attestation verify` (docs/releasing.md). No storage record: it would need
+      # artifact-metadata: write for the organisation's linked artifacts page only.
       - name: Attest build provenance
+        id: attest
+        if: steps.visibility.outputs.attest != 'false'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
@@ -117,13 +136,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
+          ATTESTED: ${{ needs.image.outputs.attested }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           # The digest goes through the environment, never into the script text; release-notes.sh
           # refuses a file that is not one line sha256:<64 hex>, so no release names a wrong one.
           printf '%s\n' "$IMAGE_DIGEST" > image-digest.txt
-          .github/scripts/release-notes.sh "$version" CHANGELOG.md image-digest.txt > release-notes.md
+          # A release without attestation says so in its notes and in the asset attestation.txt,
+          # which stays fixed after publication while the notes stay editable.
+          attestation=()
+          if [ "$ATTESTED" != true ]; then
+            printf '%s\n' "not attested: the repository was private when this release was built, and GitHub attests only public repositories on the free plan" > attestation.txt
+            attestation=(attestation.txt)
+          fi
+          .github/scripts/release-notes.sh "$version" CHANGELOG.md image-digest.txt "${attestation[@]}" > release-notes.md
           prerelease=()
           case "$version" in *-*) prerelease=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Groundnote $version" --notes-file release-notes.md "${prerelease[@]}" image-digest.txt
+            --title "Groundnote $version" --notes-file release-notes.md "${prerelease[@]}" image-digest.txt "${attestation[@]}"
