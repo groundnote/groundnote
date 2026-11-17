@@ -1089,7 +1089,7 @@ walk_read() {
 FOLD_REASON=""
 
 # Whether the sources of passwd may resolve a login under another name than its own, the first such source named in
-# FOLD_REASON: files and systemd do not; compat only through the sources of the passwd_compat line (none: files),
+# FOLD_REASON: files and systemd do not; compat only through the sources of the passwd_compat line (none: nis),
 # given as the second argument, or `-` inside that line, where compat is no source; every other source does, sss
 # included whatever sssd.conf sets, since sssd ignores case_sensitive for AD and trusted domains and resolves
 # name@domain in any case (decided by the orchestrator, 2026-11-17).
@@ -1103,6 +1103,12 @@ nss_folds() {
       compat)
         if [[ $compat == - ]]; then
           FOLD_REASON="compat in the passwd_compat line of /etc/nsswitch.conf"
+          return 0
+        fi
+        # R10 of the review of the gaps (decided by the orchestrator, 2026-11-17): without a passwd_compat line glibc
+        # reads the + and - entries of compat from nis.
+        if [[ -z ${compat//[[:space:]]/} ]]; then
+          FOLD_REASON="compat without a passwd_compat line, which glibc reads from nis,"
           return 0
         fi
         if nss_folds "$compat" -; then return 0; fi

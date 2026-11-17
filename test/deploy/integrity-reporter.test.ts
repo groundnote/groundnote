@@ -1726,7 +1726,6 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: Match Use
   it.each([
     ["Match Group while passwd names sss", { hostFiles: nss("passwd: files sss\ngroup: files sss\ninitgroups: files sss\n"), sshdConf: MATCH_GROUP }],
     ["Match User with files and systemd", { hostFiles: nss("passwd: files systemd\ngroup: files systemd\n"), sshdConf: MATCH_USER }],
-    ["Match User with compat and no passwd_compat line", { hostFiles: nss("passwd: compat\ngroup: compat\n"), sshdConf: MATCH_USER }],
     ["Match User with compat whose passwd_compat names files", { hostFiles: nss("passwd: compat\npasswd_compat: files systemd\n"), sshdConf: MATCH_USER }],
     ["a folding source and a block on Address only", { hostFiles: nss("passwd: files sss\n"), sshdConf: "Match Address 198.51.100.0/24\n  PasswordAuthentication no\n" }],
     ["RHEL's nsswitch.conf as authselect's symlink (R1)", { hostFiles: { "/etc/authselect/nsswitch.conf": "passwd: files systemd\n" }, hostLinks: { "/etc/nsswitch.conf": "authselect/nsswitch.conf" }, sshdConf: MATCH_USER }],
@@ -1897,6 +1896,7 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: every env
     ["a unit not found still runs its sshd (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=not-found\nActiveState=active\nMainPID=4242\n" } }, "ssh.service is not-found while its sshd runs (active, MainPID 4242)"],
     ["a masked unit is still active (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=masked\nActiveState=deactivating\nMainPID=0\n" } }, "ssh.service is masked while its sshd runs (deactivating, MainPID 0)"],
     ["ssh.service and sshd.service start different programs (R9)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D"] }), "sshd.service": sshdUnit({ id: "sshd.service", path: "/usr/bin/sshd", exec: ["/usr/bin/sshd -D"], files: [] }) } }, "sshd.service and ssh.service start different programs as sshd"],
+    ["compat has no passwd_compat line (R10)", { hostFiles: nss("passwd: compat\ngroup: compat\n"), sshdConf: MATCH_USER }, "a Match on User, while compat without a passwd_compat line, which glibc reads from nis, may resolve"],
   ] as const)("stops without a report when %s", (_name, options, message) => {
     const result = run(makeFixture({ ...options, oldReport: "old\n" }));
     expect(result.stderr).toContain(message);
