@@ -109,6 +109,13 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   sealed_operation_revoke: ["op", "statement", "signature", "signer_fingerprint", "received_at"],
   // 16.14 4e-1b: a signer's `SealedDates`; ids, the two days, a blob hash, fingerprints, times, no label and no value.
   sealed_version_dates: ["entry_id", "statement", "signature", "signer_fingerprint", "received_at"],
+  // §16.17 4g-1 (D442): requests, outcomes and reports of releases, ids, refs, sinks, grants, hashes, codes and times, the
+  // holder's signed statements beside their signatures, never a value. `sealed_event.statement` of a `confirm` holds a
+  // subject label: no tombstone reaches it until PR 8 (Q16).
+  sealed_release: ["id", "op", "ref", "entry_id", "sink", "requester_grant", "requested_at", "expires_at", "blob_sha256"],
+  sealed_release_outcome: ["release_id", "outcome", "reason_code", "holder_id", "statement", "holder_sig", "decided_at"],
+  sealed_release_delivery: ["release_id", "holder_id", "statement", "signature", "delivered_at"],
+  sealed_event: ["entry_id", "blob_sha256", "kind", "at", "by", "statement", "signature", "reason_code"],
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */

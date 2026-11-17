@@ -23,7 +23,7 @@ const DAY = (column: string): string => `${column} GLOB '[0-9][0-9][0-9][0-9]-[0
 export const SHA256 = (column: string): string => `length(${column}) = 64 AND ${column} NOT GLOB '*[^0-9a-f]*'`;
 export const SSH_SIGNATURE = (column: string): string => `${column} GLOB '-----BEGIN SSH SIGNATURE-----*-----END SSH SIGNATURE-----*'`;
 /** `SshFingerprint` of architecture.md §16.5: `SHA256:` and 43 characters of unpadded base64. */
-const SSH_FINGERPRINT = (column: string): string =>
+export const SSH_FINGERPRINT = (column: string): string =>
   `length(${column}) = 50 AND substr(${column}, 1, 7) = 'SHA256:' AND substr(${column}, 8) NOT GLOB '*[^A-Za-z0-9+/]*'`;
 /** `HolderId` of §16.5: `h-` and eight characters `[a-z0-9]`. */
 export const HOLDER_ID = (column: string): string => `length(${column}) = 10 AND substr(${column}, 1, 2) = 'h-' AND substr(${column}, 3) NOT GLOB '*[^a-z0-9]*'`;
