@@ -1,0 +1,285 @@
+import { randomBytes } from "node:crypto";
+import type { Db } from "../db/connection.js";
+import type { Failure, SignedBytes, StatementCode, Tier } from "./chain.js";
+import { parseSignedStatement } from "./chain.js";
+import { notInFuture } from "./operation.js";
+import { sealedRef } from "./ref.js";
+import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
+import { RecipientSet, type SshPublicKey } from "./statements.js";
+
+/**
+ * Releases on the host (architecture.md §16.4, §16.14 4g, §16.17 4g-1): the only writer of `sealed_release`,
+ * `sealed_release_outcome` and `sealed_release_delivery`, and their readers. A request keeps the ref as asked beside the
+ * version and the blob it serves (R9). An outcome or a report counts only from the holder the channel authenticated,
+ * naming that holder, signed with the `signing_key` of its entry in the signed set of the served blob's epoch, never the
+ * `auth_key` (S6); it is bound to the request's operation, version, blob and sink and stored once. `expired` is the host's
+ * and unsigned. No route and no channel path calls this in 4g-1; the routes of 4g-2 and the channel of 4g-3 do.
+ */
+
+const OUTCOME = "groundnote-sealed-outcome";
+const DELIVERY = "groundnote-sealed-delivery";
+/** a6: the host marks a request `expired` only 5 minutes after `expires_at`, so a holder's late answer still finds it open. */
+export const EXPIRY_GRACE_MS = 5 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface ReleaseContext {
+  instance: string;
+  scope: string;
+  keygen: string;
+  /** `verifySshSignature` in production; a counted double in tests. */
+  verify: typeof verifySshSignature;
+}
+
+export type OutcomeCode =
+  | StatementCode
+  | SshSignatureCode
+  | "sealed-statement-future"
+  | "sealed-outcome-holder"
+  | "sealed-outcome-unknown"
+  | "sealed-outcome-mismatch"
+  | "sealed-outcome-exists";
+
+export type ReportCode =
+  | StatementCode
+  | SshSignatureCode
+  | "sealed-statement-future"
+  | "sealed-report-holder"
+  | "sealed-report-unknown"
+  | "sealed-report-mismatch"
+  | "sealed-report-sink"
+  | "sealed-report-not-released"
+  | "sealed-report-exists";
+
+export interface ReleaseView {
+  id: string;
+  op: string;
+  /** The ref as asked, with or without `@n` (R9). */
+  ref: string;
+  entryId: string;
+  n: number;
+  sink: string;
+  requesterGrant: string;
+  requestedAt: string;
+  expiresAt: string;
+  blobSha256: string;
+  epoch: number;
+  outcome: { outcome: "released" | "denied" | "expired"; reason: string | null; holder: string | null; decidedAt: string } | null;
+  delivery: { holder: string | null; deliveredAt: string } | null;
+}
+
+const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+/** `rel-` and 12 random characters of `[a-z0-9]`; 252 of 256 byte values map evenly, the rest are drawn again. */
+function newReleaseId(): string {
+  let id = "";
+  while (id.length < 12) {
+    for (const byte of randomBytes(16)) {
+      if (byte < 252 && id.length < 12) id += ALPHABET[byte % 36] ?? "";
+    }
+  }
+  return `rel-${id}`;
+}
+
+function failure<C>(code: C): Failure<C> {
+  return { ok: false, code };
+}
+
+const VIEW = `SELECT r.id, r.op, r.ref, r.entry_id, r.n, r.sink, r.requester_grant, r.requested_at, r.expires_at, r.blob_sha256, r.epoch,
+    o.outcome, o.reason_code, o.holder_id AS outcome_holder, o.decided_at, d.release_id AS delivered, d.holder_id AS delivery_holder, d.delivered_at
+  FROM sealed_release r LEFT JOIN sealed_release_outcome o ON o.release_id = r.id LEFT JOIN sealed_release_delivery d ON d.release_id = r.id`;
+
+interface ViewRow {
+  id: string;
+  op: string;
+  ref: string;
+  entry_id: string;
+  n: number;
+  sink: string;
+  requester_grant: string;
+  requested_at: string;
+  expires_at: string;
+  blob_sha256: string;
+  epoch: number;
+  outcome: "released" | "denied" | "expired" | null;
+  reason_code: string | null;
+  outcome_holder: string | null;
+  decided_at: string | null;
+  delivered: string | null;
+  delivery_holder: string | null;
+  delivered_at: string | null;
+}
+
+function toView(row: ViewRow): ReleaseView {
+  return {
+    id: row.id, op: row.op, ref: row.ref, entryId: row.entry_id, n: row.n, sink: row.sink, requesterGrant: row.requester_grant,
+    requestedAt: row.requested_at, expiresAt: row.expires_at, blobSha256: row.blob_sha256, epoch: row.epoch,
+    outcome: row.outcome === null || row.decided_at === null ? null : { outcome: row.outcome, reason: row.reason_code, holder: row.outcome_holder, decidedAt: row.decided_at },
+    delivery: row.delivered === null || row.delivered_at === null ? null : { holder: row.delivery_holder, deliveredAt: row.delivered_at },
+  };
+}
+
+/**
+ * Stores a request for one version (16.14 4g): the ref as asked, `entry_id` and `n` it resolved to, and the current blob
+ * of that version with its epoch, the blob a holder is served. The caller has checked operation, ref, requester, sink and
+ * state (4g-2); a version without a blob is a bug, never an answer.
+ */
+export function openRelease(db: Db, input: { op: string; ref: string; entryId: string; n: number; sink: string; requesterGrant: string; now: Date; expiresAt: Date }): ReleaseView {
+  const blob = db.prepare("SELECT blob_sha256, epoch FROM sealed_blob WHERE entry_id = ? AND n = ? ORDER BY gen DESC LIMIT 1").get(input.entryId, input.n) as { blob_sha256: string; epoch: number } | undefined;
+  if (blob === undefined) throw new Error("sealed: a release of a version without a blob");
+  const id = newReleaseId();
+  db.prepare(
+    `INSERT INTO sealed_release (id, op, ref, entry_id, n, sink, requester_grant, requested_at, expires_at, blob_sha256, epoch)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id, input.op, input.ref, input.entryId, input.n, input.sink, input.requesterGrant, input.now.toISOString(), input.expiresAt.toISOString(), blob.blob_sha256, blob.epoch);
+  const opened = readRelease(db, id);
+  if (opened === undefined) throw new Error("sealed: a stored release is not readable");
+  return opened;
+}
+
+/** One release by its id; undefined for an unknown one. */
+export function readRelease(db: Db, id: string): ReleaseView | undefined {
+  const row = db.prepare(`${VIEW} WHERE r.id = ?`).get(id) as ViewRow | undefined;
+  return row === undefined ? undefined : toView(row);
+}
+
+/** One release of the grant: a release of another grant answers like an unknown one (`404 release-unknown`, 4g-2). */
+export function releaseOfGrant(db: Db, id: string, grant: string): ReleaseView | undefined {
+  const row = db.prepare(`${VIEW} WHERE r.id = ? AND r.requester_grant = ?`).get(id, grant) as ViewRow | undefined;
+  return row === undefined ? undefined : toView(row);
+}
+
+/** The releases of this scope file requested in [`from`, `to`), oldest first: the audit of 4g-2. */
+export function releasesBetween(db: Db, from: Date, to: Date): ReleaseView[] {
+  const rows = db
+    .prepare(`${VIEW} WHERE julianday(r.requested_at) >= julianday(?) AND julianday(r.requested_at) < julianday(?) ORDER BY r.requested_at, r.id`)
+    .all(from.toISOString(), to.toISOString()) as ViewRow[];
+  return rows.map(toView);
+}
+
+/** a3: released plus open requests of the operation, fail-closed; an unmarked request past `expires_at` still counts. */
+export function operationReleaseCount(db: Db, op: string): number {
+  const row = db
+    .prepare(
+      `SELECT count(*) AS n FROM sealed_release r LEFT JOIN sealed_release_outcome o ON o.release_id = r.id
+        WHERE r.op = ? AND (o.release_id IS NULL OR o.outcome = 'released')`,
+    )
+    .get(op) as { n: number };
+  return row.n;
+}
+
+/** Every stored request of the grant in this scope file within the 24 hours before `now` (b1: every request counts). */
+export function grantReleaseCount(db: Db, grant: string, now: Date): number {
+  const row = db
+    .prepare("SELECT count(*) AS n FROM sealed_release WHERE requester_grant = ? AND julianday(requested_at) > julianday(?)")
+    .get(grant, new Date(now.getTime() - DAY_MS).toISOString()) as { n: number };
+  return row.n;
+}
+
+/** Marks an open request `expired`, unsigned, once `EXPIRY_GRACE_MS` past its `expires_at` (a6). */
+export function markExpired(db: Db, id: string, now: Date): { ok: true } | Failure<"sealed-release-unknown" | "release-not-expired" | "sealed-outcome-exists"> {
+  return db.transaction((): { ok: true } | Failure<"sealed-release-unknown" | "release-not-expired" | "sealed-outcome-exists"> => {
+    const release = readRelease(db, id);
+    if (release === undefined) return failure("sealed-release-unknown");
+    if (release.outcome !== null) return failure("sealed-outcome-exists");
+    if (now.getTime() < Date.parse(release.expiresAt) + EXPIRY_GRACE_MS) return failure("release-not-expired");
+    db.prepare("INSERT INTO sealed_release_outcome (release_id, outcome, reason_code, holder_id, statement, holder_sig, decided_at) VALUES (?, 'expired', NULL, NULL, NULL, NULL, ?)").run(id, now.toISOString());
+    return { ok: true };
+  }).immediate();
+}
+
+/** The `signing_key` of the holder's entry in the stored set of the blob's tier and epoch; undefined if it names none. */
+function holderSigningKey(db: Db, release: ReleaseView, holder: string): SshPublicKey | undefined {
+  const blob = db.prepare("SELECT tier FROM sealed_blob WHERE entry_id = ? AND n = ? AND blob_sha256 = ? AND epoch = ? LIMIT 1").get(release.entryId, release.n, release.blobSha256, release.epoch) as { tier: Tier } | undefined;
+  if (blob === undefined) return undefined;
+  const row = db.prepare("SELECT statement FROM sealed_recipient_set WHERE tier = ? AND epoch = ?").get(blob.tier, release.epoch) as { statement: string } | undefined;
+  if (row === undefined) return undefined;
+  // Checked at its insert; a set that no longer parses names nobody here, and `sealed-recipients` reports the damage.
+  const set = RecipientSet.safeParse(JSON.parse(row.statement));
+  if (!set.success) return undefined;
+  const entry = set.data.recipients.find((recipient) => recipient.holder === holder);
+  return entry !== undefined && "signing_key" in entry ? entry.signing_key : undefined;
+}
+
+interface Stored {
+  statement: string | null;
+  signature: string | null;
+}
+
+/** Same bytes again store nothing (`stored: false`), so a holder whose answer was lost may send them again. */
+function sameAs(row: Stored | undefined, text: string, signature: string): boolean {
+  return row?.statement === text && row.signature === signature;
+}
+
+const storedOutcome = (db: Db, id: string): Stored | undefined =>
+  db.prepare("SELECT statement, holder_sig AS signature FROM sealed_release_outcome WHERE release_id = ?").get(id) as Stored | undefined;
+
+/**
+ * Checks a holder's `SealedReleaseOutcome` and stores it. `holder` is the one the channel authenticated. Every check that
+ * needs no process comes before `ssh-keygen` is spawned: canonical bytes, instance and scope, the holder named, a known
+ * request, its operation, version, blob and sink, no other outcome, the clock, the holder's key in the blob's epoch.
+ */
+export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string, signed: SignedBytes, now: Date): Promise<{ ok: true; stored: boolean } | Failure<OutcomeCode>> {
+  const parsed = parseSignedStatement(OUTCOME, signed.bytes);
+  if (!parsed.ok) return parsed;
+  const outcome = parsed.statement;
+  if (outcome.instance !== ctx.instance) return failure("sealed-wrong-instance");
+  if (outcome.scope !== ctx.scope) return failure("sealed-wrong-scope");
+  if (outcome.holder !== holder) return failure("sealed-outcome-holder");
+  const release = readRelease(db, outcome.release_id);
+  if (release === undefined) return failure("sealed-outcome-unknown");
+  const version = sealedRef(ctx.scope, release.entryId.slice(ctx.scope.length + 1), release.n);
+  if (outcome.op !== release.op || outcome.ref !== version || outcome.blob_sha256 !== release.blobSha256 || outcome.sink !== release.sink) return failure("sealed-outcome-mismatch");
+  const before = storedOutcome(db, release.id);
+  if (before !== undefined) return sameAs(before, parsed.text, signed.signature) ? { ok: true, stored: false } : failure("sealed-outcome-exists");
+  const future = notInFuture(outcome.decided_at, now);
+  if (!future.ok) return future;
+  const key = holderSigningKey(db, release, holder);
+  if (key === undefined) return failure("sealed-outcome-holder");
+  const verified = await ctx.verify({ keygen: ctx.keygen, namespace: OUTCOME, message: signed.bytes, signature: signed.signature, signers: [key] });
+  if (!verified.ok) return verified;
+  // The check awaited `ssh-keygen`; the expiry or an equal answer may have stored meanwhile, so the insert looks again.
+  return db.transaction((): { ok: true; stored: boolean } | Failure<OutcomeCode> => {
+    const meanwhile = storedOutcome(db, release.id);
+    if (meanwhile !== undefined) return sameAs(meanwhile, parsed.text, signed.signature) ? { ok: true, stored: false } : failure("sealed-outcome-exists");
+    db.prepare("INSERT INTO sealed_release_outcome (release_id, outcome, reason_code, holder_id, statement, holder_sig, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(release.id, outcome.outcome, outcome.reason, holder, parsed.text, signed.signature, outcome.decided_at);
+    return { ok: true, stored: true };
+  }).immediate();
+}
+
+const storedReport = (db: Db, id: string): Stored | undefined =>
+  db.prepare("SELECT statement, signature FROM sealed_release_delivery WHERE release_id = ?").get(id) as Stored | undefined;
+
+/**
+ * Checks a holder's `SealedDelivery` for an `endpoint` sink and stores it as the one report of the request, only after a
+ * `released` outcome of the same holder. The plaintext never passes the host on this path; the `caller` fetch of 4g-4
+ * writes its own unsigned row.
+ */
+export async function submitDelivery(db: Db, ctx: ReleaseContext, holder: string, signed: SignedBytes, now: Date): Promise<{ ok: true; stored: boolean } | Failure<ReportCode>> {
+  const parsed = parseSignedStatement(DELIVERY, signed.bytes);
+  if (!parsed.ok) return parsed;
+  const report = parsed.statement;
+  if (report.instance !== ctx.instance) return failure("sealed-wrong-instance");
+  if (report.scope !== ctx.scope) return failure("sealed-wrong-scope");
+  if (report.holder !== holder) return failure("sealed-report-holder");
+  const release = readRelease(db, report.release_id);
+  if (release === undefined) return failure("sealed-report-unknown");
+  if (report.op !== release.op || report.sink !== release.sink) return failure("sealed-report-mismatch");
+  if (!release.sink.startsWith("endpoint:")) return failure("sealed-report-sink");
+  if (release.outcome?.outcome !== "released" || release.outcome.holder !== holder) return failure("sealed-report-not-released");
+  const before = storedReport(db, release.id);
+  if (before !== undefined) return sameAs(before, parsed.text, signed.signature) ? { ok: true, stored: false } : failure("sealed-report-exists");
+  const future = notInFuture(report.delivered_at, now);
+  if (!future.ok) return future;
+  const key = holderSigningKey(db, release, holder);
+  if (key === undefined) return failure("sealed-report-holder");
+  const verified = await ctx.verify({ keygen: ctx.keygen, namespace: DELIVERY, message: signed.bytes, signature: signed.signature, signers: [key] });
+  if (!verified.ok) return verified;
+  return db.transaction((): { ok: true; stored: boolean } | Failure<ReportCode> => {
+    const meanwhile = storedReport(db, release.id);
+    if (meanwhile !== undefined) return sameAs(meanwhile, parsed.text, signed.signature) ? { ok: true, stored: false } : failure("sealed-report-exists");
+    db.prepare("INSERT INTO sealed_release_delivery (release_id, holder_id, statement, signature, delivered_at) VALUES (?, ?, ?, ?, ?)")
+      .run(release.id, holder, parsed.text, signed.signature, report.delivered_at);
+    return { ok: true, stored: true };
+  }).immediate();
+}
