@@ -115,17 +115,16 @@ read on 2026-11-07. Files kept in an organisation's `.github` repository count f
 
 ## Checklist
 
-Going public (maintainer decision):
+Going public (maintainer decision, once [release-checklist.md](release-checklist.md) sections 1–4 hold):
 
-1. Merge `integrate/phase1` into `main`.
-2. Make the repository public.
-3. Run `.github/scripts/apply-public-settings.sh` and check the result with
+1. Make the repository public.
+2. Run `.github/scripts/apply-public-settings.sh` and check the result with
    `gh api repos/groundnote/groundnote/rulesets` and
    `gh api repos/groundnote/groundnote --jq .security_and_analysis`. The rulesets are `main`,
    `release-tags` and `release-tag-creation`. In Settings → Rules → Rulesets, `release-tag-creation`
    shows one bypass, "Repository admin" (`RepositoryRole` 5, the role IDs as the Terraform GitHub
    provider documents them: maintain 2, write 4, admin 5), and `release-tags` shows none.
-4. Upload `assets/brand/social-preview.png` as social preview.
+3. Upload `assets/brand/social-preview.png` as social preview.
 
 Before the first release:
 
