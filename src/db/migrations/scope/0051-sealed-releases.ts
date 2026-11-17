@@ -114,7 +114,8 @@ CREATE TABLE sealed_event (
   n INTEGER CHECK (n IS NULL OR n >= 1),
   blob_sha256 TEXT CHECK (blob_sha256 IS NULL OR ${SHA256("blob_sha256")}),
   kind TEXT NOT NULL CHECK (kind IN ('confirm','manual-seal','lock','unlock','dismiss')),
-  at TEXT NOT NULL CHECK (${INSTANT("at")}),
+  -- at most milliseconds: julianday, which orders the events, is exact to the millisecond and no finer
+  at TEXT NOT NULL CHECK (${INSTANT("at")} AND (at GLOB '????-??-??T??:??:??Z' OR at GLOB '????-??-??T??:??:??.[0-9][0-9][0-9]Z')),
   by TEXT NOT NULL CHECK (by = 'policy' OR ${SSH_FINGERPRINT("by")}),
   statement TEXT NOT NULL,
   signature TEXT CHECK (signature IS NULL OR ${SSH_SIGNATURE("signature")}),

@@ -34,10 +34,13 @@ export interface StoredConfirm {
 /** The hash of the version's current blob (the highest generation). */
 const CURRENT_BLOB = "(SELECT b.blob_sha256 FROM sealed_blob b WHERE b.entry_id = e.entry_id AND b.n = e.n ORDER BY b.gen DESC LIMIT 1)";
 const CONFIRM_OF_CURRENT = `e.kind = 'confirm' AND e.blob_sha256 = ${CURRENT_BLOB}`;
-/** Greatest `at` first; `julianday` compares instants of any precision, the insert order (`seq`) breaks a tie. */
+/**
+ * Greatest `at` first. `julianday` is exact to the millisecond, and migration 0051 admits no finer `at`, so the order
+ * is that of the instants; only two equal instants fall back to the insert order (`seq`).
+ */
 const NEWEST = "ORDER BY julianday(e.at) DESC, e.seq DESC";
 
-/** A signed `lock` with a greater `at` than every `unlock` of the entry. */
+/** A signed `lock` whose `at` is at least that of every `unlock` of the entry: at a tie the lock holds (fail-closed). */
 export function entryLocked(db: Db, entryId: string): boolean {
   const row = db
     .prepare(
@@ -45,7 +48,7 @@ export function entryLocked(db: Db, entryId: string): boolean {
               (SELECT max(julianday(at)) FROM sealed_event WHERE entry_id = @entry AND kind = 'unlock') AS unlocked`,
     )
     .get({ entry: entryId }) as { locked: number | null; unlocked: number | null };
-  return row.locked !== null && (row.unlocked === null || row.locked > row.unlocked);
+  return row.locked !== null && (row.unlocked === null || row.locked >= row.unlocked);
 }
 
 /** `pending` until a `confirm` of the current blob, then `active` by a signer (which wins) or by policy (16.6). */

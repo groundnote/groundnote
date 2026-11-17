@@ -138,15 +138,18 @@ describe("migration 0051 sealed releases and events", () => {
       [{}, { scope: "beta" }, "sealed-not-in-scope"],
       [{}, { sid: "s0002" }, "sealed-not-in-scope"],
       [{ by: "SHA256:kurz" }, {}, /CHECK/],
+      [{ at: "2026-11-10T09:00:00.0004Z" }, { at: "2026-11-10T09:00:00.0004Z" }, /CHECK/],
+      [{ at: "2026-11-10T09:00:00.1Z" }, { at: "2026-11-10T09:00:00.1Z" }, /CHECK/],
     ];
     for (const [row, statement, error] of cases) expect(() => { sealedInsert(db, "sealed_event", confirm(row, statement)); }, JSON.stringify([row, statement])).toThrow(error);
     sealedInsert(db, "sealed_event", confirm());
+    sealedInsert(db, "sealed_event", confirm({ at: "2026-11-10T09:00:00.123Z" }, { at: "2026-11-10T09:00:00.123Z" }));
     sealedInsert(db, "sealed_event", confirm({ by: "policy", signature: null }));
     sealedInsert(db, "sealed_event", {
       entry_id: "acme-s0001", n: null, blob_sha256: null, kind: "lock", at: SEALED_AT, by: FINGERPRINT,
       statement: JSON.stringify({ v: 1, instance: "acme", scope: "acme", action: "lock", target: "s0001", at: SEALED_AT }), signature: SIGNATURE, reason_code: null,
     });
-    expect(db.prepare("SELECT count(*) AS n FROM sealed_event").get()).toEqual({ n: 3 });
+    expect(db.prepare("SELECT count(*) AS n FROM sealed_event").get()).toEqual({ n: 4 });
   });
 
   it("a file at 0050 migrates to 0051 with no gap and keeps its sealed rows", () => {

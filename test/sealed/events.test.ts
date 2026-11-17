@@ -4,7 +4,7 @@ import { canonicalJson } from "../../src/sealed/chain.js";
 import { entryLocked, lastConfirmedVersion, lastSignerConfirmedVersion, releasable, signerConfirm, versionStatus } from "../../src/sealed/events.js";
 import { insert } from "../support/db.js";
 import { addEntity, emptyScope, entityVersion } from "../support/redaction.js";
-import { ageBlob, blob, FINGERPRINT, SIGNATURE, sealedInsert, sealedVersion, seedSealed, sha256, subject } from "../support/sealed.js";
+import { ageBlob, blob, entry, FINGERPRINT, SIGNATURE, sealedInsert, sealedVersion, seedSealed, sha256, subject } from "../support/sealed.js";
 
 // The reader of `sealed_event` (architecture.md §16.6, §16.17 4g-1). PR 4 has no writer, so the rows are fixtures (R8).
 // Names, keys and signatures are invented.
@@ -50,6 +50,11 @@ function confirmEvent(db: Db, at: string, label: string, overrides: Record<strin
 function policyEvent(db: Db, n = 1, hash = BLOB): void {
   const statement = { v: 1, instance: "acme", scope: "acme", sid: "s0001", n, blob_sha256: hash, subject: { type: "entity", ref: `entity/${ENTITY}` }, subject_label: A, at: "2026-11-10T09:30:00Z" };
   sealedInsert(db, "sealed_event", { entry_id: "acme-s0001", n, blob_sha256: hash, kind: "confirm", at: "2026-11-10T09:30:00Z", by: "policy", statement: JSON.stringify(statement), signature: null, reason_code: null });
+}
+
+function lockEvent(db: Db, kind: "lock" | "unlock", at: string): void {
+  const statement = { v: 1, instance: "acme", scope: "acme", action: kind, target: "s0001", at };
+  sealedInsert(db, "sealed_event", { entry_id: "acme-s0001", n: null, blob_sha256: null, kind, at, by: FINGERPRINT, statement: JSON.stringify(statement), signature: SIGNATURE, reason_code: null });
 }
 
 /** Version 2 of `acme-s0001`, with its own blob and the same subject; nobody confirmed it. */
@@ -159,5 +164,56 @@ describe("sealed events: status and releasability (16.6)", () => {
     expect(entryLocked(db, "acme-s0001")).toBe(true);
     event("unlock", "2026-11-10T09:15:00Z");
     expect(entryLocked(db, "acme-s0001")).toBe(false);
+  });
+
+  it("a lock and an unlock at the same instant leave the entry locked (R1, S2)", () => {
+    const db = seeded();
+    lockEvent(db, "unlock", "2026-11-10T09:10:00Z");
+    lockEvent(db, "lock", "2026-11-10T09:10:00.000Z");
+    expect(entryLocked(db, "acme-s0001")).toBe(true);
+  });
+
+  it("an at below milliseconds is refused; one millisecond apart orders by at, not by insert order (S1)", () => {
+    const db = seeded();
+    confirmName(db, 1);
+    expect(() => { confirmEvent(db, "2026-11-10T09:10:00.0004Z", B); }).toThrow(/CHECK/);
+    expect(() => { lockEvent(db, "lock", "2026-11-10T09:10:00.0004Z"); }).toThrow(/CHECK/);
+    confirmEvent(db, "2026-11-10T09:10:00.002Z", A);
+    confirmEvent(db, "2026-11-10T09:10:00.001Z", B);
+    expect(signerConfirm(db, "acme-s0001", 1)?.statement.subject_label).toBe(A);
+    lockEvent(db, "lock", "2026-11-10T09:20:00.002Z");
+    lockEvent(db, "unlock", "2026-11-10T09:20:00.001Z");
+    expect(entryLocked(db, "acme-s0001")).toBe(true);
+    lockEvent(db, "unlock", "2026-11-10T09:20:00.003Z");
+    expect(entryLocked(db, "acme-s0001")).toBe(false);
+  });
+
+  it("an external subject matches by system and key alone; an unresolved one never (R5)", () => {
+    const db = seeded();
+    const document = sha256(ageBlob("erfundenes Dokument"));
+    const external = (key: string, at: string): void => {
+      const statement = { v: 1, instance: "acme", scope: "acme", sid: "s0002", n: 1, blob_sha256: document, subject: { type: "external", system: "crm", key }, at };
+      sealedInsert(db, "sealed_event", { entry_id: "acme-s0002", n: 1, blob_sha256: document, kind: "confirm", at, by: FINGERPRINT, statement: canonicalJson(statement), signature: SIGNATURE, reason_code: null });
+    };
+    external("K-9999", "2026-11-10T09:10:00Z");
+    expect(releasable(db, "acme-s0002", 1)).toEqual({ ok: false, code: "sealed-unconfirmed" });
+    external("K-1001", "2026-11-10T09:20:00Z");
+    expect(releasable(db, "acme-s0002", 1).ok).toBe(true);
+
+    const content = ageBlob("erfundener dritter Wert");
+    const hash = sha256(content);
+    sealedInsert(db, "sealed_entry", entry(3));
+    sealedInsert(db, "sealed_version", sealedVersion("acme-s0003", 1));
+    sealedInsert(db, "sealed_version_subject", subject("acme-s0003", 1, 1));
+    sealedInsert(db, "sealed_blob", blob("acme-s0003", 1, 1, content));
+    const unresolved = (subjectOf: Record<string, unknown>, label: string | undefined, at: string): void => {
+      const statement = { v: 1, instance: "acme", scope: "acme", sid: "s0003", n: 1, blob_sha256: hash, subject: subjectOf, ...(label === undefined ? {} : { subject_label: label }), at };
+      sealedInsert(db, "sealed_event", { entry_id: "acme-s0003", n: 1, blob_sha256: hash, kind: "confirm", at, by: FINGERPRINT, statement: canonicalJson(statement), signature: SIGNATURE, reason_code: null });
+    };
+    unresolved({ type: "unresolved" }, undefined, "2026-11-10T09:10:00Z");
+    expect(releasable(db, "acme-s0003", 1)).toEqual({ ok: false, code: "sealed-unconfirmed" });
+    confirmName(db, 1);
+    unresolved({ type: "entity", ref: `entity/${ENTITY}` }, A, "2026-11-10T09:20:00Z");
+    expect(releasable(db, "acme-s0003", 1)).toEqual({ ok: false, code: "sealed-unconfirmed" });
   });
 });
