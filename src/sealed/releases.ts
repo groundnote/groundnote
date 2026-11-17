@@ -167,6 +167,11 @@ export function operationReleaseCount(db: Db, op: string): number {
   return row.n;
 }
 
+/** What an operation has left of its signed `max_releases`: released plus open requests count (a3), never below 0. */
+export function remainingReleases(db: Db, op: string, maxReleases: number): number {
+  return Math.max(0, maxReleases - operationReleaseCount(db, op));
+}
+
 /** Every stored request of the grant in this scope file within the 24 hours before `now` (b1: every request counts). */
 export function grantReleaseCount(db: Db, grant: string, now: Date): number {
   const row = db

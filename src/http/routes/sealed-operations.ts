@@ -5,6 +5,7 @@ import type { SealedConfig } from "../../config/sealed.js";
 import { ScopeName } from "../../config/scope-name.js";
 import type { Db } from "../../db/connection.js";
 import { DraftRequest, draftOperation, readOperation, submitRevoke, submitSignature, type OperationsContext } from "../../sealed/operations.js";
+import { remainingReleases } from "../../sealed/releases.js";
 import { answeredOperationCode, OPERATION_STATUS, type OperationRefusal } from "../../sealed/refusals.js";
 import type { SealedOperation } from "../../sealed/statements.js";
 import { OpId } from "../../sealed/statements.js";
@@ -113,9 +114,8 @@ export function registerSealedOperations(app: App, deps: RouteDeps): void {
     const stored = readOperation(s.db, op);
     if (stored === undefined) refuse(s, "read_operation", "sealed-operation-unknown", deps);
     logged(s, "read_operation", 200, deps);
-    // Releases come with 4g; until then an operation has every release it names left.
     return c.json({
-      op, scope, statement: stored.text, remaining_releases: stored.statement.max_releases,
+      op, scope, statement: stored.text, remaining_releases: remainingReleases(s.db, op, stored.statement.max_releases),
       signed: stored.signature === null ? null : { signer_fingerprint: stored.signature.fingerprint, at: stored.signature.at },
       revoked: stored.revoke === null ? null : { signer_fingerprint: stored.revoke.fingerprint, at: stored.revoke.at },
     });
