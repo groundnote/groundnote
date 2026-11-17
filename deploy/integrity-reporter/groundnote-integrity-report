@@ -1779,9 +1779,12 @@ check_fuse_sys_admin() {
 # No rebuild of kmod's reading (quotes, escapes, aliases such as fs-fuse): while the module is not loaded, every file of
 # modprobe.d's places that names allow_sys_admin_access at all, in whatever form or value, and the kernel command line
 # naming it stop the run, fail closed. A place that is a regular file is read as one, as kmod does; every place, entry and
-# symlink's target must be root's alone along every level (SSHD_PL), and nothing is read before that check.
+# symlink's target must be root's alone along every level (SSHD_PL), and nothing is read before that check. Two entries
+# are passed over as kmod does (third round of the security review of FUSE, decided by the orchestrator, 2026-11-17): a
+# symlink to exactly /dev/null, the way kmod and systemd mask a file of the same name, read as empty; and a subdirectory,
+# which kmod does not read, once SSHD_PL found it root's alone.
 check_fuse_load() {
-  local place entry present rc
+  local place entry present rc target
   local -a entries
   for place in "${MODPROBE_PLACES[@]}"; do
     present=0
@@ -1794,7 +1797,18 @@ check_fuse_load() {
     fuse_load_trusted "$place" dir
     mapfile -d '' -t entries < <(find -H "$ROOT$place" -mindepth 1 -maxdepth 1 -ignore_readdir_race -print0)
     wait "$!" || die 5 "$place: cannot list it"
-    for entry in "${entries[@]}"; do fuse_load_file "${entry#"$ROOT"}"; done
+    for entry in "${entries[@]}"; do
+      entry=${entry#"$ROOT"}
+      if [[ -L $ROOT$entry ]]; then
+        target=$(readlink -- "$ROOT$entry") || die 5 "$(printf '%q' "$entry"): cannot read its symlink"
+        [[ $target != /dev/null ]] || continue
+      fi
+      if [[ -d $ROOT$entry ]]; then
+        fuse_load_trusted "$entry" dir
+        continue
+      fi
+      fuse_load_file "$entry"
+    done
   done
   present=0
   presence /proc/cmdline || present=$?

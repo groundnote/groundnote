@@ -57,7 +57,8 @@ HMAC-SHA-256 with the reporter's own key.
   either, an account's FUSE mount is visible to other processes, and its daemon may answer the reporter otherwise than
   sshd, so the reporter writes no report while one is set (exit 10). `/etc/fuse.conf`, `/etc` and `/` must be root's
   alone (`sudo chown root:root /etc/fuse.conf`, `sudo chmod go-w /etc/fuse.conf`), and so must the directories of
-  modprobe.d, every file in them and every symlink's target with its directories. A FUSE mount an account made with
+  modprobe.d, every file in them and every symlink's target with its directories; a symlink to exactly `/dev/null`
+  (a masked file) and a subdirectory of root are passed over, as kmod does. A FUSE mount an account made with
   `allow_other` while the option was set stops the run as well until it is unmounted, also one in the mount namespace
   of a running sshd with `PrivateTmp=` or `ProtectSystem=` (restart sshd);
   `awk '$3 ~ /^fuse(blk)?(\.|$)/ && $4 ~ /allow_other/ && $4 !~ /user_id=0(,|$)/' /proc/self/mounts` lists such

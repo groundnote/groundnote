@@ -6216,7 +6216,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     symlink's target there must be root's alone along every level as SSHD_PL checks it (no level, symlink or file of
     another owner or writable by group or others, nothing below `/proc`, `/sys` or `/dev`), and SSHD_PL reads a file
     only after that check: else exit 10, `<path><reason>, so the report cannot trust what the fuse module would load
-    with; …`; a file that cannot be read stops alike. It does not run `modprobe -c`, which the unit's
+    with; …`; a file that cannot be read stops alike. Two entries pass over as kmod does (third round of that review,
+    decided by the orchestrator, 2026-11-17): a symlink to exactly `/dev/null`, the way kmod and systemd mask a file
+    of the same name, counts as empty and is not read, while every other target below `/dev` stops; and a
+    subdirectory, which kmod does not read, once SSHD_PL found it and its levels root's alone, else exit 10. It does
+    not run `modprobe -c`, which the unit's
     `ProtectKernelModules=yes` would leave unsure. A host without the sysfs file and without the string passes: an
     unknown state counted as a stop would stop every host without `fuse` (S2 of the security review of FUSE and its
     second round, decided by the orchestrator, 2026-11-17). An `install fuse …` line or another way root sets up to

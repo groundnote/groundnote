@@ -2205,6 +2205,23 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of a
     refusedFuse(fixture, `${message}${MODPROBE_UNTRUSTED}`);
   });
 
+  it("passes over a symlink to exactly /dev/null and a subdirectory of root, as kmod does (round 3)", () => {
+    const fixture = makeFixture({
+      hostFiles: { "/etc/modprobe.d/sub/invented.conf": "options fuse allow_sys_admin_access=Y\n", "/usr/lib/modprobe.d/fuse.conf": "# invented\n" },
+      hostLinks: { "/etc/modprobe.d/fuse.conf": "/dev/null" },
+    });
+    parsed(run(fixture));
+  });
+
+  it.each([
+    ["a symlink to another file below /dev", { hostLinks: { "/etc/modprobe.d/fuse.conf": "/dev/zero" } }, "", "/etc/modprobe.d/fuse.conf: it leads below /proc, /sys or /dev"],
+    ["a group-writable subdirectory", { hostFiles: { "/etc/modprobe.d/sub/invented.conf": "# invented\n" } }, "/etc/modprobe.d/sub", "/etc/modprobe.d/sub: a directory that root does not own or that group or others may write, sticky bit or not"],
+  ] as const)("stops when modprobe.d holds %s (round 3)", (_name, options: FixtureOptions, writable, message) => {
+    const fixture = makeFixture({ ...options, oldReport: "old\n" });
+    if (writable !== "") chmodSync(join(fixture, "root", writable), 0o775);
+    refusedFuse(fixture, `${message}${MODPROBE_UNTRUSTED}`);
+  });
+
   it("stops with exit 5 when sshd's mount namespace changes while its table is read (round 2)", () => {
     const result = run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [SSHFS_BOB], swap: true }, oldReport: "old\n" }));
     expect(result.stderr).toContain("groundnote-integrity-report: ssh.service: the mount namespace of its sshd (MainPID 4242) changed while the report read its mount table; no report written");
