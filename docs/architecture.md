@@ -2959,7 +2959,8 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 | 404 · 409 | `sealed-subject-unknown` (also for `sealed-subject-type`, `sealed-subject-archived` and `redacted` to a grant without `read`, 16.13 3b) · `sealed-subject-archived`, `redacted`, `sealed-no-sealing-head`, `sealed-kind-floor`, `sealed-head-moved`, `sealed-entry-moved`, `sealed-epoch-not-head` | 3 |
 | 400 · 409 | `POST /v1/sealed` with a day: `sealed-dates-unsigned`, `sealed-dates-mismatch`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-statement-future`, `sealed-not-a-signer`, `sealed-signature-invalid`, `sealed-signature-malformed` · `sealed-dates-epoch` | 4 (16.14 4e-1b) |
 | 400 · 403 · 404 · 409 · 422 | the operation routes: `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-operation-signer` · `sealed-operation-unknown` (and `sealed-unknown` for `version-unknown`, `sealed-pending` and `sealed-subject-archived` to a grant without `read`) · `sealed-purpose-not-allowed`, `sealed-pending` (the draft of a ref without `@n` whose entry has no confirmed version, 16.17 4g-1), `sealed-subject-archived` (also P12 in a release, 4g), `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid`. `sealed-statement-future` and `sealed-signature-invalid` answer 400 on `POST /v1/sealed` and 422 here; 5f tests each route's status as it is | 4 (16.14 4b) |
-| 404 | `release-unknown` (a `rid` of another grant; through `sealed_release_status` also of another ref, 16.15 5e) | 4 (16.14 4g); 5 |
+| 404 | `release-unknown` (a `rid` of another grant or scope, or malformed, before any wait, 16.17 4g-2; through `sealed_release_status` also of another ref, 16.15 5e) | 4 (16.14 4g, built in 4g-2); 5 |
+| 409 · 423 · 429 | a release: `sealed-epoch-voided` (the version's current blob belongs to an epoch a stored rebase voided) · `sealed-locked` (the entry is locked; from 4g-2, the rows from PR 8) · `rate-limited` (more than 4 waiting requests of a grant); the first two `403 release-denied` without `read` | 4 (16.17 4g-2) |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
 | 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `replay`, `operation` | 4 |
 | 202 · 410 · 422 · 503 | `release-pending` · `release-expired`, `release-consumed` · `purpose-sensitive` · `holder-unavailable` | 4 |
@@ -7842,7 +7843,7 @@ host beyond the disposable VM, which needs root and comes not before 4i's proof.
 
 ### 16.17 Cut of 4g (D442)
 
-**Status: 4g-1 built (2026-11-17, "As built, 4g-1" below); 4g-2, 4g-3 and 4g-4 proposed, not built.** 4g of 16.14 (release on the host) is cut into 4g-1 to 4g-4, each ending like a sub-PR of 16.13
+**Status: 4g-1 and 4g-2 built (2026-11-17, "As built, 4g-1" and "As built, 4g-2" below); 4g-3 and 4g-4 proposed, not built.** 4g of 16.14 (release on the host) is cut into 4g-1 to 4g-4, each ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against `origin/main`
 `e6b084dd`; scope 0051 is free on every branch. No manual proof (16.14 table: "–"); a real release first runs in the proof of 4i.
 
@@ -8027,3 +8028,37 @@ Choices beyond the cut, proposed for the review:
   hidden as `404 sealed-unknown` from a grant without `read` like `version-unknown`.
 - Export: the three release tables with every column; `sealed_event` without `statement` and `signature` (b4, S3);
   format `/4`.
+
+**As built, 4g-2** (2026-11-17). `src/http/routes/sealed-releases.ts` with the three routes, `channelOf`, `limitBodies`,
+`scope-check.ts`, `cli-routes.ts`, `remaining_releases` and `release.auto_wait_s` (0 to 30, default 20), as cut above.
+Choices beyond the cut, proposed for the review:
+
+- Order of `POST`: `sealed-off`, the right (`request_release`, before path, query and body), path and body (`400
+  validation-failed`, `413` past 256 KiB), the grant's scope and `sealed-scope-off`, then the host order in one write
+  transaction with the insert, so requests at once pass neither `max_releases` nor the cap. A missing body version
+  without a last signer-confirmed version asks no version and answers `ref-not-in-operation`, also for a signed `@n`
+  (S4 read literally: the version asked is the body's or the last signer-confirmed one).
+- Entry level, in this order: `404 version-unknown`, `409 sealed-pending` (for `display` a version without any
+  confirmation; outside `display` `releasable()`), `409 sealed-unconfirmed`, `409 sealed-subject-archived` (P12, an
+  archived or merged-away entity), then the conditions of the 4g-1 reviews: `423 sealed-locked` (the code PR 8 owns,
+  answered already, since `entryLocked` reads the rows and only tests write them until PR 8) and `409 sealed-epoch-voided`
+  (the code a pin confirmation of such an epoch already answers, 16.5: the blob needs a re-seal, which no wait or other
+  holder mends). Without `read` every one of them is `403 release-denied` without a `reason`, so the answers are byte-equal.
+  `version-unknown` cannot occur through a drafted operation (versions are append-only); the code is kept for the order.
+- `503 holder-unavailable` from the sink and the stored chain (a4): `display`, `restore`, `caller`, or a blob whose
+  epoch's signed set names no `always-on` holder. `releases.ts` `servedBy` reads it with `chain-store.ts`
+  `countingEpoch`; `openRelease` refuses a voided epoch again as a guard behind the route.
+- Waiting: `WAITING_PER_GRANT` 4 places per grant for `POST` and `GET` together. A `POST` that would wait without a
+  place answers `429 rate-limited` before its row, so a refused request counts neither against the cap nor
+  `max_releases`; with `auto_wait_s` 0 it never waits and takes no place. A waiting request reads its row every 200 ms
+  and stops early when the caller goes away.
+- Answers: `200 {release_id, sink, delivered}` for `released` (`delivered` once the report row exists), `403
+  release-denied` with the holder's `reason` for `denied`, `410 release-expired`, otherwise `202 {status:
+  "release-pending", release_id, sink, expires_at}`. `GET` with an open request past `expires_at` plus the grace marks
+  it `expired` itself (`markExpired`) and answers `410`, as far as the route needs the expiry before 4g-3.
+- `GET /v1/sealed/releases/:rid`: a malformed `rid` answers the same `404 release-unknown` as an unknown one, another
+  grant's or another scope's; `wait` is 0 to 30, default 0. The audit takes `from` and `to` as instants (`to` after
+  `from`) and lists the scope file's requests with op, ref as asked, version, sink, requester, times, blob, epoch,
+  outcome and report; the access line of every route holds the outcome and no ref.
+- `cli-routes.ts` lists the audit as the second approval-channel read beside `GET /v1/export/:scope`; AT6 names it.
+
