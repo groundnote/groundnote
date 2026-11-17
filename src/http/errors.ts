@@ -72,6 +72,7 @@ export type ErrorCode =
   | "sealed-operation-ref-scope"
   | "sealed-unknown"
   | "version-unknown"
+  | "sealed-pending"
   | "ref-invalid"
   | "sealed-operation-lifetime"
   | "sealed-operation-unknown"

@@ -1,0 +1,186 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Db } from "../../src/db/connection.js";
+import { canonicalJson } from "../../src/sealed/chain.js";
+import {
+  EXPIRY_GRACE_MS, grantReleaseCount, markExpired, openRelease, operationReleaseCount, readRelease, releaseOfGrant, releasesBetween, submitReport,
+  submitOutcome, type ReleaseContext,
+} from "../../src/sealed/releases.js";
+import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import { KEYGEN, recipientEntry, signStatement, sshKey, tagRecipient, x25519Recipient, type SshTestKey } from "../helpers/sealed-keys.js";
+import { addEntity, emptyScope } from "../support/redaction.js";
+import { ageBlob, blob, entry, recipientSet, sealedInsert, sealedVersion, SIGNATURE, FINGERPRINT, SEALED_AT, seedOperations, sha256, subject } from "../support/sealed.js";
+
+// The only writer of the release tables (architecture.md §16.14 4g, §16.17 4g-1). Keys are made by ssh-keygen in a tmpdir;
+// holders, grants and values are invented.
+
+const OUTCOME = "groundnote-sealed-outcome";
+const REPORT = "groundnote-sealed-delivery";
+const OP = "op-abcdef123456";
+const A = "h-aaaaaaaa";
+const B = "h-bbbbbbbb";
+const NOW = new Date("2026-11-10T10:01:00Z");
+const CTX: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature };
+const CONTENT = ageBlob("erfundener Wert");
+const BLOB = sha256(CONTENT);
+
+let keyA: SshTestKey;
+let keyB: SshTestKey;
+let authA: SshTestKey;
+let recovery: string;
+beforeAll(async () => {
+  keyA = sshKey("ed25519");
+  keyB = sshKey("ecdsa");
+  authA = sshKey("ed25519");
+  recovery = await x25519Recipient();
+});
+
+/** Scope `acme` with a standard epoch 1 naming always-on A and interactive B, one value version and one operation. */
+function scope(): Db {
+  const db = emptyScope();
+  addEntity(db, 1, null);
+  const set = {
+    v: 1, instance: "inst-a", scope: "acme", tier: "standard", epoch: 1, strict_epoch: 1, created_at: SEALED_AT,
+    recipients: [recipientEntry("always-on", tagRecipient(), keyA.publicKey, A), recipientEntry("interactive", tagRecipient(), keyB.publicKey, B), recipientEntry("recovery", recovery)],
+  };
+  sealedInsert(db, "sealed_recipient_set", recipientSet("strict", 1));
+  sealedInsert(db, "sealed_recipient_set", { tier: "standard", epoch: 1, statement: canonicalJson(set), signature: SIGNATURE, signer_fingerprint: FINGERPRINT, received_at: SEALED_AT });
+  sealedInsert(db, "sealed_entry", entry(1));
+  sealedInsert(db, "sealed_version", sealedVersion("acme-s0001", 1));
+  sealedInsert(db, "sealed_version_subject", subject("acme-s0001", 1, 1));
+  sealedInsert(db, "sealed_blob", blob("acme-s0001", 1, 1, CONTENT));
+  seedOperations(db);
+  return db;
+}
+
+function open(db: Db, sink = "endpoint:tax-office", grant = "service:3", now = new Date("2026-11-10T10:00:00Z")): string {
+  return openRelease(db, { op: OP, ref: "groundnote:sealed/acme/s0001", entryId: "acme-s0001", n: 1, sink, requesterGrant: grant, now, expiresAt: new Date(now.getTime() + 5 * 60 * 1000) }).id;
+}
+
+function outcome(release: string, change: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    v: 1, instance: "inst-a", scope: "acme", holder: A, release_id: release, op: OP, ref: "groundnote:sealed/acme/s0001@1", blob_sha256: BLOB,
+    outcome: "released", reason: null, sink: "endpoint:tax-office", decided_at: "2026-11-10T10:00:30Z", ...change,
+  };
+}
+
+function report(release: string, change: Record<string, unknown> = {}): Record<string, unknown> {
+  return { v: 1, instance: "inst-a", scope: "acme", holder: A, release_id: release, op: OP, sink: "endpoint:tax-office", delivered_at: "2026-11-10T10:00:40Z", ...change };
+}
+
+describe("releases: requests and readers", () => {
+  it("stores the ref as asked beside the version, the served blob and its epoch, and reads it back per grant", () => {
+    const db = scope();
+    const id = open(db);
+    expect(id).toMatch(/^rel-[a-z0-9]{12}$/);
+    expect(readRelease(db, id)).toMatchObject({ ref: "groundnote:sealed/acme/s0001", entryId: "acme-s0001", n: 1, blobSha256: BLOB, epoch: 1, outcome: null, report: null });
+    expect(releaseOfGrant(db, id, "service:3")?.id).toBe(id);
+    expect(releaseOfGrant(db, id, "service:4")).toBeUndefined();
+    expect(readRelease(db, "rel-zzzzzzzzzzzz")).toBeUndefined();
+  });
+
+  it("counts released plus open requests of the operation and a grant's requests in 24 hours", async () => {
+    const db = scope();
+    const released = open(db);
+    const denied = open(db);
+    open(db);
+    const old = open(db, "endpoint:tax-office", "service:3", new Date("2026-11-09T09:00:00Z"));
+    expect(markExpired(db, old, NOW).ok).toBe(true);
+    expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(released)), NOW)).ok).toBe(true);
+    expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(denied, { outcome: "denied", reason: "cap" })), NOW)).ok).toBe(true);
+    expect(operationReleaseCount(db, OP)).toBe(2);
+    expect(grantReleaseCount(db, "service:3", NOW)).toBe(3);
+    expect(grantReleaseCount(db, "service:4", NOW)).toBe(0);
+    expect(releasesBetween(db, new Date("2026-11-10T00:00:00Z"), new Date("2026-11-11T00:00:00Z")).map((r) => r.outcome?.outcome ?? null).sort()).toEqual(["denied", "released", null].sort());
+  });
+
+  it("marks expired unsigned only after the grace, and once", () => {
+    const db = scope();
+    const id = open(db);
+    const expires = Date.parse("2026-11-10T10:05:00Z");
+    expect(markExpired(db, id, new Date(expires + EXPIRY_GRACE_MS - 1))).toEqual({ ok: false, code: "release-not-expired" });
+    expect(markExpired(db, id, new Date(expires + EXPIRY_GRACE_MS))).toEqual({ ok: true });
+    expect(readRelease(db, id)?.outcome).toEqual({ outcome: "expired", reason: null, holder: null, decidedAt: new Date(expires + EXPIRY_GRACE_MS).toISOString() });
+    expect(markExpired(db, id, new Date(expires + EXPIRY_GRACE_MS))).toEqual({ ok: false, code: "sealed-outcome-exists" });
+    expect(markExpired(db, "rel-zzzzzzzzzzzz", NOW)).toEqual({ ok: false, code: "sealed-release-unknown" });
+  });
+});
+
+describe("releases: the holder's outcome", () => {
+  it("takes A's outcome signed with A's signing key once; the same bytes again store nothing", async () => {
+    const db = scope();
+    const id = open(db);
+    const signed = signStatement(keyA, OUTCOME, outcome(id));
+    expect(await submitOutcome(db, CTX, A, signed, NOW)).toEqual({ ok: true, stored: true });
+    expect(await submitOutcome(db, CTX, A, signed, NOW)).toEqual({ ok: true, stored: false });
+    expect(readRelease(db, id)?.outcome).toEqual({ outcome: "released", reason: null, holder: A, decidedAt: "2026-11-10T10:00:30Z" });
+    expect(await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(id, { outcome: "denied", reason: "user-denied" })), NOW)).toEqual({ ok: false, code: "sealed-outcome-exists" });
+    const row = db.prepare("SELECT statement, holder_sig FROM sealed_release_outcome WHERE release_id = ?").get(id) as { statement: string; holder_sig: string };
+    expect(row).toEqual({ statement: Buffer.from(signed.bytes).toString("utf8"), holder_sig: signed.signature });
+  });
+
+  it("refuses an outcome of A over B's channel, one naming B signed by A, one signed with a key the epoch does not name (unknown key; the stored auth_key case comes with 4g-3), and one over another blob", async () => {
+    const db = scope();
+    const id = open(db);
+    expect(await submitOutcome(db, CTX, B, signStatement(keyA, OUTCOME, outcome(id)), NOW)).toEqual({ ok: false, code: "sealed-outcome-holder" });
+    expect(await submitOutcome(db, CTX, B, signStatement(keyA, OUTCOME, outcome(id, { holder: B })), NOW)).toEqual({ ok: false, code: "sealed-not-a-signer" });
+    expect(await submitOutcome(db, CTX, A, signStatement(authA, OUTCOME, outcome(id)), NOW)).toEqual({ ok: false, code: "sealed-not-a-signer" });
+    expect(await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(id, { blob_sha256: "f".repeat(64) })), NOW)).toEqual({ ok: false, code: "sealed-outcome-mismatch" });
+    expect(readRelease(db, id)?.outcome).toBeNull();
+  });
+
+  it("refuses another operation, version, sink, scope, instance, an unknown release, a holder outside the epoch and a future time", async () => {
+    const db = scope();
+    const id = open(db);
+    const stranger = sshKey("ed25519");
+    const cases: [string, SshTestKey, Record<string, unknown>, string][] = [
+      [A, keyA, { op: "op-zzzzzzzzzzzz" }, "sealed-outcome-mismatch"],
+      [A, keyA, { ref: "groundnote:sealed/acme/s0001@2" }, "sealed-outcome-mismatch"],
+      [A, keyA, { sink: "caller" }, "sealed-outcome-mismatch"],
+      [A, keyA, { scope: "beta" }, "sealed-wrong-scope"],
+      [A, keyA, { instance: "inst-b" }, "sealed-wrong-instance"],
+      [A, keyA, { release_id: "rel-zzzzzzzzzzzz" }, "sealed-outcome-unknown"],
+      ["h-cccccccc", stranger, { holder: "h-cccccccc" }, "sealed-outcome-holder"],
+      [A, keyA, { decided_at: "2026-11-10T10:07:00Z" }, "sealed-statement-future"],
+      [A, keyA, { outcome: "expired" }, "sealed-statement-invalid"],
+    ];
+    for (const [holder, key, change, code] of cases) {
+      expect(await submitOutcome(db, CTX, holder, signStatement(key, OUTCOME, outcome(id, change)), NOW), JSON.stringify(change)).toEqual({ ok: false, code });
+    }
+    expect(readRelease(db, id)?.outcome).toBeNull();
+  });
+
+  it("an outcome after the expiry is refused", async () => {
+    const db = scope();
+    const id = open(db);
+    expect(markExpired(db, id, new Date("2026-11-10T10:10:00Z")).ok).toBe(true);
+    expect(await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(id)), NOW)).toEqual({ ok: false, code: "sealed-outcome-exists" });
+  });
+});
+
+describe("releases: the holder's report", () => {
+  it("refuses a report before released, then takes it once from the holder that released", async () => {
+    const db = scope();
+    const id = open(db);
+    const signed = signStatement(keyA, REPORT, report(id));
+    expect(await submitReport(db, CTX, A, signed, NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
+    expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(id)), NOW)).ok).toBe(true);
+    expect(await submitReport(db, CTX, B, signStatement(keyB, REPORT, report(id, { holder: B })), NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
+    expect(await submitReport(db, CTX, A, signStatement(authA, REPORT, report(id)), NOW)).toEqual({ ok: false, code: "sealed-not-a-signer" });
+    expect(await submitReport(db, CTX, A, signed, NOW)).toEqual({ ok: true, stored: true });
+    expect(await submitReport(db, CTX, A, signed, NOW)).toEqual({ ok: true, stored: false });
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(id, { delivered_at: "2026-11-10T10:00:50Z" })), NOW)).toEqual({ ok: false, code: "sealed-report-exists" });
+    expect(readRelease(db, id)?.report).toEqual({ holder: A, at: "2026-11-10T10:00:40Z" });
+  });
+
+  it("refuses a report after a denial, for a sink other than an endpoint, and one naming another holder or operation", async () => {
+    const db = scope();
+    const denied = open(db);
+    expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(denied, { outcome: "denied", reason: "pre-check" })), NOW)).ok).toBe(true);
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(denied)), NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
+    const caller = open(db, "caller");
+    expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(caller, { sink: "caller" })), NOW)).ok).toBe(true);
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(caller, { sink: "caller" })), NOW)).toEqual({ ok: false, code: "sealed-report-sink" });
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(caller, { holder: B })), NOW)).toEqual({ ok: false, code: "sealed-report-holder" });
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(caller, { op: "op-zzzzzzzzzzzz" })), NOW)).toEqual({ ok: false, code: "sealed-report-mismatch" });
+  });
+});
