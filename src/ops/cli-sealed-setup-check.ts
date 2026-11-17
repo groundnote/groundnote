@@ -118,5 +118,5 @@ function setupCheck(args: string[], io: CommandIo, ssh: string): number {
 
 /** The handler of `sealed setup-check`; `ssh` is the client's absolute path, injected only by a test. */
 export function setupCheckCommand(ssh: string = SYSTEM_SSH): (args: string[], io: CommandIo) => Promise<number> {
-  return (args, io) => Promise.resolve(setupCheck(args, io, ssh));
+  return (args, io) => Promise.resolve().then(() => setupCheck(args, io, ssh));
 }

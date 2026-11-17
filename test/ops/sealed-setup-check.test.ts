@@ -5,7 +5,8 @@ import { type CommandIo } from "../../src/ops/cli-io.js";
 import { setupCheckCommand } from "../../src/ops/cli-sealed-setup-check.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
-import type { IntegrityValues, RecipientSet, SealedManifest } from "../../src/sealed/statements.js";
+import type { IntegrityValues, RecipientSet, SealedManifest, StrictRecipientSet } from "../../src/sealed/statements.js";
+import { sshKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 import { REPORT_VALUES } from "../support/integrity.js";
 import { chainKeys, strictSet, type ChainKeys } from "../support/sealed-chain.js";
@@ -58,10 +59,8 @@ function fakeSsh(value: string | null): string {
   return path;
 }
 
-async function check(ssh: string, root: string): Promise<{ code: number; out: string; err: string }> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const io: CommandIo = {
+function cli(out: string[] = [], err: string[] = []): CommandIo {
+  return {
     env: {},
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
@@ -71,6 +70,12 @@ async function check(ssh: string, root: string): Promise<{ code: number; out: st
     home: "/nonexistent",
     stdin: { isTTY: false, readAll: () => Promise.resolve(""), readSecret: () => Promise.resolve(""), readLine: () => Promise.resolve("") },
   };
+}
+
+async function check(ssh: string, root: string): Promise<{ code: number; out: string; err: string }> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = cli(out, err);
   const code = await setupCheckCommand(ssh)(["--host", "admin@192.0.2.10", "--instance", "inst-a", "--pin-dir", root, "--json"], io);
   return { code, out: out.join(""), err: err.join("") };
 }
@@ -121,5 +126,21 @@ describe("sealed setup-check", () => {
     const noPins = await check(fakeSsh("no"), pins([], [FP_ADMIN]));
     expect(noPins.code).toBe(1);
     expect((JSON.parse(noPins.out) as { unchecked: string[] }).unchecked[0]).toContain("no strict chain");
+  });
+  it("refuses a signer that only an older pinned strict epoch names", async () => {
+    const newer = sshKey("ed25519");
+    const epoch2: StrictRecipientSet = { ...strictSet(keys, 2), signers: [{ key: newer.publicKey, role: "online" }, { key: keys.recovery.publicKey, role: "recovery" }] };
+    const online = sshFingerprint(keys.online.publicKey);
+    const result = await check(fakeSsh("no"), pins([strictSet(keys, 1), epoch2], [online]));
+    expect(result.code).toBe(3);
+    const refused = (JSON.parse(result.out) as { refused: { code: string; message: string }[] }).refused;
+    expect(refused.map((entry) => entry.code)).toEqual(["sealed-signer-in-authorized-keys"]);
+    expect(refused[0]?.message).toContain("acme strict epoch 1 (online)");
+    expect(refused[0]?.message).not.toContain("epoch 2");
+  });
+
+  it.each([[""], ["-oProxyCommand=invented"], ["admin@192.0.2.10 -v"]])("refuses --host %j as a usage error before ssh runs", async (host) => {
+    const io = cli();
+    await expect(setupCheckCommand(fakeSsh("no"))([`--host=${host}`, "--instance", "inst-a"], io)).rejects.toThrow("--host <[user@]host>");
   });
 });
