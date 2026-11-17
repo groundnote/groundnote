@@ -1,0 +1,114 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseConfig } from "../../../src/config/file.js";
+import type { Db } from "../../../src/db/connection.js";
+import { SourceRequest } from "../../../src/domain/source-schemas.js";
+import { storeSource } from "../../../src/domain/sources.js";
+import { jsonLogger } from "../../../src/log.js";
+import { measureUse } from "../../../src/quality/nutzen/measure.js";
+import { useQuotePort, useSearchPort } from "../../../src/quality/nutzen/probe.js";
+import { catchUpVectors } from "../../../src/search/semantic/indexer.js";
+import { SemanticStage } from "../../../src/search/semantic/stage-b.js";
+import { validConfig } from "../../support/config.js";
+import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
+import { addRule } from "../../search/support.js";
+import { FAKE_SPEC, FakeEmbedder, fakeHandle } from "../../search/semantic/fake-embedder.js";
+
+const MAIL = "mail:<gu-fixture-hooks@example.org>";
+const JAMIE = "jamie:gu-fixture-weekly";
+const MAIL_QUOTE = "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen";
+const JAMIE_QUOTE = "Die Lieferung der Schrauben kommt immer dienstags am Vormittag";
+const AT = new Date("2026-11-01T12:00:00.000Z");
+const silent = jsonLogger(() => undefined);
+
+let stores: Stores;
+let db: Db;
+
+beforeEach(async () => {
+  stores = openStores(tempDir());
+  stores.scopes.create("acme");
+  db = stores.scopes.open("acme");
+  const own = { feeder: "service:1", now: NOW };
+  const mail = SourceRequest.parse({
+    scope: "acme",
+    source: { kind: "mail", id: MAIL, title: "Haken", occurred_at: "2026-03-12T09:00:00Z", sender: "einkauf@example.org", thread: null, link: null },
+    text: `Hallo zusammen,\n\n${MAIL_QUOTE}.\n\nGruß`,
+    attachments: [],
+  });
+  const jamie = SourceRequest.parse({
+    scope: "acme",
+    source: { kind: "jamie", id: JAMIE, title: "Weekly", occurred_at: "2026-03-12T09:00:00Z", sender: null, link: null },
+    segments: [
+      { start_s: 0, speaker: "Anna", text: "Guten Morgen." },
+      { start_s: 300, speaker: "Bob", text: `${JAMIE_QUOTE}.` },
+    ],
+    attachments: [],
+  });
+  for (const request of [mail, jamie]) {
+    const stored = storeSource(db, request, own);
+    if (!stored.ok) throw new Error(stored.conflict);
+  }
+  addRule(db, { status: "confirmed", statement: "Ask for the delivery time of black hooks first.", keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: MAIL_QUOTE, timestampS: null });
+  addRule(db, { status: "confirmed", kind: "note", statement: "Screws are delivered on Tuesday morning.", keywords: ["schrauben", "dienstag"], sourceId: JAMIE, quote: JAMIE_QUOTE, timestampS: 300 });
+  const embedder = new FakeEmbedder(FAKE_SPEC);
+  expect(await catchUpVectors(db, FAKE_SPEC, embedder, { scope: "acme", force: false, now: () => NOW, log: silent, stopped: () => false })).toBe(0);
+});
+
+afterEach(() => {
+  closeStores(stores);
+});
+
+async function ports() {
+  const handle = fakeHandle(new FakeEmbedder(FAKE_SPEC));
+  await handle.ready;
+  const b = new SemanticStage({ handle, allowed: () => true, monotonic: () => 0, log: silent });
+  return { search: useSearchPort(db, { config: parseConfig(validConfig()), b, log: silent }), quotes: useQuotePort(db), vectorsMissing: () => 0 };
+}
+
+const logged = (): { purpose: string | null; at: string; grant: string; channel: string }[] =>
+  db.prepare("SELECT json_extract(stages, '$.purpose') AS purpose, at, grant_id AS grant, channel FROM search_log ORDER BY rowid").all() as never;
+
+describe("the probe of the use watch over the real search (SCHNITT §2.3)", () => {
+  it("finds the statements of a mail and a meeting with stage b, and their quotes are faithful", async () => {
+    const result = await measureUse(
+      "acme",
+      [
+        { id: "gu-fixture-question", art: "question", text: "Was müssen wir bei schwarzen Haken abfragen?", expected: [{ quote: "schwarzen Haken bitte immer erst die Lieferzeit abfragen", source: { id: MAIL } }] },
+        { id: "gu-fixture-mail", art: "mail", text: "Schrauben\n\nWann kommt die Lieferung der Schrauben?", expected: [{ quote: JAMIE_QUOTE, source: { id: JAMIE } }] },
+      ],
+      await ports(),
+      AT,
+    );
+    if (!result.ok) throw new Error(result.error);
+    expect(result.numbers.metrics.top1).toEqual({ numerator: 2, denominator: 2 });
+    expect(result.numbers.reported.stage_b_ran).toBe(2);
+    expect(result.numbers.metrics.quote_fidelity.denominator).toBeGreaterThan(0);
+    expect(result.numbers.metrics.quote_fidelity.numerator).toBe(result.numbers.metrics.quote_fidelity.denominator);
+  });
+
+  it("a question is a lookup, a mail and a negative a message; now is the case's moment", async () => {
+    await measureUse(
+      "acme",
+      [
+        { id: "gu-fixture-question", art: "question", text: "schwarze Haken", expected: [{ quote: MAIL_QUOTE, source: { id: MAIL } }], at: "2026-06-01T08:00:00Z" },
+        { id: "gu-fixture-mail", art: "mail", text: "Haken\n\nLieferzeit?", expected: [{ quote: MAIL_QUOTE, source: { id: MAIL } }] },
+        { id: "gu-fixture-negative", art: "question", text: "Urlaubsplanung im Sommer", expected: [] },
+      ],
+      await ports(),
+      AT,
+    );
+    expect(logged()).toEqual([
+      { purpose: null, at: "2026-06-01T08:00:00.000Z", grant: "service:nutzen", channel: "mcp" },
+      { purpose: "message", at: AT.toISOString(), grant: "service:nutzen", channel: "mcp" },
+      { purpose: "message", at: AT.toISOString(), grant: "service:nutzen", channel: "mcp" },
+    ]);
+  });
+
+  it("reads a jamie head's second from its row: a quote outside its window is not faithful", () => {
+    const quotes = useQuotePort(db);
+    const ref = (db.prepare("SELECT rule_id || '@' || max(version) AS ref FROM rule_version WHERE source_id = ?").get(JAMIE) as { ref: string }).ref;
+    const head = { ref: `rule/${ref}`, passage: false, source: { kind: "jamie", id: JAMIE, quote: JAMIE_QUOTE, redacted: false } };
+    expect(quotes.check(head)).toBe("found");
+    expect(quotes.check({ ...head, source: { ...head.source, quote: "Guten Morgen und noch etwas dazu gesagt" } })).toBe("not-found");
+    expect(quotes.check({ ...head, source: { ...head.source, id: "jamie:gu-fixture-unknown" } })).toBe("source-unknown");
+  });
+});

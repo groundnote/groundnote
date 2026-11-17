@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+import type { QuoteCheck } from "../../../src/domain/quote-check.js";
+import type { UseCase } from "../../../src/quality/nutzen/cases.js";
+import { measureUse, purposeOf, sameRanking, type UseHead, type UsePorts, type UsePurpose } from "../../../src/quality/nutzen/measure.js";
+
+const AT = new Date("2026-11-01T12:00:00Z");
+const QUOTE_A = "Bei den schwarzen Haken erst die Lieferzeit abfragen";
+const QUOTE_B = "Die Lieferung kommt immer dienstags am Vormittag";
+
+const head = (n: number, id: string, quote: string, extra: Partial<UseHead> = {}): UseHead => ({
+  ref: `rule/acme-${String(n).padStart(4, "0")}@2`,
+  passage: false,
+  source: { kind: id.split(":")[0] ?? "", id, quote, redacted: false },
+  ...extra,
+});
+const A = head(1, "mail:<gu-fixture-a@example.org>", QUOTE_A);
+const B = head(2, "jamie:gu-fixture-b", QUOTE_B);
+const OTHER = head(3, "mail:<gu-fixture-c@example.org>", "Etwas ganz anderes steht in dieser Mail");
+const PASSAGE = head(4, "notion:gu-fixture-page", QUOTE_A, { ref: "passage/acme-p-0001", passage: true });
+const REDACTED = head(5, "mail:<gu-fixture-r@example.org>", "[redacted]", { source: { kind: "mail", id: "mail:<gu-fixture-r@example.org>", quote: "[redacted]", redacted: true } });
+const MANUAL = head(6, "manual:gu-fixture-m", "von Hand eingetragen");
+
+const positive = (id: string, art: UseCase["art"], expected: UseHead[], at?: string): UseCase => ({
+  id,
+  art,
+  text: `${id} text`,
+  expected: expected.map((h) => ({ quote: h.source.quote, source: { id: h.source.id } })),
+  ...(at === undefined ? {} : { at }),
+});
+const negative = (id: string, art: UseCase["art"] = "question"): UseCase => ({ id, art, text: `${id} text`, expected: [] });
+
+interface Call {
+  text: string;
+  purpose: UsePurpose;
+  now: string;
+}
+
+function ports(answers: Record<string, UseHead[]>, checks: Record<string, QuoteCheck> = {}, stageB: (text: string) => string = () => "ran"): { ports: UsePorts; calls: Call[]; checked: string[] } {
+  const calls: Call[] = [];
+  const checked: string[] = [];
+  return {
+    calls,
+    checked,
+    ports: {
+      search: {
+        search(_scope, text, purpose, now) {
+          calls.push({ text, purpose, now: now.toISOString() });
+          return Promise.resolve({ heads: answers[text] ?? [], stageB: stageB(text) });
+        },
+      },
+      quotes: {
+        check(h) {
+          checked.push(h.ref);
+          return checks[h.ref] ?? "found";
+        },
+      },
+      vectorsMissing: () => 0,
+    },
+  };
+}
+
+describe("measureUse (SCHNITT §2)", () => {
+  it("counts top-1, top-5, recall and false hits; passages are dropped before ranking", async () => {
+    const cases = [
+      positive("gu-fixture-q1", "question", [A]),
+      positive("gu-fixture-q2", "question", [B]),
+      positive("gu-fixture-m1", "mail", [A, B]),
+      positive("gu-fixture-m2", "mail", [B]),
+      negative("gu-fixture-n1"),
+      negative("gu-fixture-n2", "mail"),
+    ];
+    const { ports: p } = ports({
+      "gu-fixture-q1 text": [PASSAGE, A],
+      "gu-fixture-q2 text": [OTHER, OTHER, OTHER, OTHER, OTHER, B],
+      "gu-fixture-m1 text": [OTHER, B],
+      "gu-fixture-m2 text": [B],
+      "gu-fixture-n1 text": [PASSAGE],
+      "gu-fixture-n2 text": [OTHER],
+    });
+    const result = await measureUse("acme", cases, p, AT);
+    if (!result.ok) throw new Error(result.error);
+    const n = result.numbers;
+    expect(n.cases).toEqual({ question: 2, mail: 2, negative: 2 });
+    expect(n.metrics.top1).toEqual({ numerator: 2, denominator: 4 });
+    expect(n.metrics.top5).toEqual({ numerator: 3, denominator: 4 });
+    expect(n.metrics.false_hits).toEqual({ numerator: 1, denominator: 2 });
+    expect(n.by_art.question).toEqual({ top1: { numerator: 1, denominator: 2 }, top5: { numerator: 1, denominator: 2 } });
+    expect(n.by_art.mail).toEqual({ top1: { numerator: 1, denominator: 2 }, top5: { numerator: 2, denominator: 2 } });
+    expect(n.reported.recall_at_5).toEqual({ numerator: 3, denominator: 5 });
+    expect(n.reported.wrong_top1_message).toEqual({ numerator: 1, denominator: 2 });
+    expect(n.reported.stage_b_ran).toBe(6);
+    expect(n.top5_hits).toEqual(["gu-fixture-m1", "gu-fixture-m2", "gu-fixture-q1"]);
+    expect(n.ranked["gu-fixture-q1"]).toEqual([A.ref]);
+    expect(n.ranked["gu-fixture-q2"]).toHaveLength(5);
+  });
+
+  it("checks the quote of every top-5 head from jamie, mail or chat that is not redacted; source-unknown counts apart", async () => {
+    const { ports: p, checked } = ports(
+      { "gu-fixture-q1 text": [A, B, REDACTED, MANUAL, PASSAGE, OTHER], "gu-fixture-q2 text": [A] },
+      { [B.ref]: "source-unknown", [OTHER.ref]: "not-found" },
+    );
+    const result = await measureUse("acme", [positive("gu-fixture-q1", "question", [A]), positive("gu-fixture-q2", "question", [A])], p, AT);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.numbers.metrics.quote_fidelity).toEqual({ numerator: 2, denominator: 4 });
+    expect(result.numbers.reported.fidelity_source_unknown).toBe(1);
+    expect(checked).toEqual([A.ref, B.ref, OTHER.ref]);
+  });
+
+  it("ends the scope when stage b did not run for a search: never stage-a numbers", async () => {
+    const { ports: p } = ports({}, {}, (text) => (text === "gu-fixture-q2 text" ? "failed" : "ran"));
+    const result = await measureUse("acme", [positive("gu-fixture-q1", "question", [A]), positive("gu-fixture-q2", "question", [A])], p, AT);
+    expect(result).toEqual({ ok: false, error: "stage-b-missing" });
+  });
+
+  it("asks negatives and mails as a message, questions as a lookup, at the case's moment or the fallback", async () => {
+    const { ports: p, calls } = ports({});
+    await measureUse(
+      "acme",
+      [positive("gu-fixture-q1", "question", [A], "2026-06-01T08:00:00Z"), positive("gu-fixture-m1", "mail", [A]), negative("gu-fixture-n1"), negative("gu-fixture-n2", "mail")],
+      p,
+      AT,
+    );
+    expect(calls).toEqual([
+      { text: "gu-fixture-q1 text", purpose: "lookup", now: "2026-06-01T08:00:00.000Z" },
+      { text: "gu-fixture-m1 text", purpose: "message", now: AT.toISOString() },
+      { text: "gu-fixture-n1 text", purpose: "message", now: AT.toISOString() },
+      { text: "gu-fixture-n2 text", purpose: "message", now: AT.toISOString() },
+    ]);
+    expect(purposeOf(negative("gu-fixture-n3"))).toBe("message");
+  });
+
+  it("two passes with other ranked refs are not the same", async () => {
+    const cases = [positive("gu-fixture-q1", "question", [A])];
+    const one = await measureUse("acme", cases, ports({ "gu-fixture-q1 text": [A, B] }).ports, AT);
+    const two = await measureUse("acme", cases, ports({ "gu-fixture-q1 text": [B, A] }).ports, AT);
+    if (!one.ok || !two.ok) throw new Error("stage b");
+    expect(sameRanking(one.numbers, one.numbers)).toBe(true);
+    expect(sameRanking(one.numbers, two.numbers)).toBe(false);
+    expect(two.numbers.metrics.top1).toEqual({ numerator: 0, denominator: 1 });
+  });
+});
