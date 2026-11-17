@@ -43,9 +43,10 @@ describe("loadTransformersEmbedder options", () => {
     expect(lib.model).toHaveBeenCalledWith(spec.repo, expect.objectContaining({ model_file_name: "model_quint8_avx2", dtype: "fp32", local_files_only: true }));
   });
 
-  it("passes no file name where the table names none", async () => {
+  it("passes no file name for a spec that names none", async () => {
     const dir = tempDir("groundnote-model-");
-    const spec = writtenSpec(MODELS["bge-m3"], dir);
+    const { id, repo, revision, files, dims, maxTokens } = MODELS["granite-embedding-311m-multilingual-r2"];
+    const spec = writtenSpec({ id, repo, revision, dtype: "q8", files, dims, maxTokens, queryPrefix: "", documentPrefix: "" }, dir);
     expect(await loadTransformersEmbedder(spec, dir)).toMatchObject({ ok: true });
     expect(lib.model).toHaveBeenCalledWith(spec.repo, expect.not.objectContaining({ model_file_name: expect.anything() as unknown }));
   });

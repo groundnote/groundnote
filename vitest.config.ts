@@ -13,6 +13,12 @@ import { configDefaults, defineConfig } from "vitest/config";
  */
 const TIMED = ["test/**/*.timed.test.ts"];
 
+/**
+ * Every `*.image.test.ts` runs a built Docker image (`pnpm test:image` with `GROUNDNOTE_IMAGE`); without
+ * that variable its suites skip, and they stay out of `unit` so a unit run never waits for Docker.
+ */
+const IMAGE = ["test/**/*.image.test.ts"];
+
 export default defineConfig({
   test: {
     globalSetup: ["test/setup/tmp-root.ts"],
@@ -31,7 +37,11 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: "unit", include: ["test/**/*.test.ts"], exclude: [...configDefaults.exclude, ...TIMED] },
+        test: { name: "unit", include: ["test/**/*.test.ts"], exclude: [...configDefaults.exclude, ...TIMED, ...IMAGE] },
+      },
+      {
+        extends: true,
+        test: { name: "image", include: IMAGE, fileParallelism: false, sequence: { groupOrder: 2 } },
       },
       {
         extends: true,

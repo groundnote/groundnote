@@ -13,7 +13,7 @@ const CONTENT: Record<string, Buffer> = {
 const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
 
 const SPEC: ModelSpec = {
-  ...MODELS["bge-m3"],
+  ...MODELS["granite-embedding-311m-multilingual-r2"],
   files: Object.entries(CONTENT).map(([path, content]) => ({ path, sha256: sha(content), bytes: content.length })),
 };
 
@@ -48,15 +48,15 @@ describe("fetchModel", () => {
     expect(result.ok).toBe(true);
     expect(result.files.map((f) => f.state)).toEqual(["downloaded", "downloaded"]);
     expect(fake.calls.map((c) => c.url)).toEqual([
-      `https://huggingface.co/Xenova/bge-m3/resolve/${SPEC.revision}/config.json`,
-      `https://huggingface.co/Xenova/bge-m3/resolve/${SPEC.revision}/onnx/model_quantized.onnx`,
+      `https://huggingface.co/ibm-granite/granite-embedding-311m-multilingual-r2/resolve/${SPEC.revision}/config.json`,
+      `https://huggingface.co/ibm-granite/granite-embedding-311m-multilingual-r2/resolve/${SPEC.revision}/onnx/model_quantized.onnx`,
     ]);
     expect(fake.calls.every((c) => c.redirect === "manual")).toBe(true);
     for (const [path, content] of Object.entries(CONTENT)) {
       expect(readFileSync(target(dir, path))).toEqual(content);
       expect(statSync(target(dir, path)).mode & 0o777).toBe(0o600);
     }
-    for (const d of [dir, join(dir, "Xenova"), join(dir, SPEC.repo), join(dir, SPEC.repo, "onnx")]) expect(statSync(d).mode & 0o777).toBe(0o700);
+    for (const d of [dir, join(dir, "ibm-granite"), join(dir, SPEC.repo), join(dir, SPEC.repo, "onnx")]) expect(statSync(d).mode & 0o777).toBe(0o700);
     expect(readdirSync(join(dir, SPEC.repo, "onnx"))).toEqual(["model_quantized.onnx"]);
     expect((await verifyModelFiles(SPEC, dir)).ok).toBe(true);
   });

@@ -67,7 +67,7 @@ describe("parseConfig", () => {
   it("fills the defaults of an enabled semantic stage and reranker", () => {
     const config = { ...validConfig(), search: { semantic: { enabled: true }, reranker: { enabled: true } } };
     const parsed = parseConfig(config);
-    expect(parsed.search.semantic).toEqual({ enabled: true, model: "bge-m3" });
+    expect(parsed.search.semantic).toEqual({ enabled: true, model: "granite-embedding-311m-multilingual-r2" });
     expect(parsed.search.reranker).toEqual({
       enabled: true,
       provider: "typesafe",
@@ -86,12 +86,12 @@ describe("parseConfig", () => {
       ...validConfig(),
       scopes: [{ name: "acme", providers_allowed: ["local", "typesafe"], reranker: true }],
       search: {
-        semantic: { enabled: true, model: "qwen3-embedding-0.6b", model_dir: "/srv/models" },
+        semantic: { enabled: true, model: "granite-embedding-97m-multilingual-r2", model_dir: "/srv/models" },
         reranker: { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 0, monthly_cap_usd_per_grant: 0, monthly_cap_usd_agents: 1000, timeout_ms: 100, threshold: 1 },
       },
     };
     const parsed = parseConfig(config);
-    expect(parsed.search.semantic).toEqual({ enabled: true, model: "qwen3-embedding-0.6b", model_dir: "/srv/models" });
+    expect(parsed.search.semantic).toEqual({ enabled: true, model: "granite-embedding-97m-multilingual-r2", model_dir: "/srv/models" });
     expect(parsed.scopes[0]?.reranker).toBe(true);
   });
 
@@ -99,7 +99,7 @@ describe("parseConfig", () => {
     ["unknown semantic model", { semantic: { enabled: true, model: "e5" } }, "search.semantic.model"],
     ["empty model_dir", { semantic: { enabled: true, model_dir: "" } }, "search.semantic.model_dir"],
     ["unknown semantic key", { semantic: { enabled: true, device: "gpu" } }, "device"],
-    ["key on a disabled stage", { semantic: { enabled: false, model: "bge-m3" } }, "model"],
+    ["key on a disabled stage", { semantic: { enabled: false, model: "granite-embedding-97m-multilingual-r2" } }, "model"],
     ["other reranker provider", { reranker: { enabled: true, provider: "jina" } }, "search.reranker.provider"],
     ["other reranker model", { reranker: { enabled: true, model: "jev-2" } }, "search.reranker.model"],
     ["cap above 1000", { reranker: { enabled: true, monthly_cap_usd: 1001 } }, "monthly_cap_usd"],
@@ -116,6 +116,12 @@ describe("parseConfig", () => {
     ["unknown reranker key", { reranker: { enabled: true, candidates: 50 } }, "candidates"],
   ])("rejects %s", (_name, search, path) => {
     expect(refusalOf({ ...validConfig(), search }).message).toContain(path);
+  });
+
+  it.each(["bge-m3", "qwen3-embedding-0.6b"])("refuses the removed model %s and names the replacement", (model) => {
+    expect(refusalOf({ ...validConfig(), search: { semantic: { enabled: true, model } } }).message).toBe(
+      `config-invalid: search.semantic.model: "${model}" is no longer supported (model of Chinese origin); use "granite-embedding-311m-multilingual-r2"`,
+    );
   });
 
   it("rejects a non-boolean scope reranker", () => {

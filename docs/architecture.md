@@ -137,7 +137,7 @@ const ScopeName = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
 const Provider  = z.enum(["local", "voyage", "openai", "jina", "typesafe"]);
 const Off       = z.object({ enabled: z.literal(false) }).strict();
 const Semantic  = z.discriminatedUnion("enabled", [Off, z.object({    // stage b (search/stages-b-c.md §8)
-  enabled: z.literal(true), model: z.enum(["bge-m3", "qwen3-embedding-0.6b", "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]).default("bge-m3"),
+  enabled: z.literal(true), model: z.enum(["granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]).default("granite-embedding-311m-multilingual-r2"), // bge-m3, qwen3-embedding-0.6b refused (D443)
   model_dir: z.string().min(1).optional() }).strict()]);                // default <data dir>/models
 const Reranker  = z.discriminatedUnion("enabled", [Off, z.object({    // stage c; key TYPESAFE_API_KEY from the environment
   enabled: z.literal(true), provider: z.literal("typesafe").default("typesafe"),
@@ -2344,7 +2344,7 @@ before the signature is checked. The host checks a signature by spawning `ssh-ke
 path (holders and CLI: only the configured one, never looked up on `PATH`; the host: the image path
 `/usr/bin/ssh-keygen`), without a shell, with an `allowed_signers` file of
 the one key the signature names, `0600` in a directory of its own that goes afterwards; the image carries
-Alpine's `openssh-keygen` (`src/sealed/ssh-signature.ts`). The schemas and checks below are
+Debian's `openssh-client` (`src/sealed/ssh-signature.ts`). The schemas and checks below are
 `src/sealed/statements.ts` and `src/sealed/chain.ts`:
 
 ```ts

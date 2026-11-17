@@ -1,4 +1,4 @@
-import type { ModelSpec, Pooling } from "./models.js";
+import type { ModelSpec } from "./models.js";
 
 export type EmbedKind = "query" | "document";
 
@@ -29,17 +29,16 @@ export function normalize(vector: Float32Array): Float32Array {
 
 /**
  * Sentence vector from token-level output (`tokens`: sequence length × `dims`, row-major) and its
- * attention mask. Done here instead of by pipeline options, so the result does not depend on the
- * pooling modes a library version knows. CLS is position 0; last token is the last position with
- * mask 1, which holds for left and right padding.
+ * attention mask: the CLS token at position 0, which every model of the table pools. Done here
+ * instead of by pipeline options, so the result does not depend on the pooling modes a library
+ * version knows.
  */
-export function pool(tokens: Float32Array, dims: number, mask: readonly number[], how: Pooling): Float32Array {
+export function pool(tokens: Float32Array, dims: number, mask: readonly number[]): Float32Array {
   if (dims <= 0 || tokens.length !== mask.length * dims) {
     throw new Error(`token output of ${String(tokens.length)} values does not fit ${String(mask.length)} positions × ${String(dims)}`);
   }
-  const position = how === "cls" ? 0 : mask.lastIndexOf(1);
-  if (position < 0 || mask[position] !== 1) throw new Error("no attended position to pool");
-  return normalize(tokens.slice(position * dims, (position + 1) * dims));
+  if (mask[0] !== 1) throw new Error("no attended position to pool");
+  return normalize(tokens.slice(0, dims));
 }
 
 /** More than {@link MAX_WAITING_QUERIES} queries waiting for the model. */
