@@ -1,5 +1,5 @@
 import type { Db } from "../db/connection.js";
-import { entryLocked, lastSignerConfirmedVersion, releasable, versionStatus } from "./events.js";
+import { entryLocked, lastSignerConfirmedVersion, releasable } from "./events.js";
 import { readOperation } from "./operations.js";
 import { SEALED_REF } from "./ref.js";
 import { grantReleaseCount, HOST_CAP, operationReleaseCount, servedBy } from "./releases.js";
@@ -31,7 +31,9 @@ export type ReleaseRefusal =
   | "sealed-subject-archived"
   | "sealed-locked"
   | "sealed-epoch-voided"
-  | "holder-unavailable";
+  | "holder-unavailable"
+  /** `holder-unavailable` for a version the last signer confirmation chose: an entry-level answer (S1, round 2). */
+  | "holder-unavailable-signer";
 
 export interface ReleaseAsked {
   scope: string;
@@ -47,21 +49,32 @@ export type ReleaseCheck = { ok: true; op: string; n: number; notAfter: number }
 /** The sinks no holder of PR 4 serves: `display` and `restore` need the interactive holder of PR 6 and 10, `caller` comes with 4g-4. */
 const UNSERVED_SINKS: ReadonlySet<string> = new Set(["display", "restore", "caller"]);
 
+type SignedRefs = RegExpExecArray[];
+
 /**
- * S4: the version asked (the body's, or the entry's last signer-confirmed one) against the signed ref entries of this sid.
- * A signed `@n` admits only that `n`, an unversioned ref only the last signer-confirmed version (a2); the request alone
- * never decides it. A refusal that read the last signer confirmation, because no version was asked or an unversioned
- * entry was compared, is `ref-not-signer-confirmed`, so a grant without `read` cannot probe for that version (S1).
+ * S4, the part decided without reading the entry: the sid stands among the signed refs, and an explicit version is one
+ * of the signed `@n` unless an unversioned entry of the sid is signed too. Everything visible is decided before the
+ * entry is first read (S1 of the 4g-2 review, round 2, decided by the orchestrator, 2026-11-17).
  */
-function admittedVersion(db: Db, refs: readonly { ref: string }[], asked: ReleaseAsked): { ok: true; n: number } | { ok: false; code: ReleaseRefusal } {
-  const signed = refs.map((entry) => SEALED_REF.exec(entry.ref)).filter((match) => match?.[1] === asked.scope && match[2] === asked.sid);
+function signedRefs(refs: readonly { ref: string }[], asked: ReleaseAsked): { ok: true; signed: SignedRefs } | { ok: false; code: ReleaseRefusal } {
+  const signed = refs.map((entry) => SEALED_REF.exec(entry.ref)).filter((match): match is RegExpExecArray => match?.[1] === asked.scope && match[2] === asked.sid);
   if (signed.length === 0) return { ok: false, code: "ref-not-in-operation" };
+  const unversioned = signed.some((match) => match[3] === undefined);
+  if (asked.version !== undefined && !unversioned && !signed.some((match) => Number(match[3]) === asked.version)) return { ok: false, code: "ref-not-in-operation" };
+  return { ok: true, signed };
+}
+
+/**
+ * S4, the part that reads the entry, first step of the entry state: without a version the last signer-confirmed one is
+ * asked, and an unversioned signed ref admits only that one (a2). `bySigner` when the last signer confirmation chose
+ * the version, so the answers that follow stay entry-level.
+ */
+function admittedVersion(db: Db, signed: SignedRefs, asked: ReleaseAsked): { ok: true; n: number; bySigner: boolean } | { ok: false; code: ReleaseRefusal } {
+  if (asked.version !== undefined && signed.some((match) => Number(match[3]) === asked.version)) return { ok: true, n: asked.version, bySigner: false };
   const lastSigner = lastSignerConfirmedVersion(db, `${asked.scope}-${asked.sid}`);
   const n = asked.version ?? lastSigner;
-  const admits = n !== null && signed.some((match) => (match?.[3] === undefined ? n === lastSigner : n === Number(match[3])));
-  if (admits) return { ok: true, n };
-  const readSigner = asked.version === undefined || signed.some((match) => match?.[3] === undefined);
-  return { ok: false, code: readSigner ? "ref-not-signer-confirmed" : "ref-not-in-operation" };
+  const admits = n !== null && signed.some((match) => (match[3] === undefined ? n === lastSigner : n === Number(match[3])));
+  return admits ? { ok: true, n, bySigner: true } : { ok: false, code: "ref-not-signer-confirmed" };
 }
 
 /** P12: the version's current subject is an archived or merged-away entity. */
@@ -71,30 +84,34 @@ function subjectArchived(db: Db, entryId: string, n: number): boolean {
 }
 
 /**
- * Entry and version state: the version, its confirmation (for `display` any, otherwise a matching signer one,
- * `releasable`), P12, the conditions of the 4g-1 reviews (`locked`, a blob of a voided epoch), then whether the blob's
- * epoch names an always-on holder (a4).
+ * Entry and version state, after every check the entry does not decide: the version admitted (S4 with the last signer
+ * confirmation), the version, its matching signer confirmation (`releasable`), P12, the conditions of the 4g-1 reviews
+ * (`locked`, a blob of a voided epoch), then whether the blob's epoch names an always-on holder (a4). Every answer here
+ * is entry-level; `holder-unavailable` too where the last signer confirmation chose the version.
  */
-function entryState(db: Db, entryId: string, n: number, sink: string): ReleaseRefusal | null {
-  if (db.prepare("SELECT 1 FROM sealed_version WHERE entry_id = ? AND n = ?").get(entryId, n) === undefined) return "version-unknown";
-  if (sink === "display") {
-    if (versionStatus(db, entryId, n).status === "pending") return "sealed-pending";
-  } else {
-    const state = releasable(db, entryId, n);
-    if (!state.ok) return state.code;
-  }
-  if (subjectArchived(db, entryId, n)) return "sealed-subject-archived";
-  if (entryLocked(db, entryId)) return "sealed-locked";
+function entryState(db: Db, signed: SignedRefs, asked: ReleaseAsked): { ok: true; n: number } | { ok: false; code: ReleaseRefusal } {
+  const fail = (code: ReleaseRefusal): { ok: false; code: ReleaseRefusal } => ({ ok: false, code });
+  const version = admittedVersion(db, signed, asked);
+  if (!version.ok) return version;
+  const { n } = version;
+  const entryId = `${asked.scope}-${asked.sid}`;
+  if (db.prepare("SELECT 1 FROM sealed_version WHERE entry_id = ? AND n = ?").get(entryId, n) === undefined) return fail("version-unknown");
+  const state = releasable(db, entryId, n);
+  if (!state.ok) return fail(state.code);
+  if (subjectArchived(db, entryId, n)) return fail("sealed-subject-archived");
+  if (entryLocked(db, entryId)) return fail("sealed-locked");
   const served = servedBy(db, entryId, n);
-  if (served === undefined) return "version-unknown";
-  if (served.voided) return "sealed-epoch-voided";
-  return served.alwaysOn ? null : "holder-unavailable";
+  if (served === undefined) return fail("version-unknown");
+  if (served.voided) return fail("sealed-epoch-voided");
+  if (!served.alwaysOn) return fail(version.bySigner ? "holder-unavailable-signer" : "holder-unavailable");
+  return { ok: true, n };
 }
 
 /**
  * The order after right and body; the first failure answers: operation (a1: missing, unknown and another scope's alike),
- * signed, open, not revoked, not exhausted (a3) → ref (S4) → requester → sink → host cap (b1) → a sink no holder serves
- * (S2 of the 4g-2 review: before the entry state, so it tells nothing about the entry) → entry state → epoch holder.
+ * signed, open, not revoked, not exhausted (a3) → ref as far as the signed bytes decide it (S4) → requester → sink → host
+ * cap (b1) → a sink no holder serves (S2 of the 4g-2 review) → entry state, from the version the last signer
+ * confirmation admits on (S1, round 2) → epoch holder.
  */
 export function checkRelease(db: Db, asked: ReleaseAsked, now: Date): ReleaseCheck {
   const fail = (code: ReleaseRefusal): ReleaseCheck => ({ ok: false, code });
@@ -106,15 +123,15 @@ export function checkRelease(db: Db, asked: ReleaseAsked, now: Date): ReleaseChe
   if (!(notAfter > now.getTime())) return fail("operation-expired");
   if (stored.revoke !== null) return fail("operation-revoked");
   if (operationReleaseCount(db, stored.op) >= op.max_releases) return fail("operation-exhausted");
-  const version = admittedVersion(db, op.refs, asked);
-  if (!version.ok) return version;
+  const refs = signedRefs(op.refs, asked);
+  if (!refs.ok) return refs;
   if (!op.requesters.includes(asked.grant)) return fail("requester-not-in-operation");
   if (!op.sinks.includes(asked.sink)) return fail("sink-not-in-operation");
   if (grantReleaseCount(db, asked.grant, now) >= HOST_CAP) return fail("cap");
   if (UNSERVED_SINKS.has(asked.sink)) return fail("sink-unserved");
-  const state = entryState(db, `${asked.scope}-${asked.sid}`, version.n, asked.sink);
-  if (state !== null) return fail(state);
-  return { ok: true, op: stored.op, n: version.n, notAfter };
+  const state = entryState(db, refs.signed, asked);
+  if (!state.ok) return state;
+  return { ok: true, op: stored.op, n: state.n, notAfter };
 }
 
 /** At most this many requests of one grant wait at once, request and status together (4g-2). */

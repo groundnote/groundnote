@@ -93,7 +93,7 @@ export function answeredOperationCode<C extends OperationRefusal>(code: C, canRe
 export interface ReleaseAnswer {
   status: 403 | 404 | 409 | 423 | 503;
   code:
-    | Exclude<ReleaseRefusal, "ref-not-signer-confirmed" | "cap" | "sink-unserved">
+    | Exclude<ReleaseRefusal, "ref-not-signer-confirmed" | "cap" | "sink-unserved" | "holder-unavailable-signer">
     | "release-denied";
   reason?: "cap";
 }
@@ -117,6 +117,7 @@ const RELEASE_ANSWER: Readonly<Record<ReleaseRefusal, ReleaseAnswer>> = {
   "sealed-locked": { status: 423, code: "sealed-locked" },
   "sealed-epoch-voided": { status: 409, code: "sealed-epoch-voided" },
   "holder-unavailable": { status: 503, code: "holder-unavailable" },
+  "holder-unavailable-signer": { status: 503, code: "holder-unavailable" },
 };
 
 /**
@@ -125,7 +126,7 @@ const RELEASE_ANSWER: Readonly<Record<ReleaseRefusal, ReleaseAnswer>> = {
  * reason for each of them, byte-equal.
  */
 const RELEASE_HIDDEN_WITHOUT_READ: ReadonlySet<ReleaseRefusal> = new Set<ReleaseRefusal>([
-  "ref-not-signer-confirmed", "version-unknown", "sealed-pending", "sealed-unconfirmed", "sealed-subject-archived", "sealed-locked", "sealed-epoch-voided",
+  "ref-not-signer-confirmed", "holder-unavailable-signer", "version-unknown", "sealed-pending", "sealed-unconfirmed", "sealed-subject-archived", "sealed-locked", "sealed-epoch-voided",
 ]);
 
 /** The status, code and reason a release refusal answers to a grant with or without `read`, for the route and the tool alike. */
