@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import { sshKey } from "../helpers/sealed-keys.js";
  */
 
 const SCRIPT = join(import.meta.dirname, "../../deploy/pam/groundnote-root-push");
-const TOOLS = ["id", "date", "mktemp", "mv", "rm", "tr", "sed", "head", "awk", "ssh-keygen", "uname", "mkdir", "cat", "sleep"];
+const TOOLS = ["id", "date", "mktemp", "mv", "rm", "tr", "sed", "head", "awk", "ssh-keygen", "uname", "mkdir", "cat", "sleep", "find"];
 const URL_TOKEN = "invented-check-token";
 const COMMAND = "/bin/cat /etc/invented-secret-file";
 const KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at"];
@@ -62,8 +62,8 @@ function fixture(input: { curl: "shim" | "real" | "none"; url?: string | null; c
   if (input.curlExit !== undefined) writeFileSync(join(dir, "curl-exit"), String(input.curlExit));
   writeFileSync(join(dir, "hostname"), "invented-host\n");
   const url = input.url === undefined ? `https://deadman.invalid/${URL_TOKEN}/fail` : input.url;
-  if (input.config !== undefined) writeFileSync(join(dir, "root-push.conf"), input.config);
-  else if (url !== null) writeFileSync(join(dir, "root-push.conf"), `# invented\nFAIL_URL=${url}\n`);
+  if (input.config !== undefined) writeFileSync(join(dir, "root-push.conf"), input.config, { mode: 0o600 });
+  else if (url !== null) writeFileSync(join(dir, "root-push.conf"), `# invented\nFAIL_URL=${url}\n`, { mode: 0o600 });
   const list = (sub: string): string[] => (existsSync(join(dir, sub)) ? readdirSync(join(dir, sub)).sort() : []);
   return {
     dir,
@@ -108,6 +108,18 @@ function runUnder(fx: Fixture, limits: string, env: Record<string, string> = PAM
     const child = spawn("/bin/bash", ["-c", `${limits} && exec "$0" "$@"`, SCRIPT, "--fixture", fx.dir], { env, stdio: "ignore" });
     child.on("close", (code) => { resolveRun({ code, ms: Date.now() - started }); });
     child.on("error", () => { resolveRun({ code: null, ms: Date.now() - started }); });
+  });
+}
+
+/** The hook killed by SIGKILL after `ms`, as `timeout -s KILL` does (R1). */
+function runKilled(fx: Fixture, ms: number): Promise<void> {
+  return new Promise((resolveRun) => {
+    const child = spawn(SCRIPT, ["--fixture", fx.dir], { env: PAM_ENV, stdio: "ignore" });
+    const timer = setTimeout(() => child.kill("SIGKILL"), ms);
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolveRun();
+    });
   });
 }
 
@@ -233,5 +245,44 @@ describe.skipIf(process.getuid?.() === 0)("root-session push hook (fixture)", ()
     expect(sent).toHaveLength(1);
     expect(sent[0]?.limits.trim().split(" ")[0]).toBe("unlimited");
     expect(JSON.parse(sent[0]?.body ?? "")).toMatchObject({ kind: "root-session" });
+  });
+  it("takes the config only when it is its owner's alone, else spools without a push and logs no content (S4)", async () => {
+    const fx = fixture({ curl: "shim" });
+    chmodSync(join(fx.dir, "root-push.conf"), 0o640);
+    expect((await run(fx)).code).toBe(0);
+    expect(fx.sent()).toEqual([]);
+    expect(fx.spool()).toHaveLength(1);
+    expect(fx.logged()).toContain("no file of its owner alone");
+    expect(fx.logged()).not.toContain(URL_TOKEN);
+  });
+
+  it("reads no config for a session it does not push (S3)", async () => {
+    const fx = fixture({ curl: "shim", config: "BROKEN\n" });
+    await run(fx, { ...PAM_ENV, PAM_USER: "nobody" });
+    expect(fx.logged()).toBe("");
+  });
+
+  it("pushes a session whose account cannot be resolved (R3)", async () => {
+    const fx = fixture({ curl: "shim" });
+    expect((await run(fx, { ...PAM_ENV, PAM_USER: "gn-invented-none" })).code).toBe(0);
+    expect(JSON.parse(fx.sent()[0]?.body ?? "")).toMatchObject({ account: "gn-invented-none" });
+  });
+
+  it("leaves exactly one finding in the spool when killed during the push (R1)", async () => {
+    const fx = fixture({ curl: "shim" });
+    writeFileSync(join(fx.dir, "curl-sleep"), "10");
+    await runKilled(fx, 1000);
+    const spooled = fx.spool();
+    expect(spooled).toHaveLength(1);
+    expect(JSON.parse(spooled[0] ?? "")).toMatchObject({ kind: "root-session", account: "root" });
+  });
+
+  it("never writes through a spool that is a symlink, and still pushes once (R6)", async () => {
+    const fx = fixture({ curl: "shim" });
+    const elsewhere = mkdtempSync(join(tmpdir(), "groundnote-root-push-elsewhere-"));
+    symlinkSync(elsewhere, join(fx.dir, "spool"));
+    expect((await run(fx)).code).toBe(0);
+    expect(readdirSync(elsewhere)).toEqual([]);
+    expect(fx.sent()).toHaveLength(1);
   });
 });

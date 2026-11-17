@@ -13,4 +13,4 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=/var/spool/groundnote-root-push
+ReadWritePaths=-/var/spool/groundnote-root-push

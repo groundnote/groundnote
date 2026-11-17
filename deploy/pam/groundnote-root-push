@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 # groundnote-root-push: the PAM session hook of the root-session push (docs/architecture.md §16.14 4f-2, §16.16
 # "As built, 4f-2"; docs/guide/root-session-push.md).
 #
@@ -33,9 +33,12 @@ umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 export LC_ALL=C
-unset BASH_ENV ENV CURL_HOME
+# -p in the first line keeps BASH_ENV, ENV and exported functions of the caller out.
+unset CURL_HOME
 
 CONFIG=/etc/groundnote/root-push.conf
+# The config holds the check's token: taken only from this owner, closed to group and others (S4).
+CONFIG_OWNER=0
 SPOOL=/var/spool/groundnote-root-push
 HOSTNAME_FILE=/proc/sys/kernel/hostname
 readonly SPOOL_MAX=100
@@ -98,6 +101,10 @@ payload() {
 read_config() {
   local line key value
   [ -f "$CONFIG" ] && [ -r "$CONFIG" ] || { log "no readable $CONFIG: findings stay in the spool"; return 0; }
+  if [ -z "$(find "$CONFIG" -maxdepth 0 -type f -user "$CONFIG_OWNER" ! -perm -g=r ! -perm -g=w ! -perm -o=r ! -perm -o=w 2>/dev/null)" ]; then
+    log "$CONFIG is no file of its owner alone (owner, mode or a symlink): findings stay in the spool"
+    return 0
+  fi
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in '' | '#'*) continue ;; esac
     key=${line%%=*}
@@ -194,15 +201,17 @@ main() {
     CONFIG=$fixture/root-push.conf
     SPOOL=$fixture/spool
     HOSTNAME_FILE=$fixture/hostname
+    CONFIG_OWNER=$(id -u)
     PATH=$fixture/bin
   fi
-  read_config
   if [ "$retry" = true ]; then
+    read_config
     retry_spool "$RETRY_BATCH" 5 600
     return 0
   fi
   [ "${PAM_TYPE:-}" = open_session ] || return 0
   root_session || return 0
+  read_config
   finding=$(payload)
   file=$(spool_write "$finding") || file=
   if [ -z "$file" ]; then
