@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { Instant } from "../domain/schemas.js";
 import { appendSynced, writeAtomically } from "../sealed/atomic-file.js";
-import type { VerifiedEpoch } from "../sealed/chain.js";
+import { parseSignedStatement, type VerifiedEpoch } from "../sealed/chain.js";
 import { openPinStore, PinStoreError, type PinStore } from "../sealed/pin-store.js";
 import { N, Sha256, Sid, StateId } from "../sealed/statements.js";
 import { ScopeName } from "../config/scope-name.js";
@@ -105,7 +105,8 @@ const JSON_CORE = {
   [DATE_PINS_FILE]: { schema: DatePins, empty: { v: 1, pins: [] } },
 } as const;
 /** A signed statement as the holder keeps it: its exact text and the armored signature (16.8: "as signed"). */
-const SignedLine = z.object({ statement: z.string().min(2), signature: z.string().min(1) }).strict();
+export const SignedLine = z.object({ statement: z.string().min(2), signature: z.string().min(1) }).strict();
+export type SignedLine = z.infer<typeof SignedLine>;
 
 function errnoOf(error: unknown): string | undefined {
   return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
@@ -238,7 +239,10 @@ function checkLines(path: string): void {
       if (error instanceof SyntaxError) throw corrupt(path, "holds a line that is not JSON");
       throw error;
     }
-    if (!SignedLine.safeParse(value).success) throw corrupt(path, "holds a line that is no signed statement");
+    const signed = SignedLine.safeParse(value);
+    if (!signed.success) throw corrupt(path, "holds a line that is no signed statement");
+    // Checked here, under the open, so `run` never meets such a line after its heartbeat and lock are in place (4h, R7).
+    if (!parseSignedStatement("groundnote-sealed-revoke", Buffer.from(signed.data.statement, "utf8")).ok) throw corrupt(path, "holds a line that is no SealedRevoke");
   }
 }
 

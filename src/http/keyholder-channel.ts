@@ -12,7 +12,9 @@ import type { Logger } from "../log.js";
 import { nextVerifyTask, submitAttestation } from "../sealed/attestations.js";
 import type { EpochOut } from "../sealed/chain-store.js";
 import type { ReportRead } from "../sealed/integrity-report.js";
+import { RELAY_PAGE, RELAY_PATH, type RelayAnswer } from "../sealed/direct.js";
 import type { StoredManifest } from "../sealed/manifest-store.js";
+import { revocationsSince, type StoredRevocation } from "../sealed/operations.js";
 import type { SshSignatureCode } from "../sealed/ssh-signature.js";
 import {
   AttestationBody,
@@ -119,6 +121,23 @@ function chainsFor(deps: KeyholderChannelDeps, holder: string, since: string | u
   return out;
 }
 
+/**
+ * The revocations of the scopes whose chains name the holder, verbatim, received at `since` or later, ordered by
+ * `received_at`, scope and op, at most `RELAY_PAGE` (16.14 4h, R14). A locked scope is passed over, as in `verify`.
+ */
+function relayFor(deps: KeyholderChannelDeps, holder: string, since: string | undefined): RelayAnswer {
+  const rows: (StoredRevocation & { scope: string })[] = [];
+  for (const scope of deps.scopes) {
+    if (!deps.epochs(scope).some((epoch) => names(epoch, holder))) continue;
+    const db = openScope(deps, scope);
+    if (db === undefined || db === "scope-locked") continue;
+    for (const row of revocationsSince(db, since, RELAY_PAGE)) rows.push({ ...row, scope });
+  }
+  const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  rows.sort((a, b) => order(a.received_at, b.received_at) || order(a.scope, b.scope) || order(a.op, b.op));
+  return { revocations: rows.slice(0, RELAY_PAGE).map((row) => ({ scope: row.scope, statement: row.statement, signature: row.signature, received_at: row.received_at })) };
+}
+
 export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<KeyholderChannelEnv> {
   const app = new Hono<KeyholderChannelEnv>();
   app.use("*", bodyLimit({ maxSize: CHANNEL_BODY_LIMIT, onError: () => Response.json({ error: "payload-too-large" }, { status: 413 }) }));
@@ -150,6 +169,14 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     const parsed = Since.safeParse(c.req.query());
     if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
     return c.json({ scopes: chainsFor(deps, c.get("holder"), parsed.data.since) });
+  });
+
+  // `since` as the holder remembered it, written again as `toISOString` writes `received_at`, so text order holds.
+  app.get(RELAY_PATH, (c) => {
+    const parsed = Since.safeParse(c.req.query());
+    if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
+    const since = parsed.data.since === undefined ? undefined : new Date(parsed.data.since).toISOString();
+    return c.json(relayFor(deps, c.get("holder"), since));
   });
 
   // The report read in this request and the newest manifest of the store (16.16, 4f-1c); a holder no stored epoch names

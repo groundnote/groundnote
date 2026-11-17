@@ -316,16 +316,31 @@ describe("groundnote sealed op sign", () => {
 });
 
 describe("groundnote sealed op revoke and show", () => {
-  it("revokes once, keeps the revocation in its own state and warns until every holder sent a receipt", async () => {
+  it("revokes once, keeps the revocation in its own state and warns for a holder without an address in direct.json", async () => {
     const h = await host();
     const r = await cli(h, [...signArgs(h, "revoke"), "--json"]);
     expect(r.code).toBe(0);
     expect(JSON.parse(r.out)).toMatchObject({ op: h.op, receipts_missing: [keys.interactive.holder] });
-    expect(r.err).toContain(`WARNING: no receipt yet from ${keys.interactive.holder}`);
+    expect(r.err).toContain(`WARNING sealed-revoke-unreceipted: no valid receipt for its current state from ${keys.interactive.holder} (no-address)`);
     expect(r.err).toContain("holder stop");
     const kept = readFileSync(join(h.home, ".config", "groundnote", "sealed-signer", "inst-a", "acme", "revocations.jsonl"), "utf8").trim().split("\n");
     expect(kept.map((line) => (JSON.parse((JSON.parse(line) as { statement: string }).statement) as { action: string; target: string }))).toEqual([expect.objectContaining({ action: "revoke-op", target: h.op })]);
     expect(h.f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_operation_revoke").get()).toEqual({ n: 1 });
+  });
+
+  it("a broken direct.json leaves every holder unreceipted with its code and still sends the revocation to the host (S4)", async () => {
+    const h = await host();
+    const instance = join(h.home, ".config", "groundnote", "sealed-signer", "inst-a");
+    mkdirSync(instance, { recursive: true, mode: 0o700 });
+    writeFileSync(join(instance, "direct.json"), "{kein json", { mode: 0o600 });
+    const r = await cli(h, [...signArgs(h, "revoke"), "--json"]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ op: h.op, receipts_missing: [keys.interactive.holder] });
+    expect(r.err).toContain(`from ${keys.interactive.holder} (signer-state: sealed-signer-state-corrupt)`);
+    expect(h.f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_operation_revoke").get()).toEqual({ n: 1 });
+    chmodSync(join(instance, "direct.json"), 0o644);
+    const wide = await cli(h, [...signArgs(h, "revoke"), "--json"]);
+    expect(wide.err).toContain(`from ${keys.interactive.holder} (signer-state: sealed-pin-store-permissions)`);
   });
 
   it("show renders the stored statement without control characters", async () => {
