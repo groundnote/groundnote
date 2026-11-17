@@ -97,7 +97,8 @@ The last two rows got worse, which is the price of the extra variants.
 [docs/search/lexical.md](docs/search/lexical.md) shows every set and what each step adds.
 
 Stages b and c, measured on the synthetic set in [`eval/semantic/`](eval/semantic/results/latest.md)
-(300 rules, 180 queries, `bge-m3`, through the real search):
+(300 rules, 180 queries, through the real search), still with `bge-m3`, the default before granite; granite-311m
+matched or beat it on stages a + b ([model comparison](eval/semantic/results/model-comparison.md)):
 
 | | a | a + b | a + b + c |
 |---|---|---|---|

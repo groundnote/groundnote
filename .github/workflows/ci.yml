@@ -130,6 +130,7 @@ jobs:
       - name: Stages b and c in the image
         env:
           GROUNDNOTE_IMAGE: groundnote:ci
+          GROUNDNOTE_REQUIRE_IMAGE: "1"
         run: pnpm test:image
       # The same build from the cache, with the SBOM release.yml attaches, so a license the image
       # would bring shows in the pull request that brings it (docs/release-checklist.md, section 4).

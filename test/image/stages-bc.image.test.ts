@@ -15,7 +15,8 @@ import { tempDir } from "../support/db.js";
  * path is the shipped one, URL included. `GROUNDNOTE_IMAGE_JEV=live` asks the real service instead.
  *
  * Runs only with `GROUNDNOTE_IMAGE` (`pnpm test:image`), optionally `GROUNDNOTE_IMAGE_PLATFORM`
- * for `docker run --platform`. No port is published: every request goes through `docker exec`.
+ * for `docker run --platform`; `GROUNDNOTE_REQUIRE_IMAGE=1` (CI) fails a run without an image instead of
+ * skipping it. `GROUNDNOTE_IMAGE_SETUP_MIN` sets the setup limit (default 25, under the CI job's 35). No port is published: every request goes through `docker exec`.
  */
 
 const IMAGE = process.env.GROUNDNOTE_IMAGE ?? "";
@@ -23,8 +24,8 @@ const PLATFORM = process.env.GROUNDNOTE_IMAGE_PLATFORM ?? "";
 const LIVE = process.env.GROUNDNOTE_IMAGE_JEV === "live";
 const DRIVER_DIR = resolve(import.meta.dirname);
 
-/** amd64 runs under QEMU on an arm64 Mac; a run there took minutes per step. */
-const SETUP_MS = 40 * 60_000;
+/** Raise it for a run under emulation, where each step takes minutes. */
+const SETUP_MS = Number(process.env.GROUNDNOTE_IMAGE_SETUP_MIN ?? "25") * 60_000;
 const STEP_MS = 10 * 60_000;
 const POLL_MS = 2000;
 
@@ -203,7 +204,7 @@ async function startStub(): Promise<void> {
 async function startService(configFile: string): Promise<void> {
   const volumes = ["-v", `${names.data}:/data`, "-v", `${names.keys}:/keys`, "-v", `${names.backups}:/backups`, "-v", `${configFile}:/app/groundnote.json:ro`];
   const common = ["-e", "GROUNDNOTE_CONFIG=/app/groundnote.json", "-e", "GROUNDNOTE_KEY_DIR=/keys"];
-  // The model lands in the data volume, fetched from Hugging Face over the image's CA store.
+  // The model lands in the data volume, fetched from Hugging Face over TLS with Node's bundled CA list.
   await docker(["run", "--rm", ...platform(), ...volumes, ...common, IMAGE, "model", "fetch", "--json"], { timeout: SETUP_MS / 2 });
   const stub = LIVE ? [] : ["-v", `${certDir}:/certs:ro`, "-e", "NODE_EXTRA_CA_CERTS=/certs/ca.pem"];
   await docker([
@@ -296,6 +297,10 @@ async function stubRequests(): Promise<{ authorized: boolean; path: string; rule
     .filter((l) => l.path !== undefined)
     .map((l) => ({ authorized: l.authorized === true, path: l.path ?? "", rules: l.rules ?? [] }));
 }
+
+it.runIf(IMAGE === "" && process.env.GROUNDNOTE_REQUIRE_IMAGE === "1")("has an image to run against", () => {
+  expect.fail("GROUNDNOTE_REQUIRE_IMAGE=1 needs GROUNDNOTE_IMAGE");
+});
 
 describe.skipIf(IMAGE === "")(`image ${IMAGE}${PLATFORM === "" ? "" : ` (${PLATFORM})`}, JEV ${LIVE ? "live" : "stub"}`, () => {
   beforeAll(async () => {

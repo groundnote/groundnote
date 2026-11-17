@@ -211,15 +211,16 @@ image carries the runtime but not the model. The model runs inside the container
    To fetch the other model pass `--model <id>`.
 
 3. Give the container enough memory. After loading, the process takes about 1.6 GB (311m) or 0.85 GB (97m).
-   Set a limit of at least 2.5 GB for the 311m model, or use the 97m model on a smaller host, then restart so
-   the service reads the new config:
+   Reading PDF attachments adds up to about 0.5 GB that the process keeps, and about 0.3 GB more while a large
+   one is read (measured in this image). Set a limit of at least 3 GB for the 311m model, or use the 97m model
+   on a smaller host, then restart so the service reads the new config:
 
    ```sh
-   docker update --memory 2560m --memory-swap 2560m groundnote
+   docker update --memory 3g --memory-swap 3g groundnote
    docker restart groundnote
    ```
 
-   Add `--memory 2560m --memory-swap 2560m` to the `docker run` command of step 5 as well, so a rebuilt container keeps it.
+   Add `--memory 3g --memory-swap 3g` to the `docker run` command of step 5 as well, so a rebuilt container keeps it.
 
 4. Check. The rules of each scope are embedded in the background after the start.
 

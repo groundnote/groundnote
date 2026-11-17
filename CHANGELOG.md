@@ -210,7 +210,8 @@ All notable changes to this project are documented here. The format follows
   `granite-embedding-311m-multilingual-r2`; `granite-embedding-97m-multilingual-r2` stays an option. A configuration
   that names a removed model fails at start with `search.semantic.model: "bge-m3" is no longer supported (model of
   Chinese origin); use "granite-embedding-311m-multilingual-r2"`, and `groundnote model fetch --model bge-m3` is a usage
-  error. Fetch the new model with `groundnote model fetch` before the update; at the first start the stored
+  error. Before the update, set `search.semantic.model` to the new model (or remove `model`) and fetch it with
+  `groundnote model fetch --model granite-embedding-311m-multilingual-r2`; at the first start the stored
   1024-dimension vectors of every scope are re-embedded in the background (768 dimensions), and until then stage b
   finds only the rules already re-embedded. Last-token pooling, used only by Qwen, is gone.
 - The container image runs on Debian 13 (`debian:trixie-slim`, glibc) instead of Alpine (musl), so the local

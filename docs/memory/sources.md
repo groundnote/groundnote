@@ -63,9 +63,13 @@ there is no OCR of Groundnote's own. Contract: [docs/memory.md](../memory.md) §
   `mx.google.com` on top that Gmail did not write. Feeders on such mailboxes should not count as checked.
 - **Before building (§13).** Pub/Sub push needs a public path (`/v1/events/gmail/<feeder>`) with OIDC; whether pull is
   enough is not decided. The Bridge's headers and port were not read from a real Bridge.
-- **PDF memory on macOS.** In the production image (`node:22-alpine`) the memory of a stopped parse is given back (peak
-  329–339 MB, then 77–82 MB, eight bombs in a row). Under macOS with Node 24 it stayed resident, so a series of such files grew
-  the process by about 256 MiB each; not explained. The probe runs on the main thread, so a long synchronous transaction can
+- **PDF memory after a stopped parse.** In the production image (Debian trixie-slim, glibc, since the move from Alpine) the
+  memory of a stopped parse is not all given back: eight bombs of 400 MB in a row, each stopped at the 256 MiB bound,
+  left the process at 277 MB after the first and 490–495 MB from the second on, with peaks of 305 MB, then 534–797 MB
+  (2026-11-18, arm64). It levels off instead of growing per file; `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_` and
+  `MALLOC_MMAP_THRESHOLD_` did not change it, the first made it worse; not explained. The old Alpine image (musl) gave
+  it back (peak 315–338 MB, then 71–77 MB). Under macOS with Node 24 it stayed resident too, growing the process by
+  about 256 MiB per file. The probe runs on the main thread, so a long synchronous transaction can
   delay it.
 - **Notion replay.** `X-Notion-Signature` covers the body without a time, so a recorded event can be sent again. It only makes a
   page within the roots be read again; nothing changes.
