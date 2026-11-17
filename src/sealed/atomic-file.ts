@@ -31,12 +31,31 @@ function syncDirectory(dir: string): void {
   }
 }
 
+/** One `write(2)`: the bytes it wrote, which may be fewer than asked. */
+export type WritePort = (fd: number, bytes: Uint8Array, offset: number, length: number) => number;
+
+const writeBytes: WritePort = (fd, bytes, offset, length) => writeSync(fd, bytes, offset, length);
+
+/**
+ * Writes all of `text` to `fd`: `writeSync` may write fewer bytes than asked (a full disk, a signal), so it loops until
+ * the end and throws where a call makes no progress, instead of syncing a cut line (S5 of the 4i-1 review).
+ */
+export function writeAll(fd: number, text: string, write: WritePort = writeBytes): void {
+  const bytes = Buffer.from(text, "utf8");
+  let offset = 0;
+  while (offset < bytes.length) {
+    const written = write(fd, bytes, offset, bytes.length - offset);
+    if (written <= 0) throw new Error(`a write made no progress after ${String(offset)} of ${String(bytes.length)} bytes`);
+    offset += written;
+  }
+}
+
 /** Writes `content` to `dir/name`; with `exclusive` an existing target stays and `FileExists` is thrown. */
 export function writeAtomically(dir: string, name: string, content: string, options: { exclusive?: boolean } = {}): void {
   const tmp = join(dir, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
   const fd = openSync(tmp, "wx", 0o600);
   try {
-    writeSync(fd, content);
+    writeAll(fd, content);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -79,7 +98,7 @@ export function withLock<T>(dir: string, name: string, run: () => T): T {
 export function appendSynced(dir: string, name: string, line: string): void {
   const fd = openSync(join(dir, name), "a", 0o600);
   try {
-    writeSync(fd, `${line}\n`);
+    writeAll(fd, `${line}\n`);
     fsyncSync(fd);
   } finally {
     closeSync(fd);

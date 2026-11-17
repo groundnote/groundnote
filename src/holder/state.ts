@@ -460,11 +460,17 @@ function releaseRecords(dir: string, writer: SerialWriter): ReleaseRecords {
   let highest = HighestNs.parse(readJson(join(dir, HIGHEST_N_FILE))).highest;
   let confirmAt = ConfirmAts.parse(readJson(join(dir, CONFIRM_AT_FILE))).confirm_at;
   const journal = readJournal(dir);
+  // Set by an append that failed after its check: the file may hold part of a line the memory lacks (S3 of the 4i-1 review).
+  let journalBroken = false;
   return {
     hashPins: () => hashPins,
     pinHash: (pin) =>
       writer.run(() => {
-        if (hashPins.some((known) => sameVersion(known, pin))) return;
+        const known = hashPins.find((other) => sameVersion(other, pin));
+        // Another hash for a pinned version is never stored or passed over: the caller of 4i-3 compared first, so
+        // reaching here with one is a fault that ends the release before its journal line (S4 of the 4i-1 review).
+        if (known !== undefined && known.sha256 !== pin.sha256) throw new HolderError("sealed-hash-pin-conflict", `${pin.scope}/${pin.sid}@${String(pin.n)} is pinned to another blob hash`);
+        if (known !== undefined) return;
         const next = [...hashPins, HashPin.parse(pin)];
         writeAtomically(dir, HASH_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
         hashPins = next;
@@ -490,9 +496,15 @@ function releaseRecords(dir: string, writer: SerialWriter): ReleaseRecords {
     journal: () => journal,
     appendJournal: (entry) =>
       writer.run(() => {
+        if (journalBroken) throw new HolderError("sealed-holder-journal-broken", "an earlier append to the journal failed; nothing is journaled until the holder starts again");
         if (journal.has(entry.release_id)) return false;
         const line = journal.lineFor(entry);
-        appendSynced(dir, JOURNAL_FILE, line);
+        try {
+          appendSynced(dir, JOURNAL_FILE, line);
+        } catch (error) {
+          journalBroken = true;
+          throw error;
+        }
         journal.take(line);
         return true;
       }),

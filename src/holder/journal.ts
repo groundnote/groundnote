@@ -8,9 +8,12 @@ import { EventCode } from "./event-schema.js";
 
 /**
  * The release journal of the always-on holder (docs/architecture.md §16.14 4i, §16.18 4i-1): one JSON line per decided
- * release id, each naming the SHA-256 of the line before it (`prev`, 64 zeros for the first), so a line taken out or
- * changed breaks the chain and the holder does not start. `release` is written before the decryption and counts for
- * `max_releases` and the caps; `denied` carries the reason and the code and counts for nothing (a1 of 16.18).
+ * release id, each naming the SHA-256 of the line before it (`prev`, 64 zeros for the first), so a line taken out,
+ * changed or moved before the last one breaks the chain and the holder does not start. The end has no anchor here
+ * (S1/R1 of the 4i-1 review): a cut end, a changed last line or an emptied journal stay unseen on the holder; they need
+ * the holder user's write right, and after such a loss U2/V3 hold through `reset-state`; the signed outcome of 4i-4
+ * carries length and last hash, so the host sees a step back. `release` is written before the decryption and counts
+ * for `max_releases` and the caps; `denied` carries the reason and the code and counts for nothing (a1 of 16.18).
  */
 
 export const JOURNAL_FILE = "journal.jsonl";
@@ -89,13 +92,27 @@ export class Journal {
     ).length;
   }
 
-  /** The text of the next line for `entry`, chained to the last one; nothing is taken until `take`. */
+  /**
+   * The text of the next line for `entry`, chained to the last one and checked as `take` checks it, so a line the next
+   * open would refuse is never written; nothing is taken until `take`. The chain fields come last: a `v` or `prev`
+   * passed in `entry` at run time cannot replace them (S2 of the 4i-1 review).
+   */
   lineFor(entry: JournalEntry): string {
-    return JSON.stringify(JournalLine.parse({ v: 1, prev: this.last, ...entry }));
+    const text = JSON.stringify(JournalLine.parse({ ...entry, v: 1, prev: this.last }));
+    this.checked(text);
+    return text;
   }
 
   /** Takes one line (without its newline) as the next of the chain. */
   take(text: string): void {
+    const line = this.checked(text);
+    this.ids.add(line.release_id);
+    if (line.kind === "release") this.releases.push(line);
+    this.last = sha256(text);
+  }
+
+  /** The line `text` holds, if it is the next of the chain; changes nothing. */
+  private checked(text: string): JournalLine {
     let value: unknown;
     try {
       value = JSON.parse(text);
@@ -108,8 +125,6 @@ export class Journal {
     const line = parsed.data;
     if (line.prev !== this.last) throw corrupt(this.path, "breaks its hash chain");
     if (this.ids.has(line.release_id)) throw corrupt(this.path, "names a release id twice");
-    this.ids.add(line.release_id);
-    if (line.kind === "release") this.releases.push(line);
-    this.last = sha256(text);
+    return line;
   }
 }

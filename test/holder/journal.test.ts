@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HolderError } from "../../src/holder/config.js";
@@ -91,6 +91,50 @@ describe("the journal's chain (B2)", () => {
     const second = JSON.stringify({ v: 1, prev: sha256(first), ...entry(1, { kind: "denied", reason: "replay", code: "sealed-holder-replay" }) });
     expect(() => Journal.read("/journal.jsonl", `${first}\n${second}\n`)).toThrow(/names a release id twice/);
   });
+
+  it.each([
+    ["a cut end", (text: string) => `${text.slice(0, -1).split("\n").slice(0, -1).join("\n")}\n`],
+    ["a changed last line", (text: string) => { const all = text.slice(0, -1).split("\n"); return `${[...all.slice(0, -1), (all.at(-1) ?? "").replace(entry(2).release_id, entry(9).release_id)].join("\n")}\n`; }],
+    ["an emptied journal", () => ""],
+  ])("residual (S1/R1, decided by the orchestrator): %s stays unseen on the holder, so the id can be decided again", async (_name, change) => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    await state.appendJournal(entry(1));
+    await state.appendJournal(entry(2, { sid: "s0002" }));
+    state.release();
+    writeFileSync(join(dir, JOURNAL_FILE), change(journalText(dir)), { mode: 0o600 });
+    const again = openState(input(dir));
+    again.release();
+    expect(again.journal().has(entry(2).release_id)).toBe(false);
+  });
+
+  it("a v or prev given in the entry at run time cannot replace the chain fields (S2)", async () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    await state.appendJournal(entry(1));
+    const forged = { ...entry(2), v: 2, prev: "f".repeat(64) } as unknown as JournalEntry;
+    expect(await state.appendJournal(forged)).toBe(true);
+    state.release();
+    const again = openState(input(dir));
+    again.release();
+    expect(again.journal().has(entry(2).release_id)).toBe(true);
+    expect(lines(dir)[1]).toMatchObject({ v: 1, prev: sha256(journalText(dir).split("\n")[0] ?? "") });
+  });
+
+  it("after an append that failed, every further append is refused until the next start (S3)", async () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    await state.appendJournal(entry(1));
+    chmodSync(join(dir, JOURNAL_FILE), 0o400);
+    await expect(state.appendJournal(entry(2))).rejects.toMatchObject({ code: "EACCES" });
+    chmodSync(join(dir, JOURNAL_FILE), 0o600);
+    await expect(state.appendJournal(entry(3))).rejects.toMatchObject({ code: "sealed-holder-journal-broken" });
+    state.release();
+    const again = openState(input(dir));
+    expect(await again.appendJournal(entry(3))).toBe(true);
+    again.release();
+    expect(lines(dir).map((line) => line.release_id)).toEqual([entry(1).release_id, entry(3).release_id]);
+  });
 });
 
 describe("the journal kept over a restart (B2)", () => {
@@ -114,6 +158,17 @@ describe("the journal kept over a restart (B2)", () => {
     const day = new Date(NOW.getTime() - 24 * 60 * 60_000);
     expect(journal.releaseCount({ scope: "acme", since: day })).toBe(2);
     expect(journal.releaseCount({ scope: "acme", sid: "s0001", since: new Date(NOW.getTime() + 1) })).toBe(0);
+  });
+
+  it("a line exactly at since counts, one a millisecond before it does not (R5)", async () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    const since = new Date("2026-11-16T10:00:00.000Z");
+    await state.appendJournal(entry(1, { at: "2026-11-16T09:59:59.999Z" }));
+    await state.appendJournal(entry(2, { at: "2026-11-16T10:00:00.000Z" }));
+    state.release();
+    expect(state.journal().releaseCount({ scope: "acme", since })).toBe(1);
+    expect(state.journal().releaseCount({ scope: "acme", since: new Date(since.getTime() + 1) })).toBe(0);
   });
 
   it("an id journaled already is not written again and answers false", async () => {
@@ -203,7 +258,7 @@ describe("hash pins, highest n and confirmation at (16.6)", () => {
     const dir = stateDir();
     const state = openState(input(dir));
     await state.pinHash({ scope: "acme", sid: "s0001", n: 1, sha256: A });
-    await state.pinHash({ scope: "acme", sid: "s0001", n: 1, sha256: B });
+    await state.pinHash({ scope: "acme", sid: "s0001", n: 1, sha256: A });
     await state.pinHash({ scope: "acme", sid: "s0001", n: 2, sha256: B });
     await state.raiseHighestN({ scope: "acme", sid: "s0001", n: 3 });
     await state.raiseHighestN({ scope: "acme", sid: "s0001", n: 2 });
@@ -226,6 +281,21 @@ describe("hash pins, highest n and confirmation at (16.6)", () => {
     expect([...again.confirmAt()].sort((a, b) => a.n - b.n)).toEqual([
       { scope: "acme", sid: "s0001", n: 1, at: "2026-11-17T09:00:00.000Z" },
       { scope: "acme", sid: "s0001", n: 2, at: "2026-11-17T07:30:00.000Z" },
+    ]);
+  });
+
+  it("another hash for a pinned version is refused with sealed-hash-pin-conflict and the first stays (S4)", async () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    await state.pinHash({ scope: "acme", sid: "s0001", n: 1, sha256: A });
+    await expect(state.pinHash({ scope: "acme", sid: "s0001", n: 1, sha256: B })).rejects.toMatchObject({ code: "sealed-hash-pin-conflict" });
+    await state.pinHash({ scope: "acme", sid: "s0001", n: 2, sha256: B });
+    state.release();
+    const again = openState(input(dir));
+    again.release();
+    expect(again.hashPins()).toEqual([
+      { scope: "acme", sid: "s0001", n: 1, sha256: A },
+      { scope: "acme", sid: "s0001", n: 2, sha256: B },
     ]);
   });
 
