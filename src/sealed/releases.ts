@@ -6,6 +6,7 @@ import { parseSignedStatement } from "./chain.js";
 import { notInFuture } from "./operation.js";
 import { countingEpoch } from "./chain-store.js";
 import { callerKey, type CallerStore } from "./caller-store.js";
+import type { ReleaseRefusal } from "./release-requests.js";
 import type { ReleaseTask } from "./channel.js";
 import { signerConfirm } from "./events.js";
 import { storedDates } from "./meta.js";
@@ -426,13 +427,26 @@ export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string,
 /**
  * The one fetch of a `caller` value by its grant (16.14 4g, 16.17 4g-4): takes the value out of the store and writes the
  * unsigned `sealed_release_delivery` row in one turn, so of two fetches at once exactly one gets it. `release-consumed`
- * once the row exists, `release-expired` when the value is gone without one (`delivery_ttl_s`, a restart). The caller
- * builds its answer from the returned buffer and zeroes it.
+ * once the row exists, `release-expired` when the value is gone without one (`delivery_ttl_s`, a restart). `withdrawn`
+ * names what changed since the outcome (`withdrawnSince`); then the value is taken out, zeroed and dropped, and its code
+ * answers. The caller builds its answer from the returned buffer and zeroes it.
  */
-export function takeCallerValue(db: Db, callers: CallerStore, scope: string, release: ReleaseView, now: Date): { ok: true; value: Buffer } | Failure<"release-consumed" | "release-expired"> {
+export function takeCallerValue(
+  db: Db,
+  callers: CallerStore,
+  scope: string,
+  release: ReleaseView,
+  now: Date,
+  withdrawn: (db: Db, release: ReleaseView) => ReleaseRefusal | undefined,
+): { ok: true; value: Buffer } | Failure<"release-consumed" | "release-expired" | ReleaseRefusal> {
   if (release.sink !== "caller" || release.outcome?.outcome !== "released") throw new Error("sealed: a caller fetch of a request not released to caller");
   if (storedReport(db, release.id) !== undefined) return failure("release-consumed");
+  const refusal = withdrawn(db, release);
   const value = callers.take(callerKey(scope, release.id), release.requesterGrant, now);
+  if (refusal !== undefined) {
+    value?.fill(0);
+    return failure(refusal);
+  }
   if (value === undefined) return failure("release-expired");
   try {
     db.prepare("INSERT INTO sealed_release_delivery (release_id, holder_id, statement, signature, delivered_at) VALUES (?, NULL, NULL, NULL, ?)").run(release.id, now.toISOString());

@@ -2,7 +2,7 @@ import type { Db } from "../db/connection.js";
 import { entryLocked, lastSignerConfirmedVersion, releasable } from "./events.js";
 import { readOperation } from "./operations.js";
 import { SEALED_REF } from "./ref.js";
-import { grantReleaseCount, HOST_CAP, operationReleaseCount, servedBy } from "./releases.js";
+import { grantReleaseCount, HOST_CAP, operationReleaseCount, servedBy, type ReleaseView } from "./releases.js";
 import { currentSubject, entityArchived } from "./subjects.js";
 
 /**
@@ -132,6 +132,19 @@ export function checkRelease(db: Db, asked: ReleaseAsked, now: Date): ReleaseChe
   const state = entryState(db, refs.signed, asked);
   if (!state.ok) return state;
   return { ok: true, op: stored.op, n: state.n, notAfter };
+}
+
+/**
+ * What may have changed between the outcome and the fetch of a `caller` value (decided by the orchestrator, 2026-11-17,
+ * 4g-4 review): the operation revoked, the entry locked, its subject archived, merged away or gone. Any of them withdraws
+ * the held value; deleted entries come with PR 8.
+ */
+export function withdrawnSince(db: Db, release: ReleaseView): ReleaseRefusal | undefined {
+  const stored = readOperation(db, release.op);
+  if (stored?.revoke !== null) return "operation-revoked";
+  if (entryLocked(db, release.entryId)) return "sealed-locked";
+  if (subjectArchived(db, release.entryId, release.n)) return "sealed-subject-archived";
+  return undefined;
 }
 
 /** At most this many requests of one grant wait at once, request and status together (4g-2). */

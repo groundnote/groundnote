@@ -64,6 +64,7 @@ interface Ready extends AppFixture {
   clock: { now: Date };
   sid: string;
   op: string;
+  entity: string;
 }
 
 async function api(f: AppFixture & { clock: { now: Date } }, method: string, path: string, payload?: unknown, email = ANNA, signal?: AbortSignal): Promise<Response> {
@@ -104,7 +105,7 @@ async function ready(options: { sinks?: string[]; autoWait?: number; callerStore
   const text = readOperation(db, op)?.text ?? "";
   const signed = await api(fx, "POST", `/v1/sealed/operations/${op}/signature?scope=acme`, { signature: sshSign(keys.online, "groundnote-sealed-op", Buffer.from(text, "utf8")) });
   expect(signed.status).toBe(200);
-  return Object.assign(fx, { sid, op });
+  return Object.assign(fx, { sid, op, entity });
 }
 
 async function request(f: Ready): Promise<string> {
@@ -604,6 +605,42 @@ describe("the sink caller", () => {
     expect(zeroed(observed[0])).toBe(false);
     expect(fetchRow(f, id)).toBeUndefined();
     expect(Buffer.from(await (await status(f, id)).arrayBuffer()).toString("hex")).toBe(HEX);
+  });
+
+  describe("decision 10: a value withdrawn between outcome and fetch is zeroed and refused", () => {
+    const revoke = (f: Ready): void => {
+      const statement = canonicalJson({ v: 1, instance: "inst-a", scope: "acme", action: "revoke-op", target: f.op, at: NOW.toISOString() });
+      f.stores.scopes.open("acme").prepare("INSERT INTO sealed_operation_revoke (op, statement, signature, signer_fingerprint, received_at) VALUES (?, ?, ?, ?, ?)").run(f.op, statement, "sig-erfunden", `SHA256:${"x".repeat(43)}`, NOW.toISOString());
+    };
+    const lock = (f: Ready): void => {
+      const statement = canonicalJson({ v: 1, instance: "inst-a", scope: "acme", action: "lock", target: f.sid, at: "2026-11-02T10:00:00Z" });
+      insert(f.stores.scopes.open("acme"), "sealed_event", { entry_id: `acme-${f.sid}`, n: null, blob_sha256: null, kind: "lock", at: "2026-11-02T10:00:00Z", by: `SHA256:${"E".repeat(43)}`, statement, signature: SIGNATURE, reason_code: null });
+    };
+    const archive = (f: Ready): void => {
+      insert(f.stores.scopes.open("acme"), "entity_version", {
+        id: f.entity, type: "person", name: "Erika Beispiel", aliases: "[]", parent_id: null, valid_from: "2026-11-01", valid_to: "2026-11-02", evidence: null,
+        changed_at: "2026-11-02T11:00:00Z", reason: "archived by a person", version: 3, status: "archived", change: "archive", channel: "approval", changed_by: "person:1",
+      });
+    };
+    const cases: [string, (f: Ready) => void, [number, string], [number, string]][] = [
+      ["a revoked operation", revoke, [403, "operation-revoked"], [403, "operation-revoked"]],
+      ["a locked entry", lock, [423, "sealed-locked"], [403, "release-denied"]],
+      ["an archived subject", archive, [409, "sealed-subject-archived"], [403, "release-denied"]],
+    ];
+    for (const [name, change, withRead, withoutRead] of cases) {
+      it(name, async () => {
+        for (const [rights, expected] of [[undefined, withRead], [["sealed-write", "sealed-release"] satisfies Right[], withoutRead]] as const) {
+          const { f, id, observed } = await released(rights === undefined ? {} : { rights: [...rights] });
+          change(f);
+          const answer = await status(f, id);
+          const json = await body(answer);
+          expect([answer.status, json.error], name).toEqual(expected);
+          if (rights !== undefined) expect(json.reason).toBeUndefined();
+          expect(zeroed(observed[0])).toBe(true);
+          expect(fetchRow(f, id)).toBeUndefined();
+        }
+      });
+    }
   });
 
   it("the locks stay: without the block nothing is asked, and without a holder a request only expires", async () => {

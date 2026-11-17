@@ -8,7 +8,7 @@ import type { Db } from "../../db/connection.js";
 import { Instant } from "../../domain/schemas.js";
 import { sealedRef } from "../../sealed/ref.js";
 import { answeredReleaseCode } from "../../sealed/refusals.js";
-import { checkRelease, WaitPlaces, type ReleaseRefusal } from "../../sealed/release-requests.js";
+import { checkRelease, WaitPlaces, withdrawnSince, type ReleaseRefusal } from "../../sealed/release-requests.js";
 import { EXPIRY_GRACE_MS, markExpired, openRelease, outcomeKey, releaseOfGrant, releasesBetween, releaseSignals, REQUEST_TTL_MS, takeCallerValue, type ReleaseView } from "../../sealed/releases.js";
 import { N, OpId, Sid, Sink } from "../../sealed/statements.js";
 import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
@@ -103,8 +103,11 @@ function handedOut(c: Context<AppEnv>, s: Scoped, release: ReleaseView, deps: Ro
   if (c.req.method !== "GET" && c.req.method !== "POST") throw new ApiError(405, "method-not-allowed");
   // A caller that went away gets nothing and takes nothing: the value stays for its next fetch (S2).
   if (c.req.raw.signal.aborted) return c.json(answerOf(release).body, 200);
-  const taken = takeCallerValue(s.db, deps.callerStore, s.scope, release, deps.now());
-  if (!taken.ok) throw new ApiError(410, taken.code);
+  const taken = takeCallerValue(s.db, deps.callerStore, s.scope, release, deps.now(), withdrawnSince);
+  if (!taken.ok) {
+    if (taken.code === "release-consumed" || taken.code === "release-expired") throw new ApiError(410, taken.code);
+    throw refusal(taken.code, s.caller.grant.rights.includes("read"));
+  }
   try {
     // `new Uint8Array` copies into memory of its own; `Buffer.from` could take a slice of the shared pool.
     const sent = new Uint8Array(taken.value);
