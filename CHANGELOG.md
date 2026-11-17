@@ -16,7 +16,7 @@ All notable changes to this project are documented here. The format follows
   a request with the served blob and epoch, takes a holder's outcome or report only from the authenticated holder,
   signed with the `signing_key` of its entry in the blob's epoch, once, and marks a request `expired` five minutes after
   `expires_at`. No route or channel path calls it yet. The export carries the release tables with every column and
-  `sealed_event` without `statement`; the format stays `groundnote-export/4`.
+  `sealed_event` without `statement` and `signature`; the format stays `groundnote-export/4`.
 
 - The reader's check of the days (architecture.md §16.14 4e-4, D434): `GET /v1/sealed/dates?ref=<ref>@<n>` (api,
   right `read`; `409 sealed-off`, the 403, `400 ref-invalid`, the grant's scope and `503 scope-locked`, `409

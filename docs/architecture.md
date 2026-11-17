@@ -1358,7 +1358,7 @@ Body `ErrorBody`. Codes are stable API.
 | 503 | `sealed-busy` | `POST /v1/sealed`: the read budget of documents has no place (`Retry-After: 90`, 16.13 3d), or the spawn budget of signed days, one place per grant and 4 per instance, has none (`Retry-After: 10`, 16.14 4e-1b); header `Retry-After` and `retry_after_s`; nothing written; the refusal of the spawn budget is logged with outcome 503 |
 | 400 | `sealed-dates-unsigned` · `sealed-dates-mismatch` · `sealed-statement-not-canonical` · `sealed-statement-invalid` · `sealed-statement-future` · `sealed-not-a-signer` · `sealed-signature-invalid` · `sealed-signature-malformed` | `POST /v1/sealed` with a client blob: a day without `dates_statement`; a `SealedDates` that is not canonical, not valid, names another instance, scope, sid, `n`, blob or day, or a strict epoch below the blob's, is dated beyond the clock plus 5 minutes, or is not signed by a signer of the strict epoch it names (16.14 4e-1b) |
 | 409 | `sealed-dates-epoch` | `POST /v1/sealed`: the `SealedDates` names a strict epoch that is not stored or that a rebase voided, at intake or when `commitSeal` reads it again (16.14 4e-1b) |
-| 400 · 404 · 409 · 422 | `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-unknown`, `version-unknown`, `sealed-operation-unknown` · `sealed-purpose-not-allowed`, `sealed-subject-archived`, `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `purpose-sensitive`, `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid` | the operation routes `/v1/sealed/operations` (16.14 4b); a grant without `read` gets `404 sealed-unknown` for `version-unknown` and `sealed-subject-archived`; `sealed-head-moved`: a strict epoch was pinned while the signature was checked |
+| 400 · 404 · 409 · 422 | `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-unknown`, `version-unknown`, `sealed-operation-unknown` · `sealed-purpose-not-allowed`, `sealed-pending`, `sealed-subject-archived`, `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `purpose-sensitive`, `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid` | the operation routes `/v1/sealed/operations` (16.14 4b); a grant without `read` gets `404 sealed-unknown` for `version-unknown`, `sealed-pending` and `sealed-subject-archived`; `sealed-pending`: the draft of a ref without `@n` whose entry has no confirmed version (16.17 4g-1, a9); `sealed-head-moved`: a strict epoch was pinned while the signature was checked |
 | 400 · 404 | `ref-invalid` · `sealed-unknown`, `version-unknown` | `GET /v1/sealed/dates` (16.14 4e-4): a ref out of form or without `@n` · an unknown sid or version, answered only after `409 sealed-off`, the right `read`, the ref, the grant's scope (`scope-not-allowed`), `503 scope-locked` and `409 sealed-scope-off` |
 | 403 | `sealed-operation-signer` | `POST /v1/sealed/operations/:op/{signature,revoke}`: the key is no signer of the strict sealing head of the scope (16.14 4a, 4b) |
 | 503 | `source-busy` | `POST /v1/sources`: the grant's or the instance's read budget has no place for the body (6.2, D429); header `Retry-After` and `retry_after_s` in seconds |
@@ -2153,7 +2153,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_version_subject` | `entry_id`, `n`, `seq`, `subject_type`, `subject_ref` (encoding below), `subject_label`, `by`, `at` | `src/sealed/store.ts`: `seq` 1 in the version's transaction (the subject sealed into the envelope), later rows only on a person's act on the approval channel: a resolution (PR 10) or a person's single confirmation (`review.via = 'single'`) whose confirmed name differs from the current label (`src/structure/review.ts` calls the store in the review's transaction; `bulk.ts` and `move-requests.ts` append none, below); a label is the entity's confirmed name, or its current name where it has none, which then is not confirmed; whether a label is confirmed is derived at every check, below | schema; 3, 10 |
 | `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: service, on a signed holder re-seal upload | schema; 3, 4 |
 | `sealed_blob_check` | `entry_id`, `n`, `gen`, `blob_sha256`, `verify_kind` (`structural`, `full`), `ok`, `holder_id`, `statement` (`SealedAttest`), `signature` (the holder's, 16.6), `checked_at` | service, storing what a holder signed | schema; 2, 4, 6 |
-| `sealed_event` | `seq` (insert order, from 0051), `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` (scope migration 0051; append-only by trigger; `n` and `blob_sha256` exactly for `confirm` and `manual-seal`; exported without `statement` until PR 8, b4 of 16.17) | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 4 (table and read only, 16.14 4g, F1; reader `src/sealed/events.ts`, 16.17 4g-1), 5, 6, 8, 10, 12 |
+| `sealed_event` | `seq` (insert order, from 0051), `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` (scope migration 0051; append-only by trigger; `n` and `blob_sha256` exactly for `confirm` and `manual-seal`; `at` at most to the millisecond; exported without `statement` and `signature` until PR 8, b4 of 16.17) | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 4 (table and read only, 16.14 4g, F1; reader `src/sealed/events.ts`, 16.17 4g-1), 5, 6, 8, 10, 12 |
 | `sealed_operation` | `op`, `statement` (`SealedOperation`), `drafted_by`, `drafted_at` | service: draft from `sealed-release` | 4 |
 | `sealed_operation_signature` | `op` (at most one row), `signature`, `signer_fingerprint`, `signed_at` | service, storing what a signer signed (route in 16.10) | 4 |
 | `sealed_operation_revoke` | `op`, `statement` (`SealedRevoke` `revoke-op`), `signature`, `signer_fingerprint`, `received_at` | service, storing what a signer signed (route in 16.10) | 4 |
@@ -2958,7 +2958,7 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 | 400 | `POST /v1/sealed` and `GET /v1/sealed/:scope/next`: `sealed-kind-unknown`, `sealed-form-mismatch`, `sealed-valid-until-not-allowed`, `sealed-subject-type`, `sealed-subject-unresolved`, `sealed-media-type`; a client blob: `sealed-blob-padding`, `sealed-blob-header`, `sealed-blob-stanza-type`, `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`, `sealed-blob-recipient-types`, `sealed-blob-unknown-tag`, `sealed-blob-tag-twice` | 3 |
 | 404 · 409 | `sealed-subject-unknown` (also for `sealed-subject-type`, `sealed-subject-archived` and `redacted` to a grant without `read`, 16.13 3b) · `sealed-subject-archived`, `redacted`, `sealed-no-sealing-head`, `sealed-kind-floor`, `sealed-head-moved`, `sealed-entry-moved`, `sealed-epoch-not-head` | 3 |
 | 400 · 409 | `POST /v1/sealed` with a day: `sealed-dates-unsigned`, `sealed-dates-mismatch`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-statement-future`, `sealed-not-a-signer`, `sealed-signature-invalid`, `sealed-signature-malformed` · `sealed-dates-epoch` | 4 (16.14 4e-1b) |
-| 400 · 403 · 404 · 409 · 422 | the operation routes: `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-operation-signer` · `sealed-operation-unknown` (and `sealed-unknown` for `version-unknown` and `sealed-subject-archived` to a grant without `read`) · `sealed-purpose-not-allowed`, `sealed-subject-archived` (also P12 in a release, 4g), `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid`. `sealed-statement-future` and `sealed-signature-invalid` answer 400 on `POST /v1/sealed` and 422 here; 5f tests each route's status as it is | 4 (16.14 4b) |
+| 400 · 403 · 404 · 409 · 422 | the operation routes: `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-operation-signer` · `sealed-operation-unknown` (and `sealed-unknown` for `version-unknown`, `sealed-pending` and `sealed-subject-archived` to a grant without `read`) · `sealed-purpose-not-allowed`, `sealed-pending` (the draft of a ref without `@n` whose entry has no confirmed version, 16.17 4g-1), `sealed-subject-archived` (also P12 in a release, 4g), `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid`. `sealed-statement-future` and `sealed-signature-invalid` answer 400 on `POST /v1/sealed` and 422 here; 5f tests each route's status as it is | 4 (16.14 4b) |
 | 404 | `release-unknown` (a `rid` of another grant; through `sealed_release_status` also of another ref, 16.15 5e) | 4 (16.14 4g); 5 |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
 | 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `replay`, `operation` | 4 |
@@ -7548,20 +7548,34 @@ bound for the store; `caller` no longer `holder-unavailable`. The part is at mos
 - a8 Revocations in the request: those of its operation (from PR 8 also of its sid); the full list through the relay. Recommended.
 - a9 A draft's unversioned ref without confirmed version: `409 sealed-pending`, as `resolve` in 5b. Recommended.
 
-(b) Coordinator.
+(b) Coordinator: b1–b4 decided as recommended (decided by the coordinator, 2026-11-17).
 
 - b1 Host cap: 20 per grant and scope in 24 hours, constant in `releases.ts`, every stored request counts (across scopes: ops table).
 - b2 `404 release-unknown` as proposed: the same for unknown, other grant, other scope, and (5e) other ref. Recommended.
 - b3 Request lifetime: the earlier of `not_after` and request plus 5 minutes, until PR 6 brings `interactive_ttl_s`. Recommended.
-- b4 Export of 4g-1 (`sealed_event.statement` omitted until PR 8). Recommended; built so in 4g-1 as an assumption until the
-  coordinator decides.
+- b4 Export of 4g-1 (`sealed_event.statement` omitted until PR 8). Recommended; built so in 4g-1, `sealed_event.signature`
+  omitted as well (S3 of the security review of 4g-1).
 
-(c) Operator.
+(c) Operator: c1 decided, no release switch (relayed by the coordinator, 2026-11-17).
 
 - c1 An extra release switch? Recommended: none. Release stays off by three locks: no `sealed` block in production until PR 8
   (`409 sealed-off`); no writer of `confirm` rows in PR 4, so outside tests every sink but `display` answers `409 sealed-pending`
   (R8); no holder serves requests before 4i; 4g-2 tests that a fresh instance with the block releases nothing. If wanted anyway:
   `sealed.release.enabled`, default false, read in 4g-2.
+
+**Invariant: release stays off by three locks** (c1, no switch of its own): (1) no `sealed` block in production until
+PR 8 (`409 sealed-off`); (2) no writer of `confirm` rows in PR 4, so outside tests every sink but `display` answers `409
+sealed-pending` (R8); (3) no holder serves requests before 4i. 4g-2 proves it with a test: a fresh instance with the block
+releases nothing.
+
+**Conditions from the reviews of 4g-1** (decided by the coordinator, 2026-11-17):
+
+- 4g-2: the release order checks `locked` beside `releasable()` (`423 sealed-locked` from PR 8, `entryLocked` already
+  reads the rows); `openRelease` refuses the blob of an epoch a stored rebase voided.
+- 4g-3: an outcome binds to the holder the request was handed to (only an always-on holder the blob's epoch names, or a
+  stored hand-over), not to any holder of the epoch; `submitOutcome` and `submitReport` spawn `ssh-keygen` under the
+  spawn budget; the test of an outcome signed with the holder's stored `auth_key` (ops `key_holder`) moves here, since
+  4g-1 has no channel and checks only a key the epoch does not name (R4).
 
 **Security focus per sub-PR.**
 
@@ -7597,7 +7611,11 @@ Choices beyond the cut, proposed for the review:
   signer confirmation with the greatest `at` (ties by `seq`) names another blob or subject, or, for an entity,
   when the current label is not confirmed or differs from its label. An `external` subject matches by system and key
   alone, since it has no label; an `unresolved` current subject never matches. `locked` follows the `lock` and `unlock`
-  rows by `at`; `deleted` comes with PR 8 from `sealed_revocation`.
+  rows by `at`, a lock holding at a tie (R1, S2); `deleted` comes with PR 8 from `sealed_revocation`. `sealed_event.at`
+  is admitted only as seconds or with exactly three fraction digits (S1): `julianday`, which orders the events, is exact
+  to the millisecond and no finer, so a finer fraction would let the insert order decide instead of the greatest `at`; a
+  comparison as fixed-width text was not chosen, since `…:00Z` and `…:00.000Z` are the same instant. A writer of PR 5
+  and 6 refuses a `SealedConfirm` with a finer `at`.
 - `releases.ts`: outcome and report codes (proposed, mapped to the channel codes of 4g-3): `sealed-outcome-holder` (not
   the authenticated holder, or one the blob's epoch names without a `signing_key`), `sealed-outcome-unknown`,
   `sealed-outcome-mismatch`, `sealed-outcome-exists`; `sealed-report-holder`, `sealed-report-unknown`,
@@ -7607,4 +7625,5 @@ Choices beyond the cut, proposed for the review:
   The released plus open count (a3) counts a request past `expires_at` that nobody marked yet as open.
 - The draft (a9): a ref without `@n` takes `lastConfirmedVersion` (signer or policy); without one `409 sealed-pending`,
   hidden as `404 sealed-unknown` from a grant without `read` like `version-unknown`.
-- Export: the three release tables with every column; `sealed_event` without `statement` (b4); format `/4`.
+- Export: the three release tables with every column; `sealed_event` without `statement` and `signature` (b4, S3);
+  format `/4`.
