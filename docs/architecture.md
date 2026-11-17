@@ -6565,9 +6565,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `LoadState`, `ActiveState`, `MainPID`, `ExecStart`, `Environment`, `UnsetEnvironment` and `EnvironmentFiles` from
   `systemctl show`, that is after every drop-in, as systemd loaded the unit; an alias (Debian's `sshd.service`, whose
   `Id` is `ssh.service`) counts once, in the command line and in `units`, where every unit stands under its `Id` (R7
-  of the review of the gaps); a unit not found, masked or broken stops the run while its sshd still runs, a
-  `MainPID` other than 0 or an `ActiveState` of active, activating, reloading or deactivating (S10, decided by the
-  orchestrator, 2026-11-17), and is skipped otherwise. `Environment=` of an sshd unit must be empty, since it could
+  of the review of the gaps); a unit not found, masked or broken stops the run, since its sshd may still run, unless
+  it is `inactive` or `failed` with a `MainPID` of 0, and is skipped then (S10, decided by the orchestrator,
+  2026-11-17; a list of the states allowed since S12, see (g)). `Environment=` of an sshd unit must be empty, since it could
   set `LD_PRELOAD` or any other variable for sshd (S9, decided by the orchestrator, 2026-11-17), and every
   `EnvironmentFile=` of the unit is read exactly once, whether `ExecStart` names a variable or not (R8/S8, decided by
   the orchestrator, 2026-11-17). A loaded unit with a `MainPID` of 0 passes only when it is `inactive` or `failed`; an active,
@@ -6647,7 +6647,52 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `-o` go to `sshd -T` like every other; another environment file setting it stops the run. RHEL 9 names the same
   file by an `Include` in `sshd_config.d/50-redhat.conf`: that exact path is the one exception of rule 7, the file
   goes through the same walk and grammar, may set only these keywords (no `Match`, no `Include`) and stands with
-  `content_sha256` in `files.sshd`. Each departure stops the run with exit 9. Proof on Debian 12 and on RHEL 8 and 9
+  `content_sha256` in `files.sshd`. Each departure stops the run with exit 9. (f) **The namespace and environment of
+  the sshd unit** (S11, decided by the orchestrator, 2026-11-17): `sshd -T` and the walk read the files as the host
+  has them, while systemd can give sshd another root, other files at a path, a hidden path or more environment; a
+  drop-in doing so was visible only by its hash in `units`. The goal is that the report shows sshd as its unit runs
+  it, not a hardening against root beyond 16.16. In the same `systemctl show` as (b) the reporter reads, for every
+  loaded sshd unit and whatever its `MainPID` (the next start applies them), these properties, each of which must be
+  empty: `RootDirectory`, `RootImage`, `BindPaths`, `BindReadOnlyPaths`, `TemporaryFileSystem`, `InaccessiblePaths`,
+  `MountImages`, `ExtensionImages` and `ExtensionDirectories` (another root, other files at a path, another `/usr` or
+  `/opt`, or a path hidden, such as a drop-in in `sshd_config.d` that sets a stricter value than sshd then applies);
+  `PassEnvironment` (variables of the manager's own process beyond `show-environment`, such as `LD_PRELOAD`);
+  `PAMName` (a PAM session of the service, whose `pam_env` sets variables from files the report does not read);
+  `WorkingDirectory` (sshd resolves a relative path of `sshd_config`, such as `TrustedUserCAKeys` or `RevokedKeys`,
+  against it, the reporter's `sshd -T` against `/`, the working directory of its own unit). `ProtectHome` must be
+  `no` or `read-only`: `yes` and `tmpfs` hide `/home` and `/root`, where the report reads each account's key files.
+  **Output of `systemctl show`** (the sources of systemd 239 and 252, read by the architect on 2026-11-17, not yet a
+  real host): `--property=` prints a property it was asked for also when it is empty, as `Name=`; a property the
+  running systemd does not know has no line and counts as empty, since that systemd cannot apply it (239, RHEL 8,
+  knows neither `MountImages`, `ExtensionImages` nor `ExtensionDirectories`); every line of a property counts. 252
+  prints `BindPaths`, `BindReadOnlyPaths`, `TemporaryFileSystem`, `MountImages` and `ExtensionImages` as their
+  entries joined by blanks; 239 prints every array of structures as `Name=[unprintable]`, empty or not. Such a line
+  is read once more by `busctl get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/<escaped Id>
+  org.freedesktop.systemd1.Service <Name>` (the `Id` with every byte other than a letter or digit written as `_` and
+  two lowercase hex digits, `ssh_2eservice`), whose answer must be an empty array: a signature beginning with `a`
+  and the count 0 (`a(ssbt) 0`); a failing `busctl` stops the run with exit 5. Every other value stops the run with
+  exit 9 and no report, the old one kept: `<unit> sets <Name>=, which changes the files, root or environment its sshd
+  sees, so the report would show another sshd than runs; remove it from the unit and its drop-ins; no report
+  written`. **Not read** (decided the same day): `ProtectSystem`, `ReadOnlyPaths`, `ReadWritePaths`, `ExecPaths` and
+  `NoExecPaths` make paths read-only or not executable and leave what sshd reads; `PrivateTmp` replaces `/tmp` and
+  `/var/tmp`, below which the walk takes no file (a level with 0777 or 1777); `PrivateDevices`, `ProtectKernelTunables`,
+  `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectControlGroups`, `ProtectProc` and `ProcSubset` touch only
+  `/dev`, `/proc`, `/sys` and the kernel's paths, from which the report takes nothing of sshd; `RootImageOptions`,
+  `RootHash`, `RootVerity`, `RootEphemeral` and `MountAPIVFS` act only together with `RootDirectory=` or
+  `RootImage=`; `LoadCredential`, `SetCredential`, `ImportCredential` and their encrypted forms give sshd only
+  `$CREDENTIALS_DIRECTORY`, which it does not read; `ExecSearchPath` cannot change the program, which (b) takes by its
+  absolute path; `User`, `Group`, `DynamicUser`, `PrivateUsers`, the capabilities, `NoNewPrivileges`,
+  `SystemCallFilter` and the MAC labels can only take rights from sshd; `UnsetEnvironment` only takes variables away
+  and is read for the three names of (b). **Residual**: `PrivateMounts=` and `MountFlags=` change only how later mounts
+  propagate; a mount that root makes inside sshd's namespace after its start stays invisible to the report, a
+  residual of root like the reload in (d). (g) **A unit that is not loaded** (S12, decided by the orchestrator,
+  2026-11-17, replacing the list of states of S10): an sshd unit whose `LoadState` is not `loaded` passes only with
+  an `ActiveState` of `inactive` or `failed` and a `MainPID` of 0, as a loaded unit without a `MainPID` passes (S4);
+  any other state, also an empty value, a missing line or a state a later systemd adds (such as `maintenance`), stops
+  the run with exit 9 and no report: `<unit> is <LoadState> while <ActiveState, or "in no state"> with MainPID <pid>;
+  only an inactive or failed unit without a MainPID may be <LoadState>, since its sshd may still run; no report
+  written`. A missing `LoadState` stays exit 5. A unit not loaded is skipped after that check, its properties of (f)
+  unread. Proof on Debian 12 and on RHEL 8 and 9
   is open: the fixtures follow the unit files of the distributions, while the content of `/etc/sysconfig/sshd`,
   `50-redhat.conf`, `opensshserver.config`, `ssh.socket` and `ssh@.service` and `systemctl show` of a template are
   built from what is known, not from a real host. Tests: `test/deploy/integrity-reporter.test.ts` (the groups "the command line of
@@ -6660,7 +6705,14 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   an earlier value kept, every refusal of S5, R3 and R4; "the state and program of the sshd unit": S4 and S6;
   "every environment file, Environment= and a unit that is gone": R8, S9, S10, R9 with exit 9 and exit 5, R10;
   "RHEL's crypto policy and the ExecStart block":
-  RHEL 8's `$CRYPTO_POLICY` passed on and pinned, RHEL 9's Include read and pinned, every refusal of (e) with exit 9),
+  RHEL 8's `$CRYPTO_POLICY` passed on and pinned, RHEL 9's Include read and pinned, every refusal of (e) with exit 9;
+  "the namespace and environment of the sshd unit and a unit that is not loaded" (S11, S12): every property of (f)
+  set, also on a stopped unit and as a second line, and `ProtectHome` `yes` and `tmpfs` stopping with exit 9 and the
+  old report kept; systemd 252's lines all empty with `ProtectHome=read-only` and the unread `PrivateTmp` and
+  `ProtectSystem` written without `busctl`; systemd 239's `[unprintable]` lines written on `busctl`'s empty arrays,
+  with the object path and interface in the log, an entry stopping with exit 9 and a failing `busctl` with exit 5; a
+  masked unit with `BindPaths` set and inactive skipped; every state of (g) other than `inactive` and `failed`, an
+  empty one and a missing line stopping, `failed` passing),
   `test/deploy/sshd-match-scan.test.ts` (RHEL 9's Include of the crypto policy passes the reader).
 - **Release hardening of 4f-1d-3** (decided by the coordinator, 2026-11-16): (a) immutable releases are a required
   repository setting before the first release (`docs/releasing.md` step 2), so `image-digest.txt` cannot be replaced
