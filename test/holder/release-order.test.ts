@@ -2,7 +2,7 @@ import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
-import { DENIALS_SUPPRESSED, DENIED_LINES_PER_OP, HOLDER_DENIALS_SUPPRESSED, HOLDER_DENIED_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, type DecisionDeps, type Passed } from "../../src/holder/release.js";
+import { DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, suppressedCode, type DecisionDeps, type Passed } from "../../src/holder/release.js";
 import { HeldRevocations, storeList, unlistedScopes, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
@@ -223,25 +223,27 @@ describe("a flood of one operation (S1 of the 4i-2 review)", () => {
     await r.close();
   });
 
-  it("after 8 host-caused denials one summary line stands for the rest, and a stop is still journaled", async () => {
+  it("after 8 sink denials one summary line stands for the rest of that code; a requester denial and a stop are still journaled", async () => {
     const r = await rig();
     const op = operationOf(r.b);
     const cheap = Array.from({ length: DENIED_LINES_PER_OP + 3 }, () => task(op, { sink: "endpoint:other-office" }));
     for (const t of cheap) expect(await decide(r, t)).toMatchObject({ code: "sealed-release-sink" });
     const journal = r.state.journal();
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-sink"]) })).toBe(DENIED_LINES_PER_OP);
-    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([DENIALS_SUPPRESSED]) })).toBe(1);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([suppressedCode("sealed-release-sink")]) })).toBe(1);
     expect(journal.has(cheap[DENIED_LINES_PER_OP]?.release_id ?? "")).toBe(true);
     expect(cheap.slice(DENIED_LINES_PER_OP + 1).filter((t) => journal.has(t.release_id))).toHaveLength(0);
+    const requester = task(op, { requester: { grant: "service:4", asserted_by: "host" } });
+    expect(await decide(r, requester)).toMatchObject({ code: "sealed-release-requester" });
+    expect(journal.has(requester.release_id)).toBe(true);
     addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
     const stopped = task(op);
     expect(await decide(r, stopped)).toMatchObject({ reason: "stopped", code: "sealed-holder-stop" });
     expect(journal.has(stopped.release_id)).toBe(true);
-    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([DENIALS_SUPPRESSED]) })).toBe(1);
     await r.close();
   });
 
-  it(`denials showing holder state have their own bound of ${String(HOLDER_DENIED_LINES_PER_OP)} and one summary line, and leave the host-caused bound untouched`, async () => {
+  it(`denials showing holder state have the bound of ${String(HOLDER_DENIED_LINES_PER_OP)} per code and one summary line, and leave the bound of another code untouched`, async () => {
     const r = await rig();
     const op = operationOf(r.b);
     addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
@@ -249,7 +251,7 @@ describe("a flood of one operation (S1 of the 4i-2 review)", () => {
     for (const t of stopped) expect(await decide(r, t)).toMatchObject({ reason: "stopped", code: "sealed-holder-stop" });
     const journal = r.state.journal();
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(HOLDER_DENIED_LINES_PER_OP);
-    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOLDER_DENIALS_SUPPRESSED]) })).toBe(1);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([suppressedCode("sealed-holder-stop")]) })).toBe(1);
     expect(stopped.slice(HOLDER_DENIED_LINES_PER_OP + 1).filter((t) => journal.has(t.release_id))).toHaveLength(0);
     const wrongSink = task(op, { sink: "endpoint:other-office" });
     expect(await decide(r, wrongSink)).toMatchObject({ code: "sealed-release-sink" });
@@ -497,16 +499,21 @@ describe("revocations (P14, B2)", () => {
   });
 });
 
+/** A bench whose pinned strict epoch floors `tax-id` to strict, so every standard request of it meets the kind floor. */
+async function floorBench(): Promise<Bench> {
+  const keys = await chainKeys();
+  const holder = keys.alwaysOn.kind === "always-on" ? keys.alwaysOn.holder : "";
+  const dir = join(tempDir("holder-release-"), "state");
+  const state = openState(stateInput({ dir, holder }));
+  await applyChains({ ctx: { keygen: KEYGEN, instance: "inst-a" }, holder, state, answer: { scopes: [{ scope: "acme", epochs: [epochOf(strictSet(keys, 1, { "tax-id": "strict" }), keys.online)] }] }, firstUse: { scope: "acme", compare: () => undefined } });
+  await state.writer.run(() => undefined);
+  state.release();
+  return { keys, other: keys, holder, signing: keys.online, dir };
+}
+
 describe("the kind floor (R1)", () => {
   it("a standard blob of a kind the pinned strict epoch floors is refused with the alarm, and nothing after the floor runs", async () => {
-    const keys = await chainKeys();
-    const holder = keys.alwaysOn.kind === "always-on" ? keys.alwaysOn.holder : "";
-    const dir = join(tempDir("holder-release-"), "state");
-    const state = openState(stateInput({ dir, holder }));
-    await applyChains({ ctx: { keygen: KEYGEN, instance: "inst-a" }, holder, state, answer: { scopes: [{ scope: "acme", epochs: [epochOf(strictSet(keys, 1, { "tax-id": "strict" }), keys.online)] }] }, firstUse: { scope: "acme", compare: () => undefined } });
-    await state.writer.run(() => undefined);
-    state.release();
-    const b: Bench = { keys, other: keys, holder, signing: keys.online, dir };
+    const b = await floorBench();
     const r = await rig({}, b);
     let after = 0;
     const t = task(operationOf(b));
@@ -514,6 +521,26 @@ describe("the kind floor (R1)", () => {
     expect(result).toMatchObject({ verdict: "denied", reason: "blob-mismatch", code: "sealed-blob-floor", alarm: "sealed-blob-floor" });
     expect(after).toBe(0);
     expect(r.state.journal().has(t.release_id)).toBe(true);
+    await r.close();
+  });
+
+  it("cap denials past their bound of one operation do not stop the floor's alarm denials of it from being journaled, however many", async () => {
+    const b = await floorBench();
+    const r = await rig({ caps: { entry: 3, scope: 20 } }, b);
+    const op = operationOf(b);
+    for (let i = 0; i < 3; i += 1) await r.state.appendJournal({ kind: "release", release_id: releaseId(), op: "op-aaaaaaaaaaa2", scope: "acme", sid: "s0001", n: 1, sink: "endpoint:tax-office", requester: "service:3", blob_sha256: "b".repeat(64), at: CLOCK.toISOString() });
+    const capped = Array.from({ length: HOLDER_DENIED_LINES_PER_OP + 3 }, () => task(op));
+    for (const t of capped) expect(await decide(r, t)).toMatchObject({ reason: "cap", code: "sealed-release-cap-entry" });
+    const journal = r.state.journal();
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-cap-entry"]) })).toBe(HOLDER_DENIED_LINES_PER_OP);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([suppressedCode("sealed-release-cap-entry")]) })).toBe(1);
+    r.deps.caps.entry = 10;
+    const floored = task(op);
+    expect(await decide(r, floored)).toMatchObject({ code: "sealed-blob-floor", alarm: "sealed-blob-floor" });
+    expect(journal.has(floored.release_id)).toBe(true);
+    const more = Array.from({ length: HOLDER_DENIED_LINES_PER_OP + 1 }, () => task(op));
+    for (const t of more) expect(await decide(r, t)).toMatchObject({ alarm: "sealed-blob-floor" });
+    expect(more.filter((t) => journal.has(t.release_id))).toHaveLength(HOLDER_DENIED_LINES_PER_OP + 1);
     await r.close();
   });
 });
