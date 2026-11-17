@@ -7033,8 +7033,10 @@ hook changes).
      review, blocker, decided by the coordinator, 2026-11-17). The way in, as the verifier confirmed: `sudo`'s
      `restore_limits()` gives the PAM session the caller's limits back, so on a stack whose `pam_limits` runs without
      `set_all` (upstream Linux-PAM, RHEL) `ulimit -S -f 0`, a small `-v`, `nice -n 19` or SCHED_IDLE before `sudo`
-     would stop or starve the spool write and curl. `su` is closed (util-linux resets FSIZE and AS itself, Debian's
-     `pam_limits` sets all), `sshd` and `login` hand on no caller's limits; the hook resets them for every service. **Residual** (S5, S6 of the security review, decided by the coordinator, 2026-11-17): the hook
+     would stop or starve the spool write and curl. For FSIZE and AS `su` is closed (util-linux resets them itself,
+     Debian's `pam_limits` sets all), but `su` hands on the caller's nice value and SCHED_IDLE (no `setpriority` in
+     `su-common.c`), so the starved CPU reaches the hook through `su` as through `sudo`; `sshd` and `login` hand on
+     no caller's limits; the hook resets them for every service. **Residual** (S5, S6 of the security review, decided by the coordinator, 2026-11-17): the hook
      is the fast way, not a reliable one. Limits of a cgroup the caller set up (`CPUQuota`, `TasksMax`, `MemoryMax` of
      a scope it started) cannot be lifted from inside, and under a starved CPU (nice 19 or SCHED_IDLE with load) the
      `timeout -s KILL 5` can kill the hook before its `renice` and `chrt` and before it writes anything: then no finding
