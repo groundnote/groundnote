@@ -388,6 +388,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-manifest.ts": { count: 8, source: "the manifest's diff and the host's heads, every string leaf through visible() (shown()); alarms after visible(); the scopes sign signs for through quoted() and the CLI's own signatures path" },
   "cli-sealed-op.ts": { count: 8, source: "the operation rendered through visible(); alarm details after visible(); pinned fingerprints" },
   "cli-sealed-pin.ts": { count: 23, source: "statements checked by the statement schemas, fingerprints computed here, the draft through printable(); a stop after visible()" },
+  "cli-sealed-setup-check.ts": { count: 1, source: "the CLI's own lines; the forwardagent value, account and path through shown(), the host argument checked to hold no blank, control or format character" },
   "cli-sealed.ts": { count: 18, source: "instance, fingerprints, times and holders of the host after visible(); statements checked by the statement schemas" },
   "cli-vector-index.ts": { count: 3, source: "scope, model and last_error of the host after visible()" },
   "doctor/run.ts": { count: 4, source: "message and remedy of each finding after visible(); the CLI's own counts" },
