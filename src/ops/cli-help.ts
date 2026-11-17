@@ -193,6 +193,11 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     about: "Exit 0 only when a green run measured this profile: a changed extractor, prompt, model, ruleset or search goes live only then (ops socket).",
     examples: ["groundnote eval check --scope acme --fingerprint <hex from eval status>"],
   },
+  "eval nutzen": {
+    usage: ["groundnote eval nutzen [--scope <s>] [--json]"],
+    about: "Runs the use watch from the service's GROUNDNOTE_EVAL_DIR/nutzen on copies of the scopes with the configured search stages and prints numbers only (ops socket); exit 0 only when every scope was measured.",
+    examples: ["groundnote eval nutzen --scope acme --json"],
+  },
   "notion verification": {
     usage: ["groundnote notion verification [--json]"],
     about: "Prints the verification token Notion sent per connector, to enter once when the webhook subscription is created (ops socket).",
