@@ -14,6 +14,7 @@ import type { RecipientSet, SealedSigner, StrictRecipientSet } from "../sealed/s
 import { JSON_FLAG } from "./cli-args.js";
 import { cliConfigPath } from "./cli-credentials.js";
 import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, visible } from "./cli-io.js";
+import { signingHolders } from "./cli-sealed-direct.js";
 import { compareFirstUse, printMismatch, readExpectation, typeExpectation, TYPED_PROMPT, typedMatches, typedValue, type Expectation } from "./cli-sealed-first-use.js";
 
 /**
@@ -67,6 +68,8 @@ interface Report {
   unchecked: { tier: string; epoch: number; code: "sealed-first-use-unchecked" } | null;
   stopped: ({ code: string; message: string } & Partial<At>) | null;
   alarm: ({ code: string } & Partial<At>) | null;
+  /** Holders with a `signing_key` that this run's pins added: each needs every revocation and a list (16.14 4h). */
+  holders_added: string[];
 }
 
 /** How one epoch ended: the walk goes on, the chain waits for a confirmation, or the person declined. */
@@ -354,6 +357,7 @@ async function firstConfirm(walk: Walk, epoch: VerifiedEpoch, raw: ExportedEpoch
 }
 
 function take(walk: Walk, epoch: VerifiedEpoch, ground: string): void {
+  const before = signingHolders(walk.pinned).map((h) => h.holder);
   if (walk.mode === "pin") {
     const stored = walk.store.pin(epoch);
     if (!stored.ok) throw new Alarm(stored.code, { tier: epoch.set.tier, epoch: epoch.set.epoch });
@@ -366,6 +370,9 @@ function take(walk: Walk, epoch: VerifiedEpoch, ground: string): void {
     walk.pinned.standard = { set: pinned.set, sha256: pinned.sha256 };
   }
   walk.report.pinned.push({ tier: epoch.set.tier, epoch: epoch.set.epoch, ground });
+  // Kept per epoch, so a run that stops later still names the holders the epochs before the stop added (16.14 4h).
+  if (walk.mode !== "pin") return;
+  for (const { holder } of signingHolders(walk.pinned)) if (!before.includes(holder) && !walk.report.holders_added.includes(holder)) walk.report.holders_added.push(holder);
 }
 
 /** One epoch: verified, shown, decided, pinned; a pin store or terminal error stops the run at this epoch. */
@@ -533,7 +540,7 @@ async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): P
   const expectation = values.expect === undefined ? undefined : readExpectation(resolve(io.cwd, values.expect), instance.data, scope.data);
   const loaded = await loadExport(values, scope.data, io, ssh);
   const root = values["pin-dir"] === undefined ? join(dirname(cliConfigPath(io)), "sealed-pins") : resolve(io.cwd, values["pin-dir"]);
-  const report: Report = { pinned: [], skipped: [], unchecked: null, stopped: null, alarm: null };
+  const report: Report = { pinned: [], skipped: [], unchecked: null, stopped: null, alarm: null, holders_added: [] };
   try {
     checkInstance(io, root, values.remote, instance.data, loaded.kind === "export" ? loaded.data.instance : loaded.set.instance);
     if (mode === "pin" && values.remote !== undefined) bindRemote(root, values.remote, instance.data);
@@ -552,6 +559,9 @@ async function runPin(mode: Mode, args: string[], io: CommandIo, ssh: string): P
     }
   }
   printReport(io, values.json, mode, report);
+  for (const holder of report.holders_added) {
+    io.stderr(`${holder} newly has a signing_key in the pinned chains and holds none of your revocations yet; send them and the list (Touch ID): groundnote sealed revocations resend --holder ${holder} --scope ${scope.data} --instance ${instance.data} --key <file>${values["pin-dir"] === undefined ? "" : ` --pin-dir ${root}`}\n`);
+  }
   if (report.alarm !== null) return EXIT.verifyFailed;
   return report.stopped === null && report.unchecked === null ? EXIT.ok : EXIT.failed;
 }

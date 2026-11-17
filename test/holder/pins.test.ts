@@ -158,10 +158,10 @@ describe("pins of the always-on holder (P4)", () => {
     state.release();
   });
 
-  it("out of a fresh state with a served scope, resume refuses with sealed-holder-fresh-unlisted (lists arrive with 4h)", async () => {
+  it("out of a fresh state with a served scope and no list, resume refuses with sealed-holder-fresh-unlisted", async () => {
     const state = await bootstrapped();
     state.release();
-    await expect(resume({ dir: state.dir, instance: "inst-a", holder, now: NOW, uid: UID, host: HOST })).rejects.toThrow("sealed-holder-fresh-unlisted");
+    await expect(resume({ dir: state.dir, instance: "inst-a", holder, now: NOW, uid: UID, host: HOST, keygen: () => KEYGEN })).rejects.toThrow("sealed-holder-fresh-unlisted");
     const again = openState({ dir: state.dir, instance: "inst-a", holder, now: NOW, uid: UID, host: HOST });
     expect(again.current().fresh).toBe(true);
     expect(again.servedScopes()).toEqual(["acme"]);

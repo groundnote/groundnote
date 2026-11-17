@@ -521,12 +521,26 @@ describe("sealed chain pin", () => {
       unchecked: null,
       stopped: { code: "sealed-pin-store-busy", message: expect.stringMatching(/standard\.lock exists/) as unknown, tier: "standard", epoch: 1 },
       alarm: null,
+      holders_added: [],
     });
     const declined = harness(dir, ["nein"]);
     let answer = "";
     const confirmed = exportFile(dir, [{ set: strictSet(1), by: online }, { set: strictSet(2), by: recovery }, { set: strictSet(3), by: online, confirmed: true }]);
     expect(await pin([...args(dir, confirmed), "--json"], { ...declined.io, stdout: (text) => (answer += text) })).toBe(EXIT.failed);
     expect(JSON.parse(answer)).toMatchObject({ pinned: [], stopped: { code: "sealed-pin-declined", tier: "strict", epoch: 3 }, alarm: null });
+  });
+
+  it("names every holder with a signing_key a pinned epoch adds and the resend it needs, sending nothing itself (16.14 4h)", async () => {
+    const dir = tempDir("groundnote-pin-");
+    expect(await pin(args(dir, exportFile(dir, [{ set: strictSet(1), by: online }])), harness(dir, typed()).io)).toBe(EXIT.ok);
+    const run = harness(dir);
+    let out = "";
+    const file = exportFile(dir, [{ set: strictSet(1), by: online }, { set: standardSet(1, 1), by: recovery }]);
+    expect(await pin([...args(dir, file), "--json"], { ...run.io, stdout: (text) => (out += text) })).toBe(EXIT.ok);
+    expect(JSON.parse(out)).toMatchObject({ pinned: [{ tier: "standard", epoch: 1 }], holders_added: [alwaysOn.holder] });
+    expect(run.err()).toContain(`${alwaysOn.holder} newly has a signing_key in the pinned chains`);
+    expect(run.err()).toContain(`groundnote sealed revocations resend --holder ${alwaysOn.holder} --scope acme --instance inst-a --key <file> --pin-dir ${join(dir, "pins")}`);
+    expect(run.err()).not.toContain(`--holder ${interactive.holder}`);
   });
 
   it("CHANGES name a holder whose kind changed under the same holder id", () => {

@@ -1,9 +1,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { openState, type OpenStateInput } from "../../src/holder/state.js";
+import { openState } from "../../src/holder/state.js";
 import type * as AtomicFile from "../../src/sealed/atomic-file.js";
-import { resetState, resume } from "../../src/holder/stop.js";
+import { resetState, resume, type ResumeInput } from "../../src/holder/stop.js";
+import { KEYGEN } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 
 // `keyholder reset-state` cut between its two writes (architecture.md §16.16, 4f-1e-2b-1 point 5): the write of
@@ -24,8 +25,8 @@ vi.mock("../../src/sealed/atomic-file.js", async (original) => {
 
 const START = new Date("2026-11-17T09:00:00.000Z");
 
-function input(dir: string): OpenStateInput {
-  return { dir, instance: "inst-a", holder: "h-abcd1234", now: START, uid: process.getuid?.() ?? -1, host: { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) } };
+function input(dir: string): ResumeInput {
+  return { dir, instance: "inst-a", holder: "h-abcd1234", now: START, uid: process.getuid?.() ?? -1, host: { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) }, keygen: () => KEYGEN };
 }
 
 const json = (dir: string, name: string): Record<string, unknown> => JSON.parse(readFileSync(join(dir, name), "utf8")) as Record<string, unknown>;
