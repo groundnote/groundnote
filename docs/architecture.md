@@ -7028,8 +7028,8 @@ hook changes).
      Not "every PAM session that becomes root" (S2): only the PAM services the line is added to; `doas` and every
      other way to root without PAM, and a PAM service left out (`runuser`, `cron`), fire no push.
   4. **Never locked out**: first of all the hook sets every inheritable resource limit, soft and hard, as root may
-     (`v`, `d`, `f`, `t`, `m`, `u` unlimited, `n` 1024, `s` 8192), then its nice value to 0 and its class to
-     SCHED_OTHER (`renice 0`, `chrt -o -p 0`, where present); a value it cannot set stops nothing (S1 of the security
+     (`v`, `d`, `f`, `t`, `m`, `u` unlimited, `n` 1024, `s` 8192), then its nice value to 0, its class to
+     SCHED_OTHER and its IO class to best-effort 4 (`renice 0`, `chrt -o -p 0`, `ionice -c 2 -n 4`, where present); a value it cannot set stops nothing (S1 of the security
      review, blocker, decided by the coordinator, 2026-11-17). The way in, as the verifier confirmed: `sudo`'s
      `restore_limits()` gives the PAM session the caller's limits back, so on a stack whose `pam_limits` runs without
      `set_all` (upstream Linux-PAM, RHEL) `ulimit -S -f 0`, a small `-v`, `nice -n 19` or SCHED_IDLE before `sudo`
@@ -7038,8 +7038,8 @@ hook changes).
      `su-common.c`), so the starved CPU reaches the hook through `su` as through `sudo`; `sshd` and `login` hand on
      no caller's limits; the hook resets them for every service. **Residual** (S5, S6 of the security review, decided by the coordinator, 2026-11-17): the hook
      is the fast way, not a reliable one. Limits of a cgroup the caller set up (`CPUQuota`, `TasksMax`, `MemoryMax` of
-     a scope it started) cannot be lifted from inside, and under a starved CPU (nice 19 or SCHED_IDLE with load) the
-     `timeout -s KILL 5` can kill the hook before its `renice` and `chrt` and before it writes anything: then no finding
+     a scope it started) cannot be lifted from inside, and under a starved CPU or disk (nice 19, SCHED_IDLE or the idle IO class, with
+     load) the `timeout -s KILL 5` can kill the hook before its `renice`, `chrt` and `ionice` and before it writes anything: then no finding
      is spooled and nothing is pushed. A finding that was written, the new root can remove before the retry timer
      sends it. The reliable way, a systemd service that reads `session opened for user root` from the journal, follows
      in 4f-2b, a PR of its own directly after 4f-2. The shebang is `#!/bin/bash -p`, so the caller's `BASH_ENV`,
@@ -7072,7 +7072,7 @@ hook changes).
     and never answers ends the run within 5 s with exit 0 and one spooled finding; no config, another key, http, no
     curl, a refusing check, a full spool and a spool that is a file each end with exit 0; `--retry` and the next push
     send oldest first; another account and `close_session` push nothing; PAM values cleaned; a caller's `ulimit -S -f 0`
-    and (Linux) `-v 18000` lifted, the push sent with no limit; `renice 0` and `chrt -o -p 0` called for its own pid
+    and (Linux) `-v 18000` lifted, the push sent with no limit; `renice 0`, `chrt -o -p 0` and `ionice -c 2 -n 4` called for its own pid
     (under `nice -n 19` on Linux), a refusing tool stopping nothing; a config open to the group refused with the finding
     spooled; no config read for a session not pushed; an account that cannot be resolved pushed; a run killed during
     the push leaves exactly one finding; a spool that is a symlink is never written through. `shellcheck` clean.

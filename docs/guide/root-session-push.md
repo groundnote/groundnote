@@ -13,11 +13,11 @@ command. A push that does not get through is spooled on the host and sent later
 **The limit, stated plainly: the push covers PAM logins only, and only through the services you add it to.** `doas`
 and every other way to root without PAM fire no push, nor does a PAM service you leave out (`runuser`, `cron`).
 Root gained through a service exploit, a container escape or membership in the `docker` group opens no PAM session
-and fires no push, and a root who is in removes the hook after the push has gone out. Resource limits, nice value and
-scheduling class the caller hands down (`sudo` gives the session the caller's limits back where `pam_limits` runs
+and fires no push, and a root who is in removes the hook after the push has gone out. Resource limits, nice value,
+scheduling class and IO class the caller hands down (`sudo` gives the session the caller's limits back where `pam_limits` runs
 without `set_all`, as upstream and on RHEL) the hook resets first. **The hook is the fast way, not a reliable one:**
 under limits of a cgroup the caller set up (`CPUQuota=`, `TasksMax=`, `MemoryMax=` of a scope the caller started) and
-under a starved CPU (a nice value of 19 or SCHED_IDLE together with load) it can be killed by its timeout before it
+under a starved CPU or disk (a nice value of 19, SCHED_IDLE or the idle IO class, together with load) it can be killed by its timeout before it
 writes anything, so no finding is spooled and nothing is pushed; and a finding it did write, the new root can remove
 before the retry timer sends it. A reliable way that reads the opened root sessions from the journal follows as a
 service of its own (architecture.md §16.16, 4f-2b). The integrity manifest
