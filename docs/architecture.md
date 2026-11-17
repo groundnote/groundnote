@@ -2153,13 +2153,13 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_version_subject` | `entry_id`, `n`, `seq`, `subject_type`, `subject_ref` (encoding below), `subject_label`, `by`, `at` | `src/sealed/store.ts`: `seq` 1 in the version's transaction (the subject sealed into the envelope), later rows only on a person's act on the approval channel: a resolution (PR 10) or a person's single confirmation (`review.via = 'single'`) whose confirmed name differs from the current label (`src/structure/review.ts` calls the store in the review's transaction; `bulk.ts` and `move-requests.ts` append none, below); a label is the entity's confirmed name, or its current name where it has none, which then is not confirmed; whether a label is confirmed is derived at every check, below | schema; 3, 10 |
 | `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: service, on a signed holder re-seal upload | schema; 3, 4 |
 | `sealed_blob_check` | `entry_id`, `n`, `gen`, `blob_sha256`, `verify_kind` (`structural`, `full`), `ok`, `holder_id`, `statement` (`SealedAttest`), `signature` (the holder's, 16.6), `checked_at` | service, storing what a holder signed | schema; 2, 4, 6 |
-| `sealed_event` | `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 4 (table and read only, 16.14 4g, F1), 5, 6, 8, 10, 12 |
+| `sealed_event` | `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` (scope migration 0051; append-only by trigger; `n` and `blob_sha256` exactly for `confirm` and `manual-seal`; exported without `statement` until PR 8, b4 of 16.17) | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 4 (table and read only, 16.14 4g, F1; reader `src/sealed/events.ts`, 16.17 4g-1), 5, 6, 8, 10, 12 |
 | `sealed_operation` | `op`, `statement` (`SealedOperation`), `drafted_by`, `drafted_at` | service: draft from `sealed-release` | 4 |
 | `sealed_operation_signature` | `op` (at most one row), `signature`, `signer_fingerprint`, `signed_at` | service, storing what a signer signed (route in 16.10) | 4 |
 | `sealed_operation_revoke` | `op`, `statement` (`SealedRevoke` `revoke-op`), `signature`, `signer_fingerprint`, `received_at` | service, storing what a signer signed (route in 16.10) | 4 |
-| `sealed_release` | `id`, `op`, `entry_id`, `n`, `sink`, `requester_grant`, `requested_at`, `expires_at` | service, for a caller with `sealed-release` | 4 |
-| `sealed_release_outcome` | `release_id`, `outcome` (`released`, `denied`, `expired`), `reason_code`, `holder_id`, `holder_sig`, `decided_at` | service, on a signed holder answer or on expiry; the holder is the author | 4 |
-| `sealed_release_delivery` | `release_id` (at most one row), `delivered_at` | service: the one fetch of a `caller` value, otherwise the holder's signed delivery report | 4 |
+| `sealed_release` | `id`, `op`, `ref` (as asked, with or without `@n`, R9), `entry_id`, `n`, `sink`, `requester_grant`, `requested_at`, `expires_at`, `blob_sha256` and `epoch` (the served blob, a blob of that version in that epoch) (scope migration 0051; append-only by trigger; exported with every column) | `src/sealed/releases.ts`, for a caller with `sealed-release` (16.17 4g-1, 4g-2) | 4 |
+| `sealed_release_outcome` | `release_id`, `outcome` (`released`, `denied`, `expired`), `reason_code`, `holder_id`, `statement` (`SealedReleaseOutcome`), `holder_sig`, `decided_at` (scope migration 0051; at most one row per release; `holder_id`, `statement` and `holder_sig` null exactly for `expired`; a signed row bound to the request's `op`, version, blob and sink by trigger; exported with every column) | `src/sealed/releases.ts`, on a signed holder answer (16.17 4g-1) or on expiry; the holder is the author | 4 |
+| `sealed_release_delivery` | `release_id` (at most one row), `holder_id`, `statement` (`SealedDelivery`), `signature` (the three null only for the one fetch of a `caller` value), `delivered_at` (scope migration 0051; only after `released`, a signed row only by the holder that released and only for a sink `endpoint:…`; exported with every column) | `src/sealed/releases.ts`: the holder's signed report for an `endpoint` (16.17 4g-1), the one fetch of a `caller` value (4g-4) | 4 |
 | `sealed_candidate` | `id`, `location` (ref + segment, no offsets), `kind`, `detector`, `checksum_ok`, `subject_ref`, `found_at`; **no value** | intake detector D | 9 |
 | `sealed_candidate_offsets` | `candidate_id` (at most one row), `start`, `end` (character offsets, retroactive candidates only) | the retroactive pass; removed only by the scrub's tombstone | 11 |
 | `sealed_candidate_verdict` | `candidate_id`, `verdict`, `at` | verifier V | 10 |
@@ -2952,7 +2952,7 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 
 | HTTP | `error` | PR |
 |---|---|---|
-| 400 · 404 · 409 | `ref-invalid` · `sealed-unknown`, `version-unknown` · `sealed-pending`, `sealed-unconfirmed` (outside `display`: a policy-confirmed version, or a current subject label that is not confirmed or differs from the label of the confirmation with the greatest `at`, 16.4, 16.6); `sealed-pending` also for `resolve` of a ref without `@n` whose entry has no confirmed version (16.15 5b) | 5; `ref-invalid`, `sealed-unknown` and `version-unknown` 4 (the latter two built in 4b, `ref-invalid` with 16.14 4e-4), `sealed-pending` and `sealed-unconfirmed` 4 (16.14 4g, F1), `sealed-pending` for `resolve` 5 (16.15 5b, decided by the coordinator, 2026-11-14) |
+| 400 · 404 · 409 | `ref-invalid` · `sealed-unknown`, `version-unknown` · `sealed-pending`, `sealed-unconfirmed` (outside `display`: a policy-confirmed version, or a current subject label that is not confirmed or differs from the label of the confirmation with the greatest `at`, 16.4, 16.6); `sealed-pending` also for `resolve` of a ref without `@n` whose entry has no confirmed version (16.15 5b), and for the draft of an operation with such a ref (16.17 4g-1, a9) | 5; `ref-invalid`, `sealed-unknown` and `version-unknown` 4 (the latter two built in 4b, `ref-invalid` with 16.14 4e-4), `sealed-pending` and `sealed-unconfirmed` 4 (16.14 4g, F1), `sealed-pending` for `resolve` 5 (16.15 5b, decided by the coordinator, 2026-11-14) |
 | 401 · 403 · 429 · 503 · 408 · 413 | shared with every route: `unauthorized` · `channel-not-allowed` (the right missing), `scope-not-allowed` · `rate-limited` · `scope-locked`, `sealed-busy` (documents being read, with `Retry-After`) · `read-timeout` · `payload-too-large`. Not listed: `429 answers-open` and `503 answers-busy` (D432) bind only answers from 1 MiB on, and no sealed route of PR 3–5 answers that much (`SealedMeta` pages, days, operations); a sealed answer that can reach it (a document through `caller`) adds them, R10 of the PR 5 cut review (review condition, decided by the orchestrator, 2026-11-14) | 3 (16.13 3b, 3d); `unauthorized`, `rate-limited` existing |
 | 409 · 400 | `sealed-off`, `sealed-scope-off` · `validation-failed` | 3 |
 | 400 | `POST /v1/sealed` and `GET /v1/sealed/:scope/next`: `sealed-kind-unknown`, `sealed-form-mismatch`, `sealed-valid-until-not-allowed`, `sealed-subject-type`, `sealed-subject-unresolved`, `sealed-media-type`; a client blob: `sealed-blob-padding`, `sealed-blob-header`, `sealed-blob-stanza-type`, `sealed-blob-stanza-shape`, `sealed-blob-stanza-count`, `sealed-blob-recipient-types`, `sealed-blob-unknown-tag`, `sealed-blob-tag-twice` | 3 |
@@ -7442,3 +7442,167 @@ with Secretive and Touch ID after the values were shown; (c3) whether and when t
 runs 4f-1e: from then on it stops at once until the reporter runs on that test host and a signed manifest is stored, and
 after 2 hours without a successful check (S4), so it is a switch on a real machine; (c4) installing the reporter on any
 host beyond the disposable VM, which needs root and comes not before 4i's proof.
+
+### 16.17 Cut of 4g (D442)
+
+**Status: 4g-1 built (2026-11-17, "As built, 4g-1" below); 4g-2, 4g-3 and 4g-4 proposed, not built.** 4g of 16.14 (release on the host) is cut into 4g-1 to 4g-4, each ending like a sub-PR of 16.13
+(`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against `origin/main`
+`e6b084dd`; scope 0051 is free on every branch. No manual proof (16.14 table: "–"); a real release first runs in the proof of 4i.
+
+| Sub-PR | Needs | Migration | Config keys admitted | Shared files (never at the same time) |
+|---|---|---|---|---|
+| 4g-1 storage, reader, single writer | 4b, 4d-1, 4e-1b | scope 0051 | – | `src/sealed/operations.ts`, `src/export/export.ts` |
+| 4g-2 release routes | 4g-1 | – | `release.auto_wait_s` | `src/auth/scope-check.ts`, `src/ops/cli-routes.ts`, `src/http/app.ts` (5b) |
+| 4g-3 channel sub-paths | 4g-2 | – | – | `src/http/keyholder-channel.ts`, `src/sealed/channel.ts` |
+| 4g-4 sink `caller` | 4g-3 | – | `release.delivery_ttl_s` | `src/http/routes/sealed-releases.ts` (5e) |
+
+**4g-1 Storage, reader, single writer.**
+- Migration `src/db/migrations/scope/0051-sealed-releases.ts`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`,
+  `sealed_event` in the shape of 16.4 plus the columns of 2.6; append-only by trigger; one outcome and one report row per release
+  (`UNIQUE release_id`); `signature` NOT NULL except for a `confirm` by `policy`; every column classified. Export: the release tables
+  with every column; `sealed_event.statement` in `OMITTED_COLUMNS` until PR 8 (Q16, as `sealed_operation.statement`); format `/4` (D421).
+- `src/sealed/events.ts`, reader only (R8): status of a version (16.6), the signer `SealedConfirm` with the greatest `at`, its label
+  against the current confirmed subject label (`subjects.ts`), the last confirmed and the last signer-confirmed version of an entry.
+- `src/sealed/releases.ts`, only writer of the three tables: open a release (ref as asked, `entry_id`, `n`, R9); take a
+  `SealedReleaseOutcome` (checked with the `signing_key` of the holder's entry in the served blob's epoch, never the `auth_key`;
+  `holder` equal to the authenticated one, S6; `op`, ref, `blob_sha256`, sink equal to the row; once); take a `SealedDelivery` (sink
+  `endpoint` only, after `released` by the same holder); mark expired (unsigned); readers by release id, grant and scope, the
+  released and open count of an operation, a grant's count in 24 hours.
+- `src/sealed/operations.ts:108`: a draft's unversioned ref resolves through `events.ts` (16.6), no longer to the newest version.
+- Tests: `test/db/migrations-0051.test.ts` (triggers refuse update, delete, a second outcome or report; gap check against 0050);
+  `test/sealed/events.test.ts` (fixtures: pending, policy never releasable, the A-B-A rule of 16.6); `test/sealed/releases.test.ts`
+  (outcome by A under B's id, signed with an `auth_key`, over another blob: refused); export test; draft of a pending-only entry.
+- Safe alone: no route, no channel path, no config key; only tests call the writer.
+
+**4g-2 Release routes.** `src/http/routes/sealed-releases.ts`: `POST /v1/sealed/:scope/:sid/releases`, `GET
+/v1/sealed/releases/:rid?scope=&wait=30`, `GET /v1/sealed/releases?scope=&from=&to=`. `src/http/app.ts`: `channelOf` maps exactly
+`/v1/sealed/releases` to `approval`; the release `POST` reads its body only after the right (`limitBodies`, as `isOperationsPath`).
+`scope-check.ts`: `request_release`, `read_release` (`sealed-release`), `audit_releases` (`decide`); `cli-routes.ts`: the three
+routes; `sealed-operations.ts:116`: `remaining_releases` from `releases.ts`; `src/config/sealed.ts`: `auto_wait_s` (20, at most 30).
+- Order (16.8, first failure answers): right → body → operation of the scope (missing, unknown, other scope: `operation-required`),
+  signed, open, not revoked, not exhausted (released plus open) → ref in it (S4: sid and version, the body's or the last
+  signer-confirmed, against the signed ref entry; a signed `@n` admits only that `n`, an unversioned one only the last
+  signer-confirmed) → requester → sink → host cap (`release-denied`, `cap`) → entry and version state (`version-unknown`,
+  `sealed-pending`, `sealed-unconfirmed`, P12 `sealed-subject-archived`; `release-denied` without `read`) → `503 holder-unavailable`
+  (`display`, `restore`, `caller` until 4g-4, a blob whose epoch names no always-on recipient) → row → wait.
+- Status: `404 release-unknown` for an unknown `rid`, another grant or scope, before any wait; `410 release-expired`; at most 4
+  waiting requests per grant (`429 rate-limited`, proposed).
+- Tests: `test/http/sealed-releases.test.ts`: every code in order, each also without `read`; S4 both cases; R9 the stored ref read
+  back after a newer confirmed version; cap 20 passes, 21 refused; an outcome written through 4g-1 with an invented holder key gives
+  200, `operation-exhausted` after `max_releases`; audit only `decide` on `approval`, an `api` token refused; off, scope off; a scope
+  named `releases` keeps `GET /v1/sealed/releases/next`; the access line without ref and body.
+- Safe alone: no holder can fetch a request yet, so every request ends `expired`; `caller` stops before the row.
+
+**4g-3 Channel sub-paths.** `src/http/keyholder-channel.ts`, message forms in `src/sealed/channel.ts`.
+- `GET /keyholder/v1/requests?wait=30`: one request per answer or 204; only to an always-on holder the served blob's epoch names;
+  one open poll per holder (`503 keyholder-busy`), bounded by the idle time of 4d-1. Body as 16.14 4g lists it (operation and
+  confirmation verbatim, requester marked host-asserted, `dates` of 4e-1b; the maps of 4j join later), plus `expires_at` (new) and
+  the revocations of its operation verbatim; this closes "with every request of 4g" of 4h.
+- `POST /keyholder/v1/outcomes` and `/keyholder/v1/deliveries`, `{statement, signature}`, through `releases.ts`, `ssh-keygen` under
+  the spawn budget; codes (proposed) `sealed-outcome-invalid` with reason, `409 sealed-outcome-exists`, `sealed-report-invalid`,
+  `409 sealed-report-exists`. A body with a plaintext part is `400 validation-failed` until 4g-4.
+- Tests: `test/http/keyholder-releases.test.ts`, a fake holder over the real listener: request bytes verbatim, `dates` null without a
+  row; a holder the epoch does not name gets nothing; an outcome signed by A over B's channel, one for a release never handed to that
+  holder, a second one: refused; a report only for `endpoint` after `released`; poll bounds; the operation's revocation in it.
+- Safe alone: no plaintext reaches the host; a real release still needs the holder of 4i.
+
+**4g-4 Sink `caller`.** `src/sealed/caller-store.ts`; the plaintext part of an outcome as a binary frame (JSON head, newline, raw
+bytes), so the value is never a string on the way in; the answer built as bytes with `Cache-Control: no-store` and
+`handling: "do-not-store"`; take once, write the report row, zero, send; `delivery_ttl_s` (30, at most 120) from the outcome; a byte
+bound for the store; `caller` no longer `holder-unavailable`. The part is at most the padded value bound: a document is always
+`strict` (`src/config/sealed.ts:43`) and no holder of PR 4 opens a `strict` blob, so the document form waits for PR 6.
+- Tests: `test/sealed/caller-store.test.ts`, `test/http/sealed-releases-caller.test.ts`: second fetch `410 release-consumed`; another
+  grant `404` and the value kept for its own; waiting `POST` and `GET` at once give it exactly once; after the hand-over and after
+  `delivery_ttl_s` a heap snapshot holds no byte run of the invented value; it is in no log, access line, `search_log`, validation
+  issue, outcome statement or `holder_sig`; a larger part refused; the header present.
+
+**Order.** 5b may start after 4g-1 (it needs `events.ts`), never beside 4g-2 (`scope-check.ts`). 4i and 5e after 4g-4.
+
+**Where the code differs from the 16.14 entry or leaves gaps** (checked 2026-11-17):
+
+1. R11: both keys come with their readers, 4g-2 (`auto_wait_s`) and 4g-4, not with 4g-1 as first proposed.
+2. A draft's unversioned ref still takes the newest version (`src/sealed/operations.ts:108`); the 4g file list omits the change. Closed by 4g-1.
+3. `remaining_releases` is still `max_releases` (`src/http/routes/sealed-operations.ts:116`).
+4. `channelOf` routes by path only, every `/v1/` path is `api` (`src/http/app.ts:130-137`): the audit route needs an exact rule.
+5. `CHANNEL_BODY_LIMIT` 64 KiB (`src/http/keyholder-channel.ts:42`) suffices for a value (512 characters,
+   `src/sealed/envelope.ts:23`); a `caller` document cannot occur in PR 4 (see 4g-4).
+6. 16.4 keeps `holder_sig` without the signed bytes (`docs/architecture.md:2161`), though `SealedReleaseOutcome` also signs ref,
+   `blob_sha256` and sink (`src/sealed/statements.ts:329`); the report row keeps no holder statement (`:2162`); `sealed_release`
+   lacks the served blob. Proposed, as `sealed_blob_check`: `statement` beside `holder_sig`; `holder_id`, `statement`, `signature`
+   (null for the `caller` fetch) on the report row; `blob_sha256`, `epoch` on the release row. New tables: not breaking. Decided (a5) and built in 4g-1.
+7. The request has no `expires_at` (`:4820-4824`): the host may mark `expired` after the holder already sent to `endpoint`.
+8. "Host cap per grant": a grant is instance-wide, the release rows are stored per scope file.
+9. JSON channel bodies (`src/http/keyholder-channel.ts:89,146`) make a value a string nobody can zero (spike S6).
+
+**Open questions, with recommendations.**
+
+(a) Orchestrator: a1–a9 decided as recommended (decided by the orchestrator, 2026-11-17).
+
+- a1 Unknown op or op of another scope: `403 operation-required`. Recommended: no existence across scopes.
+- a2 Unversioned signed ref with another `version`: `ref-not-in-operation`. Recommended, as the holder's rollback rule (16.6).
+- a3 Exhausted counts released plus open requests. Recommended: fail-closed; the holder's journal stays the real count.
+- a4 `holder-unavailable` from sink and the blob's epoch, never from presence. Recommended: deterministic, no timing signal.
+- a5 The table additions of 2.6, with a row in `docs/abweichungen.md` (D442). Recommended.
+- a6 `expires_at` in the request, `expired` marked only 5 minutes after it; condition for 4i: the holder refuses after it. Recommended.
+- a7 Binary frame for the plaintext part (2.9); the copies left counted as in 3e (R1). Recommended.
+- a8 Revocations in the request: those of its operation (from PR 8 also of its sid); the full list through the relay. Recommended.
+- a9 A draft's unversioned ref without confirmed version: `409 sealed-pending`, as `resolve` in 5b. Recommended.
+
+(b) Coordinator.
+
+- b1 Host cap: 20 per grant and scope in 24 hours, constant in `releases.ts`, every stored request counts (across scopes: ops table).
+- b2 `404 release-unknown` as proposed: the same for unknown, other grant, other scope, and (5e) other ref. Recommended.
+- b3 Request lifetime: the earlier of `not_after` and request plus 5 minutes, until PR 6 brings `interactive_ttl_s`. Recommended.
+- b4 Export of 4g-1 (`sealed_event.statement` omitted until PR 8). Recommended; built so in 4g-1 as an assumption until the
+  coordinator decides.
+
+(c) Operator.
+
+- c1 An extra release switch? Recommended: none. Release stays off by three locks: no `sealed` block in production until PR 8
+  (`409 sealed-off`); no writer of `confirm` rows in PR 4, so outside tests every sink but `display` answers `409 sealed-pending`
+  (R8); no holder serves requests before 4i; 4g-2 tests that a fresh instance with the block releases nothing. If wanted anyway:
+  `sealed.release.enabled`, default false, read in 4g-2.
+
+**Security focus per sub-PR.**
+
+- 4g-1: append-only, one outcome per release; outcome only with the authenticated holder's `signing_key`, never the `auth_key`;
+  16.6 status rules (greatest `at`, label equality, policy never releasable); no writer of `sealed_event`; the export omission.
+- 4g-2: order without existence leak, entry codes only with `read`; S4, R9; `404 release-unknown` before any wait; cap not raisable;
+  audit only `decide` on `approval`; body after the right; bounded waits; `caller` closed until 4g-4.
+- 4g-3: requests only to holders the blob's epoch names; outcome bound to request, holder and blob; poll bounded per holder and in
+  time; no plaintext accepted; the expiry race; signatures under the spawn budget; revocations verbatim.
+- 4g-4: plaintext only as a zeroed `Buffer`, once, to one grant; never in a log, statement or signature; ttl; `no-store`; byte
+  bound; copies left until spike S6 named as residual.
+
+**As built, 4g-1** (2026-11-17). Scope migration `0051-sealed-releases`, `src/sealed/events.ts`, `src/sealed/releases.ts`,
+the draft's resolution in `src/sealed/operations.ts` and the export, as cut above; no route, channel path or config key.
+Choices beyond the cut, proposed for the review:
+
+- `sealed_release` keeps `ref` (the ref as asked, with or without `@n`, R9) beside `entry_id`, `n`, `blob_sha256` and
+  `epoch`; a trigger admits only the entry's own ref, with no version or the stored one, and a blob of that version in
+  that epoch. `openRelease` takes the version's current blob itself, never one the caller names.
+- `sealed_release_outcome`: `expired` exactly with `holder_id`, `statement` and `holder_sig` null; `reason_code` exactly
+  for `denied`, from the closed list of `ReleaseReason`; a trigger binds a signed row's `op`, versioned ref, `blob_sha256`
+  and sink to the request. `sealed_release_delivery`: signed only for a sink `endpoint:…`, unsigned only for `caller`
+  (4g-4), and only after `released`, signed rows only by the holder that released.
+- `sealed_event`: `n` and `blob_sha256` exactly for `confirm` and `manual-seal`, null for `lock`, `unlock` and
+  `dismiss`; `by` an `SshFingerprint` or `policy`, `policy` only for `confirm` and exactly then without signature;
+  `statement` is never null, also for a policy confirmation (the unsigned text intake built); a `confirm` row's
+  `statement` names its `n`, blob and `at`, and its blob is one of that version.
+- `events.ts`: a confirmation counts only for the version's current blob (highest generation); a re-sealed blob keeps it
+  only through the map of 4j, so until then such a version is `pending` again (fail-closed). `releasable` answers
+  `sealed-pending` without a confirmation of the current blob, `sealed-unconfirmed` with only a policy one, or when the
+  signer confirmation with the greatest `at` (ties by insert order) names another blob or subject, or, for an entity,
+  when the current label is not confirmed or differs from its label. An `external` subject matches by system and key
+  alone, since it has no label; an `unresolved` current subject never matches. `locked` follows the `lock` and `unlock`
+  rows by `at`; `deleted` comes with PR 8 from `sealed_revocation`.
+- `releases.ts`: outcome and report codes (proposed, mapped to the channel codes of 4g-3): `sealed-outcome-holder` (not
+  the authenticated holder, or one the blob's epoch names without a `signing_key`), `sealed-outcome-unknown`,
+  `sealed-outcome-mismatch`, `sealed-outcome-exists`; `sealed-report-holder`, `sealed-report-unknown`,
+  `sealed-report-mismatch`, `sealed-report-sink`, `sealed-report-not-released`, `sealed-report-exists`; and the codes of
+  `parseSignedStatement`, `verifySshSignature` and `notInFuture`. The same bytes again store nothing and answer `stored:
+  false`, as an attestation (4e-1). `markExpired` refuses before `expires_at` plus 5 minutes (a6, `release-not-expired`).
+  The released plus open count (a3) counts a request past `expires_at` that nobody marked yet as open.
+- The draft (a9): a ref without `@n` takes `lastConfirmedVersion` (signer or policy); without one `409 sealed-pending`,
+  hidden as `404 sealed-unknown` from a grant without `read` like `version-unknown`.
+- Export: the three release tables with every column; `sealed_event` without `statement` (b4); format `/4`.

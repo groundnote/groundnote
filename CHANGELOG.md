@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Storage, reader and single writer of release on the host (architecture.md §16.17 4g-1, D442): scope migration 0051
+  adds `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery` and `sealed_event`, append-only by trigger,
+  one outcome and one report per release. `src/sealed/events.ts` reads a version's status, its signer confirmation with
+  the greatest `at` and whether that still matches the current subject and confirmed label; a policy confirmation is
+  never releasable outside `display`. `src/sealed/releases.ts` is the only writer of the three release tables: it stores
+  a request with the served blob and epoch, takes a holder's outcome or report only from the authenticated holder,
+  signed with the `signing_key` of its entry in the blob's epoch, once, and marks a request `expired` five minutes after
+  `expires_at`. No route or channel path calls it yet. The export carries the release tables with every column and
+  `sealed_event` without `statement`; the format stays `groundnote-export/4`.
+
 - The reader's check of the days (architecture.md §16.14 4e-4, D434): `GET /v1/sealed/dates?ref=<ref>@<n>` (api,
   right `read`; `409 sealed-off`, the 403, `400 ref-invalid`, the grant's scope and `503 scope-locked`, `409
   sealed-scope-off`, only then `404 sealed-unknown` or `version-unknown`; no spawn, the access line without a ref)
@@ -175,6 +185,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The draft of an operation (`POST /v1/sealed/operations`, MCP `sealed_operation_propose`) resolves a ref without `@n`
+  to the last confirmed version of its entry (architecture.md §16.6, §16.17 4g-1) instead of the newest one, so a newer
+  pending version and its label no longer enter an operation; an entry without a confirmed version answers `409
+  sealed-pending` (`404 sealed-unknown` without `read`).
 - A further quote of the same statement (D437) is checked against its source before it counts: an invented quote is
   refused as `quote-not-found` and no longer raises the number of further quotes on the approval page.
 - `sealed chain show` names for a standard epoch the signers before it as those of its predecessor's strict epoch, and a
