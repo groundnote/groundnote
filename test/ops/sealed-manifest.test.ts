@@ -98,13 +98,16 @@ const FP_ROOT = `SHA256:${"B".repeat(43)}`;
 const FP_CA = `SHA256:${"C".repeat(43)}`;
 const FP_OTHER = `SHA256:${"D".repeat(43)}`;
 
+/** A login account's own sshd values, all as the global ones (never repeated). */
+const OWN_AS_GLOBAL = { authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null };
+
 /** Accounts with root's and the admin's authorized_keys and a TrustedUserCAKeys file, every key invented. */
 const keyedAccounts = (adminKeys: string[] = [FP_ADMIN]): IntegrityValues["accounts"] => ({
   ...REPORT_VALUES.accounts,
   ca_keys: { path: "/etc/ssh/user_ca.pub", owner: "root", mode: "0644", keys: [FP_CA] },
   login: [
-    { account: "admin", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/admin/.ssh/authorized_keys", owner: "admin", mode: "0600", keys: adminKeys }], principals: [] },
-    { account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [{ path: "/root/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [FP_ROOT] }], principals: [] },
+    { account: "admin", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/admin/.ssh/authorized_keys", owner: "admin", mode: "0600", keys: adminKeys }], principals: [], ...OWN_AS_GLOBAL },
+    { account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [{ path: "/root/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [FP_ROOT] }], principals: [], ...OWN_AS_GLOBAL },
   ],
 });
 
@@ -178,6 +181,38 @@ describe("groundnote sealed manifest verify --expect (16.16 4f-1d-3, b6)", () =>
     expect(r.err).toContain('AuthorizedKeysCommand is "/usr/local/bin/keys %u": sshd accepts keys from it that no key file shows');
   });
 
+  // As built, Match blocks (decided by the orchestrator, 2026-11-16): an account's own command is the alarm as well.
+  it.each([
+    ["keys", { authorizedkeyscommand: "/usr/local/bin/keys %u" }, 'AuthorizedKeysCommand of "admin" is "/usr/local/bin/keys %u": sshd accepts keys from it that no key file shows'],
+    ["principals", { authorizedprincipalscommand: "/usr/local/bin/principals %u" }, 'AuthorizedPrincipalsCommand of "admin" is "/usr/local/bin/principals %u": sshd accepts certificates through it that no principals file shows'],
+  ] as const)("an account's own %s command other than none is the alarm", async (_name, own, line) => {
+    const accounts = keyedAccounts();
+    const withOwn = { ...accounts, login: accounts.login.map((entry) => (entry.account === "admin" ? { ...entry, ...own } : entry)) };
+    const r = await verify(pins([strict1]), manifest(1, { accounts: withOwn }), true, ["--expect", expectFile()]);
+    expect(r.code).toBe(3);
+    expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "expect" });
+    expect(r.err).toContain(line);
+  });
+
+  it("a global AuthorizedPrincipalsCommand other than none is the alarm", async () => {
+    const accounts = keyedAccounts();
+    const r = await verify(pins([strict1]), manifest(1, { accounts: { ...accounts, sshd: { ...accounts.sshd, authorizedprincipalscommand: "/usr/local/bin/principals %u" } } }), true, ["--expect", expectFile()]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('AuthorizedPrincipalsCommand is "/usr/local/bin/principals %u": sshd accepts certificates through it');
+  });
+
+  it("holds an account's own CA file to the expected CA keys as the global one", async () => {
+    const accounts = keyedAccounts();
+    const own = (keys: string[]) => ({ ...accounts, login: accounts.login.map((entry) => (entry.account === "admin" ? { ...entry, trustedusercakeys: "/etc/ssh/ca-admin.pub", ca_keys: { path: "/etc/ssh/ca-admin.pub", owner: "root", mode: "0644", keys } } : entry)) });
+    const same = await verify(pins([strict1]), manifest(1, { accounts: own([FP_CA]) }), true, ["--expect", expectFile()]);
+    expect(same.code).toBe(0);
+    const other = await verify(pins([strict1]), manifest(1, { accounts: own([FP_OTHER]) }), true, ["--expect", expectFile()]);
+    expect(other.code).toBe(3);
+    expect(JSON.parse(other.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "expect" });
+    expect(other.err).toContain(`TrustedUserCAKeys key of "admin" in the draft, not expected: "${FP_OTHER}"`);
+    expect(other.err).toContain(`TrustedUserCAKeys key of "admin" expected, not in the draft: "${FP_CA}"`);
+  });
+
   it("R2 of 4f-1d-3: a draft without TrustedUserCAKeys against an expected CA key names the missing CA key", async () => {
     const r = await verify(pins([strict1]), manifest(1, { accounts: { ...keyedAccounts(), ca_keys: null } }), true, ["--expect", expectFile()]);
     expect(r.code).toBe(3);
@@ -243,7 +278,7 @@ describe("groundnote sealed manifest verify --expect (16.16 4f-1d-3, b6)", () =>
 const operatorRefused: IntegrityValues["accounts"] = {
   ...REPORT_VALUES.accounts,
   login: [
-    { account: "operator", uid: 11, gid: 0, shell: "/sbin/nologin", key_files: [{ path: "/root/.ssh/authorized_keys", owner: null, mode: null, keys: [], refused: "unreadable" }], principals: [] },
+    { account: "operator", uid: 11, gid: 0, shell: "/sbin/nologin", key_files: [{ path: "/root/.ssh/authorized_keys", owner: null, mode: null, keys: [], refused: "unreadable" }], principals: [], authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null },
     ...REPORT_VALUES.accounts.login,
   ],
 };
@@ -315,7 +350,7 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
   });
 
   it("refuses a refused principals file the same way", async () => {
-    const accounts = { ...REPORT_VALUES.accounts, login: [{ ...REPORT_VALUES.accounts.login[0], account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [{ path: "/etc/ssh/principals/root", sha256: null, refused: "unsafe-path" as const }] }] };
+    const accounts = { ...REPORT_VALUES.accounts, login: [{ ...REPORT_VALUES.accounts.login[0], account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [{ path: "/etc/ssh/principals/root", sha256: null, refused: "unsafe-path" as const }], authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null }] };
     const r = await verify(pins([strict1]), manifest(1, { accounts }), true);
     expect(JSON.parse(r.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "refused" });
   });
@@ -362,6 +397,11 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
     const ca = await verify(pins([strict1]), manifest(1, { accounts }), true);
     expect([ca.code, JSON.parse(ca.out)]).toEqual([3, expect.objectContaining({ error: "sealed-manifest-mismatch", reason: "refused" })]);
     expect(ca.err).toContain(`"TrustedUserCAKeys": "/etc/ssh/ca.pub" refused (unsafe-path)`);
+    // As built, Match blocks: an account's own CA file from a Match User block is refused the same way.
+    const own = { ...REPORT_VALUES.accounts, login: REPORT_VALUES.accounts.login.map((entry) => ({ ...entry, trustedusercakeys: "/etc/ssh/ca-own.pub", ca_keys: { path: "/etc/ssh/ca-own.pub", owner: "root", mode: "0644", keys: [], refused: "too-large" as const } })) };
+    const ownCa = await verify(pins([strict1]), manifest(1, { accounts: own }), true);
+    expect([ownCa.code, JSON.parse(ownCa.out)]).toEqual([3, expect.objectContaining({ error: "sealed-manifest-mismatch", reason: "refused" })]);
+    expect(ownCa.err).toContain(`"root": "/etc/ssh/ca-own.pub" refused (too-large)`);
     const owned = await verify(pins([strict1]), manifest(1, { stores: [{ path: "/var/lib/docker", owner: "root", mode: "0710" }, { path: "/var/lib/docker/overlay2", owner: "dockremap", mode: "0700" }] }), true);
     expect(JSON.parse(owned.out)).toMatchObject({ error: "sealed-manifest-mismatch", reason: "store" });
     expect(owned.err).toContain(`store "/var/lib/docker/overlay2" is "dockremap" 0700`);
@@ -401,7 +441,7 @@ describe("groundnote sealed manifest verify (16.16 4f-1d)", () => {
 
   it("S5 of the review: a refused path that imitates the alarm line is shown as one quoted string", async () => {
     const path = "/root/.ssh/a refused (timeout); root: /y";
-    const accounts = { ...REPORT_VALUES.accounts, login: [{ account: "root", uid: 0, gid: 0, shell: "/bin/bash", principals: [], key_files: [{ path, owner: null, mode: null, keys: [], refused: "unreadable" as const }] }] };
+    const accounts = { ...REPORT_VALUES.accounts, login: [{ account: "root", uid: 0, gid: 0, shell: "/bin/bash", principals: [], authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null, key_files: [{ path, owner: null, mode: null, keys: [], refused: "unreadable" as const }] }] };
     const r = await verify(pins([strict1]), manifest(1, { accounts }));
     expect(r.code).toBe(3);
     expect(r.err).toContain(`"root": "/root/.ssh/a refused (timeout); root: /y" refused (unreadable)`);

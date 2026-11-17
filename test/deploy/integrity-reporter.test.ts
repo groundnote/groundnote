@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { beforeAll, describe, expect, it, type TestContext } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, type TestContext } from "vitest";
 import { IntegrityReport } from "../../src/sealed/statements.js";
+import { DEBIAN_SSHD_CONFIG } from "../support/debian-sshd-config.js";
 import { requireReporterTools } from "../support/reporter-tools.js";
 
 /**
@@ -118,7 +119,56 @@ interface FixtureOptions {
   oldReport?: string;
   /** Further `<host path>\t<ACL entry>` answers of getfacl. */
   acl?: readonly string[];
+  /** /etc/ssh/sshd_config.d/20-invented.conf (or `sshdConfName`) with this text. */
+  sshdConf?: string;
+  /** Another name in /etc/ssh/sshd_config.d for `sshdConf`. */
+  sshdConfName?: string;
+  /** A FIFO of this name in /etc/ssh/sshd_config.d. */
+  sshdFifo?: string;
+  /** /etc/ssh/sshd_config.d/30-invented.conf (or with `main` /etc/ssh/sshd_config) as a symlink to a file of this kind and mode. */
+  sshdLink?: { kind?: "file" | "fifo" | "dir" | "device"; mode?: number; way?: "plain" | "open-dir" | "hop"; closed?: boolean; sticky?: boolean; main?: boolean };
+  /** sshd_config.d without its default 10-invented.conf. */
+  sshdDirEmpty?: boolean;
+  /** Host paths of the sshd configuration with these modes, set after the tree is built. */
+  sshdModes?: Record<string, number>;
+  /** Perl code put before SSHD_PL when it reads a file of the configuration (fixture/sshd-hook). */
+  sshdHook?: string;
+  /** The listing of sshd_config.d in check_sshd_match ends with 3 (fixture/find-fails). */
+  findFails?: boolean;
+  /** `sshd -T -C user=<account>` answers per account, as a Match User block gives them. */
+  sshdAnswers?: Record<string, string>;
+  /** /etc/ssh/sshd_config with this text instead of the default. */
+  sshdMain?: string;
+  /** /etc/ssh/sshd_config.d as a symlink to a directory beside it. */
+  sshdDirLink?: boolean;
+  /** The global `sshd -T` answer with this text instead of the default. */
+  sshdGlobal?: string;
+  /** `systemctl show` answers by unit name, beside the default one of docker.service. */
+  units?: Record<string, string>;
+  /** The answer of `systemctl show-environment`. */
+  managerEnv?: string;
+  /** Further host files (an EnvironmentFile, /proc/<pid>/cmdline, nsswitch.conf, sssd.conf) with this content. */
+  hostFiles?: Record<string, string>;
+  /** Further host paths as symlinks to these (relative) targets, made after `hostFiles`. */
+  hostLinks?: Record<string, string>;
 }
+
+/** The global commands and their users, none set. */
+const SSHD_COMMANDS_NONE = { authorizedkeyscommanduser: "none", authorizedprincipalscommand: "none", authorizedprincipalscommanduser: "none" };
+
+/** A login account's own sshd values where they equal the global ones: never repeated (R3/S3). */
+const OWN_AS_GLOBAL = { authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null };
+
+/** The global `sshd -T` answer of the default fixture: a CA with a principals file, no command. */
+const SSHD_GLOBAL = "port 22\nauthorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\nauthorizedkeyscommanduser none\nauthorizedprincipalscommand none\nauthorizedprincipalscommanduser none\ntrustedusercakeys /etc/ssh/ca.pub\nauthorizedprincipalsfile /etc/ssh/principals/%u\n";
+
+/** The values of `sshd -T` every per-account answer repeats from the global one, as sshd prints all of them. */
+const SSHD_GLOBAL_REST = "authorizedkeyscommand none\nauthorizedkeyscommanduser none\nauthorizedprincipalscommand none\nauthorizedprincipalscommanduser none\ntrustedusercakeys /etc/ssh/ca.pub\n";
+
+/** The text of the file a symlink in sshd_config.d leads to (`sshdLink`). */
+const SSHD_LINK_TEXT = "PermitRootLogin no\n";
+/** The fixture's /etc/ssh/sshd_config unless `sshdMain` names another. */
+const SSHD_MAIN_DEFAULT = "AuthorizedKeysFile .ssh/authorized_keys\nInclude /etc/ssh/sshd_config.d/*.conf\n";
 
 interface Run {
   dir: string;
@@ -207,11 +257,19 @@ function shim(bin: string, log: string, name: string, body: string): void {
 function fakes(fixture: string, bin: string, log: string): void {
   const jq = real("jq");
   const answers = join(fixture, "answers");
-  for (const tool of REAL_TOOLS.filter((name) => !["bash", "perl", "stat", "sleep"].includes(name))) shim(bin, log, tool, `exec ${real(tool)} "$@"`);
+  for (const tool of REAL_TOOLS.filter((name) => !["bash", "perl", "stat", "sleep", "find"].includes(name))) shim(bin, log, tool, `exec ${real(tool)} "$@"`);
+  // find-fails: the listing of sshd_config.d that check_sshd_match reads through a process substitution ends with 3.
+  shim(bin, log, "find", [
+    `${real("find")} "$@"; rc=$?`,
+    `if [[ -e '${fixture}/find-fails' && "$1" == '${fixture}/root/etc/ssh/sshd_config.d' && "\${!#}" == -print0 ]]; then exit 3; fi`,
+    "exit $rc",
+  ].join("\n"));
   // The walk is `perl -e <walker> -- walk …`: slow makes it hang, swap moves a file once it is done. KEY_PL is
-  // `perl -e <code> -- <path> … keys|hash <rights>`: key-hook puts code of the fixture before it.
+  // `perl -e <code> -- <path> … keys|hash <rights>`: key-hook puts code of the fixture before it. SSHD_PL on a symlink
+  // is `perl -e <code> -- <path> <full path> <uid> <owners> <root>`: sshd-hook puts code before it.
   shim(bin, log, "perl", [
     `if [[ -e '${fixture}/key-hook' && "$3" == "--" && ( "\${10}" == keys || "\${10}" == hash ) ]]; then exec ${real("perl")} -e "$(<'${fixture}/key-hook')" "$@"; fi`,
+    `if [[ -e '${fixture}/sshd-hook' && "$3" == "--" && $# -eq 8 && "$8" == '${fixture}/root' ]]; then exec ${real("perl")} -e "$(<'${fixture}/sshd-hook')" "$@"; fi`,
     'if [[ "$3" != "--" || "$4" != "walk" ]]; then exec ' + real("perl") + ' "$@"; fi',
     `if [[ -e '${fixture}/slow' ]]; then exec ${real("sleep")} 600; fi`,
     `if [[ -e '${fixture}/kill-walk' ]]; then kill -KILL $$; fi`,
@@ -242,8 +300,26 @@ function fakes(fixture: string, bin: string, log: string): void {
     `if [[ -f '${fixture}/kill-jq' ]]; then read -r program <'${fixture}/kill-jq'; for a; do [[ $a == "$program" ]] && kill -KILL $$; done; fi`,
     `exec ${jq} "$@"`,
   ].join("\n"));
-  shim(bin, log, "sshd",`A='${answers}'\nif [[ $# -eq 3 && -e "$A/sshd-T-\${3#user=}" ]]; then exec ${real("cat")} "$A/sshd-T-\${3#user=}"; fi\nexec ${real("cat")} "$A/sshd-T"`);
-  shim(bin, log, "systemctl", `A='${answers}/units'\nif [[ -e "$A/$4" ]]; then exec ${real("cat")} "$A/$4"; fi\nprintf 'FragmentPath=\\nDropInPaths=\\n'`);
+  // `sshd -T [-o …] -C user=<account>` answers per account; the -o options of the sshd unit stand before -C.
+  const sshdBody = [
+    `A='${answers}'`,
+    'u=""; for a; do if [[ $a == user=* ]]; then u=${a#user=}; fi; done',
+    `if [[ -n $u && -e "$A/sshd-T-$u" ]]; then exec ${real("cat")} "$A/sshd-T-$u"; fi`,
+    `exec ${real("cat")} "$A/sshd-T"`,
+  ].join("\n");
+  shim(bin, log, "sshd", sshdBody);
+  // The reporter runs the sshd of the unit by its path (S6), in a fixture below its root, logged under that path.
+  for (const path of ["/usr/sbin/sshd", "/usr/bin/sshd"]) {
+    mkdirSync(join(fixture, "root", dirname(path)), { recursive: true, mode: 0o755 });
+    writeFileSync(join(fixture, "root", path), `#!${real("bash")}\nprintf '%s\\0' ${path} "$@" >>'${log}'\nprintf '\\n' >>'${log}'\n${sshdBody}\n`, { mode: 0o755 });
+  }
+  // A unit without an answer is not there (LoadState=not-found); show-environment answers manager-env or nothing.
+  shim(bin, log, "systemctl", [
+    `A='${answers}/units'`,
+    `if [[ $1 == show-environment ]]; then if [[ -f '${answers}/manager-env' ]]; then exec ${real("cat")} '${answers}/manager-env'; fi; exit 0; fi`,
+    `if [[ -f "$A/$4" ]]; then exec ${real("cat")} "$A/$4"; fi`,
+    "printf 'FragmentPath=\\nActiveState=inactive\\nMainPID=0\\nDropInPaths=\\nLoadState=not-found\\n'",
+  ].join("\n"));
   shim(bin, log, "getent", `exec ${real("cat")} '${answers}'/"$1"`);
   shim(bin, log, "findmnt", `exec ${real("cat")} '${answers}/findmnt.json'`);
   shim(bin, log, "id", `exec ${real("cat")} '${answers}'/id-G-"$3"`);
@@ -270,8 +346,32 @@ function tree(root: string, options: FixtureOptions): void {
   if (key !== null) put(root, "/etc/groundnote/integrity-reporter.key", key, options.keyMode ?? 0o600);
   if (options.oldReport !== undefined) put(root, "/var/lib/groundnote-integrity/report.json", options.oldReport);
   put(root, "/usr/local/sbin/groundnote-integrity-report", "#!/bin/bash\n# invented copy\n", 0o755);
-  put(root, "/etc/ssh/sshd_config", "AuthorizedKeysFile .ssh/authorized_keys\nInclude /etc/ssh/sshd_config.d/*.conf\n");
-  put(root, "/etc/ssh/sshd_config.d/10-invented.conf", "PasswordAuthentication no\n");
+  const sshdMain = options.sshdMain ?? SSHD_MAIN_DEFAULT;
+  if (options.sshdLink?.main !== true) put(root, "/etc/ssh/sshd_config", sshdMain);
+  const confDir = options.sshdDirLink === true ? "/etc/ssh/invented-conf.d" : "/etc/ssh/sshd_config.d";
+  if (options.sshdDirEmpty === true) mkdirSync(join(root, confDir), { recursive: true });
+  else put(root, `${confDir}/10-invented.conf`, "PasswordAuthentication no\n");
+  if (options.sshdDirLink === true) symlinkSync("invented-conf.d", join(root, "etc/ssh/sshd_config.d"));
+  if (options.sshdConf !== undefined) put(root, `${confDir}/${options.sshdConfName ?? "20-invented.conf"}`, options.sshdConf);
+  if (options.sshdFifo !== undefined) expect(spawnSync("mkfifo", ["-m", "0644", join(root, confDir, options.sshdFifo)]).status).toBe(0);
+  if (options.sshdLink !== undefined) {
+    const { kind = "file", mode = 0o644, way = "plain", closed = false, sticky = false, main = false } = options.sshdLink;
+    // The file sits in /etc/ssh, or in /etc/ssh/invented-open (0777, 1777 when `sticky`, 0755 when `closed`) for `open-dir`;
+    // `hop` leads to /etc/ssh/invented-target through a symlink in that directory.
+    const file = way === "open-dir" ? "/etc/ssh/invented-open/target" : "/etc/ssh/invented-target";
+    if (way !== "plain") mkdirSync(join(root, "etc/ssh/invented-open"));
+    if (kind === "file") put(root, file, main ? sshdMain : SSHD_LINK_TEXT, mode);
+    if (kind === "fifo") expect(spawnSync("mkfifo", ["-m", "0644", join(root, file)]).status).toBe(0);
+    if (kind === "dir") mkdirSync(join(root, file));
+    if (way === "hop") symlinkSync("../invented-target", join(root, "etc/ssh/invented-open/hop"));
+    if (way !== "plain") chmodSync(join(root, "etc/ssh/invented-open"), closed ? 0o755 : sticky ? 0o1777 : 0o777);
+    const up = main ? "" : "../";
+    const text = kind === "device" ? "/dev/null" : `${up}${{ plain: "invented-target", "open-dir": "invented-open/target", hop: "invented-open/hop" }[way]}`;
+    symlinkSync(text, join(root, main ? "etc/ssh/sshd_config" : join(confDir, "30-invented.conf")));
+  }
+  for (const [path, mode] of Object.entries(options.sshdModes ?? {})) chmodSync(join(root, path), mode);
+  // Debian's own nsswitch.conf: passwd from files and systemd, so a Match User block holds as written (as built, gaps).
+  put(root, "/etc/nsswitch.conf", "passwd: files systemd\ngroup: files systemd\n");
   put(root, "/etc/pam.d/sshd", "@include common-auth\n");
   put(root, "/etc/shadow-fake", "invented-shadow-content\n", 0o600);
   symlinkSync("/etc/shadow-fake", join(root, "etc/pam.d/evil"));
@@ -321,8 +421,11 @@ function answers(fixture: string, options: FixtureOptions): void {
   writeFileSync(join(a, "docker-info.json"), JSON.stringify({ DockerRootDir: "/var/lib/docker", Driver: "overlay2" }));
   writeFileSync(join(a, "passwd"), ["root:x:0:0:root:/root:/bin/bash", "daemon:x:1:1::/usr/sbin:/usr/sbin/nologin", "alice:x:1000:1000::/home/alice:/bin/bash", "bob:x:1001:999::/home/bob:/bin/bash", "toor:x:0:0::/root:/bin/sh", ...(options.passwd ?? []), ""].join("\n"));
   writeFileSync(join(a, "group"), ["root:x:0:", "disk:x:6:alice", "sudo:x:27:alice", "staff:x:50:", "docker:x:999:", "alice:x:1000:", ""].join("\n"));
-  writeFileSync(join(a, "sshd-T"), "port 22\nauthorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\ntrustedusercakeys /etc/ssh/ca.pub\nauthorizedprincipalsfile none\n");
-  writeFileSync(join(a, "sshd-T-alice"), "authorizedkeysfile .ssh/authorized_keys /etc/ssh/keys/%u\nauthorizedprincipalsfile none\n");
+  writeFileSync(join(a, "sshd-T"), options.sshdGlobal ?? SSHD_GLOBAL);
+  writeFileSync(join(a, "sshd-T-alice"), `authorizedkeysfile .ssh/authorized_keys /etc/ssh/keys/%u\nauthorizedprincipalsfile none\n${SSHD_GLOBAL_REST}`);
+  for (const [account, text] of Object.entries(options.sshdAnswers ?? {})) writeFileSync(join(a, `sshd-T-${account}`), text);
+  for (const [unit, text] of Object.entries(options.units ?? {})) writeFileSync(join(a, "units", unit), text);
+  if (options.managerEnv !== undefined) writeFileSync(join(a, "manager-env"), options.managerEnv);
   // `id -G` of the accounts whose files a switching run opens with their rights.
   writeFileSync(join(a, "id-G-alice"), "1000\n");
   writeFileSync(join(a, "id-G-bob"), "999 1001\n");
@@ -350,6 +453,12 @@ function makeFixture(options: FixtureOptions = {}): string {
   mkdirSync(root, { mode: 0o755 });
   mkdirSync(join(fixture, "bin"));
   tree(root, options);
+  for (const [path, text] of Object.entries(options.hostFiles ?? {})) put(root, path, text);
+  for (const [path, target] of Object.entries(options.hostLinks ?? {})) {
+    mkdirSync(dirname(join(root, path)), { recursive: true, mode: 0o755 });
+    rmSync(join(root, path), { force: true });
+    symlinkSync(target, join(root, path));
+  }
   answers(fixture, options);
   fakes(fixture, join(fixture, "bin"), join(fixture, "argv.log"));
   writeFileSync(join(fixture, "argv.log"), "");
@@ -368,6 +477,8 @@ function makeFixture(options: FixtureOptions = {}): string {
   if (options.killWalk === true) writeFileSync(join(fixture, "kill-walk"), "");
   if (options.switchRights === true) writeFileSync(join(fixture, "switch"), "");
   if (options.keyHook !== undefined) writeFileSync(join(fixture, "key-hook"), options.keyHook);
+  if (options.sshdHook !== undefined) writeFileSync(join(fixture, "sshd-hook"), options.sshdHook);
+  if (options.findFails === true) writeFileSync(join(fixture, "find-fails"), "");
   if (options.killJq !== undefined) writeFileSync(join(fixture, "kill-jq"), `${options.killJq}\n`);
   if (options.walkMemoryMib !== undefined) writeFileSync(join(fixture, "walk-memory-mib"), `${String(options.walkMemoryMib)}\n`);
   if (options.swapAfterWalk !== undefined) writeFileSync(join(fixture, "swap"), `${options.swapAfterWalk.join(" ")}\n`);
@@ -378,7 +489,7 @@ function makeFixture(options: FixtureOptions = {}): string {
   if (hardlinks !== null) put(root, "/proc/sys/fs/protected_hardlinks", hardlinks);
   if (options.bobKeys !== undefined) bobKeyFile(root, options.bobKeys);
   if (options.bobKeysUnseen === true) {
-    writeFileSync(join(fixture, "answers", "sshd-T-bob"), "authorizedkeysfile /mnt/nosuidfs/keys/%u\nauthorizedprincipalsfile none\n");
+    writeFileSync(join(fixture, "answers", "sshd-T-bob"), `authorizedkeysfile /mnt/nosuidfs/keys/%u\nauthorizedprincipalsfile none\n${SSHD_GLOBAL_REST}`);
     put(root, "/mnt/nosuidfs/keys/bob", `${KEYS.root.line}\n`, 0o600);
     // The walk prunes the nosuid mount, so only the key file's own check meets the missing search right.
     chmodSync(join(root, "mnt/nosuidfs/keys"), 0o000);
@@ -391,7 +502,7 @@ function makeFixture(options: FixtureOptions = {}): string {
 
 function bobPrincipalsFile(fixture: string, kind: NonNullable<FixtureOptions["bobPrincipals"]>): void {
   const root = join(fixture, "root");
-  writeFileSync(join(fixture, "answers", "sshd-T-bob"), "authorizedkeysfile .ssh/authorized_keys\nauthorizedprincipalsfile .ssh/principals\n");
+  writeFileSync(join(fixture, "answers", "sshd-T-bob"), `authorizedkeysfile .ssh/authorized_keys\nauthorizedprincipalsfile .ssh/principals\n${SSHD_GLOBAL_REST}`);
   if (kind === "symlinked-ssh") {
     // alice's directory (owners table) with a principals file bob cannot read, and bob's ~/.ssh pointing into it.
     put(root, "/home/alice/sshdir/principals", "invented-principal-of-alice\n", 0o600);
@@ -471,11 +582,19 @@ function needs(ctx: TestContext, reason: string | null): void {
   if (skip !== null) ctx.skip(skip);
 }
 
-/** A chain of `levels` directories named `name` below `cwd`, with a setuid file `s` on level `at` or on every level. */
+/**
+ * A chain of `levels` directories named `name` below `cwd`, with a setuid file `s` on level `at` or on every level. The
+ * test takes it down itself when it ends, level by level and relative to each, since its full path passes PATH_MAX and
+ * a removal by path fails with ENAMETOOLONG (R4).
+ */
 function nest(cwd: string, levels: number, name: string, at: number | "all" = 0): void {
   mkdirSync(cwd, { recursive: true });
   const level = at === "all" ? "1" : `$i == ${String(at)}`;
   const code = `for my $i (1 .. ${String(levels)}) { mkdir("${name}") or die "$!"; chdir("${name}") or die "$!"; next unless ${level}; open(my $f, ">", "s") or die "$!"; print $f "setuid of root\\n"; close($f); chmod(04755, "s") or die "$!"; }`;
+  onTestFinished(() => {
+    const down = `my $depth = 0; while (-d "${name}") { chdir("${name}") or die "$!"; $depth++; } for (1 .. $depth) { unlink("s"); chdir("..") or die "$!"; rmdir("${name}") or die "$!"; }`;
+    expect(spawnSync(real("perl"), ["-e", down], { cwd, encoding: "utf8" }).status).toBe(0);
+  });
   expect(spawnSync(real("perl"), ["-e", code], { cwd, encoding: "utf8" }).status).toBe(0);
 }
 
@@ -580,11 +699,11 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
     expect(accounts.uid0).toEqual(["root", "toor"]);
     expect(accounts.root_groups).toEqual([{ group: "disk", members: ["alice"] }, { group: "sudo", members: ["alice"] }]);
     expect(report.values.docker_group).toEqual(["bob"]);
-    expect(accounts.sshd).toEqual({ authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "/etc/ssh/ca.pub", authorizedprincipalsfile: "none" });
+    expect(accounts.sshd).toEqual({ authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "/etc/ssh/ca.pub", authorizedprincipalsfile: "/etc/ssh/principals/%u", ...SSHD_COMMANDS_NONE });
     expect(accounts.ca_keys).toEqual({ path: "/etc/ssh/ca.pub", owner: "root", mode: "0644", keys: [KEYS.ca.fingerprint] });
     expect(accounts.login.map((l) => l.account)).toEqual(["alice", "bob", "root", "toor"]);
     const alice = accounts.login[0];
-    expect(alice).toMatchObject({ uid: 1000, gid: 1000, shell: "/bin/bash", principals: [] });
+    expect(alice).toMatchObject({ uid: 1000, gid: 1000, shell: "/bin/bash", principals: [], ...OWN_AS_GLOBAL });
     expect(alice?.key_files).toEqual([
       { path: "/home/alice/.ssh/authorized_keys", owner: "alice", mode: "0600", keys: [KEYS.alice.fingerprint] },
       { path: "/etc/ssh/keys/alice", owner: "root", mode: "0644", keys: [KEYS.aliceExtra.fingerprint] },
@@ -624,7 +743,7 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
   // passwd(5): an empty shell is /bin/sh, so the account stands like one with a login shell, keys or not (R40).
   it("lists an account with an empty shell and no key file as one with a login shell", () => {
     const login = parsed(run(makeFixture({ passwd: ["quiet:x:1004:1004::/home/quiet:"] }))).values.accounts.login;
-    expect(login.find((l) => l.account === "quiet")).toEqual({ account: "quiet", uid: 1004, gid: 1004, shell: "", key_files: [], principals: [] });
+    expect(login.find((l) => l.account === "quiet")).toEqual({ account: "quiet", uid: 1004, gid: 1004, shell: "", key_files: [], principals: [], ...OWN_AS_GLOBAL });
   });
 
   // Every level of the path and the file itself are opened by openat2 with RESOLVE_NO_MAGICLINKS, the levels as O_PATH
@@ -710,7 +829,7 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
 
   it("names fragment, a drop-in under /run and an EnvironmentFiles entry per unit (S2)", () => {
     const units = report.values.units;
-    expect(units.map((u) => u.unit)).toEqual(["containerd.service", "docker.service", "docker.socket", "groundnote-integrity-report.service", "groundnote-integrity-report.timer", "groundnote-nightly.service", "ssh.service", "ssh.socket"]);
+    expect(units.map((u) => u.unit)).toEqual(["containerd.service", "docker.service", "docker.socket", "groundnote-integrity-report.service", "groundnote-integrity-report.timer", "groundnote-nightly.service", "ssh.service", "ssh.socket", "sshd.service", "sshd.socket"]);
     const docker = units[1];
     expect(docker?.fragment?.path).toBe("/lib/systemd/system/docker.service");
     expect(docker?.drop_ins.map((f) => f.path)).toEqual(["/run/systemd/system/docker.service.d/50-invented.conf"]);
@@ -1161,6 +1280,248 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
     expect(leftovers(result)).toEqual([]);
   }, 120_000);
 
+  // As built, Match blocks: `sshd -T -C user=<account>` resolves a Match User or Group block, so its values stand per
+  // account, and an account whose command or CA differs from the global one is listed whatever its shell.
+  it("lists the commands and TrustedUserCAKeys per account as a Match User or Group block sets them", () => {
+    const own = (values: { akc?: string; akcu?: string; apc?: string; apcu?: string; tuc?: string }): string =>
+      `authorizedkeysfile .ssh/authorized_keys\nauthorizedprincipalsfile /etc/ssh/principals/%u\nauthorizedkeyscommand ${values.akc ?? "none"}\nauthorizedkeyscommanduser ${values.akcu ?? "none"}\nauthorizedprincipalscommand ${values.apc ?? "none"}\nauthorizedprincipalscommanduser ${values.apcu ?? "none"}\ntrustedusercakeys ${values.tuc ?? "/etc/ssh/ca.pub"}\n`;
+    const fixture = makeFixture({
+      passwd: ["tunnel:x:1002:1002::/home/tunnel:/usr/sbin/nologin", "certs:x:1003:1003::/home/certs:/usr/sbin/nologin", "runner:x:1004:1004::/home/runner:/usr/sbin/nologin"],
+      sshdConf: "Match User alice\n  TrustedUserCAKeys /etc/ssh/ca-alice.pub\nMatch Group tunnelers\n  AuthorizedKeysCommand /usr/local/bin/invented-keys %u\n  AuthorizedKeysCommandUser invented-keys\nMatch User certs\n  AuthorizedPrincipalsCommand /usr/local/bin/invented-principals %u\nMatch User runner\n  AuthorizedPrincipalsCommandUser invented-principals\n",
+      sshdAnswers: {
+        alice: own({ tuc: "/etc/ssh/ca-alice.pub" }),
+        tunnel: own({ akc: "/usr/local/bin/invented-keys %u", akcu: "invented-keys" }),
+        certs: own({ apc: "/usr/local/bin/invented-principals %u" }),
+        runner: own({ apcu: "invented-principals" }),
+      },
+    });
+    put(join(fixture, "root"), "/etc/ssh/ca-alice.pub", `${KEYS.rootOnly.line}\n`);
+    const accounts = parsed(run(fixture)).values.accounts;
+    expect(accounts.sshd).toMatchObject({ authorizedkeyscommand: "none", trustedusercakeys: "/etc/ssh/ca.pub" });
+    expect(accounts.login.find((l) => l.account === "alice")).toMatchObject({
+      authorizedkeyscommand: null,
+      trustedusercakeys: "/etc/ssh/ca-alice.pub",
+      ca_keys: { path: "/etc/ssh/ca-alice.pub", owner: "root", mode: "0644", keys: [KEYS.rootOnly.fingerprint] },
+    });
+    const bare = { key_files: [], principals: [], ...OWN_AS_GLOBAL };
+    expect(accounts.login.find((l) => l.account === "tunnel")).toEqual({
+      ...bare, account: "tunnel", uid: 1002, gid: 1002, shell: "/usr/sbin/nologin",
+      authorizedkeyscommand: "/usr/local/bin/invented-keys %u", authorizedkeyscommanduser: "invented-keys",
+    });
+    expect(accounts.login.find((l) => l.account === "certs")).toEqual({
+      ...bare, account: "certs", uid: 1003, gid: 1003, shell: "/usr/sbin/nologin", authorizedprincipalscommand: "/usr/local/bin/invented-principals %u",
+    });
+    expect(accounts.login.find((l) => l.account === "runner")).toEqual({
+      ...bare, account: "runner", uid: 1004, gid: 1004, shell: "/usr/sbin/nologin", authorizedprincipalscommanduser: "invented-principals",
+    });
+    expect(accounts.login.map((l) => l.account)).not.toContain("daemon");
+  });
+
+  it.each([
+    ["keys", "authorizedkeyscommand /usr/local/bin/invented-keys %u\nauthorizedkeyscommanduser invented-keys\nauthorizedprincipalscommand none\nauthorizedprincipalscommanduser none\n"],
+    ["principals", "authorizedkeyscommand none\nauthorizedkeyscommanduser none\nauthorizedprincipalscommand /usr/local/bin/invented-principals %u\nauthorizedprincipalscommanduser invented-principals\n"],
+  ] as const)("pins the global %s command and lists every account while it is not none, without repeating it", (_name, commands) => {
+    const fixture = makeFixture({ sshdGlobal: `port 22\nauthorizedkeysfile .ssh/authorized_keys\n${commands}trustedusercakeys /etc/ssh/ca.pub\nauthorizedprincipalsfile /etc/ssh/principals/%u\n` });
+    const accounts = parsed(run(fixture)).values.accounts;
+    const global = Object.fromEntries(commands.trim().split("\n").map((line) => [line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1)]));
+    expect(accounts.sshd).toEqual({ authorizedkeysfile: ".ssh/authorized_keys", trustedusercakeys: "/etc/ssh/ca.pub", authorizedprincipalsfile: "/etc/ssh/principals/%u", ...global });
+    expect(accounts.login.find((l) => l.account === "daemon")).toEqual({ account: "daemon", uid: 1, gid: 1, shell: "/usr/sbin/nologin", key_files: [], principals: [], ...OWN_AS_GLOBAL });
+  });
+
+  // S4: a CA without a principals file takes a certificate that names the account, so sshd lets every account in.
+  it.each([
+    ["/etc/ssh/ca.pub", "none", true],
+    ["/etc/ssh/ca.pub", "/etc/ssh/principals/%u", false],
+    ["none", "none", false],
+  ] as const)("with TrustedUserCAKeys %s and AuthorizedPrincipalsFile %s lists every account: %s (S4)", (ca, principals, every) => {
+    const global = SSHD_GLOBAL.replace("trustedusercakeys /etc/ssh/ca.pub", `trustedusercakeys ${ca}`).replace("authorizedprincipalsfile /etc/ssh/principals/%u", `authorizedprincipalsfile ${principals}`);
+    const login = parsed(run(makeFixture({ sshdGlobal: global }))).values.accounts.login;
+    expect(login.map((l) => l.account).includes("daemon")).toBe(every);
+  });
+
+  // R3/S3: about 30 system accounts of a Debian host under a global command stay far below the 32 KiB of a manifest.
+  it("keeps a Debian host's system accounts under a global command below 32 KiB", () => {
+    const system = Array.from({ length: 30 }, (_, i) => `sys${String(i).padStart(2, "0")}:x:${String(100 + i)}:${String(100 + i)}::/nonexistent:/usr/sbin/nologin`);
+    const global = SSHD_GLOBAL.replace("authorizedkeyscommand none", "authorizedkeyscommand /usr/local/bin/invented-keys %u");
+    const result = run(makeFixture({ passwd: system, sshdGlobal: global }));
+    const login = parsed(result).values.accounts.login;
+    expect(login.filter((l) => l.account.startsWith("sys"))).toHaveLength(30);
+    expect(Buffer.byteLength(result.report ?? "", "utf8")).toBeLessThan(32 * 1024);
+  }, 120_000);
+
+  it("names a global command as the cause when it lists more accounts than a report holds", () => {
+    const many = Array.from({ length: 260 }, (_, i) => `sys${String(i).padStart(3, "0")}:x:${String(2000 + i)}:${String(2000 + i)}::/nonexistent:/usr/sbin/nologin`);
+    const global = SSHD_GLOBAL.replace("authorizedprincipalscommand none", "authorizedprincipalscommand /usr/local/bin/invented-principals %u");
+    const result = run(makeFixture({ passwd: many, sshdGlobal: global, oldReport: "old\n" }));
+    expect(result.status).toBe(7);
+    expect(result.stderr).toContain("more than the 256 a report holds: a global command lists every account");
+    expect(result.report).toBe("old\n");
+  }, 300_000);
+
+  it.each([
+    ["AuthorizedKeysCommand under Match Address", "Match Address 192.0.2.0/24\n  AuthorizedKeysCommand /usr/local/bin/invented-keys %u\n", "line 2: AuthorizedKeysCommand in the Match block of /etc/ssh/sshd_config.d/20-invented.conf line 1"],
+    ["AuthorizedPrincipalsCommand under Match RDomain", "Match RDomain invented\n  AuthorizedPrincipalsCommand /usr/local/bin/invented-principals %u\n", "line 2: AuthorizedPrincipalsCommand in the Match block"],
+    ["AuthorizedKeysCommandUser under Match LocalAddress", "Match LocalAddress 203.0.113.5\n  AuthorizedKeysCommandUser invented-keys\n", "line 2: AuthorizedKeysCommandUser in the Match block"],
+    ["AuthorizedPrincipalsCommandUser under Match Address", "Match Address 192.0.2.9\n  AuthorizedPrincipalsCommandUser invented-principals\n", "line 2: AuthorizedPrincipalsCommandUser in the Match block"],
+    ["TrustedUserCAKeys under Match User with LocalPort", "Match User alice LocalPort 2222\nTrustedUserCAKeys /etc/ssh/ca-alice.pub\n", "line 2: TrustedUserCAKeys in the Match block"],
+    ["AuthorizedKeysFile under Match Host, lower case and with =", "match host=*.invented.example\n  authorizedkeysfile=/etc/ssh/keys/%u\n", "line 2: authorizedkeysfile in the Match block"],
+    ["a double quote in a Match line", "Match User \"alice\"\n  AuthorizedPrincipalsFile /etc/ssh/principals/%u\n", "line 1: a quote, backslash or # in the Match line"],
+    ["an Include in a Match block on Address", "Match Address 198.51.100.7\n  Include /etc/ssh/sshd_config.d/30-invented.conf\n", "line 2: an Include in the Match block"],
+    ["an Include outside sshd_config.d", "Include /etc/ssh/invented-extra/*.conf\n", "line 1: an Include of files outside /etc/ssh/sshd_config.d/"],
+    ["an Include with ..", "Include sshd_config.d/../invented.conf\n", "line 1: an Include of files outside /etc/ssh/sshd_config.d/"],
+    ["an Include into a subdirectory", "Include /etc/ssh/sshd_config.d/sub/*.conf\n", "line 1: an Include of files outside /etc/ssh/sshd_config.d/"],
+    // S1 of the security review of the Match blocks: four ways the old scanner split a line otherwise than sshd.
+    ["a single quote and # in a Match line (S1, 1)", "Match User '*, #' Address 203.0.113.5\n  AuthorizedKeysCommand /usr/local/bin/invented-keys\n", "line 1: a quote, backslash or # in the Match line"],
+    ["a line that begins with = (S1, 2)", "=Match Address 203.0.113.5\n  AuthorizedKeysCommand /usr/local/bin/invented-keys\n", "line 1: a line that begins with ="],
+    ["a NUL byte (S1, 3)", "Match \0User *\nAddress 203.0.113.5\n  AuthorizedKeysCommand /usr/local/bin/invented-keys\n", ": a NUL or CR byte"],
+    ["a quote and # in an Include line (S1, 4)", "Include /etc/ssh/sshd_config.d/a' #' /var/tmp/invented.conf\n", "line 1: a quote, backslash or # in the Include line"],
+    ["a CR byte", "PasswordAuthentication no\r\n", ": a NUL or CR byte"],
+    ["a # comment behind Match", "Match User alice # invented\n", "line 1: a quote, backslash or # in the Match line"],
+    ["a backslash in an Include line", "Include sshd_config.d/a\\ b.conf\n", "line 1: a quote, backslash or # in the Include line"],
+    ["a keyword with a hyphen", "Authorized-KeysCommand /usr/local/bin/invented-keys\n", "line 1: a keyword that is not a letter, then letters or digits, followed by blanks or one ="],
+    ["a keyword followed by a form feed", "Match\fAddress 203.0.113.5\n", "line 1: a keyword that is not a letter, then letters or digits, followed by blanks or one ="],
+    ["a keyword that begins with a digit (R5)", "11Forwarding yes\n", "line 1: a keyword that is not a letter, then letters or digits, followed by blanks or one ="],
+    // Five keywords of how a key or host is accepted, decided by the orchestrator, 2026-11-16.
+    ["PubkeyAuthentication under Match Address", "Match Address 203.0.113.5\n  PubkeyAuthentication no\n", "line 2: PubkeyAuthentication in the Match block"],
+    ["HostbasedAuthentication under Match Host", "Match Host *.invented.example\n  HostbasedAuthentication yes\n", "line 2: HostbasedAuthentication in the Match block"],
+    ["IgnoreRhosts under Match LocalAddress", "Match LocalAddress 192.0.2.1\n  IgnoreRhosts no\n", "line 2: IgnoreRhosts in the Match block"],
+    ["IgnoreUserKnownHosts under Match Address", "Match Address 198.51.100.7\n  IgnoreUserKnownHosts yes\n", "line 2: IgnoreUserKnownHosts in the Match block"],
+    ["GSSAPIAuthentication under Match RDomain", "Match RDomain invented\n  GSSAPIAuthentication yes\n", "line 2: GSSAPIAuthentication in the Match block"],
+  ] as const)("stops without a report when %s (as built, Match blocks)", (_name, text, message) => {
+    const result = run(makeFixture({ sshdConf: text, oldReport: "old\n" }));
+    expect(result.status).toBe(9);
+    expect(result.stderr).toContain(`/etc/ssh/sshd_config.d/20-invented.conf${message.startsWith(":") ? "" : " "}${message}`);
+    expect(result.report).toBe("old\n");
+    expect(leftovers(result)).toEqual([]);
+  });
+
+  // OpenSSH 10 prints its keywords in CamelCase; the report reads them without regard to case (decided by the
+  // orchestrator, 2026-11-16).
+  it("reads sshd -T in CamelCase as in lower case", () => {
+    const camel = (text: string): string => text
+      .replace(/^authorizedkeysfile /gm, "AuthorizedKeysFile ").replace(/^authorizedkeyscommand /gm, "AuthorizedKeysCommand ")
+      .replace(/^authorizedkeyscommanduser /gm, "AuthorizedKeysCommandUser ").replace(/^trustedusercakeys /gm, "TrustedUserCAKeys ")
+      .replace(/^authorizedprincipalsfile /gm, "AuthorizedPrincipalsFile ").replace(/^authorizedprincipalscommand /gm, "AuthorizedPrincipalsCommand ")
+      .replace(/^authorizedprincipalscommanduser /gm, "AuthorizedPrincipalsCommandUser ").replace(/^port /gm, "Port ");
+    const alice = `authorizedkeysfile .ssh/authorized_keys /etc/ssh/keys/%u\nauthorizedprincipalsfile none\n${SSHD_GLOBAL_REST}`;
+    expect(camel(alice)).not.toMatch(/^[a-z]/m);
+    const accounts = parsed(run(makeFixture({ sshdGlobal: camel(SSHD_GLOBAL), sshdAnswers: { alice: camel(alice) } }))).values.accounts;
+    expect(accounts).toEqual(report.values.accounts);
+  });
+
+  // A keyword the output of sshd -T lacks never stands as an empty value that could pass for none.
+  it.each([
+    ["the global output", { sshdGlobal: SSHD_GLOBAL.replace("authorizedprincipalscommanduser none\n", "") }, "sshd -T gives no authorizedprincipalscommanduser"],
+    ["an account's output", { sshdAnswers: { alice: `authorizedkeysfile .ssh/authorized_keys\nauthorizedprincipalsfile none\n${SSHD_GLOBAL_REST.replace("authorizedkeyscommand none\n", "")}` } }, "sshd -T -C user=alice gives no authorizedkeyscommand"],
+  ] as const)("stops without a report when %s lacks a keyword of the report", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.status).toBe(9);
+    expect(result.stderr).toContain(`${message}; no report written`);
+    expect(result.report).toBe("old\n");
+  });
+
+  // R1: a Match block in sshd_config itself, and an sshd_config.d the report does not follow.
+  it.each([
+    ["a Match block on Address in sshd_config", { sshdMain: "AuthorizedKeysFile .ssh/authorized_keys\nMatch Address 203.0.113.5\n  AuthorizedKeysCommand /usr/local/bin/invented-keys\n" }, "/etc/ssh/sshd_config line 3: AuthorizedKeysCommand in the Match block of /etc/ssh/sshd_config line 2"],
+    ["a symlinked sshd_config.d", { sshdDirLink: true }, "/etc/ssh/sshd_config.d is a symlink the report does not follow"],
+    // S5: sshd would read a FIFO or device the report cannot hash; a name shows as printf %q shows it.
+    ["a FIFO in sshd_config.d (S5)", { sshdFifo: "30-invented.conf" }, "/etc/ssh/sshd_config.d/30-invented.conf is neither a regular file, a symlink nor a directory, and sshd would load it; no report written"],
+    ["a FIFO with a line feed in its name (S5)", { sshdFifo: "30-invented\n.conf" }, "$'/etc/ssh/sshd_config.d/30-invented\\n.conf' is neither a regular file"],
+    ["a refused file with a line feed in its name", { sshdConfName: "20-invented\n.conf", sshdConf: "Match Address 203.0.113.5\n  PubkeyAuthentication no\n" }, "$'/etc/ssh/sshd_config.d/20-invented\\n.conf' line 2: PubkeyAuthentication in the Match block of /etc/ssh/sshd_config.d/20-invented\\x0a.conf line 1"],
+  ] as const)("stops without a report at %s (as built, Match blocks)", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.status).toBe(9);
+    expect(result.stderr).toContain(message);
+    expect(result.report).toBe("old\n");
+  });
+
+  // S3 and S4 of the review of the Match blocks: what sshd reads through a symlink in sshd_config.d is root's alone and
+  // a regular file, and the report pins its content beside the target text.
+  it.each([
+    ["in sshd_config.d (S3)", {}, "/etc/ssh/sshd_config.d/30-invented.conf", "../invented-target", SSHD_LINK_TEXT],
+    ["as sshd_config itself (S7)", { main: true }, "/etc/ssh/sshd_config", "invented-target", SSHD_MAIN_DEFAULT],
+    ["through a symlink of root in a directory of root (S6)", { way: "hop", closed: true }, "/etc/ssh/sshd_config.d/30-invented.conf", "../invented-open/hop", SSHD_LINK_TEXT],
+  ] as const)("pins a symlink %s by its target text and by the content it leads to", (_name, sshdLink, path, text, content) => {
+    const result = run(makeFixture({ sshdLink }));
+    expect(result.status, result.stderr).toBe(0);
+    const files = parsed(result).values.files.sshd;
+    expect(files.find((f) => f.path === path)).toEqual({ path, sha256: sha(text), content_sha256: sha(content) });
+    expect(files.filter((f) => "content_sha256" in f)).toHaveLength(1);
+  });
+
+  // R13: the owners table stands for another owner, as a run without root cannot chown.
+  const NOT_ROOTS = ": a file that root does not own or that group or others may write";
+  const OPEN_DIR = ": a directory on its way that group or others may write, sticky bit or not";
+  const NOT_REGULAR = ": neither a regular file nor a symlink to one, and sshd would still open it";
+  it.each([
+    ["a file group may write (S3)", { sshdLink: { mode: 0o664 } }, NOT_ROOTS],
+    ["a file others may write (S3)", { sshdLink: { mode: 0o646 } }, NOT_ROOTS],
+    ["a file of another account (R13)", { sshdLink: {}, owners: ["/etc/ssh/invented-target\t1000\t1000\talice\talice"] }, NOT_ROOTS],
+    ["a file in a directory others may write (S6)", { sshdLink: { way: "open-dir" } }, OPEN_DIR],
+    // As sshd's safe_path: a sticky bit does not make such a directory root's alone (decided by the orchestrator, 2026-11-17).
+    ["a file in a directory others may write, with the sticky bit (S6)", { sshdLink: { way: "open-dir", sticky: true } }, OPEN_DIR],
+    ["a file through a symlink in a directory others may write (S6)", { sshdLink: { way: "hop" } }, OPEN_DIR],
+    ["a file through a symlink of another account (S6)", { sshdLink: { way: "hop", closed: true }, owners: ["/etc/ssh/invented-open/hop\t1000\t1000\talice\talice"] }, ": a symlink on its way that root does not own"],
+    ["a FIFO (S4)", { sshdLink: { kind: "fifo" } }, NOT_REGULAR],
+    ["a directory (S4)", { sshdLink: { kind: "dir" } }, NOT_REGULAR],
+    ["a device (S4, S6)", { sshdLink: { kind: "device" } }, ": it leads below /proc, /sys or /dev"],
+    ["sshd_config itself, to a file group may write (S7)", { sshdLink: { main: true, mode: 0o664 } }, NOT_ROOTS],
+  ] as const)("stops without a report at a symlink to %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    const path = "main" in options.sshdLink ? "/etc/ssh/sshd_config" : "/etc/ssh/sshd_config.d/30-invented.conf";
+    expect(result.status, result.stderr).toBe(9);
+    expect(result.stderr).toContain(`${path}${message}`);
+    expect(result.stderr).toMatch(/; no report written\n/);
+    expect(result.report).toBe("old\n");
+  });
+
+  // R16 of the review of the Match blocks: a regular file of the configuration goes through the same walk as a symlink's
+  // target, every level below the fixture's root and the file root's alone.
+  const MAIN = "/etc/ssh/sshd_config";
+  const OPEN_CONF_DIR = ": a directory that root does not own or that group or others may write, sticky bit or not";
+  const DROP_IN = "/etc/ssh/sshd_config.d/10-invented.conf";
+  it.each([
+    ["a file in sshd_config.d others may write", { sshdModes: { [DROP_IN]: 0o666 } }, DROP_IN, NOT_ROOTS],
+    ["a file in sshd_config.d of another account", { owners: [`${DROP_IN}\t1000\t1000\talice\talice`] }, DROP_IN, NOT_ROOTS],
+    ["an sshd_config.d others may write", { sshdModes: { "/etc/ssh/sshd_config.d": 0o777 } }, "/etc/ssh/sshd_config.d", OPEN_CONF_DIR],
+    // S10: the directory counts when empty too, a sticky bit no exception.
+    ["an empty sshd_config.d others may write", { sshdDirEmpty: true, sshdModes: { "/etc/ssh/sshd_config.d": 0o777 } }, "/etc/ssh/sshd_config.d", OPEN_CONF_DIR],
+    ["an empty sshd_config.d others may write, with the sticky bit", { sshdDirEmpty: true, sshdModes: { "/etc/ssh/sshd_config.d": 0o1777 } }, "/etc/ssh/sshd_config.d", OPEN_CONF_DIR],
+    ["an empty sshd_config.d of another account", { sshdDirEmpty: true, owners: ["/etc/ssh/sshd_config.d\t1000\t1000\talice\talice"] }, "/etc/ssh/sshd_config.d", OPEN_CONF_DIR],
+    ["an sshd_config others may write", { sshdModes: { [MAIN]: 0o666 } }, MAIN, NOT_ROOTS],
+    ["an /etc/ssh of another account", { owners: ["/etc/ssh\t1000\t1000\talice\talice"] }, MAIN, ": a directory on its way that root does not own"],
+    // No openat2 (Linux before 5.6, or a seccomp filter): the run stops, never opens without the checks.
+    ...(["ENOSYS", "EPERM"] as const).map((errno) => [`openat2 failing with ${errno}`, { sshdHook: `BEGIN { use POSIX (); *CORE::GLOBAL::syscall = sub { if ($_[0] == 437) { $! = POSIX::${errno}(); return -1; } return CORE::syscall($_[0], @_[1 .. $#_]); }; }` }, MAIN, ": openat2 is refused ("] as const),
+  ] as const)("stops without a report at %s (R16)", (_name, options, path, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.status, result.stderr).toBe(9);
+    expect(result.stderr).toContain(`${path}${message}`);
+    expect(result.stderr).toMatch(/; no report written\n/);
+    expect(result.report).toBe("old\n");
+  });
+
+  // The loop over sshd_config.d reads find through a process substitution: a reader that ends otherwise than with 0 or
+  // 9 and a listing that fails both stop the run with exit 5 (its exit 9 the cases above show).
+  it.each([
+    ["the reader of a file ends with another code", { sshdHook: "BEGIN { exit 70; }" }, "/etc/ssh/sshd_config: cannot read the sshd configuration"],
+    ["the listing of sshd_config.d fails", { findFails: true }, "/etc/ssh/sshd_config.d: cannot list it"],
+  ] as const)("stops with exit 5 and no report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.status, result.stderr).toBe(5);
+    expect(result.stderr).toContain(message);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("writes its report over Debian 12's default sshd_config (R5)", () => {
+    const result = run(makeFixture({ sshdMain: DEBIAN_SSHD_CONFIG }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(parsed(result).values.files.sshd.map((f) => f.path)).toContain("/etc/ssh/sshd_config");
+  });
+
+  it("writes its report when a Match block on a connection's criterion sets none of the seven values", () => {
+    const text = "\n# invented comment\nMatch Address 192.0.2.0/24\n  PasswordAuthentication yes\nMatch all\n  AuthorizedKeysCommand none\nMatch User alice\n  Include sshd_config.d/10-invented.conf\nMatch Group=staff\n\tAuthorizedKeysCommandUser = nobody\n";
+    expect(parsed(run(makeFixture({ sshdConf: text }))).values.files.sshd.map((f) => f.path)).toContain("/etc/ssh/sshd_config.d/20-invented.conf");
+  });
 });
 
 // Its own block: the block above runs the script as a plain runner in beforeAll, which a root run would refuse. Only uid
@@ -1266,6 +1627,288 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture as root", 
     const runner = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--inh-caps=+setuid,+setgid", "--ambient-caps=+setuid,+setgid"];
     const result = run(fixture, [], runner);
     expect(result.stderr).toContain("the uid of the account keeps capabilities");
+    expect(result.status).toBe(5);
+    expect(result.report).toBe("old\n");
+  });
+});
+
+/** One `systemctl show` answer of an sshd unit; ExecStart as systemd shows it, its words joined by blanks. */
+function sshdUnit(o: { id?: string; load?: string; active?: string; pid?: number; exec?: readonly string[]; path?: string; env?: string; unset?: string; files?: readonly string[] }): string {
+  const exec = (o.exec ?? ["/usr/sbin/sshd -D $SSHD_OPTS"]).map((argv) => `ExecStart={ path=${o.path ?? "/usr/sbin/sshd"} ; argv[]=${argv} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }`);
+  const files = (o.files ?? ["/etc/default/ssh"]).map((file) => `EnvironmentFiles=${file} (ignore_errors=yes)`);
+  return [`Id=${o.id ?? "ssh.service"}`, `LoadState=${o.load ?? "loaded"}`, `ActiveState=${o.active ?? ((o.pid ?? 0) === 0 ? "inactive" : "active")}`, `MainPID=${String(o.pid ?? 0)}`, "FragmentPath=", "DropInPaths=", ...exec, `Environment=${o.env ?? ""}`, `UnsetEnvironment=${o.unset ?? ""}`, ...files, ""].join("\n");
+}
+
+const socket = (accept: string, active: string, state: string): string => `LoadState=loaded\nAccept=${accept}\nActiveState=${active}\nUnitFileState=${state}\n`;
+const TITLE = (args: string): string => `sshd: /usr/sbin/sshd ${args} [listener] 0 of 10-100 startups\0\0\0\0`;
+const DEBIAN_OPTS = (opts: string): Record<string, string> => ({ "/etc/default/ssh": `# invented\nSSHD_OPTS=${opts}\n` });
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the command line of sshd (as built, gaps)", () => {
+  it("passes the -o options of /etc/default/ssh to every sshd -T and takes the listener's title as its command line", () => {
+    const result = run(makeFixture({
+      units: { "ssh.service": sshdUnit({ pid: 4242 }), "ssh.socket": socket("yes", "inactive", "disabled") },
+      hostFiles: { ...DEBIAN_OPTS('"-o Port=2222 -oPasswordAuthentication=no"'), "/proc/4242/cmdline": TITLE("-D -o Port=2222 -oPasswordAuthentication=no") },
+    }));
+    parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0Port=2222\0-o\0PasswordAuthentication=no\0\n");
+    expect(result.argv).toContain("sshd\0-T\0-o\0Port=2222\0-o\0PasswordAuthentication=no\0-C\0user=alice\0\n");
+  });
+
+  it("reads $OPTIONS of RHEL's sshd.service from /etc/sysconfig/sshd and compares the raw command line", () => {
+    const result = run(makeFixture({
+      units: { "sshd.service": sshdUnit({ id: "sshd.service", pid: 77, exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) },
+      hostFiles: { "/etc/sysconfig/sshd": "# invented\nOPTIONS='-o LogLevel=VERBOSE'\n", "/proc/77/cmdline": "/usr/sbin/sshd\0-D\0-o\0LogLevel=VERBOSE\0" },
+    }));
+    parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0LogLevel=VERBOSE\0\n");
+  });
+
+  const DEBIAN = { "ssh.service": sshdUnit({}) };
+  it.each([
+    ["-o sets a value of the report in /etc/default/ssh", { units: DEBIAN, hostFiles: DEBIAN_OPTS('"-o AuthorizedKeysFile=/srv/keys/%u"') }, "sets AuthorizedKeysFile by -o"],
+    ["-o sets a keys command in ExecStart", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oAuthorizedKeysCommand=/usr/local/bin/keys"] }) } }, "sets AuthorizedKeysCommand by -o"],
+    ["-o names Match", { units: DEBIAN, hostFiles: DEBIAN_OPTS("-oMatch=all") }, "sets Match by -o"],
+    ["-o takes no Keyword=value", { units: DEBIAN, hostFiles: DEBIAN_OPTS("-oPort") }, "is no Keyword=value"],
+    ["-f names another file", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -f /etc/ssh/sshd_config_invented"] }) } }, "-f /etc/ssh/sshd_config_invented"],
+    ["ExecStart names an unknown variable", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D $EXTRA_OPTS"] }) } }, "$EXTRA_OPTS in ExecStart=, a variable the report does not read"],
+    ["ExecStart names a variable in braces", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D ${SSHD_OPTS}"] }) } }, "cannot read unambiguously"],
+    ["ExecStart holds an empty word", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D  $SSHD_OPTS"] }) } }, "cannot read unambiguously"],
+    ["ExecStart runs another program", { units: { "ssh.service": sshdUnit({ path: "/usr/local/sbin/sshd-invented", exec: ["/usr/local/sbin/sshd-invented -D"] }) } }, "not sshd"],
+    ["the unit has two ExecStart lines", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D", "/usr/sbin/sshd -D -oPort=2"] }) } }, "has 2 ExecStart= lines"],
+    ["a quote does not enclose the value", { units: DEBIAN, hostFiles: DEBIAN_OPTS('-o"Port=1"') }, "a quote that does not enclose the whole value"],
+    ["a command substitution stands in the value", { units: DEBIAN, hostFiles: DEBIAN_OPTS('"$(cat /srv/invented)"') }, "a quote that does not enclose the whole value, a $ or a backtick"],
+    ["a comment carries a backslash onto the next line", { units: DEBIAN, hostFiles: { "/etc/default/ssh": "# invented \\\nSSHD_OPTS=-oPort=1\n" } }, "a NUL, CR or backslash"],
+    ["an argument the report does not read", { units: DEBIAN, hostFiles: DEBIAN_OPTS('"-p 2222"') }, "the sshd argument -p"],
+    ["Environment= sets the variable", { units: { "ssh.service": sshdUnit({ env: "SSHD_OPTS=-oPort=1" }) } }, "ssh.service sets Environment=, which an sshd unit must not"],
+    ["the service manager's environment sets it", { units: DEBIAN, managerEnv: "LANG=C.UTF-8\nSSHD_OPTS=-oPort=1\n" }, "the environment of the service manager sets SSHD_OPTS"],
+    ["the running sshd has other options", { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS(""), "/proc/4242/cmdline": "/usr/sbin/sshd\0-D\0-o\0AuthorizedKeysFile=/srv/keys/%u\0" } }, "(MainPID 4242) runs with another command line"],
+    ["the listener's title shows other options", { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS("-oPort=2222"), "/proc/4242/cmdline": TITLE("-D -oPort=22") } }, "runs with another command line"],
+    ["a masked unit's sshd still runs", { units: { "ssh.service": sshdUnit({ load: "masked", pid: 31 }) } }, "ssh.service is masked while its sshd runs"],
+    ["ssh.socket with Accept=yes is active", { units: { ...DEBIAN, "ssh.socket": socket("yes", "active", "enabled") } }, "ssh.socket starts one sshd per connection"],
+    ["RHEL's sshd.socket with Accept=yes is enabled", { units: { "sshd.socket": socket("yes", "inactive", "enabled") } }, "sshd.socket starts one sshd per connection"],
+    ["ssh.service and sshd.service differ", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=1"] }), "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D -oPort=2"], files: [] }) } }, "start sshd with different -o options"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("reads Debian's alias sshd.service once, as the unit it names, in the command line and in units (R7)", () => {
+    // Different answers under the two names: without the Id the run would stop on two units with different options.
+    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=1"] }), "sshd.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=2"] }) } }));
+    const report = parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0Port=1\0\n");
+    const names = report.values.units.map((u) => u.unit);
+    expect(names.filter((name) => name === "ssh.service")).toHaveLength(1);
+    expect(names).not.toContain("sshd.service");
+  });
+});
+
+const MATCH_USER = "Match User alice\n  PasswordAuthentication no\n";
+const MATCH_GROUP = "Match Group staff\n  X11Forwarding no\n";
+const nss = (text: string): Record<string, string> => ({ "/etc/nsswitch.conf": text });
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: Match User while passwd has a source beyond files (as built, gaps, review)", () => {
+  it.each([
+    ["sss stands in passwd, sssd.conf keeping case", { hostFiles: { ...nss("passwd: files sss [NOTFOUND=return]\ngroup: files sss\n"), "/etc/sssd/sssd.conf": "[domain/corp.invalid]\ncase_sensitive = true\n" }, sshdConf: MATCH_USER }, "while the NSS source sss may resolve"],
+    ["passwd names ldap and the block is user=", { hostFiles: nss("passwd: files ldap\ngroup: files\n"), sshdConf: "Match user=alice\n  PasswordAuthentication no\n" }, "while the NSS source ldap may resolve"],
+    ["passwd_compat names a source beyond files", { hostFiles: nss("passwd: compat\ngroup: files\npasswd_compat: winbind\n"), sshdConf: MATCH_USER }, "while the NSS source winbind may resolve"],
+    ["passwd_compat names compat", { hostFiles: nss("passwd: compat\npasswd_compat: compat\n"), sshdConf: MATCH_USER }, "while compat in the passwd_compat line of /etc/nsswitch.conf may resolve"],
+    ["nsswitch.conf has no passwd line", { hostFiles: nss("group: files\nhosts: files dns\n"), sshdConf: MATCH_USER }, "while an /etc/nsswitch.conf without a passwd line may resolve"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain("a Match on User, " + message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it.each([
+    ["Match Group while passwd names sss", { hostFiles: nss("passwd: files sss\ngroup: files sss\ninitgroups: files sss\n"), sshdConf: MATCH_GROUP }],
+    ["Match User with files and systemd", { hostFiles: nss("passwd: files systemd\ngroup: files systemd\n"), sshdConf: MATCH_USER }],
+    ["Match User with compat whose passwd_compat names files", { hostFiles: nss("passwd: compat\npasswd_compat: files systemd\n"), sshdConf: MATCH_USER }],
+    ["a folding source and a block on Address only", { hostFiles: nss("passwd: files sss\n"), sshdConf: "Match Address 198.51.100.0/24\n  PasswordAuthentication no\n" }],
+    ["RHEL's nsswitch.conf as authselect's symlink (R1)", { hostFiles: { "/etc/authselect/nsswitch.conf": "passwd: files systemd\n" }, hostLinks: { "/etc/nsswitch.conf": "authselect/nsswitch.conf" }, sshdConf: MATCH_USER }],
+  ] as const)("writes the report with %s", (_name, options) => {
+    // The default fixture's nsswitch.conf stands beside it; a symlink of hostLinks takes its place.
+    const fixture = makeFixture(options);
+    parsed(run(fixture));
+  });
+
+  it("stops without a report when nsswitch.conf leads to a file group may write (R1)", () => {
+    const fixture = makeFixture({ hostFiles: { "/etc/authselect/nsswitch.conf": "passwd: files\n" }, hostLinks: { "/etc/nsswitch.conf": "authselect/nsswitch.conf" }, oldReport: "old\n" });
+    chmodSync(join(fixture, "root/etc/authselect/nsswitch.conf"), 0o664);
+    const result = run(fixture);
+    expect(result.stderr).toContain("/etc/nsswitch.conf: a file that root does not own or that group or others may write");
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+});
+
+/*
+ * RHEL's crypto policy for sshd, decided by the coordinator, 2026-11-17. The unit files of RHEL 8 and 9 follow the
+ * spec files of c8s and c9s; the content of opensshserver.config, of /etc/sysconfig/sshd and of 50-redhat.conf is
+ * built from what is known, not proven on a real host. A fixture's symlink is relative, since an absolute target
+ * would leave the fixture's root.
+ */
+const CRYPTO = "/etc/crypto-policies/back-ends/opensshserver.config";
+const CRYPTO_TARGET = "/usr/share/crypto-policies/DEFAULT/opensshserver.txt";
+const CRYPTO_LINK = { [CRYPTO]: "../../../usr/share/crypto-policies/DEFAULT/opensshserver.txt" };
+const RHEL8_POLICY = "CRYPTO_POLICY='-oCiphers=aes256-gcm@openssh.com,aes128-ctr -oMACs=hmac-sha2-256-etm@openssh.com -oGSSAPIKexAlgorithms=gss-curve25519-sha256- -o KexAlgorithms=curve25519-sha256 -oHostKeyAlgorithms=ssh-ed25519 -oPubkeyAcceptedKeyTypes=ssh-ed25519 -oCASignatureAlgorithms=ssh-ed25519'\n";
+const RHEL9_POLICY = "Ciphers aes256-gcm@openssh.com,aes128-ctr\nMACs hmac-sha2-256-etm@openssh.com\nKexAlgorithms curve25519-sha256\nRequiredRSASize 2048\n";
+const rhel8 = (policy: string, sysconfig = "# invented\n") => ({
+  units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS $CRYPTO_POLICY"], files: [CRYPTO, "/etc/sysconfig/sshd"] }) },
+  hostFiles: { [CRYPTO_TARGET]: policy, "/etc/sysconfig/sshd": sysconfig },
+  hostLinks: CRYPTO_LINK,
+});
+const rhel9 = (policy: string, include = CRYPTO) => ({
+  sshdConf: `# invented\nInclude ${include}\n`,
+  sshdConfName: "50-redhat.conf",
+  hostFiles: { [CRYPTO_TARGET]: policy },
+  hostLinks: CRYPTO_LINK,
+});
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: RHEL's crypto policy and the ExecStart block (as built, gaps)", () => {
+  it("passes RHEL 8's $CRYPTO_POLICY to sshd -T and pins opensshserver.config in files.sshd", () => {
+    const result = run(makeFixture(rhel8(RHEL8_POLICY)));
+    const report = parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0Ciphers=aes256-gcm@openssh.com,aes128-ctr\0-o\0MACs=hmac-sha2-256-etm@openssh.com\0");
+    expect(result.argv).toContain("-o\0KexAlgorithms=curve25519-sha256\0");
+    expect(report.values.files.sshd).toContainEqual({ path: CRYPTO, sha256: sha(CRYPTO_LINK[CRYPTO]), content_sha256: sha(RHEL8_POLICY) });
+  });
+
+  it("reads RHEL 9's Include of opensshserver.config through the walk and pins it in files.sshd", () => {
+    const report = parsed(run(makeFixture(rhel9(RHEL9_POLICY))));
+    expect(report.values.files.sshd).toContainEqual({ path: CRYPTO, sha256: sha(CRYPTO_LINK[CRYPTO]), content_sha256: sha(RHEL9_POLICY) });
+  });
+
+  it.each([
+    ["RHEL 8's policy sets another keyword", rhel8("CRYPTO_POLICY='-oCiphers=aes128-ctr -oPermitRootLogin=yes'\n"), "-oPermitRootLogin=yes in CRYPTO_POLICY, which may hold only"],
+    ["RHEL 8's policy sets a value of the report", rhel8("CRYPTO_POLICY='-oAuthorizedKeysCommand=/usr/local/bin/keys'\n"), "in CRYPTO_POLICY, which may hold only"],
+    ["RHEL 8's policy holds a word without -o", rhel8("CRYPTO_POLICY='Ciphers=aes128-ctr'\n"), "Ciphers=aes128-ctr in CRYPTO_POLICY"],
+    ["/etc/sysconfig/sshd sets CRYPTO_POLICY too", rhel8(RHEL8_POLICY, "CRYPTO_POLICY=-oCiphers=aes128-ctr\n"), "line 1: CRYPTO_POLICY, while this file may set only OPTIONS"],
+    ["RHEL 9's policy sets another keyword", rhel9("Ciphers aes128-ctr\nPermitRootLogin yes\n"), "line 2: PermitRootLogin, while the crypto policy may set only"],
+    ["RHEL 9's policy holds a Match block", rhel9("Match All\n  Ciphers aes128-ctr\n"), "line 1: Match, while the crypto policy may set only"],
+    ["an Include names another file of crypto-policies", rhel9(RHEL9_POLICY, "/etc/crypto-policies/back-ends/openssh.config"), "an Include of files outside /etc/ssh/sshd_config.d/"],
+    ["ExecStart= shows no full block", { units: { "ssh.service": "Id=ssh.service\nLoadState=loaded\nActiveState=inactive\nMainPID=0\nExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D ; ignore_errors=no ; start_time=[n/a] }\n" } }, "an ExecStart= the report cannot read"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it.each([
+    ["RHEL 8", rhel8(RHEL8_POLICY)],
+    ["RHEL 9", rhel9(RHEL9_POLICY)],
+  ] as const)("stops without a report when %s's policy file is open to the group", (_name, options) => {
+    const fixture = makeFixture({ ...options, oldReport: "old\n" });
+    chmodSync(join(fixture, "root", CRYPTO_TARGET), 0o664);
+    const result = run(fixture);
+    expect(result.stderr).toContain("a file that root does not own or that group or others may write");
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+});
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the environment files and command line of the sshd unit (as built, gaps, review)", () => {
+  const DEBIAN = { "ssh.service": sshdUnit({}) };
+
+  it("keeps $OPTIONS of an earlier file when a later one does not set it (R2)", () => {
+    const result = run(makeFixture({
+      units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS $CRYPTO_POLICY"], files: ["/etc/sysconfig/sshd", CRYPTO] }) },
+      hostFiles: { [CRYPTO_TARGET]: RHEL8_POLICY, "/etc/sysconfig/sshd": "OPTIONS='-o LogLevel=VERBOSE'\n" },
+      hostLinks: CRYPTO_LINK,
+    }));
+    parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0LogLevel=VERBOSE\0-o\0Ciphers=aes256-gcm@openssh.com,aes128-ctr\0");
+  });
+
+  it("takes RHEL's SSH_USE_STRONG_RNG of digits beside OPTIONS in /etc/sysconfig/sshd", () => {
+    const result = run(makeFixture({
+      units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) },
+      hostFiles: { "/etc/sysconfig/sshd": "# invented\nSSH_USE_STRONG_RNG=0\nOPTIONS=-oLogLevel=VERBOSE\n" },
+    }));
+    parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0LogLevel=VERBOSE\0\n");
+  });
+
+  it.each([
+    ["/etc/default/ssh sets LD_PRELOAD (S5)", { units: DEBIAN, hostFiles: { "/etc/default/ssh": "# invented\nSSHD_OPTS=\nLD_PRELOAD=/srv/invented.so\n" } }, "line 3: LD_PRELOAD, while this file may set only SSHD_OPTS"],
+    ["/etc/sysconfig/sshd sets another variable (S5)", { units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) }, hostFiles: { "/etc/sysconfig/sshd": "OPENSSL_CONF=/srv/invented.cnf\n" } }, "OPENSSL_CONF, while this file may set only OPTIONS, SSH_USE_STRONG_RNG"],
+    ["/etc/sysconfig/sshd gives SSH_USE_STRONG_RNG more than digits (S5)", { units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) }, hostFiles: { "/etc/sysconfig/sshd": "SSH_USE_STRONG_RNG=-oPort=1\n" } }, "line 1: SSH_USE_STRONG_RNG takes digits only"],
+    ["the crypto policy sets another variable (R4)", rhel8(`${RHEL8_POLICY}OPENSSL_CONF=/srv/invented.cnf\n`), "OPENSSL_CONF, while this file may set only CRYPTO_POLICY"],
+    ["another environment file sets anything (S5)", { units: { "ssh.service": sshdUnit({ files: ["/etc/default/ssh", "/etc/default/ssh-invented"] }) }, hostFiles: { ...DEBIAN_OPTS(""), "/etc/default/ssh-invented": "SSHD_OPTS=-oPort=1\n" } }, "SSHD_OPTS, while this file may set only nothing"],
+    ["/etc/default/ssh leads to a directory (R4)", { units: DEBIAN, hostFiles: { "/etc/default/ssh.d/invented": "" }, hostLinks: { "/etc/default/ssh": "ssh.d" } }, "/etc/default/ssh: neither a regular file nor a symlink to one"],
+    ["/etc/default/ssh holds a line without NAME=value (R4)", { units: DEBIAN, hostFiles: { "/etc/default/ssh": "SSHD_OPTS\n" } }, "line 1: not NAME=value"],
+    ["an EnvironmentFiles= path holds a glob (R3)", { units: { "ssh.service": sshdUnit({ files: ["/etc/default/ssh*"] }) } }, "an EnvironmentFiles= entry the report cannot read unambiguously"],
+    ["an EnvironmentFiles= path holds a blank (R3)", { units: { "ssh.service": sshdUnit({ files: ["/etc/default/ssh (invented)"] }) } }, "an EnvironmentFiles= entry the report cannot read unambiguously"],
+    ["UnsetEnvironment= names the variable (R4)", { units: { "ssh.service": sshdUnit({ unset: "SSHD_OPTS" }) } }, "unsets SSHD_OPTS by UnsetEnvironment="],
+    ["argv[0] is not the path (R4)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/bin/sshd -D"] }) } }, "starts sshd under another name than its path"],
+    ["-o has no value (R4)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -o"] }) } }, "-o without its value"],
+    ["-f has no value (R4)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -f"] }) } }, "-f without its value"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("stops without a report when /etc/default/ssh leads to a file group may write (S5)", () => {
+    const fixture = makeFixture({ units: DEBIAN, hostFiles: { "/etc/default/ssh-target": "SSHD_OPTS=\n" }, hostLinks: { "/etc/default/ssh": "ssh-target" }, oldReport: "old\n" });
+    chmodSync(join(fixture, "root/etc/default/ssh-target"), 0o664);
+    const result = run(fixture);
+    expect(result.stderr).toContain("/etc/default/ssh: a file that root does not own or that group or others may write");
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+});
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the state and program of the sshd unit (as built, gaps, review)", () => {
+  it.each([
+    ["active", "active"],
+    ["reloading", "reloading"],
+    ["activating", "activating"],
+  ])("stops without a report when the unit is %s without a MainPID (S4)", (_name, active) => {
+    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ active }) }, oldReport: "old\n" }));
+    expect(result.stderr).toContain(`ssh.service is ${active} without a MainPID`);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("writes the report for a failed unit without a MainPID (S4)", () => {
+    parsed(run(makeFixture({ units: { "ssh.service": sshdUnit({ active: "failed" }) } })));
+  });
+
+  it("runs sshd -T as the program of the unit, never by PATH (S6)", () => {
+    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ path: "/usr/bin/sshd", exec: ["/usr/bin/sshd -D"] }) } }));
+    parsed(result);
+    expect(result.argv).toContain("/usr/bin/sshd\0-T\0-C\0user=alice\0");
+    expect(result.argv).not.toMatch(/(^|\n)sshd\0-T/);
+    expect(result.argv).not.toContain("/usr/sbin/sshd\0-T");
+  });
+});
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: every environment file, Environment= and a unit that is gone (as built, gaps, review 3)", () => {
+  it.each([
+    ["/etc/default/ssh sets LD_PRELOAD while ExecStart names no variable (R8)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D"] }) }, hostFiles: { "/etc/default/ssh": "LD_PRELOAD=/srv/invented.so\n" } }, "line 1: LD_PRELOAD, while this file may set only SSHD_OPTS"],
+    ["Environment= sets LD_PRELOAD (S9)", { units: { "ssh.service": sshdUnit({ env: "LD_PRELOAD=/srv/invented.so" }) } }, "ssh.service sets Environment=, which an sshd unit must not"],
+    ["a unit not found still runs its sshd (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=not-found\nActiveState=active\nMainPID=4242\n" } }, "ssh.service is not-found while its sshd runs (active, MainPID 4242)"],
+    ["a masked unit is still active (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=masked\nActiveState=deactivating\nMainPID=0\n" } }, "ssh.service is masked while its sshd runs (deactivating, MainPID 0)"],
+    ["ssh.service and sshd.service start different programs (R9)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D"] }), "sshd.service": sshdUnit({ id: "sshd.service", path: "/usr/bin/sshd", exec: ["/usr/bin/sshd -D"], files: [] }) } }, "sshd.service and ssh.service start different programs as sshd"],
+    ["compat has no passwd_compat line (R10)", { hostFiles: nss("passwd: compat\ngroup: compat\n"), sshdConf: MATCH_USER }, "a Match on User, while compat without a passwd_compat line, which glibc reads from nis, may resolve"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("stops with exit 5 and no report when there is no sshd and no sshd unit (R9)", () => {
+    const fixture = makeFixture({ oldReport: "old\n" });
+    for (const path of ["usr/sbin/sshd", "usr/bin/sshd"]) rmSync(join(fixture, "root", path));
+    const result = run(fixture);
+    expect(result.stderr).toContain("no sshd in /usr/sbin/sshd /usr/bin/sshd /sbin/sshd");
     expect(result.status).toBe(5);
     expect(result.report).toBe("old\n");
   });

@@ -253,6 +253,7 @@ export function unsignable(values: IntegrityValues): { reason: AlarmReason; line
   };
   if (values.accounts.ca_keys !== null) file("TrustedUserCAKeys", values.accounts.ca_keys.path, values.accounts.ca_keys.refused);
   for (const login of values.accounts.login) {
+    if (login.ca_keys !== null) file(login.account, login.ca_keys.path, login.ca_keys.refused);
     for (const key of login.key_files) file(login.account, key.path, key.refused);
     for (const principals of login.principals) file(login.account, principals.path, principals.refused);
   }
@@ -344,13 +345,24 @@ export function expectMismatch(values: IntegrityValues, expected: ManifestExpect
   if (digest !== expected.image_digest) lines.push(`image: the draft names ${quoted(values.image.repo_digest)}, the release's image index digest is ${expected.image_digest}`);
   // S2 of the security review of 4f-1d-3 (decided by the orchestrator, 2026-11-15): sshd takes keys from such a command
   // that no key file shows, so the fingerprints could not be all the keys it accepts.
-  const command = values.accounts.sshd.authorizedkeyscommand;
-  if (command !== "none") lines.push(`AuthorizedKeysCommand is ${quoted(command)}: sshd accepts keys from it that no key file shows, so --expect cannot cover them`);
+  const { sshd } = values.accounts;
+  if (sshd.authorizedkeyscommand !== "none") lines.push(`AuthorizedKeysCommand is ${quoted(sshd.authorizedkeyscommand)}: sshd accepts keys from it that no key file shows, so --expect cannot cover them`);
+  // As built, Match blocks (decided by the orchestrator, 2026-11-16): a principals command decides which principals of
+  // a certificate count, and an account's own command (a Match User or Group block) counts like the global one.
+  if (sshd.authorizedprincipalscommand !== "none") lines.push(`AuthorizedPrincipalsCommand is ${quoted(sshd.authorizedprincipalscommand)}: sshd accepts certificates through it that no principals file shows, so --expect cannot cover them`);
+  for (const login of values.accounts.login) {
+    if (login.authorizedkeyscommand !== null && login.authorizedkeyscommand !== "none") lines.push(`AuthorizedKeysCommand of ${quoted(login.account)} is ${quoted(login.authorizedkeyscommand)}: sshd accepts keys from it that no key file shows, so --expect cannot cover them`);
+    if (login.authorizedprincipalscommand !== null && login.authorizedprincipalscommand !== "none") lines.push(`AuthorizedPrincipalsCommand of ${quoted(login.account)} is ${quoted(login.authorizedprincipalscommand)}: sshd accepts certificates through it that no principals file shows, so --expect cannot cover them`);
+  }
   const actualKeys = new Map(values.accounts.login.flatMap((login) => login.key_files.flatMap((file) => file.keys.map((key) => keyed(login.account, key)))));
   const expectedKeys = new Map(expected.keys.map((key) => keyed(key.account, key.fingerprint)));
   lines.push(...setLines("key", actualKeys, expectedKeys));
   const ca = (keys: readonly string[]): Map<string, string> => new Map(keys.map((key) => [key, quoted(key)]));
   lines.push(...setLines("TrustedUserCAKeys key", ca(values.accounts.ca_keys?.keys ?? []), ca(expected.ca_keys)));
+  // An account's own CA file (a Match User or Group block) is held to the same expected CA keys as the global one.
+  for (const login of values.accounts.login) {
+    if (login.ca_keys !== null) lines.push(...setLines(`TrustedUserCAKeys key of ${quoted(login.account)}`, ca(login.ca_keys.keys), ca(expected.ca_keys)));
+  }
   return lines;
 }
 
@@ -408,7 +420,7 @@ function instanceOf(value: string | undefined): string {
 /** The checked draft on stderr: the `seq` rule, then only the changes against the own last signed manifest. */
 function showChecked(io: CommandIo, draft: CheckedDraft): void {
   const lines = [`draft seq ${String(draft.manifest.seq)} of ${draft.manifest.instance}, at ${quoted(draft.manifest.at)}: epochs equal to the pins here, nothing refused`];
-  if (draft.expected) lines.push("--expect: the image digest is the release's, no AuthorizedKeysCommand, every key and TrustedUserCAKeys fingerprint is expected and every expected one is there; the rest only you can judge");
+  if (draft.expected) lines.push("--expect: the image digest is the release's, no AuthorizedKeysCommand or AuthorizedPrincipalsCommand, every key and TrustedUserCAKeys fingerprint is expected and every expected one is there; the rest only you can judge");
   if (draft.first) {
     lines.push(`FIRST manifest on this machine: no own last signed manifest to compare with, so seq ${String(draft.manifest.seq)} is only the host's word and the seq bound does not hold`);
     lines.push("every entry is shown: check the full content below entry by entry, not only what looks changed");
