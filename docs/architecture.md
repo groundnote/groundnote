@@ -6853,10 +6853,14 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      key file of the channel's authentication and changes no check of it; whether the issue AGENTS.md asks for applies
      is for the orchestrator (proposed: yes, since the path may name a private key).
      **As built (4f-1e-2b-2)**, reading (a) decided by the orchestrator, 2026-11-17: `ownAuthKey`
-     (`src/holder/own-key.ts`) reads the `.pub` path with `readBounded` (`src/sealed/bounded-read.ts`, moved there from
-     `src/ops/cli-sealed-manifest.ts`, at most 4096 bytes), takes exactly one line and checks its key with `SshPublicKey`,
-     the comment dropped; `runHolder` calls it before the lock only with `integrity_gate` and passes the key as
-     `holderKeys`. A missing, unreadable, oversized or malformed file refuses the start with
+     (`src/holder/own-key.ts`) reads the `.pub` path with `readRegularBounded` (`src/sealed/bounded-read.ts`, beside
+     `readBounded`, which moved there from `src/ops/cli-sealed-manifest.ts` unchanged; at most 4096 bytes), takes exactly
+     one line and checks its key with `SshPublicKey`, the comment dropped; `runHolder` calls it before the lock only with
+     `integrity_gate` and passes the key as `holderKeys`. `readRegularBounded` opens with `O_NOFOLLOW` and `O_NONBLOCK`
+     and reads only what `fstat` shows as a regular file, so a `.pub` that is a symlink (to the private key or any other
+     file) or no regular file (a FIFO is refused without waiting) refuses the start (S2 of the security review of
+     4f-1e-2b-2, decided by the coordinator, 2026-11-17), as `readManifestExpect` reads `--expect`. A missing,
+     unreadable, symlinked, irregular, oversized or malformed file refuses the start with
      `sealed-holder-config-invalid`, the detail naming the path only. The authentication issue is groundnote/groundnote#233.
   2. **Event fields** (4f-1e-2b-2). As built: `HolderEvent` (`src/holder/event-schema.ts:15-28`) and `EventInput`
      (`:31-38`) have neither key; the gate sends code, scope and reason (`src/holder/integrity-gate.ts:251`, `:279`)
