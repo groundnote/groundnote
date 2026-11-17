@@ -323,7 +323,7 @@ describe("POST /v1/sealed/:scope/:sid/releases", () => {
     expect(rows(f)).toBe(1);
   });
 
-  it("503 holder-unavailable for display, restore and caller, and for a strict blob, after the entry state, before any row", async () => {
+  it("503 holder-unavailable for display, restore and caller, and for a strict blob after the entry state, before any row", async () => {
     const f = await ready();
     for (const sink of ["display", "restore", "caller"]) {
       expect(await both(f, f.sid, { operation: f.op, sink }), sink).toEqual([[503, "holder-unavailable"], [503, "holder-unavailable"]]);
@@ -331,8 +331,96 @@ describe("POST /v1/sealed/:scope/:sid/releases", () => {
     const strict = await seal(f, "tax-id");
     confirm(f, strict, 1);
     const op = await operation(f, strict);
-    expect(await both(f, strict, { operation: op, sink: SINK })).toEqual([[503, "holder-unavailable"], [503, "holder-unavailable"]]);
+    expect(await both(f, strict, { operation: op, sink: SINK, version: 1 })).toEqual([[503, "holder-unavailable"], [503, "holder-unavailable"]]);
+    // Without a version the last signer confirmation chose it, so the answer is entry-level (S1, round 2).
+    expect(await both(f, strict, { operation: op, sink: SINK })).toEqual([[503, "holder-unavailable"], [403, "release-denied"]]);
     expect(rows(f)).toBe(0);
+  });
+
+  it("S1: a ref refusal that rests on the last signer confirmation is release-denied without read, for a missing version and an unversioned ref", async () => {
+    const f = await ready();
+    // A missing version asks the last signer-confirmed one; an entry without one would answer otherwise than one with.
+    const pending = await seal(f);
+    const op = await operation(f, pending);
+    expect(await both(f, pending, { operation: op, sink: SINK })).toEqual([[403, "ref-not-in-operation"], [403, "release-denied"]]);
+    expect(await both(f, pending, { operation: op, sink: SINK, version: 1 })).toEqual([[409, "sealed-pending"], [403, "release-denied"]]);
+    // An unversioned signed ref admits only the last signer-confirmed version: probing `version` must not find it.
+    newVersion(f, f.sid, 2);
+    confirm(f, f.sid, 2);
+    const unversioned = await operation(f, f.sid, { ref: `groundnote:sealed/acme/${f.sid}` });
+    for (const version of [1, 9]) {
+      expect(await both(f, f.sid, { operation: unversioned, sink: SINK, version }), String(version)).toEqual([[403, "ref-not-in-operation"], [403, "release-denied"]]);
+    }
+    expect(await body(await release(f, f.sid, { operation: unversioned, sink: SINK, version: 1 }, { email: BERTA }))).toEqual({ error: "release-denied" });
+    // A signed @1 against version 2 rests on the signed bytes alone and stays visible.
+    expect(await both(f, f.sid, { operation: f.op, sink: SINK, version: 2 })).toEqual([[403, "ref-not-in-operation"], [403, "ref-not-in-operation"]]);
+  });
+
+  it("S1 round 2: without read, the right and a wrong version of an unversioned ref answer byte-equal for a foreign sink, display, a non-requester and an epoch without always-on holder", async () => {
+    const f = await ready();
+    newVersion(f, f.sid, 2);
+    confirm(f, f.sid, 2);
+    const unversioned = await operation(f, f.sid, { ref: `groundnote:sealed/acme/${f.sid}`, sinks: [SINK, "display"] });
+    const stranger = await operation(f, f.sid, { ref: `groundnote:sealed/acme/${f.sid}`, requesters: [f.anna.id] });
+    const strict = await seal(f, "tax-id");
+    confirm(f, strict, 1);
+    const strictOp = await operation(f, strict, { ref: `groundnote:sealed/acme/${strict}` });
+    const raw = async (sid: string, payload: unknown): Promise<string> => {
+      const response = await release(f, sid, payload, { email: BERTA });
+      return `${String(response.status)} ${await response.text()}`;
+    };
+    const cases: [string, string, (version: number) => unknown, number, number][] = [
+      ["foreign sink", f.sid, (version) => ({ operation: unversioned, sink: "endpoint:elsewhere", version }), 2, 1],
+      ["display", f.sid, (version) => ({ operation: unversioned, sink: "display", version }), 2, 1],
+      ["non-requester", f.sid, (version) => ({ operation: stranger, sink: SINK, version }), 2, 1],
+      ["epoch without always-on holder", strict, (version) => ({ operation: strictOp, sink: SINK, version }), 1, 2],
+    ];
+    for (const [name, sid, payload, right, wrong] of cases) {
+      expect(await raw(sid, payload(right)), name).toBe(await raw(sid, payload(wrong)));
+    }
+    expect(rows(f)).toBe(0);
+  });
+
+  it("S2: a sink no holder serves answers 503 before the entry state, alike for a good, a pending and a locked entry", async () => {
+    const f = await ready();
+    const pending = await seal(f);
+    const op = await operation(f, pending);
+    const unserved = [[503, "holder-unavailable"], [503, "holder-unavailable"]];
+    for (const sink of ["display", "restore", "caller"]) {
+      expect(await both(f, f.sid, { operation: f.op, sink }), `good ${sink}`).toEqual(unserved);
+      expect(await both(f, pending, { operation: op, sink, version: 1 }), `pending ${sink}`).toEqual(unserved);
+    }
+    const statement = canonicalJson({ v: 1, instance: "inst-a", scope: "acme", action: "lock", target: f.sid, at: "2026-11-02T10:00:00Z" });
+    sealedInsert(f.stores.scopes.open("acme"), "sealed_event", { entry_id: `acme-${f.sid}`, n: null, blob_sha256: null, kind: "lock", at: "2026-11-02T10:00:00Z", by: FINGERPRINT, statement, signature: SIGNATURE, reason_code: null });
+    expect(await both(f, f.sid, { operation: f.op, sink: "display" })).toEqual(unserved);
+    expect(await both(f, f.sid, { operation: f.op, sink: SINK })).toEqual([[423, "sealed-locked"], [403, "release-denied"]]);
+  });
+
+  it("R1: of two neighbouring codes the earlier answers: unsigned before expired, revoked before exhausted", async () => {
+    const f = await ready();
+    const unsigned = await operation(f, f.sid, { signed: false });
+    const exhausted = await operation(f, f.sid, { max_releases: 1 });
+    expect((await release(f, f.sid, { operation: exhausted, sink: SINK })).status).toBe(202);
+    const statement = canonicalJson({ v: 1, instance: "inst-a", scope: "acme", action: "revoke-op", target: exhausted, at: NOW.toISOString() });
+    expect((await request(f, "POST", `/v1/sealed/operations/${exhausted}/revoke?scope=acme`, { statement, signature: sshSign(keys.online, "groundnote-sealed-revoke", Buffer.from(statement, "utf8")) })).status).toBe(200);
+    expect(await both(f, f.sid, { operation: exhausted, sink: SINK })).toEqual([[403, "operation-revoked"], [403, "operation-revoked"]]);
+    f.clock.now = new Date(NOW.getTime() + DAY);
+    expect(await both(f, f.sid, { operation: unsigned, sink: SINK })).toEqual([[403, "operation-unsigned"], [403, "operation-unsigned"]]);
+  });
+
+  it("R1: the cap answers before the entry state and before a sink no holder serves, also without read", async () => {
+    const f = await ready();
+    const pending = await seal(f);
+    const op = await operation(f, pending);
+    for (let i = 0; i < HOST_CAP; i++) {
+      expect((await release(f, f.sid, { operation: f.op, sink: SINK })).status).toBe(202);
+      expect((await release(f, f.sid, { operation: f.op, sink: SINK }, { email: BERTA })).status).toBe(202);
+    }
+    const cap = { error: "release-denied", reason: "cap" };
+    for (const [sid, payload] of [[pending, { operation: op, sink: SINK, version: 1 }], [f.sid, { operation: f.op, sink: "display" }]] as const) {
+      expect(await body(await release(f, sid, payload))).toEqual(cap);
+      expect(await body(await release(f, sid, payload, { email: BERTA }))).toEqual(cap);
+    }
   });
 
   it("an outcome written through 4g-1 with the invented holder key gives 200; after max_releases operation-exhausted", async () => {
