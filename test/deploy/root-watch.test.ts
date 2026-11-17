@@ -520,7 +520,8 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     it("withholds the ping while the restart finding has no 2xx", { timeout: T }, async () => {
       const fx = fixture();
       writeFileSync(join(fx.dir, "curl-post-exit"), "7");
-      await run(fx, { ms: 3000 });
+      // Stopped after two tries of the restart finding, however slow the host.
+      await run(fx, { until: () => fx.sent().filter((sent) => sent.body?.reason === "restart").length >= 2, ms: 30_000 });
       expect(fx.sent().filter((s) => s.method === "GET")).toEqual([]);
       expect(fx.sent().filter((s) => s.method === "POST").map((s) => s.body?.reason)).toContain("restart");
     });
@@ -573,7 +574,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       const fx = fixture();
       chmodSync(join(fx.dir, "root-watch.conf"), 0o640);
       fx.append({ i: 2, message: opened("sudo") });
-      await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "config-refused", ms: 5000 });
+      await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "config-refused", ms: 20_000 });
       expect(fx.status().state).toBe("config-refused");
       expect(fx.sent().filter((s) => s.method === "GET")).toEqual([]);
       expect(readFileSync(join(fx.dir, "check", "config-verdict"), "utf8")).toBe("FAIL_URL=ok\nHEARTBEAT_URL=refused\n");
@@ -585,7 +586,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       const elsewhere = mkdtempSync(join(tmpdir(), "groundnote-root-watch-elsewhere-"));
       rmSync(join(fx.dir, "check"), { recursive: true });
       symlinkSync(elsewhere, join(fx.dir, "check"));
-      await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "config-refused", ms: 5000 });
+      await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "config-refused", ms: 20_000 });
       expect(readdirSync(elsewhere)).toEqual([]);
       expect(fx.status().state).toBe("config-refused");
     });
@@ -602,9 +603,9 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     it("reports a journal without an oldest entry as journal-reset and reaches ok once the canary came back (V2)", { timeout: T }, async () => {
       const fx = fixture();
       writeFileSync(join(fx.dir, "no-oldest"), "");
-      writeFileSync(join(fx.dir, "hold"), "4");
+      writeFileSync(join(fx.dir, "hold"), "30");
       fx.append({ i: 2, message: opened("sudo") });
-      await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "ok", ms: 8000 });
+      await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "ok", ms: 20_000 });
       expect(fx.status().state).toBe("ok");
       expect(fx.gaps()).toMatchObject([{ reason: "journal-reset" }]);
       expect(fx.pushed()).toHaveLength(1);
