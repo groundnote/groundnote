@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished, type TestContext } from "vitest";
@@ -2144,7 +2144,7 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of a
 });
 
 const MODPROBE_NAMED = (shown: string): string =>
-  `${shown} names allow_sys_admin_access while the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows (docs/guide/host-integrity.md); no report written`;
+  `${shown} names allow_sys_admin_access while the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows, but not on a kernel before 6.0, which has no such value and where only removing the mention helps (docs/guide/host-integrity.md); no report written`;
 const MODPROBE_UNTRUSTED = ", so the report cannot trust what the fuse module would load with";
 const SSHD_4242 = { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS(""), "/proc/4242/cmdline": "/usr/sbin/sshd\0-D\0" } };
 const SSHFS_BOB = { target: "/tmp/invented-sshfs", fstype: "fuse.sshfs", options: "rw,user_id=1001,group_id=1001,allow_other" };
@@ -2245,6 +2245,17 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of a
     ["a backslash before a letter", "options fuse allow_sys_admin_acces\\s=Y\n"],
   ] as const)("stops when modprobe.d names allow_sys_admin_access with %s, which kmod drops (round 3)", (_name, text) => {
     refusedFuse(makeFixture({ hostFiles: { "/etc/modprobe.d/fuse.conf": text }, oldReport: "old\n" }), MODPROBE_NAMED("/etc/modprobe.d/fuse.conf"));
+  });
+
+  it("counts a read error of FUSE_NAMES_PL as exit 70, never as an empty file (review R4)", () => {
+    // A directory as stdin: every read fails with EISDIR.
+    const fd = openSync(tmpdir(), "r");
+    onTestFinished(() => {
+      closeSync(fd);
+    });
+    const result = spawnSync(real("perl"), ["-e", helper("FUSE_NAMES_PL")], { stdio: [fd, "pipe", "pipe"], encoding: "utf8" });
+    expect(result.stderr).toContain("cannot read: Is a directory");
+    expect(result.status).toBe(70);
   });
 
   it("follows the loaded module, not modprobe.d, once allow_sys_admin_access is in /sys (S2)", () => {

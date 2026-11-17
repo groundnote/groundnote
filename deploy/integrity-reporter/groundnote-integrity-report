@@ -20,7 +20,8 @@
 # environment, an sshd unit not loaded but not stopped, an sshd socket with Accept=yes, or a Match User or Group block
 # while NSS may resolve names without regard to case, 10 a FUSE setting or mount by which an account could show sshd
 # other files than the report: user_allow_other in /etc/fuse.conf (or a fuse.conf that is no regular file, cannot be
-# read or is not root's alone along /etc and /), allow_sys_admin_access of the fuse module at Y (or not to be read), or
+# read or is not root's alone; /etc and / not root's alone stop earlier with 3), allow_sys_admin_access of the fuse
+# module at Y (or not to be read), or
 # named in any form in modprobe.d or on the kernel command line while it is not loaded (or a file of modprobe.d not
 # root's alone or not to be read), or a FUSE mount with allow_other and without user_id=0 in the mount table of the
 # start or in that of a running sshd with a mount namespace of its own.
@@ -467,7 +468,7 @@ close($fh);
 unbecome() if @as;
 $SIG{PIPE} = "IGNORE";
 # A principals file is hashed, never fingerprinted. sha256sum gets the bytes read above, not the file: a read error, as
-# EIO from a FUSE mount of the account, is a refusal here and never stops the run (security review R24, decided by the
+# EIO from a FUSE mount of root, is a refusal here and never stops the run (security review R24, decided by the
 # orchestrator, 2026-11-15). Digest::SHA is not used because Debian ships it outside perl-base.
 if ($what eq "hash") {
   my $pid = open3(my $in, my $out, ">&STDERR", "sha256sum", "-b");
@@ -878,7 +879,8 @@ collect_files() {
     files_value /etc/docker/daemon.json
     printf ',"preload":'
     files_value /etc/ld.so.preload
-    # Only with user_allow_other here do root and other accounts see an account's FUSE mount at all (R29).
+    # user_allow_other here lets an account give its FUSE mount allow_other; check_fuse stops the run while it is set
+    # ("FUSE of an account", which replaced R29), and the hash shows a later change.
     printf ',"fuse":'
     files_value /etc/fuse.conf
     printf ',"cron":'
@@ -1733,9 +1735,21 @@ readonly JQ_FUSE_OPEN='first(.[] | select((.fstype // "") | test("^fuse(blk)?([.
 readonly MODPROBE_PLACES=(/etc/modprobe.d /run/modprobe.d /usr/local/lib/modprobe.d /usr/lib/modprobe.d /lib/modprobe.d)
 # Exit 3 when the file names allow_sys_admin_access in any case, `-` for `_`. Every backslash goes first, with a line
 # feed right after it, as kmod reads `\X` as `X` and `\` at a line's end as its continuation (freadline_wrapped; third
-# round of the security review of FUSE, decided by the orchestrator, 2026-11-17).
+# round of the security review of FUSE, decided by the orchestrator, 2026-11-17). A read error exits 70, never counts
+# as an empty file, also from a die.
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
-readonly FUSE_NAMES_PL='binmode STDIN; local $/; my $t = <STDIN> // ""; $t =~ s/\\\n?//g; exit($t =~ /allow[-_]sys[-_]admin[-_]access/i ? 3 : 0);'
+readonly FUSE_NAMES_PL='
+use strict;
+$SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
+my $t = "";
+while (1) {
+  my $n = sysread(STDIN, $t, 65536, length($t));
+  unless (defined $n) { print STDERR "cannot read: $!\n"; exit 70; }
+  last if $n == 0;
+}
+$t =~ s/\\\n?//g;
+exit($t =~ /allow[-_]sys[-_]admin[-_]access/i ? 3 : 0);
+'
 
 # A FUSE daemon may answer every process otherwise, so a mount of an account that sshd can look into could show sshd
 # other files than the report. The kernel lets sshd and the reporter (real uid root) into such a mount only with
@@ -1847,7 +1861,7 @@ fuse_load_trusted() {
 fuse_load_named() {
   local path=$1 rc=$2 shown
   printf -v shown '%q' "$path"
-  ((rc != 3)) || die 10 "$shown names allow_sys_admin_access while the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows (docs/guide/host-integrity.md); no report written"
+  ((rc != 3)) || die 10 "$shown names allow_sys_admin_access while the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows, but not on a kernel before 6.0, which has no such value and where only removing the mention helps (docs/guide/host-integrity.md); no report written"
   ((rc == 0)) || die 10 "$shown: cannot read it, so the report cannot tell what the fuse module would load with; no report written"
 }
 

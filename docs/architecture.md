@@ -6052,7 +6052,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     before the `lstat` (R18, decided by the orchestrator, 2026-11-15). That `EACCES` is sure, since the run stops with
     exit 10 while an account could give its mount `allow_other` or root could look into it otherwise ("FUSE of an
     account" below, decided by the orchestrator, 2026-11-17); a FUSE mount of an account without `allow_other` that
-    exists at the start stops nothing, one with it stops the run with exit 10.
+    exists at the start stops nothing, one with it stops the run with exit 10. A FUSE mount without `allow_other`
+    that appears during the run in a mount namespace of sshd's own stays unseen by the reporter (no exit 6, since the
+    walk reads the namespace of PID 1); sshd gets `EACCES` from it as the reporter would, so it takes no key from it,
+    the safe direction.
   - **S32, only reported files leave the walker** (security review blocker, decided by the orchestrator, 2026-11-15):
     the walker built and wrote the full path of every setuid or setgid file, an account's own ones included, and bash
     held all records before S17 filtered them; 1300 levels of 255-character names with an own `u+s` file on each made
@@ -6213,8 +6216,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     third round of that review, decided by the orchestrator, 2026-11-17); found in whatever
     form or with whatever value, comments included, it stops with exit 10: `<file> names allow_sys_admin_access while
     the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once
-    it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows
-    (docs/guide/host-integrity.md); no report written`, the file shown by `printf '%q'`. Every place, file and
+    it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows, but not on a kernel
+    before 6.0, which has no such value and where only removing the mention helps (docs/guide/host-integrity.md); no
+    report written`, the file shown by `printf '%q'`. Before Linux 6.0 the sysfs file is missing with the module
+    loaded too (RHEL 8 and 9, Ubuntu 22.04, Debian 11), so there the mention alone decides. A file whose read fails
+    stops alike, never counts as empty. Every place, file and
     symlink's target there must be root's alone along every level as SSHD_PL checks it (no level, symlink or file of
     another owner or writable by group or others, nothing below `/proc`, `/sys` or `/dev`), and SSHD_PL reads a file
     only after that check: else exit 10, `<path><reason>, so the report cannot trust what the fuse module would load
