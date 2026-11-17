@@ -6901,8 +6901,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      **As built (4f-1e-2b-2)**, readings (b) (i) required and (ii) as proposed, decided by the coordinator, 2026-11-17:
      `ChannelHello` requires `integrity` and stays strict, `HolderPresence` and `GET /ops/keyholders` carry it (null
      before a hello), and doctor's `sealed-holder-integrity` (`src/ops/doctor/channel-checks.ts`) answers `fail`, `warn`
-     or `ok` as in (ii); without a holder's hello it is `ok`, as `sealed-holder-verify-off`, and it skips or warns with the
-     other rows of the channel. The guide `host-integrity.md` names it as the check after turning the gate on.
+     or `ok` as in (ii), and it skips or warns with the other rows of the channel. Without `sealed.integrity` a holder
+     without a hello stays `ok`, as `sealed-holder-verify-off`; with it (S1/R5 of the review, decided by the
+     coordinator, 2026-11-17) a holder seen whose `integrity` is null is `warn` (its gate not reported in a hello yet),
+     no holder seen since the service started is `warn` with its own text, and `ok` says "every key holder seen" only
+     where at least one was seen. The guide `host-integrity.md` names it as the check after turning the gate on.
   5. **`reset-state`** (order 4f-1e-2b-1, text 4f-1e-2b-2). As built: `resetState` spools the fresh event, empties
      `manifest.json`, then writes the state (`src/holder/stop.ts:155-159` at `f97b4da`); a crash between the last two leaves the
      lower bound gone while the state is neither fresh nor new, so the next run accepts the store's newest manifest

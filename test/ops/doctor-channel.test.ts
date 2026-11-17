@@ -93,10 +93,31 @@ describe("doctor sealed-holder-integrity (16.16 4f-1e-2b-2 point 4, decided by t
     expect(finding?.message).toContain("h-00000002");
   });
 
-  it("is ok where both agree, and without a hello, as the other rows of the channel", () => {
-    expect(row(withReport(), [holder("h-00000001", { integrity: "on" })])?.status).toBe("ok");
+  it("is ok where both agree, saying every only for holders seen", () => {
+    const both = row(withReport(), [holder("h-00000001", { integrity: "on" }), holder("h-00000002", null)]);
+    expect(both).toMatchObject({ status: "ok" });
+    expect(both?.message).toContain("every key holder seen (1)");
     expect(row(config(true), [holder("h-00000001", { integrity: "off" })])?.status).toBe("ok");
-    expect(row(withReport(), [holder("h-00000001", null)])?.status).toBe("ok");
+  });
+
+  it("without sealed.integrity a holder seen without a hello or none seen stays ok, as built", () => {
+    expect(row(config(true), [holder("h-00000001", {})])?.status).toBe("ok");
+    expect(row(config(true), [holder("h-00000001", null)])?.status).toBe("ok");
     expect(row(config(true), [])?.status).toBe("ok");
+  });
+
+  it("with sealed.integrity warns for a holder seen whose gate no hello reported yet (S1/R5, decided by the coordinator, 2026-11-17)", () => {
+    const finding = row(withReport(), [holder("h-00000001", { integrity: "on" }), holder("h-00000002", {})]);
+    expect(finding).toMatchObject({ status: "warn" });
+    expect(finding?.message).toContain("h-00000002 has not reported its integrity gate");
+    expect(finding?.message).not.toContain("h-00000001");
+  });
+
+  it("with sealed.integrity warns while no holder was seen, with its own text", () => {
+    for (const holders of [[], [holder("h-00000001", null)]]) {
+      const finding = row(withReport(), holders);
+      expect(finding).toMatchObject({ status: "warn" });
+      expect(finding?.message).toContain("no key holder was seen");
+    }
   });
 });
