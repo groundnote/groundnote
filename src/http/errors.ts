@@ -102,6 +102,7 @@ export type ErrorCode =
   | "release-denied"
   | "release-unknown"
   | "release-expired"
+  | "release-consumed"
   | "holder-unavailable"
   | SealCode
   | ExtractionError

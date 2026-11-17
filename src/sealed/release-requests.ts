@@ -46,8 +46,8 @@ export interface ReleaseAsked {
 
 export type ReleaseCheck = { ok: true; op: string; n: number; notAfter: number } | { ok: false; code: ReleaseRefusal };
 
-/** The sinks no holder of PR 4 serves: `display` and `restore` need the interactive holder of PR 6 and 10, `caller` comes with 4g-4. */
-const UNSERVED_SINKS: ReadonlySet<string> = new Set(["display", "restore", "caller"]);
+/** The sinks no holder of PR 4 serves: `display` and `restore` need the interactive holder of PR 6 and 10 (`caller` since 4g-4). */
+const UNSERVED_SINKS: ReadonlySet<string> = new Set(["display", "restore"]);
 
 type SignedRefs = RegExpExecArray[];
 

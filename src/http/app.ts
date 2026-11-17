@@ -10,6 +10,7 @@ import type { RunAnswer } from "../backup/schemas.js";
 import { identifyCaller, type Caller } from "../auth/scope-check.js";
 import type { Env } from "../config/env.js";
 import type { Config } from "../config/file.js";
+import { CALLER_TTL_S_DEFAULT } from "../config/sealed.js";
 import type { FeederSecrets } from "../config/feeders.js";
 import type { OpsStore } from "../db/ops-store.js";
 import type { ScopeStore } from "../db/scope-store.js";
@@ -35,6 +36,7 @@ import { registerRetract } from "./routes/retract.js";
 import { registerSealedRoutes, SEALED_PATH } from "./routes/sealed.js";
 import { isOperationsPath, registerSealedOperations } from "./routes/sealed-operations.js";
 import { isReleaseRequestPath, registerSealedReleases, RELEASES_PATH } from "./routes/sealed-releases.js";
+import { CallerStore } from "../sealed/caller-store.js";
 import type { SpawnBudget } from "../sealed/channel.js";
 import type { verifySshSignature } from "../sealed/ssh-signature.js";
 import type { SealDeps } from "../sealed/store.js";
@@ -96,6 +98,8 @@ export interface AppDeps {
   openExports?: OpenAnswers;
   /** Exports the instance builds at once, one (D432); tests bring their own. */
   exportBuilds?: OpenAnswers;
+  /** The values released to `caller` (16.17 4g-4), shared with the key-holder channel; one of its own unless given. */
+  callerStore?: CallerStore;
 }
 
 export interface AppEnv {
@@ -116,6 +120,7 @@ export interface RouteDeps extends AppDeps {
   openAnswers: OpenAnswers;
   openExports: OpenAnswers;
   exportBuilds: OpenAnswers;
+  callerStore: CallerStore;
 }
 
 export const BODY_LIMIT = 256 * 1024;
@@ -226,6 +231,7 @@ export function createApp(deps: AppDeps): App {
     openAnswers: deps.openAnswers ?? new OpenAnswers(OPEN_ANSWERS_PER_GRANT, OPEN_ANSWER_BYTES, LARGE_ANSWER_BYTES),
     openExports: deps.openExports ?? new OpenAnswers(1),
     exportBuilds: deps.exportBuilds ?? new OpenAnswers(1, 1),
+    callerStore: deps.callerStore ?? new CallerStore((deps.config.sealed?.release.delivery_ttl_s ?? CALLER_TTL_S_DEFAULT) * 1000),
   };
   const app = new Hono<AppEnv>();
   app.use("*", authenticate(routeDeps));
