@@ -17,6 +17,7 @@ const DIGEST = `sha256:${H("1")}`;
 const REPO = `example/groundnote@sha256:${H("2")}`;
 const AT = "2026-11-15T10:00:00Z";
 const NOW = new Date("2026-11-15T10:01:00Z");
+const SSHD_NONE = { authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null };
 const PROXY = {
   name: "proxy", image_id: `sha256:${H("c")}`, repo_digest: null, privileged: false, network_mode: "bridge", pid_mode: "", ipc_mode: "private",
   userns_mode: "", security_opt: [], cap_add: [], devices: [], ports: [{ container: "443/tcp", host_ip: "0.0.0.0", host_port: "443" }], mounts: [],
@@ -37,11 +38,11 @@ const VALUES: IntegrityValues = {
   accounts: {
     uid0: ["root"],
     root_groups: [{ group: "sudo", members: ["erika"] }],
-    sshd: { authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "none", authorizedprincipalsfile: "none" },
+    sshd: { authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "none", authorizedprincipalsfile: "none", authorizedkeyscommanduser: "none", authorizedprincipalscommand: "none", authorizedprincipalscommanduser: "none" },
     ca_keys: null,
     login: [
-      { account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/erika/.ssh/authorized_keys", owner: "erika", mode: "0600", keys: [FP_A] }], principals: [] },
-      { account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [] },
+      { account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ path: "/home/erika/.ssh/authorized_keys", owner: "erika", mode: "0600", keys: [FP_A] }], principals: [], ...SSHD_NONE },
+      { account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [], ...SSHD_NONE },
     ],
   },
   files: {
@@ -76,10 +77,14 @@ const FULL: IntegrityValues = {
     root_groups: [{ group: "sudo", members: ["erika"] }],
     sshd: VALUES.accounts.sshd,
     ca_keys: { ...KEY_FILE, keys: [], refused: "too-large" },
-    login: [{ account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ ...KEY_FILE, path: "/home/erika/.ssh/authorized_keys", owner: "erika" }], principals: file("/etc/ssh/principals/erika") }],
+    login: [{
+      account: "erika", uid: 1000, gid: 1000, shell: "/bin/bash", key_files: [{ ...KEY_FILE, path: "/home/erika/.ssh/authorized_keys", owner: "erika" }], principals: file("/etc/ssh/principals/erika"),
+      authorizedkeyscommand: "/usr/local/bin/erfunden-keys %u", authorizedkeyscommanduser: "erfunden-keys",
+      authorizedprincipalscommand: "/usr/local/bin/erfunden-principals %u", authorizedprincipalscommanduser: "erfunden-principals", trustedusercakeys: "/etc/ssh/ca-erika.pub", ca_keys: { ...KEY_FILE, path: "/etc/ssh/ca-erika.pub" },
+    }],
   },
   files: {
-    groundnote_json: file("/srv/groundnote/groundnote.json"), sshd: file("/etc/ssh/sshd_config"), pam: file("/etc/pam.d/sshd"), sudoers: file("/etc/sudoers"),
+    groundnote_json: file("/srv/groundnote/groundnote.json"), sshd: [{ path: "/etc/ssh/sshd_config.d/30-erfunden.conf", sha256: H("6"), content_sha256: H("7") }], pam: file("/etc/pam.d/sshd"), sudoers: file("/etc/sudoers"),
     polkit: file("/etc/polkit-1/rules.d/50-erfunden.rules"), docker: file("/etc/docker/daemon.json"), preload: file("/etc/ld.so.preload"), fuse: file("/etc/fuse.conf"), cron: file("/etc/crontab"),
     reporter: file("/etc/groundnote/integrity-reporter.conf"),
   },
@@ -280,9 +285,9 @@ describe("SealedManifest, IntegrityValues and IntegrityReport", () => {
   it("refuses a control or invisible character in every string field, and takes printable non-ASCII text (S2)", () => {
     expect(SealedManifest.safeParse(manifestWith(FULL)).error).toBeUndefined();
     const leaves = stringLeaves(FULL);
-    // `refused` excludes `keys` in each of the two key files and `sha256` of a principals file, so one value holds
-    // three string leaves fewer than the schema names: FULL takes `refused` once (ca_keys) and `keys` and `sha256` once.
-    expect(leaves).toHaveLength(stringLeafCount(IntegrityValues) - 3);
+    // `refused` excludes `keys` in each of the three key files and `sha256` of a principals file, so one value holds
+    // four string leaves fewer than the schema names: FULL takes `refused` once (ca_keys), `keys` twice and `sha256` once.
+    expect(leaves).toHaveLength(stringLeafCount(IntegrityValues) - 4);
     for (const path of leaves) {
       for (const bad of BAD_CHARS) {
         const values = withLeaf(FULL, path, (text) => `${text}${bad}`);
@@ -290,6 +295,17 @@ describe("SealedManifest, IntegrityValues and IntegrityReport", () => {
       }
     }
     expect(parses(manifestWith({ ...FULL, units: [{ unit: "dienst-ä.service", fragment: null, drop_ins: [], environment_files: [] }] }))).toBe(true);
+  });
+
+  it("refuses a login account's sshd value that repeats the global one, so a report has one spelling (R3/S3)", () => {
+    const login = VALUES.accounts.login[0];
+    if (login === undefined) throw new Error("fixture");
+    const withOwn = (changes: Record<string, unknown>): unknown => ({ ...MANIFEST, values: { ...VALUES, accounts: { ...VALUES.accounts, login: [{ ...login, ...changes }, ...VALUES.accounts.login.slice(1)] } } });
+    for (const key of ["authorizedkeyscommand", "authorizedkeyscommanduser", "authorizedprincipalscommand", "authorizedprincipalscommanduser", "trustedusercakeys"]) {
+      expect(parses(withOwn({ [key]: "none" })), key).toBe(false);
+      expect(SealedManifest.safeParse(withOwn({ [key]: "none" })).error?.issues.map((issue) => issue.message), key).toContain("sealed-manifest-login-repeats-global");
+      expect(parses(withOwn({ [key]: "/usr/local/bin/erfunden" })), key).toBe(true);
+    }
   });
 
   it("sorts by code point as jq does: a path beyond the BMP after one of U+E000–U+FFFF", () => {
@@ -385,6 +401,18 @@ describe("compareIntegrity", () => {
       expect(compareIntegrity({ v: 1, at: AT, values }, MANIFEST)).toEqual({ ok: false, code: "sealed-manifest-mismatch", fields: [field] });
     });
   }
+
+  // S9 of the review of the Match blocks: a symlink in sshd_config.d whose target text stays while the file it leads to
+  // changes differs by content_sha256 alone.
+  it("names files when only the content behind a symlink of sshd changed", () => {
+    const link = { path: "/etc/ssh/sshd_config.d/30-erfunden.conf", sha256: H("6") };
+    const before = { ...VALUES, files: { ...VALUES.files, sshd: [...VALUES.files.sshd, { ...link, content_sha256: H("7") }] } };
+    const after = { ...VALUES, files: { ...VALUES.files, sshd: [...VALUES.files.sshd, { ...link, content_sha256: H("8") }] } };
+    const manifest = manifestWith(before);
+    expect(compareIntegrity({ v: 1, at: AT, values: before }, manifest)).toEqual({ ok: true });
+    expect(IntegrityReport.safeParse({ v: 1, at: AT, values: after }).success).toBe(true);
+    expect(compareIntegrity({ v: 1, at: AT, values: after }, manifest)).toEqual({ ok: false, code: "sealed-manifest-mismatch", fields: ["files"] });
+  });
 
   it("names every field that differs in the order of the schema", () => {
     const values = CHANGES.special(CHANGES.image(CHANGES.docker_socket(VALUES)));
