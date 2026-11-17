@@ -6670,7 +6670,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   is read once more by `busctl get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/<escaped Id>
   org.freedesktop.systemd1.Service <Name>` (the `Id` with every byte other than a letter or digit written as `_` and
   two lowercase hex digits, `ssh_2eservice`), whose answer must be an empty array: a signature beginning with `a`
-  and the count 0 (`a(ssbt) 0`); a failing `busctl` stops the run with exit 5. Every other value stops the run with
+  and the count 0 (`a(ssbt) 0`); a failing `busctl` stops the run with exit 5. The reporter unsets
+  `DBUS_SYSTEM_BUS_ADDRESS`, as it unsets Docker's variables, so `busctl` asks the system bus at its own path, never
+  one the service manager's environment names (S2 of the security review of S11 and S12, decided by the coordinator,
+  2026-11-17). Every other value stops the run with
   exit 9 and no report, the old one kept: `<unit> sets <Name>=, which changes the files, root or environment its sshd
   sees, so the report would show another sshd than runs; remove it from the unit and its drop-ins; no report
   written`. **Not read** (decided the same day): `ProtectSystem`, `ReadOnlyPaths`, `ReadWritePaths`, `ExecPaths` and
@@ -6683,9 +6686,18 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `$CREDENTIALS_DIRECTORY`, which it does not read; `ExecSearchPath` cannot change the program, which (b) takes by its
   absolute path; `User`, `Group`, `DynamicUser`, `PrivateUsers`, the capabilities, `NoNewPrivileges`,
   `SystemCallFilter` and the MAC labels can only take rights from sshd; `UnsetEnvironment` only takes variables away
-  and is read for the three names of (b). **Residual**: `PrivateMounts=` and `MountFlags=` change only how later mounts
-  propagate; a mount that root makes inside sshd's namespace after its start stays invisible to the report, a
-  residual of root like the reload in (d). (g) **A unit that is not loaded** (S12, decided by the orchestrator,
+  and is read for the three names of (b). **Residuals** (S1 and S3 of the security review of S11 and S12, decided by
+  the coordinator, 2026-11-17): the reporter reads the unit as it stands now, not the namespace sshd was started in.
+  Root can set such a property in a drop-in, restart sshd, remove the drop-in and run `daemon-reload`; `systemctl
+  show` is empty then while sshd runs in the old namespace until its next restart, as with the command line of (b)
+  when root changed the unit since the start. Only root changes units, and a hardening against root lies outside
+  16.16; comparing the mount namespace of the `MainPID` with that of PID 1 was rejected, since it would refuse the
+  `ProtectHome=read-only`, `ProtectSystem` and `PrivateTmp` allowed above. `PrivateMounts=` and `MountFlags=` change
+  only how later mounts propagate; a mount that root makes inside sshd's namespace after its start, also by
+  `systemctl bind` or `systemctl mount-image` (systemd 248 and later) on any unit with a namespace of its own, the
+  options allowed above included, stays invisible to the report, a residual of root like the reload in (d). Not
+  checked: systemd 256 and later (beyond Debian 12 and RHEL 8 and 9), and credentials in the namespace of the unit.
+  (g) **A unit that is not loaded** (S12, decided by the orchestrator,
   2026-11-17, replacing the list of states of S10): an sshd unit whose `LoadState` is not `loaded` passes only with
   an `ActiveState` of `inactive` or `failed` and a `MainPID` of 0, as a loaded unit without a `MainPID` passes (S4);
   any other state, also an empty value, a missing line or a state a later systemd adds (such as `maintenance`), stops

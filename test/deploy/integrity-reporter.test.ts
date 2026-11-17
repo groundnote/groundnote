@@ -324,7 +324,9 @@ function fakes(fixture: string, bin: string, log: string): void {
     "printf 'FragmentPath=\\nActiveState=inactive\\nMainPID=0\\nDropInPaths=\\nLoadState=not-found\\n'",
   ].join("\n"));
   // `busctl get-property <service> <object> <interface> <property>` answers by the property; a missing answer fails.
+  // It records a DBUS_SYSTEM_BUS_ADDRESS it sees, which would point it to another bus.
   shim(bin, log, "busctl", [
+    `if [[ -v DBUS_SYSTEM_BUS_ADDRESS ]]; then printf 'busctl-env\\0%s\\0\\n' "$DBUS_SYSTEM_BUS_ADDRESS" >>'${log}'; fi`,
     `if [[ -e '${answers}/busctl-fails' ]]; then exit 1; fi`,
     `exec ${real("cat")} '${answers}/busctl'/"$5"`,
   ].join("\n"));
@@ -1980,6 +1982,13 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the names
     parsed(result);
     for (const name of ["BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem"]) expect(result.argv).toContain(BUS(name));
     expect(result.argv).not.toContain(BUS("InaccessiblePaths"));
+  });
+
+  it("asks busctl without a DBUS_SYSTEM_BUS_ADDRESS of its environment (S2 of the security review)", () => {
+    const result = run(makeFixture({ units: { "sshd.service": RHEL8_UNIT }, busctl: RHEL8_EMPTY }), [], [real("env"), "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/srv/invented-bus"]);
+    parsed(result);
+    expect(result.argv).toContain(BUS("BindPaths"));
+    expect(result.argv).not.toContain("busctl-env");
   });
 
   it("stops with exit 5 and no report when busctl fails", () => {

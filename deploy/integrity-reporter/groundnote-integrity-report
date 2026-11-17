@@ -31,6 +31,9 @@ export LC_ALL=C
 # The Docker CLI talks to the local socket only, never to a context or a TCP address from the environment.
 export DOCKER_HOST=unix:///run/docker.sock
 unset DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_CERT_PATH BASH_ENV ENV
+# busctl asks the system bus at its own path, never one the service manager's environment names (S2 of the security
+# review of S11 and S12).
+unset DBUS_SYSTEM_BUS_ADDRESS
 
 readonly SCRIPT_PATH=/usr/local/sbin/groundnote-integrity-report
 readonly CONFIG=/etc/groundnote/integrity-reporter.conf
