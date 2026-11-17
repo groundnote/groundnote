@@ -5442,7 +5442,10 @@ the review:
 `channel-not-allowed` stands behind); `ref-invalid` joins the codes of `src/mcp/result.ts`; tests in
 `test/mcp/sealed-read.test.ts`, and the tool lists of `test/mcp/{mcp,graph,agent-surface}.test.ts`,
 `test/e2e/black-hooks.test.ts`, `test/memory/contracts/helpers.test.ts` and `test/search/bundle-adoption.test.ts`,
-section 9 and the README move from 20 to 22. No migration, config key, route or new code. Choices beyond the cut, proposed for the review:
+section 9, the README, docs/approval-modes.md and the site move from 20 (the site's security point from 15) to 22. No
+migration, config key or route, and no new code in the table of section 6.6: the tools answer the codes of the routes of
+5b and of every MCP tool (`answer-too-large` among them); `ref-invalid`, already in 6.6, is only new among the tool codes
+of `src/mcp/result.ts`. Choices beyond the cut, proposed for the review:
 
 - `sealed_resolve` takes `ref` as a bounded string (at most 256 characters) and reads its form itself, so a ref out of
   form answers the route's `ref-invalid` as a tool error rather than the SDK's input error; a `scope` field, or any other
@@ -5457,6 +5460,13 @@ section 9 and the README move from 20 to 22. No migration, config key, route or 
   without `@n`. Its text is rendered by `toolResult`; an answer holding a day (a `valid_until` or `document_date` of the
   meta or of an item) ends its text once with the sentence on the days, which both descriptions carry as well.
 - Each call writes the route's access line (`list_sealed` or `resolve_sealed`, the outcome, no ref).
+- **A shorter page than the route's** (review condition S1, P2): `sealed_list` holds its answer within
+  `MCP_ANSWER_MAX_CHARS` (30 000 characters, counted as `resultChars` with the sentence on the days added), as every MCP
+  tool must; 50 items with long subjects reach about 90 000 characters rendered. It keeps the most items of the route's
+  page that fit (`largestFitting`, as `open_proposals`) and sets `next` to the sid of the last one kept, so `after` goes
+  on without a gap; where not even one fits it answers `answer-too-large`. The route keeps its page of 50, so here the
+  tool's answer can be a prefix of the route's, with another `next`; a test walks a scope of 62 long entries page by
+  page to the end.
 
 **5d MCP drafting tools** `sealed_create` (`sealed-write`), `sealed_operation_propose` (`sealed-release`; needs 4b and
 4e-1b, both built).

@@ -4,14 +4,17 @@ import { z } from "zod";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import type { SealedConfig } from "../../config/sealed.js";
 import { ScopeName } from "../../config/scope-name.js";
+import { MCP_ANSWER_MAX_CHARS } from "../../contracts/output.js";
 import type { Db } from "../../db/connection.js";
-import { listSealed, SubjectFilter } from "../../sealed/list.js";
+import { largestFitting } from "../../search/compact.js";
+import { listSealed, SubjectFilter, type SealedList } from "../../sealed/list.js";
 import { resolveSealed } from "../../sealed/meta.js";
 import { SEALED_REF } from "../../sealed/ref.js";
 import { OPERATION_STATUS } from "../../sealed/refusals.js";
 import { SealedKind, Sid } from "../../sealed/statements.js";
 import type { ToolContext } from "../context.js";
-import { runTool, ToolError } from "../result.js";
+import { runTool, tooLarge, ToolError } from "../result.js";
+import { resultChars } from "./entity-knowledge.js";
 
 /**
  * The MCP read tools of the sealed store (architecture.md §16.15 5c): `sealed_list` and `sealed_resolve` answer through
@@ -55,11 +58,34 @@ function logged(ctx: ToolContext, db: Db, operation: "list_sealed" | "resolve_se
   logAccess([db], { caller: ctx.caller, operation, outcome, crossScope: false, refs: [], at: ctx.now() });
 }
 
+/** The sid of a versioned ref the store wrote. */
+function sidOf(ref: string): string {
+  const sid = SEALED_REF.exec(ref)?.[2];
+  if (sid === undefined) throw new Error("sealed: a listed ref without sid");
+  return sid;
+}
+
+/**
+ * The page within `MCP_ANSWER_MAX_CHARS` (P2), counted with the sentence on the days its text may end with: the most items
+ * of the page that fit, `next` then the sid of the last one kept, so `after` goes on without a gap; null when not even
+ * one item fits. The route answers the whole page of 50.
+ */
+function fittedPage(page: SealedList): SealedList | null {
+  if (page.items.length === 0) return page;
+  const render = (keep: number): SealedList => {
+    const last = page.items[keep - 1];
+    return keep === page.items.length || last === undefined ? page : { ...page, items: page.items.slice(0, keep), next: sidOf(last.ref) };
+  };
+  const fits = (value: SealedList): boolean => resultChars(value) + DAYS_SENTENCE.length + 2 <= MCP_ANSWER_MAX_CHARS;
+  const fitted = largestFitting(1, page.items.length, render, fits);
+  return fitted.fits ? fitted.value : null;
+}
+
 function list(ctx: ToolContext, input: z.infer<typeof ListInput>): Readonly<Record<string, unknown>> {
   const sealed = sealedOn(ctx);
   const { scope, ...query } = input;
   const db = sealedScope(ctx, sealed, "list_sealed", scope);
-  const page = listSealed(db, scope, query);
+  const page = fittedPage(listSealed(db, scope, query)) ?? tooLarge();
   logged(ctx, db, "list_sealed", 200);
   return page;
 }

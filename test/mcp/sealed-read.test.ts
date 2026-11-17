@@ -7,7 +7,8 @@ import type { Grant } from "../../src/db/ops-store.js";
 import { RateLimiter } from "../../src/http/rate-limit.js";
 import { encryptToRecipients } from "../../src/keys/age.js";
 import { jsonLogger } from "../../src/log.js";
-import { DAYS_SENTENCE, registerSealedRead } from "../../src/mcp/tools/sealed-read.js";
+import { MCP_ANSWER_MAX_CHARS } from "../../src/contracts/output.js";
+import { registerSealedRead } from "../../src/mcp/tools/sealed-read.js";
 import { SealedList } from "../../src/sealed/list.js";
 import { SealedMeta } from "../../src/sealed/meta.js";
 import { NO_STAGES } from "../../src/search/search.js";
@@ -17,7 +18,7 @@ import { mcpWith, type McpHarness } from "../helpers/mcp-with.js";
 import { accessApp, AUD, testMemory, type AppFixture } from "../http/fixture.js";
 import { validConfig } from "../support/config.js";
 import { NOW } from "../support/db.js";
-import { ageBlob, FINGERPRINT, sealedInsert, seedSealed, sha256, SIGNATURE } from "../support/sealed.js";
+import { ageBlob, blob, entry, FINGERPRINT, sealedInsert, sealedVersion, seedSealed, sha256, SIGNATURE, subject } from "../support/sealed.js";
 
 // The MCP read tools of the sealed store (architecture.md §16.15 5c). Names, values, grants and signatures are invented.
 
@@ -29,6 +30,9 @@ const VALUE = "erfundener Wert";
 const SEALED = { scopes: { acme: { tier: "standard" } }, kinds: { "tax-id": { form: "value" } } };
 const TOOLS = ["sealed_list", "sealed_resolve"] as const;
 const AT4 = /confirm|reject|revoke|review|decide|approve|archive|revert|redact|erase|purge|tombstone/;
+/** The sentence on the days (4e-4), verbatim. */
+const DAYS_SENTENCE =
+  "The days valid_until and document_date are stated by the host and checked only by `groundnote sealed dates` on a machine with a pin.";
 
 const open: AppFixture[] = [];
 const clients: Client[] = [];
@@ -183,6 +187,36 @@ describe("MCP sealed_list and sealed_resolve (§16.15 5c)", () => {
     const locked = await mcp(lockedApp);
     expect(errorOf(await callTool(locked, "sealed_list", { scope: "beta" }))).toBe("scope-locked");
     expect(errorOf(await callTool(locked, "sealed_resolve", { ref: "groundnote:sealed/beta/s0009" }))).toBe("scope-locked");
+  });
+
+  it("keeps a page of long subjects within MCP_ANSWER_MAX_CHARS, and next goes on without a gap", async () => {
+    const f = await app();
+    const db = f.stores.scopes.open("acme");
+    for (let seq = 3; seq <= 62; seq++) {
+      const id = `acme-s${String(seq).padStart(4, "0")}`;
+      sealedInsert(db, "sealed_entry", entry(seq));
+      sealedInsert(db, "sealed_version", sealedVersion(id, 1, { valid_until: "2030-01-31" }));
+      sealedInsert(db, "sealed_version_subject", subject(id, 1, 1, { subject_type: "external", subject_ref: `crm:K-${String(seq).padStart(4, "0")}-${"erfunden".repeat(15)}`, by: "person:1" }));
+      sealedInsert(db, "sealed_blob", blob(id, 1, 1, ageBlob(`erfunden-${String(seq)}`)));
+    }
+    // The route answers the whole page of 50; rendered for the model it would be over the MCP budget.
+    expect(((await (await route(f, "/v1/sealed?scope=acme")).json()) as { items: unknown[] }).items).toHaveLength(50);
+    const client = await mcp(f);
+    const first = SealedList.parse(unmarked(structured(await callTool(client, "sealed_list", { scope: "acme" }))));
+    expect(first.items.length).toBeLessThan(50);
+    const seen: string[] = [];
+    let after: string | null = null;
+    for (let call = 0; call < 20; call++) {
+      const result = await callTool(client, "sealed_list", { scope: "acme", ...(after === null ? {} : { after }) });
+      expect(result.isError).not.toBe(true);
+      expect(Math.max(text(result).length, JSON.stringify(result.structuredContent).length)).toBeLessThanOrEqual(MCP_ANSWER_MAX_CHARS);
+      const page = SealedList.parse(unmarked(structured(result)));
+      seen.push(...page.items.map((item) => item.ref));
+      if (page.next !== null) expect(page.items.length).toBeLessThan(50);
+      after = page.next;
+      if (after === null) break;
+    }
+    expect(seen).toEqual(Array.from({ length: 62 }, (_, i) => `groundnote:sealed/acme/s${String(i + 1).padStart(4, "0")}@1`));
   });
 
   it("refuses an agent grant: not served, and channel-not-allowed behind the tool", async () => {
