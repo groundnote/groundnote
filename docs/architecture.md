@@ -6370,8 +6370,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      is not root's alone (S6; each decided by the orchestrator, 2026-11-17, option A); so does a regular file, in
      `sshd_config.d` or as `sshd_config`, that root does not own or that group or others may write, or that lies along
      a level not root's alone (`/`, `/etc`, `/etc/ssh`, `sshd_config.d`; R16, decided by the orchestrator, 2026-11-17):
-     every file of the configuration goes through the same walk. `SSHD_PL` resolves each path itself, level by level as
-     the kernel does, up to 40 symlinks: every symlink on the way belongs to root, every directory belongs to root and
+     every file of the configuration goes through the same walk, `/` its first level (R17); and `sshd_config.d` itself,
+     or `/etc/ssh` where it is missing, goes through that walk as a directory even when it holds no file, so an empty
+     `sshd_config.d` others may write stops the run too (S10; each decided by the orchestrator, 2026-11-17).
+     `SSHD_PL` resolves each path itself, level by level as the kernel does, up to 40 symlinks: every symlink on the way belongs to root, every directory belongs to root and
      is writable by root alone, nothing lies below `/proc`, `/sys` or `/dev`. A directory group or others may write
      stops the run with the sticky bit too. This is stricter than sshd, after the rule of its `safe_path`: sshd loads its
      configuration without any check of the path and applies `safe_path` only to key and principals files and
@@ -6429,7 +6431,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   directory, with the sticky bit too, through a symlink in a 0777 directory, through a symlink of another account,
   to a FIFO, a directory or a device, and for `sshd_config` as a symlink to a file group may write; exit 9 for a
   regular file in `sshd_config.d` with 0666 or of another account, an `sshd_config.d` with 0777, an `sshd_config`
-  with 0666, an `/etc/ssh` of another account and `openat2` failing with `ENOSYS` or `EPERM` (R16); exit 5 for a
+  with 0666, an `/etc/ssh` of another account and `openat2` failing with `ENOSYS` or `EPERM` (R16), an empty
+  `sshd_config.d` with 0777, with 1777 and of another account (S10); exit 5 for a
   reader that ends with another code and for a failed listing of `sshd_config.d`),
   `test/deploy/sshd-match-scan.test.ts` (S2 above), `test/ops/sealed-manifest.test.ts` (an account's refused CA
   file, `--expect` per account), `test/sealed/manifest.test.ts` (string leaves, a repeated global value, a changed

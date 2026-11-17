@@ -82,18 +82,20 @@ exec { $cmd[0] } @cmd or fail("cannot run $cmd[0]");
 # Given the full path, the uid that stands for root, the fixture's owners table or `-` and the fixture's root prefix,
 # it opens the file itself, a symlink (S3, S4, S6, S7) and a regular file (R16) alike (each of the review of the Match
 # blocks, decided by the orchestrator, 2026-11-17): it resolves the path level by level as the kernel would, and every
-# level, every symlink on the way and the file must be root's, every directory and the file writable by root alone, a
+# level from / on (R17), every symlink on the way and the file must be root's, every directory and the file writable by root alone, a
 # sticky bit no exception, the rule of sshd's safe_path, which sshd itself applies to key and principals files and
 # commands, not to its configuration; the file a regular file, nothing below /proc, /sys or /dev. Then it opens the
 # resolved path by openat2 without following any symlink (no openat2, ENOSYS or EPERM, stops the run) and checks that
 # it is the file the walk saw. With no other writer on the way, nothing can be swapped between check and read. On
 # success it prints the SHA-256 of the bytes it read, as `sha256sum -b` does, for the report (S8). With the path alone,
-# as the differential test runs it, it reads the bytes on stdin and checks only the grammar.
+# as the differential test runs it, it reads the bytes on stdin and checks only the grammar. With `dir` as a sixth
+# argument it checks a directory and its levels the same way and opens nothing (S10).
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
 readonly SSHD_PL='
 use strict; use warnings; use Fcntl; use POSIX ();
 $SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
-my ($path, $real, $root_uid, $owners, $root) = @ARGV;
+my ($path, $real, $root_uid, $owners, $root, $want) = @ARGV;
+$want //= "file";
 (my $shown = $path) =~ s/([^\x21-\x7e])/sprintf("\\x%02x", ord $1)/ge;
 sub stop { print "$_[0]\n"; exit 9; }
 my @table;
@@ -114,6 +116,11 @@ sub read_link_target {
       $line =~ m{^/[^\t]*\t[0-9]+\t[0-9]+\t[^\t]+\t[^\t]+\z} or die "malformed owners line\n";
       push @table, [split /\t/, $line];
     }
+  }
+  # / itself is the first level (R17); in a fixture it lies above the root prefix and does not count.
+  unless (length $root) {
+    my @r = lstat("/") or stop(": cannot stat /: $!");
+    owner_of("/", $r[4]) == 0 && !($r[2] & 022) or stop(": a directory on its way that root does not own or that group or others may write (/)");
   }
   my @todo = grep { length } split m{/}, $real;
   my ($cur, $hops, @last) = ("", 0);
@@ -140,6 +147,9 @@ sub read_link_target {
       -d _ or stop(": a level on its way that is not a directory");
       $above || $owner == 0 or stop(": a directory on its way that root does not own");
       $above || !($s[2] & 022) or stop(": a directory on its way that group or others may write, sticky bit or not");
+    } elsif ($want eq "dir") {
+      -d _ or stop(": not a directory");
+      $owner == 0 && !($s[2] & 022) or stop(": a directory that root does not own or that group or others may write, sticky bit or not");
     } else {
       -f _ or stop(": neither a regular file nor a symlink to one, and sshd would still open it");
       $owner == 0 && !($s[2] & 022) or stop(": a file that root does not own or that group or others may write");
@@ -147,6 +157,8 @@ sub read_link_target {
     ($cur, @last) = ($next, @s);
   }
   @last or stop(": it leads to no file");
+  # A directory (S10) is checked along its levels and itself, never opened.
+  exit 0 if $want eq "dir";
   # openat2 (437) with RESOLVE_NO_SYMLINKS and RESOLVE_NO_MAGICLINKS: the resolved path holds no symlink any more.
   # syscall passes a string as a pointer it may write through, so the struct is a variable, not a temporary.
   my $how = pack("QQQ", O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW, 0, 0x04 | 0x02);
@@ -916,6 +928,17 @@ sshd_dir_plain() {
   [[ -z $entry ]] || die 9 "$(printf '%q' "${entry#"$ROOT"}") is neither a regular file, a symlink nor a directory, and sshd would load it; no report written"
 }
 
+# S10 of the review of the Match blocks (decided by the orchestrator, 2026-11-17): a directory of the configuration
+# (sshd_config.d, or /etc/ssh without it) and every level above it, / included, must be root's alone, sticky bit or
+# not, also when no file lies in it, checked by the walk of SSHD_PL; else exit 9.
+sshd_dir_trusted() {
+  local dir=$1 out="" rc=0 owners=-
+  if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
+  out=$(perl -e "$SSHD_PL" -- "$dir" "$ROOT$dir" "${FIXTURE_UID:-0}" "$owners" "$ROOT" dir) || rc=$?
+  ((rc != 9)) || die 9 "$dir$out; no report written"
+  ((rc == 0)) || die 5 "$dir: cannot check its levels"
+}
+
 # The seven sshd values of the report (AuthorizedKeysFile, AuthorizedKeysCommand and its user, TrustedUserCAKeys,
 # AuthorizedPrincipalsFile, AuthorizedPrincipalsCommand and its user) hold for every connection only if no Match block
 # on a connection's criterion sets one: `sshd -T -C user=<account>` gives no connection and skips such a block. A value
@@ -928,7 +951,11 @@ check_sshd_match() {
   local entry
   [[ ! -L $ROOT/etc/ssh/sshd_config.d ]] || die 9 "/etc/ssh/sshd_config.d is a symlink the report does not follow; no report written"
   scan_sshd_file /etc/ssh/sshd_config
-  [[ -d $ROOT/etc/ssh/sshd_config.d ]] || return 0
+  if [[ ! -d $ROOT/etc/ssh/sshd_config.d ]]; then
+    if [[ -d $ROOT/etc/ssh ]]; then sshd_dir_trusted /etc/ssh; fi
+    return 0
+  fi
+  sshd_dir_trusted /etc/ssh/sshd_config.d
   sshd_dir_plain
   # A process substitution, not a pipe, so SSHD_CONTENT stays in this shell; `wait` takes find's exit status.
   while IFS= read -r -d '' entry; do scan_sshd_file "${entry#"$ROOT"}"; done \

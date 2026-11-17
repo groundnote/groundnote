@@ -127,6 +127,8 @@ interface FixtureOptions {
   sshdFifo?: string;
   /** /etc/ssh/sshd_config.d/30-invented.conf (or with `main` /etc/ssh/sshd_config) as a symlink to a file of this kind and mode. */
   sshdLink?: { kind?: "file" | "fifo" | "dir" | "device"; mode?: number; way?: "plain" | "open-dir" | "hop"; closed?: boolean; sticky?: boolean; main?: boolean };
+  /** sshd_config.d without its default 10-invented.conf. */
+  sshdDirEmpty?: boolean;
   /** Host paths of the sshd configuration with these modes, set after the tree is built. */
   sshdModes?: Record<string, number>;
   /** Perl code put before SSHD_PL when it reads a file of the configuration (fixture/sshd-hook). */
@@ -321,7 +323,8 @@ function tree(root: string, options: FixtureOptions): void {
   const sshdMain = options.sshdMain ?? SSHD_MAIN_DEFAULT;
   if (options.sshdLink?.main !== true) put(root, "/etc/ssh/sshd_config", sshdMain);
   const confDir = options.sshdDirLink === true ? "/etc/ssh/invented-conf.d" : "/etc/ssh/sshd_config.d";
-  put(root, `${confDir}/10-invented.conf`, "PasswordAuthentication no\n");
+  if (options.sshdDirEmpty === true) mkdirSync(join(root, confDir), { recursive: true });
+  else put(root, `${confDir}/10-invented.conf`, "PasswordAuthentication no\n");
   if (options.sshdDirLink === true) symlinkSync("invented-conf.d", join(root, "etc/ssh/sshd_config.d"));
   if (options.sshdConf !== undefined) put(root, `${confDir}/${options.sshdConfName ?? "20-invented.conf"}`, options.sshdConf);
   if (options.sshdFifo !== undefined) expect(spawnSync("mkfifo", ["-m", "0644", join(root, confDir, options.sshdFifo)]).status).toBe(0);
@@ -1439,11 +1442,16 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
   // R16 of the review of the Match blocks: a regular file of the configuration goes through the same walk as a symlink's
   // target, every level below the fixture's root and the file root's alone.
   const MAIN = "/etc/ssh/sshd_config";
+  const OPEN_CONF_DIR = ": a directory that root does not own or that group or others may write, sticky bit or not";
   const DROP_IN = "/etc/ssh/sshd_config.d/10-invented.conf";
   it.each([
     ["a file in sshd_config.d others may write", { sshdModes: { [DROP_IN]: 0o666 } }, DROP_IN, NOT_ROOTS],
     ["a file in sshd_config.d of another account", { owners: [`${DROP_IN}\t1000\t1000\talice\talice`] }, DROP_IN, NOT_ROOTS],
-    ["an sshd_config.d others may write", { sshdModes: { "/etc/ssh/sshd_config.d": 0o777 } }, DROP_IN, OPEN_DIR],
+    ["an sshd_config.d others may write", { sshdModes: { "/etc/ssh/sshd_config.d": 0o777 } }, "/etc/ssh/sshd_config.d", OPEN_CONF_DIR],
+    // S10: the directory counts when empty too, a sticky bit no exception.
+    ["an empty sshd_config.d others may write", { sshdDirEmpty: true, sshdModes: { "/etc/ssh/sshd_config.d": 0o777 } }, "/etc/ssh/sshd_config.d", OPEN_CONF_DIR],
+    ["an empty sshd_config.d others may write, with the sticky bit", { sshdDirEmpty: true, sshdModes: { "/etc/ssh/sshd_config.d": 0o1777 } }, "/etc/ssh/sshd_config.d", OPEN_CONF_DIR],
+    ["an empty sshd_config.d of another account", { sshdDirEmpty: true, owners: ["/etc/ssh/sshd_config.d\t1000\t1000\talice\talice"] }, "/etc/ssh/sshd_config.d", OPEN_CONF_DIR],
     ["an sshd_config others may write", { sshdModes: { [MAIN]: 0o666 } }, MAIN, NOT_ROOTS],
     ["an /etc/ssh of another account", { owners: ["/etc/ssh\t1000\t1000\talice\talice"] }, MAIN, ": a directory on its way that root does not own"],
     // No openat2 (Linux before 5.6, or a seccomp filter): the run stops, never opens without the checks.
