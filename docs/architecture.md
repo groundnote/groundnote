@@ -8429,10 +8429,18 @@ beyond the cut, proposed for the review:
   `stopped` `sealed-holder-fresh-unlisted`; the gate → `pre-check` `sealed-integrity-gate` or, should it ever answer
   `off`, `sealed-integrity-gate-off`; `restore` → `operation` `sealed-release-restore`; the floor → `blob-mismatch`
   `sealed-blob-floor` with the alarm of the same name.
-- Revocations of the request: one this holder holds already is not checked again; any other passes the pre-checks of
-  4h and `ssh-keygen` against the pinned strict epoch, one refused is the host's and left out (an `unlock` the host
-  forges opens nothing), one whose check ran out of time denies. 4i-2 does not store them; the relay and the direct
-  path do (4h).
+- Revocations, split in two (from the automatic check of 4i-2, decided by the orchestrator, 2026-11-18): the held ones
+  of `revocations.jsonl` keep their place before the signature, since they cost no process; those of the request are
+  checked after the operation verified, so a host without a signed operation starts no `ssh-keygen` for them. This
+  departs from the cut's order (revocations before the signature) for the request's half only; the consequence is that
+  a denial from them comes after the operation verified and is journaled (a1), and that a host can make the holder
+  check one operation signature before it sees the request's revocations, as any request does. One the holder holds
+  already is not checked again; every other passes the pre-checks of 4h at no cost, and more than
+  `REQUEST_VERIFY_LIMIT` (16, a quarter of `RELAY_VERIFY_PER_ROUND`; a request carries only its operation's
+  revocations, a8) left to check deny with `operation` `sealed-release-revocations-bound` before any process; then
+  `ssh-keygen` against the pinned strict epoch: one refused is the host's and left out (an `unlock` the host forges
+  opens nothing), one whose check ran out of time denies. 4i-2 does not store them; the relay and the direct path do
+  (4h).
 - Tests: `test/holder/release-order.test.ts`, `test/holder/release-config.test.ts`; the date pins kept over a restart
   are the existing test of `test/holder/state.test.ts`.
 
