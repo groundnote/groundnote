@@ -59,6 +59,7 @@ export const OPERATION_STATUS: Readonly<Record<OperationRefusal, 400 | 403 | 404
   "sealed-operation-ref-scope": 400,
   "sealed-unknown": 404,
   "version-unknown": 404,
+  "sealed-pending": 409,
   "sealed-subject-archived": 409,
   "sealed-operation-lifetime": 422,
   "sealed-operation-unknown": 404,
@@ -81,7 +82,7 @@ export const OPERATION_STATUS: Readonly<Record<OperationRefusal, 400 | 403 | 404
  * What tells a grant without `read` whether an entry, a version or its subject's state exists (16.8: entry-level codes
  * only with `read`); such a grant gets `404 sealed-unknown` for each of them.
  */
-const OPERATION_HIDDEN_WITHOUT_READ: ReadonlySet<OperationRefusal> = new Set<OperationRefusal>(["version-unknown", "sealed-subject-archived"]);
+const OPERATION_HIDDEN_WITHOUT_READ: ReadonlySet<OperationRefusal> = new Set<OperationRefusal>(["version-unknown", "sealed-pending", "sealed-subject-archived"]);
 
 /** The code an operation refusal answers to a grant with or without `read`. */
 export function answeredOperationCode<C extends OperationRefusal>(code: C, canRead: boolean): C | "sealed-unknown" {
