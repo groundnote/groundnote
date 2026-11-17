@@ -108,3 +108,23 @@ export function seedDates(db: Db): void {
   const statement = JSON.stringify({ v: 1, instance: "acme", scope: "acme", sid: "s0002", n: 1, blob_sha256: "a".repeat(64), strict_epoch: 1, valid_until: null, document_date: "2026-10-01", at: SEALED_AT });
   sealedInsert(db, "sealed_version_dates", { entry_id: "acme-s0002", n: 1, statement, signature: "erfundene Datumssignatur", signer_fingerprint: `SHA256:${"D".repeat(43)}`, received_at: SEALED_AT });
 }
+
+/**
+ * Scope migration 0051 (§16.17 4g-1): a release of the value version of `seedSealed` under the operation of
+ * `seedOperations`, its outcome and report by `HOLDER`, and a signer's confirmation naming the subject's label.
+ */
+export function seedReleases(db: Db): void {
+  const release = "rel-abcdef123456";
+  const op = "op-abcdef123456";
+  const hash = sha256(ageBlob("erfundener Wert"));
+  sealedInsert(db, "sealed_release", {
+    id: release, op, ref: "groundnote:sealed/acme/s0001", entry_id: "acme-s0001", n: 1, sink: "endpoint:tax-office", requester_grant: "service:3",
+    requested_at: "2026-11-10T10:00:00Z", expires_at: "2026-11-10T10:05:00Z", blob_sha256: hash, epoch: 1,
+  });
+  const outcome = { v: 1, instance: "acme", scope: "acme", holder: HOLDER, release_id: release, op, ref: "groundnote:sealed/acme/s0001@1", blob_sha256: hash, outcome: "released", reason: null, sink: "endpoint:tax-office", decided_at: "2026-11-10T10:01:00Z" };
+  sealedInsert(db, "sealed_release_outcome", { release_id: release, outcome: "released", reason_code: null, holder_id: HOLDER, statement: JSON.stringify(outcome), holder_sig: SIGNATURE, decided_at: "2026-11-10T10:01:00Z" });
+  const report = { v: 1, instance: "acme", scope: "acme", holder: HOLDER, release_id: release, op, sink: "endpoint:tax-office", delivered_at: "2026-11-10T10:02:00Z" };
+  sealedInsert(db, "sealed_release_delivery", { release_id: release, holder_id: HOLDER, statement: JSON.stringify(report), signature: SIGNATURE, delivered_at: "2026-11-10T10:02:00Z" });
+  const confirm = { v: 1, instance: "acme", scope: "acme", sid: "s0001", n: 1, blob_sha256: hash, subject: { type: "entity", ref: "entity/acme-e0001" }, subject_label: "Name acme-e0001", at: SEALED_AT };
+  sealedInsert(db, "sealed_event", { entry_id: "acme-s0001", n: 1, blob_sha256: hash, kind: "confirm", at: SEALED_AT, by: FINGERPRINT, statement: JSON.stringify(confirm), signature: SIGNATURE, reason_code: null });
+}
