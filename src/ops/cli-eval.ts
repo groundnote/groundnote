@@ -59,7 +59,7 @@ export const EvalUseAnswer = z
       z
         .object({
           scope: ScopeName,
-          error: z.enum(["use-set-invalid", "run-failed"]).nullable(),
+          error: z.enum(["use-set-invalid", "too-many-cases", "time-budget", "run-failed"]).nullable(),
           cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
           metrics: z.object({ top1: Fraction, top5: Fraction, quote_fidelity: Fraction, false_hits: Fraction }).strict(),
           by_art: z.object({ question: ArtNumbers, mail: ArtNumbers }).strict(),

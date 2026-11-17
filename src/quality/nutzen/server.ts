@@ -19,6 +19,15 @@ import { useQuotePort, useSearchPort } from "./probe.js";
  * the instance has configured (stage b only where it is on, never stage c). The answer holds numbers only.
  */
 
+/**
+ * The route holds the lock that backups and redactions share, so a run ends after this budget even when the client
+ * gave up: hq's wrapper stops waiting after 100 s in the container, and 60 s of searching leaves room for the
+ * snapshot before and the answer after. Checked between cases; a scope cut off ends `time-budget`, later ones too.
+ */
+export const USE_TIME_BUDGET_MS = 60_000;
+/** Cases per scope on the server: about 60 searches are the plan (§4), 100 cases at most two searches each. */
+export const MAX_SERVER_CASES = 100;
+
 export interface UseServerDeps {
   config: Config;
   evalDir: string;
@@ -31,9 +40,13 @@ export interface UseServerDeps {
   b: SearchStage | null;
   now: () => Date;
   log: Logger;
+  /** {@link USE_TIME_BUDGET_MS} by default. */
+  budgetMs?: number;
+  /** Clock of the budget, in ms; `performance.now` by default. */
+  monotonic?: () => number;
 }
 
-export type UseServerError = "use-set-invalid" | "run-failed";
+export type UseServerError = "use-set-invalid" | "too-many-cases" | "time-budget" | "run-failed";
 
 export interface UseScopeReport {
   scope: string;
@@ -65,7 +78,7 @@ function failed(scope: string, error: UseServerError, durationMs: number): UseSc
   };
 }
 
-async function measureOnCopy(deps: UseServerDeps, scope: string, cases: Parameters<typeof measureUse>[1]): Promise<UseNumbers> {
+async function measureOnCopy(deps: UseServerDeps, scope: string, cases: Parameters<typeof measureUse>[1], stop: () => boolean): Promise<UseNumbers | "time-budget"> {
   const dir = mkdtempSync(join(deps.dataDir, COPY_PREFIX));
   try {
     const path = join(dir, `${scope}.sqlite`);
@@ -75,10 +88,11 @@ async function measureOnCopy(deps: UseServerDeps, scope: string, cases: Paramete
       const semantic = deps.config.search.semantic;
       const vectorsMissing = (): number => (semantic.enabled ? missingVectors(db, modelSpec(semantic.model)).length : 0);
       const ports = { search: useSearchPort(db, { config: deps.config, b: deps.b, log: deps.log }), quotes: useQuotePort(db), vectorsMissing };
-      const result = await measureUse(scope, cases, ports, deps.now(), false);
-      // without requireB the measure never ends early
-      if (!result.ok) throw new Error(result.error);
-      return result.numbers;
+      const result = await measureUse(scope, cases, ports, deps.now(), false, stop);
+      if (result.ok) return result.numbers;
+      // without requireB only the budget ends a measure early
+      if (result.error === "time-budget") return result.error;
+      throw new Error(result.error);
     } finally {
       db.close();
     }
@@ -87,7 +101,7 @@ async function measureOnCopy(deps: UseServerDeps, scope: string, cases: Paramete
   }
 }
 
-async function measureScope(deps: UseServerDeps, scope: string): Promise<UseScopeReport> {
+async function measureScope(deps: UseServerDeps, scope: string, stop: () => boolean): Promise<UseScopeReport> {
   const started = performance.now();
   const duration = (): number => Math.round(performance.now() - started);
   let cases: Parameters<typeof measureUse>[1];
@@ -97,8 +111,11 @@ async function measureScope(deps: UseServerDeps, scope: string): Promise<UseScop
     if (error instanceof UseSetError) return failed(scope, "use-set-invalid", duration());
     throw error;
   }
+  if (cases.length > MAX_SERVER_CASES) return failed(scope, "too-many-cases", duration());
+  if (stop()) return failed(scope, "time-budget", duration());
   try {
-    const n = await measureOnCopy(deps, scope, cases);
+    const n = await measureOnCopy(deps, scope, cases, stop);
+    if (n === "time-budget") return failed(scope, n, duration());
     return { scope, error: null, cases: n.cases, metrics: n.metrics, by_art: n.by_art, reported: { ...n.reported, duration_ms: duration() } };
   } catch (error) {
     deps.log.warn("use-watch-failed", { scope, name: error instanceof Error ? error.name : typeof error });
@@ -110,7 +127,10 @@ async function measureScope(deps: UseServerDeps, scope: string): Promise<UseScop
 export async function evalUse(deps: UseServerDeps, only?: string): Promise<UseScopeReport[]> {
   const withCases = new Set(useScopes(deps.evalDir));
   const scopes = only === undefined ? deps.scopes.filter((scope) => withCases.has(scope)) : [only];
+  const monotonic = deps.monotonic ?? (() => performance.now());
+  const deadline = monotonic() + (deps.budgetMs ?? USE_TIME_BUDGET_MS);
+  const stop = (): boolean => monotonic() >= deadline;
   const reports: UseScopeReport[] = [];
-  for (const scope of scopes) reports.push(await measureScope(deps, scope));
+  for (const scope of scopes) reports.push(await measureScope(deps, scope, stop));
   return reports;
 }

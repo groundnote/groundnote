@@ -71,7 +71,7 @@ export interface UseNumbers {
   ranked: Record<string, string[]>;
 }
 
-export type UseMeasure = { ok: true; numbers: UseNumbers } | { ok: false; error: "stage-b-missing" };
+export type UseMeasure = { ok: true; numbers: UseNumbers } | { ok: false; error: "stage-b-missing" | "time-budget" };
 
 const QUOTED_SOURCES = new Set(["jamie", "mail", "chat"]);
 
@@ -119,11 +119,13 @@ const topOf = (answer: UseSearchAnswer): UseHead[] => answer.heads.filter((head)
  * how much is approved is a number of its own), and every positive case once more with an agent's default request. `fallbackAt` is the moment a case without `at` is asked: the copy's `frozen_at` in stage 1,
  * so entries do not expire week by week. `requireB`: a run that was asked to measure stages a and b ends when a search
  * ran without b, so it never reports stage-a numbers as a+b; otherwise `stage_b_ran` only counts the searches where b ran.
+ * `stop`, asked before every case, ends the measure with `time-budget`: stage 2 holds a shared lock while it runs.
  */
-export async function measureUse(scope: string, cases: readonly UseCase[], ports: UsePorts, fallbackAt: Date, requireB: boolean): Promise<UseMeasure> {
+export async function measureUse(scope: string, cases: readonly UseCase[], ports: UsePorts, fallbackAt: Date, requireB: boolean, stop: () => boolean = () => false): Promise<UseMeasure> {
   const out = emptyNumbers();
   const checked = new Map<string, QuoteCheck>();
   for (const item of cases) {
+    if (stop()) return { ok: false, error: "time-budget" };
     const now = item.at === undefined ? fallbackAt : new Date(item.at);
     const answer = await ports.search.search(scope, item.text, purposeOf(item), now, true);
     if (requireB && answer.stageB !== "ran") return { ok: false, error: "stage-b-missing" };
