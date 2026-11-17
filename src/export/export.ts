@@ -27,11 +27,12 @@ export const EXPORTED_TABLES: readonly string[] = [
  * an operation holds subject labels and the purpose note, which no tombstone reaches until PR 8 (Q16): an erased name would
  * stay in the archive, so `statement` stays out until PR 8 decides the export anew (§16.14 4b, D434). A `revoke-op` names
  * only its operation and keeps its statement, and so does a version's `SealedDates`, which holds no label, subject or value.
- * A `SealedConfirm` in `sealed_event.statement` holds a subject label as well, so it stays out on the same terms (b4); the
+ * A `SealedConfirm` in `sealed_event.statement` holds a subject label as well, so it stays out on the same terms (b4), and
+ * so does its `signature`, which would let anyone with the signer's public key test a guessed name against it; the
  * release tables leave with every column, their statements holding ids, refs, a blob hash, a sink and times, never a label
  * or a value (§16.17 4g-1).
  */
-export const OMITTED_COLUMNS: Readonly<Record<string, readonly string[]>> = { sealed_blob: ["blob"], sealed_operation: ["statement"], sealed_event: ["statement"] };
+export const OMITTED_COLUMNS: Readonly<Record<string, readonly string[]>> = { sealed_blob: ["blob"], sealed_operation: ["statement"], sealed_event: ["statement", "signature"] };
 
 /**
  * Tables deliberately left out: access logs, derived tables (`lex_*`, closure, vectors, knowledge pages, proposal and

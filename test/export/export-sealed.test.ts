@@ -50,13 +50,13 @@ describe("export of sealed entries", () => {
     expect(JSON.parse(String(outcome?.statement))).toMatchObject({ release_id: "rel-abcdef123456", outcome: "released" });
   });
 
-  it("a sealed_event row leaves without its statement, which holds a subject label until PR 8 (b4)", () => {
-    expect(lines.filter((l) => l.table === "sealed_event").map(({ row }) => Object.keys(row))).toEqual([["seq", "entry_id", "n", "blob_sha256", "kind", "at", "by", "signature", "reason_code"]]);
+  it("a sealed_event row leaves without its statement, which holds a subject label until PR 8, and without its signature (b4, S3)", () => {
+    expect(lines.filter((l) => l.table === "sealed_event").map(({ row }) => Object.keys(row))).toEqual([["seq", "entry_id", "n", "blob_sha256", "kind", "at", "by", "reason_code"]]);
     expect(lines.filter((l) => l.table.startsWith("sealed_release") || l.table === "sealed_event").map((l) => JSON.stringify(l.row)).join("\n")).not.toContain("Name acme-e0001");
   });
 
   it("a blob row carries its frame and hash, never `blob` or its Base64", () => {
-    expect(OMITTED_COLUMNS).toEqual({ sealed_blob: ["blob"], sealed_operation: ["statement"], sealed_event: ["statement"] });
+    expect(OMITTED_COLUMNS).toEqual({ sealed_blob: ["blob"], sealed_operation: ["statement"], sealed_event: ["statement", "signature"] });
     const blobs = lines.filter((l) => l.table === "sealed_blob");
     expect(blobs).toHaveLength(2);
     for (const { row } of blobs) expect(Object.keys(row)).toEqual(["entry_id", "n", "gen", "tier", "epoch", "blob_sha256"]);
