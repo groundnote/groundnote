@@ -127,7 +127,9 @@ interface FixtureOptions {
   sshdFifo?: string;
   /** /etc/ssh/sshd_config.d/30-invented.conf (or with `main` /etc/ssh/sshd_config) as a symlink to a file of this kind and mode. */
   sshdLink?: { kind?: "file" | "fifo" | "dir" | "device"; mode?: number; way?: "plain" | "open-dir" | "hop"; closed?: boolean; sticky?: boolean; main?: boolean };
-  /** Perl code put before SSHD_PL when it reads a symlink (fixture/sshd-hook). */
+  /** Host paths of the sshd configuration with these modes, set after the tree is built. */
+  sshdModes?: Record<string, number>;
+  /** Perl code put before SSHD_PL when it reads a file of the configuration (fixture/sshd-hook). */
   sshdHook?: string;
   /** The listing of sshd_config.d in check_sshd_match ends with 3 (fixture/find-fails). */
   findFails?: boolean;
@@ -338,6 +340,7 @@ function tree(root: string, options: FixtureOptions): void {
     const text = kind === "device" ? "/dev/null" : `${up}${{ plain: "invented-target", "open-dir": "invented-open/target", hop: "invented-open/hop" }[way]}`;
     symlinkSync(text, join(root, main ? "etc/ssh/sshd_config" : join(confDir, "30-invented.conf")));
   }
+  for (const [path, mode] of Object.entries(options.sshdModes ?? {})) chmodSync(join(root, path), mode);
   put(root, "/etc/pam.d/sshd", "@include common-auth\n");
   put(root, "/etc/shadow-fake", "invented-shadow-content\n", 0o600);
   symlinkSync("/etc/shadow-fake", join(root, "etc/pam.d/evil"));
@@ -1408,7 +1411,7 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
   });
 
   // R13: the owners table stands for another owner, as a run without root cannot chown.
-  const NOT_ROOTS = ": a symlink to a file that root does not own or that group or others may write";
+  const NOT_ROOTS = ": a file that root does not own or that group or others may write";
   const OPEN_DIR = ": a directory on its way that group or others may write, sticky bit or not";
   const NOT_REGULAR = ": neither a regular file nor a symlink to one, and sshd would still open it";
   it.each([
@@ -1418,8 +1421,6 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
     ["a file in a directory others may write (S6)", { sshdLink: { way: "open-dir" } }, OPEN_DIR],
     // As sshd's safe_path: a sticky bit does not make such a directory root's alone (decided by the orchestrator, 2026-11-17).
     ["a file in a directory others may write, with the sticky bit (S6)", { sshdLink: { way: "open-dir", sticky: true } }, OPEN_DIR],
-    // No openat2 (Linux before 5.6, or a seccomp filter): the run stops, never opens without the checks.
-    ...(["ENOSYS", "EPERM"] as const).map((errno) => [`a file, with openat2 failing with ${errno}`, { sshdLink: {}, sshdHook: `BEGIN { use POSIX (); *CORE::GLOBAL::syscall = sub { if ($_[0] == 437) { $! = POSIX::${errno}(); return -1; } return CORE::syscall($_[0], @_[1 .. $#_]); }; }` }, ": openat2 is refused ("] as const),
     ["a file through a symlink in a directory others may write (S6)", { sshdLink: { way: "hop" } }, OPEN_DIR],
     ["a file through a symlink of another account (S6)", { sshdLink: { way: "hop", closed: true }, owners: ["/etc/ssh/invented-open/hop\t1000\t1000\talice\talice"] }, ": a symlink on its way that root does not own"],
     ["a FIFO (S4)", { sshdLink: { kind: "fifo" } }, NOT_REGULAR],
@@ -1435,10 +1436,30 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
     expect(result.report).toBe("old\n");
   });
 
+  // R16 of the review of the Match blocks: a regular file of the configuration goes through the same walk as a symlink's
+  // target, every level below the fixture's root and the file root's alone.
+  const MAIN = "/etc/ssh/sshd_config";
+  const DROP_IN = "/etc/ssh/sshd_config.d/10-invented.conf";
+  it.each([
+    ["a file in sshd_config.d others may write", { sshdModes: { [DROP_IN]: 0o666 } }, DROP_IN, NOT_ROOTS],
+    ["a file in sshd_config.d of another account", { owners: [`${DROP_IN}\t1000\t1000\talice\talice`] }, DROP_IN, NOT_ROOTS],
+    ["an sshd_config.d others may write", { sshdModes: { "/etc/ssh/sshd_config.d": 0o777 } }, DROP_IN, OPEN_DIR],
+    ["an sshd_config others may write", { sshdModes: { [MAIN]: 0o666 } }, MAIN, NOT_ROOTS],
+    ["an /etc/ssh of another account", { owners: ["/etc/ssh\t1000\t1000\talice\talice"] }, MAIN, ": a directory on its way that root does not own"],
+    // No openat2 (Linux before 5.6, or a seccomp filter): the run stops, never opens without the checks.
+    ...(["ENOSYS", "EPERM"] as const).map((errno) => [`openat2 failing with ${errno}`, { sshdHook: `BEGIN { use POSIX (); *CORE::GLOBAL::syscall = sub { if ($_[0] == 437) { $! = POSIX::${errno}(); return -1; } return CORE::syscall($_[0], @_[1 .. $#_]); }; }` }, MAIN, ": openat2 is refused ("] as const),
+  ] as const)("stops without a report at %s (R16)", (_name, options, path, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.status, result.stderr).toBe(9);
+    expect(result.stderr).toContain(`${path}${message}`);
+    expect(result.stderr).toMatch(/; no report written\n/);
+    expect(result.report).toBe("old\n");
+  });
+
   // The loop over sshd_config.d reads find through a process substitution: a reader that ends otherwise than with 0 or
   // 9 and a listing that fails both stop the run with exit 5 (its exit 9 the cases above show).
   it.each([
-    ["the reader of a symlink ends with another code", { sshdLink: {}, sshdHook: "BEGIN { exit 70; }" }, "/etc/ssh/sshd_config.d/30-invented.conf: cannot read the sshd configuration"],
+    ["the reader of a file ends with another code", { sshdHook: "BEGIN { exit 70; }" }, "/etc/ssh/sshd_config: cannot read the sshd configuration"],
     ["the listing of sshd_config.d fails", { findFails: true }, "/etc/ssh/sshd_config.d: cannot list it"],
   ] as const)("stops with exit 5 and no report when %s", (_name, options, message) => {
     const result = run(makeFixture({ ...options, oldReport: "old\n" }));

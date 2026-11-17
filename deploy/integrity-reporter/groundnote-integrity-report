@@ -12,9 +12,9 @@
 # 8 fs.protected_hardlinks is not 1, 9 an sshd configuration the report cannot vouch for: one of its seven sshd values,
 # HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication or an Include
 # in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/, a symlinked sshd_config.d
-# or one holding a FIFO or device, a symlink there or as sshd_config to a FIFO, device or directory, to a file not
-# root's alone or along a level or symlink not root's alone, a line outside the grammar of SSHD_PL, or a keyword
-# sshd -T lacks.
+# or one holding a FIFO or device, a file of the configuration (or a symlink's target) that is no regular file or not
+# root's alone, or along a level or symlink not root's alone, no openat2, a line outside the grammar of SSHD_PL, or a
+# keyword sshd -T lacks.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -46,8 +46,7 @@ readonly WALK_MEMORY_MIB=192
 # Opens one file and runs a command on it as stdin: O_NOFOLLOW for the walk and the hashed files, O_NONBLOCK and
 # O_NOCTTY always, so a FIFO or a terminal swapped in neither blocks nor attaches; the opened file must be a regular file
 # and, where the walk saw it, the same device and inode (S6). A file gone before the open exits 66, so a caller that
-# tolerates it can tell "gone" from every other error, which exits 70; an opened file that is not a regular file exits
-# 65, so the sshd configuration can name a FIFO, device or directory behind a symlink (S4). No Perl helper here lets `die` choose its exit
+# tolerates it can tell "gone" from every other error, which exits 70. No Perl helper here lets `die` choose its exit
 # code: it would exit with errno, and errno 66 (EREMOTE) would read as gone (S31 of the security review, decided by the
 # orchestrator, 2026-11-15); a `__DIE__` handler fixes the code of every die, also from a module.
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
@@ -61,7 +60,7 @@ my $fh;
 unless (sysopen($fh, $path, $flags)) { exit 66 if $!{ENOENT} || $!{ENOTDIR}; fail("cannot open: $!"); }
 my @st = stat($fh);
 @st or fail("cannot stat the opened file");
--f _ or do { print STDERR "not a regular file\n"; exit 65; };
+-f _ or fail("not a regular file");
 if ($dev ne "-" && ($st[0] != $dev || $st[1] != $ino)) { fail("another inode than the walk saw"); }
 open(STDIN, "<&", $fh) or fail("cannot pass the file on");
 close($fh);
@@ -80,14 +79,16 @@ exec { $cmd[0] } @cmd or fail("cannot run $cmd[0]");
 # decided by the orchestrator, 2026-11-16). A block holds until the next Match line or the end of its file: sshd gives
 # an included file's Match state back (servconf.c, sInclude). Empty lines and `#` comment lines pass. Exit 0 when
 # nothing of this holds. A path in a reason shows every byte outside printable ASCII as \xHH.
-# A symlink (sshd_config itself or an entry of sshd_config.d) it opens itself, given the full path, the uid that stands
-# for root, the fixture's owners table or `-` and the fixture's root prefix (S3, S4, S6 and S7 of the review of the
-# Match blocks, decided by the orchestrator, 2026-11-17): it resolves the path level by level as the kernel would, and
-# every level, every symlink on the way and the file must be root's, every directory and the file writable by root
-# alone, a sticky bit no exception, as in sshd's safe_path (decided by the orchestrator, 2026-11-17), the file a
-# regular file, nothing below /proc, /sys or /dev; then it opens the resolved path by openat2 without following any
-# symlink (no openat2, ENOSYS or EPERM, stops the run) and checks that it is the file the walk saw. With no other writer on the way, nothing can be swapped between check and read. On
-# success it prints the SHA-256 of the bytes it read, as `sha256sum -b` does, for `content_sha256` (S8).
+# Given the full path, the uid that stands for root, the fixture's owners table or `-` and the fixture's root prefix,
+# it opens the file itself, a symlink (S3, S4, S6, S7) and a regular file (R16) alike (each of the review of the Match
+# blocks, decided by the orchestrator, 2026-11-17): it resolves the path level by level as the kernel would, and every
+# level, every symlink on the way and the file must be root's, every directory and the file writable by root alone, a
+# sticky bit no exception, the rule of sshd's safe_path, which sshd itself applies to key and principals files and
+# commands, not to its configuration; the file a regular file, nothing below /proc, /sys or /dev. Then it opens the
+# resolved path by openat2 without following any symlink (no openat2, ENOSYS or EPERM, stops the run) and checks that
+# it is the file the walk saw. With no other writer on the way, nothing can be swapped between check and read. On
+# success it prints the SHA-256 of the bytes it read, as `sha256sum -b` does, for the report (S8). With the path alone,
+# as the differential test runs it, it reads the bytes on stdin and checks only the grammar.
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
 readonly SSHD_PL='
 use strict; use warnings; use Fcntl; use POSIX ();
@@ -141,7 +142,7 @@ sub read_link_target {
       $above || !($s[2] & 022) or stop(": a directory on its way that group or others may write, sticky bit or not");
     } else {
       -f _ or stop(": neither a regular file nor a symlink to one, and sshd would still open it");
-      $owner == 0 && !($s[2] & 022) or stop(": a symlink to a file that root does not own or that group or others may write");
+      $owner == 0 && !($s[2] & 022) or stop(": a file that root does not own or that group or others may write");
     }
     ($cur, @last) = ($next, @s);
   }
@@ -633,9 +634,9 @@ warn() { printf 'groundnote-integrity-report: warning: %s\n' "$1" >&2; }
 # own jq call, never a split on NUL: jq 1.6 (Debian 12) drops the last field of such a split.
 # Modes: empty for a file root manages; `vanish` for one that may be replaced or removed meanwhile (the cron spool,
 # where `crontab -e` renames, below directories of root only), gone then being absent (S4 of the review); `sshd` for
-# sshd_config and sshd_config.d, where a symlink also stands with `content_sha256`, the hash of the bytes
-# check_sshd_match read behind it along levels of root alone (S3, S7, S8 of the review of the Match blocks, decided by
-# the orchestrator, 2026-11-17).
+# sshd_config and sshd_config.d, where a regular file stands with the hash of the bytes check_sshd_match read along
+# levels of root alone and a symlink also with `content_sha256`, that hash of what it leads to (S3, S7, S8, R16 of the
+# review of the Match blocks, decided by the orchestrator, 2026-11-17).
 emit_file() {
   local path=$1 mode=${2:-} sha="" target content="" rc=0 present=0
   presence "$path" || present=$?
@@ -644,6 +645,12 @@ emit_file() {
   if [[ $mode == vanish ]]; then meta "$path" maybe || return 0; else meta "$path"; fi
   case $M_TYPE in
     "regular file")
+      if [[ $mode == sshd ]]; then
+        sha=${SSHD_CONTENT[$path]:-}
+        [[ -n $sha ]] || die 5 "$(printf '%q' "$path"): a file the check of the sshd configuration did not read"
+        jq -cn --arg path "$path" --arg sha "$sha" '{path: $path, sha256: $sha}'
+        return 0
+      fi
       sha=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$path" - - sha256sum -b) || rc=$?
       sha=${sha%% *}
       if ((rc == 66)) && [[ $mode == vanish ]]; then return 0; fi
@@ -884,26 +891,19 @@ sshd_value() {
   die 9 "$whose gives no $name; no report written"
 }
 
-# One file of the sshd configuration through SSHD_PL, opened as OPEN_PL opens a file root manages (a regular file, never
-# blocking, no symlink), its bytes passed on unchanged: a command substitution would drop a NUL that sshd ends its line
-# at (S1). A symlink SSHD_PL opens itself along levels of root alone (S3, S4, S6, S7 of the review of the Match blocks,
-# decided by the orchestrator, 2026-11-17) and hands back the SHA-256 of the bytes it read, kept in SSHD_CONTENT for
-# `content_sha256` (S8), so the hash is of the very bytes checked.
+# One file of the sshd configuration through SSHD_PL, which opens it itself along levels of root alone, a regular file
+# and a symlink alike (S3, S4, S6, S7, R16 of the review of the Match blocks, decided by the orchestrator, 2026-11-17),
+# and reads its bytes unchanged: a command substitution would drop a NUL that sshd ends its line at (S1). It hands back
+# the SHA-256 of the bytes it read, kept in SSHD_CONTENT for `files.sshd` (S8), so the hash is of the very bytes checked.
+# A path that is not there (no sshd_config) stands in no report and in no check.
 scan_sshd_file() {
   local path=$1 out="" rc=0 owners=-
-  if [[ -L $ROOT$path ]]; then
-    if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
-    out=$(perl -e "$SSHD_PL" -- "$path" "$ROOT$path" "${FIXTURE_UID:-0}" "$owners" "$ROOT") || rc=$?
-    ((rc != 9)) || die 9 "$(printf '%q' "$path")$out; no report written"
-    [[ $rc == 0 && $out =~ ^([0-9a-f]{64})\ \*-$ ]] || die 5 "$(printf '%q' "$path"): cannot read the sshd configuration"
-    SSHD_CONTENT[$path]=${BASH_REMATCH[1]}
-    return 0
-  fi
-  out=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$path" - - perl -e "$SSHD_PL" -- "$path") || rc=$?
-  ((rc != 66)) || return 0
-  ((rc != 65)) || die 9 "$(printf '%q' "$path"): neither a regular file nor a symlink to one, and sshd would still open it; no report written"
+  [[ -e $ROOT$path || -L $ROOT$path ]] || return 0
+  if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
+  out=$(perl -e "$SSHD_PL" -- "$path" "$ROOT$path" "${FIXTURE_UID:-0}" "$owners" "$ROOT") || rc=$?
   ((rc != 9)) || die 9 "$(printf '%q' "$path")$out; no report written"
-  ((rc == 0)) || die 5 "$(printf '%q' "$path"): cannot read the sshd configuration"
+  [[ $rc == 0 && $out =~ ^([0-9a-f]{64})\ \*-$ ]] || die 5 "$(printf '%q' "$path"): cannot read the sshd configuration"
+  SSHD_CONTENT[$path]=${BASH_REMATCH[1]}
 }
 
 # S5 of the security review of the Match blocks (decided by the orchestrator, 2026-11-16): sshd loads whatever its
