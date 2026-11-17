@@ -9,7 +9,15 @@
 #
 # Exit codes: 2 usage, 3 config, key or report directory refused, 4 more unguarded overlay paths than a report holds,
 # 5 a host value could not be read, 6 the walk failed or passed its timeout, 7 a list past its bound,
-# 8 fs.protected_hardlinks is not 1.
+# 8 fs.protected_hardlinks is not 1, 9 an sshd configuration the report cannot vouch for: one of its seven sshd values,
+# HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication or an Include
+# in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/ (but RHEL's crypto policy,
+# which may set only crypto keywords, as RHEL 8's $CRYPTO_POLICY may), a symlinked sshd_config.d
+# or one holding a FIFO or device, a file of the configuration (or a symlink's target) that is no regular file or not
+# root's alone, or along a level or symlink not root's alone, no openat2, a line outside the grammar of SSHD_PL, a
+# keyword sshd -T lacks, a command line of the sshd unit the report cannot read or that sets one of the seven values,
+# a running sshd with another command line, an sshd socket with Accept=yes, or a Match User or Group block while NSS
+# may resolve names without regard to case.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -29,7 +37,24 @@ readonly KEY=/etc/groundnote/integrity-reporter.key
 readonly DOCKER_SOCKET=/run/docker.sock
 readonly CONTAINERD_CONFIG=/etc/containerd/config.toml
 readonly REPORTER_UNITS=(containerd.service docker.service docker.socket groundnote-integrity-report.service
-  groundnote-integrity-report.timer ssh.service ssh.socket)
+  groundnote-integrity-report.timer ssh.service ssh.socket sshd.service sshd.socket)
+# The units that run sshd as a daemon, Debian's and RHEL's name, and the sockets that may start one sshd per connection
+# (Accept=yes) through a template (ssh@.service, sshd@.service), which `systemctl show` cannot load by its name.
+readonly SSHD_UNITS=(ssh.service sshd.service)
+readonly SSHD_SOCKETS=(ssh.socket sshd.socket)
+readonly SSHD_BINARIES=(/usr/sbin/sshd /usr/bin/sshd /sbin/sshd)
+# The variables an sshd unit may name in its ExecStart: Debian's from /etc/default/ssh, RHEL's from /etc/sysconfig/sshd.
+readonly SSHD_VARIABLES=(SSHD_OPTS OPTIONS CRYPTO_POLICY)
+# RHEL's crypto policy for sshd: RHEL 8 hands it to ExecStart as $CRYPTO_POLICY, RHEL 9 names it in an Include. Only
+# these keywords may stand in it (decided by the coordinator, 2026-11-17).
+readonly CRYPTO_CONFIG=/etc/crypto-policies/back-ends/opensshserver.config
+readonly CRYPTO_KEYWORDS=(ciphers macs kexalgorithms gssapikexalgorithms hostkeyalgorithms pubkeyacceptedkeytypes
+  pubkeyacceptedalgorithms casignaturealgorithms hostbasedacceptedalgorithms requiredrsasize)
+# The keywords an `-o` of the running sshd must not set: the seven values of the report, the old name of the first,
+# and Match and Include, which sshd refuses on its command line anyway.
+readonly SSHD_OPTION_REFUSED=(match include authorizedkeysfile authorizedkeysfile2 authorizedkeyscommand
+  authorizedkeyscommanduser trustedusercakeys authorizedprincipalsfile authorizedprincipalscommand
+  authorizedprincipalscommanduser)
 # Root-equal groups (S1, S17, S28); `docker` is root-equal on the host as well and keeps its own field in the report.
 readonly ROOT_GROUPS=(admin disk incus kmem lxd shadow sudo wheel)
 readonly ROOTISH_GROUPS=(root "${ROOT_GROUPS[@]}" docker)
@@ -60,6 +85,228 @@ if ($dev ne "-" && ($st[0] != $dev || $st[1] != $ino)) { fail("another inode tha
 open(STDIN, "<&", $fh) or fail("cannot pass the file on");
 close($fh);
 exec { $cmd[0] } @cmd or fail("cannot run $cmd[0]");
+'
+
+# Reads one file of the sshd configuration as raw bytes on stdin, its path as the argument, under a grammar stricter
+# than sshd's (S1 of the security review of the Match blocks, decided by the orchestrator, 2026-11-16): sshd splits
+# words itself (quotes, backslashes, `#`, a leading `=`, a NUL that ends its line early), and every form where its
+# reading and this one could part stops the run. Exit 9 with the reason on stdout: a NUL or CR byte; a line that
+# begins with `=`; a keyword that is not a letter, then letters or digits, followed by blanks or one `=` (R5:
+# X11Forwarding stands in every Debian sshd_config); a quote, backslash or `#` in a Match or Include line; an Include
+# of anything but entries directly in /etc/ssh/sshd_config.d/; and, in a Match block on another criterion than User,
+# Group or All, an Include, one of the seven values of the report or one of five keywords that open or change other
+# ways in (HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication;
+# decided by the orchestrator, 2026-11-16). A block holds until the next Match line or the end of its file: sshd gives
+# an included file's Match state back (servconf.c, sInclude). Empty lines and `#` comment lines pass. Exit 0 when
+# nothing of this holds. A path in a reason shows every byte outside printable ASCII as \xHH.
+# Given the full path, the uid that stands for root, the fixture's owners table or `-` and the fixture's root prefix,
+# it opens the file itself, a symlink (S3, S4, S6, S7) and a regular file (R16) alike (each of the review of the Match
+# blocks, decided by the orchestrator, 2026-11-17): it resolves the path level by level as the kernel would, and every
+# level from / on (R17), every symlink on the way and the file must be root's, every directory and the file writable by root alone, a
+# sticky bit no exception, the rule of sshd's safe_path, which sshd itself applies to key and principals files and
+# commands, not to its configuration; the file a regular file, nothing below /proc, /sys or /dev. Then it opens the
+# resolved path by openat2 without following any symlink (no openat2, ENOSYS or EPERM, stops the run) and checks that
+# it is the file the walk saw. With no other writer on the way, nothing can be swapped between check and read. On
+# success it prints the SHA-256 of the bytes it read, as `sha256sum -b` does, for the report (S8). With the path alone,
+# as the differential test runs it, it reads the bytes on stdin and checks only the grammar. With `dir` as a sixth
+# argument it checks a directory and its levels the same way and opens nothing (S10).
+# shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
+readonly SSHD_PL='
+use strict; use warnings; use Fcntl; use POSIX ();
+$SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
+my ($path, $real, $root_uid, $owners, $root, $want) = @ARGV;
+$want //= "file";
+(my $shown = $path) =~ s/([^\x21-\x7e])/sprintf("\\x%02x", ord $1)/ge;
+sub stop { print "$_[0]\n"; exit 9; }
+my @table;
+# The owner as the fixture sees it, as in KEY_PL: the uid that stands for root is root, the owners table names others.
+sub owner_of {
+  my ($p, $o) = @_;
+  $o = 0 if $o == $root_uid;
+  return $o unless @table && index($p, $root) == 0;
+  my $host = substr($p, length($root));
+  for my $f (@table) { $o = $f->[1] if $f->[0] eq $host || ($f->[0] =~ m{/$} && index($host, $f->[0]) == 0); }
+  return $o;
+}
+sub read_link_target {
+  if ($owners ne "-") {
+    open(my $t, "<", $owners) or die "no owners table\n";
+    while (my $line = <$t>) {
+      chomp $line;
+      $line =~ m{^/[^\t]*\t[0-9]+\t[0-9]+\t[^\t]+\t[^\t]+\z} or die "malformed owners line\n";
+      push @table, [split /\t/, $line];
+    }
+  }
+  # / itself is the first level (R17); in a fixture it lies above the root prefix and does not count.
+  unless (length $root) {
+    my @r = lstat("/") or stop(": cannot stat /: $!");
+    owner_of("/", $r[4]) == 0 && !($r[2] & 022) or stop(": a directory on its way that root does not own or that group or others may write (/)");
+  }
+  my @todo = grep { length } split m{/}, $real;
+  my ($cur, $hops, @last) = ("", 0);
+  while (@todo) {
+    my $part = shift @todo;
+    next if $part eq ".";
+    if ($part eq "..") { $cur =~ s{/[^/]*\z}{}; next; }
+    my $next = "$cur/$part";
+    $next =~ m{^/(proc|sys|dev)(/|\z)} and stop(": it leads below /proc, /sys or /dev");
+    my @s = lstat($next) or stop(": it leads to no file, at a level that cannot be read: $!");
+    my $owner = owner_of($next, $s[4]);
+    # A fixture stands its root prefix for /: the levels down to it, such as a test directory in /tmp, are no host
+    # level. On a host the prefix is empty and every level counts.
+    my $above = length($root) && index("$root/", "$next/") == 0;
+    if (-l _) {
+      $above || $owner == 0 or stop(": a symlink on its way that root does not own");
+      ++$hops <= 40 or stop(": more than 40 symlinks on its way");
+      my $target = readlink($next) // stop(": a symlink on its way that cannot be read: $!");
+      $cur = "" if $target =~ m{^/};
+      unshift @todo, grep { length } split m{/}, $target;
+      next;
+    }
+    if (@todo) {
+      -d _ or stop(": a level on its way that is not a directory");
+      $above || $owner == 0 or stop(": a directory on its way that root does not own");
+      $above || !($s[2] & 022) or stop(": a directory on its way that group or others may write, sticky bit or not");
+    } elsif ($want eq "dir") {
+      -d _ or stop(": not a directory");
+      $owner == 0 && !($s[2] & 022) or stop(": a directory that root does not own or that group or others may write, sticky bit or not");
+    } else {
+      -f _ or stop(": neither a regular file nor a symlink to one, and sshd would still open it");
+      $owner == 0 && !($s[2] & 022) or stop(": a file that root does not own or that group or others may write");
+    }
+    ($cur, @last) = ($next, @s);
+  }
+  @last or stop(": it leads to no file");
+  # A directory (S10) is checked along its levels and itself, never opened.
+  exit 0 if $want eq "dir";
+  # openat2 (437) with RESOLVE_NO_SYMLINKS and RESOLVE_NO_MAGICLINKS: the resolved path holds no symlink any more.
+  # syscall passes a string as a pointer it may write through, so the struct is a variable, not a temporary.
+  my $how = pack("QQQ", O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW, 0, 0x04 | 0x02);
+  my $fd = syscall(437, -100, $cur, $how, 24);
+  # Before Linux 5.6, or under a seccomp filter, openat2 fails with ENOSYS or EPERM: the run stops, never falls back to
+  # an open without these checks.
+  $fd >= 0 or stop($!{ENOSYS} || $!{EPERM} ? ": openat2 is refused ($!), which needs Linux 5.6 or newer and no seccomp filter against it" : ": cannot open the file it leads to: $!");
+  open(my $fh, "<&=", $fd) or die "cannot take the descriptor: $!\n";
+  my @st = stat($fh);
+  @st && -f _ && $st[0] == $last[0] && $st[1] == $last[1] or stop(": the file it leads to changed during the check");
+  binmode $fh;
+  return do { local $/; <$fh> } // "";
+}
+my $text;
+if (defined $real) { $text = read_link_target(); } else { binmode STDIN; $text = do { local $/; <STDIN> } // ""; }
+# `raw` hands the bytes of a file read along levels of root alone on unchanged, for ENV_PL (RHEL 8 crypto policy).
+if ($want eq "raw") { $text =~ /\0/ and stop(": a NUL byte"); binmode STDOUT; print $text; exit 0; }
+# RHEL 9 names its crypto policy by this one Include; that file may hold only the crypto keywords (decided by the
+# coordinator, 2026-11-17).
+my $crypto = "/etc/crypto-policies/back-ends/opensshserver.config";
+my %crypto_keys = map { $_ => 1 } qw(ciphers macs kexalgorithms gssapikexalgorithms hostkeyalgorithms
+  pubkeyacceptedkeytypes pubkeyacceptedalgorithms casignaturealgorithms hostbasedacceptedalgorithms requiredrsasize);
+my $included = 0;
+my $connection = ", on another criterion than User, Group or All; sshd -T -C user=<account> cannot resolve it";
+$text =~ /[\0\r]/ and stop(": a NUL or CR byte, where sshd and the report could split the lines apart");
+my %watched = map { $_ => 1 } qw(authorizedkeysfile authorizedkeyscommand authorizedkeyscommanduser trustedusercakeys
+  authorizedprincipalsfile authorizedprincipalscommand authorizedprincipalscommanduser hostbasedauthentication
+  ignorerhosts ignoreuserknownhosts gssapiauthentication pubkeyauthentication);
+# Only User, Group (as a pair or as user=, group=) and a lone All, which sshd -T -C user=<account> resolves.
+sub account_only {
+  my @w = @_;
+  return 1 if @w == 1 && lc $w[0] eq "all";
+  return 0 unless @w;
+  while (@w) {
+    my $c = lc shift @w;
+    next if $c =~ /^(user|group)=./;
+    return 0 unless ($c eq "user" || $c eq "group") && @w;
+    shift @w;
+  }
+  return 1;
+}
+my ($n, $block) = (0, "");
+for my $line (split /\n/, $text) {
+  $n++;
+  next if $line =~ /^[ \t]*(#|\z)/;
+  $line =~ /^[ \t]*=/ and stop(" line $n: a line that begins with =");
+  $line =~ /^[ \t]*([A-Za-z][A-Za-z0-9]*)(?:[ \t]*=[ \t]*|[ \t]+)(.*)\z/
+    or stop(" line $n: a keyword that is not a letter, then letters or digits, followed by blanks or one =");
+  my ($keyword, $rest) = ($1, $2);
+  my $key = lc $keyword;
+  $path eq $crypto && !$crypto_keys{$key} and stop(" line $n: $keyword, while the crypto policy may set only Ciphers, MACs, KexAlgorithms, GSSAPIKexAlgorithms, HostKeyAlgorithms, PubkeyAcceptedKeyTypes, PubkeyAcceptedAlgorithms, CASignatureAlgorithms, HostbasedAcceptedAlgorithms and RequiredRSASize");
+  if ($key eq "match" || $key eq "include") {
+    $rest =~ /[\x27"\\#]/ and stop(" line $n: a quote, backslash or # in the $keyword line, whose words only sshd splits");
+  }
+  my @words = split /[ \t]+/, $rest;
+  if ($key eq "match") {
+    # GN_NAMES_FOLD names an NSS source of passwd beyond files: sshd compares Match User with the name as the client
+    # sent it, which such a source may resolve under another spelling or as name@domain, so the block would hold for
+    # one spelling of an account only. Match Group compares the names of the groups of the account and stays.
+    my $fold = $ENV{GN_NAMES_FOLD} // "";
+    $fold ne "" && grep({ /^user(=|\z)/i } @words)
+      and stop(" line $n: a Match on User, while $fold may resolve a login under another name than the one the block names; use Match Group or set the value for every account");
+    $block = account_only(@words) ? "" : "$shown line $n";
+  } elsif ($key eq "include") {
+    $block eq "" or stop(" line $n: an Include in the Match block of $block$connection");
+    @words or stop(" line $n: an Include without a file");
+    for my $word (@words) {
+      if ($word eq $crypto) { $included = 1; next; }
+      $word =~ m{^(?:/etc/ssh/)?sshd_config\.d/([^/]+)\z} && $1 ne "." && $1 ne ".."
+        or stop(" line $n: an Include of files outside /etc/ssh/sshd_config.d/ the report does not read");
+    }
+  } elsif ($watched{$key}) {
+    $block eq "" or stop(" line $n: $keyword in the Match block of $block$connection");
+  }
+}
+if (defined $real) {
+  $| = 1;
+  print "include $crypto\n" if $included;
+  open(my $h, "|-", "sha256sum", "-b") or die "cannot run sha256sum: $!\n";
+  binmode $h;
+  print $h $text;
+  close($h) or die "sha256sum failed\n";
+}
+exit 0;
+'
+
+# Reads one EnvironmentFile of an sshd unit under a grammar stricter than systemd's and prints `set <value>` when it sets
+# the variable named, the last line winning as in systemd; nothing when it does not. systemd takes quotes, backslash
+# escapes and a comment that a backslash carries onto the next line, so a NUL, CR or backslash anywhere, a quote that
+# does not enclose the whole value, `$` or a backtick, and every line that is not empty, a `#` or `;` comment or
+# `NAME=value` stop the run (exit 9, the reason on stdout): where systemd's reading and this one could part, the
+# report could not say which options sshd runs with (decided by the orchestrator, 2026-11-17). Opened like OPEN_PL:
+# never following a symlink, never blocking, a regular file only; a file that is not there exits 66.
+# shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
+readonly ENV_PL='
+use strict; use warnings; use Fcntl;
+$SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
+my ($path, $allowed) = @ARGV;
+# Each allowed name, `NAME` or `NAME:digits` for a value of digits alone.
+my %allowed = map { my ($k, $f) = split /:/; ($k => $f // "any") } split /,/, $allowed // "";
+(my $names = join(", ", sort keys %allowed)) ||= "nothing";
+sub stop { print "$_[0]\n"; exit 9; }
+my $fh;
+unless (sysopen($fh, $path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW)) {
+  exit 66 if $!{ENOENT} || $!{ENOTDIR};
+  stop(": cannot be opened as a regular file without following a symlink: $!");
+}
+my @st = stat($fh);
+@st && -f _ or stop(": not a regular file");
+binmode $fh;
+my $text = do { local $/; <$fh> } // "";
+$text =~ /[\0\r\\]/ and stop(": a NUL, CR or backslash, where systemd and the report could read it apart");
+my ($n, %values) = (0);
+for my $line (split /\n/, $text) {
+  $n++;
+  next if $line =~ /^[ \t]*([#;]|\z)/;
+  $line =~ /^[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(.*?)[ \t]*\z/ or stop(" line $n: not NAME=value");
+  my ($key, $raw) = ($1, $2);
+  $allowed{$key} or stop(" line $n: $key, while this file may set only $names for sshd; another variable such as LD_PRELOAD would change sshd");
+  my $v;
+  if ($raw =~ /^"([^"\x27\$`]*)"\z/ || $raw =~ /^\x27([^"\x27\$`]*)\x27\z/) { $v = $1; }
+  elsif ($raw =~ /^[^"\x27\$`]*\z/) { $v = $raw; }
+  else { stop(" line $n: a quote that does not enclose the whole value, a \$ or a backtick"); }
+  $allowed{$key} ne "digits" || $v =~ /^[0-9]+\z/ or stop(" line $n: $key takes digits only");
+  $values{$key} = $v;
+}
+print "set $_ $values{$_}\n" for sort keys %values;
+exit 0;
 '
 
 # Reads a key file an account controls: never blocking, a regular file only, not below /proc, /sys or /dev once
@@ -256,6 +503,26 @@ UNITS=()
 REPORT_DIR=""
 KEY_HEX=""
 TMP_REPORT=""
+# Named with a bound the report passes while a global command lists every account (as built, Match blocks).
+REPORT_CAUSE=""
+# The SHA-256 of what a symlink of the sshd configuration leads to, by its path, as check_sshd_match read it (S8).
+declare -A SSHD_CONTENT=()
+# The `-o` options of the sshd unit, passed to every `sshd -T`; the unit they come from; the units already read (an
+# alias such as Debian's sshd.service shows the Id of ssh.service); the service manager's environment.
+SSHD_OPTIONS=()
+SSHD_FROM=""
+SSHD_SEEN=()
+UNIT_OPTIONS=()
+# How the crypto policy of RHEL comes in, `include` (9) or `env` (8), empty for none; the temporary copy of a file
+# walk_read read; the value of a variable of ExecStart; the program of the sshd unit, which
+# every `sshd -T` runs (S6 of the review of the gaps).
+SSHD_CRYPTO=""
+TMP_READ=""
+VAR_VALUE=""
+# The values the environment files of the sshd unit set, by `<file>|<name>` (env_file_read).
+declare -A ENV_VALUES=()
+SSHD_BIN=""
+MANAGER_ENV=""
 MOUNTS=""
 DOCKER_ROOT=""
 CONTAINERD_ROOT=/var/lib/containerd
@@ -267,6 +534,7 @@ die() {
 
 cleanup() {
   if [[ -n $TMP_REPORT && -e $TMP_REPORT ]]; then rm -f -- "$TMP_REPORT"; fi
+  if [[ -n $TMP_READ && -e $TMP_READ ]]; then rm -f -- "$TMP_READ"; fi
 }
 trap cleanup EXIT
 
@@ -476,32 +744,46 @@ warn() { printf 'groundnote-integrity-report: warning: %s\n' "$1" >&2; }
 # the open, is an error of the run. An account's own file goes through principals_file_json instead. Each record is its
 # own jq call, never a split on NUL: jq 1.6 (Debian 12) drops the last field of such a split.
 # Modes: empty for a file root manages; `vanish` for one that may be replaced or removed meanwhile (the cron spool,
-# where `crontab -e` renames, below directories of root only), gone then being absent (S4 of the review).
+# where `crontab -e` renames, below directories of root only), gone then being absent (S4 of the review); `sshd` for
+# sshd_config and sshd_config.d, where a regular file stands with the hash of the bytes check_sshd_match read along
+# levels of root alone and a symlink also with `content_sha256`, that hash of what it leads to (S3, S7, S8, R16 of the
+# review of the Match blocks, decided by the orchestrator, 2026-11-17).
 emit_file() {
-  local path=$1 mode=${2:-} sha="" target rc=0 present=0
+  local path=$1 mode=${2:-} sha="" target content="" rc=0 present=0
   presence "$path" || present=$?
   ((present != 1)) || return 0
-  ((present == 0)) || die 5 "$path: cannot stat it"
-  if [[ -n $mode ]]; then meta "$path" maybe || return 0; else meta "$path"; fi
+  ((present == 0)) || die 5 "$(printf '%q' "$path"): cannot stat it"
+  if [[ $mode == vanish ]]; then meta "$path" maybe || return 0; else meta "$path"; fi
   case $M_TYPE in
     "regular file")
+      if [[ $mode == sshd ]]; then
+        sha=${SSHD_CONTENT[$path]:-}
+        [[ -n $sha ]] || die 5 "$(printf '%q' "$path"): a file the check of the sshd configuration did not read"
+        jq -cn --arg path "$path" --arg sha "$sha" '{path: $path, sha256: $sha}'
+        return 0
+      fi
       sha=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$path" - - sha256sum -b) || rc=$?
       sha=${sha%% *}
-      if ((rc == 66)) && [[ -n $mode ]]; then return 0; fi
+      if ((rc == 66)) && [[ $mode == vanish ]]; then return 0; fi
       ((rc == 0)) || sha=""
       ;;
     "symbolic link")
       if ! target=$(readlink -- "$ROOT$path"); then
         rc=0
         presence "$path" || rc=$?
-        if [[ -n $mode ]] && ((rc == 1)); then return 0; fi
-        die 5 "$path: cannot read the symlink"
+        if [[ $mode == vanish ]] && ((rc == 1)); then return 0; fi
+        die 5 "$(printf '%q' "$path"): cannot read the symlink"
       fi
       sha=$(printf '%s' "$target" | sha256_stdin)
+      if [[ $mode == sshd ]]; then
+        content=${SSHD_CONTENT[$path]:-}
+        [[ -n $content ]] || die 5 "$(printf '%q' "$path"): a symlink the check of the sshd configuration did not read"
+      fi
       ;;
   esac
-  [[ -n $sha ]] || die 5 "$path: neither a regular file nor a symlink, or swapped before its open"
-  jq -cn --arg path "$path" --arg sha "$sha" '{path: $path, sha256: $sha}'
+  [[ -n $sha ]] || die 5 "$(printf '%q' "$path"): neither a regular file nor a symlink, or swapped before its open"
+  jq -cn --arg path "$path" --arg sha "$sha" --arg content "$content" \
+    '{path: $path, sha256: $sha} + if $content == "" then {} else {content_sha256: $content} end'
 }
 
 # Splits KEY_PL's output into its meta line (KEY_META, empty when the stat of the last level failed or never came) and
@@ -547,6 +829,7 @@ principals_file_json() {
 emit_dir() {
   local dir=$1 mode=${2:-} entry
   [[ -d $ROOT$dir && ! -L $ROOT$dir ]] || return 0
+  if [[ $dir == /etc/ssh/sshd_config.d ]]; then sshd_dir_plain; fi
   find "$ROOT$dir" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0 | while IFS= read -r -d '' entry; do
     emit_file "${entry#"$ROOT"}" "$mode"
   done
@@ -555,13 +838,13 @@ emit_dir() {
 # The lines of emit_file → a Files list sorted by path (by code point, as jq sorts).
 files_json() { jq -cs 'sort_by(.path)'; }
 
-# Each argument a file, or with a trailing slash the files directly in that directory; a leading `vanish:` reads it in
-# the mode `vanish` of emit_file.
+# Each argument a file, or with a trailing slash the files directly in that directory; a leading `vanish:` or `sshd:`
+# reads it in that mode of emit_file.
 files_value() {
   local spec mode
   for spec in "$@"; do
     mode=""
-    if [[ $spec == vanish:* ]]; then mode=vanish spec=${spec#vanish:}; fi
+    if [[ $spec == vanish:* || $spec == sshd:* ]]; then mode=${spec%%:*} spec=${spec#*:}; fi
     if [[ $spec == */ ]]; then emit_dir "${spec%/}" "$mode"; else emit_file "$spec" "$mode"; fi
   done | files_json
 }
@@ -573,7 +856,9 @@ collect_files() {
     printf '{"groundnote_json":'
     files_value "${gj[@]}"
     printf ',"sshd":'
-    files_value /etc/ssh/sshd_config /etc/ssh/sshd_config.d/
+    local -a crypto=()
+    if [[ -n $SSHD_CRYPTO ]]; then crypto=("sshd:$CRYPTO_CONFIG"); fi
+    files_value sshd:/etc/ssh/sshd_config sshd:/etc/ssh/sshd_config.d/ "${crypto[@]}"
     printf ',"pam":'
     files_value /etc/pam.d/
     printf ',"sudoers":'
@@ -703,14 +988,406 @@ collect_docker() {
 
 # --- accounts ---------------------------------------------------------------------------------------------------------
 
+# The value of one keyword (given in lower case) in the output of `sshd -T`, its keyword compared without regard to
+# case: OpenSSH 10 prints `AuthorizedKeysCommand`, older versions `authorizedkeyscommand`. A keyword the output lacks
+# stops the run (exit 9), so an empty value never stands in a report and never passes for `none` (as built, Match
+# blocks, decided by the orchestrator, 2026-11-16). The caller names whose output it is.
 sshd_value() {
-  local text=$1 name=$2 line
+  local text=$1 name=$2 whose=$3 line key
   while IFS= read -r line; do
-    if [[ $line == "$name "* ]]; then
-      printf '%s' "${line#"$name "}"
+    key=${line%% *}
+    if [[ ${key,,} == "$name" && $line == *" "* ]]; then
+      printf '%s' "${line#* }"
       return 0
     fi
   done <<<"$text"
+  die 9 "$whose gives no $name; no report written"
+}
+
+# One file of the sshd configuration through SSHD_PL, which opens it itself along levels of root alone, a regular file
+# and a symlink alike (S3, S4, S6, S7, R16 of the review of the Match blocks, decided by the orchestrator, 2026-11-17),
+# and reads its bytes unchanged: a command substitution would drop a NUL that sshd ends its line at (S1). It hands back
+# the SHA-256 of the bytes it read, kept in SSHD_CONTENT for `files.sshd` (S8), so the hash is of the very bytes checked.
+# A path that is not there (no sshd_config) stands in no report and in no check.
+scan_sshd_file() {
+  local path=$1 out="" rc=0 owners=-
+  [[ -e $ROOT$path || -L $ROOT$path ]] || return 0
+  if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
+  out=$(perl -e "$SSHD_PL" -- "$path" "$ROOT$path" "${FIXTURE_UID:-0}" "$owners" "$ROOT") || rc=$?
+  ((rc != 9)) || die 9 "$(printf '%q' "$path")$out; no report written"
+  [[ $rc == 0 && $out =~ ^(include\ /etc/crypto-policies/back-ends/opensshserver\.config$'\n')?([0-9a-f]{64})\ \*-$ ]] ||
+    die 5 "$(printf '%q' "$path"): cannot read the sshd configuration"
+  SSHD_CONTENT[$path]=${BASH_REMATCH[2]}
+  if [[ -n ${BASH_REMATCH[1]} ]]; then SSHD_CRYPTO=include; fi
+}
+
+# S5 of the security review of the Match blocks (decided by the orchestrator, 2026-11-16): sshd loads whatever its
+# Include glob names, a FIFO or a device too, while the listings take regular files and symlinks only. Any other entry
+# of /etc/ssh/sshd_config.d than a regular file, a symlink (SSHD_PL checks its way and target) or a directory stops the
+# run (exit 9), its name shown as printf %q shows it.
+sshd_dir_plain() {
+  local entry
+  entry=$(find "$ROOT/etc/ssh/sshd_config.d" -mindepth 1 -maxdepth 1 -ignore_readdir_race ! -type f ! -type l ! -type d -print -quit)
+  [[ -z $entry ]] || die 9 "$(printf '%q' "${entry#"$ROOT"}") is neither a regular file, a symlink nor a directory, and sshd would load it; no report written"
+}
+
+# S10 of the review of the Match blocks (decided by the orchestrator, 2026-11-17): a directory of the configuration
+# (sshd_config.d, or /etc/ssh without it) and every level above it, / included, must be root's alone, sticky bit or
+# not, also when no file lies in it, checked by the walk of SSHD_PL; else exit 9.
+sshd_dir_trusted() {
+  local dir=$1 out="" rc=0 owners=-
+  if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
+  out=$(perl -e "$SSHD_PL" -- "$dir" "$ROOT$dir" "${FIXTURE_UID:-0}" "$owners" "$ROOT" dir) || rc=$?
+  ((rc != 9)) || die 9 "$dir$out; no report written"
+  ((rc == 0)) || die 5 "$dir: cannot check its levels"
+}
+
+# The seven sshd values of the report (AuthorizedKeysFile, AuthorizedKeysCommand and its user, TrustedUserCAKeys,
+# AuthorizedPrincipalsFile, AuthorizedPrincipalsCommand and its user) hold for every connection only if no Match block
+# on a connection's criterion sets one: `sshd -T -C user=<account>` gives no connection and skips such a block. A value
+# set there, an Include in such a block, an Include of files outside /etc/ssh/sshd_config.d/ (relative ones below
+# /etc/ssh, without `..` or a subdirectory), a `sshd_config.d` that is a symlink or holds a FIFO or device
+# (sshd_dir_plain) and every line SSHD_PL's stricter grammar refuses stop the run, fail closed (exit 9; as built, Match
+# blocks, decided by the orchestrator, 2026-11-16).
+# Every file directly in the directory counts, as in `files.sshd`, whether sshd's glob takes it or not.
+check_sshd_match() {
+  local entry
+  [[ ! -L $ROOT/etc/ssh/sshd_config.d ]] || die 9 "/etc/ssh/sshd_config.d is a symlink the report does not follow; no report written"
+  scan_sshd_file /etc/ssh/sshd_config
+  if [[ ! -d $ROOT/etc/ssh/sshd_config.d ]]; then
+    if [[ -d $ROOT/etc/ssh ]]; then sshd_dir_trusted /etc/ssh; fi
+    return 0
+  fi
+  sshd_dir_trusted /etc/ssh/sshd_config.d
+  sshd_dir_plain
+  # A process substitution, not a pipe, so SSHD_CONTENT stays in this shell; `wait` takes find's exit status.
+  while IFS= read -r -d '' entry; do scan_sshd_file "${entry#"$ROOT"}"; done \
+    < <(find "$ROOT/etc/ssh/sshd_config.d" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0)
+  wait "$!" || die 5 "/etc/ssh/sshd_config.d: cannot list it"
+}
+
+# --- names without regard to case ----------------------------------------------------------------------------------------
+
+# One root file read through the walk of SSHD_PL, like a file of the sshd configuration: every level and a symlink's
+# target root's alone, not writable by group or others, a regular file, no NUL (R1 and S5 of the review of the gaps,
+# decided by the orchestrator, 2026-11-17). Its bytes land in TMP_READ, a temporary file in the report directory;
+# status 1 when the path is not there. A refusal stops the run (exit 9).
+walk_read() {
+  local path=$1 rc=0 owners=- reason=""
+  [[ -e $ROOT$path || -L $ROOT$path ]] || return 1
+  if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
+  if [[ -z $TMP_READ ]]; then TMP_READ=$(mktemp); fi
+  perl -e "$SSHD_PL" -- "$path" "$ROOT$path" "${FIXTURE_UID:-0}" "$owners" "$ROOT" raw >"$TMP_READ" || rc=$?
+  if ((rc == 9)); then
+    IFS= read -r reason <"$TMP_READ" || true
+    die 9 "$(printf '%q' "$path")$reason; no report written"
+  fi
+  ((rc == 0)) || die 5 "$(printf '%q' "$path"): cannot read it"
+}
+
+# Why NSS may resolve a login under another name, set by nss_folds.
+FOLD_REASON=""
+
+# Whether the sources of passwd may resolve a login under another name than its own, the first such source named in
+# FOLD_REASON: files and systemd do not; compat only through the sources of the passwd_compat line (none: nis),
+# given as the second argument, or `-` inside that line, where compat is no source; every other source does, sss
+# included whatever sssd.conf sets, since sssd ignores case_sensitive for AD and trusted domains and resolves
+# name@domain in any case (decided by the orchestrator, 2026-11-17).
+nss_folds() {
+  local sources=$1 compat=$2 source
+  local -a nss_list=()
+  read -r -a nss_list <<<"$sources"
+  for source in "${nss_list[@]}"; do
+    case $source in
+      files | systemd) ;;
+      compat)
+        if [[ $compat == - ]]; then
+          FOLD_REASON="compat in the passwd_compat line of /etc/nsswitch.conf"
+          return 0
+        fi
+        # R10 of the review of the gaps (decided by the orchestrator, 2026-11-17): without a passwd_compat line glibc
+        # reads the + and - entries of compat from nis.
+        if [[ -z ${compat//[[:space:]]/} ]]; then
+          FOLD_REASON="compat without a passwd_compat line, which glibc reads from nis,"
+          return 0
+        fi
+        if nss_folds "$compat" -; then return 0; fi
+        ;;
+      *)
+        FOLD_REASON="the NSS source $(printf '%q' "$source")"
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+# sshd compares Match User with the name of the login as the client sent it, while `sshd -T -C user=<account>` gives
+# the values for the account's own name; a source of passwd that resolves another spelling or name@domain to the
+# account lets a login pass the block (decided by the orchestrator, 2026-11-17, replacing the reading of sssd.conf).
+# The passwd lines of /etc/nsswitch.conf, each where it stands twice, with passwd_compat for compat, go through
+# nss_folds; a file without a passwd line, or no file, counts as such a source too (fail closed). group and initgroups
+# do not count: Match Group compares the names of the account's groups, which come by its own name (pw_name), not by
+# the name the client sent. GN_NAMES_FOLD then names the source, and SSHD_PL stops at any Match on User (exit 9).
+check_nss_case() {
+  local line db sources seen="" action_re='\[[^]]*\]' db_re='^[[:space:]]*(passwd|passwd_compat)[[:space:]]*:(.*)$'
+  local -A lines=()
+  export GN_NAMES_FOLD=""
+  FOLD_REASON=""
+  if ! walk_read /etc/nsswitch.conf; then
+    GN_NAMES_FOLD="a host without /etc/nsswitch.conf"
+    return 0
+  fi
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%%#*}
+    [[ $line =~ $db_re ]] || continue
+    db=${BASH_REMATCH[1]} sources=${BASH_REMATCH[2]}
+    while [[ $sources =~ $action_re ]]; do sources=${sources/"${BASH_REMATCH[0]}"/ }; done
+    lines[$db]+=" $sources"
+    if [[ $db == passwd ]]; then seen=1; fi
+  done <"$TMP_READ"
+  if [[ -z $seen ]]; then
+    GN_NAMES_FOLD="an /etc/nsswitch.conf without a passwd line"
+  elif nss_folds "${lines[passwd]}" "${lines[passwd_compat]-}"; then
+    GN_NAMES_FOLD=$FOLD_REASON
+  fi
+}
+
+# --- the running sshd ----------------------------------------------------------------------------------------------------
+
+# A socket that starts one sshd per connection (Accept=yes, through ssh@.service or sshd@.service) has no daemon whose
+# command line the report could compare, and `systemctl show` cannot load the template by its name, so such a socket
+# stops the run (exit 9) unless it is inactive and disabled or masked, as Debian 12 ships ssh.socket (decided by the
+# orchestrator, 2026-11-17). With Accept=no the socket starts ssh.service, which check_sshd_unit reads.
+check_sshd_sockets() {
+  local socket show line load accept active state
+  for socket in "${SSHD_SOCKETS[@]}"; do
+    show=$(systemctl show --property=LoadState,Accept,ActiveState,UnitFileState -- "$socket")
+    load="" accept="" active="" state=""
+    while IFS= read -r line; do
+      case $line in
+        LoadState=*) load=${line#LoadState=} ;;
+        Accept=*) accept=${line#Accept=} ;;
+        ActiveState=*) active=${line#ActiveState=} ;;
+        UnitFileState=*) state=${line#UnitFileState=} ;;
+      esac
+    done <<<"$show"
+    [[ -n $load ]] || die 5 "$socket: systemctl show gives no LoadState"
+    [[ $load != not-found && $accept == yes ]] || continue
+    [[ $active == inactive && ($state == disabled || $state == masked) ]] && continue
+    die 9 "$socket starts one sshd per connection (Accept=yes), whose command line the report cannot compare; set Accept=no or disable the socket; no report written"
+  done
+}
+
+# The value an sshd unit's ExecStart gets for $<name>, into VAR_VALUE: from its EnvironmentFiles in their order as
+# env_file_read found them, a file that sets it replacing the value before and one that does not leaving it, as in
+# systemd (R2 of the review of the gaps). UnsetEnvironment= naming it or the service manager's environment setting it
+# stops the run (exit 9); Environment= is empty already (S9). $CRYPTO_POLICY must hold crypto keywords alone.
+sshd_variable() {
+  local unit=$1 name=$2 unset_list=$3 file value="" re
+  shift 3
+  re="(^|[^A-Za-z0-9_])$name(=|\$| )"
+  [[ ! $unset_list =~ $re ]] || die 9 "$unit unsets $name by UnsetEnvironment=; no report written"
+  re="(^|"$'\n'")$name="
+  [[ ! $MANAGER_ENV =~ $re ]] || die 9 "the environment of the service manager sets $name; no report written"
+  for file in "$@"; do
+    if [[ -n ${ENV_VALUES["$file|$name"]+set} ]]; then value=${ENV_VALUES["$file|$name"]}; fi
+  done
+  VAR_VALUE=$value
+  if [[ $name == CRYPTO_POLICY ]]; then crypto_policy; fi
+}
+
+# One EnvironmentFile of an sshd unit, read exactly once whether ExecStart names a variable or not (S5 and R8/S8 of the
+# review of the gaps, decided by the orchestrator, 2026-11-17): through walk_read, so it and every level and a
+# symlink's target are root's alone, then by ENV_PL, which allows SSHD_OPTS in /etc/default/ssh, OPTIONS and RHEL's
+# SSH_USE_STRONG_RNG (digits only) in /etc/sysconfig/sshd and CRYPTO_POLICY in RHEL 8's crypto policy, and no name in
+# any other file: another variable, LD_PRELOAD or OPENSSL_CONF, would change sshd unseen. The values it sets go to
+# ENV_VALUES; a file that is not there sets nothing. The crypto policy stands with the hash of the bytes read in
+# `files.sshd`.
+env_file_read() {
+  local unit=$1 file=$2 allowed="" rc=0 out line rest
+  case $file in
+    /etc/default/ssh) allowed=SSHD_OPTS ;;
+    # RHEL's own SSH_USE_STRONG_RNG, digits only, opens no way in (decided by the orchestrator, 2026-11-17).
+    /etc/sysconfig/sshd) allowed=OPTIONS,SSH_USE_STRONG_RNG:digits ;;
+    "$CRYPTO_CONFIG") allowed=CRYPTO_POLICY ;;
+  esac
+  walk_read "$file" || return 0
+  if [[ $file == "$CRYPTO_CONFIG" ]]; then
+    SSHD_CONTENT[$file]=$(sha256_stdin <"$TMP_READ")
+    SSHD_CRYPTO="env"
+  fi
+  out=$(perl -e "$ENV_PL" -- "$TMP_READ" "$allowed") || rc=$?
+  ((rc != 9)) || die 9 "$(printf '%q' "$file")$out; no report written"
+  ((rc == 0)) || die 5 "$(printf '%q' "$file"): cannot read this environment file of $unit"
+  while IFS= read -r line; do
+    [[ $line == "set "* ]] || continue
+    rest=${line#set }
+    ENV_VALUES["$file|${rest%% *}"]=${rest#* }
+  done <<<"$out"
+}
+
+# The value of $CRYPTO_POLICY in VAR_VALUE may hold only `-o<Keyword>=<value>` or `-o <Keyword>=<value>` with a keyword
+# of CRYPTO_KEYWORDS; anything else stops the run (exit 9).
+crypto_policy() {
+  local word i=0
+  local -a words=()
+  read -r -a words <<<"$VAR_VALUE"
+  while ((i < ${#words[@]})); do
+    word=${words[i]}
+    i=$((i + 1))
+    if [[ $word == -o && i -lt ${#words[@]} ]]; then
+      word=-o${words[i]}
+      i=$((i + 1))
+    fi
+    if [[ $word =~ ^-o([A-Za-z]+)= ]] && in_list "${BASH_REMATCH[1],,}" "${CRYPTO_KEYWORDS[@]}"; then continue; fi
+    die 9 "$CRYPTO_CONFIG: $(printf '%q' "$word") in CRYPTO_POLICY, which may hold only -o with a keyword of the crypto policy; no report written"
+  done
+}
+
+# One argument of sshd that takes a value: -f only with the file the report reads, -o only as Keyword=value of plain
+# characters and never for the seven values of the report, Match or Include; the others go to UNIT_OPTIONS.
+sshd_argument() {
+  local unit=$1 flag=$2 value=$3 option_re='^([A-Za-z][A-Za-z0-9]*)=[A-Za-z0-9_.,:/@+^%=-]+$'
+  if [[ $flag == -f ]]; then
+    [[ $value == /etc/ssh/sshd_config ]] ||
+      die 9 "$unit starts sshd with -f $(printf '%q' "$value"), not the /etc/ssh/sshd_config the report reads; no report written"
+    return 0
+  fi
+  [[ $value =~ $option_re ]] || die 9 "$unit: -o $(printf '%q' "$value") is no Keyword=value the report can read; no report written"
+  ! in_list "${BASH_REMATCH[1],,}" "${SSHD_OPTION_REFUSED[@]}" ||
+    die 9 "$unit sets ${BASH_REMATCH[1]} by -o on the command line of sshd; set it in sshd_config; no report written"
+  UNIT_OPTIONS+=(-o "$value")
+}
+
+# The running sshd (MainPID) must have the command line the unit gives: /proc/<pid>/cmdline holds it as it is, or, since
+# sshd sets its title, as `sshd: <arguments joined by blanks> [listener] <n> of <n>-<n> startups`. Otherwise root
+# started it otherwise or changed the unit or its environment file since (exit 9).
+sshd_running() {
+  local unit=$1 pid=$2 title_re='^sshd: (.*) \[listener\] [0-9]+ of [0-9]+-[0-9]+ startups$'
+  shift 2
+  local -a got=()
+  [[ -f $ROOT/proc/$pid/cmdline ]] || die 5 "$unit: cannot read the command line of its sshd (MainPID $pid)"
+  mapfile -d '' -t got <"$ROOT/proc/$pid/cmdline"
+  while ((${#got[@]} > 0)) && [[ -z ${got[-1]} ]]; do unset 'got[-1]'; done
+  [[ $(printf '%q ' "${got[@]}") != "$(printf '%q ' "$@")" ]] || return 0
+  ((${#got[@]} == 1)) && [[ ${got[0]} =~ $title_re && ${BASH_REMATCH[1]} == "$*" ]] && return 0
+  die 9 "the sshd of $unit (MainPID $pid) runs with another command line than its unit gives now; restart it with systemctl restart $unit; no report written"
+}
+
+# The command line systemd starts an sshd unit with (decided by the orchestrator, 2026-11-17): exactly one ExecStart=,
+# as `systemctl show` gives it after its drop-ins, its program sshd; its words plain characters only, since systemd
+# shows them joined by blanks, and $SSHD_OPTS or $OPTIONS split at blanks as systemd splits them. Allowed are -D, -e, -q,
+# -4, -6, -f with /etc/ssh/sshd_config and -o Keyword=value; anything else stops the run (exit 9). The -o options go to
+# every `sshd -T`, so the report shows what the running daemon applies; two units with different ones stop the run.
+check_sshd_unit() {
+  local unit=$1 show line id="" load="" active="" pid="" exec="" environment="" unset_list="" path argv token arg i=0 count=0
+  local w='[A-Za-z0-9_.,:/@+^%=$-]+' exec_re='^\{ path=([^ ]+) ; argv\[\]=(.*) ; ignore_errors=(yes|no) ; start_time=\[[^]]*\] ; stop_time=\[[^]]*\] ; pid=[0-9]+ ; code=[^ ;]+ ; status=[^ ;]+ \}$'
+  local env_re='^(/[^ ]+) \(ignore_errors=(yes|no)\)$'
+  local -a files=() tokens=() args=() words=()
+  show=$(systemctl show --property=Id,LoadState,ActiveState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles -- "$unit")
+  while IFS= read -r line; do
+    case $line in
+      Id=*) id=${line#Id=} ;;
+      LoadState=*) load=${line#LoadState=} ;;
+      ActiveState=*) active=${line#ActiveState=} ;;
+      MainPID=*) pid=${line#MainPID=} ;;
+      ExecStart=?*) exec=${line#ExecStart=} count=$((count + 1)) ;;
+      Environment=*) environment=${line#Environment=} ;;
+      UnsetEnvironment=*) unset_list=${line#UnsetEnvironment=} ;;
+      EnvironmentFiles=?*)
+        # R3 and S3 of the review of the gaps: a glob or a blank in the path would read otherwise than systemd.
+        path=""
+        if [[ ${line#EnvironmentFiles=} =~ $env_re ]]; then path=${BASH_REMATCH[1]}; fi
+        if [[ -z $path ]] || ! plain_path "$path"; then
+          die 9 "$unit: an EnvironmentFiles= entry the report cannot read unambiguously (a glob, a blank or a dot level in its path); no report written"
+        fi
+        files+=("$path")
+        ;;
+    esac
+  done <<<"$show"
+  [[ -n $load ]] || die 5 "$unit: systemctl show gives no LoadState"
+  [[ $pid =~ ^[0-9]+$ ]] || die 5 "$unit: systemctl show gives no MainPID"
+  # S10 of the review of the gaps (decided by the orchestrator, 2026-11-17): a unit not found or masked may still run
+  # an sshd started before; then the report cannot read its command line.
+  if [[ $load != loaded ]]; then
+    if ((pid != 0)) || [[ $active == active || $active == activating || $active == reloading || $active == deactivating ]]; then
+      die 9 "$unit is $load while its sshd runs (${active:-in no state}, MainPID $pid); no report written"
+    fi
+    return 0
+  fi
+  ! in_list "$id" "${SSHD_SEEN[@]}" || return 0
+  SSHD_SEEN+=("$id")
+  # S9 of the review of the gaps (decided by the orchestrator, 2026-11-17): Environment= could set LD_PRELOAD or any
+  # other variable for sshd, so it must be empty.
+  [[ -z $environment ]] ||
+    die 9 "$unit sets Environment=, which an sshd unit must not, since a variable such as LD_PRELOAD would change sshd; set options in its environment file; no report written"
+  ENV_VALUES=()
+  for path in "${files[@]}"; do env_file_read "$unit" "$path"; done
+  # S4 of the review of the gaps (decided by the orchestrator, 2026-11-17): only a unit that is inactive or failed may
+  # have no MainPID; an active, activating or reloading one without it runs sshd in a way the report cannot compare.
+  if ((pid == 0)) && [[ $active != inactive && $active != failed ]]; then
+    die 9 "$unit is ${active:-in no state} without a MainPID, so the report cannot compare its sshd; no report written"
+  fi
+  ((count == 1)) || die 9 "$unit has $count ExecStart= lines, not one; no report written"
+  [[ $exec =~ $exec_re ]] || die 9 "$unit: an ExecStart= the report cannot read; no report written"
+  path=${BASH_REMATCH[1]} argv=${BASH_REMATCH[2]}
+  in_list "$path" "${SSHD_BINARIES[@]}" || die 9 "$unit starts $(printf '%q' "$path"), not sshd; no report written"
+  [[ $argv =~ ^$w(\ $w)*$ ]] ||
+    die 9 "$unit: an ExecStart= with a quote, brace, empty word or other character the report cannot read unambiguously; no report written"
+  read -r -a tokens <<<"$argv"
+  [[ ${tokens[0]} == "$path" ]] || die 9 "$unit starts sshd under another name than its path; no report written"
+  for token in "${tokens[@]:1}"; do
+    if [[ $token != *\$* ]]; then
+      args+=("$token")
+      continue
+    fi
+    if [[ $token != \$* ]] || ! in_list "${token#\$}" "${SSHD_VARIABLES[@]}"; then
+      die 9 "$unit: $token in ExecStart=, a variable the report does not read; no report written"
+    fi
+    sshd_variable "$unit" "${token#\$}" "$unset_list" "${files[@]}"
+    read -r -a words <<<"$VAR_VALUE"
+    args+=("${words[@]}")
+  done
+  UNIT_OPTIONS=()
+  while ((i < ${#args[@]})); do
+    arg=${args[i]}
+    i=$((i + 1))
+    case $arg in
+      -D | -e | -q | -4 | -6) ;;
+      -o | -f)
+        ((i < ${#args[@]})) || die 9 "$unit: $arg without its value; no report written"
+        sshd_argument "$unit" "$arg" "${args[i]}"
+        i=$((i + 1))
+        ;;
+      -o?* | -f?*) sshd_argument "$unit" "${arg:0:2}" "${arg:2}" ;;
+      *) die 9 "$unit: the sshd argument $(printf '%q' "$arg"), which the report does not read; no report written" ;;
+    esac
+  done
+  if ((pid != 0)); then sshd_running "$unit" "$pid" "$path" "${args[@]}"; fi
+  if [[ -n $SSHD_FROM && $path != "$SSHD_BIN" ]]; then
+    die 9 "$unit and $SSHD_FROM start different programs as sshd; no report written"
+  fi
+  SSHD_BIN=$path
+  if [[ -n $SSHD_FROM && $(printf '%q ' "${UNIT_OPTIONS[@]}") != "$(printf '%q ' "${SSHD_OPTIONS[@]}")" ]]; then
+    die 9 "$unit and $SSHD_FROM start sshd with different -o options; no report written"
+  fi
+  SSHD_OPTIONS=("${UNIT_OPTIONS[@]}")
+  SSHD_FROM=$unit
+}
+
+check_sshd_units() {
+  local unit
+  MANAGER_ENV=$(systemctl show-environment)
+  check_sshd_sockets
+  for unit in "${SSHD_UNITS[@]}"; do check_sshd_unit "$unit"; done
+  # Without an sshd unit `sshd -T` runs the first sshd there is, never one PATH finds (S6).
+  local path
+  for path in "${SSHD_BINARIES[@]}"; do
+    [[ -z $SSHD_BIN && -f $ROOT$path ]] || continue
+    SSHD_BIN=$path
+  done
+  [[ -n $SSHD_BIN ]] || die 5 "no sshd in ${SSHD_BINARIES[*]}; no report written"
 }
 
 # The paths an sshd value names for an account: %% %h %u %U expanded, a relative path below the home, `none` none.
@@ -809,47 +1486,90 @@ key_file_json() {
       + (if $refused == "" then {} else {refused: $refused} end)'
 }
 
+# Whether sshd may let an account in without a key or principals file of its own, given its values: a keys or
+# principals command, or a CA without a principals file, where a certificate naming the account counts (S4).
+readonly JQ_OPEN_WITHOUT_FILES='def open_without_files: .authorizedkeyscommand != "none"
+  or .authorizedprincipalscommand != "none" or (.trustedusercakeys != "none" and .authorizedprincipalsfile == "none");'
+
+# AuthorizedKeysCommand, AuthorizedPrincipalsCommand, the users they run as and TrustedUserCAKeys as `sshd -T -C
+# user=<account>` gives them, so a `Match User` or `Group` block counts, each null where it equals the global value
+# (R3/S3: the report never repeats it), and the CA file of the account when it is neither `none` nor the global one
+# (as built, Match blocks, decided by the orchestrator, 2026-11-16). An account with any of these values other than the
+# global one is listed whatever its shell, and so is every account sshd may let in without files (open_without_files).
 login_json() {
-  local account=$1 uid=$2 gid=$3 home=$4 shell=$5 config path principals apf akf rights
-  config=$(sshd -T -C "user=$account")
+  local account=$1 uid=$2 gid=$3 home=$4 shell=$5 global=$6 global_tuc=$7 config path principals
+  local apf akf akc akcu apc apcu tuc rights ca_json=null
+  config=$("$ROOT$SSHD_BIN" -T "${SSHD_OPTIONS[@]}" -C "user=$account")
   rights=$(account_rights "$account" "$uid" "$gid")
   # Each command substitution its own assignment, so a killed child stops the run rather than giving an empty value.
-  apf=$(sshd_value "$config" authorizedprincipalsfile)
-  akf=$(sshd_value "$config" authorizedkeysfile)
+  apf=$(sshd_value "$config" authorizedprincipalsfile "sshd -T -C user=$account")
+  akf=$(sshd_value "$config" authorizedkeysfile "sshd -T -C user=$account")
+  akc=$(sshd_value "$config" authorizedkeyscommand "sshd -T -C user=$account")
+  akcu=$(sshd_value "$config" authorizedkeyscommanduser "sshd -T -C user=$account")
+  apc=$(sshd_value "$config" authorizedprincipalscommand "sshd -T -C user=$account")
+  apcu=$(sshd_value "$config" authorizedprincipalscommanduser "sshd -T -C user=$account")
+  tuc=$(sshd_value "$config" trustedusercakeys "sshd -T -C user=$account")
+  if [[ -n $tuc && $tuc != none && $tuc != "$global_tuc" ]]; then
+    ca_json=$(key_file_json "$tuc" 0 -)
+    [[ -n $ca_json ]] || ca_json=null
+  fi
   principals=$(expand_paths "$apf" "$account" "$uid" "$home" |
     while IFS= read -r -d '' path; do principals_file_json "$path" "$uid" "$rights"; done | files_json)
   expand_paths "$akf" "$account" "$uid" "$home" |
     while IFS= read -r -d '' path; do key_file_json "$path" "$uid" "$rights"; done |
     jq -cs --arg account "$account" --argjson uid "$uid" --argjson gid "$gid" --arg shell "$shell" --argjson principals "$principals" \
-      '{account: $account, uid: $uid, gid: $gid, shell: $shell, key_files: ., principals: $principals}
-        | select(($shell | IN("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false") | not)
-          or (.key_files | length > 0) or (.principals | length > 0))'
+      --arg akc "$akc" --arg akcu "$akcu" --arg apc "$apc" --arg apcu "$apcu" --arg tuc "$tuc" --argjson ca "$ca_json" \
+      --arg apf "$apf" --argjson global "$global" "$JQ_OPEN_WITHOUT_FILES"'
+      ["authorizedkeyscommand", "authorizedkeyscommanduser", "authorizedprincipalscommand",
+        "authorizedprincipalscommanduser", "trustedusercakeys"] as $own
+      | {authorizedkeyscommand: $akc, authorizedkeyscommanduser: $akcu, authorizedprincipalscommand: $apc,
+          authorizedprincipalscommanduser: $apcu, trustedusercakeys: $tuc} as $values
+      | select(($shell | IN("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false") | not)
+          or length > 0 or ($principals | length > 0)
+          or ($values + {authorizedprincipalsfile: $apf} | open_without_files)
+          or ([$own[] as $k | $values[$k]] != [$own[] as $k | $global[$k]]))
+      | {account: $account, uid: $uid, gid: $gid, shell: $shell, key_files: ., principals: $principals}
+        + ($values | with_entries(if .value == $global[.key] then .value = null else . end))
+        + {ca_keys: $ca}'
 }
 
-# S1, S14: uid 0, the root-equal groups and `docker` with their primary members, sshd's four values, every account with
+# S1, S14: uid 0, the root-equal groups and `docker` with their primary members, sshd's seven values (the four of S1,
+# both commands' users and the principals command; as built, Match blocks, decided by the orchestrator, 2026-11-16),
+# every account with
 # a login shell or with key or principals files: sshd takes keys of an account without a shell too, as for `ssh -N -L`
 # (decided by the orchestrator, 2026-11-15); the shell stays information. An empty shell is /bin/sh (passwd(5)), a login
 # shell (R40).
 collect_accounts() {
-  local passwd groups config ca account uid gid home shell logins ca_json=null akf akc apf
+  local passwd groups config ca account uid gid home shell logins ca_json=null akf akc akcu apf apc apcu sshd_json count every
   passwd=$(getent passwd)
   groups=$(getent group)
-  config=$(sshd -T)
-  akf=$(sshd_value "$config" authorizedkeysfile)
-  akc=$(sshd_value "$config" authorizedkeyscommand)
-  apf=$(sshd_value "$config" authorizedprincipalsfile)
+  config=$("$ROOT$SSHD_BIN" -T "${SSHD_OPTIONS[@]}")
+  akf=$(sshd_value "$config" authorizedkeysfile "sshd -T")
+  akc=$(sshd_value "$config" authorizedkeyscommand "sshd -T")
+  akcu=$(sshd_value "$config" authorizedkeyscommanduser "sshd -T")
+  apf=$(sshd_value "$config" authorizedprincipalsfile "sshd -T")
+  apc=$(sshd_value "$config" authorizedprincipalscommand "sshd -T")
+  apcu=$(sshd_value "$config" authorizedprincipalscommanduser "sshd -T")
+  ca=$(sshd_value "$config" trustedusercakeys "sshd -T")
+  sshd_json=$(jq -cn --arg akf "$akf" --arg akc "$akc" --arg tuc "$ca" --arg apf "$apf" --arg akcu "$akcu" \
+    --arg apc "$apc" --arg apcu "$apcu" \
+    '{authorizedkeysfile: $akf, authorizedkeyscommand: $akc, trustedusercakeys: $tuc, authorizedprincipalsfile: $apf,
+      authorizedkeyscommanduser: $akcu, authorizedprincipalscommand: $apc, authorizedprincipalscommanduser: $apcu}')
   logins=$(printf '%s\n' "$passwd" | while IFS=: read -r account _ uid gid _ home shell; do
     [[ -n $account ]] || continue
     [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || die 5 "the passwd entry of $account has no numeric uid or gid"
-    login_json "$account" "$uid" "$gid" "$home" "$shell"
+    login_json "$account" "$uid" "$gid" "$home" "$shell" "$sshd_json" "$ca"
   done | jq -cs 'sort_by(.account)')
-  ca=$(sshd_value "$config" trustedusercakeys)
+  count=$(printf '%s' "$logins" | jq 'length')
+  every=$(printf '%s' "$sshd_json" | jq "$JQ_OPEN_WITHOUT_FILES"' open_without_files')
+  if ((count > 256)) && [[ $every == true ]]; then
+    die 7 "$count login accounts, more than the 256 a report holds: a global command lists every account (AuthorizedKeysCommand, AuthorizedPrincipalsCommand, or TrustedUserCAKeys without AuthorizedPrincipalsFile); no report written"
+  fi
   if [[ -n $ca && $ca != none ]]; then
     ca_json=$(key_file_json "$ca" 0 -)
     [[ -n $ca_json ]] || ca_json=null
   fi
-  printf '%s\n%s' "$logins" "$ca_json" | jq -cn --arg passwd "$passwd" --arg groups "$groups" \
-    --arg akf "$akf" --arg akc "$akc" --arg tuc "$ca" --arg apf "$apf" '
+  printf '%s\n%s' "$logins" "$ca_json" | jq -cn --arg passwd "$passwd" --arg groups "$groups" --argjson sshd "$sshd_json" '
     input as $logins | input as $ca
     | ($passwd | split("\n") | map(select(length > 0) | split(":"))) as $pw
     | ($groups | split("\n") | map(select(length > 0) | split(":"))) as $gr
@@ -859,18 +1579,20 @@ collect_accounts() {
     {uid0: ([$pw[] | select(.[2] == "0") | .[0]] | unique),
      root_groups: ([$ARGS.positional[] as $name | members($name) as $m | select($m != null) | {group: $name, members: $m}]
        | sort_by(.group)),
-     sshd: {authorizedkeysfile: $akf, authorizedkeyscommand: $akc, trustedusercakeys: $tuc, authorizedprincipalsfile: $apf},
+     sshd: $sshd,
      ca_keys: $ca, login: $logins, docker_group: (members("docker") // [])}' --args "${ROOT_GROUPS[@]}"
 }
 
 # --- units --------------------------------------------------------------------------------------------------------------
 
+# A unit stands under its Id, so Debian's alias sshd.service stands once, as ssh.service (R7 of the review of the gaps).
 unit_json() {
-  local unit=$1 show line fragment="" drop_ins="" env_files="" path fragment_json=null drops_json envs_json
+  local unit=$1 show line id="" fragment="" drop_ins="" env_files="" path fragment_json=null drops_json envs_json
   local -a drops=() envs=()
-  show=$(systemctl show --property=FragmentPath,DropInPaths,EnvironmentFiles -- "$unit")
+  show=$(systemctl show --property=Id,FragmentPath,DropInPaths,EnvironmentFiles -- "$unit")
   while IFS= read -r line; do
     case $line in
+      Id=*) id=${line#Id=} ;;
       FragmentPath=*) fragment=${line#FragmentPath=} ;;
       DropInPaths=*) drop_ins=${line#DropInPaths=} ;;
       EnvironmentFiles=*)
@@ -885,7 +1607,7 @@ unit_json() {
   drops_json=$(files_value "${drops[@]}")
   envs_json=$(files_value "${envs[@]}")
   printf '%s\n%s\n%s' "$fragment_json" "$drops_json" "$envs_json" |
-    jq -cs --arg unit "$unit" '{unit: $unit, fragment: .[0], drop_ins: .[1], environment_files: .[2]}'
+    jq -cs --arg unit "${id:-$unit}" '{unit: $unit, fragment: .[0], drop_ins: .[1], environment_files: .[2]}'
 }
 
 collect_units() {
@@ -1363,7 +2085,7 @@ write_report() {
   # S5 of the review: the service reads at most 64 KiB, so a larger report is no report, its cause named here.
   local size
   size=$(stat -c %s -- "$TMP_REPORT")
-  ((size <= REPORT_MAX)) || die 7 "report.json holds $size bytes, more than the $REPORT_MAX the service reads; no report written"
+  ((size <= REPORT_MAX)) || die 7 "report.json holds $size bytes, more than the $REPORT_MAX the service reads$REPORT_CAUSE; no report written"
   chmod 0644 -- "$TMP_REPORT"
   mv -fT -- "$TMP_REPORT" "$ROOT$REPORT_DIR/report.json"
   TMP_REPORT=""
@@ -1382,7 +2104,7 @@ check_hardlinks() {
 }
 
 main() {
-  local docker accounts files units stores overlays snaps special socket groundnote_json docker_values
+  local docker accounts files units stores overlays snaps special socket groundnote_json docker_values every
   parse_args "$@"
   check_hardlinks
   read_config
@@ -1390,8 +2112,15 @@ main() {
   # Bash's own temporary files (a large here-string) land in the one directory the unit lets it write.
   export TMPDIR=$ROOT$REPORT_DIR
   read_key
+  check_nss_case
+  check_sshd_match
+  # RHEL 9: the crypto policy an Include names goes through the same walk and grammar, its keywords restricted.
+  if [[ $SSHD_CRYPTO == include ]]; then scan_sshd_file "$CRYPTO_CONFIG"; fi
+  check_sshd_units
   docker=$(collect_docker)
   accounts=$(collect_accounts)
+  every=$(printf '%s' "$accounts" | jq "$JQ_OPEN_WITHOUT_FILES"' .sshd | open_without_files')
+  if [[ $every == true ]]; then REPORT_CAUSE=": a global command lists every account"; fi
   # A command substitution passed on as an argument loses its exit status; as its own assignment a killed jq stops the
   # run under errexit instead of leaving groundnote_json out (S35).
   groundnote_json=$(printf '%s' "$docker" | jq -r '.groundnote_json')

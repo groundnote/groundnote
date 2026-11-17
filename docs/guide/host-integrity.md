@@ -65,8 +65,11 @@ HMAC-SHA-256 with the reporter's own key.
   harmless `authorized_keys` while it runs.
 - No secret in the container's arguments: put secrets into the environment or a file, never on the `docker run`
   command line after the image. The arguments are hashed, but a short value can be guessed from its hash.
-- No secret in the arguments of an `AuthorizedKeysCommand` either: the four key settings of `sshd -T` stand in plain in
-  the report.
+- No secret in the arguments of an `AuthorizedKeysCommand` or `AuthorizedPrincipalsCommand` either: the key settings
+  of `sshd -T`, both commands and the users they run as stand in plain in the report, and once more for each login
+  account where a `Match User` or `Match Group` block sets them otherwise. While either command is set globally, or
+  `TrustedUserCAKeys` without `AuthorizedPrincipalsFile`, the report lists every account, also those without a login
+  shell, since sshd may let each in; past 256 accounts the run stops with exit 7 and names that cause.
 - On a host with snaps: `sudo snap refresh --hold` for the snaps you keep, or plan the refresh. A refreshed snap is a
   new revision in the report, and the always-on holders stop until a new manifest is signed.
 
@@ -146,8 +149,10 @@ HMAC-SHA-256 with the reporter's own key.
    - `ca_keys`: the fingerprint of every CA key you put into `TrustedUserCAKeys`, from the same record; `[]` without
      one.
 
-   With `--expect`, an `AuthorizedKeysCommand` other than `none` is an alarm. sshd accepts keys from such a command
-   that no key file shows, so the fingerprints could not cover them.
+   With `--expect`, an `AuthorizedKeysCommand` or `AuthorizedPrincipalsCommand` other than `none` is an alarm, globally
+   or for one account. sshd accepts keys or certificates through such a command that no key or principals file shows,
+   so the fingerprints could not cover them. An account's own `TrustedUserCAKeys` file must hold exactly the keys of
+   `ca_keys`, as the global one does.
 
    ```sh
    mkdir -m 700 ~/groundnote-expect
@@ -306,9 +311,11 @@ groundnote sealed manifest verify --file manifest-<seq>.json --instance <instanc
 ```
 
 `ls` shows `-rw-------` and your own user. `verify` ends with exit 0 and prints the line `--expect: the image digest is
-the release's, no AuthorizedKeysCommand, every key and TrustedUserCAKeys fingerprint is expected and every expected one
-is there`. Exit 3 with `ALARM sealed-manifest-mismatch (expect)` names each difference: an image of another release, an
-`AuthorizedKeysCommand`, a key in the draft that is not expected, or an expected key that is not in the draft. Sign
+the release's, no AuthorizedKeysCommand or AuthorizedPrincipalsCommand, every key and TrustedUserCAKeys fingerprint is
+expected and every expected one is there`. Exit 3 with `ALARM sealed-manifest-mismatch (expect)` names each difference:
+an image of another release, an `AuthorizedKeysCommand` or `AuthorizedPrincipalsCommand` (global, or of one account
+by a `Match User` or `Match Group` block), a key in the draft that is not expected, an expected key that is not in the
+draft, or a CA file of one account whose keys differ from your `ca_keys`. Sign
 nothing then. Find out on the host which image runs and which keys sshd accepts. Correct the file only if your own
 record was wrong, never from the draft. Exit 1 with `sealed-expect-permissions` means a symlink, another owner or a file
 open to group or others (`chmod 600`). `sealed-expect-invalid` means a file that is missing or cannot be read, is not
@@ -326,10 +333,11 @@ the cause; the exit code tells its kind:
 | 2 | A wrong argument, or a run not as root |
 | 3 | Configuration, key or report directory refused (owner, mode, missing key, unknown key) |
 | 4 | More than 64 overlay paths without a guarding level: fix the modes of the store directories, then run again |
-| 5 | A host value could not be read, a file changed between the walk and its check, or a reported special file has a control or invisible character in its name (the message quotes it; rename the file) |
+| 5 | No sshd in `/usr/sbin`, `/usr/bin` or `/sbin` and no sshd unit (install `openssh-server`), a host value could not be read, a file changed between the walk and its check, or a reported special file has a control or invisible character in its name (the message quotes it; rename the file) |
 | 6 | The walk of special files failed, passed its 300 s, passed its memory budget of 192 MiB (the line before names the path where it stood), or was killed from outside, most likely at `MemoryMax=256M` of the unit |
 | 7 | A list is longer than the report holds (the message names it), or `report.json` would exceed 64 KiB |
 | 8 | `fs.protected_hardlinks` is not 1: `sudo sysctl -w fs.protected_hardlinks=1`, and keep it in `/etc/sysctl.d/` if it was turned off there |
+| 9 | The sshd configuration sets `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `AuthorizedKeysCommandUser`, `TrustedUserCAKeys`, `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand`, `AuthorizedPrincipalsCommandUser`, `HostbasedAuthentication`, `IgnoreRhosts`, `IgnoreUserKnownHosts`, `GSSAPIAuthentication` or `PubkeyAuthentication`, or has an `Include`, inside a `Match` block on another criterion than `User`, `Group` or `All` (the message names file and line); or an `Include` names files outside `/etc/ssh/sshd_config.d/` (also with `..` or into a subdirectory); or `/etc/ssh/sshd_config.d` is a symlink or holds something that is neither a file, a symlink nor a directory, such as a FIFO or a device (the message names it); or `sshd_config`, a file in `sshd_config.d/` or the file a symlink there leads to is not a regular file (a FIFO, device or directory), or root does not own it or group or others may write it; or `sshd_config.d`, `/etc/ssh`, `/etc`, `/` or a directory or symlink on the way to such a file is not root's alone, a directory group or others may write counting with the sticky bit too; or the way leads below `/proc`, `/sys` or `/dev` (the message names the file and what is wrong: `sudo chown root:root <path>`, `sudo chmod go-w <path>`, or put the file itself into `sshd_config.d/`); or the kernel has no `openat2` (Linux before 5.6) or a seccomp filter refuses it; or a line is written in a form where sshd could read it otherwise than the report: a NUL or CR byte (Windows line ends), a line that begins with `=`, a quote, backslash or `#` comment behind `Match` or `Include`, a keyword that is not a letter, then letters or digits, followed by blanks or one `=`; or `sshd -T` prints no line for one of these keywords (the message names it), which an sshd that is too old or patched may do. Such a value holds for some connections only, or the report cannot be sure what sshd reads: set it globally or in a `Match User` or `Match Group` block, write each `Match` and `Include` line plainly with any comment on a line of its own, keep the configuration in `sshd_config` and a real `sshd_config.d/` directory of plain files, and convert Windows line ends with `sudo sed -i 's/\r$//' <file>`. Exit 9 also when the sshd unit (`ssh.service`, `sshd.service`) starts sshd in a way the report cannot read; the message names the unit or file and what it found. Its command line: an `-o` that sets one of the seven values above, `Match` or `Include` (set it in `sshd_config` instead); `-f` with another file than `/etc/ssh/sshd_config`; `-o` or `-f` without a value; another argument than `-D`, `-e`, `-q`, `-4`, `-6`, `-f` and `-o Keyword=value` (write `-p 2222` as `-o Port=2222`); another variable than `$SSHD_OPTS`, `$OPTIONS` or RHEL 8's `$CRYPTO_POLICY`, or one in braces; any `Environment=` on the unit, or such a variable removed by `UnsetEnvironment=` or set by `systemctl set-environment` (put options into its environment file instead, and remove the `Environment=` line from the drop-in); an `EnvironmentFile=` path with `*`, `?`, `[`, a blank or `..` (name the file plainly); an `ExecStart=` that does not start sshd under its own path, or more than one. Its environment files: `/etc/default/ssh`, `/etc/sysconfig/sshd` or the crypto policy not root's alone, or along a directory or symlink not root's alone (`sudo chown root:root <path>`, `sudo chmod go-w <path>`); a name other than `SSHD_OPTS` in `/etc/default/ssh`, `OPTIONS` and `SSH_USE_STRONG_RNG` (digits only) in `/etc/sysconfig/sshd` or `CRYPTO_POLICY` in the crypto policy, or any name in another environment file of the unit, such as `LD_PRELOAD` (remove the line, or move what it does into `sshd_config`); a value with a quote that does not enclose all of it, `$`, a backtick or a backslash anywhere in the file, comments included (a value in plain or enclosing quotes is fine: `SSHD_OPTS="-o Port=2222"`); a line that is not `NAME=value`, empty or a `#` or `;` comment. The crypto policy (`/etc/crypto-policies/back-ends/opensshserver.config`, as `$CRYPTO_POLICY` or by `Include`) that sets anything but `Ciphers`, `MACs`, `KexAlgorithms`, `GSSAPIKexAlgorithms`, `HostKeyAlgorithms`, `PubkeyAcceptedKeyTypes`, `PubkeyAcceptedAlgorithms`, `CASignatureAlgorithms`, `HostbasedAcceptedAlgorithms` or `RequiredRSASize` (`sudo update-crypto-policies --set DEFAULT`), or an `Include` of another file there. Its state: a running sshd whose command line differs from what the unit gives now, or a unit active, activating or reloading without a main process (`sudo systemctl restart ssh`); a unit removed or masked while its sshd still runs (`sudo systemctl stop ssh`, or unmask it); `ssh.service` and `sshd.service` that start different programs (remove one); `ssh.socket` or `sshd.socket` with `Accept=yes` that is active or enabled (`sudo systemctl disable --now ssh.socket`, or `Accept=no` in a drop-in). A `Match User` block while `passwd` in `/etc/nsswitch.conf` names a source beyond `files`, `systemd` and a `compat` whose `passwd_compat` line names only these (`compat` without such a line reads nis), such as `sss`, `ldap` or `winbind`, which may let a login in under a second name (`name@domain`), or while `/etc/nsswitch.conf` has no `passwd` line or is not root's alone: replace `Match User` by `Match Group`, or set the value for every account |
 
 What an account controls never stops a run, since any local account could otherwise stop every holder:
 

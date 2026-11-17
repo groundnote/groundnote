@@ -65,8 +65,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      # libcap2-bin brings setcap and getcap, util-linux prlimit and unshare, for the root reporter's tests.
-      - run: sudo apt-get install -y age libcap2-bin util-linux
+      # libcap2-bin brings setcap and getcap, util-linux prlimit and unshare, for the root reporter's tests;
+      # openssh-server the sshd whose test mode (sshd -T, no root) the reporter's reading of sshd_config is checked against.
+      - run: sudo apt-get install -y age libcap2-bin util-linux openssh-server
       # Ubuntu's AppArmor keeps a plain account out of user namespaces; the reporter's tests use one to reach uid 0 and
       # to set capabilities as an account would, so the runner allows it. A runner without the setting needs nothing.
       - name: Allow unprivileged user namespaces
