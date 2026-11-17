@@ -143,6 +143,12 @@ interface FixtureOptions {
   sshdDirLink?: boolean;
   /** The global `sshd -T` answer with this text instead of the default. */
   sshdGlobal?: string;
+  /** `systemctl show` answers by unit name, beside the default one of docker.service. */
+  units?: Record<string, string>;
+  /** The answer of `systemctl show-environment`. */
+  managerEnv?: string;
+  /** Further host files (an EnvironmentFile, /proc/<pid>/cmdline, nsswitch.conf, sssd.conf) with this content. */
+  hostFiles?: Record<string, string>;
 }
 
 /** The global commands and their users, none set. */
@@ -292,8 +298,20 @@ function fakes(fixture: string, bin: string, log: string): void {
     `if [[ -f '${fixture}/kill-jq' ]]; then read -r program <'${fixture}/kill-jq'; for a; do [[ $a == "$program" ]] && kill -KILL $$; done; fi`,
     `exec ${jq} "$@"`,
   ].join("\n"));
-  shim(bin, log, "sshd",`A='${answers}'\nif [[ $# -eq 3 && -e "$A/sshd-T-\${3#user=}" ]]; then exec ${real("cat")} "$A/sshd-T-\${3#user=}"; fi\nexec ${real("cat")} "$A/sshd-T"`);
-  shim(bin, log, "systemctl", `A='${answers}/units'\nif [[ -e "$A/$4" ]]; then exec ${real("cat")} "$A/$4"; fi\nprintf 'FragmentPath=\\nDropInPaths=\\n'`);
+  // `sshd -T [-o …] -C user=<account>` answers per account; the -o options of the sshd unit stand before -C.
+  shim(bin, log, "sshd", [
+    `A='${answers}'`,
+    'u=""; for a; do if [[ $a == user=* ]]; then u=${a#user=}; fi; done',
+    `if [[ -n $u && -e "$A/sshd-T-$u" ]]; then exec ${real("cat")} "$A/sshd-T-$u"; fi`,
+    `exec ${real("cat")} "$A/sshd-T"`,
+  ].join("\n"));
+  // A unit without an answer is not there (LoadState=not-found); show-environment answers manager-env or nothing.
+  shim(bin, log, "systemctl", [
+    `A='${answers}/units'`,
+    `if [[ $1 == show-environment ]]; then if [[ -f '${answers}/manager-env' ]]; then exec ${real("cat")} '${answers}/manager-env'; fi; exit 0; fi`,
+    `if [[ -f "$A/$4" ]]; then exec ${real("cat")} "$A/$4"; fi`,
+    "printf 'FragmentPath=\\nDropInPaths=\\nLoadState=not-found\\n'",
+  ].join("\n"));
   shim(bin, log, "getent", `exec ${real("cat")} '${answers}'/"$1"`);
   shim(bin, log, "findmnt", `exec ${real("cat")} '${answers}/findmnt.json'`);
   shim(bin, log, "id", `exec ${real("cat")} '${answers}'/id-G-"$3"`);
@@ -396,6 +414,8 @@ function answers(fixture: string, options: FixtureOptions): void {
   writeFileSync(join(a, "sshd-T"), options.sshdGlobal ?? SSHD_GLOBAL);
   writeFileSync(join(a, "sshd-T-alice"), `authorizedkeysfile .ssh/authorized_keys /etc/ssh/keys/%u\nauthorizedprincipalsfile none\n${SSHD_GLOBAL_REST}`);
   for (const [account, text] of Object.entries(options.sshdAnswers ?? {})) writeFileSync(join(a, `sshd-T-${account}`), text);
+  for (const [unit, text] of Object.entries(options.units ?? {})) writeFileSync(join(a, "units", unit), text);
+  if (options.managerEnv !== undefined) writeFileSync(join(a, "manager-env"), options.managerEnv);
   // `id -G` of the accounts whose files a switching run opens with their rights.
   writeFileSync(join(a, "id-G-alice"), "1000\n");
   writeFileSync(join(a, "id-G-bob"), "999 1001\n");
@@ -423,6 +443,7 @@ function makeFixture(options: FixtureOptions = {}): string {
   mkdirSync(root, { mode: 0o755 });
   mkdirSync(join(fixture, "bin"));
   tree(root, options);
+  for (const [path, text] of Object.entries(options.hostFiles ?? {})) put(root, path, text);
   answers(fixture, options);
   fakes(fixture, join(fixture, "bin"), join(fixture, "argv.log"));
   writeFileSync(join(fixture, "argv.log"), "");
@@ -793,7 +814,7 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
 
   it("names fragment, a drop-in under /run and an EnvironmentFiles entry per unit (S2)", () => {
     const units = report.values.units;
-    expect(units.map((u) => u.unit)).toEqual(["containerd.service", "docker.service", "docker.socket", "groundnote-integrity-report.service", "groundnote-integrity-report.timer", "groundnote-nightly.service", "ssh.service", "ssh.socket"]);
+    expect(units.map((u) => u.unit)).toEqual(["containerd.service", "docker.service", "docker.socket", "groundnote-integrity-report.service", "groundnote-integrity-report.timer", "groundnote-nightly.service", "ssh.service", "ssh.socket", "sshd.service", "sshd.socket"]);
     const docker = units[1];
     expect(docker?.fragment?.path).toBe("/lib/systemd/system/docker.service");
     expect(docker?.drop_ins.map((f) => f.path)).toEqual(["/run/systemd/system/docker.service.d/50-invented.conf"]);
@@ -1595,3 +1616,74 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture as root", 
     expect(result.report).toBe("old\n");
   });
 });
+
+/** One `systemctl show` answer of an sshd unit; ExecStart as systemd shows it, its words joined by blanks. */
+function sshdUnit(o: { id?: string; load?: string; pid?: number; exec?: readonly string[]; path?: string; env?: string; unset?: string; files?: readonly string[] }): string {
+  const exec = (o.exec ?? ["/usr/sbin/sshd -D $SSHD_OPTS"]).map((argv) => `ExecStart={ path=${o.path ?? "/usr/sbin/sshd"} ; argv[]=${argv} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }`);
+  const files = (o.files ?? ["/etc/default/ssh"]).map((file) => `EnvironmentFiles=${file} (ignore_errors=yes)`);
+  return [`Id=${o.id ?? "ssh.service"}`, `LoadState=${o.load ?? "loaded"}`, `MainPID=${String(o.pid ?? 0)}`, "FragmentPath=", "DropInPaths=", ...exec, `Environment=${o.env ?? ""}`, `UnsetEnvironment=${o.unset ?? ""}`, ...files, ""].join("\n");
+}
+
+const socket = (accept: string, active: string, state: string): string => `LoadState=loaded\nAccept=${accept}\nActiveState=${active}\nUnitFileState=${state}\n`;
+const TITLE = (args: string): string => `sshd: /usr/sbin/sshd ${args} [listener] 0 of 10-100 startups\0\0\0\0`;
+const DEBIAN_OPTS = (opts: string): Record<string, string> => ({ "/etc/default/ssh": `# invented\nSSHD_OPTS=${opts}\n` });
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the command line of sshd (as built, gaps)", () => {
+  it("passes the -o options of /etc/default/ssh to every sshd -T and takes the listener's title as its command line", () => {
+    const result = run(makeFixture({
+      units: { "ssh.service": sshdUnit({ pid: 4242 }), "ssh.socket": socket("yes", "inactive", "disabled") },
+      hostFiles: { ...DEBIAN_OPTS('"-o Port=2222 -oPasswordAuthentication=no"'), "/proc/4242/cmdline": TITLE("-D -o Port=2222 -oPasswordAuthentication=no") },
+    }));
+    parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0Port=2222\0-o\0PasswordAuthentication=no\0\n");
+    expect(result.argv).toContain("sshd\0-T\0-o\0Port=2222\0-o\0PasswordAuthentication=no\0-C\0user=alice\0\n");
+  });
+
+  it("reads $OPTIONS of RHEL's sshd.service from /etc/sysconfig/sshd and compares the raw command line", () => {
+    const result = run(makeFixture({
+      units: { "sshd.service": sshdUnit({ id: "sshd.service", pid: 77, exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) },
+      hostFiles: { "/etc/sysconfig/sshd": "# invented\nSSH_USE_STRONG_RNG=0\nOPTIONS='-o LogLevel=VERBOSE'\n", "/proc/77/cmdline": "/usr/sbin/sshd\0-D\0-o\0LogLevel=VERBOSE\0" },
+    }));
+    parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0LogLevel=VERBOSE\0\n");
+  });
+
+  const DEBIAN = { "ssh.service": sshdUnit({}) };
+  it.each([
+    ["-o sets a value of the report in /etc/default/ssh", { units: DEBIAN, hostFiles: DEBIAN_OPTS('"-o AuthorizedKeysFile=/srv/keys/%u"') }, "sets AuthorizedKeysFile by -o"],
+    ["-o sets a keys command in ExecStart", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oAuthorizedKeysCommand=/usr/local/bin/keys"] }) } }, "sets AuthorizedKeysCommand by -o"],
+    ["-o names Match", { units: DEBIAN, hostFiles: DEBIAN_OPTS("-oMatch=all") }, "sets Match by -o"],
+    ["-o takes no Keyword=value", { units: DEBIAN, hostFiles: DEBIAN_OPTS("-oPort") }, "is no Keyword=value"],
+    ["-f names another file", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -f /etc/ssh/sshd_config_invented"] }) } }, "-f /etc/ssh/sshd_config_invented"],
+    ["ExecStart names an unknown variable", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D $EXTRA_OPTS"] }) } }, "$EXTRA_OPTS in ExecStart=, a variable the report does not read"],
+    ["ExecStart names a variable in braces", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D ${SSHD_OPTS}"] }) } }, "cannot read unambiguously"],
+    ["ExecStart holds an empty word", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D  $SSHD_OPTS"] }) } }, "cannot read unambiguously"],
+    ["ExecStart runs another program", { units: { "ssh.service": sshdUnit({ path: "/usr/local/sbin/sshd-invented", exec: ["/usr/local/sbin/sshd-invented -D"] }) } }, "not sshd"],
+    ["the unit has two ExecStart lines", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D", "/usr/sbin/sshd -D -oPort=2"] }) } }, "has 2 ExecStart= lines"],
+    ["a quote does not enclose the value", { units: DEBIAN, hostFiles: DEBIAN_OPTS('-o"Port=1"') }, "a quote that does not enclose the whole value"],
+    ["a command substitution stands in the value", { units: DEBIAN, hostFiles: DEBIAN_OPTS('"$(cat /srv/invented)"') }, "a quote that does not enclose the whole value, a $ or a backtick"],
+    ["a comment carries a backslash onto the next line", { units: DEBIAN, hostFiles: { "/etc/default/ssh": "# invented \\\nSSHD_OPTS=-oPort=1\n" } }, "a NUL, CR or backslash"],
+    ["an argument the report does not read", { units: DEBIAN, hostFiles: DEBIAN_OPTS('"-p 2222"') }, "the sshd argument -p"],
+    ["Environment= sets the variable", { units: { "ssh.service": sshdUnit({ env: "SSHD_OPTS=-oPort=1" }) } }, "sets SSHD_OPTS by Environment="],
+    ["the service manager's environment sets it", { units: DEBIAN, managerEnv: "LANG=C.UTF-8\nSSHD_OPTS=-oPort=1\n" }, "the environment of the service manager sets SSHD_OPTS"],
+    ["the running sshd has other options", { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS(""), "/proc/4242/cmdline": "/usr/sbin/sshd\0-D\0-o\0AuthorizedKeysFile=/srv/keys/%u\0" } }, "(MainPID 4242) runs with another command line"],
+    ["the listener's title shows other options", { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS("-oPort=2222"), "/proc/4242/cmdline": TITLE("-D -oPort=22") } }, "runs with another command line"],
+    ["a masked unit's sshd still runs", { units: { "ssh.service": sshdUnit({ load: "masked", pid: 31 }) } }, "ssh.service is masked while its sshd runs"],
+    ["ssh.socket with Accept=yes is active", { units: { ...DEBIAN, "ssh.socket": socket("yes", "active", "enabled") } }, "ssh.socket starts one sshd per connection"],
+    ["RHEL's sshd.socket with Accept=yes is enabled", { units: { "sshd.socket": socket("yes", "inactive", "enabled") } }, "sshd.socket starts one sshd per connection"],
+    ["ssh.service and sshd.service differ", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=1"] }), "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D -oPort=2"], files: [] }) } }, "start sshd with different -o options"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("reads Debian's alias sshd.service once, as the unit it names", () => {
+    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=1"] }), "sshd.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=1"] }) } }));
+    parsed(result);
+    expect(result.argv.match(/systemctl\0show\0--property=Id[^\n]*\n/g)).toHaveLength(2);
+    expect(result.argv).toContain("sshd\0-T\0-o\0Port=1\0\n");
+  });
+});
+

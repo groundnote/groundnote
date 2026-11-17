@@ -13,8 +13,9 @@
 # HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication or an Include
 # in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/, a symlinked sshd_config.d
 # or one holding a FIFO or device, a file of the configuration (or a symlink's target) that is no regular file or not
-# root's alone, or along a level or symlink not root's alone, no openat2, a line outside the grammar of SSHD_PL, or a
-# keyword sshd -T lacks.
+# root's alone, or along a level or symlink not root's alone, no openat2, a line outside the grammar of SSHD_PL, a
+# keyword sshd -T lacks, a command line of the sshd unit the report cannot read or that sets one of the seven values,
+# a running sshd with another command line, or an sshd socket with Accept=yes.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -34,7 +35,19 @@ readonly KEY=/etc/groundnote/integrity-reporter.key
 readonly DOCKER_SOCKET=/run/docker.sock
 readonly CONTAINERD_CONFIG=/etc/containerd/config.toml
 readonly REPORTER_UNITS=(containerd.service docker.service docker.socket groundnote-integrity-report.service
-  groundnote-integrity-report.timer ssh.service ssh.socket)
+  groundnote-integrity-report.timer ssh.service ssh.socket sshd.service sshd.socket)
+# The units that run sshd as a daemon, Debian's and RHEL's name, and the sockets that may start one sshd per connection
+# (Accept=yes) through a template (ssh@.service, sshd@.service), which `systemctl show` cannot load by its name.
+readonly SSHD_UNITS=(ssh.service sshd.service)
+readonly SSHD_SOCKETS=(ssh.socket sshd.socket)
+readonly SSHD_BINARIES=(/usr/sbin/sshd /usr/bin/sshd /sbin/sshd)
+# The variables an sshd unit may name in its ExecStart: Debian's from /etc/default/ssh, RHEL's from /etc/sysconfig/sshd.
+readonly SSHD_VARIABLES=(SSHD_OPTS OPTIONS)
+# The keywords an `-o` of the running sshd must not set: the seven values of the report, the old name of the first,
+# and Match and Include, which sshd refuses on its command line anyway.
+readonly SSHD_OPTION_REFUSED=(match include authorizedkeysfile authorizedkeysfile2 authorizedkeyscommand
+  authorizedkeyscommanduser trustedusercakeys authorizedprincipalsfile authorizedprincipalscommand
+  authorizedprincipalscommanduser)
 # Root-equal groups (S1, S17, S28); `docker` is root-equal on the host as well and keeps its own field in the report.
 readonly ROOT_GROUPS=(admin disk incus kmem lxd shadow sudo wheel)
 readonly ROOTISH_GROUPS=(root "${ROOT_GROUPS[@]}" docker)
@@ -224,6 +237,45 @@ if (defined $real) {
   print $h $text;
   close($h) or die "sha256sum failed\n";
 }
+exit 0;
+'
+
+# Reads one EnvironmentFile of an sshd unit under a grammar stricter than systemd's and prints `set <value>` when it sets
+# the variable named, the last line winning as in systemd; nothing when it does not. systemd takes quotes, backslash
+# escapes and a comment that a backslash carries onto the next line, so a NUL, CR or backslash anywhere, a quote that
+# does not enclose the whole value, `$` or a backtick, and every line that is not empty, a `#` or `;` comment or
+# `NAME=value` stop the run (exit 9, the reason on stdout): where systemd's reading and this one could part, the
+# report could not say which options sshd runs with (decided by the orchestrator, 2026-11-17). Opened like OPEN_PL:
+# never following a symlink, never blocking, a regular file only; a file that is not there exits 66.
+# shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
+readonly ENV_PL='
+use strict; use warnings; use Fcntl;
+$SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
+my ($path, $name) = @ARGV;
+sub stop { print "$_[0]\n"; exit 9; }
+my $fh;
+unless (sysopen($fh, $path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW)) {
+  exit 66 if $!{ENOENT} || $!{ENOTDIR};
+  stop(": cannot be opened as a regular file without following a symlink: $!");
+}
+my @st = stat($fh);
+@st && -f _ or stop(": not a regular file");
+binmode $fh;
+my $text = do { local $/; <$fh> } // "";
+$text =~ /[\0\r\\]/ and stop(": a NUL, CR or backslash, where systemd and the report could read it apart");
+my ($n, $value) = (0, undef);
+for my $line (split /\n/, $text) {
+  $n++;
+  next if $line =~ /^[ \t]*([#;]|\z)/;
+  $line =~ /^[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(.*?)[ \t]*\z/ or stop(" line $n: not NAME=value");
+  my ($key, $raw) = ($1, $2);
+  my $v;
+  if ($raw =~ /^"([^"\x27\$`]*)"\z/ || $raw =~ /^\x27([^"\x27\$`]*)\x27\z/) { $v = $1; }
+  elsif ($raw =~ /^[^"\x27\$`]*\z/) { $v = $raw; }
+  else { stop(" line $n: a quote that does not enclose the whole value, a \$ or a backtick"); }
+  $value = $v if $key eq $name;
+}
+print "set $value\n" if defined $value;
 exit 0;
 '
 
@@ -425,6 +477,13 @@ TMP_REPORT=""
 REPORT_CAUSE=""
 # The SHA-256 of what a symlink of the sshd configuration leads to, by its path, as check_sshd_match read it (S8).
 declare -A SSHD_CONTENT=()
+# The `-o` options of the sshd unit, passed to every `sshd -T`; the unit they come from; the units already read (an
+# alias such as Debian's sshd.service shows the Id of ssh.service); the service manager's environment.
+SSHD_OPTIONS=()
+SSHD_FROM=""
+SSHD_SEEN=()
+UNIT_OPTIONS=()
+MANAGER_ENV=""
 MOUNTS=""
 DOCKER_ROOT=""
 CONTAINERD_ROOT=/var/lib/containerd
@@ -963,6 +1022,168 @@ check_sshd_match() {
   wait "$!" || die 5 "/etc/ssh/sshd_config.d: cannot list it"
 }
 
+# --- the running sshd ----------------------------------------------------------------------------------------------------
+
+# A socket that starts one sshd per connection (Accept=yes, through ssh@.service or sshd@.service) has no daemon whose
+# command line the report could compare, and `systemctl show` cannot load the template by its name, so such a socket
+# stops the run (exit 9) unless it is inactive and disabled or masked, as Debian 12 ships ssh.socket (decided by the
+# orchestrator, 2026-11-17). With Accept=no the socket starts ssh.service, which check_sshd_unit reads.
+check_sshd_sockets() {
+  local socket show line load accept active state
+  for socket in "${SSHD_SOCKETS[@]}"; do
+    show=$(systemctl show --property=LoadState,Accept,ActiveState,UnitFileState -- "$socket")
+    load="" accept="" active="" state=""
+    while IFS= read -r line; do
+      case $line in
+        LoadState=*) load=${line#LoadState=} ;;
+        Accept=*) accept=${line#Accept=} ;;
+        ActiveState=*) active=${line#ActiveState=} ;;
+        UnitFileState=*) state=${line#UnitFileState=} ;;
+      esac
+    done <<<"$show"
+    [[ -n $load ]] || die 5 "$socket: systemctl show gives no LoadState"
+    [[ $load != not-found && $accept == yes ]] || continue
+    [[ $active == inactive && ($state == disabled || $state == masked) ]] && continue
+    die 9 "$socket starts one sshd per connection (Accept=yes), whose command line the report cannot compare; set Accept=no or disable the socket; no report written"
+  done
+}
+
+# The value an sshd unit's ExecStart gets for $<name>: from its EnvironmentFiles in their order, each read by ENV_PL,
+# the last one setting it winning. A value from anywhere else, the unit's Environment= or UnsetEnvironment= or the
+# service manager's environment (which PassEnvironment= draws on), stops the run (exit 9): the report would have to
+# rank sources as systemd does (decided by the orchestrator, 2026-11-17).
+sshd_variable() {
+  local unit=$1 name=$2 environment=$3 unset_list=$4 file out rc value="" re
+  shift 4
+  re="(^|[^A-Za-z0-9_])$name(=|\$| )"
+  [[ ! $environment =~ $re ]] || die 9 "$unit sets $name by Environment=, which the report does not read; no report written"
+  [[ ! $unset_list =~ $re ]] || die 9 "$unit unsets $name by UnsetEnvironment=; no report written"
+  re="(^|"$'\n'")$name="
+  [[ ! $MANAGER_ENV =~ $re ]] || die 9 "the environment of the service manager sets $name; no report written"
+  for file in "$@"; do
+    rc=0
+    out=$(perl -e "$ENV_PL" -- "$ROOT$file" "$name") || rc=$?
+    ((rc != 66)) || continue
+    ((rc != 9)) || die 9 "$(printf '%q' "$file")$out; no report written"
+    ((rc == 0)) || die 5 "$(printf '%q' "$file"): cannot read this environment file of $unit"
+    if [[ -n $out ]]; then value=${out#set }; fi
+  done
+  printf '%s' "$value"
+}
+
+# One argument of sshd that takes a value: -f only with the file the report reads, -o only as Keyword=value of plain
+# characters and never for the seven values of the report, Match or Include; the others go to UNIT_OPTIONS.
+sshd_argument() {
+  local unit=$1 flag=$2 value=$3 option_re='^([A-Za-z][A-Za-z0-9]*)=[A-Za-z0-9_.,:/@+^%=-]+$'
+  if [[ $flag == -f ]]; then
+    [[ $value == /etc/ssh/sshd_config ]] ||
+      die 9 "$unit starts sshd with -f $(printf '%q' "$value"), not the /etc/ssh/sshd_config the report reads; no report written"
+    return 0
+  fi
+  [[ $value =~ $option_re ]] || die 9 "$unit: -o $(printf '%q' "$value") is no Keyword=value the report can read; no report written"
+  ! in_list "${BASH_REMATCH[1],,}" "${SSHD_OPTION_REFUSED[@]}" ||
+    die 9 "$unit sets ${BASH_REMATCH[1]} by -o on the command line of sshd; set it in sshd_config; no report written"
+  UNIT_OPTIONS+=(-o "$value")
+}
+
+# The running sshd (MainPID) must have the command line the unit gives: /proc/<pid>/cmdline holds it as it is, or, since
+# sshd sets its title, as `sshd: <arguments joined by blanks> [listener] <n> of <n>-<n> startups`. Otherwise root
+# started it otherwise or changed the unit or its environment file since (exit 9).
+sshd_running() {
+  local unit=$1 pid=$2 title_re='^sshd: (.*) \[listener\] [0-9]+ of [0-9]+-[0-9]+ startups$'
+  shift 2
+  local -a got=()
+  [[ -f $ROOT/proc/$pid/cmdline ]] || die 5 "$unit: cannot read the command line of its sshd (MainPID $pid)"
+  mapfile -d '' -t got <"$ROOT/proc/$pid/cmdline"
+  while ((${#got[@]} > 0)) && [[ -z ${got[-1]} ]]; do unset 'got[-1]'; done
+  [[ $(printf '%q ' "${got[@]}") != "$(printf '%q ' "$@")" ]] || return 0
+  ((${#got[@]} == 1)) && [[ ${got[0]} =~ $title_re && ${BASH_REMATCH[1]} == "$*" ]] && return 0
+  die 9 "the sshd of $unit (MainPID $pid) runs with another command line than its unit gives now; restart it with systemctl restart $unit; no report written"
+}
+
+# The command line systemd starts an sshd unit with (decided by the orchestrator, 2026-11-17): exactly one ExecStart=,
+# as `systemctl show` gives it after its drop-ins, its program sshd; its words plain characters only, since systemd
+# shows them joined by blanks, and $SSHD_OPTS or $OPTIONS split at blanks as systemd splits them. Allowed are -D, -e, -q,
+# -4, -6, -f with /etc/ssh/sshd_config and -o Keyword=value; anything else stops the run (exit 9). The -o options go to
+# every `sshd -T`, so the report shows what the running daemon applies; two units with different ones stop the run.
+check_sshd_unit() {
+  local unit=$1 show line id="" load="" pid="" exec="" environment="" unset_list="" path argv token value arg i=0 count=0
+  local w='[A-Za-z0-9_.,:/@+^%=$-]+' exec_re='^\{ path=([^ ]+) ; argv\[\]=(.*) ; ignore_errors=(yes|no) ; '
+  local -a files=() tokens=() args=() words=()
+  show=$(systemctl show --property=Id,LoadState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles -- "$unit")
+  while IFS= read -r line; do
+    case $line in
+      Id=*) id=${line#Id=} ;;
+      LoadState=*) load=${line#LoadState=} ;;
+      MainPID=*) pid=${line#MainPID=} ;;
+      ExecStart=?*) exec=${line#ExecStart=} count=$((count + 1)) ;;
+      Environment=*) environment=${line#Environment=} ;;
+      UnsetEnvironment=*) unset_list=${line#UnsetEnvironment=} ;;
+      EnvironmentFiles=?*)
+        path=${line#EnvironmentFiles=}
+        files+=("${path%% (*}")
+        ;;
+    esac
+  done <<<"$show"
+  [[ -n $load ]] || die 5 "$unit: systemctl show gives no LoadState"
+  [[ $load != not-found ]] || return 0
+  [[ $pid =~ ^[0-9]+$ ]] || die 5 "$unit: systemctl show gives no MainPID"
+  if [[ $load != loaded ]]; then
+    ((pid == 0)) || die 9 "$unit is $load while its sshd runs (MainPID $pid); no report written"
+    return 0
+  fi
+  ! in_list "$id" "${SSHD_SEEN[@]}" || return 0
+  SSHD_SEEN+=("$id")
+  ((count == 1)) || die 9 "$unit has $count ExecStart= lines, not one; no report written"
+  [[ $exec =~ $exec_re ]] || die 9 "$unit: an ExecStart= the report cannot read; no report written"
+  path=${BASH_REMATCH[1]} argv=${BASH_REMATCH[2]}
+  in_list "$path" "${SSHD_BINARIES[@]}" || die 9 "$unit starts $(printf '%q' "$path"), not sshd; no report written"
+  [[ $argv =~ ^$w(\ $w)*$ ]] ||
+    die 9 "$unit: an ExecStart= with a quote, brace, empty word or other character the report cannot read unambiguously; no report written"
+  read -r -a tokens <<<"$argv"
+  [[ ${tokens[0]} == "$path" ]] || die 9 "$unit starts sshd under another name than its path; no report written"
+  for token in "${tokens[@]:1}"; do
+    if [[ $token != *\$* ]]; then
+      args+=("$token")
+      continue
+    fi
+    if [[ $token != \$* ]] || ! in_list "${token#\$}" "${SSHD_VARIABLES[@]}"; then
+      die 9 "$unit: $token in ExecStart=, a variable the report does not read; no report written"
+    fi
+    value=$(sshd_variable "$unit" "${token#\$}" "$environment" "$unset_list" "${files[@]}")
+    read -r -a words <<<"$value"
+    args+=("${words[@]}")
+  done
+  UNIT_OPTIONS=()
+  while ((i < ${#args[@]})); do
+    arg=${args[i]}
+    i=$((i + 1))
+    case $arg in
+      -D | -e | -q | -4 | -6) ;;
+      -o | -f)
+        ((i < ${#args[@]})) || die 9 "$unit: $arg without its value; no report written"
+        sshd_argument "$unit" "$arg" "${args[i]}"
+        i=$((i + 1))
+        ;;
+      -o?* | -f?*) sshd_argument "$unit" "${arg:0:2}" "${arg:2}" ;;
+      *) die 9 "$unit: the sshd argument $(printf '%q' "$arg"), which the report does not read; no report written" ;;
+    esac
+  done
+  if ((pid != 0)); then sshd_running "$unit" "$pid" "$path" "${args[@]}"; fi
+  if [[ -n $SSHD_FROM && $(printf '%q ' "${UNIT_OPTIONS[@]}") != "$(printf '%q ' "${SSHD_OPTIONS[@]}")" ]]; then
+    die 9 "$unit and $SSHD_FROM start sshd with different -o options; no report written"
+  fi
+  SSHD_OPTIONS=("${UNIT_OPTIONS[@]}")
+  SSHD_FROM=$unit
+}
+
+check_sshd_units() {
+  local unit
+  MANAGER_ENV=$(systemctl show-environment)
+  check_sshd_sockets
+  for unit in "${SSHD_UNITS[@]}"; do check_sshd_unit "$unit"; done
+}
+
 # The paths an sshd value names for an account: %% %h %u %U expanded, a relative path below the home, `none` none.
 expand_paths() {
   local value=$1 account=$2 uid=$3 home=$4 word
@@ -1072,7 +1293,7 @@ readonly JQ_OPEN_WITHOUT_FILES='def open_without_files: .authorizedkeyscommand !
 login_json() {
   local account=$1 uid=$2 gid=$3 home=$4 shell=$5 global=$6 global_tuc=$7 config path principals
   local apf akf akc akcu apc apcu tuc rights ca_json=null
-  config=$(sshd -T -C "user=$account")
+  config=$(sshd -T "${SSHD_OPTIONS[@]}" -C "user=$account")
   rights=$(account_rights "$account" "$uid" "$gid")
   # Each command substitution its own assignment, so a killed child stops the run rather than giving an empty value.
   apf=$(sshd_value "$config" authorizedprincipalsfile "sshd -T -C user=$account")
@@ -1116,7 +1337,7 @@ collect_accounts() {
   local passwd groups config ca account uid gid home shell logins ca_json=null akf akc akcu apf apc apcu sshd_json count every
   passwd=$(getent passwd)
   groups=$(getent group)
-  config=$(sshd -T)
+  config=$(sshd -T "${SSHD_OPTIONS[@]}")
   akf=$(sshd_value "$config" authorizedkeysfile "sshd -T")
   akc=$(sshd_value "$config" authorizedkeyscommand "sshd -T")
   akcu=$(sshd_value "$config" authorizedkeyscommanduser "sshd -T")
@@ -1684,6 +1905,7 @@ main() {
   export TMPDIR=$ROOT$REPORT_DIR
   read_key
   check_sshd_match
+  check_sshd_units
   docker=$(collect_docker)
   accounts=$(collect_accounts)
   every=$(printf '%s' "$accounts" | jq "$JQ_OPEN_WITHOUT_FILES"' .sshd | open_without_files')
