@@ -8302,7 +8302,7 @@ caller-store-full` or a lost answer, before the grace; a body without a part end
 review), since the first newline starts the part. For 5e: `sealed_release_status` takes the value through the same
 `takeCallerValue`, so the tool and the route hand it out once between them.
 
-### 16.18 Cut of 4i (D443)
+### 16.18 Cut of 4i (D444)
 
 **Status: cut decided by the coordinator, 2026-11-17; 4i-1 built (2026-11-17, "As built, 4i-1" below); 4i-2 built
 (2026-11-18, "As built, 4i-2" below); 4i-3 to 4i-6
@@ -8428,13 +8428,17 @@ beyond the cut, proposed for the review:
   signed bytes, signature and the signers it was checked against (64 per process), so the same operation under new
   release ids spawns its `ssh-keygen` once; at most `DENIED_LINES_PER_OP` = 8 `denied` lines per operation in a sliding
   24 hours for the denials the host can cause and that show no holder state: ref, requester, sink, lifetime,
-  `not_after`, `created_at`, another `op` (an honest operation meets one only now and then, so 8 show any pattern). At
-  the cap the next one is journaled once per operation and window with the code `sealed-release-denials-suppressed`
-  (more came); later ones are not. A flooding host adds at most 9 lines a day for an operation, at most 63 within its
-  bound of 7 days. A denial with an alarm or with holder state (stop, fresh, list, gate, revocation, `max_releases`,
-  cap, tier, kind floor) is always journaled (S1 addendum, decided by the orchestrator, 2026-11-18). Every denial not
-  journaled (before the operation verified, or a host-caused one beyond the cap) is kept in a memory of `DENIAL_MEMORY` = 1024 release ids, the least recently used going
-  first, so the same release id gets the same answer without a new check. Residual: an id the memory dropped, or one
+  `not_after`, `created_at`, another `op`, and a revocation of the request whose check gave no verdict (the request's
+  revocations are the host's unsigned word); an honest operation meets one only now and then, so 8 show any pattern.
+  At the cap the next one is journaled once per operation and window with the code `sealed-release-denials-suppressed`
+  (more came); later ones are not. A denial with an alarm or with holder state (stop, fresh, list, gate, held or
+  verified revocation, `max_releases`, cap, tier, kind floor) has its own larger bound `HOLDER_DENIED_LINES_PER_OP` = 32
+  per operation in the same window (it repeats for every request while the state stands, so 32 show it), so a flood of
+  cheap ones never hides it, and beyond it one line `sealed-release-holder-denials-suppressed`. A flooding host adds at
+  most 9 + 33 lines a day for an operation, at most 294 within its bound of 7 days (S1 addendum and the automatic check
+  of the fix round, decided by the orchestrator, 2026-11-18). Every denial not journaled (before the operation
+  verified, or beyond its class's bound) is kept in a memory of `DENIAL_MEMORY` = 1024 release ids, the least recently
+  used going first, so the same release id gets the same answer without a new check. Residual: an id the memory dropped, or one
   after a restart, is checked again and may get a second outcome, which the host refuses as `409 sealed-outcome-exists`.
 - Reasons and codes (codes proposed): `strict` → `blob-mismatch` `sealed-release-tier`; replay → `replay`
   `sealed-release-replay`; past `expires_at` → `operation` `sealed-release-expired`; a revoked operation, a locked or
@@ -8448,8 +8452,8 @@ beyond the cut, proposed for the review:
   `stopped` `sealed-holder-fresh-unlisted`; the gate → `pre-check` `sealed-integrity-gate` or, should it ever answer
   `off`, `sealed-integrity-gate-off`; `restore` and `display` → `operation` `sealed-release-restore`,
   `sealed-release-display`; the floor → `blob-mismatch` `sealed-blob-floor` with the alarm of the same name; the summary
-  line at the cap keeps the denial's reason with the code `sealed-release-denials-suppressed` (the answer to the host
-  keeps the denial's own code).
+  line at a bound keeps the denial's reason with the code `sealed-release-denials-suppressed` or
+  `sealed-release-holder-denials-suppressed` (the answer to the host keeps the denial's own code).
 - Revocations, split in two (from the automatic check of 4i-2, decided by the orchestrator, 2026-11-18): the held ones
   of `revocations.jsonl` keep their place before the signature, since they cost no process; those of the request are
   checked after the operation verified, so a host without a signed operation starts no `ssh-keygen` for them. This
@@ -8458,7 +8462,9 @@ beyond the cut, proposed for the review:
   check one operation signature before it sees the request's revocations, as any request does. One the holder holds
   already is not checked again; every other passes the pre-checks of 4h at no cost, and more than
   `REQUEST_VERIFY_LIMIT` (16, a quarter of `RELAY_VERIFY_PER_ROUND`; a request carries only its operation's
-  revocations, a8) left to check deny with `operation` `sealed-release-revocations-bound` before any process; then
+  revocations, a8) left to check deny with `operation` `sealed-release-revocations-bound` right after the held
+  revocations, before the operation's signature and any holder state, so this denial is never journaled (decided by
+  the orchestrator, 2026-11-18); after the free checks then
   `ssh-keygen` against the pinned strict epoch: one refused is the host's and left out (an `unlock` the host forges
   opens nothing), one without a verdict denies. 4i-2 does not store them; the relay and the direct path do (4h).
   Consequence of the split (R6): a held `lock` decides before the request's revocations are read, so a held `lock`
@@ -8507,7 +8513,7 @@ state releases nothing before `keyholder resume` and its lists (U2, V1). Further
 - residual: a line whose outcome still lay in the spool and was cut with it stays unseen.
 
 From the last round of the 4i-1 review (decided by the orchestrator, 2026-11-17):
-- R10: 4i-4 brings the docs along with the migration: the 4i row of the 16.14 table ("–" → ops 0045), D443 and the
+- R10: 4i-4 brings the docs along with the migration: the 4i row of the 16.14 table ("–" → ops 0045), D444 and the
   list of reserved migration numbers in `docs/abweichungen.md`.
 - R11: the signed outcome carries, beside the journal's length and last hash, the `prev` of the journal's last line
   (or the line itself), so the host can check `prev` at a length one above the stored one.
@@ -8524,7 +8530,7 @@ with 4g-4; a full store; no repeat after the grace; the invented value in no log
 
 **4i-6 Wiring, events, docs, proof script.** `poll` asks `GET /keyholder/v1/requests` only with the `release` block;
 every request runs through the queue; the release events of proposal §5.7 through `events.ts` (content-free); `keyholder
-status` and doctor tell whether release is on; the guide (test instance only), "As built, 4i", the row of D443; the
+status` and doctor tell whether release is on; the guide (test instance only), "As built, 4i", the row of D444; the
 description of the operator script of 4i-7 (below), not the script, and its row in the proof table of
 `docs/release-checklist.md`, which also replaces the 4i part of the row "4i, 4j, 5e … the scripts these PRs bring"
 (R6 of the 4i-1 review). Tests: without the block a counting fake channel sees no request poll; with it an
