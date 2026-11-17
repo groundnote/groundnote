@@ -14,7 +14,7 @@ there is no OCR of Groundnote's own. Contract: [docs/memory.md](../memory.md) §
 | Notion | `src/connectors/notion/**`, `src/http/routes/events-notion.ts` | API 2025-09-03; roots `workspace`, `data_source:<id>`, `page:<id>`; webhook by `X-Notion-Signature`, ids only. |
 | Gmail | `src/feeders/gmail/**`, `src/http/routes/events-gmail.ts` | `history.list` from `historyId`, full list from the last success when it expired, `watch` renewed daily; push by Google OIDC token. |
 | Proton | `src/feeders/imap/**` | imapflow 2.9.1 against the Bridge on loopback; `EXAMINE`, `RFC822.SIZE`, `BODY.PEEK[]` only. |
-| PDF text layer | `src/attachments/{pdf,read}.ts` | pdf.js 6.4.299 in a worker thread, one file at a time; at most 25 MiB, 500 pages, 2 000 000 characters, 30 s, and 256 MiB growth of the process's resident memory (the decoded streams lie outside the worker's heap), measured every 10 ms from the main thread. |
+| PDF text layer | `src/attachments/{pdf,read}.ts` | pdf.js 6.4.299 in a worker thread of a short-lived process of its own (empty environment, killed after its answer), one file at a time; at most 25 MiB, 500 pages, 2 000 000 characters, 30 s, and 256 MiB growth of that process's resident memory (the decoded streams lie outside the worker's heap), measured every 10 ms from its main thread. Not a worker of the service: under glibc the freed pages of a stopped parse stayed in the worker thread's malloc arena, eight 400 MB bombs left the service at 490–498 MB instead of 45 MB, given back only by `malloc_trim` (2026-11-18, arm64). With the process the service stays at 46–53 MB, and service plus parsing process peak at 360–400 MB. |
 | Paperless | `src/attachments/paperless.ts`, hook in `src/http/routes/sources.ts` | `GET /api/documents/<id>/?fields=content` for attachments named `paperless:<id>`. |
 | Raw mails | `src/feeders/{ingest,mail-parse}.ts` | One parser for Gmail and IMAP (`parseRawMail`), the request built as Graph builds one. |
 | Extractor hook | `notifyStored` in `src/feeders/ingest.ts` | `SourceVersionListener.stored` in the store transaction, for every new version from every path. |
@@ -63,14 +63,6 @@ there is no OCR of Groundnote's own. Contract: [docs/memory.md](../memory.md) §
   `mx.google.com` on top that Gmail did not write. Feeders on such mailboxes should not count as checked.
 - **Before building (§13).** Pub/Sub push needs a public path (`/v1/events/gmail/<feeder>`) with OIDC; whether pull is
   enough is not decided. The Bridge's headers and port were not read from a real Bridge.
-- **PDF memory after a stopped parse.** In the production image (Debian trixie-slim, glibc, since the move from Alpine) the
-  memory of a stopped parse is not all given back: eight bombs of 400 MB in a row, each stopped at the 256 MiB bound,
-  left the process at 277 MB after the first and 490–495 MB from the second on, with peaks of 305 MB, then 534–797 MB
-  (2026-11-18, arm64). It levels off instead of growing per file; `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_` and
-  `MALLOC_MMAP_THRESHOLD_` did not change it, the first made it worse; not explained. The old Alpine image (musl) gave
-  it back (peak 315–338 MB, then 71–77 MB). Under macOS with Node 24 it stayed resident too, growing the process by
-  about 256 MiB per file. The probe runs on the main thread, so a long synchronous transaction can
-  delay it.
 - **Notion replay.** `X-Notion-Signature` covers the body without a time, so a recorded event can be sent again. It only makes a
   page within the roots be read again; nothing changes.
 - **Paperless re-OCR.** When Paperless recognises a document again, a repeat of the same request can give a new text and so a

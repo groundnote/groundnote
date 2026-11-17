@@ -53,6 +53,26 @@ describe("a PDF whose stream inflates far beyond its size", () => {
     expect(peak - before).toBeLessThan(250 * 1024 * 1024);
     expect(await pdfTextLayer(pdfWithPages([OFFER]), limits)).toMatchObject({ kind: "text" });
   }, 30_000);
+
+  it("is parsed outside the calling process, which neither grows by the bound nor keeps anything after three stops", async () => {
+    const bomb = pdfBomb(400);
+    const first = process.memoryUsage.rss();
+    let growth = 0;
+    for (let n = 0; n < 3; n += 1) {
+      const start = process.memoryUsage.rss();
+      let peak = start;
+      const watch = setInterval(() => {
+        peak = Math.max(peak, process.memoryUsage.rss());
+      }, 5);
+      const read = await pdfTextLayer(bomb);
+      clearInterval(watch);
+      expect(read).toEqual({ kind: "none", reason: "too-much-memory" });
+      growth = Math.max(growth, peak - start);
+    }
+    // Parsed in this process, every stop came only after it had grown by the whole bound of 256 MiB.
+    expect(growth).toBeLessThan(64 * 1024 * 1024);
+    expect(process.memoryUsage.rss() - first).toBeLessThan(64 * 1024 * 1024);
+  }, 60_000);
 });
 
 describe("attachments of a source", () => {
