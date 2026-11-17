@@ -1,0 +1,321 @@
+import { randomBytes } from "node:crypto";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { Grant } from "../../src/db/ops-store.js";
+import { createKeyholderChannelApp, openKeyholderChannel, type KeyholderChannelDeps } from "../../src/http/keyholder-channel.js";
+import { generateChannelTls } from "../../src/keys/channel-tls.js";
+import { jsonLogger } from "../../src/log.js";
+import { canonicalJson } from "../../src/sealed/chain.js";
+import { listEpochs } from "../../src/sealed/chain-store.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, ReleaseTask, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
+import { readOperation } from "../../src/sealed/operations.js";
+import { readRelease } from "../../src/sealed/releases.js";
+import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import { seedEntity } from "../graph/support.js";
+import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
+import { insert, NOW } from "../support/db.js";
+import { SIGNATURE } from "../support/sealed.js";
+import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
+import { closeOpened, https, opened } from "./keyholder-channel-fixtures.js";
+
+// The release paths of the key-holder channel (architecture.md §16.14 4g, §16.17 4g-3) with a fake holder. Names, grants,
+// holders, keys and values are invented; keys are made by ssh-keygen in a tmpdir.
+
+const ANNA = "anna@example.org";
+const VALUE = "ERFUNDEN-TESTWERT-4430";
+const SINK = "endpoint:tax-office";
+const DAY = 24 * 60 * 60 * 1000;
+const OUTCOME = "groundnote-sealed-outcome";
+const REPORT = "groundnote-sealed-delivery";
+const SEALED = {
+  scopes: { acme: { tier: "standard" } },
+  kinds: { "note-id": { form: "value" } },
+  purposes: { "tax-filing": { basis: "art-6-1-c" } },
+  release: { auto_wait_s: 0 },
+};
+
+let keys: ChainKeys;
+/** The always-on holder: its `signing_key` stands in the standard epoch, its `auth_key` only in `key_holder`. */
+let alwaysOn: { id: string; signing: SshTestKey; auth: SshTestKey };
+/** The interactive holder of the same epoch, with a valid `signing_key`. */
+let interactive: { id: string; signing: SshTestKey; auth: SshTestKey };
+/** An enrolled holder no epoch names. */
+let stranger: { id: string; signing: SshTestKey; auth: SshTestKey };
+beforeAll(async () => {
+  const base = await chainKeys();
+  alwaysOn = { id: holderId(), signing: sshKey("ed25519"), auth: sshKey("ed25519") };
+  interactive = { id: base.interactive.holder, signing: base.interactiveKey, auth: sshKey("ed25519") };
+  stranger = { id: holderId(), signing: sshKey("ed25519"), auth: sshKey("ed25519") };
+  keys = { ...base, alwaysOn: recipientEntry("always-on", tagRecipient(), alwaysOn.signing.publicKey, alwaysOn.id) };
+});
+
+const fixtures: AppFixture[] = [];
+afterEach(async () => {
+  for (const f of fixtures.splice(0)) f.close();
+  await closeOpened();
+});
+
+interface Ready extends AppFixture {
+  anna: Grant;
+  clock: { now: Date };
+  sid: string;
+  op: string;
+}
+
+async function api(f: AppFixture & { clock: { now: Date } }, method: string, path: string, payload?: unknown): Promise<Response> {
+  const moved = Math.floor((f.clock.now.getTime() - NOW.getTime()) / 1000);
+  const jwt = await f.sign({ email: ANNA }, { aud: AUD.api, issuedAtInS: moved, expiresInS: moved + 300 });
+  const init: RequestInit = { method, headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/json" } };
+  if (payload !== undefined) init.body = JSON.stringify(payload);
+  return f.app.request(path, init);
+}
+
+/** `acme` with pinned chains naming the holders above, one value confirmed by a signer, under a signed operation. */
+async function ready(): Promise<Ready> {
+  const clock = { now: NOW };
+  const f = await accessApp(["acme"], { now: () => clock.now, config: { instance: "inst-a", scopes: [{ name: "acme", providers_allowed: [] }], sealed: SEALED } });
+  fixtures.push(f);
+  const anna = f.person(ANNA, ["acme"], ["read", "sealed-write", "sealed-release", "decide"]);
+  const db = f.stores.scopes.open("acme");
+  const entity = seedEntity(db, { name: "Erika Beispiel", type: "person", status: "active" });
+  insert(db, "review", { seq: 1, id: "acme-r0001", target: `entity/${entity}@2`, verdict: "confirm", via: "single", decided_by: "person:1", decided_by_identity: ANNA, decided_at: "2026-11-01T11:00:00Z", reason: null, new_version: null });
+  await pinEpoch(db, keys, strictSet(keys, 1));
+  await pinEpoch(db, keys, standardSet(keys, 1, 1));
+  const fx = Object.assign(f, { anna, clock });
+  const created = await api(fx, "POST", "/v1/sealed", { scope: "acme", kind: "note-id", subject: { type: "entity", ref: `entity/${entity}` }, value: VALUE });
+  expect(created.status).toBe(201);
+  const sid = /\/(s\d+)@/.exec(((await body(created)) as { ref: string }).ref)?.[1] ?? "";
+  const { blob_sha256: hash } = db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = 1").get(`acme-${sid}`) as { blob_sha256: string };
+  const confirm = { v: 1, instance: "inst-a", scope: "acme", sid, n: 1, blob_sha256: hash, subject: { type: "entity", ref: `entity/${entity}` }, subject_label: "Erika Beispiel", at: "2026-11-01T12:01:00Z" };
+  insert(db, "sealed_event", { entry_id: `acme-${sid}`, n: 1, blob_sha256: hash, kind: "confirm", at: confirm.at, by: `SHA256:${"E".repeat(43)}`, statement: canonicalJson(confirm), signature: SIGNATURE, reason_code: null });
+  const draft = { scope: "acme", purpose: { code: "tax-filing", note: "Erfundene Notiz" }, refs: [{ ref: `groundnote:sealed/acme/${sid}@1` }], requesters: [anna.id], sinks: [SINK], max_releases: 50, not_after: new Date(NOW.getTime() + DAY).toISOString() };
+  const drafted = await api(fx, "POST", "/v1/sealed/operations", draft);
+  const { op } = (await body(drafted)) as { op: string };
+  const text = readOperation(db, op)?.text ?? "";
+  const signed = await api(fx, "POST", `/v1/sealed/operations/${op}/signature?scope=acme`, { signature: sshSign(keys.online, "groundnote-sealed-op", Buffer.from(text, "utf8")) });
+  expect(signed.status).toBe(200);
+  return Object.assign(fx, { sid, op });
+}
+
+async function request(f: Ready): Promise<string> {
+  const response = await api(f, "POST", `/v1/sealed/acme/${f.sid}/releases`, { operation: f.op, sink: SINK });
+  expect(response.status).toBe(202);
+  return ((await body(response)) as { release_id: string }).release_id;
+}
+
+function gate(f: Ready, options: { budget?: SpawnBudget; verify?: ChannelGate["verify"]; holders?: boolean } = {}): ChannelGate {
+  const known = new Map([alwaysOn, interactive, stranger].map((h) => [h.id, h.auth.publicKey]));
+  return {
+    instance: "inst-a",
+    keygen: KEYGEN,
+    holder: (id) => {
+      const key = options.holders === false ? undefined : known.get(id);
+      return key === undefined ? undefined : { auth_key: key, revoked: false };
+    },
+    nonces: new NonceWindow(),
+    budget: options.budget ?? new SpawnBudget(),
+    verify: options.verify ?? verifySshSignature,
+    now: () => f.clock.now,
+    startedAt: new Date(NOW.getTime() - 60 * 60_000),
+    chainKeys: () => new Set(),
+  };
+}
+
+function deps(f: Ready, channelGate: ChannelGate): KeyholderChannelDeps {
+  const scopeDb = (scope: string) => f.stores.scopes.open(scope);
+  return {
+    gate: channelGate, presence: new ChannelPresence(), scopes: ["acme"], epochs: (scope) => listEpochs(scopeDb(scope)), scopeDb, peer: () => "10.0.0.7",
+    integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined),
+  };
+}
+
+function headers(f: Ready, holder: { id: string; auth: SshTestKey }, method: string, path: string, payload: string): Record<string, string> {
+  const message = { v: 1, instance: "inst-a", holder: holder.id, method, path, body_sha256: sha256Hex(Buffer.from(payload, "utf8")), at: f.clock.now.toISOString(), nonce: randomBytes(32).toString("hex") };
+  const bytes = Buffer.from(canonicalJson(message), "utf8");
+  return { [CHANNEL_MESSAGE_HEADER]: bytes.toString("base64"), [CHANNEL_SIGNATURE_HEADER]: Buffer.from(sshSign(holder.auth, SEALED_CHANNEL_NAMESPACE, bytes), "utf8").toString("base64"), "content-type": "application/json" };
+}
+
+type Channel = ReturnType<typeof createKeyholderChannelApp>;
+
+async function call(f: Ready, channel: Channel, holder: { id: string; auth: SshTestKey }, method: string, path: string, payload = ""): Promise<{ status: number; json: unknown }> {
+  const init: RequestInit = { method, headers: headers(f, holder, method, path, payload) };
+  if (method === "POST") init.body = payload;
+  const response = await channel.request(path, init);
+  const text = await response.text();
+  return { status: response.status, json: text === "" ? null : JSON.parse(text) };
+}
+
+function outcomeOf(f: Ready, task: ReleaseTask, holder: string, change: Record<string, unknown> = {}): Record<string, unknown> {
+  return { v: 1, instance: "inst-a", scope: "acme", holder, release_id: task.release_id, op: task.op, ref: task.ref, blob_sha256: task.blob_sha256, outcome: "released", reason: null, sink: task.sink, decided_at: f.clock.now.toISOString(), ...change };
+}
+
+function signedBody(key: SshTestKey, namespace: string, statement: unknown): string {
+  const signed = signStatement(key, namespace, statement);
+  return JSON.stringify({ statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature });
+}
+
+async function fetchTask(f: Ready, channel: Channel): Promise<ReleaseTask> {
+  const polled = await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests");
+  expect(polled.status).toBe(200);
+  return ReleaseTask.parse(polled.json);
+}
+
+describe("GET /keyholder/v1/requests", () => {
+  it("hands the request once to the always-on holder, every signed part verbatim, with expires_at and the operation's revocation", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    const id = await request(f);
+    const db = f.stores.scopes.open("acme");
+    const revoke = canonicalJson({ v: 1, instance: "inst-a", scope: "acme", action: "revoke-op", target: f.op, at: NOW.toISOString() });
+    db.prepare("INSERT INTO sealed_operation_revoke (op, statement, signature, signer_fingerprint, received_at) VALUES (?, ?, ?, ?, ?)").run(f.op, revoke, "sig-erfunden", `SHA256:${"x".repeat(43)}`, NOW.toISOString());
+    const dates = canonicalJson({ v: 1, scope: "acme", sid: f.sid, n: 1 });
+    db.prepare("INSERT INTO sealed_version_dates (entry_id, n, statement, signature, signer_fingerprint, received_at) VALUES (?, ?, ?, ?, ?, ?)").run(`acme-${f.sid}`, 1, dates, "sig-dates", `SHA256:${"d".repeat(43)}`, NOW.toISOString());
+
+    const task = await fetchTask(f, channel);
+    const op = db.prepare("SELECT o.statement, s.signature FROM sealed_operation o JOIN sealed_operation_signature s USING (op) WHERE o.op = ?").get(f.op);
+    const confirm = db.prepare("SELECT statement, signature FROM sealed_event WHERE entry_id = ?").get(`acme-${f.sid}`);
+    const blob = db.prepare("SELECT blob, blob_sha256 FROM sealed_blob WHERE entry_id = ?").get(`acme-${f.sid}`) as { blob: Buffer; blob_sha256: string };
+    expect(task).toEqual({
+      scope: "acme", release_id: id, asked: `groundnote:sealed/acme/${f.sid}`, ref: `groundnote:sealed/acme/${f.sid}@1`, n: 1, op: f.op, sink: SINK,
+      requester: { grant: f.anna.id, asserted_by: "host" }, requested_at: NOW.toISOString(), expires_at: new Date(NOW.getTime() + 5 * 60_000).toISOString(),
+      tier: "standard", epoch: 1, blob_sha256: blob.blob_sha256, blob: blob.blob.toString("base64"), operation: op,
+      revocations: [{ statement: revoke, signature: "sig-erfunden", received_at: NOW.toISOString() }], confirmation: confirm,
+      valid_until: null, document_date: null, dates: { statement: dates, signature: "sig-dates" },
+    });
+    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
+  });
+
+  it("hands nothing to a holder the epoch names as interactive, nor to one it does not name, nor after expires_at; dates null without a row", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    await request(f);
+    expect((await call(f, channel, interactive, "GET", "/keyholder/v1/requests")).status).toBe(204);
+    expect((await call(f, channel, stranger, "GET", "/keyholder/v1/requests")).status).toBe(204);
+    f.clock.now = new Date(NOW.getTime() + 5 * 60_000);
+    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
+    f.clock.now = NOW;
+    await request(f);
+    expect((await fetchTask(f, channel)).dates).toBeNull();
+  });
+
+  it("bounds the poll: one open poll per holder, wait at most 30, and a new request ends a waiting poll at once", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests?wait=31")).status).toBe(400);
+    const started = Date.now();
+    const waiting = call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests?wait=20");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).toEqual({ status: 503, json: { error: "keyholder-busy" } });
+    const id = await request(f);
+    const answer = await waiting;
+    expect(answer.status).toBe(200);
+    expect((answer.json as { release_id: string }).release_id).toBe(id);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const empty = Date.now();
+    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests?wait=1")).status).toBe(204);
+    expect(Date.now() - empty).toBeGreaterThanOrEqual(900);
+  });
+});
+
+describe("POST /keyholder/v1/outcomes and /deliveries", () => {
+  it("over the real listener: the handed holder's outcome ends a waiting status call at once; once; the report only after released", async () => {
+    const f = await ready();
+    const tls = generateChannelTls(new Date());
+    const { gate: channelGate, ...rest } = deps(f, gate(f));
+    const listened = await openKeyholderChannel({ listen: { host: "127.0.0.1", port: 0 }, tls: () => ({ ok: true, tls }), deps: { gate: channelGate, ...rest } });
+    if (listened.listener === null) throw new Error("the channel did not open");
+    opened.push(listened.listener);
+    const port = listened.listener.port;
+    const send = async (path: string, method: string, payload = ""): Promise<{ status: number; json: unknown }> => {
+      const answer = await https(port, path, method, headers(f, alwaysOn, method, path, payload), payload);
+      return { status: answer.status, json: answer.body === "" ? null : JSON.parse(answer.body) };
+    };
+    const id = await request(f);
+    const status = api(f, "GET", `/v1/sealed/releases/${id}?scope=acme&wait=30`).then((response) => ({ response, at: Date.now() }));
+    const polled = await send("/keyholder/v1/requests", "GET");
+    const task = ReleaseTask.parse(polled.json);
+    const report = { v: 1, instance: "inst-a", scope: "acme", holder: alwaysOn.id, release_id: id, op: f.op, sink: SINK, delivered_at: NOW.toISOString() };
+    expect(await send("/keyholder/v1/deliveries", "POST", signedBody(alwaysOn.signing, REPORT, report))).toEqual({ status: 400, json: { error: "sealed-report-invalid", reason: "sealed-report-not-released" } });
+
+    const outcome = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id));
+    const stored = await send("/keyholder/v1/outcomes", "POST", outcome);
+    const storedAt = Date.now();
+    expect(stored).toEqual({ status: 201, json: { stored: true } });
+    const settled = await status;
+    expect(settled.response.status).toBe(200);
+    expect(settled.at - storedAt).toBeLessThan(150);
+    expect(await send("/keyholder/v1/outcomes", "POST", outcome)).toEqual({ status: 200, json: { stored: false } });
+    expect(await send("/keyholder/v1/outcomes", "POST", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id, { outcome: "denied", reason: "user-denied" })))).toEqual({ status: 409, json: { error: "sealed-outcome-exists" } });
+
+    expect(await send("/keyholder/v1/deliveries", "POST", signedBody(alwaysOn.signing, REPORT, report))).toEqual({ status: 201, json: { stored: true } });
+    expect(await send("/keyholder/v1/deliveries", "POST", signedBody(alwaysOn.signing, REPORT, { ...report, delivered_at: new Date(NOW.getTime() + 1000).toISOString() }))).toEqual({ status: 409, json: { error: "sealed-report-exists" } });
+    expect(readRelease(f.stores.scopes.open("acme"), id)).toMatchObject({ outcome: { outcome: "released", holder: alwaysOn.id }, report: { holder: alwaysOn.id } });
+  });
+
+  it("refuses an outcome of a holder the request was never handed to, an interactive one with a valid signing_key too, and one sent over another holder's channel", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    await request(f);
+    const task = await fetchTask(f, channel);
+    const own = signedBody(interactive.signing, OUTCOME, outcomeOf(f, task, interactive.id));
+    expect(await call(f, channel, interactive, "POST", "/keyholder/v1/outcomes", own)).toEqual({ status: 400, json: { error: "sealed-outcome-invalid", reason: "sealed-outcome-holder" } });
+    const alwaysOns = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id));
+    expect(await call(f, channel, interactive, "POST", "/keyholder/v1/outcomes", alwaysOns)).toEqual({ status: 400, json: { error: "sealed-outcome-invalid", reason: "sealed-outcome-holder" } });
+    expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toBeNull();
+  });
+
+  it("refuses an outcome signed with the holder's auth_key", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    await request(f);
+    const task = await fetchTask(f, channel);
+    const byAuthKey = signedBody(alwaysOn.auth, OUTCOME, outcomeOf(f, task, alwaysOn.id));
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", byAuthKey)).toEqual({ status: 400, json: { error: "sealed-outcome-invalid", reason: "sealed-not-a-signer" } });
+    expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toBeNull();
+  });
+
+  it("holds the spawn place of the channel check through the outcome's own ssh-keygen", async () => {
+    const f = await ready();
+    let open: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const verify: ChannelGate["verify"] = async (input) => {
+      if (input.namespace === OUTCOME) await held;
+      return verifySshSignature(input);
+    };
+    const channel = createKeyholderChannelApp(deps(f, gate(f, { budget: new SpawnBudget(2), verify })));
+    await request(f);
+    const task = await fetchTask(f, channel);
+    const pending = call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).toEqual({ status: 503, json: { error: "keyholder-busy" } });
+    open?.();
+    expect((await pending).status).toBe(201);
+    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
+  });
+
+  it("refuses a plaintext part beside the statement until 4g-4", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    await request(f);
+    const task = await fetchTask(f, channel);
+    const signed = JSON.parse(signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id))) as Record<string, string>;
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", JSON.stringify({ ...signed, value: VALUE }))).toEqual({ status: 400, json: { error: "validation-failed" } });
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", `${JSON.stringify(signed)}\n${VALUE}`)).toEqual({ status: 400, json: { error: "validation-failed" } });
+    expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toBeNull();
+  });
+});
+
+describe("the locks stay", () => {
+  it("no path serves without an enrolled holder, and no listener opens without sealed.channel", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f, { holders: false })));
+    await request(f);
+    for (const [method, path] of [["GET", "/keyholder/v1/requests"], ["POST", "/keyholder/v1/outcomes"], ["POST", "/keyholder/v1/deliveries"]] as const) {
+      expect(await call(f, channel, alwaysOn, method, path, method === "POST" ? "{}" : ""), path).toEqual({ status: 401, json: { error: "keyholder-auth" } });
+    }
+    const off = await openKeyholderChannel({ listen: undefined, tls: () => ({ ok: false, code: "sealed-channel-tls-missing", detail: "" }), deps: deps(f, gate(f)) });
+    expect(off).toEqual({ status: { state: "off" }, listener: null, detail: null });
+  });
+});

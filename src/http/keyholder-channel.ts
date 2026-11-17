@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { IncomingMessage } from "node:http";
 import { networkInterfaces } from "node:os";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
@@ -15,6 +15,8 @@ import type { ReportRead } from "../sealed/integrity-report.js";
 import { RELAY_PAGE, RELAY_PATH, type RelayAnswer } from "../sealed/direct.js";
 import type { StoredManifest } from "../sealed/manifest-store.js";
 import { revocationsSince, type StoredRevocation } from "../sealed/operations.js";
+import { parseSignedStatement } from "../sealed/chain.js";
+import { EXPIRY_GRACE_MS, OPENED, OUTCOME_NAMESPACE, REPORT_NAMESPACE, openReleases, releaseSignals, releaseTask, servesTo, submitOutcome, submitReport, type OutcomeCode, type ReleaseContext, type ReportCode } from "../sealed/releases.js";
 import type { SshSignatureCode } from "../sealed/ssh-signature.js";
 import {
   AttestationBody,
@@ -22,7 +24,13 @@ import {
   CHANNEL_MESSAGE_HEADER,
   CHANNEL_SIGNATURE_HEADER,
   ChannelHello,
+  DELIVERIES_PATH,
+  OUTCOMES_PATH,
   parseVerifySkip,
+  REQUEST_WAIT_CEILING_S,
+  REQUESTS_PATH,
+  SignedBody,
+  type ReleaseTask,
   type ChannelGate,
   type ChannelHolder,
   type ChannelPresence,
@@ -62,6 +70,12 @@ export interface KeyholderChannelEnv {
 }
 
 const Since = z.object({ since: Instant.optional() }).strict();
+const Wait = z.object({ wait: z.coerce.number().int().min(0).max(REQUEST_WAIT_CEILING_S).optional() }).strict();
+
+/** The posts whose own `ssh-keygen` keeps the spawn place the channel check took (4g-3). */
+function keepsPlace(method: string, path: string): boolean {
+  return method === "POST" && (path === OUTCOMES_PATH || path === DELIVERIES_PATH);
+}
 
 /** The codes of the signature check, answered as they are; every other refusal of an attestation is `sealed-attest-invalid`. */
 const SIGNATURE_CODES: ReadonlySet<string> = new Set(["sealed-signature-malformed", "sealed-not-a-signer", "sealed-signature-invalid"] satisfies SshSignatureCode[]);
@@ -138,24 +152,102 @@ function relayFor(deps: KeyholderChannelDeps, holder: string, since: string | un
   return { revocations: rows.slice(0, RELAY_PAGE).map((row) => ({ scope: row.scope, statement: row.statement, signature: row.signature, received_at: row.received_at })) };
 }
 
+/** The holder each request was handed to, by `<scope>/<release id>`, kept in memory until its grace has passed. */
+type Handovers = Map<string, { holder: string; until: number }>;
+
+/** The oldest open request over every scope that `holder` may be handed and nobody was handed yet; it is handed here. */
+function handOver(deps: KeyholderChannelDeps, handovers: Handovers, holder: string): ReleaseTask | undefined {
+  const now = deps.gate.now();
+  for (const [key, handed] of handovers) if (handed.until < now.getTime()) handovers.delete(key);
+  let next: { scope: string; db: Db; release: ReturnType<typeof openReleases>[number] } | undefined;
+  for (const scope of deps.scopes) {
+    if (!deps.epochs(scope).some((epoch) => names(epoch, holder))) continue;
+    // A locked scope is passed over, so it holds up no other scope.
+    const db = openScope(deps, scope);
+    if (db === undefined || db === "scope-locked") continue;
+    const found = openReleases(db, now).find((release) => !handovers.has(`${scope}/${release.id}`) && servesTo(db, release, holder, now));
+    if (found !== undefined && (next === undefined || found.requestedAt < next.release.requestedAt)) next = { scope, db, release: found };
+  }
+  if (next === undefined) return undefined;
+  handovers.set(`${next.scope}/${next.release.id}`, { holder, until: Date.parse(next.release.expiresAt) + EXPIRY_GRACE_MS });
+  return releaseTask(next.db, next.scope, next.release);
+}
+
+/** The answer to a refused outcome or report: `exists` as 409, every other code as the reason of one 400. */
+function refusedSigned(kind: "outcome" | "report", code: OutcomeCode | ReportCode): Response {
+  if (code === `sealed-${kind}-exists`) return Response.json({ error: code }, { status: 409 });
+  return Response.json({ error: `sealed-${kind}-invalid`, reason: code }, { status: 400 });
+}
+
+/**
+ * The release paths of the channel (16.14 4g, 16.17 4g-3): a long poll hands one request at a time to the always-on
+ * holder of the served blob's epoch, one open poll per holder; outcomes and reports go through `releases.ts`, only from
+ * the holder the request was handed to, under the spawn place the channel check took.
+ */
+function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderChannelDeps): void {
+  const handovers: Handovers = new Map();
+  const polling = new Set<string>();
+
+  app.get(REQUESTS_PATH, async (c) => {
+    const parsed = Wait.safeParse(c.req.query());
+    if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
+    const holder = c.get("holder");
+    if (polling.has(holder)) return Response.json({ error: "keyholder-busy" }, { status: 503 });
+    polling.add(holder);
+    try {
+      const deadline = Date.now() + (parsed.data.wait ?? 0) * 1000;
+      const signal = c.req.raw.signal;
+      for (;;) {
+        const task = handOver(deps, handovers, holder);
+        if (task !== undefined) return c.json(task, 200);
+        const left = deadline - Date.now();
+        if (left <= 0 || signal.aborted) return c.body(null, 204);
+        await releaseSignals.wait(OPENED, left, signal);
+      }
+    } finally {
+      polling.delete(holder);
+    }
+  });
+
+  const signedPost = (kind: "outcome" | "report", submit: typeof submitOutcome | typeof submitReport) => async (c: Context<KeyholderChannelEnv>): Promise<Response> => {
+    const parsed = SignedBody.safeParse(jsonOf(c.get("body")));
+    if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
+    // Parsed here only to pick the scope file; `releases.ts` parses the same bytes again and checks the rest.
+    const named = parseSignedStatement(kind === "outcome" ? OUTCOME_NAMESPACE : REPORT_NAMESPACE, Buffer.from(parsed.data.statement, "utf8"));
+    if (!named.ok) return refusedSigned(kind, named.code);
+    const scope = named.statement.scope;
+    const db = deps.scopes.includes(scope) ? openScope(deps, scope) : undefined;
+    if (db === undefined) return refusedSigned(kind, "sealed-wrong-scope");
+    if (db === "scope-locked") return Response.json({ error: "scope-locked" }, { status: 503 });
+    const ctx: ReleaseContext = {
+      instance: deps.gate.instance, scope, keygen: deps.gate.keygen, verify: deps.gate.verify,
+      handedTo: (id) => handovers.get(`${scope}/${id}`)?.holder,
+    };
+    const signed = { bytes: Buffer.from(parsed.data.statement, "utf8"), signature: parsed.data.signature };
+    const result = await submit(db, ctx, c.get("holder"), signed, deps.gate.now());
+    if (!result.ok) return refusedSigned(kind, result.code);
+    return c.json({ stored: result.stored }, result.stored ? 201 : 200);
+  };
+  app.post(OUTCOMES_PATH, signedPost("outcome", submitOutcome));
+  app.post(DELIVERIES_PATH, signedPost("report", submitReport));
+}
+
 export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<KeyholderChannelEnv> {
   const app = new Hono<KeyholderChannelEnv>();
   app.use("*", bodyLimit({ maxSize: CHANNEL_BODY_LIMIT, onError: () => Response.json({ error: "payload-too-large" }, { status: 413 }) }));
   app.use("*", async (c, next) => {
     const url = new URL(c.req.url);
     const body = new Uint8Array(await c.req.arrayBuffer());
-    const auth = await authenticateChannel(deps.gate, {
-      method: c.req.method,
-      path: `${url.pathname}${url.search}`,
-      body,
-      message: c.req.header(CHANNEL_MESSAGE_HEADER),
-      signature: c.req.header(CHANNEL_SIGNATURE_HEADER),
-    });
+    const auth = await authenticateChannel(
+      deps.gate,
+      { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },
+      keepsPlace(c.req.method, url.pathname),
+    );
     if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
     c.set("holder", auth.message.holder);
     c.set("body", body);
     deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
-    return next();
+    return next().finally(() => auth.place?.());
   });
 
   app.post("/keyholder/v1/hello", (c) => {
@@ -226,6 +318,8 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
       release();
     }
   });
+
+  registerReleasePaths(app, deps);
 
   app.notFound(() => Response.json({ error: "not-found" }, { status: 404 }));
   // As the ops app: the log names the error's class and a request id, never its message, which may hold a path or a value.
