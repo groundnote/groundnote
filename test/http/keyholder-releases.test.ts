@@ -325,6 +325,10 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     }
     const report = { v: 1, instance: "inst-a", scope: "beta", holder: alwaysOn.id, release_id: task.release_id, op: f.op, sink: SINK, delivered_at: NOW.toISOString() };
     expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/deliveries", signedBody(alwaysOn.signing, REPORT, report))).toEqual({ status: 400, json: { error: "sealed-report-invalid", reason: "sealed-report-unknown" } });
+    const strangers = signedBody(stranger.signing, OUTCOME, outcomeOf(f, task, stranger.id));
+    expect(await call(f, channel, stranger, "POST", "/keyholder/v1/outcomes", strangers)).toEqual({ status: 400, json: { error: "sealed-outcome-invalid", reason: "sealed-outcome-unknown" } });
+    const strangerReport = { ...report, scope: "acme", holder: stranger.id };
+    expect(await call(f, channel, stranger, "POST", "/keyholder/v1/deliveries", signedBody(stranger.signing, REPORT, strangerReport))).toEqual({ status: 400, json: { error: "sealed-report-invalid", reason: "sealed-report-unknown" } });
     const locked = createKeyholderChannelApp(deps(f, gate(f), { locked: ["acme"] }));
     expect(await call(f, locked, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)))).toEqual({ status: 503, json: { error: "scope-locked" } });
   });
