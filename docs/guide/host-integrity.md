@@ -236,7 +236,18 @@ HMAC-SHA-256 with the reporter's own key.
 
    With the gate the holder reads the public half of its `auth_key`: the path itself where it ends in `.pub`,
    otherwise `<auth_key>.pub` beside it. If that file is missing or holds no single OpenSSH public key, the holder does
-   not start and names the path with `sealed-holder-config-invalid`; put the `.pub` there and start it again.
+   not start and names the path with `sealed-holder-config-invalid`; put the `.pub` there and start it again. The
+   `.pub` must be a regular file, not a symlink, and must belong to `auth_key`: the holder cannot tell, and a wrong
+   one leaves its own key unguarded in the check. Compare the two on the holder's machine as the holder user (for a
+   private key file; it may ask for the passphrase):
+
+   ```sh
+   ssh-keygen -y -f /path/to/auth_key | cut -d' ' -f1,2
+   cut -d' ' -f1,2 /path/to/auth_key.pub
+   ```
+
+   Both lines are the same, for example `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA…`. For a key in an agent (an
+   `auth_key` that ends in `.pub`), the line of `ssh-add -L` for that key is the one in the file.
 
    Check on the host after the holder's first poll (within a minute):
 
