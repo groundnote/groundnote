@@ -30,7 +30,8 @@ ReadWritePaths=/var/lib/groundnote-integrity
 ProtectHome=read-only
 # The walk must see the host's /tmp, where a setuid file of its own would hide in a private one (S6).
 PrivateTmp=no
-# No network; the Docker socket stays reachable as a path.
+# No network; the sockets of Docker, systemd and the system bus (busctl, /run/dbus/system_bus_socket) stay reachable as
+# paths, also on the read-only /run of ProtectSystem=strict. Keep AF_UNIX allowed in any later hardening.
 PrivateNetwork=yes
 NoNewPrivileges=yes
 PrivateDevices=yes
