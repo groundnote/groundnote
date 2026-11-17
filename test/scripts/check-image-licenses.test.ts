@@ -11,6 +11,16 @@ const SCRIPT = join(import.meta.dirname, "..", "..", ".github", "scripts", "chec
 interface Pkg {
   name: string;
   licenseDeclared?: string;
+  externalRefs?: { referenceCategory: string; referenceType: string; referenceLocator: string }[];
+}
+
+/** A Debian package as syft writes it: the purl says pkg:deb, the licenses of its copyright file joined with AND. */
+function deb(name: string, licenseDeclared: string): Pkg {
+  return {
+    name,
+    licenseDeclared,
+    externalRefs: [{ referenceCategory: "PACKAGE-MANAGER", referenceType: "purl", referenceLocator: `pkg:deb/debian/${name}@1.0?arch=arm64&distro=debian-13` }],
+  };
 }
 
 function run(packages: Pkg[], options: { texts?: string[]; plain?: boolean } = {}): { code: number; out: string; err: string } {
@@ -58,6 +68,31 @@ describe("check-image-licenses.sh", () => {
     const none = run([{ name: "w", licenseDeclared: "(SSPL-1.0 OR BUSL-1.1)" }]);
     expect(none.code).toBe(1);
     expect(none.err).toContain("w: SSPL-1.0 is not an accepted license");
+  });
+
+  it("takes the ids of the Debian list for a Debian package, without a text in the licenses directory", () => {
+    const r = run([deb("libc6", "(GPL-2.0-only AND LGPL-2.1-only AND LicenseRef-public-domain)"), deb("coreutils", "GPL-3.0-only")]);
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+  });
+
+  it("refuses an id outside the Debian list in a Debian package", () => {
+    const r = run([deb("libfoo", "(GPL-2.0-only AND LicenseRef-proprietary)")]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("libfoo: LicenseRef-proprietary is not an accepted license");
+    expect(r.err).not.toContain("GPL-2.0-only");
+  });
+
+  it("keeps the Debian list to Debian packages: an npm package still needs the text of its copyleft license", () => {
+    const npm: Pkg = {
+      name: "left",
+      licenseDeclared: "LGPL-2.1-only",
+      externalRefs: [{ referenceCategory: "PACKAGE-MANAGER", referenceType: "purl", referenceLocator: "pkg:npm/left@1.0.0" }],
+    };
+    const r = run([npm, { name: "plain", licenseDeclared: "LicenseRef-public-domain" }]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("left: LGPL-2.1-only is not an accepted license");
+    expect(r.err).toContain("plain: LicenseRef-public-domain is not an accepted license");
   });
 
   it("refuses DirectML, the Windows build of onnxruntime-node", () => {

@@ -61,7 +61,7 @@ export function signatureKeyBlob(signature: string): Buffer | null {
 }
 
 /**
- * Where Alpine's `openssh-keygen` puts it in the image, and where macOS and Debian keep it. The host uses only this path
+ * Where Debian's `openssh-client` puts it in the image, and where macOS keeps it too. The host uses only this path
  * (D420): a configurable one would let whoever can swap the file there decide which signature is good (D421).
  */
 export const IMAGE_SSH_KEYGEN = "/usr/bin/ssh-keygen";

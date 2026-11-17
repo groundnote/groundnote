@@ -111,6 +111,13 @@ jobs:
           docker run --rm --entrypoint litestream groundnote:ci version
           test "$(docker inspect --format '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' groundnote:ci)" = "$(jq -r .name server.json)"
           docker run --rm --entrypoint node groundnote:ci -e "require('/app/node_modules/better-sqlite3')(':memory:').prepare('select 1').get()"
+          # The embedder of stages b and c: onnxruntime-node and sharp load only against glibc.
+          docker run --rm --entrypoint node groundnote:ci --input-type=module -e "await import('@huggingface/transformers')"
+          docker run --rm --entrypoint age groundnote:ci --version
+          docker run --rm --entrypoint test groundnote:ci -x /usr/bin/ssh-keygen
+          # NOTICE points to these for the copyleft texts of the Debian packages.
+          docker run --rm --entrypoint test groundnote:ci -f /usr/share/common-licenses/GPL-2
+          docker run --rm --entrypoint test groundnote:ci -f /usr/share/doc/libc6/copyright
       # The same build from the cache, with the SBOM release.yml attaches, so a license the image
       # would bring shows in the pull request that brings it (docs/release-checklist.md, section 4).
       - name: Build the image's SBOM
