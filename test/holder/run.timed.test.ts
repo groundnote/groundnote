@@ -1,11 +1,10 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ROOT } from "../arch/graph.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
-import { cli, CLI, ENV, holderFile, waitForLine } from "./run-fixtures.js";
+import { cli, holderFile, spawnRun, waitForLine } from "./run-fixtures.js";
 
 /**
  * A stop while a host holds the poll open, with windows of 10 s that tell the run's own timer from the request's
@@ -30,7 +29,7 @@ describe("keyholder run, stop and resume as processes (T1)", () => {
     await new Promise<void>((done) => hanging.listen(0, "127.0.0.1", done));
     try {
       const { config, stateDir } = holderFile({ url: `https://127.0.0.1:${String((hanging.address() as AddressInfo).port)}`, pin: tls.spki_sha256 });
-      const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawnRun(config);
       running = child;
       await waitForLine(child, "holder-started");
       const until = Date.now() + 20_000;

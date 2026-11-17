@@ -1,13 +1,12 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { chmodSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ROOT } from "../arch/graph.js";
 import { HolderError } from "../../src/holder/config.js";
 import { ownAuthKey } from "../../src/holder/own-key.js";
 import { sshKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
-import { cli, CLI, ENV, holderFile, waitForLine } from "./run-fixtures.js";
+import { cli, holderFile, spawnRun, waitForLine } from "./run-fixtures.js";
 
 // The holder's own `auth_key` as `holderKeys` of the integrity gate (architecture.md §16.16, 4f-1e-2b-2 point 1,
 // decided by the orchestrator, 2026-11-17): only the public half is read. Keys by `ssh-keygen` in a temp directory.
@@ -98,7 +97,7 @@ describe("keyholder run reads the key only with integrity_gate", () => {
 
   it("without the switch the same file starts as before", async () => {
     const { config } = holderFile(undefined, { auth_key: join(tempDir("own-key-"), "absent") });
-    const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawnRun(config);
     running = child;
     expect(await waitForLine(child, "holder-started")).toContain('"fresh":true');
   }, 60_000);
