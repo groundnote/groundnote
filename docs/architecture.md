@@ -7199,7 +7199,9 @@ hook changes).
      entry. A gap is a finding `root-watch-gap` with `reason` and span, never a silent go-on: `cursor-missing` (no
      cursor beside a `status.json`), `cursor-invalid`, `rotated` (the oldest seqnum above the cursor's),
      `journal-reset` (another seqnum_id); then from the start of the current boot (`-b`), with the sessions of this boot pushed again (a duplicate, never a loss). The first start (neither cursor nor status) reads from the start of the boot and pushes
-     what it finds, with `first-start` (b4: loud). Without a persistent journal each reboot is `journal-reset`, and the
+     what it finds, with `first-start` (b4: loud). Each reboot is a finding `restart` as every start but the first (as built, S17; expected, not a silent reboot even
+     with a persistent journal; for 4f-2b-2: doctor's `warn` for a finding in the last 24 hours then follows each
+     reboot, accepted so or solved there by an exception for `restart`). Without a persistent journal each reboot is also `journal-reset`, and the
      status says `storage: "volatile"`.
   4. **Visibility** (condition 2): a canary every 5 minutes (`logger -p authpriv.info -t groundnote-root-watch -- canary
      <nonce>`, the facility and level of `pam_unix`, so `Storage=none`, a `MaxLevelStore` below info and a dead read

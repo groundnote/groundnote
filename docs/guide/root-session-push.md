@@ -168,7 +168,9 @@ systemd-analyze cat-config systemd/journald.conf | grep -E '^(RateLimitIntervalS
 
 The last lines of the drop-in's output must be `RateLimitIntervalSec=0` and `SplitMode=none`, with no later line that
 sets them back. `/var/log/journal` makes the journal persistent where it is not (`Storage=auto` keeps it in `/run`
-without it): otherwise every reboot is a finding `journal-reset`. A flood then reaches the disk; journald's
+without it): otherwise every reboot is also a finding `journal-reset`. Every reboot, and every start of the service but
+the first, gives a finding `"reason":"restart"` in any case: expected, so a cursor moved while the service was down
+never goes unseen. A flood then reaches the disk; journald's
 `SystemMaxUse=` (10 % of the file system by default) still bounds it.
 
 Then the account, its directories, the script, the heartbeat configuration and the unit:
