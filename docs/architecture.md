@@ -8127,7 +8127,10 @@ no migration, no config key. Choices beyond the cut, proposed for the review:
   JSON, newline and bytes, is `400 validation-failed` until 4g-4). The scope comes from the parsed statement; one outside
   `sealed.scopes`, or one whose chains do not name the holder, answers like an unknown request
   (`sealed-outcome-unknown`, `sealed-report-unknown`; as `chains` and `verify` of 4e, S4 of the 4g-3 review), a locked
-  one `503 scope-locked`. An outcome after `expires_at` plus the grace marks the request `expired` itself, before any
+  one `503 scope-locked`. Residual (R10 of the 4g-3 review, decided by the orchestrator, 2026-11-17): a locked scope
+  answers every enrolled holder `503 scope-locked` before the name check, since its epochs cannot be read; this shows
+  only the configured scope name and the passing lock, no value, and a map of holders to scopes taken at start would be
+  out of proportion. An outcome after `expires_at` plus the grace marks the request `expired` itself, before any
   process, and answers `409 sealed-outcome-exists`, whether or not a status call came first (S2); a report needs a
   `released` row, so the case does not arise for it. Stored `201 {stored: true}`, the same bytes
   again `200 {stored: false}`, another answer `409 sealed-outcome-exists` or `409 sealed-report-exists`, every other
