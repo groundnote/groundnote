@@ -38,15 +38,20 @@ const writeBytes: WritePort = (fd, bytes, offset, length) => writeSync(fd, bytes
 
 /**
  * Writes all of `text` to `fd`: `writeSync` may write fewer bytes than asked (a full disk, a signal), so it loops until
- * the end and throws where a call makes no progress, instead of syncing a cut line (S5 of the 4i-1 review).
+ * the end and throws where a call makes no progress, instead of syncing a cut line (S5 of the 4i-1 review). The copy
+ * of the bytes is zeroed after the write, also when it throws (S6).
  */
 export function writeAll(fd: number, text: string, write: WritePort = writeBytes): void {
   const bytes = Buffer.from(text, "utf8");
-  let offset = 0;
-  while (offset < bytes.length) {
-    const written = write(fd, bytes, offset, bytes.length - offset);
-    if (written <= 0) throw new Error(`a write made no progress after ${String(offset)} of ${String(bytes.length)} bytes`);
-    offset += written;
+  try {
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = write(fd, bytes, offset, bytes.length - offset);
+      if (written <= 0) throw new Error(`a write made no progress after ${String(offset)} of ${String(bytes.length)} bytes`);
+      offset += written;
+    }
+  } finally {
+    bytes.fill(0);
   }
 }
 

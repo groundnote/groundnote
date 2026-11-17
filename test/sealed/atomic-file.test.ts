@@ -68,4 +68,20 @@ describe("writeAll (S5 of the 4i-1 review)", () => {
       writeAll(7, "line\n", stuck);
     }).toThrow(/made no progress after 4 of 5 bytes/);
   });
+
+  it("zeroes its copy of the bytes after the write, also when the write throws (S6)", () => {
+    const seen: Uint8Array[] = [];
+    writeAll(7, "line\n", (_fd, bytes, _offset, length) => {
+      seen.push(bytes);
+      return length;
+    });
+    expect(() => {
+      writeAll(7, "line\n", (_fd, bytes) => {
+        seen.push(bytes);
+        return 0;
+      });
+    }).toThrow(/made no progress/);
+    expect(seen).toHaveLength(2);
+    for (const bytes of seen) expect(bytes.every((byte) => byte === 0)).toBe(true);
+  });
 });
