@@ -51,7 +51,7 @@ describe("export of sealed entries", () => {
   });
 
   it("a sealed_event row leaves without its statement, which holds a subject label until PR 8 (b4)", () => {
-    expect(lines.filter((l) => l.table === "sealed_event").map(({ row }) => Object.keys(row))).toEqual([["entry_id", "n", "blob_sha256", "kind", "at", "by", "signature", "reason_code"]]);
+    expect(lines.filter((l) => l.table === "sealed_event").map(({ row }) => Object.keys(row))).toEqual([["seq", "entry_id", "n", "blob_sha256", "kind", "at", "by", "signature", "reason_code"]]);
     expect(lines.filter((l) => l.table.startsWith("sealed_release") || l.table === "sealed_event").map((l) => JSON.stringify(l.row)).join("\n")).not.toContain("Name acme-e0001");
   });
 

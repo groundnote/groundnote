@@ -34,8 +34,8 @@ export interface StoredConfirm {
 /** The hash of the version's current blob (the highest generation). */
 const CURRENT_BLOB = "(SELECT b.blob_sha256 FROM sealed_blob b WHERE b.entry_id = e.entry_id AND b.n = e.n ORDER BY b.gen DESC LIMIT 1)";
 const CONFIRM_OF_CURRENT = `e.kind = 'confirm' AND e.blob_sha256 = ${CURRENT_BLOB}`;
-/** Greatest `at` first; `julianday` compares instants of any precision, the insert order breaks a tie. */
-const NEWEST = "ORDER BY julianday(e.at) DESC, e.rowid DESC";
+/** Greatest `at` first; `julianday` compares instants of any precision, the insert order (`seq`) breaks a tie. */
+const NEWEST = "ORDER BY julianday(e.at) DESC, e.seq DESC";
 
 /** A signed `lock` with a greater `at` than every `unlock` of the entry. */
 export function entryLocked(db: Db, entryId: string): boolean {

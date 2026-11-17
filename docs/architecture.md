@@ -2153,7 +2153,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_version_subject` | `entry_id`, `n`, `seq`, `subject_type`, `subject_ref` (encoding below), `subject_label`, `by`, `at` | `src/sealed/store.ts`: `seq` 1 in the version's transaction (the subject sealed into the envelope), later rows only on a person's act on the approval channel: a resolution (PR 10) or a person's single confirmation (`review.via = 'single'`) whose confirmed name differs from the current label (`src/structure/review.ts` calls the store in the review's transaction; `bulk.ts` and `move-requests.ts` append none, below); a label is the entity's confirmed name, or its current name where it has none, which then is not confirmed; whether a label is confirmed is derived at every check, below | schema; 3, 10 |
 | `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: service, on a signed holder re-seal upload | schema; 3, 4 |
 | `sealed_blob_check` | `entry_id`, `n`, `gen`, `blob_sha256`, `verify_kind` (`structural`, `full`), `ok`, `holder_id`, `statement` (`SealedAttest`), `signature` (the holder's, 16.6), `checked_at` | service, storing what a holder signed | schema; 2, 4, 6 |
-| `sealed_event` | `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` (scope migration 0051; append-only by trigger; `n` and `blob_sha256` exactly for `confirm` and `manual-seal`; exported without `statement` until PR 8, b4 of 16.17) | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 4 (table and read only, 16.14 4g, F1; reader `src/sealed/events.ts`, 16.17 4g-1), 5, 6, 8, 10, 12 |
+| `sealed_event` | `seq` (insert order, from 0051), `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` (scope migration 0051; append-only by trigger; `n` and `blob_sha256` exactly for `confirm` and `manual-seal`; exported without `statement` until PR 8, b4 of 16.17) | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 4 (table and read only, 16.14 4g, F1; reader `src/sealed/events.ts`, 16.17 4g-1), 5, 6, 8, 10, 12 |
 | `sealed_operation` | `op`, `statement` (`SealedOperation`), `drafted_by`, `drafted_at` | service: draft from `sealed-release` | 4 |
 | `sealed_operation_signature` | `op` (at most one row), `signature`, `signer_fingerprint`, `signed_at` | service, storing what a signer signed (route in 16.10) | 4 |
 | `sealed_operation_revoke` | `op`, `statement` (`SealedRevoke` `revoke-op`), `signature`, `signer_fingerprint`, `received_at` | service, storing what a signer signed (route in 16.10) | 4 |
@@ -7585,14 +7585,16 @@ Choices beyond the cut, proposed for the review:
   for `denied`, from the closed list of `ReleaseReason`; a trigger binds a signed row's `op`, versioned ref, `blob_sha256`
   and sink to the request. `sealed_release_delivery`: signed only for a sink `endpoint:…`, unsigned only for `caller`
   (4g-4), and only after `released`, signed rows only by the holder that released.
-- `sealed_event`: `n` and `blob_sha256` exactly for `confirm` and `manual-seal`, null for `lock`, `unlock` and
+- `sealed_event` gains `seq INTEGER PRIMARY KEY`, the insert order: every other append-only table has a key, the guard
+  tests of `test/db/redaction-triggers.test.ts` name a row by it, and it breaks a tie of two equal `at`. `n` and
+  `blob_sha256` exactly for `confirm` and `manual-seal`, null for `lock`, `unlock` and
   `dismiss`; `by` an `SshFingerprint` or `policy`, `policy` only for `confirm` and exactly then without signature;
   `statement` is never null, also for a policy confirmation (the unsigned text intake built); a `confirm` row's
   `statement` names its `n`, blob and `at`, and its blob is one of that version.
 - `events.ts`: a confirmation counts only for the version's current blob (highest generation); a re-sealed blob keeps it
   only through the map of 4j, so until then such a version is `pending` again (fail-closed). `releasable` answers
   `sealed-pending` without a confirmation of the current blob, `sealed-unconfirmed` with only a policy one, or when the
-  signer confirmation with the greatest `at` (ties by insert order) names another blob or subject, or, for an entity,
+  signer confirmation with the greatest `at` (ties by `seq`) names another blob or subject, or, for an entity,
   when the current label is not confirmed or differs from its label. An `external` subject matches by system and key
   alone, since it has no label; an `unresolved` current subject never matches. `locked` follows the `lock` and `unlock`
   rows by `at`; `deleted` comes with PR 8 from `sealed_revocation`.

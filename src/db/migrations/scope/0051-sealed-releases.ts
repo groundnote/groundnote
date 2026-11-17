@@ -109,6 +109,7 @@ WHEN NOT EXISTS (SELECT 1 FROM sealed_release r WHERE r.id = NEW.release_id
 BEGIN SELECT RAISE(ABORT, 'sealed-release-sink'); END;
 
 CREATE TABLE sealed_event (
+  seq INTEGER PRIMARY KEY,                 -- insert order: the key of a row and the tie-break of two equal at
   entry_id TEXT NOT NULL,
   n INTEGER CHECK (n IS NULL OR n >= 1),
   blob_sha256 TEXT CHECK (blob_sha256 IS NULL OR ${SHA256("blob_sha256")}),
