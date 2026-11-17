@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import { canonicalJson } from "../../src/sealed/chain.js";
 import {
-  EXPIRY_GRACE_MS, grantReleaseCount, markExpired, openRelease, operationReleaseCount, readRelease, releaseOfGrant, releasesBetween, submitDelivery,
+  EXPIRY_GRACE_MS, grantReleaseCount, markExpired, openRelease, operationReleaseCount, readRelease, releaseOfGrant, releasesBetween, submitReport,
   submitOutcome, type ReleaseContext,
 } from "../../src/sealed/releases.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
@@ -14,7 +14,7 @@ import { ageBlob, blob, entry, recipientSet, sealedInsert, sealedVersion, SIGNAT
 // holders, grants and values are invented.
 
 const OUTCOME = "groundnote-sealed-outcome";
-const DELIVERY = "groundnote-sealed-delivery";
+const REPORT = "groundnote-sealed-delivery";
 const OP = "op-abcdef123456";
 const A = "h-aaaaaaaa";
 const B = "h-bbbbbbbb";
@@ -72,7 +72,7 @@ describe("releases: requests and readers", () => {
     const db = scope();
     const id = open(db);
     expect(id).toMatch(/^rel-[a-z0-9]{12}$/);
-    expect(readRelease(db, id)).toMatchObject({ ref: "groundnote:sealed/acme/s0001", entryId: "acme-s0001", n: 1, blobSha256: BLOB, epoch: 1, outcome: null, delivery: null });
+    expect(readRelease(db, id)).toMatchObject({ ref: "groundnote:sealed/acme/s0001", entryId: "acme-s0001", n: 1, blobSha256: BLOB, epoch: 1, outcome: null, report: null });
     expect(releaseOfGrant(db, id, "service:3")?.id).toBe(id);
     expect(releaseOfGrant(db, id, "service:4")).toBeUndefined();
     expect(readRelease(db, "rel-zzzzzzzzzzzz")).toBeUndefined();
@@ -161,26 +161,26 @@ describe("releases: the holder's report", () => {
   it("refuses a report before released, then takes it once from the holder that released", async () => {
     const db = scope();
     const id = open(db);
-    const signed = signStatement(keyA, DELIVERY, report(id));
-    expect(await submitDelivery(db, CTX, A, signed, NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
+    const signed = signStatement(keyA, REPORT, report(id));
+    expect(await submitReport(db, CTX, A, signed, NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
     expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(id)), NOW)).ok).toBe(true);
-    expect(await submitDelivery(db, CTX, B, signStatement(keyB, DELIVERY, report(id, { holder: B })), NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
-    expect(await submitDelivery(db, CTX, A, signStatement(authA, DELIVERY, report(id)), NOW)).toEqual({ ok: false, code: "sealed-not-a-signer" });
-    expect(await submitDelivery(db, CTX, A, signed, NOW)).toEqual({ ok: true, stored: true });
-    expect(await submitDelivery(db, CTX, A, signed, NOW)).toEqual({ ok: true, stored: false });
-    expect(await submitDelivery(db, CTX, A, signStatement(keyA, DELIVERY, report(id, { delivered_at: "2026-11-10T10:00:50Z" })), NOW)).toEqual({ ok: false, code: "sealed-report-exists" });
-    expect(readRelease(db, id)?.delivery).toEqual({ holder: A, deliveredAt: "2026-11-10T10:00:40Z" });
+    expect(await submitReport(db, CTX, B, signStatement(keyB, REPORT, report(id, { holder: B })), NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
+    expect(await submitReport(db, CTX, A, signStatement(authA, REPORT, report(id)), NOW)).toEqual({ ok: false, code: "sealed-not-a-signer" });
+    expect(await submitReport(db, CTX, A, signed, NOW)).toEqual({ ok: true, stored: true });
+    expect(await submitReport(db, CTX, A, signed, NOW)).toEqual({ ok: true, stored: false });
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(id, { delivered_at: "2026-11-10T10:00:50Z" })), NOW)).toEqual({ ok: false, code: "sealed-report-exists" });
+    expect(readRelease(db, id)?.report).toEqual({ holder: A, at: "2026-11-10T10:00:40Z" });
   });
 
   it("refuses a report after a denial, for a sink other than an endpoint, and one naming another holder or operation", async () => {
     const db = scope();
     const denied = open(db);
     expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(denied, { outcome: "denied", reason: "pre-check" })), NOW)).ok).toBe(true);
-    expect(await submitDelivery(db, CTX, A, signStatement(keyA, DELIVERY, report(denied)), NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(denied)), NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
     const caller = open(db, "caller");
     expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(caller, { sink: "caller" })), NOW)).ok).toBe(true);
-    expect(await submitDelivery(db, CTX, A, signStatement(keyA, DELIVERY, report(caller, { sink: "caller" })), NOW)).toEqual({ ok: false, code: "sealed-report-sink" });
-    expect(await submitDelivery(db, CTX, A, signStatement(keyA, DELIVERY, report(caller, { holder: B })), NOW)).toEqual({ ok: false, code: "sealed-report-holder" });
-    expect(await submitDelivery(db, CTX, A, signStatement(keyA, DELIVERY, report(caller, { op: "op-zzzzzzzzzzzz" })), NOW)).toEqual({ ok: false, code: "sealed-report-mismatch" });
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(caller, { sink: "caller" })), NOW)).toEqual({ ok: false, code: "sealed-report-sink" });
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(caller, { holder: B })), NOW)).toEqual({ ok: false, code: "sealed-report-holder" });
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(caller, { op: "op-zzzzzzzzzzzz" })), NOW)).toEqual({ ok: false, code: "sealed-report-mismatch" });
   });
 });

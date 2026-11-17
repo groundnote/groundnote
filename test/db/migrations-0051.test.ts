@@ -38,7 +38,7 @@ function outcome(overrides: SealedRow = {}, statement: Record<string, unknown> =
   return { release_id: REL, outcome: "released", reason_code: null, holder_id: HOLDER, statement: JSON.stringify(signed), holder_sig: SIGNATURE, decided_at: "2026-11-10T10:01:00Z", ...overrides };
 }
 
-function delivery(overrides: SealedRow = {}, statement: Record<string, unknown> = {}): SealedRow {
+function reportRow(overrides: SealedRow = {}, statement: Record<string, unknown> = {}): SealedRow {
   const signed = { v: 1, instance: "acme", scope: "acme", holder: HOLDER, release_id: REL, op: OP, sink: "endpoint:tax-office", delivered_at: "2026-11-10T10:02:00Z", ...statement };
   return { release_id: REL, holder_id: HOLDER, statement: JSON.stringify(signed), signature: SIGNATURE, delivered_at: "2026-11-10T10:02:00Z", ...overrides };
 }
@@ -53,17 +53,17 @@ describe("migration 0051 sealed releases and events", () => {
     const db = seeded();
     sealedInsert(db, "sealed_release", release());
     sealedInsert(db, "sealed_release_outcome", outcome());
-    sealedInsert(db, "sealed_release_delivery", delivery());
+    sealedInsert(db, "sealed_release_delivery", reportRow());
     expect(() => { sealedInsert(db, "sealed_release_outcome", outcome({ outcome: "denied", reason_code: "cap" }, { outcome: "denied", reason: "cap" })); }).toThrow(/UNIQUE|PRIMARY KEY/);
     expect(() => { sealedInsert(db, "sealed_release_outcome", outcome({ outcome: "expired", holder_id: null, statement: null, holder_sig: null })); }).toThrow(/UNIQUE|PRIMARY KEY/);
-    expect(() => { sealedInsert(db, "sealed_release_delivery", delivery()); }).toThrow(/UNIQUE|PRIMARY KEY/);
+    expect(() => { sealedInsert(db, "sealed_release_delivery", reportRow()); }).toThrow(/UNIQUE|PRIMARY KEY/);
   });
 
   it("refuses every update and delete of the four tables", () => {
     const db = seeded();
     sealedInsert(db, "sealed_release", release());
     sealedInsert(db, "sealed_release_outcome", outcome());
-    sealedInsert(db, "sealed_release_delivery", delivery());
+    sealedInsert(db, "sealed_release_delivery", reportRow());
     sealedInsert(db, "sealed_event", confirm());
     for (const [table, column] of [["sealed_release", "sink"], ["sealed_release_outcome", "outcome"], ["sealed_release_delivery", "delivered_at"], ["sealed_event", "kind"]] as const) {
       expect(() => db.prepare(`UPDATE ${table} SET ${column} = ${column}`).run(), table).toThrow("append-only");
@@ -110,17 +110,17 @@ describe("migration 0051 sealed releases and events", () => {
   it("a report only after released by the same holder; signed only for an endpoint, unsigned only for caller", () => {
     const db = seeded();
     sealedInsert(db, "sealed_release", release());
-    expect(() => { sealedInsert(db, "sealed_release_delivery", delivery()); }).toThrow("sealed-release-not-released");
+    expect(() => { sealedInsert(db, "sealed_release_delivery", reportRow()); }).toThrow("sealed-release-not-released");
     sealedInsert(db, "sealed_release_outcome", outcome());
-    expect(() => { sealedInsert(db, "sealed_release_delivery", delivery({ holder_id: "h-zzzzzzzz" }, { holder: "h-zzzzzzzz" })); }).toThrow("sealed-release-not-released");
-    expect(() => { sealedInsert(db, "sealed_release_delivery", delivery({ holder_id: null, statement: null, signature: null })); }).toThrow("sealed-release-sink");
-    expect(() => { sealedInsert(db, "sealed_release_delivery", delivery({}, { op: "op-zzzzzzzzzzzz" })); }).toThrow("sealed-release-sink");
-    sealedInsert(db, "sealed_release_delivery", delivery());
+    expect(() => { sealedInsert(db, "sealed_release_delivery", reportRow({ holder_id: "h-zzzzzzzz" }, { holder: "h-zzzzzzzz" })); }).toThrow("sealed-release-not-released");
+    expect(() => { sealedInsert(db, "sealed_release_delivery", reportRow({ holder_id: null, statement: null, signature: null })); }).toThrow("sealed-release-sink");
+    expect(() => { sealedInsert(db, "sealed_release_delivery", reportRow({}, { op: "op-zzzzzzzzzzzz" })); }).toThrow("sealed-release-sink");
+    sealedInsert(db, "sealed_release_delivery", reportRow());
 
     const caller = "rel-caller000001";
     sealedInsert(db, "sealed_release", release({ id: caller, sink: "caller" }));
     sealedInsert(db, "sealed_release_outcome", outcome({ release_id: caller }, { release_id: caller, sink: "caller" }));
-    expect(() => { sealedInsert(db, "sealed_release_delivery", delivery({ release_id: caller }, { release_id: caller, sink: "caller" })); }).toThrow("sealed-release-sink");
+    expect(() => { sealedInsert(db, "sealed_release_delivery", reportRow({ release_id: caller }, { release_id: caller, sink: "caller" })); }).toThrow("sealed-release-sink");
     sealedInsert(db, "sealed_release_delivery", { release_id: caller, holder_id: null, statement: null, signature: null, delivered_at: "2026-11-10T10:02:00Z" });
   });
 

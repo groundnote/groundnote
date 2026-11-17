@@ -17,7 +17,7 @@ import { RecipientSet, type SshPublicKey } from "./statements.js";
  */
 
 const OUTCOME = "groundnote-sealed-outcome";
-const DELIVERY = "groundnote-sealed-delivery";
+const REPORT = "groundnote-sealed-delivery";
 /** a6: the host marks a request `expired` only 5 minutes after `expires_at`, so a holder's late answer still finds it open. */
 export const EXPIRY_GRACE_MS = 5 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -64,7 +64,7 @@ export interface ReleaseView {
   blobSha256: string;
   epoch: number;
   outcome: { outcome: "released" | "denied" | "expired"; reason: string | null; holder: string | null; decidedAt: string } | null;
-  delivery: { holder: string | null; deliveredAt: string } | null;
+  report: { holder: string | null; at: string } | null;
 }
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -85,7 +85,7 @@ function failure<C>(code: C): Failure<C> {
 }
 
 const VIEW = `SELECT r.id, r.op, r.ref, r.entry_id, r.n, r.sink, r.requester_grant, r.requested_at, r.expires_at, r.blob_sha256, r.epoch,
-    o.outcome, o.reason_code, o.holder_id AS outcome_holder, o.decided_at, d.release_id AS delivered, d.holder_id AS delivery_holder, d.delivered_at
+    o.outcome, o.reason_code, o.holder_id AS outcome_holder, o.decided_at, d.release_id AS reported, d.holder_id AS report_holder, d.delivered_at AS reported_at
   FROM sealed_release r LEFT JOIN sealed_release_outcome o ON o.release_id = r.id LEFT JOIN sealed_release_delivery d ON d.release_id = r.id`;
 
 interface ViewRow {
@@ -104,9 +104,9 @@ interface ViewRow {
   reason_code: string | null;
   outcome_holder: string | null;
   decided_at: string | null;
-  delivered: string | null;
-  delivery_holder: string | null;
-  delivered_at: string | null;
+  reported: string | null;
+  report_holder: string | null;
+  reported_at: string | null;
 }
 
 function toView(row: ViewRow): ReleaseView {
@@ -114,7 +114,7 @@ function toView(row: ViewRow): ReleaseView {
     id: row.id, op: row.op, ref: row.ref, entryId: row.entry_id, n: row.n, sink: row.sink, requesterGrant: row.requester_grant,
     requestedAt: row.requested_at, expiresAt: row.expires_at, blobSha256: row.blob_sha256, epoch: row.epoch,
     outcome: row.outcome === null || row.decided_at === null ? null : { outcome: row.outcome, reason: row.reason_code, holder: row.outcome_holder, decidedAt: row.decided_at },
-    delivery: row.delivered === null || row.delivered_at === null ? null : { holder: row.delivery_holder, deliveredAt: row.delivered_at },
+    report: row.reported === null || row.reported_at === null ? null : { holder: row.report_holder, at: row.reported_at },
   };
 }
 
@@ -255,8 +255,8 @@ const storedReport = (db: Db, id: string): Stored | undefined =>
  * `released` outcome of the same holder. The plaintext never passes the host on this path; the `caller` fetch of 4g-4
  * writes its own unsigned row.
  */
-export async function submitDelivery(db: Db, ctx: ReleaseContext, holder: string, signed: SignedBytes, now: Date): Promise<{ ok: true; stored: boolean } | Failure<ReportCode>> {
-  const parsed = parseSignedStatement(DELIVERY, signed.bytes);
+export async function submitReport(db: Db, ctx: ReleaseContext, holder: string, signed: SignedBytes, now: Date): Promise<{ ok: true; stored: boolean } | Failure<ReportCode>> {
+  const parsed = parseSignedStatement(REPORT, signed.bytes);
   if (!parsed.ok) return parsed;
   const report = parsed.statement;
   if (report.instance !== ctx.instance) return failure("sealed-wrong-instance");
@@ -273,7 +273,7 @@ export async function submitDelivery(db: Db, ctx: ReleaseContext, holder: string
   if (!future.ok) return future;
   const key = holderSigningKey(db, release, holder);
   if (key === undefined) return failure("sealed-report-holder");
-  const verified = await ctx.verify({ keygen: ctx.keygen, namespace: DELIVERY, message: signed.bytes, signature: signed.signature, signers: [key] });
+  const verified = await ctx.verify({ keygen: ctx.keygen, namespace: REPORT, message: signed.bytes, signature: signed.signature, signers: [key] });
   if (!verified.ok) return verified;
   return db.transaction((): { ok: true; stored: boolean } | Failure<ReportCode> => {
     const meanwhile = storedReport(db, release.id);

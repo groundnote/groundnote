@@ -3,7 +3,7 @@ import { HOLDER_ID, INSTANT, SCOPE, SHA256, SSH_FINGERPRINT, SSH_SIGNATURE, TYPE
 
 /**
  * Release on the host (architecture.md §16.4, §16.14 4g, §16.17 4g-1, D442): the request (`sealed_release`), the holder's
- * signed answer or the host's expiry (`sealed_release_outcome`), the holder's delivery report or the one fetch of a
+ * signed answer or the host's expiry (`sealed_release_outcome`), the holder's signed report or the one fetch of a
  * `caller` value (`sealed_release_delivery`), and the signer events of a version (`sealed_event`), whose only reader is
  * `src/sealed/events.ts` and which has no writer in PR 4 (R8). Every row is complete at its insert (S5), so every table is
  * append-only; one outcome and one report per release by their primary key. The CHECKs tie a stored statement to its row
