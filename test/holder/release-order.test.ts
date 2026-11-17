@@ -2,7 +2,7 @@ import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
-import { DENIALS_SUPPRESSED, DENIED_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, type DecisionDeps, type Passed } from "../../src/holder/release.js";
+import { DENIALS_SUPPRESSED, DENIED_LINES_PER_OP, HOLDER_DENIALS_SUPPRESSED, HOLDER_DENIED_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, type DecisionDeps, type Passed } from "../../src/holder/release.js";
 import { HeldRevocations, storeList, unlistedScopes, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
@@ -241,6 +241,22 @@ describe("a flood of one operation (S1 of the 4i-2 review)", () => {
     await r.close();
   });
 
+  it(`denials showing holder state have their own bound of ${String(HOLDER_DENIED_LINES_PER_OP)} and one summary line, and leave the host-caused bound untouched`, async () => {
+    const r = await rig();
+    const op = operationOf(r.b);
+    addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
+    const stopped = Array.from({ length: HOLDER_DENIED_LINES_PER_OP + 3 }, () => task(op));
+    for (const t of stopped) expect(await decide(r, t)).toMatchObject({ reason: "stopped", code: "sealed-holder-stop" });
+    const journal = r.state.journal();
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(HOLDER_DENIED_LINES_PER_OP);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOLDER_DENIALS_SUPPRESSED]) })).toBe(1);
+    expect(stopped.slice(HOLDER_DENIED_LINES_PER_OP + 1).filter((t) => journal.has(t.release_id))).toHaveLength(0);
+    const wrongSink = task(op, { sink: "endpoint:other-office" });
+    expect(await decide(r, wrongSink)).toMatchObject({ code: "sealed-release-sink" });
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-sink"]) })).toBe(1);
+    await r.close();
+  });
+
   it("a denial kept in memory answers the same release id again without a new check", async () => {
     let operations = 0;
     const r = await rig({ verifyOperation: (...args) => ((operations += 1), verifyOperation(...args)) });
@@ -396,12 +412,19 @@ describe("revocations (P14, B2)", () => {
     await r.close();
   });
 
-  it(`more than ${String(REQUEST_VERIFY_LIMIT)} revocations left to check deny before any process; exactly that many are checked`, async () => {
+  it(`more than ${String(REQUEST_VERIFY_LIMIT)} revocations left to check deny before any process and the operation's signature, unjournaled; exactly that many are checked`, async () => {
     let spawned = 0;
-    const r = await rig({ verifyRevocation: (...args) => ((spawned += 1), verifyBySshKeygen(...args)) });
+    let operations = 0;
+    const r = await rig({
+      verifyRevocation: (...args) => ((spawned += 1), verifyBySshKeygen(...args)),
+      verifyOperation: (...args) => ((operations += 1), verifyOperation(...args)),
+    });
     const many = Array.from({ length: REQUEST_VERIFY_LIMIT + 1 }, () => ({ ...revocation(r.b.keys.online), received_at: AT }));
-    expect(await decide(r, task(operationOf(r.b), { revocations: many }))).toMatchObject({ reason: "operation", code: "sealed-release-revocations-bound" });
+    const bounded = task(operationOf(r.b), { revocations: many });
+    expect(await decide(r, bounded)).toMatchObject({ reason: "operation", code: "sealed-release-revocations-bound" });
     expect(spawned).toBe(0);
+    expect(operations).toBe(0);
+    expect(r.state.journal().has(bounded.release_id)).toBe(false);
     expect(await decide(r, task(operationOf(r.b), { revocations: many.slice(1) }))).toMatchObject({ verdict: "pass" });
     expect(spawned).toBe(REQUEST_VERIFY_LIMIT);
     await r.close();

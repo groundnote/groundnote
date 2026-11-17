@@ -6,7 +6,7 @@ import { operationLifetime, revocationState, verifyOperation } from "../sealed/o
 import { SEALED_REF } from "../sealed/ref.js";
 import { SealedScopeName, SealedSid, type ReleaseReason, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import type { ReleaseBlock } from "./config.js";
-import { precheck, REVOKE_NAMESPACE, servedStrict, signedSha256, type HeldRevocations, type VerifyPort } from "./revocations.js";
+import { precheck, REVOKE_NAMESPACE, servedStrict, signedSha256, type HeldRevocations, type Prechecked, type VerifyPort } from "./revocations.js";
 import { SerialWriter, type OpenedState } from "./state.js";
 import { readStops } from "./stop.js";
 
@@ -15,8 +15,9 @@ import { readStops } from "./stop.js";
  * decision at a time per process (B1), every step on the holder's own durable state, the first failure answers. The
  * host's request is its word only: `op`, `ref`, `n`, requester and sink are checked against the signed operation the
  * request carries verbatim. A denial from the step after the operation verified on is journaled (a1 of 16.18), at most
- * `DENIED_LINES_PER_OP` per operation in 24 hours; any other is kept in a bounded memory of the process, so the same
- * release id gets the same answer without a new check.
+ * `DENIED_LINES_PER_OP` host-caused and `HOLDER_DENIED_LINES_PER_OP` other ones per operation in 24 hours, each class
+ * with one summary line beyond; any other is kept in a bounded memory of the process, so the same release id gets the
+ * same answer without a new check.
  */
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -39,15 +40,25 @@ export const DENIED_LINES_PER_OP = 8;
 
 /**
  * The denials a host can cause with a fitting signed operation and that show no state of the holder: a wrong ref,
- * requester or sink, an operation out of its time or older than the state, another `op`. Every other denial (an alarm,
- * a revocation, a cap, a stop, the list, the gate, the floor) is always journaled, so a flood cannot hide one
- * (decided by the orchestrator, 2026-11-18).
+ * requester or sink, an operation out of its time or older than the state, another `op`, and a revocation of the
+ * request its check gave no verdict for (the request's revocations are the host's unsigned word). Every other denial
+ * (a held revocation, a cap, a stop, the list, the gate, the floor) has the larger bound `HOLDER_DENIED_LINES_PER_OP`
+ * of its own, so a flood of cheap ones cannot hide it (decided by the orchestrator, 2026-11-18).
  */
-const HOST_CAUSED: ReadonlySet<string> = new Set(["sealed-release-ref", "sealed-release-requester", "sealed-release-sink", "sealed-operation-lifetime", "sealed-operation-expired", "sealed-operation-before-state", "sealed-release-op"]);
+const HOST_CAUSED: ReadonlySet<string> = new Set(["sealed-release-ref", "sealed-release-requester", "sealed-release-sink", "sealed-operation-lifetime", "sealed-operation-expired", "sealed-operation-before-state", "sealed-release-op", "sealed-release-revocation-unverified"]);
+
+/**
+ * Journaled denials per operation in 24 hours that show the holder's state or carry an alarm. Such a denial repeats for
+ * every request while the state stands (a stop, a spent cap), so 32 show it with room to spare; a host flooding one
+ * operation into it adds at most 33 lines a day, at most 231 within the bound of 7 days. Beyond them the memory only.
+ */
+export const HOLDER_DENIED_LINES_PER_OP = 32;
 
 /** The code of the one line per operation and window that says further denials of `HOST_CAUSED` went unjournaled. */
 export const DENIALS_SUPPRESSED = "sealed-release-denials-suppressed";
-const SUPPRESSED: ReadonlySet<string> = new Set([DENIALS_SUPPRESSED]);
+/** The same for the other denials, beyond `HOLDER_DENIED_LINES_PER_OP`. */
+export const HOLDER_DENIALS_SUPPRESSED = "sealed-release-holder-denials-suppressed";
+const SUPPRESSED: ReadonlySet<string> = new Set([DENIALS_SUPPRESSED, HOLDER_DENIALS_SUPPRESSED]);
 
 /** Release ids whose denial the memory keeps (the bound of `MAX_ALARM_KEYS`); the oldest goes first. */
 export const DENIAL_MEMORY = 1024;
@@ -141,9 +152,13 @@ export class ReleaseDecisions {
   }
 
   private async upToFloor(task: ReleaseTask): Promise<Decision> {
-    const early = beforeOperation(this.deps, task) ?? (await this.verifiedOperation(task));
-    if (early.verdict === "denied") return this.unjournaled(task, early);
-    const later = await afterOperation(this.deps, task, early);
+    const before = beforeOperation(this.deps, task);
+    if (before !== null) return this.unjournaled(task, before);
+    const pending = pendingRevocations(this.deps, task);
+    if (!Array.isArray(pending)) return this.unjournaled(task, pending);
+    const verified = await this.verifiedOperation(task);
+    if (verified.verdict === "denied") return this.unjournaled(task, verified);
+    const later = await afterOperation(this.deps, task, verified, pending);
     if (later.verdict === "pass") return later;
     const code = this.journalCode(task, later);
     if (code === null) return this.unjournaled(task, later);
@@ -165,15 +180,19 @@ export class ReleaseDecisions {
   }
 
   /**
-   * The code a denial is journaled with: its own, except for a `HOST_CAUSED` one once 8 of them stand for the operation
-   * in 24 hours; then the first further one is journaled as `DENIALS_SUPPRESSED` and the rest not at all (null).
+   * The code a denial is journaled with: its own while its class (`HOST_CAUSED` or the rest) has fewer lines for the
+   * operation in 24 hours than its bound; then the first further one is journaled as the class's summary code and the
+   * rest not at all (null).
    */
   private journalCode(task: ReleaseTask, denied: Denied): string | null {
-    if (!HOST_CAUSED.has(denied.code)) return denied.code;
     const journal = this.deps.state.journal();
     const since = new Date(this.deps.now().getTime() - DAY_MS);
-    if (journal.deniedCount({ op: task.op, since, codes: HOST_CAUSED }) < DENIED_LINES_PER_OP) return denied.code;
-    return journal.deniedCount({ op: task.op, since, codes: SUPPRESSED }) === 0 ? DENIALS_SUPPRESSED : null;
+    const hostLines = journal.deniedCount({ op: task.op, since, codes: HOST_CAUSED });
+    const host = HOST_CAUSED.has(denied.code);
+    const lines = host ? hostLines : journal.deniedCount({ op: task.op, since }) - hostLines - journal.deniedCount({ op: task.op, since, codes: SUPPRESSED });
+    if (lines < (host ? DENIED_LINES_PER_OP : HOLDER_DENIED_LINES_PER_OP)) return denied.code;
+    const summary = host ? DENIALS_SUPPRESSED : HOLDER_DENIALS_SUPPRESSED;
+    return journal.deniedCount({ op: task.op, since, codes: new Set([summary]) }) === 0 ? summary : null;
   }
 
   private unjournaled(task: ReleaseTask, denied: Denied): Denied {
@@ -225,21 +244,32 @@ function sidOf(task: ReleaseTask): string {
   return SEALED_REF.exec(task.ref)?.[2] ?? "";
 }
 
+interface Pending {
+  checked: Extract<Prechecked<typeof REVOKE_NAMESPACE>, { ok: true }>;
+  signature: string;
+}
+
 /**
- * The revocations of the request this holder does not hold yet, run only once every check before them passed, so a
- * host without a fitting signed operation starts no process for them. Every one passes the pre-checks of 4h first, at
- * no cost; more than `REQUEST_VERIFY_LIMIT` left to check deny before any `ssh-keygen`. Each is checked against the
- * pinned strict epoch (S4): one refused is the host's and left out (a forged `unlock` opens nothing); one without a
- * verdict, by time or by a signal from elsewhere, denies.
+ * The revocations of the request this holder does not hold yet that pass the pre-checks of 4h, at no cost. More than
+ * `REQUEST_VERIFY_LIMIT` of them deny before the operation's signature, so this denial never reaches the journal.
  */
-async function requestRevocationDenial(deps: DecisionDeps, task: ReleaseTask): Promise<Denied | null> {
+function pendingRevocations(deps: DecisionDeps, task: ReleaseTask): Pending[] | Denied {
   const gate = { instance: deps.instance, now: deps.now, strictOf: servedStrict(deps.state) };
   const pending = task.revocations.flatMap((line) => {
     if (deps.held.has(signedSha256(line.statement))) return [];
     const checked = precheck(gate, REVOKE_NAMESPACE, { statement: line.statement, signature: line.signature });
     return checked.ok && checked.statement.scope === task.scope ? [{ checked, signature: line.signature }] : [];
   });
-  if (pending.length > REQUEST_VERIFY_LIMIT) return deny("operation", "sealed-release-revocations-bound");
+  return pending.length > REQUEST_VERIFY_LIMIT ? deny("operation", "sealed-release-revocations-bound") : pending;
+}
+
+/**
+ * The pending revocations of the request, checked only once every check before them passed, so a host without a fitting
+ * signed operation starts no process for them. Each is checked against the pinned strict epoch (S4): one refused is the
+ * host's and left out (a forged `unlock` opens nothing); one without a verdict, by time or by a signal from elsewhere,
+ * denies.
+ */
+async function requestRevocationDenial(deps: DecisionDeps, task: ReleaseTask, pending: readonly Pending[]): Promise<Denied | null> {
   const verified: SealedStatementOf<typeof REVOKE_NAMESPACE>[] = [];
   for (const { checked, signature } of pending) {
     const verdict = await deps.verifyRevocation({ keygen: deps.keygen, instance: deps.instance, scope: task.scope }, checked.strict, REVOKE_NAMESPACE, { bytes: checked.bytes, signature });
@@ -282,12 +312,12 @@ function operationDenial(deps: DecisionDeps, task: ReleaseTask, operation: Seale
 }
 
 /** Every step after the operation verified, in the order of 4i-2; a denial here is journaled (within the bound). */
-async function afterOperation(deps: DecisionDeps, task: ReleaseTask, verified: Verified): Promise<Decision> {
+async function afterOperation(deps: DecisionDeps, task: ReleaseTask, verified: Verified, pending: readonly Pending[]): Promise<Decision> {
   const { operation, strict } = verified;
   const now = deps.now();
   const entry = operationDenial(deps, task, operation, now);
   if ("verdict" in entry) return entry;
-  const revoked = await requestRevocationDenial(deps, task);
+  const revoked = await requestRevocationDenial(deps, task, pending);
   if (revoked !== null) return revoked;
   const counted = countedDenial(deps, task, operation, now);
   if (counted !== null) return counted;
