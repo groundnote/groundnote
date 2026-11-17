@@ -5382,7 +5382,8 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1 and 4f-1e-2a built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1 and 4f-1e-2a built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator), cut into 4f-1e-2b-1 robustness and 4f-1e-2b-2
+visibility (2026-11-17, proposed, not decided, "4f-1e-2b cut" below). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6565,6 +6566,105 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `HolderError` (`src/holder/run.ts`, `poll`) must not end in a crash loop before b8 applies; a check of `round` and
   one of `integrityGate()` at the same time must not raise `sealed-manifest-accepted` or `after-fresh` twice, so they
   are serialised before 4i.
+- **4f-1e-2b cut** (2026-11-17; proposed, not decided; each reading below proposed, not decided, (a) for the
+  orchestrator, (b) for the coordinator). 4f-1e-2b is cut into two sub-PRs, one after the other, since both change
+  `src/holder/run.ts`: **4f-1e-2b-1 robustness** (points 5 order, 6, 7, 8) changes no contract, touches neither
+  authentication nor scope isolation, waits for no answer of the coordinator and holds what 4i needs (7) and what the
+  switch on the test instance's holder needs at (c3) (6, 8); **4f-1e-2b-2 visibility** (points 1, 2, 3, 4, 5 text)
+  changes the hello, the event form, `GET /ops/keyholders` and two `--json` prints and waits for the readings (b). 2
+  and 3 stay together, since S8 is met by both. Should 4f-1e-2b-2 exceed the budget of one sub-PR, point 4 (hello and
+  doctor) goes apart as 4f-1e-2b-3.
+  1. **The holder's own `auth_key`** (4f-1e-2b-2). As built: `holderKeys: []` (`src/holder/run.ts:229`); `auth_key`
+     (`src/holder/config.ts:75`) is the path `ssh-keygen -Y sign -f` takes (`src/holder/client.ts:105`), a private key
+     file or the `.pub` of a key in the agent. Proposed: with the switch, the start reads the key's public half and
+     passes it as `holderKeys`. Reading (a): a path ending in `.pub` is read as it is, any other as `<auth_key>.pub`
+     beside it, so the holder never opens a private key; no single public key there refuses the start with
+     `sealed-holder-config-invalid`, naming the path, never the content; without the switch nothing is read. Not taken:
+     `ssh-keygen -y` (reads the private key, may ask for its passphrase), the key the host names at enrollment (the
+     host's word, which the exclusion guards against), a further key in the holder's file (a second place for one key).
+     Residual: the other holders' `auth_key`s only the host knows; the enrollment keeps them out of every chain, and the
+     pinned recipients' `signing_key`s are excluded already (reading 7 of 4f-1e-1). **Authentication:** this reads the
+     key file of the channel's authentication and changes no check of it; whether the issue AGENTS.md asks for applies
+     is for the orchestrator (proposed: yes, since the path may name a private key).
+  2. **Event fields** (4f-1e-2b-2). As built: `HolderEvent` (`src/holder/event-schema.ts:15-28`) and `EventInput`
+     (`:31-38`) have neither key; the gate sends code, scope and reason (`src/holder/integrity-gate.ts:222`, `:239`)
+     and logs only the number of `fields` (`:195`). Proposed: `fields`, names of `IntegrityField`
+     (`src/sealed/statements.ts:576`), never a value (R8), on `sealed-manifest-mismatch` with `reason` `values`, and
+     `manifest: {seq, at}` on `sealed-manifest-accepted`. **Contract: the event form** (proposal §5.7, 16.14 4d-2).
+     Reading (b): `v` stays 1, both keys on every event and null where they do not apply, as every key of the form
+     today; this breaks only a receiver that refuses unknown keys, and the spool sends its lines as written
+     (`src/holder/events.ts:103-106`), so lines spooled before the update go out in the old form. Not taken: `v: 2`
+     (every receiver would then know two forms for two keys).
+  3. **What `keyholder resume` shows** (4f-1e-2b-2). As built: the result `{removed, fresh_lifted}`
+     (`src/holder/stop.ts:116-119`) and one line (`src/ops/cli-holder.ts:109`); `docs/cli.md:98` names no manifest;
+     `STDERR_ALLOWLIST` counts 6 for `cli-holder.ts` (`test/ops/cli-json.test.ts:377`). Proposed (S8): the result gains
+     `integrity_gate` (the switch of the holder's file) and `manifest: {seq, at} | null` from `manifest.json`, and a
+     second line says `manifest seq <n> at <at>`, `no manifest accepted` or `integrity gate off`; both values are the
+     holder's own, parsed by the schema of `manifest.json`, and so is the source the allowlist names. **Contract:
+     `--json` of `resume`**, additive (5a). Reading (a): `resume` shows the state at its moment, so after `reset-state`
+     none; the manifest that binds then is named by `sealed-manifest-accepted` with `manifest` and `after-fresh` (2), so
+     2 and 3 together meet S8.
+  4. **A doctor line for the switch** (4f-1e-2b-2). As built: doctor runs at the host and never sees the holder's
+     file; the hello `{machine, process, state_id, verify}` is strict (`src/sealed/channel.ts:171-179`), sent at
+     `src/holder/run.ts:121`, kept by `ChannelPresence.hello` (`src/sealed/channel.ts:290-291`), listed by `GET
+     /ops/keyholders` (`src/ops/cli-keyholder.ts:45`) and read by doctor's `sealed-holder-verify-off`
+     (`src/ops/doctor/channel-checks.ts:54-60`). Proposed: the hello gains `integrity: "on" | "off"` from
+     `integrity_gate`, the presence and the list carry it, and doctor gets the row `sealed-holder-integrity` (name
+     proposed). **Contract: the hello (16.9), `GET /ops/keyholders` and doctor's table in `docs/cli.md`; breaking for a
+     holder and a host of different versions**: the host refuses a hello of the other form, so every poll ends in
+     `sealed-holder-channel-failed` and the pins stand still; nothing opens. Readings (b): (i) the field required, as
+     `verify` was in 4e-2, host and holder updated together and the order named in the guide (recommended), or optional
+     at the host with an absent one shown as unknown, which keeps a holder of the older form polling; (ii) `fail` where
+     a holder says `on` and `groundnote.json` has no `sealed.integrity` (that holder stops at its first check, `503`
+     `absent`), `warn` where it has one and a holder says `off`, `ok` otherwise, before the first hello as the other
+     rows of the channel. The row repeats the holder's word as the host saw it, proves nothing and stays a hint. Neither
+     authentication nor scope isolation changes: the hello stays the signed message it is, with one field more.
+  5. **`reset-state`** (order 4f-1e-2b-1, text 4f-1e-2b-2). As built: `resetState` spools the fresh event, empties
+     `manifest.json`, then writes the state (`src/holder/stop.ts:155-159`); a crash between the last two leaves the
+     lower bound gone while the state is neither fresh nor new, so the next run accepts the store's newest manifest
+     without the fresh state's barrier (with `after-fresh`). Its line (`src/ops/cli-holder.ts:119`) and `docs/cli.md:98`
+     do not say that `manifest.json` was emptied. Proposed: the state first, then `manifest.json`; a crash between them
+     leaves a fresh state with the old bound, which is stricter, and a second `reset-state` empties it (4f-1e-2b-1); the
+     result gains `manifest_emptied`, and the line and `docs/cli.md` say it (4f-1e-2b-2; **contract: `--json` of
+     `reset-state`**, additive).
+  6. **A poll error that is no `HolderError`** (4f-1e-2b-1). As built: `poll` throws it on (`src/holder/run.ts:140`),
+     `runHolder` ends and the service manager starts it anew; b8's `overdue` is looked at only in `round`
+     (`src/holder/integrity-gate.ts:123`, `:226-229`), which runs after a poll (`run.ts:255`), while `prepare` at the
+     start reads `since` only (`run.ts:243`, `integrity-gate.ts:135-141`). A poll that throws at every start never
+     reaches b8, and `since` is kept over the restarts, so the 2 hours pass without the stop. Further: the heartbeat
+     pings at its own start (`src/holder/heartbeat.ts:37`), and the run counts its start as its last round
+     (`run.ts:206`), so such a loop keeps the dead-man check quiet. Proposed: `prepare` looks at b8 as well, so every
+     start after 2 hours without `ok` adds the stop and raises the alarm, whatever the poll does; the error still ends
+     the process. Readings (a): (i) b8 at the start rather than catching every error in `poll`, which would hide a
+     programming error instead of fixing its cause (recommended); (ii) the heartbeat's first ping only after the first
+     finished round, so the dead-man check sees the loop: a change of 4d-2, recommended here since it is the same loop.
+  7. **`checkNow` twice at once** (4f-1e-2b-1). As built: `checkNow` takes no lock (`integrity-gate.ts:144-156`);
+     `accept` reads `after_fresh` before it writes (`:213-218`), and the first `since()` writes (`:94-105`). `round` and
+     `integrityGate()` (`:247-252`, called by 4i, by tests only today) can overlap, both reach `ok` against the same
+     `last` and both raise `sealed-manifest-accepted`, `after-fresh` included. Proposed: one queue in `IntegrityGate`
+     through which `prepare`, `round` and `checkNow` run. Reading (a): a queue, not a join, since 4i needs a check anew
+     before each release and a check begun before the release's request is not that (recommended); the second check
+     sees the first one's manifest as `repeat` and raises nothing; one whose signal aborts while it waits answers
+     `error`, so `integrityGate()` refuses.
+  8. **A timeout of `ssh-keygen` told from an invalid signature** (4f-1e-2b-1). As built: `runVerify` spawns with
+     `VERIFY_TIMEOUT_MS` (10 s, `src/sealed/ssh-signature.ts:32`, `:76`) and resolves `code ?? -1` (`:79`), so a killed
+     child is `sealed-signature-invalid` (`:112`), which `checkIntegrity` turns into the stop
+     `sealed-manifest-scope-signature` (`src/holder/integrity.ts:134-135`): a slow machine stops the holder. Proposed: a
+     timeout is no verdict and is answered as a transport error: no stop, again at the next poll, under b8. Readings
+     (a): (i) `verifySshSignature` marks the timeout in its refusal (`timeout: true` beside `sealed-signature-invalid`),
+     every other caller unchanged and refusing as before, and only `checkIntegrity` answers `failed`, the cause logged
+     (recommended; no contract changes); (ii) a code of its own: clearer, but it reaches the host's mapping
+     (`src/http/errors.ts`, `src/sealed/refusals.ts`) and the errors of 16.10, a contract change; (iii) a thrown error:
+     every other caller would throw where it refuses today, and in `poll` that is point 6. `cachedVerify` keeps no
+     refusal, so a timeout is asked again as before.
+  Tests of 4f-1e-2b-1: a poll that throws at every start adds the stop `overdue` at the first start after 2 hours; with
+  6 (ii) no ping before the first finished round; `round` and `integrityGate()` at once raise one
+  `sealed-manifest-accepted`; a verification that times out adds no stop, the gate refusing meanwhile; `reset-state` cut
+  after the state leaves `manifest.json` as it was. Tests of 4f-1e-2b-2: `holderKeys` holds the own key from the
+  `.pub`, a private key path never opened, none there refusing the start with the switch only; `fields` and `manifest`
+  in the events, never a value; `resume` and `reset-state` as text and `--json`, `STDERR_ALLOWLIST` raised; the hello's
+  field, the list and the doctor row in each state, and a hello of the other form refused. Security review for both:
+  6–8 change when the gate stops, 1 and 4 touch the channel's key and message.
 
 **Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1d runs as
 4f-1d-1 → 4f-1d-2 → 4f-1d-3 (`--expect` of `verify` and `sign`, `release.yml` and `release-notes.sh` with
@@ -6589,7 +6689,8 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1d-3 `--expect`, image digest file | 4f-1d-2 | – | – | a release with `image-digest.txt` |
 | 4f-1e-1 holder check as a function | 4f-1a | – | – | – |
 | 4f-1e-2a gate and wiring | 4f-1e-1, 4f-1c, 4d-2 | – | `integrity_gate` in `groundnote-holder.json` (off by default, decided by the orchestrator, 2026-11-15) | with 4i on the always-on holder's machine (c3) |
-| 4f-1e-2b `resume`, `docs/cli.md`, `STDERR_ALLOWLIST`, event fields, own `auth_key`, doctor | 4f-1e-2a, 4f-1d (shared files) | – | – | – |
+| 4f-1e-2b-1 robustness: b8 at the start, one queue, keygen timeout, order of `reset-state` (proposed) | 4f-1e-2a | – | – | – |
+| 4f-1e-2b-2 visibility: own `auth_key`, event fields, `resume`, `reset-state` text, hello and doctor (proposed) | 4f-1e-2b-1, 4f-1d (shared files) | – | – | – |
 
 **Residuals after 4f-1** (for the guide):
 
