@@ -8225,3 +8225,134 @@ no migration, no config key. Choices beyond the cut, proposed for the review:
   without a status call; a percent-encoded path; the place back after a throw. `test/sealed/releases.test.ts`: the
   hand-over rule and a voided epoch.
 
+
+### 16.18 Cut of 4i (D443)
+
+**Status: cut decided by the coordinator, 2026-11-17; 4i-1 to 4i-6 proposed, not built.** 4i of 16.14 (release on the
+always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
+(`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
+`origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
+before 4g-4 lands (decided by the coordinator, 2026-11-17: "4i can start, since 4g and 4h stand"); they share no file of
+`src/` with it.
+
+| Sub-PR | Needs | Migration | Config keys admitted | Manual proof |
+|---|---|---|---|---|
+| 4i-1 journal and layout | 4e-2, 4h | – | – | – |
+| 4i-2 holder file `release`, decision up to the kind floor | 4i-1, 4f-1e | – | holder file `release: {caps, endpoints}` | – |
+| 4i-3 content checks, journal line, decryption | 4i-2 | – | – | – |
+| 4i-4 outcome, sink `endpoint`, idempotence | 4i-3, 4g-3 | – | – | – |
+| 4i-5 sink `caller` | 4i-4, 4g-4 | – | – | – |
+| 4i-6 wiring into `run`, events, docs, the proof script | 4i-5 | – | – | – |
+| 4i-7 operator proof (no PR) | 4i-6, 4e-3, (c1)–(c3) of 16.16 | – | – | always-on holder's machine |
+
+**What the code gives the cut** (checked 2026-11-17):
+
+1. No layout is raised yet: `readStateFile` (`src/holder/state.ts`) admits exactly `CORE_FILES`, so 4i builds the first
+   raise. Only the layout 4e-2 left (16.16 "4i's layout") gets an empty `journal.jsonl` under the lock; any other
+   layout stays `sealed-holder-state-corrupt` (V2).
+2. `hash-pins.json`, `highest-n.json` and `confirm-at.json` are core files with an empty form and no writer yet; 4i
+   writes them through the serial writer.
+3. `HolderConfig` is strict: the new block joins the schema, and a holder file without it stays valid and unchanged.
+4. The channel client sends JSON only; the frame of 4g-4 (JSON head, newline, raw part) needs raw bytes that are zeroed
+   after the send.
+5. `ReleaseTask` carries no `fields`: the kind for the floor comes from the signed ref of the operation
+   (`SealedOperationRef.kind`), and a `standard` blob is always a value (`VALUE_BUCKET`), since a document is `strict`.
+6. `integrityGate()` answers `off` without the switch and `ok` while a stop `integrity …` stands (16.16); 4i reads
+   `readStops` beside it.
+7. The answer bound of a release request (R2 of 16.15, open for 4g and 4i): a holder of PR 4 opens `standard` values
+   only, so `CHANNEL_ANSWER` suffices; a `strict` blob is refused before any check, as `verifyTask` does.
+8. The checks `verifyTask` built (blob structure, `blobTierAllowed`, the date pin with `newDates`, the envelope, the
+   zeroed decryption) are moved out of `src/holder/verify.ts` and shared, not copied.
+
+**4i-1 Journal and layout.**
+- `journal.jsonl` joins `CORE_FILES` and the fresh start; a `state_dir` of the 4e-2 layout gets it empty under the lock
+  and the raised layout, synced (nothing was journaled before 4i).
+- `src/holder/journal.ts`: hash-chained JSON lines (`prev`, the SHA-256 of the previous line or 64 zeros for the first,
+  `kind` `release` or `denied`, `release_id`, `op`, `scope`, ref with version, sink, requester as the host asserted it,
+  blob hash, `at` in UTC; `reason` and `code` for `denied`), appended and synced through the serial writer; read at the
+  start with the chain checked (a broken chain, a line that does not parse or a missing final newline is
+  `sealed-holder-state-corrupt`), giving the release ids seen and the counts of `release` lines per operation, per
+  entry and per scope since an instant.
+- Writers for `hash-pins.json`, `highest-n.json` and `confirm-at.json` in `OpenedState`, synced before a release.
+- Tests: the raise; a 4i layout without journal corrupt; the chain checks; journal, counts and pins kept over a
+  restart; lines in the writer's order when appended at once.
+- Safe alone: only tests append; a holder with 4i-1 only raises its layout.
+
+**4i-2 Holder file `release` and the decision up to the kind floor.** The block `release: {caps, endpoints}`
+(`endpoints`: id, https URL, `spki_sha256`); without it release is off. `src/holder/release.ts`: one decision queue
+per process (B1) and, first failure answers: `strict` refused → replay (journal) → past `expires_at` (a6) → revocations
+of `revocations.jsonl` and of the request (P14) → signature by the pinned current strict epoch of the ref's scope, scope
+binding, lifetime and `now > not_after` (S2), `created_at` not before the state's plus 5 minutes (U2, V3) → ref, with
+`n` checked against the signed `@n` or the rollback rule (the host's `n` and `ref` are its word only), requester, sink
+→ own count below `max_releases` → caps → holder stop, `fresh` and every stop of `readStops`, read fresh → the stored
+list of the scope for the current `state_id` (V1) → `integrityGate()` (`pre-check`) → tier → kind floor (R1). Tests:
+each step refused alone with its reason and code; concurrency (B1); the floor without a call of the decrypt port; U2,
+V1, T1; caps at the boundary.
+
+**4i-3 Content checks, journal line, decryption.** For every sink but `display` a signer's `SealedConfirm`
+(`unconfirmed`), its label (`label-mismatch`), the greatest `at` and `at` no later than the clock plus 5 minutes → hash
+pin and rollback (`blob-mismatch`) → date pin in the order of S11 (before the journal line, spending neither count nor
+cap) → blob structure → revocations and stops read again (T3) → state changes synced → journal line synced → decrypt →
+envelope against the signed ref entry and `op.scope` (`envelope-mismatch`). Tests: the date pin cases of 16.14 4i
+without a decryption; S11; the confirmation cases; T3; the journal line stands when the decryption fails; no value in
+logs, `state_dir` or the temp directory; the tests of `verify` unchanged.
+
+**4i-4 Outcome, sink `endpoint`, idempotence.** `SealedReleaseOutcome` signed with the `signing_key`; signed outcomes
+kept in `spool/outcomes.jsonl` (never a value) until the host answers 201, 200 or 409, so a release id handed again gets
+the same bytes (condition of 4g-3); a release id journaled without a stored outcome is `replay`, never a second
+decryption. `src/holder/sinks.ts`: `endpoint:<id>` from the allowlist over TLS with the pinned key, body
+`groundnote-sealed-endpoint/1` (`contract`, `release_id`, `op`, `ref`, `kind`, `form`, value), then the signed report
+to `/keyholder/v1/deliveries`. A body without a part ends without a newline (R5 of 4g-4). Tests against a fake host
+over the real listener and a local TLS endpoint with a key made in the test: the value never reaches the host; a wrong
+pin and an id outside the allowlist; a restart between journal line and outcome.
+
+**4i-5 Sink `caller`** (needs 4g-4). The value only as the frame's part beside a `released` outcome, sent again only
+after `503 caller-store-full` or a lost answer and before the grace, the buffer zeroed after. Tests: `caller` end to end
+with 4g-4; a full store; no repeat after the grace; the invented value in no log or file.
+
+**4i-6 Wiring, events, docs, proof script.** `poll` asks `GET /keyholder/v1/requests` only with the `release` block;
+every request runs through the queue; the release events of proposal §5.7 through `events.ts` (content-free); `keyholder
+status` and doctor tell whether release is on; the guide (test instance only), "As built, 4i", the row of D443; the
+operator script of 4i-7 (below). Tests: without the block a counting fake channel sees no request poll; with it an
+`endpoint` release end to end; a stop without a restart refuses the next request with `stopped`.
+
+**4i-7 Operator proof.** On the always-on holder's machine, in the proof bundle after 4i-6 together with 4e-3, (c1)–(c3)
+of 16.16 and the proof of 4h: an invented `standard` value with a fixture `SealedConfirm` (R15) released into a local
+test `endpoint` with the holder's hardware key, the journal line, the event at the notifier, no plaintext on disk; then
+`keyholder stop` while the service runs and a new request: `release-denied` with `stopped`. Prepared as one command
+after the pattern of the operator script `tresor-nachweis.sh` (release checklist), which at its end checks that the
+`release` block is gone from the holder file again.
+
+**Order.** 4i-1 → 4i-2 → 4i-3 → 4i-4 → (4g-4 merged) → 4i-5 → 4i-6 → 4i-7; writing sub-PRs one at a time, since all of
+them touch `src/holder/release.ts`.
+
+**Decided by the orchestrator** (2026-11-17, technical, as proposed):
+
+- a1 Two journal kinds: `release` (before the decryption, counts for `max_releases` and caps) and `denied` (reason and
+  code, counts for nothing). A denial is journaled only once the operation verified, so a host cannot fill the journal
+  with invented release ids; earlier denials are kept in a bounded memory of the process.
+- a2 Idempotence through the journal and `spool/outcomes.jsonl` as in 4i-4; for `caller` a value lost by a crash lets
+  the request expire (fail-closed).
+- a3 Caps over a sliding window of 24 hours of `release` lines, in UTC.
+- a4 The request is read with `CHANNEL_ANSWER`; `strict` refused before any check.
+- a5 The endpoint body as above, the value as raw bytes in a zeroed `Buffer`, never a JSON string (spike S6).
+- a6 Event codes (proposed): `sealed-release` (first per entry and requester) and `sealed-release-denied` with its reason.
+
+**Decided by the coordinator** (2026-11-17):
+
+- b1 4i-1 to 4i-4 before 4g-4 lands.
+- b2 One block `release: {caps, endpoints}` in `groundnote-holder.json` instead of three keys at the top; without it
+  release is off.
+- b3 A `release` block without `integrity_gate: true` makes the holder file invalid (`sealed-holder-config-invalid`).
+- b4 No `pre_release_check` in 4i; the provider check becomes a PR of its own after F6.
+- b5 Caps (3 per entry and 20 per scope in 24 hours by default) may be lowered freely and raised only up to a fixed
+  ceiling in the code.
+- c1 The `release` block stands on the always-on holder's machine only for the proof and is removed after it; the proof
+  script checks this at its end.
+- c2 The time of 4i-7 is set in the proof bundle after 4i-6 (with 4e-3, (c1)–(c3) of 16.16 and the proof of 4h).
+
+**Release stays off** (the three locks of 16.17 c1 stand, and): (1) without the `release` block the holder never asks
+for a request; an existing holder file keeps its behaviour, proven in 4i-6 with a counting fake channel; (2) no release
+without `integrity_gate: true` and `ok` before each release, and none while any stop stands; (3) a fresh or reset state
+releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
+holder file sets `release`; the guide names it for the test instance only.
