@@ -134,7 +134,7 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
 - [x] **Licenses of the image.** The list above covers npm packages of the machine it runs on, not
   the image: Alpine's base, Node, Litestream, `age`, `sqlite3` and the native libraries of the
   image's own platforms. Checked from the image's SBOM for amd64 and arm64 and fixed in the pull
-  request "chore(license): check the image's licenses from its SBOM":
+  request #257:
   - Copyleft in the Alpine layer (busybox, apk-tools, alpine-baselayout, scanelf: GPL-2.0-only;
     readline: GPL-3.0-or-later; libgcc, libstdc++: GPL-2.0-or-later and LGPL-2.1-or-later;
     ca-certificates: MPL-2.0) and in `@napi-rs/canvas` (four Rust crates under MPL-2.0): `NOTICE`
