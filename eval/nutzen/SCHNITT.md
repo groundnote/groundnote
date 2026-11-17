@@ -204,7 +204,7 @@ are (`vectors_missing` says how many are absent).
    rests on a deterministic measure;
 6. compare with `baseline.json` (§3.2), append one line to `verlauf.jsonl`, print one numbers line per
    scope, remove the run directory; at the end one summary line per scope for an Orca comment
-   (`privat ok top1 24/28 top5 28/28 zitat 159/159 falsch 7/8 standard 0/28`).
+   (`acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10`, invented numbers).
 
 `report [--scope s] [--last n]` prints per scope a table of the last `n` history lines (default 10): date
 (UTC), short commit, stages, top1, top5, quote_fidelity, false_hits, default_top5, verdict; numbers only.
@@ -286,13 +286,17 @@ hq (separate change there): `lesen.js` gets the verb `nutzen <bereich>`, which c
 prints `nutzen.<key>=<zahl>`; any other key or a non-number ends with 65. Keys:
 `nutzen.faelle.{frage,mail,negativ}`, `nutzen.{top1,top5,zitattreue,falsch}.{zaehler,nenner}`,
 `nutzen.frage.{top1,top5}.{zaehler,nenner}`, `nutzen.mail.{top1,top5}.{zaehler,nenner}`,
-`nutzen.recall5.{zaehler,nenner}`, `nutzen.falsch_top1_mail.{zaehler,nenner}`,
-`nutzen.quelle_unbekannt`, `nutzen.stufe_b_lief`, `nutzen.vektoren_fehlen`, `nutzen.dauer_ms`,
-`nutzen.fehler.<code>=1`. All match the wrapper's line gate (`^[a-z][a-z0-9_.:-]{0,120}=…`).
+`nutzen.recall5.{zaehler,nenner}`, `nutzen.standard_top5.{zaehler,nenner}` (`default_top5`),
+`nutzen.falsch_top1_mail.{zaehler,nenner}`, `nutzen.quelle_unbekannt`, `nutzen.stufe_b_lief`,
+`nutzen.vektoren_fehlen`, `nutzen.dauer_ms`, `nutzen.fehler.<code>=1`: 29 lines per scope. All match the
+wrapper's line gate (`^[a-z][a-z0-9_.:-]{0,120}=…`). Codes of a scope (`error` in the answer):
+`use-set-invalid`, `too-many-cases`, `time-budget`, `run-failed`. Codes of the whole call (HTTP error, no
+answer): `eval-dir-unset` (409, no `GROUNDNOTE_EVAL_DIR`), `scope-unknown` (400), `backup-running` (409, the
+shared lock is held by a backup, a redaction or another eval).
 
 Root step (hq, operator): install the new `lesen.js` to `/usr/local/lib/groundnote-lesen/` (root, 0644);
 `groundnote-lesen` with the case `nutzen` (`[ "$#" -eq 2 ] && bereich_ok "$2"`); one sudoers line per
-area (`groundnote-lesen nutzen privat` …); `GROUNDNOTE_EVAL_DIR` set for the service with the eval
+area (`groundnote-lesen nutzen acme` …); `GROUNDNOTE_EVAL_DIR` set for the service with the eval
 directory (700, owned by the service user) inside the container and `nutzen/<scope>/cases.json` (600)
 copied there. The in-container `timeout 100` must cover a snapshot plus about 60 searches; the route
 logs `duration_ms` so that can be watched. The route holds the lock that backups and redactions share, and a
@@ -348,11 +352,11 @@ before it is read.
 2. **Baseline** only by `baseline set`, never raised automatically.
 3. **Stage 2** without stage c, so both stages measure the same thing and cost nothing.
 4. **`mail` text**: the whole mail as an agent passes it.
-5. **Scope names**: the case directory follows the server name (`privat`, `sylvester-ug`); the frozen
+5. **Scope names**: the case directory follows the scope name on the server; the frozen
    copies were taken from files whose `meta.scope` already carries that name.
 6. **Server eval directory and the E9 extension** stay with the coordinator's root bundle.
-7. **Proposals count** (2026-11-17): on the server every statement is still proposed (privat 740/740,
-   sylvester-ug 828/828, no decision), so a measure with `include_proposals: false` finds nothing. The four
+7. **Proposals count** (2026-11-17): on the server every statement is still proposed (all of
+   them in every measured scope, no decision yet), so a measure with `include_proposals: false` finds nothing. The four
    metrics take `include_proposals: true`: the watch measures whether the search finds the statement; the
    approval state is a number of its own (`default_top5`, reported, no alarm).
 8. **Stage a like production** (2026-11-17): the server runs with `search.semantic.enabled: false` and
@@ -399,3 +403,8 @@ Where the code differs from the cut above, the code is right:
     the default request), so `stage_b_ran` counts both.
 11. **Stage 2** lives in `src/quality/nutzen/server.ts` (`evalUse`), wired by `memoryOps().evalUse`; the verb
     prints `scope top1 … top5 … zitat … falsch … standard … stufe_b n` to stderr, `--json` the parsed answer.
+12. **`nutzen` stays a valid scope name** (review R5): refusing it in the config would change `ScopeName` of
+    docs/architecture.md, and a doctor line would add a check id to the doctor contract (`src/ops/schemas.ts`,
+    docs/cli.md). Both are contract changes for a case that does no harm: a scope `nutzen` would read its quality
+    suite files from `<evalDir>/nutzen/`, where the use watch keeps only subdirectories, so neither reads the
+    other's files. The doc of `evalScopes` keeps the warning.
