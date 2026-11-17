@@ -19,9 +19,9 @@ without `set_all`, as upstream and on RHEL) the hook resets first. **The hook is
 under limits of a cgroup the caller set up (`CPUQuota=`, `TasksMax=`, `MemoryMax=` of a scope the caller started) and
 under a starved CPU or disk (a nice value of 19, SCHED_IDLE or the idle IO class, together with load) it can be killed by its timeout before it
 writes anything, so no finding is spooled and nothing is pushed; and a finding it did write, the new root can remove
-before the retry timer sends it. A reliable way that reads the opened root sessions from the journal follows as a
-service of its own ([architecture.md §16.14 4f-2b, §16.16 "Cut of 4f-2b"](../architecture.md)); until it is built,
-the push is not complete. The integrity manifest
+before the retry timer sends it. The reliable way beside it is the journal service of step 6: it reads the line
+`pam_unix` writes before the shell from the journal, with a share of CPU, disk and memory of its own, and pushes the
+same session within seconds ([architecture.md §16.14 4f-2b, §16.16 "As built, 4f-2b-1"](../architecture.md)). The integrity manifest
 ([Report the host's integrity](host-integrity.md)) binds the
 PAM files and keeps those paths small; a silent exploit root stays a carried risk.
 
@@ -35,10 +35,17 @@ exit 0, and without a configuration, `curl`, network or room in the spool the se
 - A dead-man service of the kind `backup.deadman_url` uses ([backup.md](../backup.md)) with a **check of its own** for
   this hook, whose "fail" endpoint alerts at once and accepts a POST body (many such services take the URL of the
   check with `/fail` appended). Not the backup's check and not the holder's.
+- For the journal service (step 6): systemd 236 or later, bash 5, `jq` and a **second check of its own** at a dead-man
+  service, for the service's heartbeat: a check that alerts when its plain ping URL has not been called within a grace
+  period. A hosted service with a free plan or one you run yourself; any service with a ping URL and a grace period
+  will do. Not the check of the fail URL, not the backup's and not the holder's.
+- `pam_unix` in the session stack of every PAM service you add the hook to (`common-session` on Debian and Ubuntu,
+  `system-auth` and `password-auth` on RHEL, as they ship): the journal service sees a session only by the line
+  `pam_unix` writes. A stack without it gives the hook alone (S11).
 - A second root shell open on the host for the whole of steps 3 and 4, so a mistake in a PAM file never shuts you
   out. Test first in a disposable VM (F5 of architecture.md §16.14).
 - On your own machine: Groundnote's CLI with your pinned chains and your own last signed manifest
-  ([Report the host's integrity](host-integrity.md)), for step 6.
+  ([Report the host's integrity](host-integrity.md)), for step 7.
 
 ## 1. Install the hook and its configuration
 
@@ -104,6 +111,10 @@ off the terminal. `sudo` opens a PAM session unless `Defaults !pam_session` stan
 
 **Expected:** in a new terminal, `sudo -k; sudo true` asks for your password and returns at once.
 
+On RHEL, `sudo` gives the PAM session the caller's open-file limit back; whether a small `ulimit -S -n` before `sudo`
+can keep the `pam_unix` line out of the journal is open (S9 of the security review of 4f-2b, a proof in the disposable
+VM); the hook lifts that limit for itself.
+
 **Check:** your notifier alerts with `"service":"sudo"`, `"account":"root"` and your account as `from_account` before
 the prompt returns. Then make the notifier unreachable as in step 2: `sudo true` still works within 5 seconds and a
 finding stays in the spool.
@@ -126,6 +137,75 @@ unreachable still works and leaves a finding in the spool.
 
 **Way back:** remove the line from each file in the second root shell.
 
+## 6. Turn on the journal service
+
+The hook runs in the caller's process; the journal service does not. It follows the journal from a cursor of its own,
+takes a root session only from fields journald sets itself (never from what a program claims about itself), and
+pushes to the same fail URL. Hook and service share markers in `/run/groundnote-root-push/sessions`, so each session
+is pushed once; in doubt it is pushed twice. A gap in what it read (a journal rotated past its cursor, another journal
+after a reboot without a persistent journal, a missing or broken cursor), a message journald dropped, a line that
+claims to be a session without coming from one of the programs that open sessions, and journald settings that could
+lose a line, are each a finding at the fail URL (`"kind":"root-watch-gap"` with a `reason`). Every 5 minutes it writes
+a test line to the journal; only when that line came back and no finding has waited longer than 5 minutes does it
+ping your heartbeat check, so a stopped, frozen or dead service alerts you from outside the host.
+
+First journald: a drop-in that switches its rate limit off and keeps one journal for every account. Without it a flood
+from the caller's session could drop the session line without a trace, and a vacuum of one account's journal file
+could open a gap the service does not see.
+
+```sh
+sudo install -d -m 0755 /etc/systemd/journald.conf.d
+sudo install -o root -g root -m 0644 deploy/pam/journald-groundnote-root-watch.conf /etc/systemd/journald.conf.d/groundnote-root-watch.conf
+sudo mkdir -p /var/log/journal
+sudo systemd-tmpfiles --create --prefix /var/log/journal
+sudo systemctl restart systemd-journald
+systemd-analyze cat-config systemd/journald.conf | grep -E '^(RateLimitIntervalSec|RateLimitBurst|SplitMode)='
+```
+
+The last lines of the drop-in's output must be `RateLimitIntervalSec=0` and `SplitMode=none`, with no later line that
+sets them back. `/var/log/journal` makes the journal persistent where it is not (`Storage=auto` keeps it in `/run`
+without it): otherwise every reboot is a finding `journal-reset`. A flood then reaches the disk; journald's
+`SystemMaxUse=` (10 % of the file system by default) still bounds it.
+
+Then the account, its directories, the script, the heartbeat configuration and the unit:
+
+```sh
+sudo install -o root -g root -m 0644 deploy/pam/groundnote-root-watch.sysusers.conf /etc/sysusers.d/groundnote-root-watch.conf
+sudo systemd-sysusers
+sudo install -o root -g root -m 0644 deploy/pam/groundnote-root-watch.tmpfiles.conf /etc/tmpfiles.d/groundnote-root-watch.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/groundnote-root-watch.conf
+sudo install -o root -g root -m 0755 deploy/pam/groundnote-root-watch /usr/local/sbin/groundnote-root-watch
+sudo install -o root -g root -m 0600 deploy/pam/root-watch.conf.example /etc/groundnote/root-watch.conf
+sudoedit /etc/groundnote/root-watch.conf
+sudo install -o root -g root -m 0644 deploy/pam/groundnote-root-watch.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now groundnote-root-watch.service
+```
+
+Put the ping URL of your heartbeat check after `HEARTBEAT_URL=`. The service runs as its own account
+`groundnote-root-watch`, which reads the journal through the group `systemd-journal` and cannot read root's files: it
+gets both URLs as credentials, and a step before it, run as root, checks owner and mode of `/etc/groundnote/root-push.conf`
+and `/etc/groundnote/root-watch.conf` as the hook does. Where your `REPORT_DIR` of the integrity reporter is not
+`/var/lib/groundnote-integrity`, change `--status-dir` and `ReadWritePaths=` in the unit and the last line of the
+tmpfiles file alike: `status.json` goes to `<REPORT_DIR>/root-watch/`, where doctor reads it.
+
+**Expected:** `systemctl status groundnote-root-watch` shows `active (running)`, and your fail check alerts once with
+`"reason":"first-start"`, followed by every root session since the boot began (the first start reads the whole boot,
+so the sessions of this guide come again, each with `"via":"journal"`). Your heartbeat check receives its first ping
+within a minute. `sudo cat /var/lib/groundnote-integrity/root-watch/status.json` shows `"state":"ok"` and
+`"storage":"persistent"`.
+
+**Check:** `sudo -k; sudo true` alerts once, not twice: with `"via":"hook"` when the hook got through, else with
+`"via":"journal"` within seconds. `sudo systemctl stop groundnote-root-watch` is refused. `sudo systemctl kill -s KILL
+groundnote-root-watch` is followed by a restart 2 seconds later, at its cursor, without a finding. `sudo journalctl
+-t groundnote-root-watch` names a refused configuration or a journald setting it does not accept, never a URL.
+
+**Way back:** the service cannot be stopped by hand. `sudo systemctl disable groundnote-root-watch`, reboot, then remove
+`/etc/systemd/system/groundnote-root-watch.service`, `/usr/local/sbin/groundnote-root-watch`,
+`/etc/groundnote/root-watch.conf`, `/etc/tmpfiles.d/groundnote-root-watch.conf`, `/etc/sysusers.d/groundnote-root-watch.conf`
+and the journald drop-in, run `sudo systemctl daemon-reload` and `sudo systemctl restart systemd-journald`, and pause
+your heartbeat check.
+
 ## 5. Sign a new manifest
 
 The PAM files are part of the integrity manifest, so the always-on holder stops at its next check after steps 3 and 4
@@ -138,7 +218,7 @@ until a manifest with the new hashes is stored. Draft, check and sign one as in
 
 **Way back:** take the lines out again (steps 3 and 4) and sign a manifest with the old hashes.
 
-## 6. Check your own machine
+## 7. Check your own machine
 
 ```sh
 groundnote sealed setup-check --host <you>@<host> --instance <name>
@@ -165,8 +245,8 @@ the check again. `NOT CHECKED` (exit 1): pin a chain or sign a manifest first.
 
 ## Remove the push
 
-Remove the PAM line from every file of steps 3 and 4 (second root shell open), disable the timer as in step 2, remove
-the hook, its configuration and the spool as in step 1 (read a finding left there with `sudo cat` first), and sign a
+Remove the PAM line from every file of steps 3 and 4 (second root shell open), disable the timer as in step 2, take
+the journal service away as in step 6, remove the hook, its configuration and the spool as in step 1 (read a finding left there with `sudo cat` first), and sign a
 manifest with the old PAM hashes.
 
 **Check:** `sudo grep -rl groundnote-root-push /etc/pam.d /etc/systemd/system` prints nothing,
