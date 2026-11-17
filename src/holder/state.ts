@@ -10,20 +10,27 @@ import { N, Sha256, Sid, StateId } from "../sealed/statements.js";
 import { ScopeName } from "../config/scope-name.js";
 import { HolderError } from "./config.js";
 import { holderEvent, SPOOL_FILE } from "./event-schema.js";
+import { Journal, JOURNAL_FILE, type JournalEntry } from "./journal.js";
 import { takeStateLock, type Host, type StateLock } from "./lock.js";
 
 /**
  * The durable state of the always-on holder in `state_dir` (docs/architecture.md §16.14 4d-2, B2, U1, U5, V2). Core
  * files of layout 1: `state.json` (written last at a fresh start, so it names the layout the start wrote),
  * `pins/` (the D424 pin store per scope and tier), `revocations.jsonl`, `lists/`, `hash-pins.json`, `highest-n.json`,
- * `confirm-at.json`, `date-pins.json` (4e-1b, written by the verification of 4e-2). Besides them `manifest.json` (16.16
+ * `confirm-at.json`, `date-pins.json` (4e-1b, written by the verification of 4e-2), `journal.jsonl` (4i, `journal.ts`).
+ * Besides them `manifest.json` (16.16
  * 4f-1e-2), no core file: only a start with `integrity_gate` makes it, so a holder without the switch writes nothing.
  * Besides them `stop.d/` (outside the lock, `stop.ts`), `spool/` (events not yet sent) and `lock`.
  * One `run` holds `lock`; every write passes one serial queue.
  */
 
-export const CORE_FILES = ["state.json", "pins", "revocations.jsonl", "lists", "hash-pins.json", "highest-n.json", "confirm-at.json", "date-pins.json"] as const;
+export const CORE_FILES = ["state.json", "pins", "revocations.jsonl", "lists", "hash-pins.json", "highest-n.json", "confirm-at.json", "date-pins.json", JOURNAL_FILE] as const;
 export type CoreFile = (typeof CORE_FILES)[number];
+/**
+ * The layout 4e-2 left (16.16 "4i's layout"): the only one a start raises, by an empty journal under the lock, since
+ * nothing was journaled before 4i (16.14 4d-2, V2). Every other layout stays corrupt.
+ */
+const LAYOUT_BEFORE_JOURNAL: readonly CoreFile[] = CORE_FILES.filter((file) => file !== JOURNAL_FILE);
 const CORE_DIRS: ReadonlySet<CoreFile> = new Set(["pins", "lists"]);
 export const STATE_FILE = "state.json";
 export const LOCK_FILE = "lock";
@@ -97,11 +104,27 @@ function emptyIntegrity(dir: string): IntegrityRecord | null {
   return empty;
 }
 
-/** The empty form of every JSON core file; the start only checks that they parse. Writers: `date-pins.json` 4e-2, the rest 4h and 4i. */
+/** 16.6: the first blob hash a valid signer's `SealedConfirm` named for (scope, sid, `n`). */
+export const HashPin = z.object({ scope: ScopeName, sid: Sid, n: N, sha256: Sha256 }).strict();
+export type HashPin = z.infer<typeof HashPin>;
+const HashPins = z.object({ v: z.literal(1), pins: z.array(HashPin) }).strict();
+/** 16.6 rollback: the highest confirmed `n` seen per (scope, sid). */
+export const HighestN = z.object({ scope: ScopeName, sid: Sid, n: N }).strict();
+export type HighestN = z.infer<typeof HighestN>;
+const HighestNs = z.object({ v: z.literal(1), highest: z.array(HighestN) }).strict();
+/** 16.6: the greatest confirmation `at` seen per (scope, sid, `n`). */
+export const ConfirmAt = z.object({ scope: ScopeName, sid: Sid, n: N, at: Instant }).strict();
+export type ConfirmAt = z.infer<typeof ConfirmAt>;
+const ConfirmAts = z.object({ v: z.literal(1), confirm_at: z.array(ConfirmAt) }).strict();
+const HASH_PINS_FILE = "hash-pins.json";
+const HIGHEST_N_FILE = "highest-n.json";
+const CONFIRM_AT_FILE = "confirm-at.json";
+
+/** The empty form of every JSON core file; the start only checks that they parse. Writers: `date-pins.json` 4e-2, the rest 4i. */
 const JSON_CORE = {
-  "hash-pins.json": { schema: z.object({ v: z.literal(1), pins: z.array(z.object({ scope: ScopeName, sid: Sid, n: N, sha256: Sha256 }).strict()) }).strict(), empty: { v: 1, pins: [] } },
-  "highest-n.json": { schema: z.object({ v: z.literal(1), highest: z.array(z.object({ scope: ScopeName, sid: Sid, n: N }).strict()) }).strict(), empty: { v: 1, highest: [] } },
-  "confirm-at.json": { schema: z.object({ v: z.literal(1), confirm_at: z.array(z.object({ scope: ScopeName, sid: Sid, n: N, at: Instant }).strict()) }).strict(), empty: { v: 1, confirm_at: [] } },
+  [HASH_PINS_FILE]: { schema: HashPins, empty: { v: 1, pins: [] } },
+  [HIGHEST_N_FILE]: { schema: HighestNs, empty: { v: 1, highest: [] } },
+  [CONFIRM_AT_FILE]: { schema: ConfirmAts, empty: { v: 1, confirm_at: [] } },
   [DATE_PINS_FILE]: { schema: DatePins, empty: { v: 1, pins: [] } },
 } as const;
 /** A signed statement as the holder keeps it: its exact text and the armored signature (16.8: "as signed"). */
@@ -222,9 +245,13 @@ function readStateFile(dir: string): StateFile {
   if (statOrNull(path, lstatSync) === null) throw corrupt(path, "is missing while other core files are there");
   const parsed = StateFile.safeParse(readJson(path));
   if (!parsed.success) throw corrupt(path, "is no state file");
-  const layout = new Set(parsed.data.layout);
-  if (layout.size !== CORE_FILES.length || CORE_FILES.some((file) => !layout.has(file))) throw corrupt(path, "names a layout this version does not know");
+  if (!sameLayout(parsed.data.layout, CORE_FILES) && !sameLayout(parsed.data.layout, LAYOUT_BEFORE_JOURNAL)) throw corrupt(path, "names a layout this version does not know");
   return parsed.data;
+}
+
+function sameLayout(layout: readonly CoreFile[], known: readonly CoreFile[]): boolean {
+  const named = new Set(layout);
+  return named.size === layout.length && named.size === known.length && known.every((file) => named.has(file));
 }
 
 function checkLines(path: string): void {
@@ -281,6 +308,27 @@ function checkLayout(dir: string, instance: string): StateFile {
   return state;
 }
 
+/**
+ * The layout of 4e-2 gets an empty `journal.jsonl`, then `state.json` names the raised layout, each synced, under the
+ * lock (16.14 4d-2). A journal already there beside the old layout is taken only empty: a start cut between the two
+ * writes; one that holds a line was never written by a holder of that layout, so it is corrupt.
+ */
+function raiseLayout(dir: string, state: StateFile): StateFile {
+  if (sameLayout(state.layout, CORE_FILES)) return state;
+  const path = join(dir, JOURNAL_FILE);
+  const stat = statOrNull(path, lstatSync);
+  if (stat !== null && (!stat.isFile() || readFileSync(path, "utf8") !== "")) throw corrupt(path, "is there beside a layout without a journal");
+  if (stat === null) writeAtomically(dir, JOURNAL_FILE, "");
+  const raised = StateFile.parse({ ...state, layout: [...CORE_FILES] });
+  writeAtomically(dir, STATE_FILE, `${JSON.stringify(raised)}\n`);
+  return raised;
+}
+
+function readJournal(dir: string): Journal {
+  const path = join(dir, JOURNAL_FILE);
+  return Journal.read(path, readFileSync(path, "utf8"));
+}
+
 export function newStateFile(now: Date): StateFile {
   return { v: 1, state_id: randomBytes(16).toString("hex"), created_at: now.toISOString(), fresh: true, layout: [...CORE_FILES] };
 }
@@ -310,6 +358,7 @@ function writeFresh(input: OpenStateInput): StateFile {
   for (const file of CORE_DIRS) if (statOrNull(join(dir, file), lstatSync) === null) mkdirSync(join(dir, file), { mode: 0o700 });
   for (const [file, { empty }] of Object.entries(JSON_CORE)) writeAtomically(dir, file, `${JSON.stringify(empty)}\n`);
   writeAtomically(dir, "revocations.jsonl", "");
+  writeAtomically(dir, JOURNAL_FILE, "");
   emptyIntegrity(dir);
   spoolFresh(dir, input);
   const state = newStateFile(input.now);
@@ -322,7 +371,7 @@ function isEmptyCore(dir: string, file: CoreFile): boolean {
   if (CORE_DIRS.has(file)) return lstatSync(path).isDirectory() && readdirSync(path).every((name) => name.startsWith("."));
   if (!lstatSync(path).isFile()) return false;
   const text = readFileSync(path, "utf8");
-  if (file === "revocations.jsonl") return text === "";
+  if (file === "revocations.jsonl" || file === JOURNAL_FILE) return text === "";
   const empty = Object.entries(JSON_CORE).find(([name]) => name === file)?.[1].empty;
   return empty !== undefined && text === `${JSON.stringify(empty)}\n`;
 }
@@ -355,6 +404,25 @@ export interface OpenedState {
   datePins(): readonly DatePin[];
   /** Adds a date pin through the serial writer, durable when the promise resolves; a version pinned already is kept as it is. */
   pinDates(pin: DatePin): Promise<void>;
+  /** The hash pins as last written (16.6). */
+  hashPins(): readonly HashPin[];
+  /** Adds a hash pin through the serial writer, durable when the promise resolves; a version pinned already is kept as it is. */
+  pinHash(pin: HashPin): Promise<void>;
+  /** The highest confirmed `n` per (scope, sid) as last written (16.6 rollback). */
+  highestN(): readonly HighestN[];
+  /** Raises the highest `n` of (scope, sid) through the serial writer; a lower or equal one changes nothing. */
+  raiseHighestN(highest: HighestN): Promise<void>;
+  /** The greatest confirmation `at` per (scope, sid, `n`) as last written (16.6). */
+  confirmAt(): readonly ConfirmAt[];
+  /** Raises the confirmation `at` of (scope, sid, `n`) through the serial writer; an earlier or equal one changes nothing. */
+  raiseConfirmAt(confirm: ConfirmAt): Promise<void>;
+  /** The release journal as last written (4i). */
+  journal(): Pick<Journal, "has" | "releaseCount">;
+  /**
+   * Appends `entry` to the journal through the serial writer, synced when the promise resolves; false, and nothing
+   * written, when its release id is journaled already, so one id is never decided twice (16.17 4g-3).
+   */
+  appendJournal(entry: JournalEntry): Promise<boolean>;
   /** `manifest.json` as last written, or null while no start with `integrity_gate` made it. */
   integrity(): IntegrityRecord | null;
   /** Writes `manifest.json` through the serial writer, durable when the promise resolves, before an acceptance counts. */
@@ -379,6 +447,58 @@ export interface OpenStateInput extends RightsCheck {
   host: Host;
 }
 
+type ReleaseRecords = Pick<OpenedState, "hashPins" | "pinHash" | "highestN" | "raiseHighestN" | "confirmAt" | "raiseConfirmAt" | "journal" | "appendJournal">;
+
+const sameVersion = (a: HashPin | ConfirmAt, b: HashPin | ConfirmAt): boolean => a.scope === b.scope && a.sid === b.sid && a.n === b.n;
+
+/**
+ * The state of the releases of 4i: hash pins, highest `n`, confirmation `at` and the journal, read at the open (parsed by
+ * `checkLayout` or written empty just before) and written through `writer`, each file atomically and synced.
+ */
+function releaseRecords(dir: string, writer: SerialWriter): ReleaseRecords {
+  let hashPins = HashPins.parse(readJson(join(dir, HASH_PINS_FILE))).pins;
+  let highest = HighestNs.parse(readJson(join(dir, HIGHEST_N_FILE))).highest;
+  let confirmAt = ConfirmAts.parse(readJson(join(dir, CONFIRM_AT_FILE))).confirm_at;
+  const journal = readJournal(dir);
+  return {
+    hashPins: () => hashPins,
+    pinHash: (pin) =>
+      writer.run(() => {
+        if (hashPins.some((known) => sameVersion(known, pin))) return;
+        const next = [...hashPins, HashPin.parse(pin)];
+        writeAtomically(dir, HASH_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
+        hashPins = next;
+      }),
+    highestN: () => highest,
+    raiseHighestN: (entry) =>
+      writer.run(() => {
+        const known = highest.find((other) => other.scope === entry.scope && other.sid === entry.sid);
+        if (known !== undefined && known.n >= entry.n) return;
+        const next = [...highest.filter((other) => other !== known), HighestN.parse(entry)];
+        writeAtomically(dir, HIGHEST_N_FILE, `${JSON.stringify({ v: 1, highest: next })}\n`);
+        highest = next;
+      }),
+    confirmAt: () => confirmAt,
+    raiseConfirmAt: (entry) =>
+      writer.run(() => {
+        const known = confirmAt.find((other) => sameVersion(other, entry));
+        if (known !== undefined && Date.parse(known.at) >= Date.parse(entry.at)) return;
+        const next = [...confirmAt.filter((other) => other !== known), ConfirmAt.parse(entry)];
+        writeAtomically(dir, CONFIRM_AT_FILE, `${JSON.stringify({ v: 1, confirm_at: next })}\n`);
+        confirmAt = next;
+      }),
+    journal: () => journal,
+    appendJournal: (entry) =>
+      writer.run(() => {
+        if (journal.has(entry.release_id)) return false;
+        const line = journal.lineFor(entry);
+        appendSynced(dir, JOURNAL_FILE, line);
+        journal.take(line);
+        return true;
+      }),
+  };
+}
+
 /**
  * Opens `state_dir` for one process: the rights, the lock (`sealed-holder-state-busy` while another holds it), then a
  * fresh start for a directory with none of the core files, or the check of the layout; a missing `state_dir` is made
@@ -393,8 +513,9 @@ export function openState(input: OpenStateInput): OpenedState {
   try {
     if (lock.cleared !== null) spoolEvent(input.dir, "sealed-holder-lock-cleared", input);
     const started = startsFresh(input.dir) ? "fresh" : "existing";
-    let state = started === "fresh" ? writeFresh(input) : checkLayout(input.dir, input.instance);
+    let state = started === "fresh" ? writeFresh(input) : raiseLayout(input.dir, checkLayout(input.dir, input.instance));
     const writer = new SerialWriter();
+    const records = releaseRecords(input.dir, writer);
     const pinRoot = join(input.dir, "pins");
     const spoolDir = join(input.dir, SPOOL_DIR);
     const ensureSpool = (): void => {
@@ -421,6 +542,7 @@ export function openState(input: OpenStateInput): OpenedState {
           .sort();
       },
       pinStore,
+      ...records,
       pin: (scope, epoch) => writer.run(() => openPinStore({ root: pinRoot, instance: input.instance, scope, create: true }).pin(epoch)),
       setState: (next) =>
         writer.run(() => {
