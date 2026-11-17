@@ -8188,9 +8188,12 @@ endpoint. No migration. Choices beyond the cut, proposed for the review:
   of a waiting `POST` and a waiting `GET` exactly one gets it. The answer is the raw bytes, `application/octet-stream`,
   `Content-Length`, `Cache-Control: no-store`, `Groundnote-Handling: do-not-store` (the cut's `handling` as a header,
   since the answer is no JSON) and `Groundnote-Release-Id`. A later fetch is `410 release-consumed`; a fetch after
-  `delivery_ttl_s` or a restart, with no row, `410 release-expired`. Another grant, also one with `sealed-release` and
-  without `read`, gets the same `404 release-unknown` as an unknown id and leaves the value; the requester gets its own
-  value with or without `read`, as its status in 4g-2.
+  `delivery_ttl_s` or a restart, with no row, `410 release-expired` (decided by the orchestrator, 2026-11-17). Another
+  grant, also one with `sealed-release` and without `read`, gets the same `404 release-unknown` as an unknown id and
+  leaves the value; the requester gets its own value with or without `read`, as its status in 4g-2: the signed
+  operation covers the release, `read` concerns only metadata (decided by the orchestrator, 2026-11-17).
+- New codes `400 sealed-outcome-invalid` with `reason: sealed-outcome-part` and `503 caller-store-full` (decided by the
+  orchestrator, 2026-11-17).
 - Zeroing at the answer: the `Response` of `@hono/node-server` keeps the very bytes it is given until it is sent, so the
   answer gets a copy of its own (`new Uint8Array`, never the pool of `Buffer.from`) and the store's buffer is zeroed at
   once; `Content-Length` keeps `holdAnswers` (D432) from reading the body into a further copy. The channel zeroes its
