@@ -3,6 +3,7 @@ import type { Db } from "../db/connection.js";
 import type { Failure, SignedBytes, StatementCode, Tier } from "./chain.js";
 import { parseSignedStatement } from "./chain.js";
 import { notInFuture } from "./operation.js";
+import { countingEpoch } from "./chain-store.js";
 import { sealedRef } from "./ref.js";
 import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
 import { RecipientSet, type SshPublicKey } from "./statements.js";
@@ -21,6 +22,10 @@ const REPORT = "groundnote-sealed-delivery";
 /** a6: the host marks a request `expired` only 5 minutes after `expires_at`, so a holder's late answer still finds it open. */
 export const EXPIRY_GRACE_MS = 5 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** b1: the host cap, every stored request of a grant in one scope within 24 hours; a constant, never raised by config. */
+export const HOST_CAP = 20;
+/** b3: a request lives until the earlier of the operation's `not_after` and 5 minutes after it was made. */
+export const REQUEST_TTL_MS = 5 * 60 * 1000;
 
 export interface ReleaseContext {
   instance: string;
@@ -118,14 +123,33 @@ function toView(row: ViewRow): ReleaseView {
   };
 }
 
+/** The current blob of a version (highest generation), the one a release serves, with its tier and epoch. */
+function currentBlob(db: Db, entryId: string, n: number): { blob_sha256: string; tier: Tier; epoch: number } | undefined {
+  return db.prepare("SELECT blob_sha256, tier, epoch FROM sealed_blob WHERE entry_id = ? AND n = ? ORDER BY gen DESC LIMIT 1").get(entryId, n) as { blob_sha256: string; tier: Tier; epoch: number } | undefined;
+}
+
+/**
+ * Who could serve the version's current blob (16.17 4g-2, a4): `voided` when a stored rebase voided its epoch (or, for
+ * standard, its strict epoch), `alwaysOn` when the epoch's signed set names an always-on holder. Decided from the stored
+ * chain alone, never from a holder's presence.
+ */
+export function servedBy(db: Db, entryId: string, n: number): { voided: boolean; alwaysOn: boolean } | undefined {
+  const blob = currentBlob(db, entryId, n);
+  if (blob === undefined) return undefined;
+  const set = countingEpoch(db, blob.tier, blob.epoch);
+  if (set === undefined) return { voided: true, alwaysOn: false };
+  return { voided: false, alwaysOn: set.recipients.some((recipient) => recipient.kind === "always-on") };
+}
+
 /**
  * Stores a request for one version (16.14 4g): the ref as asked, `entry_id` and `n` it resolved to, and the current blob
  * of that version with its epoch, the blob a holder is served. The caller has checked operation, ref, requester, sink and
- * state (4g-2); a version without a blob is a bug, never an answer.
+ * state (4g-2); a version without a blob, or a blob of an epoch a stored rebase voided, is a bug, never an answer.
  */
 export function openRelease(db: Db, input: { op: string; ref: string; entryId: string; n: number; sink: string; requesterGrant: string; now: Date; expiresAt: Date }): ReleaseView {
-  const blob = db.prepare("SELECT blob_sha256, epoch FROM sealed_blob WHERE entry_id = ? AND n = ? ORDER BY gen DESC LIMIT 1").get(input.entryId, input.n) as { blob_sha256: string; epoch: number } | undefined;
+  const blob = currentBlob(db, input.entryId, input.n);
   if (blob === undefined) throw new Error("sealed: a release of a version without a blob");
+  if (countingEpoch(db, blob.tier, blob.epoch) === undefined) throw new Error("sealed: a release of a blob of a voided epoch");
   const id = newReleaseId();
   db.prepare(
     `INSERT INTO sealed_release (id, op, ref, entry_id, n, sink, requester_grant, requested_at, expires_at, blob_sha256, epoch)
